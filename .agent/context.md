@@ -19,6 +19,9 @@ database schema, no configuration system.
 
 ## Known environment facts
 - Language/toolchain: Rust, stable channel (pinned via `rust-toolchain.toml`)
+- Verified: `cargo build --workspace`, `cargo check --workspace`, `cargo fmt --all --check`,
+  `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` all pass
+- Binary `mariner` prints start message and exits cleanly
 - Web framework: Axum (ADR-002)
 - Database: SQLite via sqlx — migrations in `migrations/` (ADR-003)
   (not yet set up — MAR-003)

@@ -47,29 +47,3 @@
 ## Done
 
 ### MAR-001: Project scaffolding and repo structure
-
-**Description**
-
-Bootstrap the Mariner Cargo workspace exactly as specified in
-`.agent/decisions.md` ADR-001: a workspace root with three member crates
-(`core`, `api`, `mariner`), where `mariner` is the single binary that will
-eventually wire `core` and `api` together.
-
-**Deliverables**
-
-- Workspace root `Cargo.toml` with `[workspace]` resolver = "2", three members
-- `crates/core` — lib crate with module doc comment, no dependencies
-- `crates/api` — lib crate with module doc comment, axum + tokio deps
-- `crates/mariner` — bin crate depending on core + api, prints start message
-- `.gitignore` — target/, .env, OS/editor cruft
-- `rust-toolchain.toml` — pins stable channel
-- `LICENSE-MIT` — standard MIT license text
-- `LICENSE-APACHE` — standard Apache 2.0 license text
-- `README.md` — project name, description, license badges, early-dev status
-
-**Notes**
-
-- `cargo build --workspace` and `cargo check --workspace` could not be run
-  in the agent sandbox (no Rust toolchain). Must be verified on the host
-  before marking fully complete.
-- No `unsafe`, no `unwrap()`/`expect()`, no fabricated values.
