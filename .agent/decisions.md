@@ -1,0 +1,69 @@
+# Architecture Decisions
+
+## ADR-000: Toolchain convention
+Cargo only, stable channel. No nightly features without a new ADR.
+Run `cargo fmt --all` before every commit.
+
+## ADR-001: Workspace structure
+Cargo workspace, three crates:
+  crates/core    — scanning, metadata providers, library domain model
+  crates/api     — Axum HTTP layer, streaming, OpenAPI
+  crates/mariner — binary crate, wires everything into one executable
+Single binary output is the north star — `cargo build --release` at the
+workspace root must produce one runnable artifact. Nothing gets a second
+binary target without a new ADR.
+
+## ADR-002: Web framework — Axum
+Chosen over Actix-web for tighter tokio/tower integration (needed for
+streaming middleware and range-request handling) and a smaller macro
+surface area to reason about. Revisit only via a new ADR, not ad hoc
+inside a task.
+
+## ADR-003: Database — SQLite via sqlx
+- Metadata store: SQLite (single-file, matches the single-binary /
+  low-footprint goal)
+- Query layer: sqlx, compile-time checked queries where the query is static
+- Migrations: sqlx-cli migrations in `migrations/`, applied on startup
+- No ORM (Diesel, SeaORM) — sqlx's macro-checked raw SQL keeps `core`
+  lightweight and avoids introducing a second query DSL
+
+## ADR-004: Direct-play-first scope
+Phase 1 ships headless scanning + direct play only. No transcoding, no
+hardware acceleration, no Live TV/DVR. Do not scope-creep a task into
+Phase 2 territory without updating `.agent/tasks.md` first.
+
+## ADR-005: Metadata providers as a pluggable interface
+Every metadata source implements one common provider trait in `core`.
+New providers are additive; never special-case one provider's shape into
+core scan/library logic.
+
+## ADR-006: Error handling
+- `core`: `thiserror`-derived error enums per module, no `anyhow`
+- `api` / `mariner`: `anyhow` at the boundary, converted to proper HTTP
+  error responses in `api`
+- No `unwrap()` / `expect()` outside `#[cfg(test)]` code
+
+## ADR-007: Licensing — dual MIT / Apache-2.0
+Standard Rust ecosystem convention. Keeps the project maximally reusable
+and signals real open source, not source-available-with-strings.
+`LICENSE-MIT` and `LICENSE-APACHE` both live at repo root.
+
+## ADR-008: Donations, not paywalls
+No feature ever sits behind a paywall in the core project. A donations
+link (GitHub Sponsors or Open Collective — pick one before Phase 1 ships)
+is the only monetization surface. This is a product-philosophy
+constraint, not a style preference.
+
+## ADR-009: Benchmarking discipline
+Every scanning / perf-sensitive task must be checked against the north
+star numbers (sub-3s scan of 10k files, ~20MB idle RAM) before being
+marked done. Record results in `docs/benchmarks.md`, not just in commit
+messages.
+
+## ADR-010: Agent + model
+Zed Agent Panel configured against DeepSeek via an OpenAI-compatible
+endpoint. `deepseek-v4-flash` is the default model; `deepseek-v4-pro` is
+reserved for architecturally tricky tasks. See AGENTS.md's "Working with
+Zed + DeepSeek" section for the current headless-automation limitation —
+`run.sh` cannot fully drive the agent the way Codex CLI or Claude Code
+scripts can, as of this writing.

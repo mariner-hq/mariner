@@ -1,0 +1,13 @@
+# Rust
+target/
+Cargo.lock
+
+# Environment
+.env
+
+# OS
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
