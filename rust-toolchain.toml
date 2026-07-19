@@ -1,0 +1,4 @@
+# Pin to a specific stable version once one is confirmed to work.
+# See https://rust-lang.github.io/rustup/overrides.html#toolchain-documentation
+[toolchain]
+channel = "stable"
