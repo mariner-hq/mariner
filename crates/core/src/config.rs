@@ -98,10 +98,7 @@ pub struct ServerConfig {
 
     /// TCP port to listen on.
     ///
-    /// Default: `8096` — deliberately matches Jellyfin's default port so
-    /// that port-forwarding instructions and reverse-proxy configs written
-    /// for Jellyfin are reusable for Mariner. If port collision on a shared
-    /// machine is a concern, change this before starting Mariner.
+    /// Default: `8096`. Change if port collision is a concern.
     #[serde(default = "default_port")]
     pub port: u16,
 }
