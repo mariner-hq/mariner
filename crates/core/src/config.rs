@@ -1,0 +1,639 @@
+//! Configuration system for Mariner.
+//!
+//! Config is resolved from three layers, in increasing precedence order
+//! (later layers override earlier ones):
+//!
+//! 1. **Built-in defaults** — hardcoded in [`Config::default()`] via
+//!    `Default` impls on each struct and field.
+//! 2. **TOML config file** — optional. If no explicit path is given,
+//!    `mariner.toml` in the current working directory is tried; if that
+//!    file does not exist, config falls through to defaults + env overrides
+//!    without error. An **explicit** path to a nonexistent file **is** an
+//!    error.
+//! 3. **Environment variables** — prefixed with `MARINER_`. Nested keys
+//!    use a **double underscore** (`__`) separator to disambiguate from
+//!    flat keys.
+//!
+//! ## Environment variable naming convention
+//!
+//! | Variable | Target field |
+//! |---|---|
+//! | `MARINER_SERVER__BIND_ADDRESS` | [`ServerConfig::bind_address`] |
+//! | `MARINER_SERVER__PORT` | [`ServerConfig::port`] |
+//! | `MARINER_LIBRARIES` | [`Config::libraries`] (colon-separated, like `$PATH`) |
+//! | `MARINER_DATABASE__PATH` | [`DatabaseConfig::path`] |
+//! | `MARINER_LOG_LEVEL` | [`Config::log_level`] (`trace`, `debug`, `info`, `warn`, `error`) |
+//!
+//! # Example
+//!
+//! ```toml
+//! # mariner.toml
+//! [server]
+//! bind_address = "0.0.0.0"
+//! port = 8096
+//!
+//! [database]
+//! path = "./data/mariner.db"
+//!
+//! libraries = ["/media/movies", "/media/tv"]
+//! log_level = "info"
+//! ```
+
+use serde::{Deserialize, Serialize};
+use std::net::{IpAddr, Ipv4Addr};
+use std::path::{Path, PathBuf};
+use std::str::FromStr;
+use thiserror::Error;
+
+// ---------------------------------------------------------------------------
+// Log level
+// ---------------------------------------------------------------------------
+
+/// Log verbosity level.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LogLevel {
+    Trace,
+    Debug,
+    #[default]
+    Info,
+    Warn,
+    Error,
+}
+
+impl FromStr for LogLevel {
+    type Err = ConfigError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s.to_lowercase().as_str() {
+            "trace" => Ok(Self::Trace),
+            "debug" => Ok(Self::Debug),
+            "info" => Ok(Self::Info),
+            "warn" => Ok(Self::Warn),
+            "error" => Ok(Self::Error),
+            _ => Err(ConfigError::InvalidEnvVar {
+                key: "MARINER_LOG_LEVEL".into(),
+                value: s.to_string(),
+                detail: "expected one of: trace, debug, info, warn, error".into(),
+            }),
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Sub-config structs
+// ---------------------------------------------------------------------------
+
+/// Server binding configuration.
+///
+/// Controls the address and port the HTTP server listens on.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct ServerConfig {
+    /// IP address to bind to.
+    ///
+    /// Default: `127.0.0.1` (loopback only — safe for development and
+    /// single-user setups; change to `0.0.0.0` for network-wide access).
+    #[serde(default = "default_bind_address")]
+    pub bind_address: IpAddr,
+
+    /// TCP port to listen on.
+    ///
+    /// Default: `8096` — deliberately matches Jellyfin's default port so
+    /// that port-forwarding instructions and reverse-proxy configs written
+    /// for Jellyfin are reusable for Mariner. If port collision on a shared
+    /// machine is a concern, change this before starting Mariner.
+    #[serde(default = "default_port")]
+    pub port: u16,
+}
+
+impl Default for ServerConfig {
+    fn default() -> Self {
+        Self {
+            bind_address: default_bind_address(),
+            port: default_port(),
+        }
+    }
+}
+
+fn default_bind_address() -> IpAddr {
+    IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1))
+}
+
+const fn default_port() -> u16 {
+    8096
+}
+
+/// Database configuration.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct DatabaseConfig {
+    /// Path to the SQLite database file.
+    ///
+    /// Default: `./data/mariner.db` — a relative path under `data/` in the
+    /// current working directory. Absolute paths are also accepted.
+    #[serde(default = "default_database_path")]
+    pub path: PathBuf,
+}
+
+impl Default for DatabaseConfig {
+    fn default() -> Self {
+        Self {
+            path: default_database_path(),
+        }
+    }
+}
+
+fn default_database_path() -> PathBuf {
+    PathBuf::from("./data/mariner.db")
+}
+
+// ---------------------------------------------------------------------------
+// Top-level config
+// ---------------------------------------------------------------------------
+
+/// Mariner configuration, resolved from three layers in precedence order
+/// (later layers override earlier ones):
+///
+/// 1. **Built-in defaults** — hardcoded in [`Config::default()`].
+/// 2. **TOML config file** — optional. If no explicit path is given,
+///    `mariner.toml` in the current working directory is tried; if that
+///    file does not exist, config falls through without error. An explicit
+///    path to a nonexistent file **is** an error.
+/// 3. **Environment variables** — prefixed with `MARINER_`. Nested keys
+///    use a double underscore (`__`) separator. See the [module-level
+///    documentation](self) for the full table.
+///
+/// Call [`Config::load`] to resolve all three layers and produce a final
+/// [`Config`].
+#[derive(Debug, Default, Clone, Deserialize, Serialize)]
+pub struct Config {
+    /// HTTP server binding.
+    #[serde(default)]
+    pub server: ServerConfig,
+
+    /// One or more library root paths on the filesystem.
+    ///
+    /// May be empty — that is valid at startup; the scanner (MAR-004)
+    /// will validate that these paths exist on disk when it runs.
+    #[serde(default)]
+    pub libraries: Vec<PathBuf>,
+
+    /// Database connection settings.
+    #[serde(default)]
+    pub database: DatabaseConfig,
+
+    /// Log verbosity level.
+    #[serde(default)]
+    pub log_level: LogLevel,
+}
+
+// ---------------------------------------------------------------------------
+// Error type
+// ---------------------------------------------------------------------------
+
+/// Errors that can occur while loading or resolving [`Config`].
+#[derive(Debug, Error)]
+pub enum ConfigError {
+    /// An explicitly-provided config file path does not exist on disk.
+    #[error("config file not found: {0}")]
+    FileNotFound(String),
+
+    /// The config file exists but could not be parsed as valid TOML.
+    #[error("failed to parse config file: {0}")]
+    ParseError(String),
+
+    /// An environment variable has a value that cannot be converted to the
+    /// expected type.
+    #[error("invalid environment variable {key}={value}: {detail}")]
+    InvalidEnvVar {
+        /// The variable name (e.g. `MARINER_SERVER__PORT`).
+        key: String,
+        /// The raw value found in the environment.
+        value: String,
+        /// A human-readable explanation of why it is invalid.
+        detail: String,
+    },
+}
+
+// ---------------------------------------------------------------------------
+// Public API
+// ---------------------------------------------------------------------------
+
+impl Config {
+    /// Resolve configuration from the three-layer precedence.
+    ///
+    /// - If `path` is `Some`, the file **must** exist — a missing file is
+    ///   an error.
+    /// - If `path` is `None`, the default `mariner.toml` in the current
+    ///   working directory is tried silently; if it is absent the config
+    ///   falls through to defaults + environment variables only.
+    ///
+    /// After any file values are loaded, environment variables prefixed
+    /// with `MARINER_` override the corresponding fields (see the
+    /// [module-level documentation](self) for the naming convention).
+    pub fn load(path: Option<&Path>) -> Result<Self, ConfigError> {
+        let mut config = Config::default();
+
+        match path {
+            Some(p) => {
+                let contents = std::fs::read_to_string(p)
+                    .map_err(|_| ConfigError::FileNotFound(p.display().to_string()))?;
+                let file_config: Config = toml::from_str(&contents)
+                    .map_err(|e| ConfigError::ParseError(e.to_string()))?;
+                config.merge(file_config);
+            }
+            None => {
+                let default_path = Path::new("mariner.toml");
+                if default_path.exists() {
+                    let contents = std::fs::read_to_string(default_path).map_err(|_| {
+                        ConfigError::FileNotFound(default_path.display().to_string())
+                    })?;
+                    let file_config: Config = toml::from_str(&contents)
+                        .map_err(|e| ConfigError::ParseError(e.to_string()))?;
+                    config.merge(file_config);
+                }
+                // File absent with no explicit path → not an error.
+            }
+        }
+
+        config.apply_env_overrides()?;
+        Ok(config)
+    }
+
+    /// Overwrite `self` fields with values from `other`.
+    ///
+    /// Because serde fills every field (using `Default` for anything
+    /// absent from the file), this is a straightforward copy. Env-var
+    /// overrides applied *after* this call ensure the env layer always
+    /// wins.
+    fn merge(&mut self, other: Config) {
+        self.server = other.server;
+        self.libraries = other.libraries;
+        self.database = other.database;
+        self.log_level = other.log_level;
+    }
+
+    /// Read `MARINER_`-prefixed environment variables and override the
+    /// corresponding fields.
+    fn apply_env_overrides(&mut self) -> Result<(), ConfigError> {
+        // ── server ──
+        if let Ok(val) = std::env::var("MARINER_SERVER__BIND_ADDRESS") {
+            self.server.bind_address = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_SERVER__BIND_ADDRESS".into(),
+                value: val,
+                detail: "invalid IP address (expected e.g. 127.0.0.1 or 0.0.0.0)".into(),
+            })?;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_SERVER__PORT") {
+            let port: u16 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_SERVER__PORT".into(),
+                value: val,
+                detail: "expected a valid TCP port number (0–65535)".into(),
+            })?;
+            // Reject port 0 as a binding convenience — 0 means
+            // OS-assigned ephemeral, which is confusing for a config
+            // value meant to be stable.
+            if port == 0 {
+                return Err(ConfigError::InvalidEnvVar {
+                    key: "MARINER_SERVER__PORT".into(),
+                    value: "0".into(),
+                    detail: "port must be between 1 and 65535".into(),
+                });
+            }
+            self.server.port = port;
+        }
+
+        // ── libraries ──
+        if let Ok(val) = std::env::var("MARINER_LIBRARIES") {
+            self.libraries = val
+                .split(':')
+                .filter(|s| !s.is_empty())
+                .map(PathBuf::from)
+                .collect();
+        }
+
+        // ── database ──
+        if let Ok(val) = std::env::var("MARINER_DATABASE__PATH") {
+            self.database.path = PathBuf::from(val);
+        }
+
+        // ── log level ──
+        if let Ok(val) = std::env::var("MARINER_LOG_LEVEL") {
+            self.log_level = val.parse()?;
+        }
+
+        Ok(())
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::env;
+    use std::io::Write;
+    use std::sync::{LazyLock, Mutex};
+
+    /// Serialises access to environment variables so that parallel test
+    /// threads don't race on `env::set_var` / `env::remove_var`, which
+    /// is documented as unsafe in a multi-threaded context.
+    static ENV_LOCK: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
+
+    /// All `MARINER_` env vars that the config system reads.
+    const MARINER_ENV_VARS: &[&str] = &[
+        "MARINER_SERVER__BIND_ADDRESS",
+        "MARINER_SERVER__PORT",
+        "MARINER_LIBRARIES",
+        "MARINER_DATABASE__PATH",
+        "MARINER_LOG_LEVEL",
+    ];
+
+    /// Create a temporary directory for test artifacts.
+    fn test_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("mariner_test_config_{}", name));
+        // Clean up any leftovers from a previous failed run.
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// Write a string to a file and return its path.
+    fn write_config(dir: &Path, filename: &str, contents: &str) -> PathBuf {
+        let path = dir.join(filename);
+        let mut f = std::fs::File::create(&path).unwrap();
+        write!(f, "{}", contents).unwrap();
+        path
+    }
+
+    /// Save all `MARINER_` env vars, remove them, run `f`, then restore.
+    /// This prevents parallel-test env-var pollution.
+    fn with_clean_env(f: impl FnOnce()) {
+        let _lock = ENV_LOCK.lock().unwrap();
+        let saved: Vec<(&str, Option<String>)> = MARINER_ENV_VARS
+            .iter()
+            .map(|k| (*k, env::var(k).ok()))
+            .collect();
+        for k in MARINER_ENV_VARS {
+            env::remove_var(k);
+        }
+        f();
+        for (k, v) in saved {
+            match v {
+                Some(v) => env::set_var(k, v),
+                None => env::remove_var(k),
+            }
+        }
+    }
+
+    /// Run a closure with a single temporary environment variable set
+    /// and all other `MARINER_` vars cleared. Restores everything after.
+    fn with_env_var(key: &str, value: &str, f: impl FnOnce()) {
+        let _lock = ENV_LOCK.lock().unwrap();
+        let saved_all: Vec<(&str, Option<String>)> = MARINER_ENV_VARS
+            .iter()
+            .map(|k| (*k, env::var(k).ok()))
+            .collect();
+        // Clear everything first.
+        for k in MARINER_ENV_VARS {
+            env::remove_var(k);
+        }
+        // Set the one we care about.
+        env::set_var(key, value);
+        f();
+        // Restore everything.
+        for (k, v) in saved_all {
+            match v {
+                Some(v) => env::set_var(k, v),
+                None => env::remove_var(k),
+            }
+        }
+    }
+
+    // ── 1. Defaults alone produce a valid Config ──
+
+    #[test]
+    fn test_defaults() {
+        with_clean_env(|| {
+            let config = Config::load(None).expect("defaults should produce a valid config");
+
+            assert_eq!(
+                config.server.bind_address,
+                IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1)),
+                "default bind address should be 127.0.0.1"
+            );
+            assert_eq!(config.server.port, 8096, "default port should be 8096");
+            assert!(
+                config.libraries.is_empty(),
+                "default libraries should be empty"
+            );
+            assert_eq!(
+                config.database.path,
+                PathBuf::from("./data/mariner.db"),
+                "default database path should be ./data/mariner.db"
+            );
+            assert_eq!(
+                config.log_level,
+                LogLevel::Info,
+                "default log level should be Info"
+            );
+        });
+    }
+
+    // ── 2. Config file overrides defaults ──
+
+    #[test]
+    fn test_config_file_overrides_defaults() {
+        with_clean_env(|| {
+            let dir = test_dir("config_file_overrides_defaults");
+            // Root-level keys MUST appear before any [section] header in TOML,
+            // otherwise they are parsed as belonging to the last opened table.
+            let toml = r#"libraries = ["/media/movies"]
+log_level = "debug"
+
+[server]
+bind_address = "0.0.0.0"
+port = 8080
+
+[database]
+path = "./custom/mariner.db"
+"#;
+            let path = write_config(&dir, "mariner.toml", toml);
+
+            let config =
+                Config::load(Some(&path)).expect("valid config file should load successfully");
+
+            assert_eq!(
+                config.server.bind_address,
+                IpAddr::V4(Ipv4Addr::new(0, 0, 0, 0))
+            );
+            assert_eq!(config.server.port, 8080);
+            assert_eq!(config.libraries, vec![PathBuf::from("/media/movies")]);
+            assert_eq!(config.database.path, PathBuf::from("./custom/mariner.db"));
+            assert_eq!(config.log_level, LogLevel::Debug);
+        });
+    }
+
+    // ── 3. Env var overrides a config file value ──
+
+    #[test]
+    fn test_env_var_overrides_config_file() {
+        let dir = test_dir("env_var_overrides_config_file");
+        let toml = r#"
+[server]
+port = 8080
+"#;
+        let path = write_config(&dir, "mariner.toml", toml);
+
+        with_env_var("MARINER_SERVER__PORT", "9999", || {
+            let config = Config::load(Some(&path)).expect("load should succeed");
+
+            // Port should be the env value, not the file value.
+            assert_eq!(config.server.port, 9999);
+            // Other fields should still come from the file / defaults.
+            assert_eq!(
+                config.server.bind_address,
+                IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1))
+            );
+        });
+    }
+
+    // ── 4. Malformed TOML returns ConfigError, not a panic ──
+
+    #[test]
+    fn test_malformed_toml_returns_error() {
+        with_clean_env(|| {
+            let dir = test_dir("malformed_toml_returns_error");
+            let path = write_config(&dir, "broken.toml", "[[server]]\nport = broken");
+
+            let err = Config::load(Some(&path)).unwrap_err();
+            match err {
+                ConfigError::ParseError(msg) => {
+                    assert!(
+                        !msg.is_empty(),
+                        "parse error message should describe the problem"
+                    );
+                    // It should mention something about the broken content.
+                    assert!(
+                        msg.contains("expected")
+                            || msg.contains("invalid")
+                            || msg.contains("break"),
+                        "parse error message should hint at the location or cause: got {msg:?}"
+                    );
+                }
+                other => panic!("expected ParseError, got {other:?}"),
+            }
+        });
+    }
+
+    // ── 5. Explicit path to nonexistent file returns ConfigError ──
+
+    #[test]
+    fn test_explicit_path_nonexistent_returns_error() {
+        with_clean_env(|| {
+            let dir = test_dir("explicit_path_nonexistent_returns_error");
+            let nonexistent = dir.join("does_not_exist.toml");
+
+            let err = Config::load(Some(&nonexistent)).unwrap_err();
+            match err {
+                ConfigError::FileNotFound(msg) => {
+                    assert!(
+                        msg.contains("does_not_exist.toml"),
+                        "error message should mention the path: got {msg:?}"
+                    );
+                }
+                other => panic!("expected FileNotFound, got {other:?}"),
+            }
+        });
+    }
+
+    // ── 6. Invalid env var value returns ConfigError, not a panic ──
+
+    #[test]
+    fn test_env_var_invalid_value_returns_error() {
+        with_env_var("MARINER_SERVER__PORT", "notanumber", || {
+            let err = Config::load(None).unwrap_err();
+            match err {
+                ConfigError::InvalidEnvVar { key, value, .. } => {
+                    assert_eq!(key, "MARINER_SERVER__PORT");
+                    assert_eq!(value, "notanumber");
+                }
+                other => panic!("expected InvalidEnvVar, got {other:?}"),
+            }
+        });
+    }
+
+    #[test]
+    fn test_env_var_invalid_log_level_returns_error() {
+        with_env_var("MARINER_LOG_LEVEL", "superverbose", || {
+            let err = Config::load(None).unwrap_err();
+            match err {
+                ConfigError::InvalidEnvVar { key, value, .. } => {
+                    assert_eq!(key, "MARINER_LOG_LEVEL");
+                    assert_eq!(value, "superverbose");
+                }
+                other => panic!("expected InvalidEnvVar, got {other:?}"),
+            }
+        });
+    }
+
+    // ── 7. No explicit path and no default file → no error ──
+
+    #[test]
+    fn test_no_default_file_no_error() {
+        with_clean_env(|| {
+            // Don't create mariner.toml in the cwd. The load should succeed
+            // with pure defaults.
+            let config = Config::load(None).expect("no config file should not be an error");
+            assert_eq!(config.server.port, 8096);
+            assert!(config.libraries.is_empty());
+        });
+    }
+
+    // ── 8. Libraries via env var (colon-separated) ──
+
+    #[test]
+    fn test_libraries_via_env_var() {
+        with_env_var(
+            "MARINER_LIBRARIES",
+            "/media/movies:/media/tv:/media/music",
+            || {
+                let config = Config::load(None).expect("load should succeed");
+                assert_eq!(
+                    config.libraries,
+                    vec![
+                        PathBuf::from("/media/movies"),
+                        PathBuf::from("/media/tv"),
+                        PathBuf::from("/media/music"),
+                    ]
+                );
+            },
+        );
+    }
+
+    // ── 9. Partial config file — unspecified fields keep defaults ──
+
+    #[test]
+    fn test_partial_config_file_keeps_defaults_for_missing_fields() {
+        with_clean_env(|| {
+            let dir = test_dir("partial_config_file_keeps_defaults");
+            let toml = r#"[server]
+port = 9000
+"#;
+            let path = write_config(&dir, "partial.toml", toml);
+
+            let config = Config::load(Some(&path)).expect("partial config should load");
+            // port came from the file
+            assert_eq!(config.server.port, 9000);
+            // bind_address should still be the default
+            assert_eq!(
+                config.server.bind_address,
+                IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1))
+            );
+            // log_level should be the default
+            assert_eq!(config.log_level, LogLevel::Info);
+        });
+    }
+}
