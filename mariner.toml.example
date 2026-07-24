@@ -1,0 +1,33 @@
+# =============================================================================
+# Mariner configuration — copy this to mariner.toml and edit for your local
+# environment.  mariner.toml is gitignored; this example is the reference.
+#
+# Three-layer precedence (later overrides earlier):
+#   1. Built-in defaults (hardcoded)
+#   2. mariner.toml          ← you are here
+#   3. MARINER_* env vars    (double-underscore for nested keys)
+#
+# See crates/core/src/config.rs for the full env-var mapping table.
+# =============================================================================
+
+[server]
+# IP address to bind to.
+# Default: 127.0.0.1  (change to 0.0.0.0 for network-wide access)
+bind_address = "127.0.0.1"
+
+# TCP port.
+# Default: 8096  (matches Jellyfin's default for config compatibility)
+port = 8096
+
+# One or more library root paths.
+# Default: empty (the scanner will validate these exist when it runs)
+libraries = ["/media/movies", "/media/tv"]
+
+[database]
+# Path to the SQLite database file.
+# Default: ./data/mariner.db
+path = "./data/mariner.db"
+
+# Log verbosity level.  One of: trace, debug, info, warn, error
+# Default: info
+log_level = "info"

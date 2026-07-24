@@ -6,12 +6,19 @@ Run `cargo fmt --all` before every commit.
 
 ## ADR-001: Workspace structure
 Cargo workspace, three crates:
-  crates/core    — scanning, metadata providers, library domain model
+  crates/core    — package `mariner-core`, scanning, metadata, library domain model
   crates/api     — Axum HTTP layer, streaming, OpenAPI
   crates/mariner — binary crate, wires everything into one executable
 Single binary output is the north star — `cargo build --release` at the
 workspace root must produce one runnable artifact. Nothing gets a second
 binary target without a new ADR.
+
+> **Naming note**: The `crates/core` directory's *package* name is
+> `mariner-core`, not `core`. A crate named `core` shadows Rust's standard
+> `::core` library in doc-test compilation and breaks macros that generate
+> absolute paths like `::core::fmt::...` (e.g. `thiserror`). Always refer to
+> this crate as `mariner-core` in dependency declarations.
+
 
 ## ADR-002: Web framework — Axum
 Chosen over Actix-web for tighter tokio/tower integration (needed for
