@@ -74,3 +74,23 @@ reserved for architecturally tricky tasks. See AGENTS.md's "Working with
 Zed + DeepSeek" section for the current headless-automation limitation —
 `run.sh` cannot fully drive the agent the way Codex CLI or Claude Code
 scripts can, as of this writing.
+
+## ADR-011: Human-in-the-loop
+Don't ever do critical actions without getting an explicit confirmation
+such actions include (and not limited to):
+- Manipulating data (database, caching server, etc...).
+- Accessing prod (via SSH or such).
+- Committing code to the repository.
+
+## ADR-012: Documentation
+Keep your in-code comments short and to the point without losing context,
+it is acceptable to writer longer in-code comments if those are needed, but
+do prefer shorter versions of your desciprionts.
+Refrain from mentioning other brands (tools and services) unless it's 100% needed,
+even then, do mention them in the docs (md files), but not in the in-code comments, again, unless needed.
+
+## ADR-013: Testing is mandatory
+Even when a task does not strictly mentions testing, it is mandatory to write
+solid test cases for all the happy flows and edge cases with proper titles unless you strongly
+believe tests are not needed, in such cases request permission to drop the tests and only
+do so once approved.
