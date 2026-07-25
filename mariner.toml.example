@@ -16,8 +16,8 @@
 bind_address = "127.0.0.1"
 
 # TCP port.
-# Default: 8096  (matches Jellyfin's default for config compatibility)
-port = 8096
+# Default: 7797
+port = 7797
 
 # One or more library root paths.
 # Default: empty (the scanner will validate these exist when it runs)
