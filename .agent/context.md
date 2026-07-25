@@ -25,7 +25,7 @@ Three-layer precedence (later overrides earlier):
 ### Config struct covers:
 - **Server** — bind address (default `127.0.0.1`) and port (default `8096`,
   matching Jellyfin's default for config compatibility)
-- **Libraries** — `Vec<PathBuf>`, empty by default; colon-separated via env var
+- **Libraries** — `Vec<PathBuf>`, empty by default; semicolon-separated via env var
 - **Database** — path (default `./data/mariner.db`)
 - **Log level** — enum `LogLevel` (default `Info`)
 
