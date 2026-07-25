@@ -20,7 +20,7 @@
 //! |---|---|
 //! | `MARINER_SERVER__BIND_ADDRESS` | [`ServerConfig::bind_address`] |
 //! | `MARINER_SERVER__PORT` | [`ServerConfig::port`] |
-//! | `MARINER_LIBRARIES` | [`Config::libraries`] (colon-separated, like `$PATH`) |
+//! | `MARINER_LIBRARIES` | [`Config::libraries`] (semicolon-separated, e.g. `/media/movies;/media/tv`) |
 //! | `MARINER_DATABASE__PATH` | [`DatabaseConfig::path`] |
 //! | `MARINER_LOG_LEVEL` | [`Config::log_level`] (`trace`, `debug`, `info`, `warn`, `error`) |
 //!
@@ -302,8 +302,10 @@ impl Config {
 
         // ── libraries ──
         if let Ok(val) = std::env::var("MARINER_LIBRARIES") {
+            // Use `;` as the delimiter — `:` is part of Windows drive letters
+            // (e.g. `C:\Movies`) and would split incorrectly.
             self.libraries = val
-                .split(':')
+                .split(';')
                 .filter(|s| !s.is_empty())
                 .map(PathBuf::from)
                 .collect();
@@ -589,13 +591,13 @@ port = 8080
         });
     }
 
-    // ── 8. Libraries via env var (colon-separated) ──
+    // ── 8. Libraries via env var (semicolon-separated) ──
 
     #[test]
     fn test_libraries_via_env_var() {
         with_env_var(
             "MARINER_LIBRARIES",
-            "/media/movies:/media/tv:/media/music",
+            "/media/movies;/media/tv;/media/music",
             || {
                 let config = Config::load(None).expect("load should succeed");
                 assert_eq!(
