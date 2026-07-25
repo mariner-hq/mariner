@@ -30,7 +30,7 @@
 //! # mariner.toml
 //! [server]
 //! bind_address = "0.0.0.0"
-//! port = 8096
+//! port = 7797
 //!
 //! [database]
 //! path = "./data/mariner.db"
@@ -98,7 +98,7 @@ pub struct ServerConfig {
 
     /// TCP port to listen on.
     ///
-    /// Default: `8096`. Change if port collision is a concern.
+    /// Default: `7797`. Change if port collision is a concern.
     #[serde(default = "default_port")]
     pub port: u16,
 }
@@ -117,7 +117,7 @@ fn default_bind_address() -> IpAddr {
 }
 
 const fn default_port() -> u16 {
-    8096
+    7797
 }
 
 /// Database configuration.
@@ -423,7 +423,7 @@ mod tests {
                 IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1)),
                 "default bind address should be 127.0.0.1"
             );
-            assert_eq!(config.server.port, 8096, "default port should be 8096");
+            assert_eq!(config.server.port, 7797, "default port should be 7797");
             assert!(
                 config.libraries.is_empty(),
                 "default libraries should be empty"
@@ -586,7 +586,7 @@ port = 8080
             // Don't create mariner.toml in the cwd. The load should succeed
             // with pure defaults.
             let config = Config::load(None).expect("no config file should not be an error");
-            assert_eq!(config.server.port, 8096);
+            assert_eq!(config.server.port, 7797);
             assert!(config.libraries.is_empty());
         });
     }
