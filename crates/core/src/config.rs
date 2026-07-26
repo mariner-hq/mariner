@@ -23,6 +23,7 @@
 //! | `MARINER_LIBRARIES` | [`Config::libraries`] (semicolon-separated, e.g. `/media/movies;/media/tv`) |
 //! | `MARINER_DATABASE__PATH` | [`DatabaseConfig::path`] |
 //! | `MARINER_LOG_LEVEL` | [`Config::log_level`] (`trace`, `debug`, `info`, `warn`, `error`) |
+//! | `MARINER_TMDB__ACCESS_TOKEN` | [`Config::tmdb_access_token`] (TMDb API Read Access Token) |
 //!
 //! # Example
 //!
@@ -181,6 +182,18 @@ pub struct Config {
     /// Log verbosity level.
     #[serde(default)]
     pub log_level: LogLevel,
+
+    /// TMDb API Read Access Token (Bearer token).
+    ///
+    /// If set, the TMDb metadata provider will be available. Requests are
+    /// authenticated via `Authorization: Bearer <token>`, the recommended
+    /// default auth method per TMDb docs.
+    ///
+    /// Source: <https://developer.themoviedb.org/docs/authentication-application>
+    ///
+    /// Environment variable: `MARINER_TMDB__ACCESS_TOKEN`
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tmdb_access_token: Option<String>,
 }
 
 // ---------------------------------------------------------------------------
@@ -267,6 +280,7 @@ impl Config {
         self.libraries = other.libraries;
         self.database = other.database;
         self.log_level = other.log_level;
+        self.tmdb_access_token = other.tmdb_access_token;
     }
 
     /// Read `MARINER_`-prefixed environment variables and override the
@@ -319,6 +333,11 @@ impl Config {
         // ── log level ──
         if let Ok(val) = std::env::var("MARINER_LOG_LEVEL") {
             self.log_level = val.parse()?;
+        }
+
+        // ── tmdb access token ──
+        if let Ok(val) = std::env::var("MARINER_TMDB__ACCESS_TOKEN") {
+            self.tmdb_access_token = Some(val);
         }
 
         Ok(())
