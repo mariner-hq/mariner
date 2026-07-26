@@ -1,6 +1,6 @@
 # Codebase Context
 
-Last updated: 2026-07-26 (post-review fixes: UNIQUE(name), RETURNING, updated_at, Error handling)
+Last updated: 2026-07-26 (post-review MAR-004: symlink-to-dir fix, consistent mtime error handling, spawn_blocking note)
 
 ## Current state
 Cargo workspace with three member crates bootstrapped:
@@ -109,7 +109,60 @@ functions; they never write SQL directly.
 ### Error type (`error.rs`)
 - `ModelError` — `thiserror` enum with per-entity NotFound variants + InvalidLibraryType + DatabaseError
 
-### Integration test (`models/mod.rs` — `integration_tests`)
+## Scanner engine (`crates/core/src/scanner.rs`)
+
+MAR-004: First-scan-only filesystem scanner. Walks a library's root path
+recursively, filters by extension per library type, and inserts new files
+into `media_items`.
+
+### Extension lists (hardcoded, per library type)
+- **Movie / Tv**: `mp4`, `mkv`, `avi`, `mov`, `wmv`, `flv`, `webm`, `m4v`
+- **Music**: `mp3`, `flac`, `wav`, `aac`, `ogg`, `wma`, `m4a`, `opus`
+- **Other**: empty (no automatic matching)
+
+### Entry point
+- `scan_library(library: &Library, root_path: &Path, pool: &SqlitePool) -> Result<ScanReport, ScanError>`
+  - Validates the root path exists and is a directory
+  - Preloads all known paths for the library via `media_item::find_paths_by_library_id()`
+    (one bulk SELECT instead of N per-file DB lookups)
+  - Internally split: `walk_directory` (iterative DFS), `handle_entry` (dotfile
+    check, symlink-aware dir detection), `handle_file` (extension check,
+    metadata read, DB insert)
+  - Follows symlinks to directories (`path.is_dir()` follows symlinks, unlike
+    `DirEntry::file_type().is_dir()`)
+  - Tracks canonicalised paths to detect symlink loops
+  - Per-file issues accumulate into `ScanReport.issues` (`Vec<ScanIssue>`);
+    single failures do not abort
+
+### Known limitation (pre-MAR-013)
+- All filesystem calls (canonicalize, read_dir, metadata) are sync inside
+  async fn. A `TODO(MAR-013)` comment in `scan_library` marks this for
+  wrapping in `tokio::task::spawn_blocking` before the Axum server goes live.
+
+### Explicitly NOT done (deferred to MAR-005)
+- Change detection for already-known files (size/mtime comparison)
+- Any deletion or "missing file" handling
+- Metadata fetching
+
+### ScanReport / ScanIssue
+- `files_found`: total matching files on disk
+- `files_inserted`: newly inserted rows
+- `files_skipped`: already in DB (or duplicate caught by UNIQUE constraint)
+- `issues: Vec<ScanIssue>` — structured per-entry issue: `path` + `message`
+
+### Tests
+- Extension filtering for movie, music, and other library types
+- Hidden files/directories are skipped
+- Second scan does not insert duplicates
+- Unreadable directory is recorded as an error; rest of scan completes
+- Two libraries scanning the same directory don't cross-contaminate
+- Nonexistent root path and file-as-root-path return `InvalidLibraryPath`
+- Symlink loop does not cause infinite loop
+- Symlink-to-directory is traversed (NAS-mount pattern)
+
+`tempfile` added as core dev-dependency for temporary directory fixtures.
+
+Integration test (`models/mod.rs` — `integration_tests`)
 - `metadata_override_does_not_destroy_provider_values` — cross-table contract test
   (proves original provider values survive an override)
 

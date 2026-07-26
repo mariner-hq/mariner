@@ -11,4 +11,5 @@ toml = "0.8"
 
 [dev-dependencies]
 sqlx = { workspace = true, features = ["migrate", "macros"] }
+tempfile = "3"
 tokio = { version = "1", features = ["rt", "macros"] }

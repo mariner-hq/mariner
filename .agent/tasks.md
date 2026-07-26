@@ -2,106 +2,9 @@
 
 ## Active
 
-MAR-004 is the next pending task.
+—
 
 ## Backlog
-
-### MAR-004: Filesystem scanner engine — pending
-
-**Context**
-
-MAR-003 defines `libraries` and `media_items`. This task builds the
-engine that walks a library's root path(s) (from `Config.libraries`) and
-populates `media_items` with what it finds. It does not fetch metadata
-and does not yet handle files disappearing or changing — those are
-MAR-006+ and MAR-005 respectively. This is the first scan only: discover
-files, record them.
-
-**Description**
-
-1. Add a scanner module in `mariner-core` (e.g. `src/scanner.rs`) with an
-   async `scan_library(library: &Library, pool: &SqlitePool) -> Result<ScanReport, ScanError>`
-   or similar shape — pick a signature that fits how `mariner` will call
-   it, but keep the scanner itself free of any HTTP/Axum concerns.
-2. Walk the library's root path recursively. Filter by extension
-   according to the library's `type` (movie/tv → video extensions;
-   music → audio extensions) — use a small hardcoded extension list per
-   type; don't reach for a media-detection crate here, that's more
-   machinery than this task needs.
-3. Skip hidden files/directories (dotfiles) and skip symlink loops —
-   don't follow a symlink back into an already-visited directory.
-4. For each discovered file not already in `media_items` (per the
-   `UNIQUE(library_id, path)` constraint from MAR-003), insert a row with
-   its path, size, and mtime (Unix seconds, per MAR-003's convention).
-5. Return a `ScanReport` (or similar) summarizing what happened — files
-   found, files newly inserted, files skipped, errors encountered per
-   file (a single unreadable file should not abort the whole scan — log
-   and continue, per-file errors accumulate into the report rather than
-   propagating as a hard failure).
-
-**Design decisions**
-
-- **This task only handles new files.** If a file is already in
-  `media_items` (same `library_id` + `path`), leave its row untouched —
-  don't check whether its size/mtime changed. That comparison, and what
-  to do about it, is MAR-005's job. Keep this task's logic to "is this
-  path already a row: yes → skip, no → insert."
-- **No deletions of any kind in this task.** A file that's no longer on
-  disk but still has a `media_items` row is not this task's concern —
-  don't remove rows for missing files here. That's a genuinely
-  destructive operation and belongs in MAR-005, which is designing a
-  deliberate (non-silent) approach for it (per ADR-011).
-- **A single unreadable file/directory (permission denied, broken
-  symlink) should not fail the whole scan.** Record it in the scan
-  report's error list and continue to the next entry.
-
-**Out of scope for MAR-004**
-
-- Any change-detection logic for already-known files — MAR-005
-- Any deletion or "missing file" handling — MAR-005
-- Metadata fetching — MAR-006 onward
-- File watching / live monitoring — not currently planned at all
-- Content hashing for duplicate/move detection — not in scope
-
-**Acceptance criteria**
-
-- [ ] `cargo build --workspace`, `clippy -D warnings`, and
-      `fmt -- --check` all pass
-- [ ] Named tests (ADR-013) covering, using a temp directory fixture:
-  - [ ] A library with a mix of matching and non-matching extensions only
-        inserts rows for the matching ones
-  - [ ] Hidden files/directories are skipped
-  - [ ] Running the scan twice on an unchanged directory does not insert
-        duplicate rows (the `UNIQUE(library_id, path)` constraint holds,
-        and the scanner itself doesn't even attempt a duplicate insert)
-  - [ ] A file in a subdirectory the scanner can't read (simulate
-        permission denial) is recorded as an error in the scan report,
-        and the rest of the scan still completes
-  - [ ] Two different libraries scanning overlapping directory
-        structures don't cross-contaminate each other's `media_items`
-        rows
-- [ ] `.agent/context.md` updated describing the scanner's location,
-      what it does and explicitly does not do yet (change detection,
-      deletion handling), and the extension-list approach per library
-      type
-- [ ] Nothing under "Out of scope" implemented
-- [ ] In-code comments stay short (ADR-012); no need to name TMDb/TVDb/
-      any external service anywhere in this task's code, since none of
-      that is touched yet
-
-**Key constraints from existing ADRs**
-
-- ADR-006: `thiserror` for `ScanError`, no `anyhow` in `mariner-core`
-- ADR-011: no deletion logic in this task, full stop
-- ADR-013: the test list above is mandatory unless you request and get
-  explicit permission to drop one
-
-**Dependencies**
-
-- MAR-003 (`libraries`, `media_items` schema, the uniqueness constraint)
-- MAR-002 (`Config.libraries` supplies the paths to scan)
-
----
 
 ### MAR-005: File change detection / incremental rescans — pending
 
@@ -312,3 +215,4 @@ external provider happen in this task.
 - MAR-002: Core configuration system
 - MAR-003: SQLite schema design (media, users, libraries)
 - MAR-003-1: Codify repository-pattern convention (ADR-014)
+- MAR-004: File system scanner
