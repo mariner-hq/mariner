@@ -1,0 +1,9 @@
+[package]
+name = "scan-bench"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+mariner-core = { path = "../core" }
+sqlx = { workspace = true, features = ["migrate", "macros"] }
+tokio = { version = "1", features = ["rt", "macros", "fs", "time"] }

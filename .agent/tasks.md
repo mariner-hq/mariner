@@ -2,9 +2,6 @@
 
 ## Active
 
-—
-
-## Backlog
 ### MAR-006: Metadata provider interface (pluggable agents) — pending
 
 **Context**
@@ -91,6 +88,8 @@ external provider happen in this task.
   parallel with MAR-004/005, though it'll integrate with `media_metadata`
   (MAR-003) once MAR-011 (metadata cache layer) wires it in
 
+
+## Backlog
 - MAR-007: TMDb integration
 - MAR-008: TVDb integration
 - MAR-009: MusicBrainz integration

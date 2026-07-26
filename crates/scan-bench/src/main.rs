@@ -1,0 +1,566 @@
+//! Mariner Scanner Benchmark — real-world filesystem scan test.
+//!
+//! Usage:
+//!   cargo run --bin scan-bench -- [OPTIONS]
+//!
+//! Options:
+//!   -c, --config PATH    Path to mariner.toml (default: tries mariner.toml in CWD)
+//!   -m, --movies PATH    Movie library root path (repeatable, overrides config)
+//!   -t, --tv PATH        TV library root path (repeatable, overrides config)
+//!   -u, --music PATH     Music library root path (repeatable, overrides config)
+//!   -d, --db PATH        Database file path (overrides config)
+//!
+//! If no --movies/--tv/--music flags are given, the tool falls back to
+//! `config.libraries` (plain paths, treated as Movie type).
+
+use mariner_core::config::Config;
+use mariner_core::models::{self, library, media_item, Library, LibraryType, NewLibrary};
+use mariner_core::scanner::{scan_library, ScanError, ScanReport};
+use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
+use sqlx::SqlitePool;
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+// ---------------------------------------------------------------------------
+// CLI argument parsing (no external dep — keep it lightweight)
+// ---------------------------------------------------------------------------
+
+#[derive(Debug)]
+struct Args {
+    config_path: Option<PathBuf>,
+    movies: Vec<PathBuf>,
+    tv: Vec<PathBuf>,
+    music: Vec<PathBuf>,
+    db_path: Option<PathBuf>,
+}
+
+fn parse_args() -> Args {
+    let mut args = std::env::args().skip(1).peekable();
+    let mut config_path = None;
+    let mut movies = Vec::new();
+    let mut tv = Vec::new();
+    let mut music = Vec::new();
+    let mut db_path = None;
+
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "-c" | "--config" => {
+                config_path = args.next().map(PathBuf::from);
+            }
+            "-m" | "--movies" => {
+                if let Some(p) = args.next() {
+                    movies.push(PathBuf::from(p));
+                }
+            }
+            "-t" | "--tv" => {
+                if let Some(p) = args.next() {
+                    tv.push(PathBuf::from(p));
+                }
+            }
+            "-u" | "--music" => {
+                if let Some(p) = args.next() {
+                    music.push(PathBuf::from(p));
+                }
+            }
+            "-d" | "--db" => {
+                db_path = args.next().map(PathBuf::from);
+            }
+            other => {
+                eprintln!("  WARN  Unknown flag: {other}");
+            }
+        }
+    }
+
+    Args {
+        config_path,
+        movies,
+        tv,
+        music,
+        db_path,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Library definitions derived from CLI + config
+// ---------------------------------------------------------------------------
+
+/// A single library to be scanned.
+#[derive(Debug)]
+struct LibraryTarget {
+    name: String,
+    root: PathBuf,
+    lib_type: LibraryType,
+}
+
+fn resolve_libraries(args: &Args, config: &Config) -> Vec<LibraryTarget> {
+    let mut targets: Vec<LibraryTarget> = Vec::new();
+
+    // CLI flags take precedence.
+    for path in &args.movies {
+        let name = dir_name(path, "Movies");
+        targets.push(LibraryTarget {
+            name,
+            root: path.clone(),
+            lib_type: LibraryType::Movie,
+        });
+    }
+    for path in &args.tv {
+        let name = dir_name(path, "TV Shows");
+        targets.push(LibraryTarget {
+            name,
+            root: path.clone(),
+            lib_type: LibraryType::Tv,
+        });
+    }
+    for path in &args.music {
+        let name = dir_name(path, "Music");
+        targets.push(LibraryTarget {
+            name,
+            root: path.clone(),
+            lib_type: LibraryType::Music,
+        });
+    }
+
+    // Fall back to config.libraries if no CLI flags given.
+    if targets.is_empty() {
+        for path in &config.libraries {
+            let name = dir_name(path, "Library");
+            targets.push(LibraryTarget {
+                name,
+                root: path.clone(),
+                lib_type: LibraryType::Movie, // best guess
+            });
+        }
+    }
+
+    targets
+}
+
+fn dir_name(path: &Path, fallback: &str) -> String {
+    path.file_name()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_else(|| fallback.to_owned())
+}
+
+// ---------------------------------------------------------------------------
+// Database initialisation (same pattern as mariner/src/db.rs)
+// ---------------------------------------------------------------------------
+
+static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("../../migrations");
+
+async fn init_pool(path: &Path) -> Result<SqlitePool, String> {
+    if let Some(parent) = path.parent() {
+        tokio::fs::create_dir_all(parent)
+            .await
+            .map_err(|e| format!("failed to create DB parent dirs: {e}"))?;
+    }
+
+    let pool = SqlitePoolOptions::new()
+        .connect_with(
+            SqliteConnectOptions::new()
+                .filename(path)
+                .create_if_missing(true),
+        )
+        .await
+        .map_err(|e| format!("failed to connect to DB: {e}"))?;
+
+    MIGRATOR
+        .run(&pool)
+        .await
+        .map_err(|e| format!("migration failed: {e}"))?;
+
+    Ok(pool)
+}
+
+/// Ensure a Library row exists in the DB (create if missing), return it.
+async fn ensure_library(pool: &SqlitePool, target: &LibraryTarget) -> Result<Library, String> {
+    match library::find_by_name(pool, &target.name).await {
+        Ok(lib) => {
+            println!(
+                "  DB    Library '{}' (id={}, {:?}) — already exists",
+                lib.name, lib.id, lib.r#type
+            );
+            Ok(lib)
+        }
+        Err(models::ModelError::LibraryNotFound(_)) => {
+            let now = now_secs();
+            let new_lib = NewLibrary {
+                name: target.name.clone(),
+                r#type: target.lib_type,
+                created_at: now,
+                updated_at: now,
+            };
+            let lib = library::insert(pool, &new_lib)
+                .await
+                .map_err(|e| format!("failed to insert library '{}': {e}", target.name))?;
+            println!(
+                "  DB    Library '{}' (id={}, {:?}) — created",
+                lib.name, lib.id, lib.r#type
+            );
+            Ok(lib)
+        }
+        Err(e) => Err(format!(
+            "failed to find/create library '{}': {e}",
+            target.name
+        )),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Scanner pre-run: count existing media items for the library
+// ---------------------------------------------------------------------------
+
+async fn count_media_items(pool: &SqlitePool, library_id: i64) -> Result<usize, String> {
+    let preloads = media_item::find_scan_preload_by_library_id(pool, library_id)
+        .await
+        .map_err(|e| format!("failed to preload items for count: {e}"))?;
+    Ok(preloads.len())
+}
+
+// ---------------------------------------------------------------------------
+// Timestamp helper
+// ---------------------------------------------------------------------------
+
+fn now_secs() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64
+}
+
+fn fmt_duration(dur: std::time::Duration) -> String {
+    let total_ms = dur.as_millis();
+    if total_ms < 1000 {
+        format!("{total_ms} ms")
+    } else if total_ms < 60_000 {
+        let secs = total_ms as f64 / 1000.0;
+        format!("{secs:.2} s")
+    } else {
+        let secs = total_ms as f64 / 1000.0;
+        let mins = secs / 60.0;
+        format!("{mins:.2} min ({secs:.0} s)")
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Per-library benchmark
+// ---------------------------------------------------------------------------
+
+async fn benchmark_library(
+    pool: &SqlitePool,
+    lib: &Library,
+    target: &LibraryTarget,
+    existing_count: usize,
+) -> Result<ScanReport, ScanError> {
+    eprintln!();
+    eprintln!("╔════════════════════════════════════════════════════════════╗");
+    eprintln!("║  Scanning: {:<51} ║", target.name);
+    eprintln!("║  Path:     {:<51} ║", target.root.display());
+    eprintln!("║  Type:     {:<51} ║", format!("{:?}", target.lib_type));
+    eprintln!(
+        "║  Existing: {:<51} ║",
+        format!("{existing_count} media items in DB")
+    );
+    eprintln!("╚════════════════════════════════════════════════════════════╝");
+
+    let start = Instant::now();
+
+    let report = scan_library(lib, &target.root, pool).await?;
+
+    let elapsed = start.elapsed();
+
+    // Compute throughput.
+    let total_processed = report.files_found.max(1);
+    let files_per_sec = total_processed as f64 / elapsed.as_secs_f64();
+
+    eprintln!();
+    eprintln!("  ┌─ Scan Results ─────────────────────────────────────────────");
+    eprintln!("  │  Duration:          {:>15}", fmt_duration(elapsed));
+    eprintln!("  │  Throughput:        {:>15.0} files/sec", files_per_sec);
+    eprintln!("  │────────────────────────────────────────────────────────────");
+    eprintln!("  │  Files found:       {:>15}", report.files_found);
+    eprintln!("  │  Files inserted:    {:>15}", report.files_inserted);
+    eprintln!("  │  Files skipped:     {:>15}", report.files_skipped);
+    eprintln!("  │  Files updated:     {:>15}", report.files_updated);
+    eprintln!(
+        "  │  Files marked miss: {:>15}",
+        report.files_marked_missing
+    );
+    eprintln!("  │  Files reappeared:  {:>15}", report.files_reappeared);
+    eprintln!("  │────────────────────────────────────────────────────────────");
+
+    if report.issues.is_empty() {
+        eprintln!("  │  Issues:            0 — clean scan");
+    } else {
+        eprintln!("  │  Issues:            {:>15}", report.issues.len());
+        // Show first 10 issues inline.
+        let max_show = report.issues.len().min(10);
+        for (i, issue) in report.issues.iter().enumerate().take(max_show) {
+            eprintln!("  │    {:<2}. {} — {}", i + 1, issue.path, issue.message);
+        }
+        if report.issues.len() > 10 {
+            eprintln!("  │    ... and {} more", report.issues.len() - 10);
+        }
+    }
+
+    eprintln!("  └────────────────────────────────────────────────────────────");
+    eprintln!();
+
+    Ok(report)
+}
+
+// ---------------------------------------------------------------------------
+// Post-scan summary: aggregate stats across libraries
+// ---------------------------------------------------------------------------
+
+#[derive(Default)]
+struct BenchSummary {
+    libraries: Vec<(String, LibraryType, ScanReport, std::time::Duration)>,
+    db_path: PathBuf,
+}
+
+fn print_grand_summary(summary: &BenchSummary) {
+    eprintln!();
+    eprintln!("╔══════════════════════════════════════════════════════════════════╗");
+    eprintln!("║               MARINER SCANNER — BENCHMARK SUMMARY                ║");
+    eprintln!("╚══════════════════════════════════════════════════════════════════╝");
+    eprintln!();
+    eprintln!("  Database:   {}", summary.db_path.display());
+    eprintln!();
+
+    let mut total_found = 0usize;
+    let mut total_inserted = 0usize;
+    let mut total_skipped = 0usize;
+    let mut total_updated = 0usize;
+    let mut total_missing = 0usize;
+    let mut total_reappeared = 0usize;
+    let mut total_issues = 0usize;
+    let mut total_elapsed = std::time::Duration::new(0, 0);
+
+    for (name, lib_type, report, elapsed) in &summary.libraries {
+        total_found += report.files_found;
+        total_inserted += report.files_inserted;
+        total_skipped += report.files_skipped;
+        total_updated += report.files_updated;
+        total_missing += report.files_marked_missing;
+        total_reappeared += report.files_reappeared;
+        total_issues += report.issues.len();
+        total_elapsed += *elapsed;
+
+        eprintln!(
+            "  {:<20}  {:>6} found  {:>6} new  {:>6} skip  {:>6} upd  {:>4} miss  {:>4} reapp  {:>4} issues  {}",
+            format!("[{:?}] {}", lib_type, name),
+            report.files_found,
+            report.files_inserted,
+            report.files_skipped,
+            report.files_updated,
+            report.files_marked_missing,
+            report.files_reappeared,
+            report.issues.len(),
+            fmt_duration(*elapsed),
+        );
+    }
+
+    let all_found = total_found.max(1);
+    let overall_fps = all_found as f64 / total_elapsed.as_secs_f64();
+
+    eprintln!();
+    eprintln!("  ─────────────────────────────────────────────────────────────");
+    eprintln!();
+    eprintln!("  TOTAL");
+    eprintln!("    Elapsed:           {:>15}", fmt_duration(total_elapsed));
+    eprintln!("    Throughput:        {:>15.0} files/sec", overall_fps);
+    eprintln!("    Files found:       {:>15}", total_found);
+    eprintln!("    Files inserted:    {:>15}", total_inserted);
+    eprintln!("    Files skipped:     {:>15}", total_skipped);
+    eprintln!("    Files updated:     {:>15}", total_updated);
+    eprintln!("    Files marked miss: {:>15}", total_missing);
+    eprintln!("    Files reappeared:  {:>15}", total_reappeared);
+    eprintln!("    Issues:            {:>15}", total_issues);
+    eprintln!();
+    eprintln!(
+        "  Total benchmark wall-clock: {}",
+        fmt_duration(total_elapsed)
+    );
+    eprintln!();
+}
+
+// ---------------------------------------------------------------------------
+// Preliminary check: verify libraries exist before starting
+// ---------------------------------------------------------------------------
+
+fn validate_library_paths(targets: &[LibraryTarget]) -> bool {
+    let mut all_ok = true;
+    for target in targets {
+        if !target.root.exists() {
+            eprintln!(
+                "  ERROR Library path does not exist: {} ({})",
+                target.root.display(),
+                target.name
+            );
+            all_ok = false;
+        } else if !target.root.is_dir() {
+            eprintln!(
+                "  ERROR Library path is not a directory: {} ({})",
+                target.root.display(),
+                target.name
+            );
+            all_ok = false;
+        } else {
+            eprintln!(
+                "  OK    Library path exists: {} ({})",
+                target.root.display(),
+                target.name
+            );
+        }
+    }
+    all_ok
+}
+
+// ---------------------------------------------------------------------------
+// Entry point
+// ---------------------------------------------------------------------------
+
+#[tokio::main]
+async fn main() {
+    let args = parse_args();
+
+    eprintln!();
+    eprintln!("  ╔══════════════════════════════════════════════════════════════╗");
+    eprintln!("  ║              MARINER SCANNER — REAL-WORLD BENCH              ║");
+    eprintln!("  ╚══════════════════════════════════════════════════════════════╝");
+    eprintln!();
+
+    // 1. Load config.
+    let config_path = args.config_path.as_deref();
+    eprintln!("  CFG   Config path: {:?}", config_path);
+    let config = Config::load(config_path).unwrap_or_else(|e| {
+        eprintln!("  WARN  Config load failed (using defaults): {e}");
+        Config::default()
+    });
+    eprintln!(
+        "  CFG   DB path from config: {}",
+        config.database.path.display()
+    );
+
+    // 2. Override DB path if flag given.
+    let db_path = args
+        .db_path
+        .clone()
+        .unwrap_or_else(|| config.database.path.clone());
+    eprintln!("  CFG   Using DB path: {}", db_path.display());
+
+    // 3. Resolve library targets.
+    let targets = resolve_libraries(&args, &config);
+    if targets.is_empty() {
+        eprintln!("  ERROR No library paths provided.");
+        eprintln!();
+        eprintln!("  Provide paths via:");
+        eprintln!("    - CLI flags:  --movies /path/to/movies --tv /path/to/tv");
+        eprintln!("    - Config:     [libraries] in mariner.toml");
+        eprintln!();
+        std::process::exit(1);
+    }
+
+    eprintln!("  CFG   Libraries to scan: {}", targets.len());
+    for t in &targets {
+        eprintln!(
+            "        [{:?}] {}  →  {}",
+            t.lib_type,
+            t.name,
+            t.root.display()
+        );
+    }
+    eprintln!();
+
+    // 4. Validate paths.
+    eprintln!("  ── Validating library paths ──────────────────────────────────");
+    if !validate_library_paths(&targets) {
+        eprintln!();
+        eprintln!("  ERROR One or more library paths are invalid. Aborting.");
+        std::process::exit(1);
+    }
+    eprintln!();
+
+    // 5. Initialize database.
+    eprintln!("  ── Initialising database ─────────────────────────────────────");
+    let pool = init_pool(&db_path).await.unwrap_or_else(|e| {
+        eprintln!("  ERROR Database init failed: {e}");
+        std::process::exit(1);
+    });
+    eprintln!("  DB    Database ready at: {}", db_path.display());
+    eprintln!();
+
+    // 6. Ensure DB rows for each library, count existing items.
+    eprintln!("  ── Ensuring library rows ─────────────────────────────────────");
+    let mut library_map: Vec<(LibraryTarget, Library, usize)> = Vec::new();
+    for target in &targets {
+        match ensure_library(&pool, target).await {
+            Ok(lib) => {
+                let count = count_media_items(&pool, lib.id).await.unwrap_or(0);
+                library_map.push((
+                    LibraryTarget {
+                        name: target.name.clone(),
+                        root: target.root.clone(),
+                        lib_type: target.lib_type,
+                    },
+                    lib,
+                    count,
+                ));
+            }
+            Err(e) => {
+                eprintln!("  ERROR {e}");
+            }
+        }
+    }
+    eprintln!();
+
+    // 7. Run benchmarks.
+    eprintln!("  ── Running scans ─────────────────────────────────────────────");
+    let mut summary = BenchSummary {
+        db_path: db_path.clone(),
+        ..Default::default()
+    };
+
+    for (target, lib, existing_count) in &library_map {
+        let start = Instant::now();
+        match benchmark_library(&pool, lib, target, *existing_count).await {
+            Ok(report) => {
+                summary.libraries.push((
+                    target.name.clone(),
+                    target.lib_type,
+                    report,
+                    start.elapsed(),
+                ));
+            }
+            Err(e) => {
+                eprintln!("  ERROR Scan failed for '{}': {e}", target.name);
+            }
+        }
+    }
+
+    // 8. Grand summary.
+    print_grand_summary(&summary);
+
+    // 9. Readability hints.
+    eprintln!("  ── Post-scan info ───────────────────────────────────────────");
+    eprintln!("  To query the DB directly:");
+    eprintln!(
+        "    sqlite3 {} \"SELECT COUNT(*) FROM media_items;\"",
+        db_path.display()
+    );
+    eprintln!("    sqlite3 {} \"SELECT l.name, COUNT(mi.id) FROM media_items mi JOIN libraries l ON l.id = mi.library_id GROUP BY mi.library_id;\"", db_path.display());
+    eprintln!(
+        "    sqlite3 {} \"SELECT COUNT(*) FROM media_items WHERE missing_since IS NOT NULL;\"",
+        db_path.display()
+    );
+    eprintln!();
+
+    // 10. Re-run suggestions.
+    eprintln!("  To re-run (incremental): same command — most files should be skipped.");
+    eprintln!("  To force full re-scan: delete the DB file and re-run.");
+    eprintln!();
+
+    // Done.
+    eprintln!("  Done.");
+}
