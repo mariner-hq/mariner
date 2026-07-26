@@ -10,6 +10,10 @@ pub struct MediaItem {
     pub path: String,
     pub size: i64,
     pub mtime: i64,
+    /// `NULL` if the file is present on disk; a Unix timestamp if the file
+    /// was found missing during a scan. Set by the scanner (MAR-005); never
+    /// hard-deleted per ADR-011.
+    pub missing_since: Option<i64>,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -45,7 +49,7 @@ pub async fn insert(pool: &SqlitePool, new: &NewMediaItem) -> Result<MediaItem, 
     sqlx::query_as::<_, MediaItem>(
         "INSERT INTO media_items (library_id, path, size, mtime, created_at, updated_at) \
          VALUES (?1, ?2, ?3, ?4, ?5, ?6) \
-         RETURNING id, library_id, path, size, mtime, created_at, updated_at",
+         RETURNING id, library_id, path, size, mtime, missing_since, created_at, updated_at",
     )
     .bind(new.library_id)
     .bind(&new.path)
@@ -61,7 +65,7 @@ pub async fn insert(pool: &SqlitePool, new: &NewMediaItem) -> Result<MediaItem, 
 /// Find a media item by its id.
 pub async fn find_by_id(pool: &SqlitePool, id: i64) -> Result<MediaItem, ModelError> {
     sqlx::query_as::<_, MediaItem>(
-        "SELECT id, library_id, path, size, mtime, created_at, updated_at \
+        "SELECT id, library_id, path, size, mtime, missing_since, created_at, updated_at \
          FROM media_items WHERE id = ?1",
     )
     .bind(id)
@@ -78,7 +82,7 @@ pub async fn find_by_path_and_library(
     library_id: i64,
 ) -> Result<MediaItem, ModelError> {
     sqlx::query_as::<_, MediaItem>(
-        "SELECT id, library_id, path, size, mtime, created_at, updated_at \
+        "SELECT id, library_id, path, size, mtime, missing_since, created_at, updated_at \
          FROM media_items WHERE path = ?1 AND library_id = ?2",
     )
     .bind(path)
@@ -89,13 +93,51 @@ pub async fn find_by_path_and_library(
     .ok_or_else(|| ModelError::MediaItemNotFound(format!("{path} in library {library_id}")))
 }
 
+/// Thin struct for the scanner's preload step — carries the fields needed
+/// to detect changes without fetching the full row.
+#[derive(Debug, Clone)]
+pub struct ScanPreload {
+    pub id: i64,
+    pub path: String,
+    pub size: i64,
+    pub mtime: i64,
+    pub missing_since: Option<i64>,
+}
+
+/// Preload scan-relevant data (id, size, mtime, missing_since) for every
+/// media item in a library, keyed by path. Used by the scanner to avoid
+/// per-file DB lookups.
+pub async fn find_scan_preload_by_library_id(
+    pool: &SqlitePool,
+    library_id: i64,
+) -> Result<Vec<ScanPreload>, ModelError> {
+    sqlx::query_as::<_, (i64, String, i64, i64, Option<i64>)>(
+        "SELECT id, path, size, mtime, missing_since FROM media_items WHERE library_id = ?1",
+    )
+    .bind(library_id)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+    .map(|rows| {
+        rows.into_iter()
+            .map(|(id, path, size, mtime, missing_since)| ScanPreload {
+                id,
+                path,
+                size,
+                mtime,
+                missing_since,
+            })
+            .collect()
+    })
+}
+
 /// Find all media items belonging to a library, ordered by path.
 pub async fn find_by_library_id(
     pool: &SqlitePool,
     library_id: i64,
 ) -> Result<Vec<MediaItem>, ModelError> {
     sqlx::query_as::<_, MediaItem>(
-        "SELECT id, library_id, path, size, mtime, created_at, updated_at \
+        "SELECT id, library_id, path, size, mtime, missing_since, created_at, updated_at \
          FROM media_items WHERE library_id = ?1 ORDER BY path",
     )
     .bind(library_id)
@@ -139,6 +181,87 @@ pub async fn find_with_library_by_id(
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))?
     .ok_or_else(|| ModelError::MediaItemNotFound(id.to_string()))
+}
+
+/// Update only the size, mtime, and updated_at of a media item.
+///
+/// Used by the scanner when a file's size or mtime has changed (MAR-005).
+/// Does **not** touch any other columns — in particular, it does not modify
+/// `missing_since` or any metadata-related data, so a re-encoded file's
+/// TMDb match and manual overrides survive a routine mtime change.
+pub async fn update_size_mtime(
+    pool: &SqlitePool,
+    id: i64,
+    size: i64,
+    mtime: i64,
+) -> Result<MediaItem, ModelError> {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|e| ModelError::DatabaseError(format!("system clock error: {e}")))?
+        .as_secs() as i64;
+
+    let result =
+        sqlx::query("UPDATE media_items SET size = ?1, mtime = ?2, updated_at = ?3 WHERE id = ?4")
+            .bind(size)
+            .bind(mtime)
+            .bind(now)
+            .bind(id)
+            .execute(pool)
+            .await
+            .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+
+    if result.rows_affected() == 0 {
+        return Err(ModelError::MediaItemNotFound(id.to_string()));
+    }
+
+    find_by_id(pool, id).await
+}
+
+/// Set `missing_since` on a media item. Called by the scanner when a
+/// previously-known file is no longer found on disk.
+pub async fn mark_missing(
+    pool: &SqlitePool,
+    id: i64,
+    missing_since: i64,
+) -> Result<MediaItem, ModelError> {
+    let result =
+        sqlx::query("UPDATE media_items SET missing_since = ?1, updated_at = ?2 WHERE id = ?3")
+            .bind(missing_since)
+            .bind(missing_since)
+            .bind(id)
+            .execute(pool)
+            .await
+            .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+
+    if result.rows_affected() == 0 {
+        return Err(ModelError::MediaItemNotFound(id.to_string()));
+    }
+
+    find_by_id(pool, id).await
+}
+
+/// Clear `missing_since` back to `NULL` (file has reappeared on disk).
+/// Returns the updated row on success, or `MediaItemNotFound` if no row
+/// matches.
+pub async fn clear_missing(pool: &SqlitePool, id: i64) -> Result<MediaItem, ModelError> {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|e| ModelError::DatabaseError(format!("system clock error: {e}")))?
+        .as_secs() as i64;
+
+    let result =
+        sqlx::query("UPDATE media_items SET missing_since = NULL, updated_at = ?1 WHERE id = ?2")
+            .bind(now)
+            .bind(id)
+            .execute(pool)
+            .await
+            .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+
+    if result.rows_affected() == 0 {
+        return Err(ModelError::MediaItemNotFound(id.to_string()));
+    }
+
+    find_by_id(pool, id).await
 }
 
 /// Update the size and mtime of a media item.
