@@ -4,7 +4,7 @@ use sqlx::SqlitePool;
 /// Provider-sourced metadata for a media item.
 /// One row per media item — original provider values are never overwritten;
 /// manual edits go into `metadata_overrides`.
-#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
+#[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
 pub struct MediaMetadata {
     pub id: i64,
     pub media_item_id: i64,
@@ -13,7 +13,11 @@ pub struct MediaMetadata {
     pub runtime: Option<i64>,
     pub overview: Option<String>,
     pub poster_url: Option<String>,
+    pub provider_id: Option<String>,
     pub provider: Option<String>,
+    pub release_date: Option<String>,
+    pub vote_average: Option<f64>,
+    pub vote_count: Option<i64>,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -27,7 +31,11 @@ pub struct NewMediaMetadata {
     pub runtime: Option<i64>,
     pub overview: Option<String>,
     pub poster_url: Option<String>,
+    pub provider_id: Option<String>,
     pub provider: Option<String>,
+    pub release_date: Option<String>,
+    pub vote_average: Option<f64>,
+    pub vote_count: Option<i64>,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -41,7 +49,11 @@ pub struct UpdateMediaMetadata {
     pub runtime: Option<i64>,
     pub overview: Option<String>,
     pub poster_url: Option<String>,
+    pub provider_id: Option<String>,
     pub provider: Option<String>,
+    pub release_date: Option<String>,
+    pub vote_average: Option<f64>,
+    pub vote_count: Option<i64>,
 }
 
 /// Insert a new media metadata row and return the full row with its generated id.
@@ -51,10 +63,13 @@ pub async fn insert(
 ) -> Result<MediaMetadata, ModelError> {
     sqlx::query_as::<_, MediaMetadata>(
         "INSERT INTO media_metadata \
-         (media_item_id, title, year, runtime, overview, poster_url, provider, created_at, updated_at) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) \
+         (media_item_id, title, year, runtime, overview, poster_url, \
+          provider_id, provider, release_date, vote_average, vote_count, \
+          created_at, updated_at) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13) \
          RETURNING id, media_item_id, title, year, runtime, overview, poster_url, \
-                   provider, created_at, updated_at",
+                   provider_id, provider, release_date, vote_average, vote_count, \
+                   created_at, updated_at",
     )
     .bind(new.media_item_id)
     .bind(&new.title)
@@ -62,7 +77,11 @@ pub async fn insert(
     .bind(new.runtime)
     .bind(&new.overview)
     .bind(&new.poster_url)
+    .bind(&new.provider_id)
     .bind(&new.provider)
+    .bind(&new.release_date)
+    .bind(new.vote_average)
+    .bind(new.vote_count)
     .bind(new.created_at)
     .bind(new.updated_at)
     .fetch_one(pool)
@@ -76,7 +95,8 @@ pub async fn find_by_media_item_id(
     media_item_id: i64,
 ) -> Result<MediaMetadata, ModelError> {
     sqlx::query_as::<_, MediaMetadata>(
-        "SELECT id, media_item_id, title, year, runtime, overview, poster_url, provider, \
+        "SELECT id, media_item_id, title, year, runtime, overview, poster_url, \
+                provider_id, provider, release_date, vote_average, vote_count, \
                 created_at, updated_at \
          FROM media_metadata WHERE media_item_id = ?1",
     )
@@ -101,15 +121,20 @@ pub async fn update(
     let result = sqlx::query(
         "UPDATE media_metadata SET \
          title = ?1, year = ?2, runtime = ?3, overview = ?4, poster_url = ?5, \
-         provider = ?6, updated_at = ?7 \
-         WHERE media_item_id = ?8",
+         provider_id = ?6, provider = ?7, release_date = ?8, vote_average = ?9, \
+         vote_count = ?10, updated_at = ?11 \
+         WHERE media_item_id = ?12",
     )
     .bind(&fields.title)
     .bind(fields.year)
     .bind(fields.runtime)
     .bind(&fields.overview)
     .bind(&fields.poster_url)
+    .bind(&fields.provider_id)
     .bind(&fields.provider)
+    .bind(&fields.release_date)
+    .bind(fields.vote_average)
+    .bind(fields.vote_count)
     .bind(now)
     .bind(fields.media_item_id)
     .execute(pool)
@@ -220,7 +245,11 @@ mod tests {
                 runtime: Some(7200),
                 overview: Some("Original overview".to_owned()),
                 poster_url: Some("https://example.com/poster.jpg".to_owned()),
+                provider_id: Some("ext-123".to_owned()),
                 provider: Some("tmdb".to_owned()),
+                release_date: Some("2020-06-15".to_owned()),
+                vote_average: Some(7.5),
+                vote_count: Some(1200),
                 created_at: t,
                 updated_at: t,
             },
@@ -240,7 +269,11 @@ mod tests {
             found.poster_url,
             Some("https://example.com/poster.jpg".to_owned())
         );
+        assert_eq!(found.provider_id, Some("ext-123".to_owned()));
         assert_eq!(found.provider, Some("tmdb".to_owned()));
+        assert_eq!(found.release_date, Some("2020-06-15".to_owned()));
+        assert!((found.vote_average.unwrap() - 7.5).abs() < 0.01);
+        assert_eq!(found.vote_count, Some(1200));
     }
 
     #[tokio::test]
@@ -257,7 +290,11 @@ mod tests {
                 runtime: None,
                 overview: None,
                 poster_url: None,
+                provider_id: None,
                 provider: None,
+                release_date: None,
+                vote_average: None,
+                vote_count: None,
                 created_at: t,
                 updated_at: t,
             },
@@ -270,7 +307,11 @@ mod tests {
         assert_eq!(meta.runtime, None);
         assert_eq!(meta.overview, None);
         assert_eq!(meta.poster_url, None);
+        assert_eq!(meta.provider_id, None);
         assert_eq!(meta.provider, None);
+        assert_eq!(meta.release_date, None);
+        assert_eq!(meta.vote_average, None);
+        assert_eq!(meta.vote_count, None);
     }
 
     // ── find_by_media_item_id ───────────────────────────────────────────────
@@ -303,7 +344,11 @@ mod tests {
                 runtime: Some(7200),
                 overview: Some("Old overview".to_owned()),
                 poster_url: Some("https://example.com/old.jpg".to_owned()),
+                provider_id: Some("ext-999".to_owned()),
                 provider: Some("tmdb".to_owned()),
+                release_date: Some("2020-01-01".to_owned()),
+                vote_average: Some(6.0),
+                vote_count: Some(500),
                 created_at: t,
                 updated_at: t,
             },
@@ -323,7 +368,11 @@ mod tests {
                 runtime: original.runtime,
                 overview: Some("New overview".to_owned()),
                 poster_url: Some("https://example.com/new.jpg".to_owned()),
+                provider_id: Some("ext-456".to_owned()),
                 provider: Some("tvdb".to_owned()),
+                release_date: Some("2022-05-20".to_owned()),
+                vote_average: Some(8.0),
+                vote_count: Some(3000),
             },
         )
         .await
@@ -337,7 +386,11 @@ mod tests {
             updated.poster_url,
             Some("https://example.com/new.jpg".to_owned())
         );
+        assert_eq!(updated.provider_id, Some("ext-456".to_owned()));
         assert_eq!(updated.provider, Some("tvdb".to_owned()));
+        assert_eq!(updated.release_date, Some("2022-05-20".to_owned()));
+        assert!((updated.vote_average.unwrap() - 8.0).abs() < 0.01);
+        assert_eq!(updated.vote_count, Some(3000));
         assert!(
             updated.updated_at > original.updated_at,
             "updated_at should be bumped"
@@ -360,7 +413,11 @@ mod tests {
                 runtime: Some(5400),
                 overview: Some("Original overview".to_owned()),
                 poster_url: Some("https://example.com/poster.jpg".to_owned()),
+                provider_id: Some("ext-111".to_owned()),
                 provider: Some("tmdb".to_owned()),
+                release_date: Some("1999-03-31".to_owned()),
+                vote_average: Some(8.7),
+                vote_count: Some(2000),
                 created_at: t,
                 updated_at: t,
             },
@@ -380,7 +437,11 @@ mod tests {
                 runtime: original.runtime,
                 overview: original.overview.clone(),
                 poster_url: original.poster_url.clone(),
+                provider_id: original.provider_id.clone(),
                 provider: original.provider.clone(),
+                release_date: original.release_date.clone(),
+                vote_average: original.vote_average,
+                vote_count: original.vote_count,
             },
         )
         .await
@@ -401,8 +462,24 @@ mod tests {
             "poster_url should be preserved"
         );
         assert_eq!(
+            updated.provider_id, original.provider_id,
+            "provider_id should be preserved"
+        );
+        assert_eq!(
             updated.provider, original.provider,
             "provider should be preserved"
+        );
+        assert_eq!(
+            updated.release_date, original.release_date,
+            "release_date should be preserved"
+        );
+        assert_eq!(
+            updated.vote_average, original.vote_average,
+            "vote_average should be preserved"
+        );
+        assert_eq!(
+            updated.vote_count, original.vote_count,
+            "vote_count should be preserved"
         );
     }
 
@@ -419,7 +496,11 @@ mod tests {
                 runtime: None,
                 overview: None,
                 poster_url: None,
+                provider_id: None,
                 provider: None,
+                release_date: None,
+                vote_average: None,
+                vote_count: None,
             },
         )
         .await
@@ -444,7 +525,11 @@ mod tests {
                 runtime: None,
                 overview: None,
                 poster_url: None,
+                provider_id: None,
                 provider: None,
+                release_date: None,
+                vote_average: None,
+                vote_count: None,
                 created_at: t,
                 updated_at: t,
             },

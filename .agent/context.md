@@ -1,14 +1,16 @@
 # Codebase Context
 
-Last updated: 2026-07-26 (MAR-005: change detection, missing-file soft-delete, reappearance detection)
+Last updated: 2026-07-26 (MAR-006: metadata provider interface, pluggable providers)
 
 ## Current state
-Cargo workspace with three member crates bootstrapped:
+Cargo workspace with four member crates bootstrapped:
 
 ```
-crates/core/      — package `mariner-core`, config system (MAR-002), domain models (MAR-003)
+crates/core/      — package `mariner-core`, config system (MAR-002), domain models
+                    (MAR-003), metadata provider trait + stub (MAR-006)
 crates/api/       — lib crate, stub only (axum + tokio deps added)
 crates/mariner/   — binary crate, opens SQLite DB and applies migrations on startup
+crates/scan-bench/— bench harness (not verified against ADR-009 north stars yet)
 ```
 
 ## Recent improvements (post-commit review)
@@ -59,6 +61,36 @@ crates/mariner/   — binary crate, opens SQLite DB and applies migrations on st
 - `changed_file_updates_size_mtime_without_touching_metadata` — proves metadata row intact
 - `removed_file_gets_missing_since_without_deleting_or_touching_metadata` — soft-delete
 - `reappeared_file_clears_missing_since` — NULL-back-to-present flow
+
+### Metadata provider trait (`crates/core/src/metadata/`) — MAR-006
+- **`MetadataProvider` trait** (`provider.rs`): Pluggable async trait with two methods —
+  `search(query, media_type)` returning `Vec<ProviderSearchResult>`, and
+  `fetch_details(provider_id)` returning `ProviderMetadata`. Uses `#[async_trait]`
+  (the `async-trait` crate) for dyn compatibility (`Box<dyn MetadataProvider>`).
+- **`ProviderError`** (`thiserror` enum): `NotFound`, `AmbiguousMatch`, `ProviderFailure`.
+- **`ProviderSearchResult`**: `provider_id`, `title`, `year: Option<i32>`, `media_type: ProviderMediaType`.
+- **`ProviderMetadata`**: `provider_id`, `title`, `year`, `media_type`, `runtime`, `overview`,
+  `poster_url`, `provider`, `release_date`, `vote_average`, `vote_count`. Carries its own
+  `media_type` — results use per-record type, not caller hint.
+- **`ProviderMediaType`**: Enum with `Movie`, `Tv`, `Music`, `Other(String)` variants;
+  implements `Display` and `FromStr`.
+- **`StubProvider`** (`stub.rs`): In-memory canned data — known queries "Inception" (1 movie)
+  and "The Matrix" (1 movie + 1 TV). Each stub record includes `release_date`,
+  `vote_average`, `vote_count`. Unknown queries/IDs return `ProviderError::NotFound`.
+  Implements `Default`.
+- **No network calls** — stub only.
+- **Dependency**: `async-trait = "0.1"` added to core `[dependencies]`.
+
+#### Tests (7 new — all pass)
+| Test | What it covers |
+|---|---|
+| `stub_search_returns_canned_results_for_known_query` | Search "Inception" returns expected canned data |
+| `stub_search_returns_results_with_own_media_types_not_caller_hint` | Matrix search returns Movie+TV, each correctly labeled (not echoed from caller hint) |
+| `stub_search_returns_error_for_unknown_query` | Unknown query returns `NotFound`, not empty-success |
+| `stub_fetch_details_returns_canned_metadata_for_known_id` | Known ID returns full metadata |
+| `stub_fetch_details_returns_error_for_unknown_id` | Unknown ID returns `NotFound` |
+| `metadata_provider_trait_object_search_works` | Search through `Box<dyn MetadataProvider>` |
+| `metadata_provider_trait_object_fetch_details_works` | Fetch-details through `Box<dyn MetadataProvider>` |
 
 Root files: `Cargo.toml` (workspace), `.gitignore`, `rust-toolchain.toml`,
 `LICENSE-MIT`, `LICENSE-APACHE`, `README.md`.
@@ -316,3 +348,19 @@ No TLS features required (SQLite is local-file, not network).
 - **sqlx::FromRow + custom enums**: Custom enums stored as TEXT (like `LibraryType`)
   need manual `sqlx::Type` and `sqlx::Decode` implementations to bridge the enum
   to/from the DB string. See `library.rs` for the pattern.
+#### `migrations/20260726000002_extend_media_metadata.sql` (MAR-006 post-review)
+
+Additive migration — does not modify any existing columns or constraints.
+- Adds `provider_id TEXT` — external service's own identifier (e.g. TMDb ID "550").
+  This field exists in `ProviderMetadata` but had no DB column before.
+- Adds `release_date TEXT` — ISO 8601 date string (more precise than `year`).
+- Adds `vote_average REAL` — average rating from the provider.
+- Adds `vote_count INTEGER` — number of votes the rating is based on.
+- Genres and cast/crew deferred to MAR-011.
+
+### Extended model fields (`models/media_metadata.rs`)
+
+The `MediaMetadata` struct now includes the four new columns. `NewMediaMetadata`
+and `UpdateMediaMetadata` carry the corresponding `Option` fields. The struct
+no longer derives `Eq` (because `Option<f64>` for `vote_average` does not
+implement `Eq`); `PartialEq` is sufficient for all test assertions.
