@@ -76,21 +76,40 @@ Zed + DeepSeek" section for the current headless-automation limitation —
 scripts can, as of this writing.
 
 ## ADR-011: Human-in-the-loop
-Don't ever do critical actions without getting an explicit confirmation
-such actions include (and not limited to):
-- Manipulating data (database, caching server, etc...).
-- Accessing prod (via SSH or such).
-- Committing code to the repository.
+Don't ever do critical actions without getting an explicit confirmation.
+Such actions include (and are not limited to):
+- Manipulating data (database, caching server, etc.)
+- Accessing prod (via SSH or such)
+- Committing code to the repository
 
 ## ADR-012: Documentation
-Keep your in-code comments short and to the point without losing context,
-it is acceptable to writer longer in-code comments if those are needed, but
-do prefer shorter versions of your desciprionts.
-Refrain from mentioning other brands (tools and services) unless it's 100% needed,
-even then, do mention them in the docs (md files), but not in the in-code comments, again, unless needed.
+Keep in-code comments short and to the point without losing context. It
+is acceptable to write longer in-code comments if needed, but prefer
+shorter versions of descriptions. Refrain from mentioning other brands
+(tools and services) unless 100% necessary — even then, mention them in
+docs (`.md` files), not in-code comments, unless truly needed.
 
 ## ADR-013: Testing is mandatory
-Even when a task does not strictly mentions testing, it is mandatory to write
-solid test cases for all the happy flows and edge cases with proper titles unless you strongly
-believe tests are not needed, in such cases request permission to drop the tests and only
-do so once approved.
+Even when a task doesn't strictly mention testing, write solid test cases
+for all happy flows and edge cases with proper titles — unless there's a
+strong reason tests aren't needed, in which case request permission to
+drop them and only do so once approved.
+
+## ADR-014: Repository pattern on top of sqlx
+No ORM (ADR-003 stands), but no raw `sqlx::query!`/`sqlx::query_as!`
+calls scattered outside `crates/core/src/models/` either. Every table
+gets exactly one module in `crates/core/src/models/` (e.g.
+`models/library.rs`) that owns both the struct definition *and* every
+typed async function that touches that table — insert, find-by-x,
+update, etc. — each built on `sqlx::query_as!` for compile-time
+verification. Callers (scanner, API handlers, admin tools, anything)
+call these repository functions; they never write SQL directly, and
+never reach into another table's module to hand-roll a query themselves.
+
+This exists so that the business rules already embedded in a table's
+queries — e.g. the `ON DELETE RESTRICT` decision and the no-silent-
+metadata-overwrite design from MAR-003 — live in exactly one place and
+are inherited automatically by every future caller, instead of being
+re-implemented (and potentially re-broken) differently by each new
+task that touches the table. Apply this from the very first model
+module onward — do not treat it as a refactor to do later.

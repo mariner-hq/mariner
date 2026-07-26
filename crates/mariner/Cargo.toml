@@ -6,3 +6,9 @@ edition = "2021"
 [dependencies]
 mariner-core = { path = "../core" }
 api = { path = "../api" }
+sqlx = { workspace = true, features = ["migrate", "macros"] }
+tokio = { version = "1", features = ["rt", "macros", "fs"] }
+thiserror = "2"
+
+[dev-dependencies]
+tempfile = "3"

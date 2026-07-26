@@ -1,0 +1,649 @@
+use crate::models::error::ModelError;
+use sqlx::SqlitePool;
+
+/// An individual media file discovered during a scan.
+/// Links to a library via `library_id`.
+#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
+pub struct MediaItem {
+    pub id: i64,
+    pub library_id: i64,
+    pub path: String,
+    pub size: i64,
+    pub mtime: i64,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+/// Fields needed to create a new media item row.
+#[derive(Debug, Clone)]
+pub struct NewMediaItem {
+    pub library_id: i64,
+    pub path: String,
+    pub size: i64,
+    pub mtime: i64,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+/// A media item joined with its library data.
+/// Flat struct for `sqlx::FromRow` compatibility with a JOIN query.
+#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
+pub struct MediaItemWithLibrary {
+    pub id: i64,
+    pub library_id: i64,
+    pub path: String,
+    pub size: i64,
+    pub mtime: i64,
+    pub created_at: i64,
+    pub updated_at: i64,
+    pub library_name: String,
+    pub library_type: String,
+}
+
+/// Insert a new media item and return the full row with its generated id.
+pub async fn insert(pool: &SqlitePool, new: &NewMediaItem) -> Result<MediaItem, ModelError> {
+    sqlx::query_as::<_, MediaItem>(
+        "INSERT INTO media_items (library_id, path, size, mtime, created_at, updated_at) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6) \
+         RETURNING id, library_id, path, size, mtime, created_at, updated_at",
+    )
+    .bind(new.library_id)
+    .bind(&new.path)
+    .bind(new.size)
+    .bind(new.mtime)
+    .bind(new.created_at)
+    .bind(new.updated_at)
+    .fetch_one(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
+/// Find a media item by its id.
+pub async fn find_by_id(pool: &SqlitePool, id: i64) -> Result<MediaItem, ModelError> {
+    sqlx::query_as::<_, MediaItem>(
+        "SELECT id, library_id, path, size, mtime, created_at, updated_at \
+         FROM media_items WHERE id = ?1",
+    )
+    .bind(id)
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))?
+    .ok_or_else(|| ModelError::MediaItemNotFound(id.to_string()))
+}
+
+/// Find a media item by its path and library id (used after insert to retrieve the row).
+pub async fn find_by_path_and_library(
+    pool: &SqlitePool,
+    path: &str,
+    library_id: i64,
+) -> Result<MediaItem, ModelError> {
+    sqlx::query_as::<_, MediaItem>(
+        "SELECT id, library_id, path, size, mtime, created_at, updated_at \
+         FROM media_items WHERE path = ?1 AND library_id = ?2",
+    )
+    .bind(path)
+    .bind(library_id)
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))?
+    .ok_or_else(|| ModelError::MediaItemNotFound(format!("{path} in library {library_id}")))
+}
+
+/// Find all media items belonging to a library, ordered by path.
+pub async fn find_by_library_id(
+    pool: &SqlitePool,
+    library_id: i64,
+) -> Result<Vec<MediaItem>, ModelError> {
+    sqlx::query_as::<_, MediaItem>(
+        "SELECT id, library_id, path, size, mtime, created_at, updated_at \
+         FROM media_items WHERE library_id = ?1 ORDER BY path",
+    )
+    .bind(library_id)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
+/// Find a media item with its library name and type via JOIN.
+pub async fn find_with_library_by_id(
+    pool: &SqlitePool,
+    id: i64,
+) -> Result<MediaItemWithLibrary, ModelError> {
+    sqlx::query_as::<_, MediaItemWithLibrary>(
+        "SELECT mi.id, mi.library_id, mi.path, mi.size, mi.mtime, \
+                mi.created_at, mi.updated_at, \
+                l.name AS library_name, l.type AS library_type \
+         FROM media_items mi \
+         JOIN libraries l ON l.id = mi.library_id \
+         WHERE mi.id = ?1",
+    )
+    .bind(id)
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))?
+    .ok_or_else(|| ModelError::MediaItemNotFound(id.to_string()))
+}
+
+/// Update the size and mtime of a media item.
+/// Returns the updated row on success, or `MediaItemNotFound` if no row matches.
+pub async fn update(
+    pool: &SqlitePool,
+    id: i64,
+    size: i64,
+    mtime: i64,
+) -> Result<MediaItem, ModelError> {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|e| ModelError::DatabaseError(format!("system clock error: {e}")))?
+        .as_secs() as i64;
+
+    let result =
+        sqlx::query("UPDATE media_items SET size = ?1, mtime = ?2, updated_at = ?3 WHERE id = ?4")
+            .bind(size)
+            .bind(mtime)
+            .bind(now)
+            .bind(id)
+            .execute(pool)
+            .await
+            .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+
+    if result.rows_affected() == 0 {
+        return Err(ModelError::MediaItemNotFound(id.to_string()));
+    }
+
+    find_by_id(pool, id).await
+}
+
+/// Delete a media item by its id.
+/// Returns `Ok(())` whether or not a matching row existed.
+pub async fn delete(pool: &SqlitePool, id: i64) -> Result<(), ModelError> {
+    sqlx::query("DELETE FROM media_items WHERE id = ?1")
+        .bind(id)
+        .execute(pool)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::{library, LibraryType, NewLibrary, NewMediaItem};
+    use crate::test_support;
+
+    // ------------------------------------------------------------------
+    // insert
+    // ------------------------------------------------------------------
+
+    #[tokio::test]
+    async fn insert_media_item_linked_to_library() {
+        let pool = test_support::test_pool().await;
+        let t = test_support::now_secs();
+
+        let lib = library::insert(
+            &pool,
+            &NewLibrary {
+                name: "TV Shows".to_owned(),
+                r#type: LibraryType::Tv,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert library");
+
+        let item = insert(
+            &pool,
+            &NewMediaItem {
+                library_id: lib.id,
+                path: "/tv/s01e01.mkv".to_owned(),
+                size: 1_500_000_000,
+                mtime: t,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert media item");
+
+        let joined = find_with_library_by_id(&pool, item.id)
+            .await
+            .expect("find media item with library");
+
+        assert_eq!(joined.path, "/tv/s01e01.mkv");
+        assert_eq!(joined.library_name, "TV Shows");
+        assert_eq!(joined.library_type, "tv");
+    }
+
+    #[tokio::test]
+    async fn duplicate_library_id_path_is_rejected() {
+        let pool = test_support::test_pool().await;
+        let t = test_support::now_secs();
+
+        let lib = library::insert(
+            &pool,
+            &NewLibrary {
+                name: "Music".to_owned(),
+                r#type: LibraryType::Music,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert library");
+
+        let new_item = NewMediaItem {
+            library_id: lib.id,
+            path: "/music/track.flac".to_owned(),
+            size: 50_000_000,
+            mtime: t,
+            created_at: t,
+            updated_at: t,
+        };
+
+        insert(&pool, &new_item).await.expect("first insert");
+
+        let err = insert(&pool, &new_item)
+            .await
+            .expect_err("duplicate should be rejected");
+
+        let msg = err.to_string().to_lowercase();
+        assert!(
+            msg.contains("unique") || msg.contains("constraint"),
+            "expected unique/constraint error, got: {err}"
+        );
+    }
+
+    #[tokio::test]
+    async fn nonexistent_library_id_is_rejected() {
+        let pool = test_support::test_pool().await;
+        let t = test_support::now_secs();
+
+        let err = insert(
+            &pool,
+            &NewMediaItem {
+                library_id: 999,
+                path: "/some/path.mkv".to_owned(),
+                size: 100_000_000,
+                mtime: t,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect_err("should fail FK constraint");
+
+        let msg = err.to_string().to_lowercase();
+        assert!(
+            msg.contains("foreign") || msg.contains("constraint"),
+            "expected foreign key constraint error, got: {err}"
+        );
+    }
+
+    /// Two different libraries scanning the same path should each get their
+    /// own independent `media_items` row (the UNIQUE constraint is on
+    /// `(library_id, path)`, not `path` alone).
+    #[tokio::test]
+    async fn same_path_different_libraries_dont_conflict() {
+        let pool = test_support::test_pool().await;
+        let t = test_support::now_secs();
+
+        let lib_a = library::insert(
+            &pool,
+            &NewLibrary {
+                name: "HD Movies".to_owned(),
+                r#type: LibraryType::Movie,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert library A");
+
+        let lib_b = library::insert(
+            &pool,
+            &NewLibrary {
+                name: "4K Movies".to_owned(),
+                r#type: LibraryType::Movie,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert library B");
+
+        // Same file path in both libraries.
+        let item_a = insert(
+            &pool,
+            &NewMediaItem {
+                library_id: lib_a.id,
+                path: "/movies/the_movie.mkv".to_owned(),
+                size: 1_000_000_000,
+                mtime: t,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert in library A");
+
+        let item_b = insert(
+            &pool,
+            &NewMediaItem {
+                library_id: lib_b.id,
+                path: "/movies/the_movie.mkv".to_owned(),
+                size: 1_000_000_000,
+                mtime: t,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert in library B");
+
+        // Each item has its own id.
+        assert_ne!(
+            item_a.id, item_b.id,
+            "same path in different libraries should produce distinct rows"
+        );
+
+        // Each belongs to the correct library.
+        assert_eq!(item_a.library_id, lib_a.id);
+        assert_eq!(item_b.library_id, lib_b.id);
+
+        // Each library's item list is independent.
+        let items_a = find_by_library_id(&pool, lib_a.id)
+            .await
+            .expect("library A items");
+        assert_eq!(items_a.len(), 1);
+        assert_eq!(items_a[0].id, item_a.id);
+
+        let items_b = find_by_library_id(&pool, lib_b.id)
+            .await
+            .expect("library B items");
+        assert_eq!(items_b.len(), 1);
+        assert_eq!(items_b[0].id, item_b.id);
+    }
+
+    // ------------------------------------------------------------------
+    // find_by_id
+    // ------------------------------------------------------------------
+
+    #[tokio::test]
+    async fn find_by_id_sad_not_found() {
+        let pool = test_support::test_pool().await;
+
+        let err = find_by_id(&pool, 99999)
+            .await
+            .expect_err("should return MediaItemNotFound");
+
+        assert!(
+            matches!(&err, ModelError::MediaItemNotFound(_)),
+            "expected MediaItemNotFound, got: {err}"
+        );
+    }
+
+    // ------------------------------------------------------------------
+    // find_by_path_and_library
+    // ------------------------------------------------------------------
+
+    #[tokio::test]
+    async fn find_by_path_and_library_happy() {
+        let pool = test_support::test_pool().await;
+        let t = test_support::now_secs();
+
+        let lib = library::insert(
+            &pool,
+            &NewLibrary {
+                name: "Movies".to_owned(),
+                r#type: LibraryType::Movie,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert library");
+
+        let item = insert(
+            &pool,
+            &NewMediaItem {
+                library_id: lib.id,
+                path: "/movies/test.mkv".to_owned(),
+                size: 1_000_000_000,
+                mtime: t,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert media item");
+
+        let found = find_by_path_and_library(&pool, "/movies/test.mkv", lib.id)
+            .await
+            .expect("should find by path and library");
+
+        assert_eq!(found.id, item.id);
+        assert_eq!(found.path, "/movies/test.mkv");
+        assert_eq!(found.library_id, lib.id);
+    }
+
+    #[tokio::test]
+    async fn find_by_path_and_library_sad_not_found() {
+        let pool = test_support::test_pool().await;
+
+        let err = find_by_path_and_library(&pool, "/nonexistent/path.mkv", 999)
+            .await
+            .expect_err("should return MediaItemNotFound");
+
+        assert!(
+            matches!(&err, ModelError::MediaItemNotFound(_)),
+            "expected MediaItemNotFound, got: {err}"
+        );
+    }
+
+    // ------------------------------------------------------------------
+    // find_by_library_id
+    // ------------------------------------------------------------------
+
+    #[tokio::test]
+    async fn find_by_library_id_happy() {
+        let pool = test_support::test_pool().await;
+        let t = test_support::now_secs();
+
+        let lib = library::insert(
+            &pool,
+            &NewLibrary {
+                name: "Music".to_owned(),
+                r#type: LibraryType::Music,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert library");
+
+        // Insert two items.
+        insert(
+            &pool,
+            &NewMediaItem {
+                library_id: lib.id,
+                path: "/music/a_track.flac".to_owned(),
+                size: 10_000_000,
+                mtime: t,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert first media item");
+
+        insert(
+            &pool,
+            &NewMediaItem {
+                library_id: lib.id,
+                path: "/music/b_track.flac".to_owned(),
+                size: 20_000_000,
+                mtime: t,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert second media item");
+
+        let items = find_by_library_id(&pool, lib.id)
+            .await
+            .expect("should find items");
+
+        assert_eq!(items.len(), 2);
+        // ORDER BY path — a_track before b_track.
+        assert_eq!(items[0].path, "/music/a_track.flac");
+        assert_eq!(items[1].path, "/music/b_track.flac");
+    }
+
+    #[tokio::test]
+    async fn find_by_library_id_sad_empty() {
+        let pool = test_support::test_pool().await;
+        let t = test_support::now_secs();
+
+        let lib = library::insert(
+            &pool,
+            &NewLibrary {
+                name: "Empty".to_owned(),
+                r#type: LibraryType::Movie,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert library");
+
+        let items = find_by_library_id(&pool, lib.id)
+            .await
+            .expect("should return empty vec, not error");
+
+        assert!(items.is_empty());
+    }
+
+    // ------------------------------------------------------------------
+    // update
+    // ------------------------------------------------------------------
+
+    #[tokio::test]
+    async fn update_happy() {
+        let pool = test_support::test_pool().await;
+        let t = test_support::now_secs();
+
+        let lib = library::insert(
+            &pool,
+            &NewLibrary {
+                name: "Movies".to_owned(),
+                r#type: LibraryType::Movie,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert library");
+
+        let item = insert(
+            &pool,
+            &NewMediaItem {
+                library_id: lib.id,
+                path: "/movies/update_test.mkv".to_owned(),
+                size: 500_000_000,
+                mtime: t,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert media item");
+
+        let new_size = 600_000_000;
+        let new_mtime = t + 3600;
+
+        let updated = update(&pool, item.id, new_size, new_mtime)
+            .await
+            .expect("update should succeed");
+
+        assert_eq!(updated.id, item.id);
+        assert_eq!(updated.size, new_size);
+        assert_eq!(updated.mtime, new_mtime);
+        assert!(updated.updated_at >= t, "updated_at should be refreshed");
+    }
+
+    #[tokio::test]
+    async fn update_sad_not_found() {
+        let pool = test_support::test_pool().await;
+        let t = test_support::now_secs();
+
+        let err = update(&pool, 99999, 100, t)
+            .await
+            .expect_err("should return MediaItemNotFound");
+
+        assert!(
+            matches!(&err, ModelError::MediaItemNotFound(_)),
+            "expected MediaItemNotFound, got: {err}"
+        );
+    }
+
+    // ------------------------------------------------------------------
+    // delete
+    // ------------------------------------------------------------------
+
+    #[tokio::test]
+    async fn delete_happy() {
+        let pool = test_support::test_pool().await;
+        let t = test_support::now_secs();
+
+        let lib = library::insert(
+            &pool,
+            &NewLibrary {
+                name: "Movies".to_owned(),
+                r#type: LibraryType::Movie,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert library");
+
+        let item = insert(
+            &pool,
+            &NewMediaItem {
+                library_id: lib.id,
+                path: "/movies/delete_me.mkv".to_owned(),
+                size: 300_000_000,
+                mtime: t,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert media item");
+
+        delete(&pool, item.id).await.expect("delete should succeed");
+
+        // Verify it's gone.
+        let err = find_by_id(&pool, item.id)
+            .await
+            .expect_err("item should be gone");
+
+        assert!(
+            matches!(&err, ModelError::MediaItemNotFound(_)),
+            "expected MediaItemNotFound, got: {err}"
+        );
+    }
+
+    #[tokio::test]
+    async fn delete_sad_nonexistent() {
+        let pool = test_support::test_pool().await;
+
+        // Deleting an id that never existed should still return Ok(()).
+        delete(&pool, 99999)
+            .await
+            .expect("delete of nonexistent id should return Ok");
+    }
+}
