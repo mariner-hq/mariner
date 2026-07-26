@@ -132,7 +132,15 @@ async fn preload_scan_data(
 
 /// Scan a library's root path, inserting new files and detecting changes.
 ///
-/// MAR-005 behaviour on top of MAR-004:
+/// Uses a **two-phase** approach:
+/// 1. Walk the filesystem, collecting file metadata into an in-memory buffer.
+/// 2. Process the buffer against the preloaded DB state in batched operations.
+///
+/// This decouples filesystem I/O from database I/O and allows bulk INSERT
+/// within a single transaction — eliminating the per-row fsync overhead
+/// that previously dominated first-scan time.
+///
+/// MAR-005 behaviour:
 /// - Files already known with unchanged size/mtime are skipped (counted).
 /// - Files whose size or mtime changed are updated in place (`files_updated`).
 ///   Their `media_metadata` rows are **not** touched.
@@ -143,33 +151,28 @@ async fn preload_scan_data(
 ///
 /// A single unreadable file or directory does not abort the whole scan —
 /// issues accumulate in the returned `ScanReport`.
-///
-/// TODO(MAR-013): The directory walk uses blocking `std::fs` calls inside an
-/// `async fn`. Wrap the traversal in `tokio::task::spawn_blocking` before the
-/// Axum server goes live to avoid starving worker threads during large scans.
 pub async fn scan_library(
     library: &Library,
     root_path: &Path,
     pool: &SqlitePool,
 ) -> Result<ScanReport, ScanError> {
-    // Validate the root path exists and is a directory.
-    if !root_path.exists() {
-        return Err(ScanError::InvalidLibraryPath {
-            library_name: library.name.clone(),
-            path: root_path.to_string_lossy().to_string(),
-            reason: "does not exist".to_owned(),
-        });
-    }
+    // Validate the root path — `is_dir()` already implies existence.
     if !root_path.is_dir() {
+        let reason = if root_path.exists() {
+            "not a directory"
+        } else {
+            "does not exist"
+        };
         return Err(ScanError::InvalidLibraryPath {
             library_name: library.name.clone(),
             path: root_path.to_string_lossy().to_string(),
-            reason: "not a directory".to_owned(),
+            reason: reason.to_owned(),
         });
     }
 
     let extensions = matching_extensions(library.r#type);
     let preloaded = preload_scan_data(pool, library.id).await?;
+    let estimated_capacity = preloaded.len().max(512);
 
     let mut report = ScanReport {
         files_found: 0,
@@ -181,64 +184,119 @@ pub async fn scan_library(
         issues: Vec::new(),
     };
 
-    // Track which preloaded paths were actually seen on disk during the walk.
-    let mut seen: HashSet<String> = HashSet::new();
+    // ── Phase 1: walk the filesystem, collect file metadata ─────────────
+
+    let mut scanned_files: Vec<ScannedFile> = Vec::with_capacity(estimated_capacity);
+    let mut seen: HashSet<String> = HashSet::with_capacity(estimated_capacity);
 
     walk_directory(
         root_path,
-        library,
-        pool,
         extensions,
-        &preloaded,
+        &mut scanned_files,
         &mut seen,
         &mut report,
     )
     .await;
 
-    // After the walk: any preloaded path NOT seen is now missing.
-    for (path, preload) in &preloaded {
-        if !seen.contains(path) && preload.missing_since.is_none() {
-            match mark_item_missing(pool, preload.id, &mut report).await {
-                Ok(()) => {}
-                Err(e) => record_issue(
-                    &mut report,
-                    Path::new(path),
-                    format!("failed to mark missing: {e}"),
-                ),
+    // ── Phase 2: batch-process collected files against DB state ──────────
+
+    let now = now_secs()?;
+    let mut to_insert: Vec<NewMediaItem> = Vec::with_capacity(scanned_files.len());
+    let mut to_update: Vec<(i64, i64, i64)> = Vec::new(); // (id, size, mtime)
+    let mut reappeared_ids: Vec<i64> = Vec::new();
+
+    for sf in &scanned_files {
+        if let Some(preload) = preloaded.get(&sf.db_path) {
+            // Known file — reappeared?
+            if preload.missing_since.is_some() {
+                reappeared_ids.push(preload.id);
             }
+            // Changed?
+            if preload.size != sf.size || preload.mtime != sf.mtime {
+                to_update.push((preload.id, sf.size, sf.mtime));
+            } else {
+                report.files_skipped += 1;
+            }
+        } else {
+            // New file.
+            to_insert.push(NewMediaItem {
+                library_id: library.id,
+                path: sf.db_path.clone(),
+                size: sf.size,
+                mtime: sf.mtime,
+                created_at: now,
+                updated_at: now,
+            });
         }
     }
+
+    // Execute batch operations (each manages its own transaction).
+
+    let inserted = crate::models::media_item::insert_batch(pool, &to_insert)
+        .await
+        .map_err(|e| ScanError::DatabaseError(e.to_string()))?;
+    report.files_inserted = inserted as usize;
+
+    // Difference between scanned new files and actual rows inserted = duplicates
+    // (should be zero under normal operation, but INSERT OR IGNORE handles races).
+    report.files_skipped += to_insert.len() - (inserted as usize);
+
+    crate::models::media_item::update_size_mtime_batch(pool, &to_update)
+        .await
+        .map_err(|e| ScanError::DatabaseError(e.to_string()))?;
+    report.files_updated = to_update.len();
+
+    crate::models::media_item::clear_missing_batch(pool, &reappeared_ids)
+        .await
+        .map_err(|e| ScanError::DatabaseError(e.to_string()))?;
+    report.files_reappeared = reappeared_ids.len();
+
+    // Mark files that were in the DB but NOT seen on disk.
+    let mut missing_ids: Vec<i64> = Vec::new();
+    for (path, preload) in &preloaded {
+        if !seen.contains(path) && preload.missing_since.is_none() {
+            missing_ids.push(preload.id);
+        }
+    }
+
+    crate::models::media_item::mark_missing_batch(pool, &missing_ids, now)
+        .await
+        .map_err(|e| ScanError::DatabaseError(e.to_string()))?;
+    report.files_marked_missing = missing_ids.len();
 
     Ok(report)
 }
 
-/// Mark a single media item as missing and increment the report counter.
-async fn mark_item_missing(
-    pool: &SqlitePool,
-    id: i64,
-    report: &mut ScanReport,
-) -> Result<(), ScanError> {
-    let now = now_secs()?;
-    crate::models::media_item::mark_missing(pool, id, now)
-        .await
-        .map_err(|e| ScanError::DatabaseError(e.to_string()))?;
-    report.files_marked_missing += 1;
-    Ok(())
+// ---------------------------------------------------------------------------
+// Two-phase types
+// ---------------------------------------------------------------------------
+
+/// Minimal metadata collected for each file found during a scan.
+/// Buffered in-memory during the walk, then processed in bulk.
+struct ScannedFile {
+    /// The key used for preloaded-HashMap lookup (the file's path as a String).
+    db_path: String,
+    /// File size in bytes.
+    size: i64,
+    /// Modification time as Unix epoch seconds.
+    mtime: i64,
 }
 
 // ---------------------------------------------------------------------------
 // Directory walk
 // ---------------------------------------------------------------------------
 
-/// Iterative DFS over the filesystem tree.  Uses a `Vec`-based stack to
+/// Iterative DFS over the filesystem tree. Uses a `Vec`-based stack to
 /// avoid the boxing overhead of recursive async functions, and tracks
-/// canonicalised paths in a `HashSet` to detect symlink loops.
+/// canonicalised paths for symlink-only directories to detect loops.
+///
+/// For regular (non-symlink) directories we skip the expensive
+/// `std::fs::canonicalize` call — it walks every path component with
+/// individual stat syscalls, which is painful over network filesystems.
 async fn walk_directory(
     root: &Path,
-    library: &Library,
-    pool: &SqlitePool,
     extensions: &'static [&'static str],
-    preloaded: &HashMap<String, ScanPreload>,
+    scanned_files: &mut Vec<ScannedFile>,
     seen: &mut HashSet<String>,
     report: &mut ScanReport,
 ) {
@@ -246,16 +304,26 @@ async fn walk_directory(
     let mut stack: Vec<PathBuf> = vec![root.to_path_buf()];
 
     while let Some(dir) = stack.pop() {
-        // Canonicalise to detect symlink loops.
-        let canonical = match std::fs::canonicalize(&dir) {
-            Ok(c) => c,
-            Err(e) => {
-                record_issue(report, &dir, format!("cannot resolve path: {}", e));
-                continue;
+        // Only resolve the canonical path if the directory is a symlink.
+        // `symlink_metadata` is a single stat (lstat) — much cheaper than
+        // `canonicalize` (realpath), especially over NFS/SMB.
+        let is_symlink = std::fs::symlink_metadata(&dir)
+            .map(|m| m.file_type().is_symlink())
+            .unwrap_or(false);
+
+        let loop_key = if is_symlink {
+            match std::fs::canonicalize(&dir) {
+                Ok(c) => c,
+                Err(e) => {
+                    record_issue(report, &dir, format!("cannot resolve symlink: {}", e));
+                    continue;
+                }
             }
+        } else {
+            dir.clone()
         };
 
-        if !visited.insert(canonical) {
+        if !visited.insert(loop_key) {
             // Already visited — symlink loop.
             continue;
         }
@@ -277,10 +345,7 @@ async fn walk_directory(
                 }
             };
 
-            handle_entry(
-                entry, &mut stack, library, pool, extensions, preloaded, seen, report,
-            )
-            .await;
+            handle_entry(entry, &mut stack, extensions, scanned_files, seen, report).await;
         }
     }
 }
@@ -289,15 +354,15 @@ async fn walk_directory(
 // Entry handling
 // ---------------------------------------------------------------------------
 
-#[allow(clippy::too_many_arguments)]
 /// Process one `DirEntry`, dispatching to directory or file handling.
+///
+/// Uses `DirEntry::metadata()` (cached from `readdir` on Linux) when
+/// possible to avoid a redundant per-file stat syscall in `handle_file`.
 async fn handle_entry(
     entry: std::fs::DirEntry,
     stack: &mut Vec<PathBuf>,
-    library: &Library,
-    pool: &SqlitePool,
     extensions: &[&str],
-    preloaded: &HashMap<String, ScanPreload>,
+    scanned_files: &mut Vec<ScannedFile>,
     seen: &mut HashSet<String>,
     report: &mut ScanReport,
 ) {
@@ -345,25 +410,38 @@ async fn handle_entry(
         return;
     }
 
-    handle_file(&path, library, pool, extensions, preloaded, seen, report).await;
+    // Snapshot the DirEntry metadata (cached from readdir on Linux).
+    // Pass it to handle_file to avoid a redundant stat syscall.
+    let entry_metadata = entry.metadata().ok();
+
+    handle_file(
+        &path,
+        entry_metadata.as_ref(),
+        extensions,
+        scanned_files,
+        seen,
+        report,
+    );
 }
 
 // ---------------------------------------------------------------------------
-// File processing
+// File processing (collect-only — no DB I/O)
 // ---------------------------------------------------------------------------
 
-#[allow(clippy::too_many_arguments)]
-/// Handle a single media file: extension check, metadata read, DB upsert.
-async fn handle_file(
+/// Collect metadata for a single media file.
+///
+/// No database operations are performed here — the file metadata is
+/// buffered in `scanned_files` and processed in bulk after the walk
+/// completes. This decouples filesystem I/O from database I/O.
+fn handle_file(
     path: &Path,
-    library: &Library,
-    pool: &SqlitePool,
+    entry_metadata: Option<&std::fs::Metadata>,
     extensions: &[&str],
-    preloaded: &HashMap<String, ScanPreload>,
+    scanned_files: &mut Vec<ScannedFile>,
     seen: &mut HashSet<String>,
     report: &mut ScanReport,
 ) {
-    // Extension check.
+    // Extension check — skip non-media files early.
     if !has_matching_extension(path, extensions) {
         return;
     }
@@ -373,13 +451,16 @@ async fn handle_file(
     let db_path = path.to_string_lossy().to_string();
     seen.insert(db_path.clone());
 
-    // Read file metadata (size, mtime).
-    let metadata = match std::fs::metadata(path) {
-        Ok(m) => m,
-        Err(e) => {
-            record_issue(report, path, format!("cannot read metadata: {}", e));
-            return;
-        }
+    // Use the metadata cached from readdir if available, otherwise stat.
+    let metadata = match entry_metadata {
+        Some(m) => m.clone(),
+        None => match std::fs::metadata(path) {
+            Ok(m) => m,
+            Err(e) => {
+                record_issue(report, path, format!("cannot read metadata: {}", e));
+                return;
+            }
+        },
     };
 
     let size = metadata.len() as i64;
@@ -405,69 +486,11 @@ async fn handle_file(
         }
     };
 
-    // Check if the file is already known in the database.
-    if let Some(preload) = preloaded.get(&db_path) {
-        // File reappeared — clear missing_since.
-        if preload.missing_since.is_some() {
-            match crate::models::media_item::clear_missing(pool, preload.id).await {
-                Ok(_) => report.files_reappeared += 1,
-                Err(e) => {
-                    record_issue(report, path, format!("failed to clear missing_since: {e}"));
-                    return;
-                }
-            }
-        }
-
-        // Compare size/mtime — update only if changed.
-        if preload.size == size && preload.mtime == mtime {
-            report.files_skipped += 1;
-        } else {
-            match crate::models::media_item::update_size_mtime(pool, preload.id, size, mtime).await
-            {
-                Ok(_) => report.files_updated += 1,
-                Err(e) => {
-                    record_issue(report, path, format!("failed to update size/mtime: {e}"));
-                }
-            }
-        }
-        return;
-    }
-
-    // New file — insert.
-    let now = match now_secs() {
-        Ok(n) => n,
-        Err(e) => {
-            record_issue(report, path, format!("clock error: {}", e));
-            return;
-        }
-    };
-
-    let new_item = NewMediaItem {
-        library_id: library.id,
-        path: db_path,
+    scanned_files.push(ScannedFile {
+        db_path,
         size,
         mtime,
-        created_at: now,
-        updated_at: now,
-    };
-
-    match crate::models::media_item::insert(pool, &new_item).await {
-        Ok(_) => report.files_inserted += 1,
-        Err(e) => {
-            // Handle a UNIQUE constraint race (check-then-insert with a
-            // concurrent scanner). The model layer surfaces constraint
-            // violations as a string-keyed DatabaseError rather than a
-            // typed Duplicate variant; string-matching is pragmatic here
-            // — the preloaded-HashMap guard means this path is reached
-            // only under genuine concurrency.
-            let msg = e.to_string().to_lowercase();
-            if msg.contains("unique") || msg.contains("constraint") {
-                report.files_skipped += 1;
-            } else {
-                record_issue(report, path, format!("database error inserting: {}", e));
-            }
-        }
-    }
+    });
 }
 
 // ---------------------------------------------------------------------------

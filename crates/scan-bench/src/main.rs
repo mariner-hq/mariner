@@ -159,7 +159,9 @@ async fn init_pool(path: &Path) -> Result<SqlitePool, String> {
         .connect_with(
             SqliteConnectOptions::new()
                 .filename(path)
-                .create_if_missing(true),
+                .create_if_missing(true)
+                .pragma("journal_mode", "WAL")
+                .pragma("synchronous", "NORMAL"),
         )
         .await
         .map_err(|e| format!("failed to connect to DB: {e}"))?;
