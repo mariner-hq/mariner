@@ -104,6 +104,23 @@ pub async fn find_by_library_id(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
+/// Preload all paths for a library into a collection.
+///
+/// Used by the scanner to avoid per-file DB lookups during a scan
+/// (one bulk SELECT instead of N individual checks).
+pub async fn find_paths_by_library_id(
+    pool: &SqlitePool,
+    library_id: i64,
+) -> Result<Vec<String>, ModelError> {
+    let rows: Vec<(String,)> = sqlx::query_as("SELECT path FROM media_items WHERE library_id = ?1")
+        .bind(library_id)
+        .fetch_all(pool)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+
+    Ok(rows.into_iter().map(|r| r.0).collect())
+}
+
 /// Find a media item with its library name and type via JOIN.
 pub async fn find_with_library_by_id(
     pool: &SqlitePool,
