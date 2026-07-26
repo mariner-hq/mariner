@@ -1,13 +1,12 @@
 //! Filesystem scanner engine — walks library root paths and populates `media_items`.
 //!
-//! MAR-004 first-scan-only. Discovers new files, records them.
-//! Does NOT detect changes to already-known files (MAR-005).
-//! Does NOT delete rows for files no longer on disk (MAR-005).
-//! No metadata fetching (MAR-006+).
+//! MAR-004: First-scan-only insert of new files.
+//! MAR-005: Incremental rescans — change detection, missing-file marking,
+//!          reappearance detection. All additive on top of MAR-004.
 
-use crate::models::{Library, LibraryType, NewMediaItem};
+use crate::models::{Library, LibraryType, NewMediaItem, ScanPreload};
 use sqlx::SqlitePool;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use thiserror::Error;
 
@@ -49,8 +48,14 @@ pub struct ScanReport {
     pub files_found: usize,
     /// Files that were not already in `media_items` and were inserted.
     pub files_inserted: usize,
-    /// Files already present in `media_items` (same `library_id` + `path`).
+    /// Files already present in `media_items` with unchanged size/mtime.
     pub files_skipped: usize,
+    /// Files whose size or mtime changed (updated in place).
+    pub files_updated: usize,
+    /// Previously-known files no longer found on disk (marked `missing_since`).
+    pub files_marked_missing: usize,
+    /// Files previously marked missing that reappeared (`missing_since` cleared).
+    pub files_reappeared: usize,
     /// Per-file/per-directory issues encountered during the walk.
     /// A single issue does not abort the whole scan.
     pub issues: Vec<ScanIssue>,
@@ -105,32 +110,39 @@ fn record_issue(report: &mut ScanReport, path: &Path, message: String) {
 }
 
 // ---------------------------------------------------------------------------
-// Preload existing paths
+// Preload
 // ---------------------------------------------------------------------------
 
-/// Bulk-load all known paths for a library into a `HashSet`.
-/// This avoids doing one `SELECT` per file during the walk.
-async fn preload_existing_paths(
+/// Preload scan data for a library into a `HashMap<String, ScanPreload>` keyed
+/// by path. This avoids doing one `SELECT` per file during the walk.
+async fn preload_scan_data(
     pool: &SqlitePool,
     library_id: i64,
-) -> Result<HashSet<String>, ScanError> {
-    let paths = crate::models::media_item::find_paths_by_library_id(pool, library_id)
+) -> Result<HashMap<String, ScanPreload>, ScanError> {
+    let rows = crate::models::media_item::find_scan_preload_by_library_id(pool, library_id)
         .await
         .map_err(|e| ScanError::DatabaseError(e.to_string()))?;
-    Ok(paths.into_iter().collect())
+
+    Ok(rows.into_iter().map(|r| (r.path.clone(), r)).collect())
 }
 
 // ---------------------------------------------------------------------------
 // Public entry point
 // ---------------------------------------------------------------------------
 
-/// Scan a library's root path and insert newly discovered media items.
+/// Scan a library's root path, inserting new files and detecting changes.
 ///
-/// This is a first-scan-only pass:
-/// - Files already in `media_items` (same `library_id` + `path`) are skipped.
-/// - Files that no longer exist on disk are NOT removed (see MAR-005).
-/// - A single unreadable file or directory does not abort the whole scan —
-///   issues accumulate in the returned `ScanReport`.
+/// MAR-005 behaviour on top of MAR-004:
+/// - Files already known with unchanged size/mtime are skipped (counted).
+/// - Files whose size or mtime changed are updated in place (`files_updated`).
+///   Their `media_metadata` rows are **not** touched.
+/// - Previously-known files not found on disk get `missing_since` set
+///   (`files_marked_missing`). They are **not** deleted (ADR-011).
+/// - Files previously marked missing that reappear have `missing_since`
+///   cleared (`files_reappeared`).
+///
+/// A single unreadable file or directory does not abort the whole scan —
+/// issues accumulate in the returned `ScanReport`.
 ///
 /// TODO(MAR-013): The directory walk uses blocking `std::fs` calls inside an
 /// `async fn`. Wrap the traversal in `tokio::task::spawn_blocking` before the
@@ -157,26 +169,61 @@ pub async fn scan_library(
     }
 
     let extensions = matching_extensions(library.r#type);
-    let existing_paths = preload_existing_paths(pool, library.id).await?;
+    let preloaded = preload_scan_data(pool, library.id).await?;
 
     let mut report = ScanReport {
         files_found: 0,
         files_inserted: 0,
         files_skipped: 0,
+        files_updated: 0,
+        files_marked_missing: 0,
+        files_reappeared: 0,
         issues: Vec::new(),
     };
+
+    // Track which preloaded paths were actually seen on disk during the walk.
+    let mut seen: HashSet<String> = HashSet::new();
 
     walk_directory(
         root_path,
         library,
         pool,
         extensions,
-        &existing_paths,
+        &preloaded,
+        &mut seen,
         &mut report,
     )
     .await;
 
+    // After the walk: any preloaded path NOT seen is now missing.
+    for (path, preload) in &preloaded {
+        if !seen.contains(path) && preload.missing_since.is_none() {
+            match mark_item_missing(pool, preload.id, &mut report).await {
+                Ok(()) => {}
+                Err(e) => record_issue(
+                    &mut report,
+                    Path::new(path),
+                    format!("failed to mark missing: {e}"),
+                ),
+            }
+        }
+    }
+
     Ok(report)
+}
+
+/// Mark a single media item as missing and increment the report counter.
+async fn mark_item_missing(
+    pool: &SqlitePool,
+    id: i64,
+    report: &mut ScanReport,
+) -> Result<(), ScanError> {
+    let now = now_secs()?;
+    crate::models::media_item::mark_missing(pool, id, now)
+        .await
+        .map_err(|e| ScanError::DatabaseError(e.to_string()))?;
+    report.files_marked_missing += 1;
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------
@@ -191,7 +238,8 @@ async fn walk_directory(
     library: &Library,
     pool: &SqlitePool,
     extensions: &'static [&'static str],
-    existing_paths: &HashSet<String>,
+    preloaded: &HashMap<String, ScanPreload>,
+    seen: &mut HashSet<String>,
     report: &mut ScanReport,
 ) {
     let mut visited: HashSet<PathBuf> = HashSet::new();
@@ -230,13 +278,7 @@ async fn walk_directory(
             };
 
             handle_entry(
-                entry,
-                &mut stack,
-                library,
-                pool,
-                extensions,
-                existing_paths,
-                report,
+                entry, &mut stack, library, pool, extensions, preloaded, seen, report,
             )
             .await;
         }
@@ -247,6 +289,7 @@ async fn walk_directory(
 // Entry handling
 // ---------------------------------------------------------------------------
 
+#[allow(clippy::too_many_arguments)]
 /// Process one `DirEntry`, dispatching to directory or file handling.
 async fn handle_entry(
     entry: std::fs::DirEntry,
@@ -254,7 +297,8 @@ async fn handle_entry(
     library: &Library,
     pool: &SqlitePool,
     extensions: &[&str],
-    existing_paths: &HashSet<String>,
+    preloaded: &HashMap<String, ScanPreload>,
+    seen: &mut HashSet<String>,
     report: &mut ScanReport,
 ) {
     let file_name = entry.file_name();
@@ -301,20 +345,22 @@ async fn handle_entry(
         return;
     }
 
-    handle_file(&path, library, pool, extensions, existing_paths, report).await;
+    handle_file(&path, library, pool, extensions, preloaded, seen, report).await;
 }
 
 // ---------------------------------------------------------------------------
 // File processing
 // ---------------------------------------------------------------------------
 
-/// Handle a single media file: extension check, metadata read, DB insert.
+#[allow(clippy::too_many_arguments)]
+/// Handle a single media file: extension check, metadata read, DB upsert.
 async fn handle_file(
     path: &Path,
     library: &Library,
     pool: &SqlitePool,
     extensions: &[&str],
-    existing_paths: &HashSet<String>,
+    preloaded: &HashMap<String, ScanPreload>,
+    seen: &mut HashSet<String>,
     report: &mut ScanReport,
 ) {
     // Extension check.
@@ -325,12 +371,7 @@ async fn handle_file(
     report.files_found += 1;
 
     let db_path = path.to_string_lossy().to_string();
-
-    // Skip if already known (preloaded HashSet).
-    if existing_paths.contains(&db_path) {
-        report.files_skipped += 1;
-        return;
-    }
+    seen.insert(db_path.clone());
 
     // Read file metadata (size, mtime).
     let metadata = match std::fs::metadata(path) {
@@ -364,6 +405,35 @@ async fn handle_file(
         }
     };
 
+    // Check if the file is already known in the database.
+    if let Some(preload) = preloaded.get(&db_path) {
+        // File reappeared — clear missing_since.
+        if preload.missing_since.is_some() {
+            match crate::models::media_item::clear_missing(pool, preload.id).await {
+                Ok(_) => report.files_reappeared += 1,
+                Err(e) => {
+                    record_issue(report, path, format!("failed to clear missing_since: {e}"));
+                    return;
+                }
+            }
+        }
+
+        // Compare size/mtime — update only if changed.
+        if preload.size == size && preload.mtime == mtime {
+            report.files_skipped += 1;
+        } else {
+            match crate::models::media_item::update_size_mtime(pool, preload.id, size, mtime).await
+            {
+                Ok(_) => report.files_updated += 1,
+                Err(e) => {
+                    record_issue(report, path, format!("failed to update size/mtime: {e}"));
+                }
+            }
+        }
+        return;
+    }
+
+    // New file — insert.
     let now = match now_secs() {
         Ok(n) => n,
         Err(e) => {
@@ -388,7 +458,7 @@ async fn handle_file(
             // concurrent scanner). The model layer surfaces constraint
             // violations as a string-keyed DatabaseError rather than a
             // typed Duplicate variant; string-matching is pragmatic here
-            // — the preloaded-HashSet guard means this path is reached
+            // — the preloaded-HashMap guard means this path is reached
             // only under genuine concurrency.
             let msg = e.to_string().to_lowercase();
             if msg.contains("unique") || msg.contains("constraint") {
@@ -407,7 +477,7 @@ async fn handle_file(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::{library, NewLibrary};
+    use crate::models::{library, media_metadata, NewLibrary, NewMediaMetadata};
     use crate::test_support;
     use std::fs;
     use std::os::unix::fs::symlink;
@@ -433,6 +503,12 @@ mod tests {
     /// Helper: create a file at `path` with some content.
     fn touch(path: &Path) {
         fs::write(path, b"content").expect("write test file");
+    }
+
+    /// Helper: write content that produces a specific file size.
+    fn touch_with_size(path: &Path, size: usize) {
+        let content = vec![b'x'; size];
+        fs::write(path, content).expect("write test file of size");
     }
 
     // Helper: assert no issues were recorded.
@@ -470,6 +546,9 @@ mod tests {
         assert_eq!(report.files_found, 2, "only .mp4 and .mkv match");
         assert_eq!(report.files_inserted, 2);
         assert_eq!(report.files_skipped, 0);
+        assert_eq!(report.files_updated, 0);
+        assert_eq!(report.files_marked_missing, 0);
+        assert_eq!(report.files_reappeared, 0);
         assert_no_issues(&report);
     }
 
@@ -540,7 +619,7 @@ mod tests {
     }
 
     // ------------------------------------------------------------------
-    // Idempotent second scan
+    // Idempotent second scan — MAR-005 change detection
     // ------------------------------------------------------------------
 
     #[tokio::test]
@@ -559,14 +638,166 @@ mod tests {
         assert_eq!(report1.files_inserted, 2);
         assert_eq!(report1.files_skipped, 0);
 
-        // Second scan — both should be skipped.
+        // Second scan — both should be skipped (unchanged).
         let report2 = scan_library(&lib, dir.path(), &pool)
             .await
             .expect("second scan");
         assert_eq!(report2.files_found, 2, "both still found on disk");
         assert_eq!(report2.files_inserted, 0, "no new inserts");
-        assert_eq!(report2.files_skipped, 2, "both already in DB");
+        assert_eq!(report2.files_skipped, 2, "both unchanged");
+        assert_eq!(report2.files_updated, 0, "no updates");
+        assert_eq!(report2.files_marked_missing, 0, "no missing files");
+        assert_eq!(report2.files_reappeared, 0, "no reappeared files");
         assert_no_issues(&report2);
+    }
+
+    // ------------------------------------------------------------------
+    // Change detection — unchanged file produces no update
+    // ------------------------------------------------------------------
+
+    #[tokio::test]
+    async fn unchanged_file_produces_no_update() {
+        let pool = test_support::test_pool().await;
+        let lib = create_library(&pool, "Movies", LibraryType::Movie).await;
+        let dir = TempDir::new().expect("create temp dir");
+
+        let movie_path = dir.path().join("movie.mp4");
+        touch(&movie_path);
+
+        // First scan inserts.
+        let report1 = scan_library(&lib, dir.path(), &pool)
+            .await
+            .expect("first scan");
+        assert_eq!(report1.files_inserted, 1);
+
+        // Capture the item's updated_at from the DB.
+        let item = crate::models::media_item::find_by_path_and_library(
+            &pool,
+            &movie_path.to_string_lossy(),
+            lib.id,
+        )
+        .await
+        .expect("find item");
+        let orig_updated_at = item.updated_at;
+
+        // Small delay to ensure time advances.
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+
+        // Second scan — file unchanged.
+        let report2 = scan_library(&lib, dir.path(), &pool)
+            .await
+            .expect("second scan");
+        assert_eq!(report2.files_skipped, 1);
+        assert_eq!(report2.files_updated, 0);
+
+        // Verify updated_at was NOT touched.
+        let item_after = crate::models::media_item::find_by_path_and_library(
+            &pool,
+            &movie_path.to_string_lossy(),
+            lib.id,
+        )
+        .await
+        .expect("find item after");
+        assert_eq!(
+            item_after.updated_at, orig_updated_at,
+            "unchanged file should not have updated_at changed"
+        );
+        assert_eq!(item_after.size, item.size);
+        assert_eq!(item_after.mtime, item.mtime);
+    }
+
+    // ------------------------------------------------------------------
+    // Changed size/mtime gets updated; metadata untouched
+    // ------------------------------------------------------------------
+
+    #[tokio::test]
+    async fn changed_file_updates_size_mtime_without_touching_metadata() {
+        let pool = test_support::test_pool().await;
+        let lib = create_library(&pool, "Movies", LibraryType::Movie).await;
+        let dir = TempDir::new().expect("create temp dir");
+
+        let movie_path = dir.path().join("movie.mp4");
+        touch(&movie_path);
+
+        // First scan inserts.
+        let report1 = scan_library(&lib, dir.path(), &pool)
+            .await
+            .expect("first scan");
+        assert_eq!(report1.files_inserted, 1);
+
+        // Retrieve the item id.
+        let item = crate::models::media_item::find_by_path_and_library(
+            &pool,
+            &movie_path.to_string_lossy(),
+            lib.id,
+        )
+        .await
+        .expect("find item");
+
+        // Insert a metadata row for this item (simulating a real match).
+        let t = test_support::now_secs();
+        let meta = media_metadata::insert(
+            &pool,
+            &NewMediaMetadata {
+                media_item_id: item.id,
+                title: "The Matrix".to_owned(),
+                year: Some(1999),
+                runtime: Some(136),
+                overview: Some(
+                    "A computer hacker learns about the true nature of reality.".to_owned(),
+                ),
+                poster_url: Some("http://example.com/matrix.jpg".to_owned()),
+                provider: Some("tmdb".to_owned()),
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert metadata");
+
+        // Simulate a re-encode: rewrite the file with different content.
+        // We touch() again which changes mtime, and write more content for
+        // a different size.
+        touch_with_size(&movie_path, 2048);
+
+        // Second scan — should detect change.
+        let report2 = scan_library(&lib, dir.path(), &pool)
+            .await
+            .expect("second scan");
+        assert_eq!(
+            report2.files_updated, 1,
+            "file should be flagged as updated"
+        );
+        assert_eq!(report2.files_skipped, 0, "no skips");
+        assert_eq!(report2.files_inserted, 0, "no inserts");
+
+        // Verify the metadata row was not deleted or altered.
+        let meta_after = media_metadata::find_by_media_item_id(&pool, item.id)
+            .await
+            .expect("find metadata after update");
+        assert_eq!(meta_after.id, meta.id, "metadata id unchanged");
+        assert_eq!(meta_after.title, "The Matrix", "title unchanged");
+        assert_eq!(meta_after.year, Some(1999), "year unchanged");
+        assert_eq!(
+            meta_after.provider.as_deref(),
+            Some("tmdb"),
+            "provider unchanged"
+        );
+
+        // Verify the media_item size/mtime were updated.
+        let item_after = crate::models::media_item::find_by_id(&pool, item.id)
+            .await
+            .expect("find item after");
+        let new_meta = std::fs::metadata(&movie_path).expect("fs metadata");
+        assert_eq!(
+            item_after.size,
+            new_meta.len() as i64,
+            "size should match disk"
+        );
+        assert!(
+            item_after.updated_at >= item.updated_at,
+            "updated_at should advance"
+        );
     }
 
     // ------------------------------------------------------------------
@@ -649,6 +880,135 @@ mod tests {
         assert_ne!(
             items_a[0].id, items_b[0].id,
             "each library has its own media_item row"
+        );
+    }
+
+    // ------------------------------------------------------------------
+    // Missing file detection
+    // ------------------------------------------------------------------
+
+    #[tokio::test]
+    async fn removed_file_gets_missing_since_without_deleting_or_touching_metadata() {
+        let pool = test_support::test_pool().await;
+        let lib = create_library(&pool, "Movies", LibraryType::Movie).await;
+        let dir = TempDir::new().expect("create temp dir");
+
+        let movie_path = dir.path().join("movie.mp4");
+        touch(&movie_path);
+
+        // First scan inserts.
+        scan_library(&lib, dir.path(), &pool)
+            .await
+            .expect("first scan");
+
+        let item = crate::models::media_item::find_by_path_and_library(
+            &pool,
+            &movie_path.to_string_lossy(),
+            lib.id,
+        )
+        .await
+        .expect("find item");
+
+        // Add a metadata row to verify it survives.
+        let t = test_support::now_secs();
+        media_metadata::insert(
+            &pool,
+            &NewMediaMetadata {
+                media_item_id: item.id,
+                title: "Deleted Movie".to_owned(),
+                year: Some(2000),
+                runtime: None,
+                overview: None,
+                poster_url: None,
+                provider: Some("tmdb".to_owned()),
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert metadata");
+
+        // Remove the file from disk.
+        fs::remove_file(&movie_path).expect("remove file");
+
+        // Second scan — should mark as missing.
+        let report2 = scan_library(&lib, dir.path(), &pool)
+            .await
+            .expect("second scan");
+        assert_eq!(report2.files_marked_missing, 1, "one file marked missing");
+        assert_eq!(report2.files_inserted, 0, "no inserts");
+        assert_eq!(report2.files_skipped, 0, "no skips");
+
+        // Verify the media_item row is NOT deleted.
+        let item_after = crate::models::media_item::find_by_id(&pool, item.id)
+            .await
+            .expect("item should still exist (not deleted)");
+        assert!(
+            item_after.missing_since.is_some(),
+            "missing_since should be set"
+        );
+        assert_eq!(item_after.path, item.path, "path should be preserved");
+
+        // Verify the metadata row also survived.
+        let meta_after = media_metadata::find_by_media_item_id(&pool, item.id)
+            .await
+            .expect("metadata should still exist");
+        assert_eq!(
+            meta_after.title, "Deleted Movie",
+            "metadata title preserved"
+        );
+    }
+
+    // ------------------------------------------------------------------
+    // Reappeared file detection
+    // ------------------------------------------------------------------
+
+    #[tokio::test]
+    async fn reappeared_file_clears_missing_since() {
+        let pool = test_support::test_pool().await;
+        let lib = create_library(&pool, "Movies", LibraryType::Movie).await;
+        let dir = TempDir::new().expect("create temp dir");
+
+        let movie_path = dir.path().join("movie.mp4");
+        touch(&movie_path);
+
+        // First scan inserts.
+        scan_library(&lib, dir.path(), &pool)
+            .await
+            .expect("first scan");
+
+        // Remove the file.
+        fs::remove_file(&movie_path).expect("remove file");
+
+        // Second scan — marks as missing.
+        let report2 = scan_library(&lib, dir.path(), &pool)
+            .await
+            .expect("second scan");
+        assert_eq!(report2.files_marked_missing, 1);
+
+        // Recreate the file with different content to guarantee changed
+        // size/mtime vs the preloaded values.
+        fs::write(&movie_path, b"new content, definitely different size")
+            .expect("write reappeared file");
+
+        // Third scan — should reappear.
+        let report3 = scan_library(&lib, dir.path(), &pool)
+            .await
+            .expect("third scan");
+        assert_eq!(report3.files_reappeared, 1, "file reappeared");
+        assert_eq!(report3.files_updated, 1, "size/mtime changed so updated");
+
+        // Verify missing_since was cleared.
+        let item = crate::models::media_item::find_by_path_and_library(
+            &pool,
+            &movie_path.to_string_lossy(),
+            lib.id,
+        )
+        .await
+        .expect("find item");
+        assert!(
+            item.missing_since.is_none(),
+            "missing_since should be NULL after reappearance"
         );
     }
 

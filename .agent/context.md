@@ -1,6 +1,6 @@
 # Codebase Context
 
-Last updated: 2026-07-26 (post-review MAR-004: symlink-to-dir fix, consistent mtime error handling, spawn_blocking note)
+Last updated: 2026-07-26 (MAR-005: change detection, missing-file soft-delete, reappearance detection)
 
 ## Current state
 Cargo workspace with three member crates bootstrapped:
@@ -32,11 +32,33 @@ crates/mariner/   — binary crate, opens SQLite DB and applies migrations on st
 - **Shared test helper `test_support::now_secs()`**: Eliminates the duplicate
   `fn now()` in every model test module.
 
+### Schema changes (`migrations/20260726000001_add_missing_since.sql`)
+- **`missing_since` on `media_items`**: Additive column for soft-delete tracking (MAR-005).
+  `NULL` = file present, timestamp = file missing since that scan. Per ADR-011, no
+  hard-deletes.
+
+### Model code changes
+- **`MediaItem.missing_since: Option<i64>`**: New field on the struct, included in all
+  SELECT/RETURNING queries. Existing code that doesn't reference `missing_since` is
+  unaffected (it's `Option<i64>`, defaults to `None`).
+- **`ScanPreload` struct**: Thin preload type for the scanner's bulk load step — carries
+  `id`, `path`, `size`, `mtime`, `missing_since` without the full row.
+- **`update_size_mtime`**: New repository function that updates only size/mtime/updated_at
+  — deliberately does NOT touch `missing_since` or any metadata-related column.
+- **`mark_missing` / `clear_missing`**: Repository functions to set/clear `missing_since`.
+
+### Scanner changes (MAR-005 on top of MAR-004)
+- `preload_scan_data` now returns `HashMap<String, ScanPreload>` instead of `HashSet<String>`.
+- `handle_file` compares current size/mtime against preloaded values. Unchanged = skip.
+  Changed = `update_size_mtime`. Reappeared (was missing) = `clear_missing` first.
+- Post-walk: any preloaded path NOT seen during the walk gets `missing_since` set.
+- `ScanReport` extended: `files_updated`, `files_marked_missing`, `files_reappeared`.
+
 ### New tests
-- `insert_duplicate_name_is_rejected` — validates `UNIQUE(name)` on libraries
-- `same_path_different_libraries_dont_conflict` — validates cross-library path isolation
-- `update_partial_fields_preserve_unchanged_values` — proves that updating only
-  the title on `media_metadata` leaves all other fields intact
+- `unchanged_file_produces_no_update` — verifies `updated_at` unchanged
+- `changed_file_updates_size_mtime_without_touching_metadata` — proves metadata row intact
+- `removed_file_gets_missing_since_without_deleting_or_touching_metadata` — soft-delete
+- `reappeared_file_clears_missing_since` — NULL-back-to-present flow
 
 Root files: `Cargo.toml` (workspace), `.gitignore`, `rust-toolchain.toml`,
 `LICENSE-MIT`, `LICENSE-APACHE`, `README.md`.
@@ -80,10 +102,15 @@ functions; they never write SQL directly.
 - **Test module co-located** — `insert_and_query_library`, `count_returns_zero_on_empty_database`, `delete_library_with_media_items_fails`
 
 ### `media_item.rs`
-- `MediaItem` struct — `id`, `library_id`, `path`, `size`, `mtime`, timestamps
+- `MediaItem` struct — `id`, `library_id`, `path`, `size`, `mtime`,
+  `missing_since: Option<i64>` (MAR-005), timestamps
 - `MediaItemWithLibrary` — flat JOIN result with library name and type
 - `NewMediaItem` — insert payload
-- Repository functions: `insert`, `find_by_id`, `find_with_library_by_id`
+- `ScanPreload` — thin struct (id, path, size, mtime, missing_since) for scanner
+  preload step
+- Repository functions: `insert`, `find_by_id`, `find_with_library_by_id`,
+  `find_scan_preload_by_library_id`, `update_size_mtime`, `mark_missing`,
+  `clear_missing`
 - **Test module co-located** — `insert_media_item_linked_to_library`, `duplicate_library_id_path_is_rejected`, `nonexistent_library_id_is_rejected`
 
 ### `media_metadata.rs`
@@ -109,11 +136,12 @@ functions; they never write SQL directly.
 ### Error type (`error.rs`)
 - `ModelError` — `thiserror` enum with per-entity NotFound variants + InvalidLibraryType + DatabaseError
 
-## Scanner engine (`crates/core/src/scanner.rs`)
+### Scanner engine (`crates/core/src/scanner.rs`)
 
-MAR-004: First-scan-only filesystem scanner. Walks a library's root path
-recursively, filters by extension per library type, and inserts new files
-into `media_items`.
+MAR-004 + MAR-005: Filesystem scanner with change detection and missing-file
+handling. Walks a library's root path recursively, filters by extension per
+library type, inserts new files, detects size/mtime changes, marks missing
+files (soft-delete via `missing_since`), and detects reappeared files.
 
 ### Extension lists (hardcoded, per library type)
 - **Movie / Tv**: `mp4`, `mkv`, `avi`, `mov`, `wmv`, `flv`, `webm`, `m4v`
@@ -123,37 +151,52 @@ into `media_items`.
 ### Entry point
 - `scan_library(library: &Library, root_path: &Path, pool: &SqlitePool) -> Result<ScanReport, ScanError>`
   - Validates the root path exists and is a directory
-  - Preloads all known paths for the library via `media_item::find_paths_by_library_id()`
-    (one bulk SELECT instead of N per-file DB lookups)
+  - Preloads all scan data via `media_item::find_scan_preload_by_library_id()`
+    as a `HashMap<String, ScanPreload>` (id, size, mtime, missing_since)
   - Internally split: `walk_directory` (iterative DFS), `handle_entry` (dotfile
     check, symlink-aware dir detection), `handle_file` (extension check,
-    metadata read, DB insert)
+    metadata read, DB upsert)
   - Follows symlinks to directories (`path.is_dir()` follows symlinks, unlike
     `DirEntry::file_type().is_dir()`)
   - Tracks canonicalised paths to detect symlink loops
   - Per-file issues accumulate into `ScanReport.issues` (`Vec<ScanIssue>`);
     single failures do not abort
 
-### Known limitation (pre-MAR-013)
-- All filesystem calls (canonicalize, read_dir, metadata) are sync inside
-  async fn. A `TODO(MAR-013)` comment in `scan_library` marks this for
-  wrapping in `tokio::task::spawn_blocking` before the Axum server goes live.
-
-### Explicitly NOT done (deferred to MAR-005)
-- Change detection for already-known files (size/mtime comparison)
-- Any deletion or "missing file" handling
-- Metadata fetching
+### MAR-005 change detection (incremental rescans)
+- **Unchanged file**: preloaded size/mtime match current filesystem values →
+  increment `files_skipped`, no DB write. Verified by asserting `updated_at`
+  does not change.
+- **Changed size/mtime**: `update_size_mtime()` updates only the
+  `size`, `mtime`, and `updated_at` columns. The `media_metadata` row for that
+  item is completely untouched — a re-encoded file's TMDb match and any manual
+  overrides survive unchanged.
+- **Missing file**: files in the preloaded set that are NOT found during the
+  directory walk have `missing_since` set to the current time via
+  `mark_missing()`. The row is **not** deleted (ADR-011). The item's
+  `media_metadata` row is also not deleted.
+- **Reappeared file**: a file that was previously missing (has `missing_since`)
+  and is found again on disk has `missing_since` cleared back to `NULL` via
+  `clear_missing()`. Its size/mtime are then compared and updated if changed.
 
 ### ScanReport / ScanIssue
 - `files_found`: total matching files on disk
 - `files_inserted`: newly inserted rows
-- `files_skipped`: already in DB (or duplicate caught by UNIQUE constraint)
+- `files_skipped`: already in DB with unchanged size/mtime
+- `files_updated`: size or mtime changed (update in place)
+- `files_marked_missing`: previously-known files no longer on disk
+- `files_reappeared`: previously-missing files found again
 - `issues: Vec<ScanIssue>` — structured per-entry issue: `path` + `message`
 
-### Tests
+### Tests (MAR-004 + MAR-005)
 - Extension filtering for movie, music, and other library types
 - Hidden files/directories are skipped
 - Second scan does not insert duplicates
+- **Unchanged file produces no update** (verifies `updated_at` unchanged)
+- **Changed file updates size/mtime without touching metadata** (verifies
+  `media_metadata` row is intact after update)
+- **Removed file gets `missing_since` without deleting or touching metadata**
+  (verifies soft-delete + metadata survival)
+- **Reappeared file clears `missing_since`** (verifies NULL-back-to-present)
 - Unreadable directory is recorded as an error; rest of scan completes
 - Two libraries scanning the same directory don't cross-contaminate
 - Nonexistent root path and file-as-root-path return `InvalidLibraryPath`
@@ -162,7 +205,7 @@ into `media_items`.
 
 `tempfile` added as core dev-dependency for temporary directory fixtures.
 
-Integration test (`models/mod.rs` — `integration_tests`)
+Integration test (`crates/mariner/src/db.rs`)
 - `metadata_override_does_not_destroy_provider_values` — cross-table contract test
   (proves original provider values survive an override)
 
@@ -184,7 +227,9 @@ Integration test (`models/mod.rs` — `integration_tests`)
   (all verified **through repository functions** per ADR-014, not inline SQL)
 - Uses `tempfile` crate (dev-dependency) for filesystem-level lifecycle tests
 
-### Migration (`migrations/20260725000001_initial_schema.sql`)
+### Migrations
+
+#### `migrations/20260725000001_initial_schema.sql` (MAR-003)
 
 Tables: `libraries`, `media_items`, `media_metadata`, `metadata_overrides`, `users`
 
@@ -200,6 +245,14 @@ Key design decisions locked in:
   and `updated_at` columns, plus `media_items.mtime`.
 - **Uniqueness constraint: `UNIQUE(library_id, path)` on `media_items`** — guards
   against scanner bugs inserting duplicate rows.
+
+#### `migrations/20260726000001_add_missing_since.sql` (MAR-005)
+
+Additive migration — does not modify any existing columns or constraints.
+- Adds `missing_since INTEGER` (nullable) to `media_items`.
+- `NULL` means the file is present on disk. A Unix timestamp means the file was
+  found missing during a rescan (soft-delete per ADR-011).
+- If a previously-missing file reappears, the scanner clears this back to `NULL`.
 
 ### sqlx dependency — workspace inheritance
 

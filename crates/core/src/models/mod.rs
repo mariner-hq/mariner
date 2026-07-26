@@ -13,7 +13,7 @@ pub mod user;
 
 pub use error::ModelError;
 pub use library::{Library, LibraryType, NewLibrary};
-pub use media_item::{MediaItem, MediaItemWithLibrary, NewMediaItem};
+pub use media_item::{MediaItem, MediaItemWithLibrary, NewMediaItem, ScanPreload};
 pub use media_metadata::{MediaMetadata, NewMediaMetadata, UpdateMediaMetadata};
 pub use metadata_override::{MetadataOverride, NewMetadataOverride};
 pub use user::{NewUser, User};
