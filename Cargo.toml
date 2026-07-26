@@ -5,3 +5,6 @@ members = [
     "crates/api",
     "crates/mariner",
 ]
+
+[workspace.dependencies]
+sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "sqlite", "derive"] }

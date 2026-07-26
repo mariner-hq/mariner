@@ -5,5 +5,10 @@ edition = "2021"
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
+sqlx.workspace = true
 thiserror = "2"
 toml = "0.8"
+
+[dev-dependencies]
+sqlx = { workspace = true, features = ["migrate", "macros"] }
+tokio = { version = "1", features = ["rt", "macros"] }
