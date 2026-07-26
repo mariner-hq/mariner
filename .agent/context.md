@@ -1,6 +1,6 @@
 # Codebase Context
 
-Last updated: 2026-07-26 (MAR-006: metadata provider interface, pluggable providers)
+Last updated: 2026-07-27 (MAR-007: TMDb provider, shared HTTP client)
 
 ## Current state
 Cargo workspace with four member crates bootstrapped:
@@ -62,7 +62,7 @@ crates/scan-bench/— bench harness (not verified against ADR-009 north stars ye
 - `removed_file_gets_missing_since_without_deleting_or_touching_metadata` — soft-delete
 - `reappeared_file_clears_missing_since` — NULL-back-to-present flow
 
-### Metadata provider trait (`crates/core/src/metadata/`) — MAR-006
+### Metadata provider trait (`crates/core/src/metadata/`) — MAR-006 & MAR-007
 - **`MetadataProvider` trait** (`provider.rs`): Pluggable async trait with two methods —
   `search(query, media_type)` returning `Vec<ProviderSearchResult>`, and
   `fetch_details(provider_id)` returning `ProviderMetadata`. Uses `#[async_trait]`
@@ -82,6 +82,68 @@ crates/scan-bench/— bench harness (not verified against ADR-009 north stars ye
 - **Dependency**: `async-trait = "0.1"` added to core `[dependencies]`.
 
 #### Tests (7 new — all pass)
+
+### TMDb provider (`crates/core/src/metadata/tmdb.rs`) — MAR-007
+
+**Implemented**: `TmdbProvider` — first real `MetadataProvider` implementation.
+
+#### Authentication
+TMDb's **API Read Access Token** sent as a `Bearer` token in the `Authorization`
+header. This is TMDb's recommended default auth method and works across both
+v3 and v4 endpoints. Source: TMDb authentication docs.
+
+#### Key decisions
+- **Provider ID format**: `tmdb-movie-{id}` for movies, `tmdb-tv-{id}` for TV
+  series. The prefix encodes the media type so `fetch_details` knows which
+  endpoint to call (movie details vs. TV series details).
+- **Shared HTTP client**: Providers use `build_http_client()` from
+  `http_client.rs` (a `reqwest::Client` with 30s timeout, rustls TLS,
+  and a `Mariner/0.1.0` user-agent).
+- **Poster URLs**: Constructed as `https://image.tmdb.org/t/p/original{path}`.
+- **Error mapping**:
+  - 401 → `ProviderError::ProviderFailure("authentication failed")`
+  - 404 → `ProviderError::NotFound`
+  - 429 → `ProviderError::ProviderFailure("rate limit exceeded")`
+  - Malformed JSON → `ProviderError::ProviderFailure("failed to parse")`
+
+#### Dependencies added
+- `reqwest` (core dep) with `json` and `rustls-tls` features
+- `wiremock` (dev-dep) for mock HTTP server in tests
+- `serde_json` (dev-dep) for test fixtures
+
+#### Config field
+- `tmdb_access_token: Option<String>` on `Config` — set via TOML or
+  `MARINER_TMDB__ACCESS_TOKEN` env var.
+
+#### Tests (18 new — all pass via wiremock, no real network calls)
+
+| Test | What it covers |
+|---|---|
+| `tmdb_search_movie_returns_expected_results` | Movie search returns mapped `ProviderSearchResult` |
+| `tmdb_search_tv_returns_expected_results` | TV search returns mapped result with correct prefix |
+| `tmdb_search_empty_results_for_unknown_query` | Empty results array (200) returns empty vec, not error |
+| `tmdb_search_returns_not_found_for_404` | 404 maps to `ProviderError::NotFound` |
+| `tmdb_search_returns_invalid_credential_for_401` | 401 maps to `ProviderError::ProviderFailure` |
+| `tmdb_search_returns_rate_limited_for_429` | 429 maps to `ProviderError::ProviderFailure` |
+| `tmdb_search_malformed_response_does_not_panic` | Garbage response returns parse error, not panic |
+| `tmdb_fetch_details_movie_returns_full_metadata` | Movie details: all fields (title, year, runtime, poster, votes) |
+| `tmdb_fetch_details_tv_returns_full_metadata` | TV details: first episode runtime as runtime |
+| `tmdb_fetch_details_returns_not_found_for_unknown_id` | Unknown TMDb ID returns NotFound |
+| `tmdb_fetch_details_returns_not_found_for_malformed_provider_id` | Bad prefix returns NotFound without HTTP call |
+| `tmdb_search_through_trait_object_works` | Search through `Box<dyn MetadataProvider>` |
+| `tmdb_fetch_details_through_trait_object_works` | Fetch-details through `Box<dyn MetadataProvider>` |
+
+#### Shared HTTP client (`crates/core/src/metadata/http_client.rs`)
+
+`build_http_client()` returns a `HttpClient` (`reqwest::Client`) with:
+- 30-second per-request timeout
+- User-Agent: `Mariner/0.1.0`
+- TLS backend: rustls (no native OpenSSL dependency)
+- HTTP/2 enabled (reqwest default)
+
+MAR-008 and MAR-009 are expected to reuse this factory instead of
+configuring their own `reqwest::Client`.
+
 | Test | What it covers |
 |---|---|
 | `stub_search_returns_canned_results_for_known_query` | Search "Inception" returns expected canned data |

@@ -5,12 +5,15 @@ edition = "2021"
 
 [dependencies]
 async-trait = "0.1"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 serde = { version = "1", features = ["derive"] }
 sqlx.workspace = true
 thiserror = "2"
 toml = "0.8"
 
 [dev-dependencies]
+serde_json = "1"
 sqlx = { workspace = true, features = ["migrate", "macros"] }
 tempfile = "3"
 tokio = { version = "1", features = ["rt", "macros"] }
+wiremock = "0.6"

@@ -5,14 +5,20 @@
 //! shared result types ([`ProviderSearchResult`], [`ProviderMetadata`]) and
 //! error type ([`ProviderError`]) that all providers share.
 //!
-//! Only a stub implementation ([`StubProvider`]) exists so far — real providers
-//! are added in subsequent tasks.
+//! Real provider implementations:
+//!
+//! - [`TmdbProvider`] — The Movie Database (TMDb) v3 API
+//! - [`StubProvider`] — canned in-memory data for testing
 
+mod http_client;
 mod provider;
 mod stub;
+mod tmdb;
 
+pub use http_client::{build_http_client, HttpClient};
 pub use provider::{
     MetadataProvider, ParseProviderMediaTypeError, ProviderError, ProviderMediaType,
     ProviderMetadata, ProviderSearchResult,
 };
 pub use stub::StubProvider;
+pub use tmdb::TmdbProvider;
