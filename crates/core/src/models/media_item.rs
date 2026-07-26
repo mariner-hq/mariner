@@ -1,4 +1,5 @@
 use crate::models::error::ModelError;
+use sqlx::QueryBuilder;
 use sqlx::SqlitePool;
 
 /// An individual media file discovered during a scan.
@@ -300,6 +301,174 @@ pub async fn delete(pool: &SqlitePool, id: i64) -> Result<(), ModelError> {
     sqlx::query("DELETE FROM media_items WHERE id = ?1")
         .bind(id)
         .execute(pool)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Batch operations — used by the scanner for bulk inserts/updates. Each
+// function manages its own transaction so callers don't need to pass one.
+//
+// Wrapping thousands of individual INSERTs in a single transaction avoids
+// per-row fsync overhead (the dominant cold-start bottleneck).
+// ---------------------------------------------------------------------------
+
+/// Maximum rows per batch INSERT statement.
+///
+/// Derived from SQLite's `SQLITE_MAX_VARIABLE_NUMBER` (32,766 since v3.32.0),
+/// divided by 6 bind-parameters per row, with comfortable headroom.
+/// Verified against the bundled SQLite 3.51.3 shipped by `libsqlite3-sys` 0.37.
+const BATCH_CHUNK_SIZE: usize = 2_000;
+
+/// Bulk-insert many media items in a single transaction.
+///
+/// Uses `INSERT OR IGNORE` so that a unique-constraint violation on one row
+/// silently skips that row rather than aborting the entire batch. Returns the
+/// number of rows actually inserted.
+pub async fn insert_batch(pool: &SqlitePool, items: &[NewMediaItem]) -> Result<u64, ModelError> {
+    if items.is_empty() {
+        return Ok(0);
+    }
+
+    let mut total_inserted: u64 = 0;
+
+    let mut tx = pool
+        .begin()
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+
+    // Process in chunks to stay within SQLite's bind-parameter limit.
+    // All chunks share one transaction — a single fsync at commit time.
+    for chunk in items.chunks(BATCH_CHUNK_SIZE) {
+        let mut qb: QueryBuilder<sqlx::Sqlite> = QueryBuilder::new(
+            "INSERT OR IGNORE INTO media_items (library_id, path, size, mtime, created_at, updated_at) ",
+        );
+
+        qb.push_values(chunk, |mut b, item| {
+            b.push_bind(item.library_id)
+                .push_bind(&item.path)
+                .push_bind(item.size)
+                .push_bind(item.mtime)
+                .push_bind(item.created_at)
+                .push_bind(item.updated_at);
+        });
+
+        let query = qb.build();
+        let result = query
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+
+        total_inserted += result.rows_affected();
+    }
+
+    tx.commit()
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+
+    Ok(total_inserted)
+}
+
+/// Bulk-update size and mtime for many media items.
+///
+/// Each update is an individual statement; all are wrapped in a single
+/// transaction so the fsync is amortised across every row.
+pub async fn update_size_mtime_batch(
+    pool: &SqlitePool,
+    updates: &[(i64, i64, i64)], // (id, size, mtime)
+) -> Result<(), ModelError> {
+    if updates.is_empty() {
+        return Ok(());
+    }
+
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|e| ModelError::DatabaseError(format!("system clock error: {e}")))?
+        .as_secs() as i64;
+
+    let mut tx = pool
+        .begin()
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+
+    for (id, size, mtime) in updates {
+        sqlx::query("UPDATE media_items SET size = ?1, mtime = ?2, updated_at = ?3 WHERE id = ?4")
+            .bind(size)
+            .bind(mtime)
+            .bind(now)
+            .bind(id)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    }
+
+    tx.commit()
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+
+    Ok(())
+}
+
+/// Bulk-clear `missing_since` for many media items (files reappeared).
+pub async fn clear_missing_batch(pool: &SqlitePool, ids: &[i64]) -> Result<(), ModelError> {
+    if ids.is_empty() {
+        return Ok(());
+    }
+
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|e| ModelError::DatabaseError(format!("system clock error: {e}")))?
+        .as_secs() as i64;
+
+    let mut tx = pool
+        .begin()
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+
+    for id in ids {
+        sqlx::query("UPDATE media_items SET missing_since = NULL, updated_at = ?1 WHERE id = ?2")
+            .bind(now)
+            .bind(id)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    }
+
+    tx.commit()
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+
+    Ok(())
+}
+
+/// Bulk-set `missing_since` for many media items (files gone missing).
+pub async fn mark_missing_batch(
+    pool: &SqlitePool,
+    ids: &[i64],
+    missing_since: i64,
+) -> Result<(), ModelError> {
+    if ids.is_empty() {
+        return Ok(());
+    }
+
+    let mut tx = pool
+        .begin()
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+
+    for id in ids {
+        sqlx::query("UPDATE media_items SET missing_since = ?1, updated_at = ?2 WHERE id = ?3")
+            .bind(missing_since)
+            .bind(missing_since)
+            .bind(id)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    }
+
+    tx.commit()
         .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
 

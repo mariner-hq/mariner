@@ -48,7 +48,9 @@ pub async fn init_pool(path: &Path) -> Result<SqlitePool, DbError> {
         .connect_with(
             SqliteConnectOptions::new()
                 .filename(path)
-                .create_if_missing(true),
+                .create_if_missing(true)
+                .pragma("journal_mode", "WAL")
+                .pragma("synchronous", "NORMAL"),
         )
         .await?;
 
