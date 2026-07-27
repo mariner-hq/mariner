@@ -6,7 +6,7 @@
 
 ## Backlog
 
-### MAR-009: MusicBrainz integration — pending
+### MAR-009: MusicBrainz integration — done
 
 **Context**
 
@@ -53,22 +53,22 @@ specific number from memory, since usage policies do change.
 
 **Acceptance criteria**
 
-- [ ] `cargo build --workspace`, `clippy -D warnings`, `fmt -- --check`
+- [x] `cargo build --workspace`, `clippy -D warnings`, `fmt -- --check`
       all pass
-- [ ] No test makes a real network call — use a local mock HTTP server
+- [x] No test makes a real network call — use a local mock HTTP server
       (same approach as MAR-007/008) with canned MusicBrainz-shaped
       response fixtures
-- [ ] Named tests (ADR-013) covering: a successful search, a
+- [x] Named tests (ADR-013) covering: a successful search, a
       successful fetch-by-id, a not-found response, a rate-limit
       response mapping to its own distinct `ProviderError` variant, and
       a malformed/unexpected response shape not panicking
-- [ ] A test confirms the `User-Agent` header is actually sent with every
+- [x] A test confirms the `User-Agent` header is actually sent with every
       request (inspect the mock server's received request, don't just
       assert the code compiles)
-- [ ] `.agent/context.md` updated describing the provider, the
+- [x] `.agent/context.md` updated describing the provider, the
       confirmed rate limit and `User-Agent` policy actually implemented
       against, and the pacing approach used
-- [ ] Nothing under "Out of scope" implemented
+- [x] Nothing under "Out of scope" implemented
 
 **Key constraints from existing ADRs**
 
@@ -237,3 +237,4 @@ knows).
 - MAR-006: Metadata provider interface (pluggable agents)
 - MAR-007: TMDb integration
 - MAR-008: TVDb integration
+- MAR-009: MusicBrainz integration

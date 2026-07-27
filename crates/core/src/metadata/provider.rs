@@ -35,6 +35,14 @@ pub enum ProviderError {
     /// A generic provider-level failure (network, rate-limit, parsing, …).
     #[error("provider failure: {0}")]
     ProviderFailure(String),
+
+    /// The provider is rate-limited and the caller should retry later.
+    ///
+    /// Distinct from [`ProviderFailure`] so callers can implement retry logic
+    /// (backoff, queuing) without conflating transient overload with a genuine
+    /// service error.
+    #[error("rate limited: {0}")]
+    RateLimited(String),
 }
 
 // ---------------------------------------------------------------------------

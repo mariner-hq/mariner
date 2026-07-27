@@ -68,7 +68,7 @@ crates/scan-bench/— bench harness (not verified against ADR-009 north stars ye
   `fetch_details(provider_id)` returning `ProviderMetadata`. Uses `#[async_trait]`
   (the `async-trait` crate) for dyn compatibility (`Box<dyn MetadataProvider>`).
 - **`ProviderError`** (`thiserror` enum): `NotFound`, `AmbiguousMatch`, `InvalidCredentials`,
-  `ProviderFailure`.
+  `ProviderFailure`, `RateLimited` (added in MAR-009 for MusicBrainz's strict rate limit).
 - **`ProviderSearchResult`**: `provider_id`, `title`, `year: Option<i32>`, `media_type: ProviderMediaType`.
 - **`ProviderMetadata`**: `provider_id`, `title`, `year`, `media_type`, `runtime`, `overview`,
   `poster_url`, `provider`, `release_date`, `vote_average`, `vote_count`. Carries its own
@@ -202,6 +202,94 @@ Source: <https://github.com/thetvdb/v4-api/blob/main/docs/swagger.yml>
 | `tvdb_search_through_trait_object_works` | Search through `Box<dyn MetadataProvider>` |
 | `tvdb_fetch_details_through_trait_object_works` | Fetch-details through `Box<dyn MetadataProvider>` |
 
+### MusicBrainz provider (`crates/core/src/metadata/musicbrainz.rs`) — MAR-009
+
+**Implemented**: `MusicBrainzProvider` — third real `MetadataProvider` implementation,
+for music metadata via the MusicBrainz API v2.
+
+#### Authentication
+MusicBrainz requires **no API key** — it is an open-access API. However, it strictly
+requires:
+1. A descriptive `User-Agent` header on every request so the team can contact the
+   maintainer if misbehaviour is detected.
+2. A **1 request per second** rate limit per source IP address, enforced server-side
+   via HTTP 503 responses.
+
+Source (rate limiting): <https://musicbrainz.org/doc/MusicBrainz_API/Rate_Limiting>
+Source (API overview):  <https://musicbrainz.org/doc/MusicBrainz_API>
+
+#### Key decisions
+- **No API key needed** — unlike TMDb/TVDb, MusicBrainz is fully open-access.
+- **User-Agent**: `Mariner/0.1.0 ( https://github.com/nouralhadi/mariner )` — follows
+  the required format `Application name/<version> ( contact-url )`. This is set
+  per-request (overriding the generic `Mariner/0.1.0` from `build_http_client`).
+- **Rate limiting**: Simple sequential delay via a `Mutex<Option<Instant>>`. Each
+  request checks the elapsed time since the last one and sleeps if less than 1 second
+  has passed. Concurrent calls are serialised by the `Mutex`.
+- **Provider ID format**: `mb-music-{mbid}` where `{mbid}` is a MusicBrainz UUID.
+- **Search targets**: Release-groups (albums) — the closest analogue to a "movie"
+  or "TV show" in the music domain.
+- **Title format**: `"Album Title — Artist Name"` — the artist name from
+  `artist-credit` is appended to the title for disambiguation, since album names
+  are often reused by different artists.
+- **Year parsing**: `first-release-date` may be a full ISO date (`"1991-09-24"`) or
+  just a year (`"2006"`) — the parser handles both by taking the first `-`-delimited segment.
+- **No poster/overview**: MusicBrainz doesn't provide synopses or poster URLs in its
+  core API response (Cover Art Archive is a separate service — out of scope).
+- **New `ProviderError` variant**: `RateLimited(String)` added so callers can
+  distinguish "try again later" from other failures, matching MusicBrainz's strict
+  rate-limit enforcement (HTTP 503).
+
+#### Endpoints used
+| Operation | Endpoint |
+|---|---|
+| Search release-groups (albums) | `GET /ws/2/release-group?query={query}&fmt=json` |
+| Release-group details | `GET /ws/2/release-group/{mbid}?fmt=json&inc=artist-credits+ratings` |
+
+#### Data model mapping
+| MusicBrainz field | `ProviderSearchResult`/`ProviderMetadata` |
+|---|---|
+| `release-group.title` + `artist-credit[0].name` | `title` (formatted as `"Title — Artist"`) |
+| `first-release-date` (year portion) | `year: Option<i32>` |
+| `rating.value` | `vote_average: Option<f64>` |
+| `rating.votes-count` | `vote_count: Option<i32>` |
+| `first-release-date` (full) | `release_date: Option<String>` |
+| — | `runtime: None` (not applicable for albums) |
+| — | `overview: None` (not available via MusicBrainz) |
+| — | `poster_url: None` (Cover Art Archive is separate) |
+
+#### Error mapping
+- 503 → `ProviderError::RateLimited("MusicBrainz rate limit exceeded")`
+- 404 → `ProviderError::NotFound`
+- Unsupported media type (only Music) → `ProviderError::ProviderFailure`
+- Malformed JSON → `ProviderError::ProviderFailure("failed to parse")`
+
+#### Config field
+None — MusicBrainz requires no API key and no configuration.
+
+#### Dependencies added
+- `tokio` (core dep) with `time` feature — for rate-limiting sleep
+  (`tokio::time::sleep`). Only the `time` feature is enabled; no `rt` or `macros`
+  features added to the core dependency.
+
+#### Tests (13 new — all pass via wiremock, no real network calls)
+
+| Test | What it covers |
+|---|---|
+| `mb_search_returns_expected_results` | Music search returns mapped `ProviderSearchResult` with formatted titles |
+| `mb_search_empty_results_for_unknown_query` | Empty results array returns `NotFound` |
+| `mb_search_rejects_non_music_library_type` | Movie/TV types return `ProviderFailure` |
+| `mb_search_returns_rate_limited_for_503` | 503 maps to distinct `ProviderError::RateLimited` |
+| `mb_search_returns_not_found_for_404` | 404 maps to `ProviderError::NotFound` |
+| `mb_search_malformed_response_does_not_panic` | Garbage response returns parse error, not panic |
+| `mb_fetch_details_returns_full_metadata` | Release-group details: title, year, release_date, rating |
+| `mb_fetch_details_without_rating_returns_none` | Detail with no rating returns None for vote fields |
+| `mb_fetch_details_returns_not_found_for_unknown_id` | Unknown MBID returns NotFound |
+| `mb_fetch_details_returns_not_found_for_malformed_provider_id` | Bad prefix returns NotFound without HTTP call |
+| `mb_user_agent_header_is_sent_on_every_request` | Verifies the exact User-Agent header is sent (wiremock header matcher) |
+| `mb_search_through_trait_object_works` | Search through `Box<dyn MetadataProvider>` |
+| `mb_fetch_details_through_trait_object_works` | Fetch-details through `Box<dyn MetadataProvider>` |
+
 #### Shared HTTP client (`crates/core/src/metadata/http_client.rs`)
 
 `build_http_client()` returns a `HttpClient` (`reqwest::Client`) with:
@@ -212,6 +300,9 @@ Source: <https://github.com/thetvdb/v4-api/blob/main/docs/swagger.yml>
 
 All providers reuse this factory instead of configuring their own
 `reqwest::Client`.
+
+MusicBrainz overrides the User-Agent per-request (via `.header("User-Agent", ...)`)
+because its policy requires a contact URL, not just an application name.
 
 | Test | What it covers |
 |---|---|
