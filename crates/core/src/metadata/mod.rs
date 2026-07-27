@@ -14,6 +14,7 @@
 
 mod http_client;
 mod musicbrainz;
+pub mod nfo;
 mod provider;
 mod stub;
 mod tmdb;

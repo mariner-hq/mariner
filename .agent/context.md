@@ -1,6 +1,6 @@
 # Codebase Context
 
-Last updated: 2026-07-27 (MAR-008: TVDb provider)
+Last updated: 2026-07-27 (MAR-010: NFO file import/export)
 
 ## Current state
 Cargo workspace with four member crates bootstrapped:
@@ -313,6 +313,58 @@ because its policy requires a contact URL, not just an application name.
 | `stub_fetch_details_returns_error_for_unknown_id` | Unknown ID returns `NotFound` |
 | `metadata_provider_trait_object_search_works` | Search through `Box<dyn MetadataProvider>` |
 | `metadata_provider_trait_object_fetch_details_works` | Fetch-details through `Box<dyn MetadataProvider>` |
+
+### NFO file import/export (`crates/core/src/metadata/nfo.rs`) — MAR-010
+
+A standalone module (not a `MetadataProvider` impl — the trait's search/fetch shape
+doesn't fit reading a file that is already on disk).
+
+**Public API:**
+
+- `import(nfo_path: &Path) -> Result<ProviderMetadata, NfoError>` — parses a
+  movie NFO XML file into the shared `ProviderMetadata` struct.
+- `export(nfo_path: &Path, metadata: &ProviderMetadata) -> Result<(), NfoError>`
+  — writes a valid movie NFO XML file from provider metadata.
+- `nfo_path_for(media_path: &Path) -> PathBuf` — derives the deterministic NFO
+  path from a media item's path (same directory, same stem, `.nfo` extension).
+
+**Supported schema:** Movie NFO only (`<movie>` root element with `<title>`,
+`<year>`, `<plot>`, `<runtime>`, `<premiered>`, `<rating>`, `<votes>`, `<poster>`).
+TV-episode NFO (`<episodedetails>`) support deferred — explicitly not handled.
+
+**Error variants** (`NfoError` via `thiserror`):
+
+| Variant | Meaning |
+|---|---|
+| `MalformedXml(String)` | Invalid XML or unexpected element structure |
+| `MissingField(String)` | Required element absent (e.g. `<title>`) |
+| `IoError(String)` | File read/write failure |
+| `UnsupportedType(String)` | Root element is not `<movie>` |
+
+**Design decisions:** Export is deliberately standalone — it is **not** wired
+into the scanner or any automatic trigger (per ADR-011 — writing into a user's
+media library is a human-in-the-loop action). Export path must always be
+derived from the media item's own path via `nfo_path_for`, never from metadata
+content.
+
+**Dependency added:** `quick-xml = "0.41"` with the `serialize` feature.
+
+**Tests (11 named tests, real XML fixture strings, no network calls):**
+
+| Test | What it verifies |
+|---|---|
+| `import_parses_well_formed_nfo_into_provider_metadata` | Full NFO maps to correct ProviderMetadata |
+| `import_handles_minimal_nfo_with_only_title` | Minimal NFO (title only) still works |
+| `import_malformed_xml_returns_malformed_xml_error` | Malformed XML → `MalformedXml` error |
+| `import_missing_title_returns_missing_field_error` | No `<title>` → `MissingField` error |
+| `import_empty_title_returns_missing_field_error` | Empty `<title>` → `MissingField` error |
+| `import_nonexistent_file_returns_io_error` | Missing file → `IoError` |
+| `export_round_trips_to_equivalent_data` | export → import yields same data |
+| `export_writes_valid_xml` | Output has XML declaration + `<movie>` root |
+| `export_path_derived_from_media_path_not_metadata` | Export uses caller-supplied path, not metadata title |
+| `nfo_path_for_replaces_extension` | `.mkv` → `.nfo` |
+| `nfo_path_for_preserves_directory` | Directory path preserved |
+| `nfo_path_for_handles_no_parent` | Bare filename works |
 
 Root files: `Cargo.toml` (workspace), `.gitignore`, `rust-toolchain.toml`,
 `LICENSE-MIT`, `LICENSE-APACHE`, `README.md`.

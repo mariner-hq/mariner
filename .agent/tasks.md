@@ -6,87 +6,7 @@
 
 ## Backlog
 
-### MAR-009: MusicBrainz integration — done
-
-**Context**
-
-Implements MAR-006's `MetadataProvider` trait for music metadata.
-MusicBrainz differs from TMDb/TVDb in two important ways: it requires no
-API key (open access), but its usage policy strictly requires a
-descriptive `User-Agent` header identifying the calling application, and
-enforces a real rate limit that must be respected — not just "good
-practice" the way pacing requests is for the other two providers.
-Confirm the current exact rate limit and `User-Agent` policy against
-MusicBrainz's own documentation before implementing; don't assume a
-specific number from memory, since usage policies do change.
-
-**Description**
-
-1. Implement `MusicBrainzProvider` implementing the `MetadataProvider`
-   trait from MAR-006.
-2. Add an HTTP client dependency if not already added by MAR-007/008 —
-   reuse the same one across all three providers rather than introducing
-   a second HTTP client crate.
-3. Set a descriptive `User-Agent` header on every request identifying
-   Mariner (application name + version, and ideally a contact URL, per
-   MusicBrainz's stated policy) — confirm the exact required format
-   against current MusicBrainz docs rather than guessing at a plausible-
-   looking string.
-4. Implement request throttling/pacing to stay within whatever the
-   confirmed current rate limit is — a simple sequential delay between
-   requests is sufficient for this task; a more sophisticated token-
-   bucket approach is not required unless the confirmed limit needs it.
-5. Map MusicBrainz's data model (releases, recordings, artist credits —
-   a deeper hierarchy than movie/TV metadata) into the shared,
-   flat `ProviderSearchResult`/`ProviderMetadata` types from MAR-006.
-   Don't leak MusicBrainz-specific terminology or nesting into the
-   shared types — that boundary is the entire point of MAR-006's design.
-6. `ProviderError` mapping for MusicBrainz-specific failure modes (rate
-   limit exceeded should map to a distinct variant future callers can
-   retry against, not the same generic failure as a genuine not-found).
-
-**Out of scope for MAR-009**
-
-- Any real network call in the test suite — see Acceptance Criteria
-- Caching — MAR-011
-- Wiring into the scanner or any caller — none exists yet
-
-**Acceptance criteria**
-
-- [x] `cargo build --workspace`, `clippy -D warnings`, `fmt -- --check`
-      all pass
-- [x] No test makes a real network call — use a local mock HTTP server
-      (same approach as MAR-007/008) with canned MusicBrainz-shaped
-      response fixtures
-- [x] Named tests (ADR-013) covering: a successful search, a
-      successful fetch-by-id, a not-found response, a rate-limit
-      response mapping to its own distinct `ProviderError` variant, and
-      a malformed/unexpected response shape not panicking
-- [x] A test confirms the `User-Agent` header is actually sent with every
-      request (inspect the mock server's received request, don't just
-      assert the code compiles)
-- [x] `.agent/context.md` updated describing the provider, the
-      confirmed rate limit and `User-Agent` policy actually implemented
-      against, and the pacing approach used
-- [x] Nothing under "Out of scope" implemented
-
-**Key constraints from existing ADRs**
-
-- ADR-005: implements the pluggable provider trait — additive, no
-  changes to `core`'s scan/library logic
-- ADR-006: `thiserror` for provider errors, no `anyhow` in core
-- ADR-012: don't name MusicBrainz beyond what's genuinely needed for
-  the module's own identity
-- ADR-013: test list above is mandatory absent explicit permission to
-  drop one
-
-**Dependencies**
-
-- MAR-006 (`MetadataProvider` trait, shared types, `ProviderError`)
-
----
-
-### MAR-010: NFO file import/export — pending
+### MAR-010: NFO file import/export — done
 
 **Context**
 
@@ -229,6 +149,7 @@ knows).
 
 ## Done
 - MAR-001: Project scaffolding and repo structure
+- MAR-010: NFO file import/export
 - MAR-002: Core configuration system
 - MAR-003: SQLite schema design (media, users, libraries)
 - MAR-003-1: Codify repository-pattern convention (ADR-014)
