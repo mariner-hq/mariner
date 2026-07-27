@@ -282,7 +282,7 @@ impl TmdbProvider {
         }
 
         if status == StatusCode::TOO_MANY_REQUESTS {
-            return Err(ProviderError::ProviderFailure(
+            return Err(ProviderError::RateLimited(
                 "TMDb rate limit exceeded".to_string(),
             ));
         }
@@ -720,8 +720,8 @@ mod tests {
             .expect_err("should error on 429");
 
         assert!(
-            matches!(&err, ProviderError::ProviderFailure(msg) if msg.contains("rate limit")),
-            "expected ProviderFailure(rate limit), got {err:?}"
+            matches!(&err, ProviderError::RateLimited(msg) if msg.contains("rate limit")),
+            "expected RateLimited(rate limit), got {err:?}"
         );
     }
 
