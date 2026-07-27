@@ -8,12 +8,14 @@
 //! Real provider implementations:
 //!
 //! - [`TmdbProvider`] — The Movie Database (TMDb) v3 API
+//! - [`TvdbProvider`] — TVDb v4 API
 //! - [`StubProvider`] — canned in-memory data for testing
 
 mod http_client;
 mod provider;
 mod stub;
 mod tmdb;
+mod tvdb;
 
 pub use http_client::{build_http_client, HttpClient};
 pub use provider::{
@@ -22,3 +24,4 @@ pub use provider::{
 };
 pub use stub::StubProvider;
 pub use tmdb::TmdbProvider;
+pub use tvdb::TvdbProvider;
