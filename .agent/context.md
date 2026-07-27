@@ -1,6 +1,6 @@
 # Codebase Context
 
-Last updated: 2026-07-27 (MAR-010: NFO file import/export)
+Last updated: 2026-07-27 (MAR-011: Local metadata cache layer)
 
 ## Current state
 Cargo workspace with four member crates bootstrapped:
@@ -371,6 +371,46 @@ Root files: `Cargo.toml` (workspace), `.gitignore`, `rust-toolchain.toml`,
 
 Migrations directory: `migrations/` at workspace root (sqlx convention).
 
+### Local metadata cache layer (`crates/core/src/models/media_metadata.rs`) — MAR-011
+
+MAR-011 adds the glue between provider fetches and the database: given a
+`media_item_id` and a `ProviderMetadata`, persist it so repeat lookups don't
+re-hit the network.
+
+**New repository functions:**
+
+- `upsert_from_provider(pool, media_item_id, &ProviderMetadata) -> Result<MediaMetadata, ModelError>`
+  — inserts a new `media_metadata` row if none exists, or replaces the existing
+  provider-sourced row. Uses `ON CONFLICT(media_item_id) DO UPDATE` with the
+  `excluded` pseudo-table, so `id` and `created_at` remain stable across updates.
+  Never touches `metadata_overrides` — manual overrides survive re-fetches.
+- `find_optional_by_media_item_id(pool, media_item_id) -> Result<Option<MediaMetadata>, ModelError>`
+  — cache-check function: returns `None` instead of an error when no metadata
+  exists, so callers can decide whether to hit a provider without pattern-matching
+  on `ModelError`.
+
+**Key design decisions:**
+
+- **The database *is* the cache.** No separate in-memory or external cache layer
+  (no LRU, no Redis) for v1 — `media_metadata` already serves this purpose; a
+  caller checks for an existing row via `find_optional_by_media_item_id` before
+  deciding whether to hit a provider at all.
+- **Upserting provider-sourced metadata must never touch `metadata_overrides`.**
+  Test `upsert_does_not_touch_existing_overrides` proves this: insert override →
+  re-fetch → override still intact.
+- **No automatic staleness/refresh logic.** Explicit re-fetch only — time-based
+  cache invalidation is deferred to a future task.
+
+**Tests (5 new — all pass):**
+
+| Test | What it verifies |
+|---|---|
+| `upsert_creates_new_row` | Upsert on a fresh item creates a row with all fields mapped correctly from `ProviderMetadata` |
+| `upsert_replaces_existing_provider_row` | Second upsert replaces all provider-sourced values, keeps `id` and `created_at` stable, bumps `updated_at` |
+| `upsert_does_not_touch_existing_overrides` | Override survives after provider re-fetch — the critical MAR-011 guarantee |
+| `find_optional_by_media_item_id_returns_none_when_absent` | Returns `None` (not an error) for nonexistent item |
+| `find_optional_by_media_item_id_returns_some_when_present` | Returns `Some` for an item with existing metadata |
+
 ## Configuration system (`crates/core/src/config.rs`)
 
 Three-layer precedence (later overrides earlier):
@@ -422,10 +462,12 @@ functions; they never write SQL directly.
 - **Test module co-located** — `insert_media_item_linked_to_library`, `duplicate_library_id_path_is_rejected`, `nonexistent_library_id_is_rejected`
 
 ### `media_metadata.rs`
+### `media_metadata.rs` [L424-442]
 - `MediaMetadata` struct — one row per media item (provider-sourced values): `title`, `year`, `runtime`, `overview`, `poster_url`, `provider`
-- `NewMediaMetadata` — insert payload
-- Repository functions: `insert`, `find_by_media_item_id`
-- **Test module co-located** — `insert_and_find_metadata_by_media_item_id`
+- `NewMediaMetadata` — insert payload; `UpdateMediaMetadata` — update payload
+- Repository functions: `insert`, `find_by_media_item_id`, `find_optional_by_media_item_id`,
+  `update`, `delete`, `upsert_from_provider`
+- **Test module co-located** — 13 tests covering insert, find, update, delete, upsert, optional-find
 
 ### `metadata_override.rs`
 - `MetadataOverride` struct — manual edits layered on provider values: `media_item_id`, `field_name`, `override_value`, `created_at`

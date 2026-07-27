@@ -6,68 +6,6 @@
 
 ## Backlog
 
-
- 
-### MAR-011: Local metadata cache layer — pending
- 
-**Context**
- 
-MAR-006–010 built four metadata sources that all produce the shared
-`ProviderMetadata` type, but nothing persists a fetched result yet. This
-task is the glue: given a `media_item` and a fetched `ProviderMetadata`,
-store it in `media_metadata` (MAR-003's schema) so repeat lookups don't
-re-hit the network — and so the effective-metadata merge MAR-012 builds
-has something real to read from.
- 
-**Description**
- 
-1. Add repository functions to `crates/core/src/models/media_metadata.rs`
-   (per ADR-014 — no queries live outside this file): an upsert function
-   that takes a `media_item_id` and a `ProviderMetadata`, and either
-   inserts a new row or replaces the existing provider-sourced row for
-   that item.
-2. **The database *is* the cache.** No separate in-memory or external
-   cache layer (no LRU, no Redis) for v1 — `media_metadata` already
-   serves this purpose; a caller checks for an existing row before
-   deciding whether to hit a provider at all.
-3. This task implements the storage mechanism only — it does not decide
-   *when* a media_item gets matched to a specific provider result (initial
-   match vs. a user-triggered re-match). That's a caller's decision, for
-   a future task once an API/UI exists to drive it.
-**Design decisions**
- 
-- **Upserting provider-sourced metadata must never touch
-  `metadata_overrides`.** This is the same guarantee MAR-003 tested for
-  — a fresh fetch (even one replacing a previous provider's data
-  entirely) only ever writes to `media_metadata`. A test proving this
-  (fetch → override → re-fetch → override still intact) is mandatory,
-  not optional.
-- No automatic staleness/refresh logic in this task — explicit re-fetch
-  only. Time-based cache invalidation is a real feature but not this
-  task's scope.
-**Out of scope**
- 
-- Deciding which provider to query or when — no caller exists yet
-- Any API endpoint exposing this — MAR-013/014
-- Cache invalidation/expiry policy
-**Acceptance criteria**
- 
-- [ ] `cargo build --workspace`, `clippy -D warnings`, `fmt -- --check` pass
-- [ ] Named tests (ADR-013): upsert-creates-new-row, upsert-replaces-
-      existing-provider-row, upsert-does-not-touch-existing-overrides
-      (the critical one), find-by-media-item-id-returns-none-when-absent
-- [ ] All queries live in `models/media_metadata.rs` per ADR-014
-- [ ] `.agent/context.md` updated
-**Key constraints from existing ADRs**
- 
-- ADR-011: no destructive overwrite of override data — see design decision above
-- ADR-014: repository pattern, no raw queries outside the model file
-- ADR-013: test list above is mandatory absent explicit permission to drop one
-**Dependencies**
- 
-- MAR-003 (`media_metadata`/`metadata_overrides` schema)
-- MAR-006 (`ProviderMetadata` shared type)
----
  
 ### MAR-012: Manual metadata override/editing — pending
  
@@ -539,7 +477,6 @@ recommendation to confirm, not a silent assumption.
 
 ## Done
 - MAR-001: Project scaffolding and repo structure
-- MAR-010: NFO file import/export
 - MAR-002: Core configuration system
 - MAR-003: SQLite schema design (media, users, libraries)
 - MAR-003-1: Codify repository-pattern convention (ADR-014)
@@ -550,3 +487,4 @@ recommendation to confirm, not a silent assumption.
 - MAR-008: TVDb integration
 - MAR-009: MusicBrainz integration
 - MAR-010: NFO file import/export
+- MAR-011: Local metadata cache layer (upsert + optional find)

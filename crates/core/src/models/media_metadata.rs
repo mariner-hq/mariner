@@ -1,3 +1,4 @@
+use crate::metadata::ProviderMetadata;
 use crate::models::error::ModelError;
 use sqlx::SqlitePool;
 
@@ -150,6 +151,87 @@ pub async fn update(
     find_by_media_item_id(pool, fields.media_item_id).await
 }
 
+/// Upsert provider-sourced metadata for a media item.
+///
+/// Inserts a new `media_metadata` row if none exists for the given
+/// `media_item_id`, or replaces the existing row with the provider's values.
+/// Never touches `metadata_overrides` — manual overrides always survive
+/// a re-fetch (verified by `upsert_does_not_touch_existing_overrides`).
+///
+/// The `excluded` pseudo-table in the `ON CONFLICT` clause refers to the
+/// values proposed for insertion, so the UPDATE branch sets every
+/// provider-sourced column to the new values while leaving `created_at`
+/// (unchanged) and `metadata_overrides` (separate table) intact.
+pub async fn upsert_from_provider(
+    pool: &SqlitePool,
+    media_item_id: i64,
+    metadata: &ProviderMetadata,
+) -> Result<MediaMetadata, ModelError> {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|e| ModelError::DatabaseError(format!("system clock error: {e}")))?
+        .as_secs() as i64;
+
+    sqlx::query_as::<_, MediaMetadata>(
+        "INSERT INTO media_metadata \
+         (media_item_id, title, year, runtime, overview, poster_url, \
+          provider_id, provider, release_date, vote_average, vote_count, \
+          created_at, updated_at) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13) \
+         ON CONFLICT(media_item_id) DO UPDATE SET \
+         title = excluded.title, \
+         year = excluded.year, \
+         runtime = excluded.runtime, \
+         overview = excluded.overview, \
+         poster_url = excluded.poster_url, \
+         provider_id = excluded.provider_id, \
+         provider = excluded.provider, \
+         release_date = excluded.release_date, \
+         vote_average = excluded.vote_average, \
+         vote_count = excluded.vote_count, \
+         updated_at = excluded.updated_at \
+         RETURNING id, media_item_id, title, year, runtime, overview, poster_url, \
+                   provider_id, provider, release_date, vote_average, vote_count, \
+                   created_at, updated_at",
+    )
+    .bind(media_item_id)
+    .bind(&metadata.title)
+    .bind(metadata.year.map(|y| y as i64))
+    .bind(metadata.runtime.map(|r| r as i64))
+    .bind(&metadata.overview)
+    .bind(&metadata.poster_url)
+    .bind(Some(&metadata.provider_id))
+    .bind(Some(&metadata.provider))
+    .bind(&metadata.release_date)
+    .bind(metadata.vote_average)
+    .bind(metadata.vote_count.map(|c| c as i64))
+    .bind(now)
+    .bind(now)
+    .fetch_one(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
+/// Find media metadata by media item id, returning `None` if absent.
+///
+/// This is the cache-check function: callers can use it to decide whether
+/// to hit a provider without treating "not found" as an error condition.
+pub async fn find_optional_by_media_item_id(
+    pool: &SqlitePool,
+    media_item_id: i64,
+) -> Result<Option<MediaMetadata>, ModelError> {
+    sqlx::query_as::<_, MediaMetadata>(
+        "SELECT id, media_item_id, title, year, runtime, overview, poster_url, \
+                provider_id, provider, release_date, vote_average, vote_count, \
+                created_at, updated_at \
+         FROM media_metadata WHERE media_item_id = ?1",
+    )
+    .bind(media_item_id)
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
 /// Delete media metadata by media item id. Idempotent — returns `Ok(())`
 /// even if no row exists.
 pub async fn delete(pool: &SqlitePool, media_item_id: i64) -> Result<(), ModelError> {
@@ -165,8 +247,10 @@ pub async fn delete(pool: &SqlitePool, media_item_id: i64) -> Result<(), ModelEr
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::metadata::{ProviderMediaType, ProviderMetadata};
     use crate::models::{
-        library, media_item, LibraryType, NewLibrary, NewMediaItem, NewMediaMetadata,
+        library, media_item, metadata_override, LibraryType, NewLibrary, NewMediaItem,
+        NewMediaMetadata, NewMetadataOverride,
     };
     use crate::test_support;
 
@@ -544,6 +628,279 @@ mod tests {
             .expect_err("metadata should be gone");
 
         assert!(matches!(err, ModelError::MediaMetadataNotFound(_)));
+    }
+
+    // ── upsert_from_provider ──────────────────────────────────────────────
+
+    #[tokio::test]
+    async fn upsert_creates_new_row() {
+        let pool = test_support::test_pool().await;
+        let (item_id, _t) = seed_media_item(&pool).await;
+
+        let metadata = ProviderMetadata {
+            provider_id: "tmdb-550".to_owned(),
+            title: "Inception".to_owned(),
+            year: Some(2010),
+            media_type: ProviderMediaType::Movie,
+            runtime: Some(148),
+            overview: Some("A thief who steals corporate secrets".to_owned()),
+            poster_url: Some("https://example.com/inception.jpg".to_owned()),
+            provider: "tmdb".to_owned(),
+            release_date: Some("2010-07-16".to_owned()),
+            vote_average: Some(8.4),
+            vote_count: Some(35000),
+        };
+
+        let result = upsert_from_provider(&pool, item_id, &metadata)
+            .await
+            .expect("upsert_from_provider should create a new row");
+
+        assert_eq!(result.media_item_id, item_id);
+        assert_eq!(result.title, "Inception");
+        assert_eq!(result.year, Some(2010));
+        assert_eq!(result.runtime, Some(148));
+        assert_eq!(
+            result.overview.as_deref(),
+            Some("A thief who steals corporate secrets")
+        );
+        assert_eq!(
+            result.poster_url.as_deref(),
+            Some("https://example.com/inception.jpg")
+        );
+        assert_eq!(result.provider_id.as_deref(), Some("tmdb-550"));
+        assert_eq!(result.provider.as_deref(), Some("tmdb"));
+        assert_eq!(result.release_date.as_deref(), Some("2010-07-16"));
+        assert!((result.vote_average.unwrap() - 8.4).abs() < 0.01);
+        assert_eq!(result.vote_count, Some(35000));
+
+        // Verify the row is actually persisted.
+        let found = find_by_media_item_id(&pool, item_id)
+            .await
+            .expect("should find persisted row");
+        assert_eq!(found.title, "Inception");
+    }
+
+    #[tokio::test]
+    async fn upsert_replaces_existing_provider_row() {
+        let pool = test_support::test_pool().await;
+        let (item_id, _t) = seed_media_item(&pool).await;
+
+        // First upsert — create the initial row.
+        let first = upsert_from_provider(
+            &pool,
+            item_id,
+            &ProviderMetadata {
+                provider_id: "tmdb-550".to_owned(),
+                title: "Inception".to_owned(),
+                year: Some(2010),
+                media_type: ProviderMediaType::Movie,
+                runtime: Some(148),
+                overview: Some("Original overview".to_owned()),
+                poster_url: Some("https://example.com/old.jpg".to_owned()),
+                provider: "tmdb".to_owned(),
+                release_date: Some("2010-07-16".to_owned()),
+                vote_average: Some(8.4),
+                vote_count: Some(35000),
+            },
+        )
+        .await
+        .expect("first upsert should create row");
+
+        assert_eq!(first.title, "Inception");
+        let original_id = first.id;
+        let original_created_at = first.created_at;
+
+        // Sleep so updated_at crosses the next Unix-second boundary.
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+
+        // Second upsert — replace with different provider data.
+        let second = upsert_from_provider(
+            &pool,
+            item_id,
+            &ProviderMetadata {
+                provider_id: "tvdb-999".to_owned(),
+                title: "Inception (Revisited)".to_owned(),
+                year: Some(2011),
+                media_type: ProviderMediaType::Movie,
+                runtime: Some(150),
+                overview: Some("Replaced overview".to_owned()),
+                poster_url: Some("https://example.com/new.jpg".to_owned()),
+                provider: "tvdb".to_owned(),
+                release_date: Some("2011-08-01".to_owned()),
+                vote_average: Some(7.9),
+                vote_count: Some(12000),
+            },
+        )
+        .await
+        .expect("second upsert should replace existing row");
+
+        assert_eq!(
+            second.id, original_id,
+            "id should remain stable across upsert"
+        );
+        assert_eq!(
+            second.created_at, original_created_at,
+            "created_at should not change on update"
+        );
+        assert!(
+            second.updated_at > first.updated_at,
+            "updated_at should be bumped on replacement"
+        );
+        assert_eq!(second.title, "Inception (Revisited)");
+        assert_eq!(second.year, Some(2011));
+        assert_eq!(second.runtime, Some(150));
+        assert_eq!(second.overview.as_deref(), Some("Replaced overview"));
+        assert_eq!(
+            second.poster_url.as_deref(),
+            Some("https://example.com/new.jpg")
+        );
+        assert_eq!(second.provider_id.as_deref(), Some("tvdb-999"));
+        assert_eq!(second.provider.as_deref(), Some("tvdb"));
+        assert_eq!(second.release_date.as_deref(), Some("2011-08-01"));
+        assert!((second.vote_average.unwrap() - 7.9).abs() < 0.01);
+        assert_eq!(second.vote_count, Some(12000));
+    }
+
+    #[tokio::test]
+    async fn upsert_does_not_touch_existing_overrides() {
+        let pool = test_support::test_pool().await;
+        let (item_id, _t) = seed_media_item(&pool).await;
+
+        // Step 1: Upsert provider metadata.
+        upsert_from_provider(
+            &pool,
+            item_id,
+            &ProviderMetadata {
+                provider_id: "tmdb-550".to_owned(),
+                title: "Inception".to_owned(),
+                year: Some(2010),
+                media_type: ProviderMediaType::Movie,
+                runtime: Some(148),
+                overview: Some("Original overview".to_owned()),
+                poster_url: Some("https://example.com/poster.jpg".to_owned()),
+                provider: "tmdb".to_owned(),
+                release_date: Some("2010-07-16".to_owned()),
+                vote_average: Some(8.4),
+                vote_count: Some(35000),
+            },
+        )
+        .await
+        .expect("first upsert should succeed");
+
+        // Step 2: Add a manual override (simulates a user editing the title).
+        let override_t = test_support::now_secs();
+        metadata_override::insert(
+            &pool,
+            &NewMetadataOverride {
+                media_item_id: item_id,
+                field_name: "title".to_owned(),
+                override_value: "User's Custom Title".to_owned(),
+                created_at: override_t,
+                updated_at: override_t,
+            },
+        )
+        .await
+        .expect("insert override");
+
+        // Step 3: Re-upsert with completely different provider data.
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+
+        upsert_from_provider(
+            &pool,
+            item_id,
+            &ProviderMetadata {
+                provider_id: "tvdb-999".to_owned(),
+                title: "Inception (Re-fetched)".to_owned(),
+                year: Some(2011),
+                media_type: ProviderMediaType::Movie,
+                runtime: Some(150),
+                overview: Some("Re-fetched overview".to_owned()),
+                poster_url: Some("https://example.com/new.jpg".to_owned()),
+                provider: "tvdb".to_owned(),
+                release_date: Some("2011-08-01".to_owned()),
+                vote_average: Some(7.9),
+                vote_count: Some(12000),
+            },
+        )
+        .await
+        .expect("second upsert should succeed");
+
+        // Step 4: Verify the override survived untouched.
+        let overrides = metadata_override::find_by_media_item_id(&pool, item_id)
+            .await
+            .expect("find overrides should succeed");
+
+        assert_eq!(
+            overrides.len(),
+            1,
+            "override should still exist after provider re-fetch"
+        );
+        assert_eq!(overrides[0].field_name, "title");
+        assert_eq!(
+            overrides[0].override_value, "User's Custom Title",
+            "override value must survive provider re-fetch intact"
+        );
+        assert_eq!(
+            overrides[0].created_at, override_t,
+            "override created_at must not change"
+        );
+
+        // Also verify the provider row was updated.
+        let meta = find_by_media_item_id(&pool, item_id)
+            .await
+            .expect("metadata should exist after re-upsert");
+        assert_eq!(
+            meta.title, "Inception (Re-fetched)",
+            "provider title should reflect latest fetch"
+        );
+    }
+
+    // ── find_optional_by_media_item_id ────────────────────────────────────
+
+    #[tokio::test]
+    async fn find_optional_by_media_item_id_returns_none_when_absent() {
+        let pool = test_support::test_pool().await;
+
+        let result = find_optional_by_media_item_id(&pool, 999)
+            .await
+            .expect("find_optional should not error on absent id");
+
+        assert!(result.is_none(), "expected None for nonexistent media item");
+    }
+
+    #[tokio::test]
+    async fn find_optional_by_media_item_id_returns_some_when_present() {
+        let pool = test_support::test_pool().await;
+        let (item_id, t) = seed_media_item(&pool).await;
+
+        // Insert metadata directly.
+        insert(
+            &pool,
+            &NewMediaMetadata {
+                media_item_id: item_id,
+                title: "Found".to_owned(),
+                year: None,
+                runtime: None,
+                overview: None,
+                poster_url: None,
+                provider_id: None,
+                provider: None,
+                release_date: None,
+                vote_average: None,
+                vote_count: None,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert metadata");
+
+        let result = find_optional_by_media_item_id(&pool, item_id)
+            .await
+            .expect("find_optional should succeed");
+
+        assert!(result.is_some(), "expected Some for existing metadata");
+        assert_eq!(result.unwrap().title, "Found");
     }
 
     #[tokio::test]
