@@ -1,6 +1,6 @@
 # Codebase Context
 
-Last updated: 2026-07-27 (MAR-007: TMDb provider, shared HTTP client)
+Last updated: 2026-07-27 (MAR-008: TVDb provider)
 
 ## Current state
 Cargo workspace with four member crates bootstrapped:
@@ -62,12 +62,13 @@ crates/scan-bench/— bench harness (not verified against ADR-009 north stars ye
 - `removed_file_gets_missing_since_without_deleting_or_touching_metadata` — soft-delete
 - `reappeared_file_clears_missing_since` — NULL-back-to-present flow
 
-### Metadata provider trait (`crates/core/src/metadata/`) — MAR-006 & MAR-007
+### Metadata provider trait (`crates/core/src/metadata/`) — MAR-006, MAR-007 & MAR-008
 - **`MetadataProvider` trait** (`provider.rs`): Pluggable async trait with two methods —
   `search(query, media_type)` returning `Vec<ProviderSearchResult>`, and
   `fetch_details(provider_id)` returning `ProviderMetadata`. Uses `#[async_trait]`
   (the `async-trait` crate) for dyn compatibility (`Box<dyn MetadataProvider>`).
-- **`ProviderError`** (`thiserror` enum): `NotFound`, `AmbiguousMatch`, `ProviderFailure`.
+- **`ProviderError`** (`thiserror` enum): `NotFound`, `AmbiguousMatch`, `InvalidCredentials`,
+  `ProviderFailure`.
 - **`ProviderSearchResult`**: `provider_id`, `title`, `year: Option<i32>`, `media_type: ProviderMediaType`.
 - **`ProviderMetadata`**: `provider_id`, `title`, `year`, `media_type`, `runtime`, `overview`,
   `poster_url`, `provider`, `release_date`, `vote_average`, `vote_count`. Carries its own
@@ -101,7 +102,7 @@ v3 and v4 endpoints. Source: TMDb authentication docs.
   and a `Mariner/0.1.0` user-agent).
 - **Poster URLs**: Constructed as `https://image.tmdb.org/t/p/original{path}`.
 - **Error mapping**:
-  - 401 → `ProviderError::ProviderFailure("authentication failed")`
+  - 401 → `ProviderError::InvalidCredentials("authentication failed")`
   - 404 → `ProviderError::NotFound`
   - 429 → `ProviderError::ProviderFailure("rate limit exceeded")`
   - Malformed JSON → `ProviderError::ProviderFailure("failed to parse")`
@@ -133,6 +134,74 @@ v3 and v4 endpoints. Source: TMDb authentication docs.
 | `tmdb_search_through_trait_object_works` | Search through `Box<dyn MetadataProvider>` |
 | `tmdb_fetch_details_through_trait_object_works` | Fetch-details through `Box<dyn MetadataProvider>` |
 
+### TVDb provider (`crates/core/src/metadata/tvdb.rs`) — MAR-008
+
+**Implemented**: `TvdbProvider` — second real `MetadataProvider` implementation.
+
+#### Authentication
+TVDb v4 requires an explicit login step:
+1. POST `/login` with `{"apikey": "..."}`
+2. Returns `{"data": {"token": "<jwt>"}, "status": "success"}`
+3. The bearer token is valid for **1 month**
+4. Subsequent requests use `Authorization: Bearer <token>`
+
+Source: <https://github.com/thetvdb/v4-api/blob/main/docs/swagger.yml>
+
+#### Key decisions
+- **Lazy login**: No network call at construction. The first `search`/`fetch_details`
+  call triggers `POST /login` automatically. This keeps the constructor synchronous
+  like `TmdbProvider::new`, despite TVDb's fundamentally different auth model.
+- **Auto token refresh**: If any endpoint returns 401 (expired/invalid token), the
+  provider transparently re-logins and retries the request exactly once. The caller
+  never sees the 401 — unless the re-login also fails, which produces
+  `ProviderError::InvalidCredentials`.
+- **Provider ID format**: `tvdb-movie-{id}` for movies, `tvdb-tv-{id}` for series.
+- **No poster URL construction**: TVDb's response includes full image URLs directly
+  (unlike TMDb which returns relative paths). These are passed through as-is.
+- **New `ProviderError` variant**: `InvalidCredentials(String)` added to the shared
+  error enum so callers can distinguish "needs re-auth" from other failures.
+- **Token stored in `Mutex<String>`**: Interior mutability allows token refresh
+  through `&self` methods required by the `MetadataProvider` trait.
+
+#### Endpoints used
+| Operation | Endpoint |
+|---|---|
+| Login | `POST /login` |
+| Search | `GET /search?query={q}&type={movie|series}` |
+| Movie details | `GET /movies/{id}` |
+| Series details | `GET /series/{id}` |
+
+#### Error mapping
+- 401 (on data endpoint) → auto-refresh + retry; if refresh also fails → `InvalidCredentials`
+- 404 → `ProviderError::NotFound`
+- 429 → `ProviderError::ProviderFailure("rate limit exceeded")`
+- Malformed JSON → `ProviderError::ProviderFailure("failed to parse")`
+
+#### Config field
+- `tvdb_api_key: Option<String>` on `Config` — set via TOML or
+  `MARINER_TVDB__API_KEY` env var.
+
+#### Tests (17 new — all pass via wiremock, no real network calls)
+
+| Test | What it covers |
+|---|---|
+| `tvdb_login_successful_token_exchange` | Lazy login succeeds, then search uses exchanged token |
+| `tvdb_login_failure_returns_invalid_credentials` | Bad API key returns `InvalidCredentials` |
+| `tvdb_search_movie_returns_expected_results` | Movie search returns mapped `ProviderSearchResult` |
+| `tvdb_search_tv_returns_expected_results` | TV search returns mapped result with correct prefix |
+| `tvdb_search_empty_results_for_unknown_query` | Empty results array (200) returns `NotFound` |
+| `tvdb_search_returns_not_found_for_404` | 404 maps to `ProviderError::NotFound` |
+| `tvdb_search_returns_invalid_credential_for_401` | 401 triggers auto-refresh + retry, search succeeds |
+| `tvdb_search_returns_rate_limited_for_429` | 429 maps to `ProviderError::ProviderFailure` |
+| `tvdb_search_malformed_response_does_not_panic` | Garbage response returns parse error, not panic |
+| `tvdb_fetch_details_movie_returns_full_metadata` | Movie details: title, year, runtime, poster, score |
+| `tvdb_fetch_details_tv_returns_full_metadata` | Series details: title, year, runtime, firstAired, score |
+| `tvdb_fetch_details_returns_not_found_for_unknown_id` | Unknown TVDb ID returns NotFound |
+| `tvdb_fetch_details_returns_not_found_for_malformed_provider_id` | Bad prefix returns NotFound without HTTP call |
+| `tvdb_auto_token_refresh_on_expired_token` | Expired token causes login retry, then search succeeds |
+| `tvdb_search_through_trait_object_works` | Search through `Box<dyn MetadataProvider>` |
+| `tvdb_fetch_details_through_trait_object_works` | Fetch-details through `Box<dyn MetadataProvider>` |
+
 #### Shared HTTP client (`crates/core/src/metadata/http_client.rs`)
 
 `build_http_client()` returns a `HttpClient` (`reqwest::Client`) with:
@@ -141,8 +210,8 @@ v3 and v4 endpoints. Source: TMDb authentication docs.
 - TLS backend: rustls (no native OpenSSL dependency)
 - HTTP/2 enabled (reqwest default)
 
-MAR-008 and MAR-009 are expected to reuse this factory instead of
-configuring their own `reqwest::Client`.
+All providers reuse this factory instead of configuring their own
+`reqwest::Client`.
 
 | Test | What it covers |
 |---|---|
@@ -172,6 +241,8 @@ Three-layer precedence (later overrides earlier):
 - **Libraries** — `Vec<PathBuf>`, empty by default; semicolon-separated via env var
 - **Database** — path (default `./data/mariner.db`)
 - **Log level** — enum `LogLevel` (default `Info`)
+- **TMDb access token** — `tmdb_access_token: Option<String>`
+- **TVDb API key** — `tvdb_api_key: Option<String>`
 
 ### `Config::load(path: Option<&Path>) -> Result<Config, ConfigError>`
 - `Some(path)` — file must exist or returns `ConfigError::FileNotFound`

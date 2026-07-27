@@ -25,6 +25,13 @@ pub enum ProviderError {
     #[error("ambiguous match: {0}")]
     AmbiguousMatch(String),
 
+    /// The provider rejected the credentials (expired token, invalid API key, …).
+    ///
+    /// Callers that manage credential lifetime can distinguish this from other
+    /// failures and trigger a re-authentication flow.
+    #[error("invalid credentials: {0}")]
+    InvalidCredentials(String),
+
     /// A generic provider-level failure (network, rate-limit, parsing, …).
     #[error("provider failure: {0}")]
     ProviderFailure(String),

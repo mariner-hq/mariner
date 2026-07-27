@@ -194,6 +194,16 @@ pub struct Config {
     /// Environment variable: `MARINER_TMDB__ACCESS_TOKEN`
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tmdb_access_token: Option<String>,
+
+    /// TVDb API key (v4 login credential).
+    ///
+    /// Unlike TMDb's static bearer token, TVDb requires an explicit login step
+    /// that exchanges this key for a short-lived bearer token (1-month expiry).
+    /// The provider handles the login/refresh cycle automatically.
+    ///
+    /// Environment variable: `MARINER_TVDB__API_KEY`
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tvdb_api_key: Option<String>,
 }
 
 // ---------------------------------------------------------------------------
@@ -281,6 +291,7 @@ impl Config {
         self.database = other.database;
         self.log_level = other.log_level;
         self.tmdb_access_token = other.tmdb_access_token;
+        self.tvdb_api_key = other.tvdb_api_key;
     }
 
     /// Read `MARINER_`-prefixed environment variables and override the
@@ -338,6 +349,11 @@ impl Config {
         // ── tmdb access token ──
         if let Ok(val) = std::env::var("MARINER_TMDB__ACCESS_TOKEN") {
             self.tmdb_access_token = Some(val);
+        }
+
+        // ── tvdb api key ──
+        if let Ok(val) = std::env::var("MARINER_TVDB__API_KEY") {
+            self.tvdb_api_key = Some(val);
         }
 
         Ok(())

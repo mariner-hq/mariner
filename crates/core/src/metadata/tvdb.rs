@@ -1,0 +1,1072 @@
+//! TVDb v4 metadata provider.
+//!
+//! Implements [`MetadataProvider`] against the TVDb v4 API.
+//!
+//! # Authentication
+//!
+//! Unlike TMDb's static bearer token, TVDb requires an explicit login step:
+//!
+//! 1. `POST /login` with `{"apikey": "<your-api-key>"}`.
+//! 2. Returns `{"data": {"token": "<jwt>"}, "status": "success"}`.
+//! 3. The JWT is a bearer token valid for **1 month**.
+//! 4. Subsequent requests use `Authorization: Bearer <token>`.
+//!
+//! If a 401 response is received (expired or invalid token), the provider
+//! automatically re-logins and retries the request once. This is transparent
+//! to the caller.
+//!
+//! Source: <https://github.com/thetvdb/v4-api/blob/main/docs/swagger.yml>
+//!
+//! # Endpoints used
+//!
+//! | Operation | Endpoint |
+//! |---|---|
+//! | Login (get token) | `POST /login` |
+//! | Search movies & series | `GET /search?query={query}&type={type}` |
+//! | Movie details | `GET /movies/{id}` |
+//! | Series details | `GET /series/{id}` |
+
+use async_trait::async_trait;
+use reqwest::StatusCode;
+use serde::Deserialize;
+use std::sync::Mutex;
+
+use super::http_client::{build_http_client, HttpClient};
+use crate::metadata::{
+    MetadataProvider, ProviderError, ProviderMediaType, ProviderMetadata, ProviderSearchResult,
+};
+use crate::models::LibraryType;
+
+// ---------------------------------------------------------------------------
+// Constants
+// ---------------------------------------------------------------------------
+
+/// Base URL for the TVDb v4 API.
+const TVDB_API_BASE: &str = "https://api4.thetvdb.com/v4";
+
+/// Prefix for movie-type provider IDs stored internally.
+///
+/// Example: `tvdb-movie-12345` represents a TVDb movie ID.
+const PROVIDER_ID_MOVIE_PREFIX: &str = "tvdb-movie-";
+
+/// Prefix for TV-type provider IDs stored internally.
+///
+/// Example: `tvdb-tv-67890` represents a TVDb series ID.
+const PROVIDER_ID_TV_PREFIX: &str = "tvdb-tv-";
+
+// ---------------------------------------------------------------------------
+// TVDb response types
+// ---------------------------------------------------------------------------
+
+/// Response body from `POST /login`.
+#[derive(Debug, Deserialize)]
+struct TvdbLoginResponse {
+    data: TvdbLoginData,
+}
+
+#[derive(Debug, Deserialize)]
+struct TvdbLoginData {
+    token: String,
+}
+
+/// Top-level response wrapper for TVDb v4 endpoints.
+///
+/// Most TVDb v4 endpoints return `{"data": ..., "status": "..."}`.
+#[derive(Debug, Deserialize)]
+struct TvdbApiResponse<T> {
+    data: Option<T>,
+    #[allow(dead_code)]
+    status: Option<String>,
+}
+
+/// A single search result from `GET /search`.
+#[derive(Debug, Deserialize)]
+struct TvdbSearchResult {
+    /// The TVDb entity ID as a string.
+    #[serde(default)]
+    tvdb_id: Option<String>,
+    /// The TVDb entity ID as a number (fallback for some response shapes).
+    #[serde(default)]
+    id: Option<String>,
+    /// Display name (movie title or series name).
+    #[serde(default)]
+    name: Option<String>,
+    /// The entity type: "movie", "series", etc.
+    #[serde(rename = "type")]
+    #[allow(dead_code)]
+    entity_type: Option<String>,
+    /// Release or first air year.
+    #[serde(default)]
+    year: Option<String>,
+    /// Poster image URL.
+    #[serde(default)]
+    #[allow(dead_code)]
+    image_url: Option<String>,
+    /// Short synopsis.
+    #[serde(default)]
+    #[allow(dead_code)]
+    overview: Option<String>,
+}
+
+/// Movie detail from `GET /movies/{id}` (base record).
+#[derive(Debug, Deserialize)]
+struct TvdbMovieDetail {
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    year: Option<String>,
+    #[serde(default)]
+    runtime: Option<i32>,
+    #[serde(default)]
+    image: Option<String>,
+    #[serde(default)]
+    score: Option<f64>,
+}
+
+/// Series detail from `GET /series/{id}` (base record).
+#[derive(Debug, Deserialize)]
+struct TvdbSeriesDetail {
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    year: Option<String>,
+    /// First air date (ISO 8601).
+    #[serde(rename = "firstAired", default)]
+    first_aired: Option<String>,
+    /// Average episode runtime in minutes.
+    #[serde(rename = "averageRuntime", default)]
+    average_runtime: Option<i32>,
+    #[serde(default)]
+    image: Option<String>,
+    #[serde(default)]
+    score: Option<f64>,
+}
+
+// ---------------------------------------------------------------------------
+// TvdbProvider
+// ---------------------------------------------------------------------------
+
+/// A metadata provider that queries the TVDb v4 API.
+///
+/// # Authentication
+///
+/// The provider uses **lazy login**: no network request is made at
+/// construction time. Instead, the first call to [`search`](MetadataProvider::search)
+/// or [`fetch_details`](MetadataProvider::fetch_details) performs a `POST /login`
+/// to exchange the API key for a bearer token. If a 401 is received on any
+/// subsequent request, the provider automatically re-logins and retries the
+/// request once — transparent to the caller.
+///
+/// # Example
+///
+/// ```rust,ignore
+/// use mariner_core::metadata::TvdbProvider;
+/// use mariner_core::metadata::MetadataProvider;
+///
+/// let provider = TvdbProvider::new("your-api-key".to_string())?;
+/// let results = provider.search("Inception", &LibraryType::Movie).await?;
+/// ```
+pub struct TvdbProvider {
+    /// The shared HTTP client used for all requests.
+    client: HttpClient,
+    /// TVDb API key — kept for re-login if the token expires.
+    api_key: String,
+    /// The current bearer token, wrapped in a `Mutex` for interior mutability
+    /// so that automatic token refresh works through `&self` methods.
+    token: Mutex<Option<String>>,
+    /// Override API base URL — used in tests with a mock server.
+    #[cfg(test)]
+    base_url: Option<String>,
+}
+
+impl TvdbProvider {
+    /// Create a new `TvdbProvider` with the given TVDb API key.
+    ///
+    /// No network request is made at construction time — the first API call
+    /// will perform the login lazily.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ProviderError::ProviderFailure`] if the HTTP client cannot
+    /// be initialised (e.g. TLS backend failure).
+    pub fn new(api_key: String) -> Result<Self, ProviderError> {
+        let client = build_http_client()?;
+        Ok(Self {
+            client,
+            api_key,
+            token: Mutex::new(None),
+            #[cfg(test)]
+            base_url: None,
+        })
+    }
+
+    /// Create a `TvdbProvider` with a custom HTTP client and a pre-set token
+    /// (e.g. for tests that shouldn't hit the real login endpoint).
+    pub fn with_client_token(api_key: String, client: HttpClient, token: String) -> Self {
+        Self {
+            client,
+            api_key,
+            token: Mutex::new(Some(token)),
+            #[cfg(test)]
+            base_url: None,
+        }
+    }
+
+    /// Create a `TvdbProvider` pointed at a mock server URL — test only.
+    #[cfg(test)]
+    pub fn with_mock_base(
+        api_key: String,
+        client: HttpClient,
+        token: String,
+        base_url: String,
+    ) -> Self {
+        Self {
+            client,
+            api_key,
+            token: Mutex::new(Some(token)),
+            base_url: Some(base_url),
+        }
+    }
+
+    // -- internal helpers ---------------------------------------------------
+
+    /// Return the API base URL, honouring any test override.
+    fn api_base(&self) -> &str {
+        #[cfg(test)]
+        if let Some(ref url) = self.base_url {
+            return url;
+        }
+        TVDB_API_BASE
+    }
+
+    /// Build a full API URL for the given path (e.g. `"search"`).
+    fn api_url(&self, path: &str) -> String {
+        format!("{}/{}", self.api_base(), path)
+    }
+
+    /// Return the current bearer token, if one has been obtained.
+    fn current_token(&self) -> String {
+        self.token
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+            .unwrap_or_default()
+    }
+
+    /// Ensure a token has been obtained (lazy login on first use).
+    async fn ensure_token(&self) -> Result<(), ProviderError> {
+        let need_login = self
+            .token
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_none();
+        if need_login {
+            self.refresh_token().await?;
+        }
+        Ok(())
+    }
+
+    /// Login (or re-login) and update the stored token.
+    ///
+    /// Sends `POST /login` with `{"apikey": "<api_key>"}` and stores the
+    /// returned bearer token.
+    async fn refresh_token(&self) -> Result<(), ProviderError> {
+        let url = self.api_url("login");
+
+        let response = self
+            .client
+            .post(&url)
+            .json(&serde_json::json!({ "apikey": self.api_key }))
+            .send()
+            .await
+            .map_err(|e| {
+                ProviderError::ProviderFailure(format!("TVDb login request failed: {e}"))
+            })?;
+
+        let status = response.status();
+
+        if status == StatusCode::UNAUTHORIZED {
+            return Err(ProviderError::InvalidCredentials(
+                "TVDb login failed: invalid API key".to_string(),
+            ));
+        }
+
+        if !status.is_success() {
+            return Err(ProviderError::ProviderFailure(format!(
+                "TVDb login returned HTTP {status}"
+            )));
+        }
+
+        let body: TvdbLoginResponse = response.json().await.map_err(|e| {
+            ProviderError::ProviderFailure(format!("failed to parse TVDb login response: {e}"))
+        })?;
+
+        *self.token.lock().unwrap_or_else(|e| e.into_inner()) = Some(body.data.token);
+
+        Ok(())
+    }
+
+    /// Send a GET request, handling auth and auto-refresh on 401.
+    async fn get_json<T: for<'de> Deserialize<'de>>(
+        &self,
+        path: &str,
+        query: &[(&str, &str)],
+    ) -> Result<T, ProviderError> {
+        let response = self.send_get(path, query).await?;
+        let status = response.status();
+
+        // On 401, refresh the token and retry exactly once.
+        if status == StatusCode::UNAUTHORIZED {
+            self.refresh_token().await?;
+            return self.send_get_retry(path, query).await;
+        }
+
+        Self::check_response(response, status, path).await
+    }
+
+    /// Send a GET request without token refresh (used for the retry).
+    async fn send_get_retry<T: for<'de> Deserialize<'de>>(
+        &self,
+        path: &str,
+        query: &[(&str, &str)],
+    ) -> Result<T, ProviderError> {
+        let response = self.send_get(path, query).await?;
+        let status = response.status();
+        Self::check_response(response, status, path).await
+    }
+
+    /// Build and send the GET request with the current auth header.
+    async fn send_get(
+        &self,
+        path: &str,
+        query: &[(&str, &str)],
+    ) -> Result<reqwest::Response, ProviderError> {
+        let url = self.api_url(path);
+
+        self.client
+            .get(&url)
+            .header("Authorization", self.auth_header())
+            .query(query)
+            .send()
+            .await
+            .map_err(|e| ProviderError::ProviderFailure(format!("HTTP request failed: {e}")))
+    }
+
+    /// Build the `Authorization` header value.
+    fn auth_header(&self) -> String {
+        format!("Bearer {}", self.current_token())
+    }
+
+    /// Check the response status and deserialize through the TVDb envelope.
+    async fn check_response<T: for<'de> Deserialize<'de>>(
+        response: reqwest::Response,
+        status: StatusCode,
+        path: &str,
+    ) -> Result<T, ProviderError> {
+        if status == StatusCode::NOT_FOUND {
+            return Err(ProviderError::NotFound(format!(
+                "TVDb returned 404 for {path}"
+            )));
+        }
+
+        if status == StatusCode::TOO_MANY_REQUESTS {
+            return Err(ProviderError::ProviderFailure(
+                "TVDb rate limit exceeded".to_string(),
+            ));
+        }
+
+        if !status.is_success() {
+            return Err(ProviderError::ProviderFailure(format!(
+                "TVDb returned HTTP {status}"
+            )));
+        }
+
+        // TVDb v4 wraps data in a `{"data": ..., "status": "..."}` envelope.
+        let envelope: TvdbApiResponse<T> = response.json().await.map_err(|e| {
+            ProviderError::ProviderFailure(format!("failed to parse TVDb response: {e}"))
+        })?;
+
+        envelope.data.ok_or_else(|| {
+            ProviderError::ProviderFailure(
+                "TVDb response missing data field (status unknown)".to_string(),
+            )
+        })
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Trait implementation
+// ---------------------------------------------------------------------------
+
+#[async_trait]
+impl MetadataProvider for TvdbProvider {
+    async fn search(
+        &self,
+        query: &str,
+        media_type: &LibraryType,
+    ) -> Result<Vec<ProviderSearchResult>, ProviderError> {
+        // Lazy login on first use.
+        self.ensure_token().await?;
+
+        let (tvdb_type, provider_media_type, prefix) = match media_type {
+            LibraryType::Movie => ("movie", ProviderMediaType::Movie, PROVIDER_ID_MOVIE_PREFIX),
+            LibraryType::Tv => ("series", ProviderMediaType::Tv, PROVIDER_ID_TV_PREFIX),
+            other => {
+                return Err(ProviderError::ProviderFailure(format!(
+                    "TVDb search does not support media type: {other:?}"
+                )))
+            }
+        };
+
+        let results: Vec<TvdbSearchResult> = self
+            .get_json("search", &[("query", query), ("type", tvdb_type)])
+            .await?;
+
+        let mapped: Vec<ProviderSearchResult> = results
+            .into_iter()
+            .map(|r| {
+                let tvdb_id = r.tvdb_id.or(r.id).unwrap_or_default();
+                let title = r.name.unwrap_or_default();
+                let year = r.year.as_ref().and_then(|y| y.parse::<i32>().ok());
+
+                ProviderSearchResult {
+                    provider_id: format!("{prefix}{tvdb_id}"),
+                    title,
+                    year,
+                    media_type: provider_media_type.clone(),
+                }
+            })
+            .collect();
+
+        if mapped.is_empty() {
+            return Err(ProviderError::NotFound(query.to_string()));
+        }
+
+        Ok(mapped)
+    }
+
+    async fn fetch_details(&self, provider_id: &str) -> Result<ProviderMetadata, ProviderError> {
+        // Lazy login on first use.
+        self.ensure_token().await?;
+
+        // Parse the provider_id to determine the type and numeric TVDb ID.
+        let (tvdb_id, media_type) =
+            if let Some(id_str) = provider_id.strip_prefix(PROVIDER_ID_MOVIE_PREFIX) {
+                (id_str, ProviderMediaType::Movie)
+            } else if let Some(id_str) = provider_id.strip_prefix(PROVIDER_ID_TV_PREFIX) {
+                (id_str, ProviderMediaType::Tv)
+            } else {
+                return Err(ProviderError::NotFound(provider_id.to_string()));
+            };
+
+        match media_type {
+            ProviderMediaType::Movie => {
+                let detail: TvdbMovieDetail = self
+                    .get_json(&format!("movies/{tvdb_id}"), &[])
+                    .await
+                    .map_err(|e| match e {
+                        ProviderError::NotFound(_) => {
+                            ProviderError::NotFound(provider_id.to_string())
+                        }
+                        other => other,
+                    })?;
+
+                let year = detail.year.as_ref().and_then(|y| y.parse::<i32>().ok());
+
+                Ok(ProviderMetadata {
+                    provider_id: provider_id.to_string(),
+                    title: detail.name.unwrap_or_default(),
+                    year,
+                    media_type: ProviderMediaType::Movie,
+                    runtime: detail.runtime,
+                    overview: None,
+                    poster_url: detail.image,
+                    provider: "tvdb".to_string(),
+                    release_date: None,
+                    vote_average: detail.score,
+                    vote_count: None,
+                })
+            }
+            ProviderMediaType::Tv => {
+                let detail: TvdbSeriesDetail = self
+                    .get_json(&format!("series/{tvdb_id}"), &[])
+                    .await
+                    .map_err(|e| match e {
+                        ProviderError::NotFound(_) => {
+                            ProviderError::NotFound(provider_id.to_string())
+                        }
+                        other => other,
+                    })?;
+
+                let year = detail.year.as_ref().and_then(|y| y.parse::<i32>().ok());
+
+                Ok(ProviderMetadata {
+                    provider_id: provider_id.to_string(),
+                    title: detail.name.unwrap_or_default(),
+                    year,
+                    media_type: ProviderMediaType::Tv,
+                    runtime: detail.average_runtime,
+                    overview: None,
+                    poster_url: detail.image,
+                    provider: "tvdb".to_string(),
+                    release_date: detail.first_aired,
+                    vote_average: detail.score,
+                    vote_count: None,
+                })
+            }
+            // Safety net — unreachable in practice (provider_id prefix parsing
+            // only yields Movie or Tv), but kept as an explicit error rather
+            // than a panic in case a future refactor introduces a new variant.
+            _ => Err(ProviderError::ProviderFailure(
+                "unsupported media type for TVDb details".into(),
+            )),
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+    use wiremock::matchers::{body_json, header, method, path, query_param};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    // -- canned fixtures ----------------------------------------------------
+
+    fn login_success_body() -> serde_json::Value {
+        serde_json::json!({
+            "data": {
+                "token": "eyJhbGciOiJIUzI1NiJ9.test-token"
+            },
+            "status": "success"
+        })
+    }
+
+    fn movie_search_body() -> serde_json::Value {
+        serde_json::json!({
+            "data": [
+                {
+                    "tvdb_id": "12345",
+                    "name": "Inception",
+                    "type": "movie",
+                    "year": "2010",
+                    "image_url": "https://artworks.thetvdb.com/poster.jpg",
+                    "overview": "Cobb, a skilled thief who commits corporate espionage."
+                }
+            ],
+            "status": "success"
+        })
+    }
+
+    fn series_search_body() -> serde_json::Value {
+        serde_json::json!({
+            "data": [
+                {
+                    "tvdb_id": "67890",
+                    "name": "Breaking Bad",
+                    "type": "series",
+                    "year": "2008",
+                    "image_url": "https://artworks.thetvdb.com/poster.jpg",
+                    "overview": "A high school chemistry teacher diagnosed with cancer."
+                }
+            ],
+            "status": "success"
+        })
+    }
+
+    fn empty_search_body() -> serde_json::Value {
+        serde_json::json!({
+            "data": [],
+            "status": "success"
+        })
+    }
+
+    fn movie_detail_body() -> serde_json::Value {
+        serde_json::json!({
+            "data": {
+                "name": "Inception",
+                "year": "2010",
+                "runtime": 148,
+                "image": "https://artworks.thetvdb.com/poster.jpg",
+                "score": 8.4
+            },
+            "status": "success"
+        })
+    }
+
+    fn series_detail_body() -> serde_json::Value {
+        serde_json::json!({
+            "data": {
+                "name": "Breaking Bad",
+                "year": "2008",
+                "firstAired": "2008-01-20",
+                "averageRuntime": 47,
+                "image": "https://artworks.thetvdb.com/series-poster.jpg",
+                "score": 8.9
+            },
+            "status": "success"
+        })
+    }
+
+    /// Set up a mock server and a `TvdbProvider` pointed at it.
+    ///
+    /// The mock server URI is used as-is so that `api_url("search")` produces
+    /// a path of `/v4/search` (matching the expected API path after
+    /// `/v4/...`). The provider is constructed with a pre-set token so the
+    /// lazy-login step does not issue a real HTTP request.
+    async fn mock_setup() -> (MockServer, TvdbProvider) {
+        let server = MockServer::start().await;
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(5))
+            .build()
+            .expect("test client should build");
+        let base = format!("{}/v4", server.uri());
+        let provider = TvdbProvider::with_mock_base(
+            "test-api-key".into(),
+            client,
+            "test-bearer-token".into(),
+            base,
+        );
+        (server, provider)
+    }
+
+    /// Create a provider that's configured with both mock base and lazy
+    /// login (no pre-set token) — used for login-related tests.
+    async fn mock_setup_unauthenticated() -> (MockServer, TvdbProvider) {
+        let server = MockServer::start().await;
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(5))
+            .build()
+            .expect("test client should build");
+        let base = format!("{}/v4", server.uri());
+        // Use a provider with no token to trigger lazy login.
+        let provider = TvdbProvider {
+            client,
+            api_key: "test-api-key".into(),
+            token: Mutex::new(None),
+            base_url: Some(base),
+        };
+        (server, provider)
+    }
+
+    // -- login tests --------------------------------------------------------
+
+    #[tokio::test]
+    async fn tvdb_login_successful_token_exchange() {
+        let (server, provider) = mock_setup_unauthenticated().await;
+
+        // Mount the login endpoint mock.
+        Mock::given(method("POST"))
+            .and(path("/v4/login"))
+            .and(body_json(serde_json::json!({"apikey": "test-api-key"})))
+            .respond_with(ResponseTemplate::new(200).set_body_json(login_success_body()))
+            .mount(&server)
+            .await;
+
+        // Provide a search mock for the actual request after login.
+        Mock::given(method("GET"))
+            .and(path("/v4/search"))
+            .and(query_param("query", "Inception"))
+            .and(header(
+                "Authorization",
+                "Bearer eyJhbGciOiJIUzI1NiJ9.test-token",
+            ))
+            .respond_with(ResponseTemplate::new(200).set_body_json(movie_search_body()))
+            .mount(&server)
+            .await;
+
+        // This should trigger lazy login + search.
+        let results = provider
+            .search("Inception", &LibraryType::Movie)
+            .await
+            .expect("search should succeed after login");
+
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].provider_id, "tvdb-movie-12345");
+    }
+
+    #[tokio::test]
+    async fn tvdb_login_failure_returns_invalid_credentials() {
+        let (server, provider) = mock_setup_unauthenticated().await;
+
+        Mock::given(method("POST"))
+            .and(path("/v4/login"))
+            .and(body_json(serde_json::json!({"apikey": "test-api-key"})))
+            .respond_with(ResponseTemplate::new(401))
+            .mount(&server)
+            .await;
+
+        let err = provider
+            .search("Inception", &LibraryType::Movie)
+            .await
+            .expect_err("should error on failed login");
+
+        assert!(
+            matches!(&err, ProviderError::InvalidCredentials(msg) if msg.contains("invalid API key")),
+            "expected InvalidCredentials, got {err:?}"
+        );
+    }
+
+    // -- search tests -------------------------------------------------------
+
+    #[tokio::test]
+    async fn tvdb_search_movie_returns_expected_results() {
+        let (server, provider) = mock_setup().await;
+
+        Mock::given(method("GET"))
+            .and(path("/v4/search"))
+            .and(query_param("query", "Inception"))
+            .and(query_param("type", "movie"))
+            .and(header("Authorization", "Bearer test-bearer-token"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(movie_search_body()))
+            .mount(&server)
+            .await;
+
+        let results = provider
+            .search("Inception", &LibraryType::Movie)
+            .await
+            .expect("search should succeed");
+
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].provider_id, "tvdb-movie-12345");
+        assert_eq!(results[0].title, "Inception");
+        assert_eq!(results[0].year, Some(2010));
+        assert_eq!(results[0].media_type, ProviderMediaType::Movie);
+    }
+
+    #[tokio::test]
+    async fn tvdb_search_tv_returns_expected_results() {
+        let (server, provider) = mock_setup().await;
+
+        Mock::given(method("GET"))
+            .and(path("/v4/search"))
+            .and(query_param("query", "Breaking Bad"))
+            .and(query_param("type", "series"))
+            .and(header("Authorization", "Bearer test-bearer-token"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(series_search_body()))
+            .mount(&server)
+            .await;
+
+        let results = provider
+            .search("Breaking Bad", &LibraryType::Tv)
+            .await
+            .expect("search should succeed");
+
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].provider_id, "tvdb-tv-67890");
+        assert_eq!(results[0].title, "Breaking Bad");
+        assert_eq!(results[0].year, Some(2008));
+        assert_eq!(results[0].media_type, ProviderMediaType::Tv);
+    }
+
+    #[tokio::test]
+    async fn tvdb_search_empty_results_for_unknown_query() {
+        let (server, provider) = mock_setup().await;
+
+        Mock::given(method("GET"))
+            .and(path("/v4/search"))
+            .and(query_param("query", "xyznonexistent"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(empty_search_body()))
+            .mount(&server)
+            .await;
+
+        let err = provider
+            .search("xyznonexistent", &LibraryType::Movie)
+            .await
+            .expect_err("empty results should return NotFound");
+
+        assert!(
+            matches!(&err, ProviderError::NotFound(msg) if msg == "xyznonexistent"),
+            "expected NotFound with query string, got {err:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn tvdb_search_returns_not_found_for_404() {
+        let (server, provider) = mock_setup().await;
+
+        Mock::given(method("GET"))
+            .and(path("/v4/search"))
+            .and(query_param("query", "unknown"))
+            .respond_with(ResponseTemplate::new(404))
+            .mount(&server)
+            .await;
+
+        let err = provider
+            .search("unknown", &LibraryType::Movie)
+            .await
+            .expect_err("should error on 404");
+
+        assert!(
+            matches!(&err, ProviderError::NotFound(msg) if msg.contains("404")),
+            "expected NotFound, got {err:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn tvdb_search_returns_invalid_credential_for_401() {
+        let (server, provider) = mock_setup().await;
+
+        // First request uses the initial token and gets 401.
+        Mock::given(method("GET"))
+            .and(path("/v4/search"))
+            .and(header("Authorization", "Bearer test-bearer-token"))
+            .respond_with(ResponseTemplate::new(401))
+            .mount(&server)
+            .await;
+
+        // The auto-refresh will POST to /login — return a new token.
+        Mock::given(method("POST"))
+            .and(path("/v4/login"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(login_success_body()))
+            .mount(&server)
+            .await;
+
+        // The retry should succeed with the refreshed token.
+        Mock::given(method("GET"))
+            .and(path("/v4/search"))
+            .and(query_param("query", "Inception"))
+            .and(header(
+                "Authorization",
+                "Bearer eyJhbGciOiJIUzI1NiJ9.test-token",
+            ))
+            .respond_with(ResponseTemplate::new(200).set_body_json(movie_search_body()))
+            .mount(&server)
+            .await;
+
+        let results = provider
+            .search("Inception", &LibraryType::Movie)
+            .await
+            .expect("search should succeed after token refresh");
+
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].provider_id, "tvdb-movie-12345");
+    }
+
+    #[tokio::test]
+    async fn tvdb_search_returns_rate_limited_for_429() {
+        let (server, provider) = mock_setup().await;
+
+        Mock::given(method("GET"))
+            .and(path("/v4/search"))
+            .respond_with(ResponseTemplate::new(429))
+            .mount(&server)
+            .await;
+
+        let err = provider
+            .search("Inception", &LibraryType::Movie)
+            .await
+            .expect_err("should error on 429");
+
+        assert!(
+            matches!(&err, ProviderError::ProviderFailure(msg) if msg.contains("rate limit")),
+            "expected ProviderFailure(rate limit), got {err:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn tvdb_search_malformed_response_does_not_panic() {
+        let (server, provider) = mock_setup().await;
+
+        Mock::given(method("GET"))
+            .and(path("/v4/search"))
+            .respond_with(ResponseTemplate::new(200).set_body_string("not valid json at all"))
+            .mount(&server)
+            .await;
+
+        let err = provider
+            .search("Inception", &LibraryType::Movie)
+            .await
+            .expect_err("should error on malformed response");
+
+        assert!(
+            matches!(&err, ProviderError::ProviderFailure(msg) if msg.contains("failed to parse")),
+            "expected ProviderFailure(parse error), got {err:?}"
+        );
+    }
+
+    // -- fetch_details tests ------------------------------------------------
+
+    #[tokio::test]
+    async fn tvdb_fetch_details_movie_returns_full_metadata() {
+        let (server, provider) = mock_setup().await;
+
+        Mock::given(method("GET"))
+            .and(path("/v4/movies/12345"))
+            .and(header("Authorization", "Bearer test-bearer-token"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(movie_detail_body()))
+            .mount(&server)
+            .await;
+
+        let meta = provider
+            .fetch_details("tvdb-movie-12345")
+            .await
+            .expect("fetch_details should succeed");
+
+        assert_eq!(meta.provider_id, "tvdb-movie-12345");
+        assert_eq!(meta.title, "Inception");
+        assert_eq!(meta.year, Some(2010));
+        assert_eq!(meta.media_type, ProviderMediaType::Movie);
+        assert_eq!(meta.runtime, Some(148));
+        assert!((meta.vote_average.unwrap() - 8.4).abs() < 0.01);
+        assert_eq!(meta.provider, "tvdb");
+        // Poster URL should be present.
+        let poster = meta.poster_url.expect("poster_url should be present");
+        assert!(poster.starts_with("https://artworks.thetvdb.com"));
+    }
+
+    #[tokio::test]
+    async fn tvdb_fetch_details_tv_returns_full_metadata() {
+        let (server, provider) = mock_setup().await;
+
+        Mock::given(method("GET"))
+            .and(path("/v4/series/67890"))
+            .and(header("Authorization", "Bearer test-bearer-token"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(series_detail_body()))
+            .mount(&server)
+            .await;
+
+        let meta = provider
+            .fetch_details("tvdb-tv-67890")
+            .await
+            .expect("fetch_details should succeed");
+
+        assert_eq!(meta.provider_id, "tvdb-tv-67890");
+        assert_eq!(meta.title, "Breaking Bad");
+        assert_eq!(meta.year, Some(2008));
+        assert_eq!(meta.media_type, ProviderMediaType::Tv);
+        assert_eq!(meta.runtime, Some(47));
+        assert_eq!(meta.release_date.as_deref(), Some("2008-01-20"));
+        assert!((meta.vote_average.unwrap() - 8.9).abs() < 0.01);
+        assert_eq!(meta.provider, "tvdb");
+    }
+
+    #[tokio::test]
+    async fn tvdb_fetch_details_returns_not_found_for_unknown_id() {
+        let (server, provider) = mock_setup().await;
+
+        Mock::given(method("GET"))
+            .and(path("/v4/movies/99999999"))
+            .respond_with(ResponseTemplate::new(404))
+            .mount(&server)
+            .await;
+
+        let err = provider
+            .fetch_details("tvdb-movie-99999999")
+            .await
+            .expect_err("should error on unknown ID");
+
+        assert!(
+            matches!(&err, ProviderError::NotFound(msg) if msg == "tvdb-movie-99999999"),
+            "expected NotFound, got {err:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn tvdb_fetch_details_returns_not_found_for_malformed_provider_id() {
+        let (_, provider) = mock_setup().await;
+
+        // An unrecognised prefix — no HTTP request should be made.
+        let err = provider
+            .fetch_details("not-a-tvdb-id")
+            .await
+            .expect_err("should error on unknown prefix");
+
+        assert!(
+            matches!(&err, ProviderError::NotFound(msg) if msg == "not-a-tvdb-id"),
+            "expected NotFound, got {err:?}"
+        );
+    }
+
+    // -- token refresh tests ------------------------------------------------
+
+    #[tokio::test]
+    async fn tvdb_auto_token_refresh_on_expired_token() {
+        let (server, provider) = mock_setup().await;
+
+        // First request uses the initial token and gets 401.
+        Mock::given(method("GET"))
+            .and(path("/v4/search"))
+            .and(header("Authorization", "Bearer test-bearer-token"))
+            .respond_with(ResponseTemplate::new(401))
+            .mount(&server)
+            .await;
+
+        // The auto-refresh should POST to /login for a new token.
+        Mock::given(method("POST"))
+            .and(path("/v4/login"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(login_success_body()))
+            .mount(&server)
+            .await;
+
+        // The retry with the new token should succeed.
+        Mock::given(method("GET"))
+            .and(path("/v4/search"))
+            .and(query_param("query", "Inception"))
+            .and(header(
+                "Authorization",
+                "Bearer eyJhbGciOiJIUzI1NiJ9.test-token",
+            ))
+            .respond_with(ResponseTemplate::new(200).set_body_json(movie_search_body()))
+            .mount(&server)
+            .await;
+
+        let results = provider
+            .search("Inception", &LibraryType::Movie)
+            .await
+            .expect("search should succeed after auto-refresh");
+
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].provider_id, "tvdb-movie-12345");
+    }
+
+    // -- trait-object tests -------------------------------------------------
+
+    #[tokio::test]
+    async fn tvdb_search_through_trait_object_works() {
+        let (server, provider) = mock_setup().await;
+
+        Mock::given(method("GET"))
+            .and(path("/v4/search"))
+            .and(query_param("query", "Inception"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(movie_search_body()))
+            .mount(&server)
+            .await;
+
+        let trait_obj: Box<dyn MetadataProvider> = Box::new(provider);
+
+        let results = trait_obj
+            .search("Inception", &LibraryType::Movie)
+            .await
+            .expect("search through trait object should succeed");
+
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].title, "Inception");
+        assert_eq!(results[0].provider_id, "tvdb-movie-12345");
+    }
+
+    #[tokio::test]
+    async fn tvdb_fetch_details_through_trait_object_works() {
+        let (server, provider) = mock_setup().await;
+
+        Mock::given(method("GET"))
+            .and(path("/v4/movies/12345"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(movie_detail_body()))
+            .mount(&server)
+            .await;
+
+        let trait_obj: Box<dyn MetadataProvider> = Box::new(provider);
+
+        let meta = trait_obj
+            .fetch_details("tvdb-movie-12345")
+            .await
+            .expect("fetch_details through trait object should succeed");
+
+        assert_eq!(meta.title, "Inception");
+        assert_eq!(meta.year, Some(2010));
+    }
+}

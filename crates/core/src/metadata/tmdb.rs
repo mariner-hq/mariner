@@ -264,7 +264,7 @@ impl TmdbProvider {
                 status_code: Some(7),
                 status_message: Some("Invalid API key".into()),
             });
-            return Err(ProviderError::ProviderFailure(format!(
+            return Err(ProviderError::InvalidCredentials(format!(
                 "TMDb authentication failed (status={}): {}",
                 body.status_code.unwrap_or(7),
                 body.status_message.as_deref().unwrap_or("unknown error")
@@ -699,8 +699,8 @@ mod tests {
             .expect_err("should error on 401");
 
         assert!(
-            matches!(&err, ProviderError::ProviderFailure(msg) if msg.contains("authentication")),
-            "expected ProviderFailure(auth), got {err:?}"
+            matches!(&err, ProviderError::InvalidCredentials(msg) if msg.contains("authentication")),
+            "expected InvalidCredentials(auth), got {err:?}"
         );
     }
 

@@ -6,74 +6,6 @@
 
 ## Backlog
 
-### MAR-008: TVDb integration — pending
-
-**Context**
-
-Implements MAR-006's `MetadataProvider` trait for TV metadata. **TVDb's
-authentication is meaningfully different from TMDb's** — where TMDb
-typically uses a simple static key/token on each request, TVDb's current
-API generally requires an explicit login step that exchanges an API key
-for a short-lived bearer token, which then needs to be refreshed
-periodically. Confirm the exact current auth flow against TVDb's own
-docs before implementing — do not assume it mirrors TMDb's simpler
-pattern just because MAR-007 was implemented first.
-
-**Description**
-
-1. Implement `TvdbProvider` implementing the `MetadataProvider` trait.
-2. Add TVDb API key/credential fields to `Config` (additive — extends
-   MAR-002's config system, doesn't modify existing fields). Never log
-   the credential value.
-3. Implement the login/token-exchange step, and token refresh when the
-   token expires — confirm the actual expiry/refresh mechanism from
-   current docs rather than guessing an interval.
-4. Map TVDb's response schema into the shared `ProviderSearchResult`/
-   `ProviderMetadata` types — no TVDb-specific fields or nesting leaking
-   into the shared types.
-5. `ProviderError` mapping for TVDb-specific failure modes, including a
-   distinct variant for an expired/invalid token so a future caller can
-   distinguish "needs re-auth" from "genuinely not found."
-
-**Out of scope for MAR-008**
-
-- Any real network call in tests — see Acceptance Criteria
-- Caching — MAR-011
-- Wiring into any caller — none exists yet
-
-**Acceptance criteria**
-
-- [ ] `cargo build --workspace`, `clippy -D warnings`, `fmt -- --check`
-      all pass
-- [ ] No test makes a real network call — mock HTTP server with
-      TVDb-shaped fixtures, including a fixture for the login/token
-      exchange itself, not just the metadata endpoints
-- [ ] Named tests (ADR-013) covering: successful login/token exchange,
-      successful search, successful fetch-by-id, an expired/invalid
-      token producing its own distinct `ProviderError` variant, a
-      not-found response, and automatic token refresh being exercised
-      by a test (not just implemented and assumed to work)
-- [ ] `.agent/context.md` updated describing the provider, the
-      confirmed auth flow actually implemented, and the token-refresh
-      approach
-- [ ] Nothing under "Out of scope" implemented
-
-**Key constraints from existing ADRs**
-
-- ADR-005: pluggable provider trait, additive
-- ADR-006: `thiserror` for provider errors, no `anyhow` in core
-- ADR-012: don't name TVDb beyond what's genuinely needed for the
-  module's own identity; never log the API credential
-- ADR-013: test list above is mandatory absent explicit permission to
-  drop one
-
-**Dependencies**
-
-- MAR-006 (`MetadataProvider` trait, shared types, `ProviderError`)
-- MAR-002 (`Config` — this task adds TVDb credential fields to it)
-
----
-
 ### MAR-009: MusicBrainz integration — pending
 
 **Context**
@@ -304,3 +236,4 @@ knows).
 - MAR-005: File change detection / incremental rescans
 - MAR-006: Metadata provider interface (pluggable agents)
 - MAR-007: TMDb integration
+- MAR-008: TVDb integration
