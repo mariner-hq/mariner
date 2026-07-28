@@ -115,6 +115,218 @@ pub async fn update(
     find_by_media_item_id_and_field(pool, media_item_id, field_name).await
 }
 
+/// The set of valid field names for manual metadata overrides.
+pub const OVERRIDE_FIELDS: &[&str] = &["title", "year", "overview", "runtime", "poster_url"];
+
+/// Validate that `field_name` is one of the supported override fields.
+/// Returns `InvalidFieldName` if the field is not in the known set.
+fn validate_field_name(field_name: &str) -> Result<(), ModelError> {
+    if OVERRIDE_FIELDS.contains(&field_name) {
+        Ok(())
+    } else {
+        Err(ModelError::InvalidFieldName(field_name.to_owned()))
+    }
+}
+
+/// Validate that `override_value` has the correct shape for the given field.
+///
+/// `year` and `runtime` must parse as integers; other fields accept any
+/// non-empty string.
+fn validate_override_value(field_name: &str, override_value: &str) -> Result<(), ModelError> {
+    if override_value.is_empty() {
+        return Err(ModelError::InvalidFieldValue {
+            field_name: field_name.to_owned(),
+            message: "value must not be empty".to_owned(),
+        });
+    }
+
+    match field_name {
+        "year" | "runtime" => {
+            override_value
+                .parse::<i64>()
+                .map_err(|_| ModelError::InvalidFieldValue {
+                    field_name: field_name.to_owned(),
+                    message: format!("expected an integer, got '{override_value}'"),
+                })?;
+        }
+        _ => { /* title / overview / poster_url accept any non-empty string */ }
+    }
+
+    Ok(())
+}
+
+/// Apply a manual metadata override for a single field.
+///
+/// If an override already exists for this `media_item_id` + `field_name`, it is
+/// updated to the new value. Otherwise a new override row is inserted.
+///
+/// `field_name` must be one of the supported `OVERRIDE_FIELDS` or an
+/// `InvalidFieldName` error is returned.
+pub async fn apply_override(
+    pool: &SqlitePool,
+    media_item_id: i64,
+    field_name: &str,
+    override_value: &str,
+) -> Result<MetadataOverride, ModelError> {
+    validate_field_name(field_name)?;
+    validate_override_value(field_name, override_value)?;
+
+    // Try updating an existing override first.
+    match update(pool, media_item_id, field_name, override_value).await {
+        Ok(ov) => Ok(ov),
+        Err(ModelError::MetadataOverrideNotFound(_)) => {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_err(|e| ModelError::DatabaseError(format!("system clock error: {e}")))?
+                .as_secs() as i64;
+
+            insert(
+                pool,
+                &NewMetadataOverride {
+                    media_item_id,
+                    field_name: field_name.to_owned(),
+                    override_value: override_value.to_owned(),
+                    created_at: now,
+                    updated_at: now,
+                },
+            )
+            .await
+        }
+        Err(e) => Err(e),
+    }
+}
+
+/// Clear (revert) a manual metadata override for a single field.
+///
+/// This deletes the override row so the effective value falls back to the
+/// provider-sourced value. Idempotent — succeeds even if no override exists.
+///
+/// `field_name` must be one of the supported `OVERRIDE_FIELDS` or an
+/// `InvalidFieldName` error is returned.
+pub async fn clear_override(
+    pool: &SqlitePool,
+    media_item_id: i64,
+    field_name: &str,
+) -> Result<(), ModelError> {
+    validate_field_name(field_name)?;
+    delete(pool, media_item_id, field_name).await
+}
+
+/// The effective metadata for a media item — provider-sourced values with
+/// manual overrides layered on top, field by field.
+///
+/// Only the 5 supported override fields (`title`, `year`, `runtime`, `overview`,
+/// `poster_url`) can differ from the provider values. All other fields pass
+/// through unchanged.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EffectiveMetadata {
+    /// Overridable: effective title (provider or overridden).
+    pub title: String,
+    /// Overridable: effective year (provider or overridden).
+    pub year: Option<i64>,
+    /// Overridable: effective runtime in minutes (provider or overridden).
+    pub runtime: Option<i64>,
+    /// Overridable: effective overview (provider or overridden).
+    pub overview: Option<String>,
+    /// Overridable: effective poster URL (provider or overridden).
+    pub poster_url: Option<String>,
+    /// Non-overridable: the external provider's item ID.
+    pub provider_id: Option<String>,
+    /// Non-overridable: the provider name (e.g. "tmdb", "tvdb").
+    pub provider: Option<String>,
+    /// Non-overridable: release date from provider.
+    pub release_date: Option<String>,
+    /// Non-overridable: average vote score from provider.
+    pub vote_average: Option<f64>,
+    /// Non-overridable: vote count from provider.
+    pub vote_count: Option<i64>,
+    /// Whether any manual overrides were applied (true) or the result is pure
+    /// provider data (false).
+    pub has_overrides: bool,
+}
+
+/// Read the effective metadata for a media item — provider values with
+/// overrides layered on top.
+///
+/// Returns `None` when no `media_metadata` row exists for the given item.
+/// Returns effective metadata with `has_overrides = false` when no overrides
+/// exist, or with overrides applied when they do.
+pub async fn effective_metadata(
+    pool: &SqlitePool,
+    media_item_id: i64,
+) -> Result<Option<EffectiveMetadata>, ModelError> {
+    let provider =
+        crate::models::media_metadata::find_optional_by_media_item_id(pool, media_item_id).await?;
+
+    let provider = match provider {
+        Some(p) => p,
+        None => return Ok(None),
+    };
+
+    let overrides = find_by_media_item_id(pool, media_item_id).await?;
+
+    if overrides.is_empty() {
+        return Ok(Some(EffectiveMetadata {
+            title: provider.title.clone(),
+            year: provider.year,
+            runtime: provider.runtime,
+            overview: provider.overview.clone(),
+            poster_url: provider.poster_url.clone(),
+            provider_id: provider.provider_id.clone(),
+            provider: provider.provider.clone(),
+            release_date: provider.release_date.clone(),
+            vote_average: provider.vote_average,
+            vote_count: provider.vote_count,
+            has_overrides: false,
+        }));
+    }
+
+    // Build a lookup: field_name -> &override_value
+    let mut override_map = std::collections::HashMap::new();
+    for ov in &overrides {
+        override_map.insert(ov.field_name.as_str(), ov.override_value.as_str());
+    }
+
+    let title = override_map
+        .get("title")
+        .map(|&s| s.to_owned())
+        .unwrap_or(provider.title);
+
+    let year = override_map
+        .get("year")
+        .and_then(|s| s.parse::<i64>().ok())
+        .or(provider.year);
+
+    let runtime = override_map
+        .get("runtime")
+        .and_then(|s| s.parse::<i64>().ok())
+        .or(provider.runtime);
+
+    let overview = override_map
+        .get("overview")
+        .map(|&s| Some(s.to_owned()))
+        .unwrap_or(provider.overview);
+
+    let poster_url = override_map
+        .get("poster_url")
+        .map(|&s| Some(s.to_owned()))
+        .unwrap_or(provider.poster_url);
+
+    Ok(Some(EffectiveMetadata {
+        title,
+        year,
+        runtime,
+        overview,
+        poster_url,
+        provider_id: provider.provider_id,
+        provider: provider.provider,
+        release_date: provider.release_date,
+        vote_average: provider.vote_average,
+        vote_count: provider.vote_count,
+        has_overrides: true,
+    }))
+}
+
 /// Delete a metadata override row. Idempotent — returns `Ok(())` even if
 /// the row does not exist.
 pub async fn delete(
@@ -138,7 +350,10 @@ pub async fn delete(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::{library, media_item, LibraryType, NewLibrary, NewMediaItem};
+    use crate::models::{
+        library, media_item, media_metadata, LibraryType, NewLibrary, NewMediaItem,
+        NewMediaMetadata,
+    };
     use crate::test_support;
 
     /// Helper: create a library + media item so we have a valid
@@ -394,5 +609,536 @@ mod tests {
         delete(&pool, media_item_id, "nonexistent")
             .await
             .expect("delete of nonexistent override should be idempotent");
+    }
+
+    // ── helpers for effective-metadata tests ─────────────────────
+
+    /// Helper: insert a library + media item + media_metadata row.
+    /// Returns (media_item_id, media_metadata).
+    async fn seed_media_item_with_metadata(
+        pool: &sqlx::SqlitePool,
+    ) -> (i64, media_metadata::MediaMetadata) {
+        let media_item_id = seed_media_item(pool).await;
+        let t = test_support::now_secs();
+
+        let meta = media_metadata::insert(
+            pool,
+            &NewMediaMetadata {
+                media_item_id,
+                title: "Original Title".to_owned(),
+                year: Some(2020),
+                runtime: Some(148),
+                overview: Some("Original overview.".to_owned()),
+                poster_url: Some("http://example.com/poster.jpg".to_owned()),
+                provider_id: Some("tmdb-123".to_owned()),
+                provider: Some("tmdb".to_owned()),
+                release_date: Some("2020-06-15".to_owned()),
+                vote_average: Some(7.5),
+                vote_count: Some(1000),
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert media_metadata");
+
+        (media_item_id, meta)
+    }
+
+    // ── apply_override ────────────────────────────────────────────
+
+    #[tokio::test]
+    async fn apply_override_inserts_new_override() {
+        let pool = test_support::test_pool().await;
+        let media_item_id = seed_media_item(&pool).await;
+
+        let ov = apply_override(&pool, media_item_id, "title", "Manual Title")
+            .await
+            .expect("apply_override should insert new override");
+
+        assert_eq!(ov.field_name, "title");
+        assert_eq!(ov.override_value, "Manual Title");
+
+        let found = find_by_media_item_id_and_field(&pool, media_item_id, "title")
+            .await
+            .expect("should find the inserted override");
+        assert_eq!(found.override_value, "Manual Title");
+    }
+
+    #[tokio::test]
+    async fn apply_override_updates_existing_override() {
+        let pool = test_support::test_pool().await;
+        let media_item_id = seed_media_item(&pool).await;
+        let t = test_support::now_secs();
+
+        // Insert initial override.
+        insert(
+            &pool,
+            &NewMetadataOverride {
+                media_item_id,
+                field_name: "title".to_owned(),
+                override_value: "Original Override".to_owned(),
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert initial override");
+
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+
+        // Apply override again — should update, not insert.
+        let ov = apply_override(&pool, media_item_id, "title", "Updated Override")
+            .await
+            .expect("apply_override should update existing override");
+
+        assert_eq!(ov.override_value, "Updated Override");
+        assert!(ov.updated_at > t, "updated_at should be bumped on update");
+    }
+
+    #[tokio::test]
+    async fn apply_override_rejects_invalid_field_name() {
+        let pool = test_support::test_pool().await;
+        let media_item_id = seed_media_item(&pool).await;
+
+        let err = apply_override(&pool, media_item_id, "invalid_field", "value")
+            .await
+            .expect_err("should reject invalid field name");
+
+        assert!(
+            matches!(err, ModelError::InvalidFieldName(ref name) if name == "invalid_field"),
+            "expected InvalidFieldName, got {err:?}"
+        );
+    }
+
+    // ── clear_override ───────────────────────────────────────────
+
+    #[tokio::test]
+    async fn clear_override_removes_override_and_reverts_to_provider_value() {
+        let pool = test_support::test_pool().await;
+        let (media_item_id, _) = seed_media_item_with_metadata(&pool).await;
+        let t = test_support::now_secs();
+
+        // Insert an override.
+        insert(
+            &pool,
+            &NewMetadataOverride {
+                media_item_id,
+                field_name: "title".to_owned(),
+                override_value: "Overridden Title".to_owned(),
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert override");
+
+        // Verify override is present.
+        let found = find_by_media_item_id_and_field(&pool, media_item_id, "title")
+            .await
+            .expect("should find override");
+        assert_eq!(found.override_value, "Overridden Title");
+
+        // Clear the override.
+        clear_override(&pool, media_item_id, "title")
+            .await
+            .expect("clear_override should succeed");
+
+        // Verify override is gone.
+        let err = find_by_media_item_id_and_field(&pool, media_item_id, "title")
+            .await
+            .expect_err("override should no longer exist");
+        assert!(
+            matches!(err, ModelError::MetadataOverrideNotFound(_)),
+            "expected MetadataOverrideNotFound, got {err:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn clear_override_is_idempotent() {
+        let pool = test_support::test_pool().await;
+        let media_item_id = seed_media_item(&pool).await;
+
+        // Clearing a nonexistent override should succeed.
+        clear_override(&pool, media_item_id, "title")
+            .await
+            .expect("clear_override on nonexistent override should be idempotent");
+    }
+
+    #[tokio::test]
+    async fn clear_override_rejects_invalid_field_name() {
+        let pool = test_support::test_pool().await;
+        let media_item_id = seed_media_item(&pool).await;
+
+        let err = clear_override(&pool, media_item_id, "nonexistent_field")
+            .await
+            .expect_err("should reject invalid field name");
+
+        assert!(
+            matches!(err, ModelError::InvalidFieldName(ref name) if name == "nonexistent_field"),
+            "expected InvalidFieldName, got {err:?}"
+        );
+    }
+
+    // ── effective_metadata ───────────────────────────────────────
+
+    #[tokio::test]
+    async fn apply_override_changes_effective_value() {
+        let pool = test_support::test_pool().await;
+        let (media_item_id, _) = seed_media_item_with_metadata(&pool).await;
+
+        // Override the title.
+        apply_override(&pool, media_item_id, "title", "Overridden Title")
+            .await
+            .expect("apply title override");
+
+        // Override the year.
+        apply_override(&pool, media_item_id, "year", "1999")
+            .await
+            .expect("apply year override");
+
+        let effective = effective_metadata(&pool, media_item_id)
+            .await
+            .expect("effective_metadata should succeed")
+            .expect("should have metadata");
+
+        assert_eq!(
+            effective.title, "Overridden Title",
+            "title should be overridden"
+        );
+        assert_eq!(effective.year, Some(1999), "year should be overridden");
+        assert!(
+            effective.has_overrides,
+            "should report has_overrides = true"
+        );
+    }
+
+    #[tokio::test]
+    async fn effective_metadata_with_no_overrides_equals_provider_data() {
+        let pool = test_support::test_pool().await;
+        let (media_item_id, meta) = seed_media_item_with_metadata(&pool).await;
+
+        let effective = effective_metadata(&pool, media_item_id)
+            .await
+            .expect("effective_metadata should succeed")
+            .expect("should have metadata");
+
+        assert_eq!(effective.title, meta.title, "title should match provider");
+        assert_eq!(effective.year, meta.year, "year should match provider");
+        assert_eq!(
+            effective.runtime, meta.runtime,
+            "runtime should match provider"
+        );
+        assert_eq!(
+            effective.overview, meta.overview,
+            "overview should match provider"
+        );
+        assert_eq!(
+            effective.poster_url, meta.poster_url,
+            "poster_url should match provider"
+        );
+        assert_eq!(
+            effective.provider_id, meta.provider_id,
+            "provider_id should pass through"
+        );
+        assert_eq!(
+            effective.provider, meta.provider,
+            "provider should pass through"
+        );
+        assert_eq!(
+            effective.release_date, meta.release_date,
+            "release_date should pass through"
+        );
+        assert_eq!(
+            effective.vote_average, meta.vote_average,
+            "vote_average should pass through"
+        );
+        assert_eq!(
+            effective.vote_count, meta.vote_count,
+            "vote_count should pass through"
+        );
+        assert!(
+            !effective.has_overrides,
+            "should report has_overrides = false"
+        );
+    }
+
+    #[tokio::test]
+    async fn clear_override_reverts_to_provider_value() {
+        let pool = test_support::test_pool().await;
+        let (media_item_id, meta) = seed_media_item_with_metadata(&pool).await;
+
+        // Override the title.
+        apply_override(&pool, media_item_id, "title", "Temporary Title")
+            .await
+            .expect("apply title override");
+
+        // Verify override is active.
+        let before = effective_metadata(&pool, media_item_id)
+            .await
+            .expect("effective_metadata should succeed")
+            .expect("should have metadata");
+        assert_eq!(
+            before.title, "Temporary Title",
+            "title should be overridden"
+        );
+
+        // Clear the override.
+        clear_override(&pool, media_item_id, "title")
+            .await
+            .expect("clear_override should succeed");
+
+        // Verify it reverts to provider value.
+        let after = effective_metadata(&pool, media_item_id)
+            .await
+            .expect("effective_metadata should succeed")
+            .expect("should have metadata");
+        assert_eq!(
+            after.title, meta.title,
+            "title should revert to provider value"
+        );
+        assert!(
+            !after.has_overrides,
+            "should report has_overrides = false after clearing"
+        );
+    }
+
+    #[tokio::test]
+    async fn effective_metadata_returns_none_when_no_metadata_row() {
+        let pool = test_support::test_pool().await;
+        let media_item_id = seed_media_item(&pool).await;
+
+        // No media_metadata row exists — just a media item.
+        let result = effective_metadata(&pool, media_item_id)
+            .await
+            .expect("effective_metadata should succeed");
+
+        assert!(result.is_none(), "should return None when no metadata row");
+    }
+
+    #[tokio::test]
+    async fn effective_metadata_layers_only_specified_fields() {
+        let pool = test_support::test_pool().await;
+        let (media_item_id, meta) = seed_media_item_with_metadata(&pool).await;
+
+        // Override only title and poster_url — leave year, runtime, overview alone.
+        apply_override(&pool, media_item_id, "title", "New Title")
+            .await
+            .expect("apply title override");
+        apply_override(&pool, media_item_id, "poster_url", "http://new-poster.jpg")
+            .await
+            .expect("apply poster_url override");
+
+        let effective = effective_metadata(&pool, media_item_id)
+            .await
+            .expect("effective_metadata should succeed")
+            .expect("should have metadata");
+
+        assert_eq!(effective.title, "New Title", "title should be overridden");
+        assert_eq!(
+            effective.poster_url.as_deref(),
+            Some("http://new-poster.jpg"),
+            "poster_url should be overridden"
+        );
+        assert_eq!(effective.year, meta.year, "year should come from provider");
+        assert_eq!(
+            effective.runtime, meta.runtime,
+            "runtime should come from provider"
+        );
+        assert_eq!(
+            effective.overview, meta.overview,
+            "overview should come from provider"
+        );
+        assert!(
+            effective.has_overrides,
+            "should report has_overrides = true"
+        );
+    }
+
+    // ── validate_field_name ──────────────────────────────────────
+
+    #[tokio::test]
+    async fn invalid_field_name_is_rejected() {
+        let pool = test_support::test_pool().await;
+        let media_item_id = seed_media_item(&pool).await;
+
+        let err = apply_override(&pool, media_item_id, "not_a_field", "value")
+            .await
+            .expect_err("should reject invalid field name");
+
+        assert!(
+            matches!(err, ModelError::InvalidFieldName(ref name) if name == "not_a_field"),
+            "expected InvalidFieldName, got {err:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn all_override_fields_are_accepted_and_survive_roundtrip() {
+        let pool = test_support::test_pool().await;
+        let (media_item_id, _) = seed_media_item_with_metadata(&pool).await;
+
+        // Apply every override field with a type-appropriate value.
+        let values: &[(&str, &str)] = &[
+            ("title", "Custom Title"),
+            ("year", "1999"),
+            ("overview", "Custom overview text."),
+            ("runtime", "120"),
+            ("poster_url", "http://example.com/custom-poster.jpg"),
+        ];
+
+        for (field, value) in values {
+            apply_override(&pool, media_item_id, field, value)
+                .await
+                .unwrap_or_else(|e| panic!("field '{field}' should be accepted, got {e:?}"));
+        }
+
+        let all = find_by_media_item_id(&pool, media_item_id)
+            .await
+            .expect("find overrides");
+        assert_eq!(
+            all.len(),
+            OVERRIDE_FIELDS.len(),
+            "all fields should have overrides"
+        );
+
+        // Verify the effective metadata round-trip — every override value
+        // appears in the effective output, not silently discarded.
+        let effective = effective_metadata(&pool, media_item_id)
+            .await
+            .expect("effective_metadata should succeed")
+            .expect("should have metadata");
+
+        assert_eq!(
+            effective.title, "Custom Title",
+            "title override should round-trip"
+        );
+        assert_eq!(
+            effective.year,
+            Some(1999),
+            "year override should round-trip"
+        );
+        assert_eq!(
+            effective.overview.as_deref(),
+            Some("Custom overview text."),
+            "overview override should round-trip"
+        );
+        assert_eq!(
+            effective.runtime,
+            Some(120),
+            "runtime override should round-trip"
+        );
+        assert_eq!(
+            effective.poster_url.as_deref(),
+            Some("http://example.com/custom-poster.jpg"),
+            "poster_url override should round-trip"
+        );
+        assert!(
+            effective.has_overrides,
+            "should report has_overrides = true"
+        );
+    }
+
+    // ── validate_override_value (invalid values) ──────────────────
+
+    #[tokio::test]
+    async fn apply_override_rejects_non_numeric_year() {
+        let pool = test_support::test_pool().await;
+        let media_item_id = seed_media_item(&pool).await;
+
+        let err = apply_override(&pool, media_item_id, "year", "not-a-number")
+            .await
+            .expect_err("non-numeric year should be rejected");
+
+        match err {
+            ModelError::InvalidFieldValue {
+                ref field_name,
+                ref message,
+            } => {
+                assert_eq!(field_name, "year");
+                assert!(
+                    message.contains("integer"),
+                    "message should mention expected integer type, got: {message}"
+                );
+                assert!(
+                    message.contains("not-a-number"),
+                    "message should include the rejected value"
+                );
+            }
+            other => panic!("expected InvalidFieldValue, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn apply_override_rejects_non_numeric_runtime() {
+        let pool = test_support::test_pool().await;
+        let media_item_id = seed_media_item(&pool).await;
+
+        let err = apply_override(&pool, media_item_id, "runtime", "abc")
+            .await
+            .expect_err("non-numeric runtime should be rejected");
+
+        match err {
+            ModelError::InvalidFieldValue {
+                ref field_name,
+                ref message,
+            } => {
+                assert_eq!(field_name, "runtime");
+                assert!(
+                    message.contains("integer"),
+                    "message should mention expected integer type"
+                );
+                assert!(
+                    message.contains("abc"),
+                    "message should include the rejected value"
+                );
+            }
+            other => panic!("expected InvalidFieldValue, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn apply_override_rejects_empty_value() {
+        let pool = test_support::test_pool().await;
+        let media_item_id = seed_media_item(&pool).await;
+
+        let err = apply_override(&pool, media_item_id, "title", "")
+            .await
+            .expect_err("empty value should be rejected");
+
+        match err {
+            ModelError::InvalidFieldValue {
+                ref field_name,
+                ref message,
+            } => {
+                assert_eq!(field_name, "title");
+                assert!(
+                    message.contains("empty"),
+                    "message should mention empty, got: {message}"
+                );
+            }
+            other => panic!("expected InvalidFieldValue, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn apply_override_accepts_valid_numeric_values() {
+        let pool = test_support::test_pool().await;
+        let media_item_id = seed_media_item(&pool).await;
+
+        // Valid numeric strings should be accepted.
+        apply_override(&pool, media_item_id, "year", "1999")
+            .await
+            .expect("valid year should be accepted");
+        apply_override(&pool, media_item_id, "runtime", "0")
+            .await
+            .expect("runtime=0 should be accepted");
+        apply_override(&pool, media_item_id, "runtime", "-1")
+            .await
+            .unwrap_or_else(|e| {
+                // Negative runtime is technically parseable, so the system
+                // accepts it. If this should be rejected later, add a separate
+                // range-checking pass.
+                panic!("should accept parseable integers, got {e:?}")
+            });
     }
 }
