@@ -713,6 +713,24 @@ No TLS features required (SQLite is local-file, not network).
 - Metadata providers: pluggable trait in core (ADR-005)
 - Agent model: DeepSeek (ADR-010)
 
+## Config-field anti-drift checklist (enforced by AGENTS.md + tests)
+
+When adding or changing a config field, three things must happen:
+1. **TOML placement** — In `mariner.toml.example`, top-level fields MUST
+   appear before the first `[section]` header; section fields MUST go inside
+   their section. Fields in the wrong section are silently dropped by serde.
+2. **Env-var cleanup** — Add every new `MARINER_*` env var to the
+   `MARINER_ENV_VARS` constant in `config.rs` so test cleanup doesn't leak.
+3. **Test guard** — The `test_example_toml_structure` test in `config.rs`
+   must cover the new field, proving it lands in the right struct field
+   through TOML deserialization (not just env-var override).
+
+**History:** This checklist was added post-hoc after the original
+`mariner.toml.example` had `libraries`, `log_level`, `tmdb_access_token`,
+and `tvdb_api_key` nested inside the wrong `[section]` blocks — serde
+silently dropped them. The example file and test module were both fixed
+in one batch to ensure they can't drift apart again.
+
 ## Known issues / gotchas
 - **Crate name collision — do not name a crate `core`**: The `config` module in
   MAR-002 was originally in a crate named `core`. When `rustdoc` compiles

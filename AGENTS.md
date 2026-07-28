@@ -92,4 +92,28 @@ until it passes.
 - Sync all related documentation: `mariner.toml.example` for any new config
   fields, `docs/` for any new benchmarks or protocol notes, `README.md` for
   any user-facing feature changes
+
+### Config-field checklist (anti-drift)
+
+When adding or changing a config field:
+
+1. **TOML placement** — In `mariner.toml.example`, top-level fields
+   (`libraries`, `log_level`, `tmdb_access_token`, `tvdb_api_key`, …)
+   MUST appear **before** the first `[section]` header. Fields that belong
+   in a section (`[server]`, `[database]`, …) MUST go inside it. Naming
+   the wrong section or nesting a top-level key under a section causes
+   serde to silently drop it.
+2. **Env-var cleanup list** — In `crates/core/src/config.rs`, the
+   `MARINER_ENV_VARS` constant (used by `with_clean_env` / `with_env_var`
+   to save/restore state in parallel tests) MUST include every env var
+   that `apply_env_overrides()` reads. Adding a `std::env::var("MARINER_…")`
+   call there without adding a matching entry to `MARINER_ENV_VARS` will
+   cause test pollution (env var bleeds between tests).
+3. **Test coverage** — The test `test_example_toml_structure` in
+   `config.rs` must be updated or extended to cover the new field. This
+   proves the field lands in the correct struct field through the TOML
+   parser, not just through env-var override. If both a top-level and
+   a nested-section path exist for the same field (impossible in the
+   current schema — don't introduce it), test each path explicitly.
+
 - Run `bash scripts/critic.sh` for a second opinion before committing

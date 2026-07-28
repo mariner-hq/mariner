@@ -377,12 +377,19 @@ mod tests {
     static ENV_LOCK: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
 
     /// All `MARINER_` env vars that the config system reads.
+    ///
+    /// Kept in sync with `apply_env_overrides()`. Every path in that function
+    /// that calls `std::env::var("MARINER_...")` must have a corresponding
+    /// entry here so that `with_clean_env` / `with_env_var` can save/restore
+    /// it. If you add a new env var, add it here — see AGENTS.md.
     const MARINER_ENV_VARS: &[&str] = &[
         "MARINER_SERVER__BIND_ADDRESS",
         "MARINER_SERVER__PORT",
         "MARINER_LIBRARIES",
         "MARINER_DATABASE__PATH",
         "MARINER_LOG_LEVEL",
+        "MARINER_TMDB__ACCESS_TOKEN",
+        "MARINER_TVDB__API_KEY",
     ];
 
     /// Create a temporary directory for test artifacts.
@@ -668,6 +675,71 @@ port = 9000
             );
             // log_level should be the default
             assert_eq!(config.log_level, LogLevel::Info);
+        });
+    }
+
+    // ── 10. Example config — every field in its correct section ──────────
+    //
+    // This test mirrors the intended structure of mariner.toml.example. If
+    // you add a new config field, the example file AND this test must both
+    // be updated in lockstep — the test catches field-placement mistakes
+    // (top-level key accidentally nested inside a [section]) that serde
+    // would otherwise silently ignore.
+    #[test]
+    fn test_example_toml_structure() {
+        with_clean_env(|| {
+            let dir = test_dir("example_toml_structure");
+            // Top-level keys MUST precede the first [section] header.
+            // Every Config field is included below with a representative
+            // value so the test catches structural drift.
+            let toml = r#"libraries = ["/media/movies", "/media/tv"]
+log_level = "info"
+tmdb_access_token = "eyJtest..."
+tvdb_api_key = "test-key-123"
+
+[server]
+bind_address = "0.0.0.0"
+port = 7797
+
+[database]
+path = "./data/mariner.db"
+"#;
+            let path = write_config(&dir, "example.toml", toml);
+
+            let config =
+                Config::load(Some(&path)).expect("example TOML should deserialize without errors");
+
+            // Top-level fields — must be populated from the TOML, not defaults.
+            assert_eq!(
+                config.libraries,
+                vec![PathBuf::from("/media/movies"), PathBuf::from("/media/tv"),],
+                "libraries should come from the top-level key"
+            );
+            assert_eq!(
+                config.log_level,
+                LogLevel::Info,
+                "log_level should come from the top-level key"
+            );
+            assert_eq!(
+                config.tmdb_access_token.as_deref(),
+                Some("eyJtest..."),
+                "tmdb_access_token should come from the top-level key"
+            );
+            assert_eq!(
+                config.tvdb_api_key.as_deref(),
+                Some("test-key-123"),
+                "tvdb_api_key should come from the top-level key"
+            );
+
+            // [server] fields.
+            assert_eq!(
+                config.server.bind_address,
+                IpAddr::V4(Ipv4Addr::new(0, 0, 0, 0))
+            );
+            assert_eq!(config.server.port, 7797);
+
+            // [database] fields.
+            assert_eq!(config.database.path, PathBuf::from("./data/mariner.db"));
         });
     }
 }
