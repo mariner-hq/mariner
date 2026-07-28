@@ -80,13 +80,13 @@ bash scripts/build-bench.sh
 ```
 
 Produces a statically linked release binary at
-`target/release/scan-bench` (~5.5 MB). No Rust runtime required on the
+`target/release/mariner-bench` (~5.5 MB). No Rust runtime required on the
 machine you test from.
 
 ### Copy to your remote machine
 
 ```bash
-scp target/release/scan-bench user@nas:/path/to/tools/mariner-bench
+scp target/release/mariner-bench user@nas:/path/to/tools/mariner-bench
 ```
 
 ### Run
@@ -116,7 +116,8 @@ to paths specified in `config.libraries`.
 ## Support the project
 
 Mariner will always be free. If you want to help it grow, a donations
-link (GitHub Sponsors / Open Collective) is coming soon.
+link is coming soon (evaluating GitHub Sponsors and Open Collective —
+see ADR-008).
 
 ## License
 

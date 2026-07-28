@@ -4,7 +4,7 @@ members = [
     "crates/core",
     "crates/api",
     "crates/mariner",
-    "crates/scan-bench",
+    "crates/mariner-bench",
 ]
 
 [workspace.dependencies]

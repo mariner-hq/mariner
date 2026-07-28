@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # ──────────────────────────────────────────────────────────────────────────────
-# build-bench.sh — Build the scan-bench binary for deployment to remote machines.
+# build-bench.sh — Build the mariner-bench binary for deployment to remote machines.
 #
 # Usage:
 #   bash scripts/build-bench.sh                        → release build in target/release/
@@ -16,13 +16,13 @@ PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
 cd "$PROJECT_ROOT"
 
-echo "  [build-bench] Building scan-bench binary (release)..."
+echo "  [build-bench] Building mariner-bench binary (release)..."
 echo "  [build-bench] Workspace root: $PROJECT_ROOT"
 echo ""
 
-cargo build --release --bin scan-bench
+cargo build --release --bin mariner-bench
 
-BINARY="$PROJECT_ROOT/target/release/scan-bench"
+BINARY="$PROJECT_ROOT/target/release/mariner-bench"
 echo ""
 echo "  [build-bench] ✓ Build complete."
 echo "  [build-bench]   Binary:  $BINARY"

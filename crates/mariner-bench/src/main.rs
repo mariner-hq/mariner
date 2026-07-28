@@ -1,7 +1,7 @@
 //! Mariner Scanner Benchmark — real-world filesystem scan test.
 //!
 //! Usage:
-//!   cargo run --bin scan-bench -- [OPTIONS]
+//!   cargo run --bin mariner-bench -- [OPTIONS]
 //!
 //! Options:
 //!   -c, --config PATH    Path to mariner.toml (default: tries mariner.toml in CWD)

@@ -67,13 +67,13 @@ star numbers (sub-3s scan of 10k files, ~20MB idle RAM) before being
 marked done. Record results in `docs/benchmarks.md`, not just in commit
 messages.
 
-## ADR-010: Agent + model
-Zed Agent Panel configured against DeepSeek via an OpenAI-compatible
-endpoint. `deepseek-v4-flash` is the default model; `deepseek-v4-pro` is
-reserved for architecturally tricky tasks. See AGENTS.md's "Working with
-Zed + DeepSeek" section for the current headless-automation limitation —
-`run.sh` cannot fully drive the agent the way Codex CLI or Claude Code
-scripts can, as of this writing.
+## ADR-010: Model provider
+DeepSeek via an OpenAI-compatible endpoint. `deepseek-v4-flash` is the
+default model for routine tasks; `deepseek-v4-pro` is reserved for
+architecturally tricky work (streaming protocol design, the transcoding
+pipeline, subtitle sync logic). The model choice is a local convention,
+not a hard dependency — swap the endpoint and model name in whatever
+tool you use to interact with the project.
 
 ## ADR-011: Human-in-the-loop
 Don't ever do critical actions without getting an explicit confirmation.

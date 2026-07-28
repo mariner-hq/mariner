@@ -31,3 +31,15 @@ path = "./data/mariner.db"
 # Log verbosity level.  One of: trace, debug, info, warn, error
 # Default: info
 log_level = "info"
+
+# TMDb API Read Access Token (v3/v4).
+# Get one at https://www.themoviedb.org/settings/api
+# Default: none (TMDb provider will return InvalidCredentials)
+# Environment variable: MARINER_TMDB__ACCESS_TOKEN
+# tmdb_access_token = "eyJ..."
+
+# TVDb API key (v4 login credential).
+# Get one at https://thetvdb.com/api-information
+# Default: none (TVDb provider will return InvalidCredentials)
+# Environment variable: MARINER_TVDB__API_KEY
+# tvdb_api_key = "..."

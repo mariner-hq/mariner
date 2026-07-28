@@ -10,7 +10,7 @@ crates/core/      — package `mariner-core`, config system (MAR-002), domain mo
                     (MAR-003), metadata provider trait + stub (MAR-006)
 crates/api/       — lib crate, stub only (axum + tokio deps added)
 crates/mariner/   — binary crate, opens SQLite DB and applies migrations on startup
-crates/scan-bench/— bench harness (not verified against ADR-009 north stars yet)
+crates/mariner-bench/— bench harness (not verified against ADR-009 north stars yet)
 ```
 
 ## Recent improvements (post-commit review)
@@ -711,7 +711,7 @@ No TLS features required (SQLite is local-file, not network).
   the api/mariner boundary (ADR-006)
 - Licensing: dual MIT / Apache-2.0 (ADR-007)
 - Metadata providers: pluggable trait in core (ADR-005)
-- Agent: Zed Agent Panel, DeepSeek provider (ADR-010)
+- Agent model: DeepSeek (ADR-010)
 
 ## Known issues / gotchas
 - **Crate name collision — do not name a crate `core`**: The `config` module in
