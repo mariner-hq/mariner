@@ -72,20 +72,20 @@ pub enum NfoError {
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(rename = "movie")]
 struct MovieNfo {
-    title: String,
-    #[serde(default)]
+    title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     year: Option<i32>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     plot: Option<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     runtime: Option<i32>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     premiered: Option<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     rating: Option<f64>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     votes: Option<i32>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     poster: Option<String>,
 }
 
@@ -95,7 +95,7 @@ impl MovieNfo {
     /// Currently the only required field is `title`. Returns
     /// [`NfoError::MissingField`] if any required field is absent.
     fn validate(&self) -> Result<(), NfoError> {
-        if self.title.trim().is_empty() {
+        if self.title.as_deref().is_none_or(|s| s.trim().is_empty()) {
             return Err(NfoError::MissingField("<title>".to_string()));
         }
         Ok(())
@@ -268,7 +268,7 @@ pub fn export(nfo_path: &Path, metadata: &ProviderMetadata) -> Result<(), NfoErr
 fn movie_nfo_to_provider_metadata(movie: &MovieNfo) -> ProviderMetadata {
     ProviderMetadata {
         provider_id: String::new(),
-        title: movie.title.clone(),
+        title: movie.title.clone().unwrap_or_default(),
         year: movie.year,
         media_type: ProviderMediaType::Movie,
         runtime: movie.runtime,
@@ -283,7 +283,7 @@ fn movie_nfo_to_provider_metadata(movie: &MovieNfo) -> ProviderMetadata {
 
 fn provider_metadata_to_movie_nfo(meta: &ProviderMetadata) -> MovieNfo {
     MovieNfo {
-        title: meta.title.clone(),
+        title: Some(meta.title.clone()),
         year: meta.year,
         plot: meta.overview.clone(),
         runtime: meta.runtime,
@@ -383,7 +383,7 @@ mod tests {
 
     #[test]
     fn import_parses_well_formed_nfo_into_provider_metadata() {
-        let nfo_path = write_temp_nfo("import_well_formed", INCEPTION_NFO);
+        let (nfo_path, _dir) = write_temp_nfo("import_well_formed", INCEPTION_NFO);
         let meta = import(&nfo_path).expect("import should succeed");
 
         assert_eq!(meta.title, "Inception");
@@ -406,7 +406,7 @@ mod tests {
 
     #[test]
     fn import_handles_minimal_nfo_with_only_title() {
-        let nfo_path = write_temp_nfo("import_minimal", MINIMAL_NFO);
+        let (nfo_path, _dir) = write_temp_nfo("import_minimal", MINIMAL_NFO);
         let meta = import(&nfo_path).expect("import should succeed");
 
         assert_eq!(meta.title, "The Minimal Movie");
@@ -417,7 +417,7 @@ mod tests {
 
     #[test]
     fn import_malformed_xml_returns_malformed_xml_error() {
-        let nfo_path = write_temp_nfo("import_malformed", MALFORMED_NFO);
+        let (nfo_path, _dir) = write_temp_nfo("import_malformed", MALFORMED_NFO);
         let err = import(&nfo_path).expect_err("import should fail");
 
         assert!(
@@ -428,7 +428,7 @@ mod tests {
 
     #[test]
     fn import_missing_title_returns_missing_field_error() {
-        let nfo_path = write_temp_nfo("import_no_title", MISSING_TITLE_NFO);
+        let (nfo_path, _dir) = write_temp_nfo("import_no_title", MISSING_TITLE_NFO);
         let err = import(&nfo_path).expect_err("import should fail");
 
         assert!(
@@ -439,7 +439,7 @@ mod tests {
 
     #[test]
     fn import_empty_title_returns_missing_field_error() {
-        let nfo_path = write_temp_nfo("import_empty_title", EMPTY_TITLE_NFO);
+        let (nfo_path, _dir) = write_temp_nfo("import_empty_title", EMPTY_TITLE_NFO);
         let err = import(&nfo_path).expect_err("import should fail");
 
         assert!(
@@ -461,14 +461,14 @@ mod tests {
 
     #[test]
     fn import_nfo_with_leading_whitespace_still_parses() {
-        let nfo_path = write_temp_nfo("import_whitespace", WHITESPACE_BEFORE_ROOT_NFO);
+        let (nfo_path, _dir) = write_temp_nfo("import_whitespace", WHITESPACE_BEFORE_ROOT_NFO);
         let meta = import(&nfo_path).expect("whitespace before root should be fine");
         assert_eq!(meta.title, "Minimal");
     }
 
     #[test]
     fn import_nfo_with_comment_before_root_still_parses() {
-        let nfo_path = write_temp_nfo("import_comment", COMMENT_BEFORE_ROOT_NFO);
+        let (nfo_path, _dir) = write_temp_nfo("import_comment", COMMENT_BEFORE_ROOT_NFO);
         let meta = import(&nfo_path).expect("comment before root should be fine");
         assert_eq!(meta.title, "Minimal");
     }
@@ -477,7 +477,7 @@ mod tests {
     fn import_unsupported_root_episodedetails_returns_unsupported_type_error() {
         // A real TV-episode NFO (<episodedetails>) must NOT be misclassified
         // as MalformedXml — it's valid XML, just an unsupported NFO type.
-        let nfo_path = write_temp_nfo("import_episode", EPISODE_DETAILS_NFO);
+        let (nfo_path, _dir) = write_temp_nfo("import_episode", EPISODE_DETAILS_NFO);
         let err = import(&nfo_path).expect_err("import should fail");
 
         let msg = format!("{err:?}");
@@ -489,7 +489,7 @@ mod tests {
 
     #[test]
     fn import_unsupported_root_unknown_returns_unsupported_type_error() {
-        let nfo_path = write_temp_nfo("import_unknown_root", UNKNOWN_ROOT_NFO);
+        let (nfo_path, _dir) = write_temp_nfo("import_unknown_root", UNKNOWN_ROOT_NFO);
         let err = import(&nfo_path).expect_err("import should fail");
 
         let msg = format!("{err:?}");
@@ -639,11 +639,13 @@ mod tests {
 
     // -- Helpers -----------------------------------------------------------
 
-    /// Write an NFO fixture to a temporary file and return its path.
-    fn write_temp_nfo(label: &str, content: &str) -> PathBuf {
+    /// Write an NFO fixture to a temporary file and return its path
+    /// along with the TempDir handle (so the directory stays alive
+    /// for the caller's test assertions).
+    fn write_temp_nfo(label: &str, content: &str) -> (PathBuf, tempfile::TempDir) {
         let dir = tempfile::tempdir().expect("temp dir");
         let path = dir.path().join(format!("{label}.nfo"));
         fs::write(&path, content).expect("write fixture");
-        path
+        (path, dir)
     }
 }
