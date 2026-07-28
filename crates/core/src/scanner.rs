@@ -164,6 +164,8 @@ pub async fn scan_library(
             "does not exist"
         };
         return Err(ScanError::InvalidLibraryPath {
+            // Clone: moving library name into the error variant by value.
+            // This is on the error path, so the allocation is irrelevant.
             library_name: library.name.clone(),
             path: root_path.to_string_lossy().to_string(),
             reason: reason.to_owned(),
@@ -449,10 +451,16 @@ fn handle_file(
     report.files_found += 1;
 
     let db_path = path.to_string_lossy().to_string();
+    // Clone: we need `db_path` in both the `seen` set (for change detection)
+    // and the `ScannedFile` struct (pushed below). The String is moved into
+    // ScannedFile, so we clone for the set.
     seen.insert(db_path.clone());
 
     // Use the metadata cached from readdir if available, otherwise stat.
     let metadata = match entry_metadata {
+        // Clone: the DirEntry::metadata() result borrows from the readdir
+        // buffer, but we need to return the Metadata by value to escape
+        // that scope. Metadata is ~96 bytes on Linux — cheap to clone.
         Some(m) => m.clone(),
         None => match std::fs::metadata(path) {
             Ok(m) => m,
