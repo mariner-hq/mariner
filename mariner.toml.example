@@ -10,23 +10,15 @@
 # See crates/core/src/config.rs for the full env-var mapping table.
 # =============================================================================
 
-[server]
-# IP address to bind to.
-# Default: 127.0.0.1  (change to 0.0.0.0 for network-wide access)
-bind_address = "127.0.0.1"
-
-# TCP port.
-# Default: 7797
-port = 7797
+# ── Top-level keys ──────────────────────────────────────────────────────────
+# WARNING: Top-level keys MUST appear before any [section] header in TOML.
+# If placed after a [section], they are silently parsed as belonging to that
+# section and are ignored by serde.  This rule is validated in config.rs tests
+# (test_example_toml_structure).
 
 # One or more library root paths.
 # Default: empty (the scanner will validate these exist when it runs)
 libraries = ["/media/movies", "/media/tv"]
-
-[database]
-# Path to the SQLite database file.
-# Default: ./data/mariner.db
-path = "./data/mariner.db"
 
 # Log verbosity level.  One of: trace, debug, info, warn, error
 # Default: info
@@ -36,10 +28,26 @@ log_level = "info"
 # Get one at https://www.themoviedb.org/settings/api
 # Default: none (TMDb provider will return InvalidCredentials)
 # Environment variable: MARINER_TMDB__ACCESS_TOKEN
-# tmdb_access_token = "eyJ..."
+#tmdb_access_token = "eyJ..."
 
 # TVDb API key (v4 login credential).
 # Get one at https://thetvdb.com/api-information
 # Default: none (TVDb provider will return InvalidCredentials)
 # Environment variable: MARINER_TVDB__API_KEY
-# tvdb_api_key = "..."
+#tvdb_api_key = "..."
+
+# ── [server] ────────────────────────────────────────────────────────────────
+# IP address to bind to.
+# Default: 127.0.0.1  (change to 0.0.0.0 for network-wide access)
+[server]
+bind_address = "127.0.0.1"
+
+# TCP port.
+# Default: 7797
+port = 7797
+
+# ── [database] ──────────────────────────────────────────────────────────────
+# Path to the SQLite database file.
+# Default: ./data/mariner.db
+[database]
+path = "./data/mariner.db"
