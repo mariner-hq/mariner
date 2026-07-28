@@ -1,6 +1,6 @@
 # Codebase Context
 
-Last updated: 2026-07-27 (MAR-011: Local metadata cache layer)
+Last updated: 2026-07-28 (MAR-012: Manual metadata override/editing)
 
 ## Current state
 Cargo workspace with four member crates bootstrapped:
@@ -410,6 +410,75 @@ re-hit the network.
 | `upsert_does_not_touch_existing_overrides` | Override survives after provider re-fetch — the critical MAR-011 guarantee |
 | `find_optional_by_media_item_id_returns_none_when_absent` | Returns `None` (not an error) for nonexistent item |
 | `find_optional_by_media_item_id_returns_some_when_present` | Returns `Some` for an item with existing metadata |
+
+### Manual metadata override/editing (`crates/core/src/models/metadata_override.rs`) — MAR-012
+
+MAR-012 builds the logic layer on top of MAR-003's `metadata_overrides` schema and
+MAR-011's provider-sourced cache: apply a manual edit to one field, read the *effective*
+metadata (provider values with overrides layered on top), and revert a single field.
+
+**New type:**
+
+- `EffectiveMetadata` — contains the 5 overridable fields with overrides applied
+  (`title: String`, `year: Option<i64>`, `runtime: Option<i64>`,
+  `overview: Option<String>`, `poster_url: Option<String>`) plus all non-overridable
+  provider fields (`provider_id`, `provider`, `release_date`, `vote_average`,
+  `vote_count`) and a `has_overrides: bool` flag. Re-exported from `models/mod.rs`.
+
+**New repository functions:**
+
+- `apply_override(pool, media_item_id, field_name, value)` — inserts a new override
+  or updates an existing one for the given field. Validates `field_name` against the
+  known set **and** `override_value` shape (`year`/`runtime` must parse as `i64`, all
+  values must be non-empty) before writing. Reuses existing `insert`/`update`
+  internally.
+- `clear_override(pool, media_item_id, field_name)` — deletes the override for the
+  given field, reverting to the provider value. Idempotent. Validates `field_name`.
+- `effective_metadata(pool, media_item_id)` — reads `MediaMetadata` from the provider
+  cache, loads all active overrides, and layers them field by field. Returns `None`
+  when no `media_metadata` row exists. Since `apply_override` already validates value
+  shape, the `i64` parses in this function are guaranteed to succeed; a failure
+  here would indicate data corruption.
+
+**Supported override fields (`OVERRIDE_FIELDS` constant):**
+`title`, `year`, `overview`, `runtime`, `poster_url`.
+
+**New error variants** (`models/error.rs`):
+
+- `InvalidFieldName(String)` — returned when an unrecognised field name is passed to
+  `apply_override` or `clear_override`. The error message lists valid fields.
+- `InvalidFieldValue { field_name, message }` — returned when a value fails
+  type-specific validation (e.g. non-numeric string for `year` or `runtime`, empty
+  string for any field). Added post-review to prevent the "accepted, then silently
+  ignored" bug where numeric fields stored unparseable strings.
+
+**Value validation** (internal `validate_override_value`):
+
+- `year` / `runtime`: must parse as `i64`
+- All fields: must be non-empty
+- Enforced at `apply_override` time, before any DB write
+
+**Tests (16 new, replacing the original 12 — all pass):**
+
+| Test | What it verifies |
+|---|---|
+| `apply_override_inserts_new_override` | First call creates a new override row |
+| `apply_override_updates_existing_override` | Second call updates value and bumps `updated_at` |
+| `apply_override_rejects_invalid_field_name` | Unknown field name returns `InvalidFieldName` |
+| `clear_override_removes_override_and_reverts_to_provider_value` | Deletes override; `find_by_media_item_id_and_field` returns `MetadataOverrideNotFound` |
+| `clear_override_is_idempotent` | Clearing nonexistent override succeeds |
+| `clear_override_rejects_invalid_field_name` | Unknown field name returns `InvalidFieldName` |
+| `apply_override_changes_effective_value` | Override title+year; effective metadata reflects both |
+| `effective_metadata_with_no_overrides_equals_provider_data` | All overridable + non-overridable fields match provider values; `has_overrides = false` |
+| `clear_override_reverts_to_provider_value` | Override then clear; effective title reverts to provider value |
+| `effective_metadata_returns_none_when_no_metadata_row` | No `media_metadata` row → `None` |
+| `effective_metadata_layers_only_specified_fields` | Only overridden fields change; untouched fields pass through |
+| `invalid_field_name_is_rejected` | `apply_override` with bogus field via API returns `InvalidFieldName` |
+| `all_override_fields_are_accepted_and_survive_roundtrip` | Every field with type-appropriate value survives write→effective−metadata round-trip |
+| `apply_override_rejects_non_numeric_year` | `"not-a-number"` for year → `InvalidFieldValue` |
+| `apply_override_rejects_non_numeric_runtime` | `"abc"` for runtime → `InvalidFieldValue` |
+| `apply_override_rejects_empty_value` | Empty string for any field → `InvalidFieldValue` |
+| `apply_override_accepts_valid_numeric_values` | `"1999"`, `"0"`, `"-1"` all accepted for numeric fields |
 
 ## Configuration system (`crates/core/src/config.rs`)
 

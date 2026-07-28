@@ -5,48 +5,6 @@
 **Nothing**
 
 ## Backlog
-
- 
-### MAR-012: Manual metadata override/editing — pending
- 
-**Context**
- 
-MAR-003 designed the `metadata_overrides` schema; MAR-011 gives it real
-provider data to sit alongside. This task builds the actual logic: apply
-a manual edit to one field, read the *effective* metadata for an item
-(provider values with overrides layered on top, per field), and revert a
-single field back to its provider value.
- 
-**Description**
- 
-1. Repository functions in `models/metadata_overrides.rs` (per ADR-014):
-   `apply_override(media_item_id, field_name, value)`,
-   `clear_override(media_item_id, field_name)`, and an `effective_metadata`
-   read function that merges a `media_metadata` row with any active
-   overrides for that item, field by field.
-2. **Validate `field_name` against a fixed, known set** (title, year,
-   overview, runtime, poster_url) rather than accepting an arbitrary
-   string — an unvalidated field name creates an override row nothing
-   ever reads, silently. Reject anything else with a named error.
-**Out of scope**
- 
-- Any API endpoint — a future task
-- Bulk/multi-field override in one call — one field per call is enough for v1
-**Acceptance criteria**
- 
-- [ ] Standard build/lint/fmt gate passes
-- [ ] Named tests: apply-override-changes-effective-value,
-      clear-override-reverts-to-provider-value, effective-metadata-with-
-      no-overrides-equals-provider-data, invalid-field-name-is-rejected
-- [ ] `.agent/context.md` updated with the supported field set
-**Key constraints from existing ADRs**
- 
-- ADR-014: repository pattern
-- ADR-013: tests mandatory
-**Dependencies**
- 
-- MAR-011 (provider-sourced data this layers on top of)
----
  
 ### MAR-013: REST API scaffolding + OpenAPI spec — pending
  
@@ -488,3 +446,4 @@ recommendation to confirm, not a silent assumption.
 - MAR-009: MusicBrainz integration
 - MAR-010: NFO file import/export
 - MAR-011: Local metadata cache layer (upsert + optional find)
+- MAR-012: Manual metadata override/editing (apply_override, clear_override, effective_metadata)

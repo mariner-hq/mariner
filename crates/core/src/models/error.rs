@@ -27,6 +27,22 @@ pub enum ModelError {
     #[error("invalid library type: {0}")]
     InvalidLibraryType(String),
 
+    /// The provided field name is not a valid override field.
+    #[error(
+        "invalid override field name: {0} (valid: title, year, overview, runtime, poster_url)"
+    )]
+    InvalidFieldName(String),
+
+    /// The provided override value is invalid for the given field.
+    /// E.g. a non-numeric string passed for `year` or `runtime`.
+    #[error("{field_name}: {message}")]
+    InvalidFieldValue {
+        /// The field that was being overridden.
+        field_name: String,
+        /// Human-readable explanation of why the value was rejected.
+        message: String,
+    },
+
     /// A database-level error (constraint violation, connection issue, etc.).
     #[error("database error: {0}")]
     DatabaseError(String),
