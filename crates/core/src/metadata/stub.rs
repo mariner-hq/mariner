@@ -98,6 +98,8 @@ impl StubProvider {
             .iter()
             .filter(|m| m.title.to_lowercase().contains(&query_lower))
             .map(|m| ProviderSearchResult {
+                // Clone: `m` is a shared reference into `self.details` (Vec<ProviderMetadata>),
+                // so we need owned String/ProviderMediaType values for the returned struct.
                 provider_id: m.provider_id.clone(),
                 title: m.title.clone(),
                 year: m.year,
@@ -111,6 +113,8 @@ impl StubProvider {
         self.details
             .iter()
             .find(|m| m.provider_id == provider_id)
+            // Clone: `m` is a shared reference; `cloned()` converts &ProviderMetadata
+            // to an owned ProviderMetadata by cloning the inner Strings and scalars.
             .cloned()
     }
 }
