@@ -50,6 +50,31 @@ core scan/library logic.
   error responses in `api`
 - No `unwrap()` / `expect()` outside `#[cfg(test)]` code
 
+Every endpoint returns errors through a single `ApiError` enum (in
+`crates/api/src/error.rs`) which implements `IntoResponse` to guarantee
+a uniform JSON body:
+
+```json
+{"code": "not_found", "message": "library not found: movies"}
+```
+
+- **4xx (client errors):** expose the full error detail in `message` —
+  it's actionable and safe to share.
+- **5xx (server errors):** log the full detail server-side, return a
+  generic `"internal server error"` message — never leak SQL strings,
+  filesystem paths, or schema details over the wire.
+- **No handler invents its own error response.** Every handler returns
+  `Result<Json<T>, ApiError>` — the `#[from]` derives on `ApiError`
+  automatically convert `ModelError`, `ProviderError`, `ScanError`,
+  `ConfigError` without per-handler mapping code.
+- **Compile-time exhaustiveness guard.** Adding a new error variant to
+  any mapped type (`ModelError`, etc.) produces a compile-time
+  exhaustiveness error in `ApiError::into_response`, catching missing
+  mappings before runtime. Trust this — do not add a wildcard arm.
+
+See `.agent/context.md` for the full HTTP-status-to-error-code mapping
+table. The table must be kept in sync with the enum match arms.
+
 ## ADR-007: Licensing — dual MIT / Apache-2.0
 Standard Rust ecosystem convention. Keeps the project maximally reusable
 and signals real open source, not source-available-with-strings.
@@ -126,3 +151,29 @@ This includes all the codebase, test cases, config templates, etc..
 
 Start by searching for existing use cases of current config keys, and then ensure
 that the updates (addition, alteration, or deletion) reflects in all places.
+
+## ADR-016: Blocking work in async handlers
+
+Any handler that performs blocking work (filesystem I/O, CPU-bound
+computation, synchronous library calls) must wrap it in
+`tokio::task::spawn_blocking`. A direct synchronous call inside an `async`
+handler stalls that async worker thread for *every* concurrent request, not
+just the one that issued the call — degrading the entire server under load.
+
+- **File I/O:** use `tokio::fs` where available; if `std::fs` is the only
+  option, wrap the call in `spawn_blocking`.
+- **CPU-bound work:** any computation expected to take >1ms (hashing,
+  transcoding, image processing) must go through `spawn_blocking` or be
+  structured as an async stream.
+- **Synchronous library calls:** any library whose public API is
+  synchronous (e.g. most XML parsers, image codecs) must be called inside
+  `spawn_blocking`.
+- **Runtime health test:** every change that introduces a new blocking
+  call must include or extend a concurrency test asserting that two
+  blocking requests plus one instant request complete in less wall time
+  than two sequential blocking calls would take (the pattern established
+  in MAR-013's
+  `blocking_handler_does_not_stall_concurrent_requests`).
+- **No escape hatch.** There is no exception for "it's just a tiny
+  sleep/read/lock." Every blocking call in the async runtime creates a
+  cumulative stall. Use `spawn_blocking` unconditionally.
