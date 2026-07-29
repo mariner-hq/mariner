@@ -410,11 +410,16 @@ async fn handle_entry(
     // Determine whether this entry is a directory, following symlinks.
     // DirEntry::file_type() does not follow symlinks, so a symlink to a
     // directory reports is_symlink() == true with is_dir() == false.
-    // path.is_dir() does follow symlinks — use it as the fallback.
+    // Resolve via tokio::fs::metadata (async, follows symlinks) to stay
+    // ADR-016 compliant — sync Path::is_dir()/is_file() can block on
+    // network filesystems.
     let is_dir = if file_type.is_dir() {
         true
     } else if file_type.is_symlink() {
-        path.is_dir()
+        tokio::fs::metadata(&path)
+            .await
+            .map(|m| m.is_dir())
+            .unwrap_or(false)
     } else {
         false
     };
@@ -426,7 +431,18 @@ async fn handle_entry(
 
     // Only process as a media file if it's a regular file or a symlink
     // to a regular file. Broken symlinks, device nodes, etc. are skipped.
-    if !file_type.is_file() && !(file_type.is_symlink() && path.is_file()) {
+    let is_file = if file_type.is_file() {
+        true
+    } else if file_type.is_symlink() {
+        tokio::fs::metadata(&path)
+            .await
+            .map(|m| m.is_file())
+            .unwrap_or(false)
+    } else {
+        false
+    };
+
+    if !is_file {
         return;
     }
 

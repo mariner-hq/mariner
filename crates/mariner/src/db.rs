@@ -36,12 +36,9 @@ pub enum DbError {
 pub async fn init_pool(path: &Path) -> Result<SqlitePool, DbError> {
     // Ensure parent directory exists.
     if let Some(parent) = path.parent() {
-        tokio::fs::create_dir_all(parent).await.map_err(|e| {
-            DbError::PoolError(sqlx::Error::Io(std::io::Error::new(
-                e.kind(),
-                e.to_string(),
-            )))
-        })?;
+        tokio::fs::create_dir_all(parent)
+            .await
+            .map_err(|e| DbError::PoolError(sqlx::Error::Io(e)))?;
     }
 
     let pool = SqlitePoolOptions::new()

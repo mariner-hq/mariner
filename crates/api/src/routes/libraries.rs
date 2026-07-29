@@ -50,28 +50,7 @@ pub(crate) async fn item_with_metadata(
     item: mariner_core::models::MediaItem,
 ) -> Result<ItemResponse, ApiError> {
     let meta = effective_metadata(pool, item.id).await?;
-
-    Ok(ItemResponse {
-        id: item.id,
-        library_id: item.library_id,
-        path: item.path,
-        size: item.size,
-        mtime: item.mtime,
-        missing_since: item.missing_since,
-        created_at: item.created_at,
-        updated_at: item.updated_at,
-        title: meta.as_ref().map(|m| m.title.clone()),
-        year: meta.as_ref().and_then(|m| m.year),
-        runtime: meta.as_ref().and_then(|m| m.runtime),
-        overview: meta.as_ref().and_then(|m| m.overview.clone()),
-        poster_url: meta.as_ref().and_then(|m| m.poster_url.clone()),
-        provider_id: meta.as_ref().and_then(|m| m.provider_id.clone()),
-        provider: meta.as_ref().and_then(|m| m.provider.clone()),
-        release_date: meta.as_ref().and_then(|m| m.release_date.clone()),
-        vote_average: meta.as_ref().and_then(|m| m.vote_average),
-        vote_count: meta.as_ref().and_then(|m| m.vote_count),
-        has_overrides: meta.map(|m| m.has_overrides).unwrap_or(false),
-    })
+    Ok(ItemResponse::from_item(&item, meta.as_ref()))
 }
 
 // ---------------------------------------------------------------------------
@@ -103,14 +82,7 @@ pub async fn list_libraries(
         .into_iter()
         .map(|lib| {
             let item_count = counts.get(&lib.id).copied().unwrap_or(0);
-            LibraryResponse {
-                id: lib.id,
-                name: lib.name,
-                r#type: lib.r#type.as_str().to_owned(),
-                item_count,
-                created_at: lib.created_at,
-                updated_at: lib.updated_at,
-            }
+            LibraryResponse::from_library(&lib, item_count)
         })
         .collect();
 
@@ -137,14 +109,7 @@ pub async fn get_library(
     let lib = library::find_by_id(&db, id).await?;
     let item_count = media_item::count_by_library_id(&db, lib.id).await?;
 
-    Ok(Json(LibraryResponse {
-        id: lib.id,
-        name: lib.name,
-        r#type: lib.r#type.as_str().to_owned(),
-        item_count,
-        created_at: lib.created_at,
-        updated_at: lib.updated_at,
-    }))
+    Ok(Json(LibraryResponse::from_library(&lib, item_count)))
 }
 
 /// Get paginated media items in a library.
@@ -186,35 +151,15 @@ pub async fn get_library_items(
     let mut item_responses = Vec::with_capacity(items.len());
     for item in items {
         let meta = metadata_map.get(&item.id);
-        item_responses.push(ItemResponse {
-            id: item.id,
-            library_id: item.library_id,
-            path: item.path,
-            size: item.size,
-            mtime: item.mtime,
-            missing_since: item.missing_since,
-            created_at: item.created_at,
-            updated_at: item.updated_at,
-            title: meta.map(|m| m.title.clone()),
-            year: meta.and_then(|m| m.year),
-            runtime: meta.and_then(|m| m.runtime),
-            overview: meta.and_then(|m| m.overview.clone()),
-            poster_url: meta.and_then(|m| m.poster_url.clone()),
-            provider_id: meta.and_then(|m| m.provider_id.clone()),
-            provider: meta.and_then(|m| m.provider.clone()),
-            release_date: meta.and_then(|m| m.release_date.clone()),
-            vote_average: meta.and_then(|m| m.vote_average),
-            vote_count: meta.and_then(|m| m.vote_count),
-            has_overrides: meta.map(|m| m.has_overrides).unwrap_or(false),
-        });
+        item_responses.push(ItemResponse::from_item(&item, meta));
     }
 
-    Ok(Json(PaginatedItemsResponse {
-        items: item_responses,
+    Ok(Json(PaginatedItemsResponse::from_items(
+        item_responses,
         total,
         offset,
         limit,
-    }))
+    )))
 }
 
 // ---------------------------------------------------------------------------
