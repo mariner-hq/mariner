@@ -5,63 +5,6 @@
 **Nothing**
 
 ## Backlog
-
-### MAR-014: Library browsing endpoints — done
- 
-**Context**
- 
-The first real business-logic endpoints, built on MAR-013's scaffolding
-and the repository functions from MAR-003/011/012.
- 
-**Description**
- 
-1. `GET /api/v1/libraries` — list configured libraries.
-2. `GET /api/v1/libraries/{id}` — single library detail.
-3. `GET /api/v1/libraries/{id}/items` — paginated media items in a
-   library, each with effective metadata (MAR-012) merged in, not
-   requiring a second round-trip per item.
-4. `GET /api/v1/items/{id}` — single item detail, same merged shape.
-5. Offset+limit pagination with a sane default and max page size — no
-   unbounded "return everything" query.
-6. Response DTOs distinct from internal domain structs — don't leak
-   `models::MediaItem` directly as a wire format; a clean boundary here
-   avoids every future schema tweak becoming an API breaking change.
-**Out of scope**
- 
-- Search — MAR-015
-- Streaming — MAR-018+
-- Mutating endpoints (create/edit library) — a future admin task, not
-  yet numbered; flag this as a real gap rather than silently including
-  it here
-- Auth/permission filtering — MAR-025
-**Acceptance criteria**
- 
-- [ ] Standard build/lint/fmt gate passes
-- [ ] Named tests covering: list libraries, paginate items past a page
-      boundary, item response includes merged effective metadata, 404
-      on an unknown library/item ID
-- [ ] `.agent/context.md` updated with the DTO shapes and pagination
-      defaults
-**Key constraints from existing ADRs**
- 
-- ADR-013: tests mandatory
-- ADR-014: handlers call repository functions, never raw queries
-**Dependencies**
- 
-- MAR-013 (router, error mapping)
-- MAR-012 (effective metadata)
-**Implementation notes**
- 
-- Four endpoints added: `GET /api/v1/libraries` (list), `GET /api/v1/libraries/{id}` (detail),
-  `GET /api/v1/libraries/{id}/items` (paginated items), `GET /api/v1/items/{id}` (item detail).
-- Response DTOs (`LibraryResponse`, `ItemResponse`, `PaginatedItemsResponse`) distinct from
-  internal domain structs per the task spec.
-- Default page limit: 20, max: 100, enforced by `clamp_pagination`.
-- Pagination through `find_by_library_id_paginated` + `count_by_library_id` in
-  `media_item.rs`.
-- Each item response carries effective metadata (provider + overrides) merged in.
-- `FromRef` impl added to `AppState` so handlers can extract `SqlitePool` directly.
----
  
 ### MAR-015: Search endpoints — pending
  
