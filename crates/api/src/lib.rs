@@ -43,7 +43,7 @@ use utoipa_swagger_ui::SwaggerUi;
         routes::health::health_check,
     ),
     components(
-        schemas(routes::health::HealthResponse)
+        schemas(routes::health::HealthResponse, crate::error::ErrorBody)
     ),
     tags(
         (name = "system", description = "System endpoints — health, metrics, version")

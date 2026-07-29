@@ -14,6 +14,7 @@ use mariner_core::models::ModelError;
 use mariner_core::scanner::ScanError;
 use serde::Serialize;
 use thiserror::Error;
+use utoipa::ToSchema;
 
 /// Standard JSON error body returned by all API endpoints.
 ///
@@ -25,7 +26,7 @@ use thiserror::Error;
 ///     "message": "library not found: movies"
 /// }
 /// ```
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, ToSchema)]
 pub struct ErrorBody {
     /// A machine-readable error code (e.g. `"not_found"`, `"unprocessable_entity"`).
     pub code: String,
