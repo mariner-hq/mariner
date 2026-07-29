@@ -89,6 +89,10 @@ shorter versions of descriptions. Refrain from mentioning other brands
 (tools and services) unless 100% necessary — even then, mention them in
 docs (`.md` files), not in-code comments, unless truly needed.
 
+Later on, all written comments will be used to generate our docs, so
+we must ensure that upon completing any task, we do a quick check that
+all documentation points are updated (rust files, and markdown files).
+
 ## ADR-013: Testing is mandatory
 Even when a task doesn't strictly mention testing, write solid test cases
 for all happy flows and edge cases with proper titles — unless there's a
@@ -113,3 +117,12 @@ are inherited automatically by every future caller, instead of being
 re-implemented (and potentially re-broken) differently by each new
 task that touches the table. Apply this from the very first model
 module onward — do not treat it as a refactor to do later.
+
+## ADR-015: Maintining config integrity
+Open creating, updating, or removing any of our config, we need to carefully
+check and update every single reference to those config, between context.md,
+all the crates, and the documentations, being in-code comments, or documentation files.
+This includes all the codebase, test cases, config templates, etc..
+
+Start by searching for existing use cases of current config keys, and then ensure
+that the updates (addition, alteration, or deletion) reflects in all places.
