@@ -43,7 +43,10 @@ logic). This is configurable — see ADR-010.
 3. Read `.agent/tasks.md` — identify the first pending task under `## Active`
 4. For any API/streaming/metadata task, check `docs/` for existing notes
    before inventing a protocol or provider shape
-5. Check `mariner.toml.example` when adding new config fields — the example
+5. Read `docs/architecture.md` if your task touches schema, scanning,
+   providers, error mapping, config, or data flow — it describes the
+   current state you're building on
+6. Check `mariner.toml.example` when adding new config fields — the example
    must reflect every field the `Config` struct supports
 
 ## Conventions — non-negotiable
@@ -90,8 +93,9 @@ until it passes.
 - Update `.agent/context.md` with current state (terse, no bloat)
 - Mark the task done in `.agent/tasks.md`
 - Sync all related documentation: `mariner.toml.example` for any new config
-  fields, `docs/` for any new benchmarks or protocol notes, `README.md` for
-  any user-facing feature changes
+  fields, `docs/architecture.md` for any architecture-affecting change
+  (see ADR-012 for the full checklist), `docs/benchmarks.md` for new
+  performance data, `README.md` for any user-facing feature changes
 
 ### Config-field checklist (anti-drift)
 

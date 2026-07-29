@@ -1,0 +1,467 @@
+# Mariner — Architecture
+
+Last updated: 2026-07-30
+
+---
+
+## 1. System Overview
+
+Mariner is a self-hosted media server written in Rust. It scans local media
+folders, enriches files with metadata from external providers (TMDb, TVDb,
+MusicBrainz), and exposes everything over a REST API. The entire system
+compiles to a single statically linked binary that embeds its own SQLite
+database and OpenAPI specification.
+
+```
+┌─────────────────────────────────────────────────────────────┐
+│                      mariner binary                          │
+│                                                             │
+│  ┌──────────┐    ┌──────────────┐    ┌───────────────────┐  │
+│  │  Config   │───▶│    Core      │◀───│  Metadata         │  │
+│  │  (TOML +  │    │  (scanner,   │    │  Providers        │  │
+│  │   env)    │    │   models)    │    │  (TMDb,TVDb,MB)   │  │
+│  └──────────┘    └──────┬───────┘    └───────────────────┘  │
+│                         │                                    │
+│                         ▼                                    │
+│                  ┌──────────────┐                            │
+│                  │    SQLite    │                            │
+│                  │  (migrations │                            │
+│                  │   embedded)  │                            │
+│                  └──────┬───────┘                            │
+│                         │                                    │
+│  ┌──────────────────────▼──────────────────────────────┐    │
+│  │                    API Layer                          │    │
+│  │  ┌────────┐  ┌──────────┐  ┌──────────────────────┐ │    │
+│  │  │ Router │  │  Error   │  │  DTOs (wire format)   │ │    │
+│  │  │ /api/v1│  │  Mapping │  │  decoupled from domain │ │    │
+│  │  └────────┘  └──────────┘  └──────────────────────┘ │    │
+│  └──────────────────────┬──────────────────────────────┘    │
+│                         │                                    │
+│  ┌──────────────────────▼──────────────────────────────┐    │
+│  │  Middleware: CORS · Tracing · Scalar UI (docs)       │    │
+│  └─────────────────────────────────────────────────────┘    │
+│                         │                                    │
+│                         ▼                                    │
+│                   HTTP :7797                                 │
+└─────────────────────────────────────────────────────────────┘
+```
+
+---
+
+## 2. Crate Architecture
+
+```mermaid
+graph TD
+    subgraph "crates/mariner — binary crate"
+        MAIN[main.rs]
+        DB[db.rs — pool + migrations]
+    end
+
+    subgraph "crates/api — HTTP layer"
+        ROUTER[Router]
+        ERRORS[ApiError → HTTP mapping]
+        DTOS[Response DTOs]
+        HANDLERS[Handlers]
+    end
+
+    subgraph "crates/core — domain (mariner-core)"
+        CONFIG[Config system]
+        SCANNER[Scanner engine]
+        MODELS[Models / Repository]
+        PROVIDERS[Metadata providers]
+        NFO[NFO import/export]
+    end
+
+    subgraph "crates/mariner-bench — benchmarks"
+        BENCH[Scan throughput tool]
+    end
+
+    MAIN --> CONFIG
+    MAIN --> DB
+    MAIN --> ROUTER
+    ROUTER --> HANDLERS
+    HANDLERS --> MODELS
+    HANDLERS --> DTOS
+    HANDLERS --> PROVIDERS
+    ERRORS --> MODELS
+    ERRORS --> PROVIDERS
+    ERRORS --> CONFIG
+    ERRORS --> SCANNER
+    SCANNER --> MODELS
+    PROVIDERS --> MODELS
+    BENCH --> SCANNER
+    BENCH --> MODELS
+
+    style MAIN fill:#4a90d9,color:#fff
+    style DB fill:#4a90d9,color:#fff
+```
+
+**Layer rules (enforced by ADRs):**
+
+| Layer | Allowed | Forbidden |
+|-------|---------|-----------|
+| `mariner-core` | `thiserror`, `sqlx`, `reqwest` (outbound), domain logic | `anyhow`, `axum`, `tokio` types in public signatures |
+| `api` | `axum`, `anyhow` (converted to HTTP errors), `utoipa` | Raw SQL, direct filesystem I/O without `spawn_blocking` |
+| `mariner` | Both crates, `tracing-subscriber`, startup wiring | Domain logic, route definitions |
+
+---
+
+## 3. Entity Relationship Diagram
+
+```mermaid
+erDiagram
+    LIBRARIES {
+        INTEGER id PK
+        TEXT name UK "unique, human-facing"
+        TEXT type "movie | tv | music | other"
+        INTEGER created_at
+        INTEGER updated_at
+    }
+
+    MEDIA_ITEMS {
+        INTEGER id PK
+        INTEGER library_id FK
+        TEXT path
+        INTEGER size
+        INTEGER mtime
+        INTEGER missing_since "NULL = present"
+        INTEGER created_at
+        INTEGER updated_at
+    }
+
+    MEDIA_METADATA {
+        INTEGER id PK
+        INTEGER media_item_id FK "1:1, unique"
+        TEXT title
+        INTEGER year
+        INTEGER runtime
+        TEXT overview
+        TEXT poster_url
+        TEXT provider_id
+        TEXT provider
+        TEXT release_date
+        REAL vote_average
+        INTEGER vote_count
+        INTEGER created_at
+        INTEGER updated_at
+    }
+
+    METADATA_OVERRIDES {
+        INTEGER id PK
+        INTEGER media_item_id FK
+        TEXT field_name
+        TEXT override_value
+        INTEGER created_at
+        INTEGER updated_at
+    }
+
+    USERS {
+        INTEGER id PK
+        TEXT username UK
+        TEXT password_hash "PHC format, Argon2id"
+        TEXT display_name
+        INTEGER is_admin
+        INTEGER created_at
+        INTEGER updated_at
+    }
+
+    LIBRARIES ||--o{ MEDIA_ITEMS : "ON DELETE RESTRICT"
+    MEDIA_ITEMS ||--o| MEDIA_METADATA : "ON DELETE RESTRICT, 1:1"
+    MEDIA_ITEMS ||--o{ METADATA_OVERRIDES : "ON DELETE RESTRICT"
+```
+
+**Key schema decisions:**
+- All timestamps are Unix epoch seconds (`INTEGER`), not ISO 8601 strings.
+- `ON DELETE RESTRICT` everywhere — no silent cascading deletes.
+- `metadata_overrides` stores manual edits in a **separate table** from provider data. Overriding a field never overwrites the provider's original value — it layers on top.
+- `missing_since` on `media_items` implements soft-delete: files that disappear from disk are marked, not deleted. If they reappear, the flag is cleared.
+
+---
+
+## 4. Metadata Resolution Flow
+
+This is the most architecturally significant data path — how a raw file on disk becomes a fully enriched API response.
+
+```mermaid
+sequenceDiagram
+    participant Disk as Filesystem
+    participant Scan as Scanner
+    participant DB as SQLite
+    participant Prov as Metadata Provider
+    participant API as HTTP Handler
+    participant Client
+
+    Note over Scan,DB: ── Phase 1: Scan ──
+
+    Scan->>DB: Preload existing paths + metadata into HashMap
+    Scan->>Disk: Walk directory tree (async tokio::fs)
+    Disk-->>Scan: File paths, sizes, mtimes
+    Scan->>Scan: Compare against preloaded state
+
+    alt New file
+        Scan->>DB: INSERT batch (single transaction)
+    else Changed (size/mtime differs)
+        Scan->>DB: UPDATE size/mtime (metadata untouched)
+    else Unchanged
+        Scan->>Scan: Skip (counted)
+    else Disappeared
+        Scan->>DB: SET missing_since = now
+    else Reappeared
+        Scan->>DB: CLEAR missing_since
+    end
+
+    Note over Prov,Client: ── Phase 2: Metadata Enrichment (separate from scan) ──
+
+    Prov->>Prov: Search external API by filename/title
+    Prov-->>DB: INSERT or UPSERT provider metadata
+    Client->>API: GET /api/v1/items/{id}
+    API->>DB: Fetch media_item row
+    API->>DB: Fetch media_metadata (provider data)
+    API->>DB: Fetch metadata_overrides (manual edits)
+    API->>API: Layer overrides on top of provider values
+    API-->>Client: ItemResponse with effective metadata
+```
+
+**The override layering rule:** effective values are computed as `override_value OR provider_value OR NULL`, field by field. Provider data is never mutated by an override — this is verified by the cross-table integration test `metadata_override_does_not_destroy_provider_values`.
+
+---
+
+## 5. Request Lifecycle
+
+```mermaid
+sequenceDiagram
+    participant Client
+    participant Tower as Middleware Stack
+    participant Router as Axum Router
+    participant Handler as Route Handler
+    participant Repo as Repository (models/)
+    participant DB as SQLite
+
+    Client->>Tower: HTTP request
+    Tower->>Tower: CORS headers (permissive)
+    Tower->>Tower: Trace (log method, path, status, duration)
+    Tower->>Router: Routed to /api/v1/*
+
+    Router->>Handler: Extract State(SqlitePool) + Path/Query params
+
+    alt Happy path
+        Handler->>Repo: find_by_id / find_all / effective_metadata
+        Repo->>DB: sqlx::query_as! (compile-time checked)
+        DB-->>Repo: Row(s)
+        Repo-->>Handler: Domain struct(s)
+        Handler->>Handler: DTO::from_*(&domain) constructor
+        Handler-->>Client: 200 JSON (ItemResponse, LibraryResponse, ...)
+    else Not found
+        Repo-->>Handler: ModelError::*NotFound
+        Handler-->>Client: 404 { "code": "not_found", "message": "..." }
+    else Server error
+        Repo-->>Handler: ModelError::DatabaseError
+        Handler-->>Client: 500 { "code": "internal_server_error", "message": "internal server error" }
+    end
+```
+
+**Error propagation** is automatic — handlers never construct HTTP responses manually. `ApiError` implements `From<ModelError>`, `From<ProviderError>`, `From<ScanError>`, and `From<ConfigError>`, so the `?` operator converts any internal error to the correct HTTP status code and JSON body. Adding a new error variant to any mapped type produces a **compile-time exhaustiveness error** in `ApiError::into_response()` — missing mappings are caught before they reach production.
+
+---
+
+## 6. Metadata Provider Architecture
+
+```mermaid
+graph TD
+    TRAIT["MetadataProvider trait<br/>(async_trait, Send + Sync)"]
+    TRAIT --> STUB[StubProvider<br/>canned in-memory data]
+    TRAIT --> TMDB[TmdbProvider<br/>Bearer token auth]
+    TRAIT --> TVDB[TvdbProvider<br/>Login → JWT, auto-refresh]
+    TRAIT --> MB[MusicBrainzProvider<br/>no auth, 1 req/s rate limit]
+
+    HTTP[build_http_client<br/>shared reqwest::Client<br/>30s timeout, rustls-tls]
+
+    TMDB --> HTTP
+    TVDB --> HTTP
+    MB --> HTTP
+
+    NFO[NFO import/export<br/>standalone functions<br/>NOT a provider impl]
+
+    style TRAIT fill:#2e7d32,color:#fff
+    style NFO fill:#e65100,color:#fff
+```
+
+**Why NFO is not a `MetadataProvider`:** the provider trait's `search(query)` / `fetch_details(id)` shape assumes a remote service. NFO files are sidecar XML files that live next to the media file — the "read the file that's already there" use case doesn't fit the trait contract. NFO is instead a pair of free functions (`import`, `export`) + a path helper (`nfo_path_for`).
+
+**Provider ID format** (encodes media type in the prefix):
+| Provider | Movie prefix | TV prefix | Music prefix |
+|----------|-------------|-----------|--------------|
+| TMDb | `tmdb-movie-{id}` | `tmdb-tv-{id}` | — |
+| TVDb | `tvdb-movie-{id}` | `tvdb-tv-{id}` | — |
+| MusicBrainz | — | — | `mb-music-{mbid}` |
+| Stub | `stub-movie-{name}` | `stub-tv-{name}` | — |
+
+---
+
+## 7. Scanner Architecture (Two-Phase)
+
+```mermaid
+flowchart TD
+    START([scan_library called]) --> VALIDATE{root_path.is_dir?}
+    VALIDATE -->|no| ERR([ScanError::InvalidLibraryPath])
+    VALIDATE -->|yes| PRELOAD[Preload DB state<br/>HashMap path → ScanPreload]
+
+    PRELOAD --> PHASE1
+
+    subgraph PHASE1["Phase 1: Filesystem walk (no DB I/O)"]
+        WALK[Iterative DFS with Vec stack<br/>tokio::fs::read_dir<br/>Symlink-loop detection via canonicalize]
+        FILTER[Extension filter per library type<br/>Skip hidden files/dirs<br/>Collect ScannedFile structs in Vec]
+        WALK --> FILTER
+    end
+
+    PHASE1 --> PHASE2
+
+    subgraph PHASE2["Phase 2: Batch DB operations"]
+        COMPARE[Compare ScannedFile vs Preloaded]
+        COMPARE --> NEW[to_insert Vec]
+        COMPARE --> CHANGED[to_update Vec]
+        COMPARE --> REAPP[reappeared_ids Vec]
+        COMPARE --> SKIPPED[files_skipped++]
+        COMPARE --> MISSING[Compute missing = preloaded − seen]
+        NEW --> BATCH[insert_batch<br/>single transaction]
+        CHANGED --> BATCH2[update_size_mtime_batch]
+        REAPP --> BATCH3[clear_missing_batch]
+        MISSING --> BATCH4[mark_missing_batch]
+    end
+
+    BATCH --> REPORT([ScanReport])
+    BATCH2 --> REPORT
+    BATCH3 --> REPORT
+    BATCH4 --> REPORT
+```
+
+**Performance characteristics (measured on real hardware):**
+- 6 193 files scanned in 48 ms (127k files/sec) — cold start
+- 6 193 files validated in 44 ms — incremental (change detection)
+- Decoupling filesystem I/O from database I/O eliminates per-row fsync overhead
+- Preloaded `HashMap` provides O(1) lookup per file during the walk
+
+---
+
+## 8. Configuration Resolution
+
+```mermaid
+flowchart TD
+    DEFAULT["1. Built-in defaults<br/>Config::default()"]
+    FILE{"2. mariner.toml exists?"}
+    ENV["3. MARINER_* env vars"]
+
+    DEFAULT --> FILE
+    FILE -->|yes| MERGE[merge: whole-struct assignment]
+    FILE -->|no| ENV
+    MERGE --> ENV
+    ENV --> FINAL[Final Config]
+
+    style DEFAULT fill:#37474f,color:#fff
+    style FINAL fill:#2e7d32,color:#fff
+```
+
+Three layers, each overriding the previous:
+
+| Layer | Source | Example |
+|-------|--------|---------|
+| 1 | Hardcoded defaults | `port = 7797`, `bind_address = 127.0.0.1` |
+| 2 | `mariner.toml` (optional) | `libraries = ["/media/movies"]` |
+| 3 | `MARINER_*` env vars | `MARINER_SERVER__PORT=8080` |
+
+Nested keys use double-underscore (`__`) as separator. Semicolon (`;`) is the list delimiter for `MARINER_LIBRARIES` (colon `:` would break Windows drive letters). An explicit path to a missing config file is an error; an absent default file is silently skipped.
+
+---
+
+## 9. Error Architecture
+
+```mermaid
+graph TD
+    subgraph "core crate (thiserror enums)"
+        ME[ModelError]
+        PE[ProviderError]
+        SE[ScanError]
+        CE[ConfigError]
+    end
+
+    subgraph "api crate"
+        AE[ApiError enum<br/>5 variants with #[from]]
+        IR[IntoResponse impl<br/>exhaustive match on every sub-variant]
+    end
+
+    ME -->|#[from]| AE
+    PE -->|#[from]| AE
+    SE -->|#[from]| AE
+    CE -->|#[from]| AE
+
+    AE --> IR
+    IR --> C4["4xx: full detail in message"]
+    IR --> C5["5xx: generic 'internal server error'<br/>real detail logged via tracing::error!"]
+
+    style AE fill:#b71c1c,color:#fff
+    style IR fill:#b71c1c,color:#fff
+```
+
+**HTTP status code mapping:**
+
+| Internal error | HTTP status | JSON `code` |
+|---------------|-------------|-------------|
+| `*NotFound` | 404 | `not_found` |
+| `InvalidLibraryType`, `InvalidFieldName`, `InvalidFieldValue` | 422 | `unprocessable_entity` |
+| `InvalidCredentials` | 401 | `unauthorized` |
+| `AmbiguousMatch` | 409 | `conflict` |
+| `ProviderFailure` | 502 | `bad_gateway` |
+| `RateLimited` | 429 | `too_many_requests` |
+| `DatabaseError`, `FsError`, `Internal` | 500 | `internal_server_error` |
+| `FileNotFound` (config) | 404 | `not_found` |
+| `ParseError`, `InvalidEnvVar` | 422 | `unprocessable_entity` |
+
+---
+
+## 10. Repository Pattern (ADR-014)
+
+```mermaid
+graph LR
+    subgraph "crates/core/src/models/"
+        L[library.rs<br/>struct + all queries]
+        MI[media_item.rs<br/>struct + batch ops]
+        MM[media_metadata.rs<br/>upsert logic]
+        MO[metadata_override.rs<br/>effective_metadata]
+        U[user.rs<br/>CRUD]
+    end
+
+    SCANNER[Scanner] --> MI
+    SCANNER --> MM
+    HANDLERS[API Handlers] --> L
+    HANDLERS --> MI
+    HANDLERS --> MO
+    PROVIDERS[Metadata Providers] --> MM
+    TESTS[Integration Tests] --> L
+
+    style L fill:#1565c0,color:#fff
+    style MI fill:#1565c0,color:#fff
+    style MM fill:#1565c0,color:#fff
+    style MO fill:#1565c0,color:#fff
+    style U fill:#1565c0,color:#fff
+```
+
+Every table gets exactly one module that owns:
+- The struct definition (`#[derive(sqlx::FromRow)]`)
+- Every typed async function that touches that table (insert, find, update, delete, batch)
+- All business rules embedded in queries (FK constraints, uniqueness, upsert semantics)
+
+No raw `sqlx::query!` call lives outside `crates/core/src/models/`. Callers never write SQL themselves and never reach into another table's module.
+
+---
+
+## 11. Current Gaps (Explicitly Deferred)
+
+| Gap | Deferred to | Why |
+|-----|-------------|-----|
+| Authentication on all endpoints | MAR-025 | API is fully open — acceptable for trusted-network dev |
+| Scan-on-startup | MAR-018 | Fresh instance has empty DB until scan triggered |
+| FTS5 full-text search | MAR-015 | v1 uses `LIKE '%query%'` substring matching |
+| Transcoding | MAR-019/020 | Phase 1 is direct-play only |
+| Collections/playlists | MAR-016 | Schema not yet created |
+| Subtitle extraction | MAR-021/022 | Not yet scoped |
+| Idle RAM measurement | MAR-039 | Scanner throughput measured; RSS deferred |
