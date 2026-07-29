@@ -3,6 +3,16 @@
 //! MAR-004: First-scan-only insert of new files.
 //! MAR-005: Incremental rescans — change detection, missing-file marking,
 //!          reappearance detection. All additive on top of MAR-004.
+//!
+//! # Async safety
+//!
+//! The walk uses `tokio::fs::read_dir` but also calls synchronous
+//! `std::fs::metadata()` / `std::fs::symlink_metadata()` on each entry.
+//! When `scan_library` is wired to an HTTP request handler (trigger-scan,
+//! scheduled rescan), those stat calls **must** be replaced with
+//! `tokio::fs::metadata()` or wrapped in `tokio::task::spawn_blocking`
+//! per ADR-016.  Currently called only from the binary crate on startup,
+//! so there is no runtime stall — yet.
 
 use crate::models::{Library, LibraryType, NewMediaItem, ScanPreload};
 use sqlx::SqlitePool;

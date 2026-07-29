@@ -9,7 +9,7 @@ use axum::extract::{Path, Query, State};
 use axum::Json;
 use mariner_core::models::library::{self};
 use mariner_core::models::media_item;
-use mariner_core::models::metadata_override::effective_metadata;
+use mariner_core::models::metadata_override::{self, effective_metadata};
 use sqlx::SqlitePool;
 
 // Used in #[utoipa::path] — not referenced in non-macro Rust code.
@@ -178,9 +178,35 @@ pub async fn get_library_items(
     let total = media_item::count_by_library_id(&db, library_id).await?;
     let items = media_item::find_by_library_id_paginated(&db, library_id, offset, limit).await?;
 
+    // Fetch effective metadata for all items in a single batch round-trip
+    // (2 queries) instead of N+1 per-item queries.
+    let item_ids: Vec<i64> = items.iter().map(|i| i.id).collect();
+    let metadata_map = metadata_override::effective_metadata_batch(&db, &item_ids).await?;
+
     let mut item_responses = Vec::with_capacity(items.len());
     for item in items {
-        item_responses.push(item_with_metadata(&db, item).await?);
+        let meta = metadata_map.get(&item.id);
+        item_responses.push(ItemResponse {
+            id: item.id,
+            library_id: item.library_id,
+            path: item.path,
+            size: item.size,
+            mtime: item.mtime,
+            missing_since: item.missing_since,
+            created_at: item.created_at,
+            updated_at: item.updated_at,
+            title: meta.map(|m| m.title.clone()),
+            year: meta.and_then(|m| m.year),
+            runtime: meta.and_then(|m| m.runtime),
+            overview: meta.and_then(|m| m.overview.clone()),
+            poster_url: meta.and_then(|m| m.poster_url.clone()),
+            provider_id: meta.and_then(|m| m.provider_id.clone()),
+            provider: meta.and_then(|m| m.provider.clone()),
+            release_date: meta.and_then(|m| m.release_date.clone()),
+            vote_average: meta.and_then(|m| m.vote_average),
+            vote_count: meta.and_then(|m| m.vote_count),
+            has_overrides: meta.map(|m| m.has_overrides).unwrap_or(false),
+        });
     }
 
     Ok(Json(PaginatedItemsResponse {

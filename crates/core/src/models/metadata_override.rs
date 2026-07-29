@@ -79,6 +79,34 @@ pub async fn find_by_media_item_id(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
+/// Find all metadata overrides for the given media item IDs in a single query.
+///
+/// Returns an empty `Vec` when `ids` is empty — no query is executed.
+pub async fn find_by_media_item_ids(
+    pool: &SqlitePool,
+    ids: &[i64],
+) -> Result<Vec<MetadataOverride>, ModelError> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let mut builder = sqlx::QueryBuilder::new(
+        "SELECT id, media_item_id, field_name, override_value, created_at, updated_at \
+         FROM metadata_overrides WHERE media_item_id IN (",
+    );
+    let mut separated = builder.separated(", ");
+    for id in ids {
+        separated.push_bind(*id);
+    }
+    separated.push_unseparated(")");
+
+    builder
+        .build_query_as::<MetadataOverride>()
+        .fetch_all(pool)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
 /// Update the override value for an existing metadata override row.
 ///
 /// Returns `MetadataOverrideNotFound` if no override exists for the given
@@ -220,6 +248,8 @@ pub async fn clear_override(
 /// through unchanged.
 #[derive(Debug, Clone, PartialEq)]
 pub struct EffectiveMetadata {
+    /// The media item this metadata belongs to.
+    pub media_item_id: i64,
     /// Overridable: effective title (provider or overridden).
     pub title: String,
     /// Overridable: effective year (provider or overridden).
@@ -265,25 +295,74 @@ pub async fn effective_metadata(
 
     let overrides = find_by_media_item_id(pool, media_item_id).await?;
 
+    Ok(Some(build_effective(media_item_id, provider, &overrides)))
+}
+
+/// Read effective metadata for multiple media items in a single round-trip.
+///
+/// Fetches all `media_metadata` rows and all `metadata_overrides` for the
+/// given IDs in 2 queries (not 2 × N).  Items with no metadata row are
+/// omitted from the returned map.
+///
+/// Returns an empty `HashMap` when `ids` is empty — no queries are executed.
+pub async fn effective_metadata_batch(
+    pool: &SqlitePool,
+    ids: &[i64],
+) -> Result<std::collections::HashMap<i64, EffectiveMetadata>, ModelError> {
+    if ids.is_empty() {
+        return Ok(std::collections::HashMap::new());
+    }
+
+    let metadata_rows = crate::models::media_metadata::find_by_media_item_ids(pool, ids).await?;
+    let override_rows = find_by_media_item_ids(pool, ids).await?;
+
+    // Group overrides by media_item_id for O(1) lookup per metadata row.
+    let mut overrides_by_item: std::collections::HashMap<i64, Vec<MetadataOverride>> =
+        std::collections::HashMap::new();
+    for ov in override_rows {
+        overrides_by_item
+            .entry(ov.media_item_id)
+            .or_default()
+            .push(ov);
+    }
+
+    let mut result = std::collections::HashMap::with_capacity(metadata_rows.len());
+    for meta in metadata_rows {
+        let item_id = meta.media_item_id;
+        let item_overrides = overrides_by_item.remove(&item_id).unwrap_or_default();
+        let effective = build_effective(item_id, meta, &item_overrides);
+        result.insert(item_id, effective);
+    }
+
+    Ok(result)
+}
+
+/// Build an [`EffectiveMetadata`] from a provider metadata row and its overrides.
+fn build_effective(
+    media_item_id: i64,
+    provider: crate::models::media_metadata::MediaMetadata,
+    overrides: &[MetadataOverride],
+) -> EffectiveMetadata {
     if overrides.is_empty() {
-        return Ok(Some(EffectiveMetadata {
-            title: provider.title.clone(),
+        return EffectiveMetadata {
+            media_item_id,
+            title: provider.title,
             year: provider.year,
             runtime: provider.runtime,
-            overview: provider.overview.clone(),
-            poster_url: provider.poster_url.clone(),
-            provider_id: provider.provider_id.clone(),
-            provider: provider.provider.clone(),
-            release_date: provider.release_date.clone(),
+            overview: provider.overview,
+            poster_url: provider.poster_url,
+            provider_id: provider.provider_id,
+            provider: provider.provider,
+            release_date: provider.release_date,
             vote_average: provider.vote_average,
             vote_count: provider.vote_count,
             has_overrides: false,
-        }));
+        };
     }
 
     // Build a lookup: field_name -> &override_value
     let mut override_map = std::collections::HashMap::new();
-    for ov in &overrides {
+    for ov in overrides {
         override_map.insert(ov.field_name.as_str(), ov.override_value.as_str());
     }
 
@@ -312,7 +391,8 @@ pub async fn effective_metadata(
         .map(|&s| Some(s.to_owned()))
         .unwrap_or(provider.poster_url);
 
-    Ok(Some(EffectiveMetadata {
+    EffectiveMetadata {
+        media_item_id,
         title,
         year,
         runtime,
@@ -324,7 +404,7 @@ pub async fn effective_metadata(
         vote_average: provider.vote_average,
         vote_count: provider.vote_count,
         has_overrides: true,
-    }))
+    }
 }
 
 /// Delete a metadata override row. Idempotent — returns `Ok(())` even if

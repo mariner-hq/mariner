@@ -21,6 +21,9 @@
 //!   [`nfo_path_for`] derives the deterministic path (`same_dir/same_stem.nfo`)
 //!   from a media item's path — use it rather than constructing paths manually
 //!   or, worse, trusting any path found inside parsed NFO content.
+//! * [`import`] uses synchronous `std::fs::read_to_string`. Callers in an async
+//!   context (e.g. HTTP handlers) must wrap it in `tokio::task::spawn_blocking`
+//!   per ADR-016.
 
 use std::fs;
 use std::path::Path;

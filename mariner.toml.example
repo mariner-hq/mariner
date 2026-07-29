@@ -36,6 +36,16 @@ log_level = "info"
 # Environment variable: MARINER_TVDB__API_KEY
 #tvdb_api_key = "..."
 
+# ── Available metadata providers ────────────────────────────────────────────
+# Three providers are built in; each auto-enables when its credential is set:
+#
+#   TMDb (The Movie Database)   — movies & TV     | needs tmdb_access_token
+#   TVDb                        — movies & TV     | needs tvdb_api_key
+#   MusicBrainz                 — music (albums)  | always on, no key needed
+#
+# MusicBrainz requires no API key and cannot be disabled — it is always
+# available for music-library metadata queries.
+
 # ── [server] ────────────────────────────────────────────────────────────────
 # IP address to bind to.
 # Default: 127.0.0.1  (change to 0.0.0.0 for network-wide access)

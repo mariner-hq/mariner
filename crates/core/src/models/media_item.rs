@@ -133,6 +133,9 @@ pub async fn find_scan_preload_by_library_id(
 }
 
 /// Find all media items belonging to a library, ordered by path.
+///
+/// **Warning:** Loads every row without limit — prefer
+/// [`find_by_library_id_paginated`] for production callers.
 pub async fn find_by_library_id(
     pool: &SqlitePool,
     library_id: i64,
