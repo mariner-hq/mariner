@@ -10,7 +10,7 @@ use utoipa::OpenApi;
 
 use crate::ApiDoc;
 
-/// Returns the full OpenAPI 3.0 spec as a JSON document.
+/// Returns the full OpenAPI 3.1.0 spec as a JSON document.
 pub async fn serve_spec() -> Json<Value> {
     Json(
         serde_json::to_value(ApiDoc::openapi())
