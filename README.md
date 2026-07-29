@@ -94,7 +94,7 @@ Once the server is running, you can reach these endpoints:
 |---|---|
 | `GET /api/v1/health` | Health check — returns `{"status": "ok"}` |
 | `GET /api/v1/openapi.json` | OpenAPI 3.0 spec (auto-generated from route annotations) |
-| `GET /api/v1/swagger-ui/` | Interactive API browser (Swagger UI) |
+| `GET /api/v1/docs` | Interactive API browser (Scalar UI) |
 
 Quick smoke test:
 
@@ -103,8 +103,8 @@ $ curl http://127.0.0.1:7797/api/v1/health
 {"status":"ok"}
 ```
 
-Open `http://127.0.0.1:7797/api/v1/swagger-ui/` in a browser for a
-clickable API reference.
+Open `http://127.0.0.1:7797/api/v1/docs` in a browser for a
+clickable API reference (powered by Scalar).
 
 > **Note:** All routes are under the `/api/v1/` prefix. Auth isn't wired yet
 > (see MAR-025), so the API is fully open during development — only run it on

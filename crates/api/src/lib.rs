@@ -7,7 +7,7 @@
 //! - Internal error types are mapped to consistent HTTP responses in
 //!   [`error`].
 //! - Middleware: CORS (permissive for dev), request tracing/logging, and
-//!   Swagger UI.
+//!   Scalar UI (interactive API docs).
 //!
 //! # OpenAPI
 //!
@@ -15,8 +15,8 @@
 //! `#[utoipa::path(...)]` on each handler and `#[derive(OpenApi)]` on
 //! [`ApiDoc`] produce the JSON blob as a static embedded constant — no
 //! build script, no external tool. It's served at
-//! `/api/v1/openapi.json` (and browsable via Swagger UI at
-//! `/api/v1/swagger-ui/`).
+//! `/api/v1/openapi.json` (and browsable via Scalar UI at
+//! `/api/v1/docs/`).
 
 pub mod error;
 pub mod routes;
@@ -28,7 +28,7 @@ use std::net::SocketAddr;
 use tower_http::cors::CorsLayer;
 use tower_http::trace::TraceLayer;
 use utoipa::OpenApi;
-use utoipa_swagger_ui::SwaggerUi;
+use utoipa_scalar::{Scalar, Servable};
 
 // ---------------------------------------------------------------------------
 // OpenAPI specification
@@ -71,13 +71,14 @@ pub struct AppState {
 ///
 /// Middleware stack (innermost first):
 /// 1. Versioned API routes nested under `/api/v1`
-/// 2. Swagger UI and OpenAPI JSON spec
+/// 2. Scalar UI and raw OpenAPI JSON spec
 /// 3. Request tracing/logging
 /// 4. CORS (permissive during development; tighten for production)
 pub fn create_router(state: AppState) -> Router {
     Router::new()
-        // Swagger UI serves its own static assets — no state needed.
-        .merge(SwaggerUi::new("/api/v1/swagger-ui").url("/api/v1/openapi.json", ApiDoc::openapi()))
+        // Scalar UI — embeds the spec in the HTML page using the
+        // embedded `ApiDoc::openapi()` constant. No state needed.
+        .merge(Scalar::with_url("/api/v1/docs", ApiDoc::openapi()))
         // Versioned API routes
         .nest("/api/v1", routes::router())
         // --- Global middleware (applied bottom-up) ---
@@ -166,7 +167,7 @@ mod tests {
         let spec: serde_json::Value =
             serde_json::from_str(&text).expect("OpenAPI spec must be valid JSON");
 
-        assert_eq!(spec["openapi"], "3.0.3");
+        assert_eq!(spec["openapi"], "3.1.0");
         // The OpenAPI paths are derived from the utoipa path attribute.
         // Currently the spec only has the health endpoint.
         let paths = spec["paths"].as_object().expect("paths must be an object");
@@ -202,25 +203,25 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn swagger_ui_is_reachable() {
+    async fn scalar_ui_is_reachable() {
         let app = create_router(test_state().await);
 
         let res = app
             .oneshot(
                 Request::builder()
-                    .uri("/api/v1/swagger-ui/")
+                    .uri("/api/v1/docs")
                     .body(Body::empty())
                     .unwrap(),
             )
             .await
             .unwrap();
 
-        // Swagger UI returns 200 with an HTML page.
+        // Scalar returns 200 with an HTML page.
         assert_eq!(res.status(), StatusCode::OK);
         let text = body_text(res).await;
         assert!(
-            text.contains("swagger"),
-            "response should contain Swagger UI HTML"
+            text.contains("scalar"),
+            "response should contain Scalar UI HTML"
         );
     }
 }
