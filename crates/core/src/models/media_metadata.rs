@@ -232,6 +232,35 @@ pub async fn find_optional_by_media_item_id(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
+/// Find all metadata rows for the given media item IDs in a single query.
+///
+/// Returns an empty `Vec` when `ids` is empty — no query is executed.
+pub async fn find_by_media_item_ids(
+    pool: &SqlitePool,
+    ids: &[i64],
+) -> Result<Vec<MediaMetadata>, ModelError> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let mut builder = sqlx::QueryBuilder::new(
+        "SELECT id, media_item_id, title, year, runtime, overview, poster_url, \
+         provider_id, provider, release_date, vote_average, vote_count, \
+         created_at, updated_at FROM media_metadata WHERE media_item_id IN (",
+    );
+    let mut separated = builder.separated(", ");
+    for id in ids {
+        separated.push_bind(*id);
+    }
+    separated.push_unseparated(")");
+
+    builder
+        .build_query_as::<MediaMetadata>()
+        .fetch_all(pool)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
 /// Delete media metadata by media item id. Idempotent — returns `Ok(())`
 /// even if no row exists.
 pub async fn delete(pool: &SqlitePool, media_item_id: i64) -> Result<(), ModelError> {

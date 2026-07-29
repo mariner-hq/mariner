@@ -12,5 +12,8 @@ use crate::ApiDoc;
 
 /// Returns the full OpenAPI 3.0 spec as a JSON document.
 pub async fn serve_spec() -> Json<Value> {
-    Json(serde_json::to_value(ApiDoc::openapi()).unwrap())
+    Json(
+        serde_json::to_value(ApiDoc::openapi())
+            .expect("OpenAPI spec must serialize to JSON — this is a compile-time invariant"),
+    )
 }

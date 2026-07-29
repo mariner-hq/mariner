@@ -283,16 +283,15 @@ impl Config {
     /// Overwrite `self` fields with values from `other`.
     ///
     /// Because serde fills every field (using `Default` for anything
-    /// absent from the file), this is a straightforward copy. Env-var
-    /// overrides applied *after* this call ensure the env layer always
-    /// wins.
+    /// absent from the file), this is a straightforward copy — `*self = other`
+    /// is equivalent to a field-by-field assignment.  Env-var overrides
+    /// applied *after* this call ensure the env layer always wins.
+    ///
+    /// We intentionally use whole-struct assignment rather than manual
+    /// field-by-field copies so that new fields added to [`Config`] are
+    /// automatically picked up without requiring a merge-site update.
     fn merge(&mut self, other: Config) {
-        self.server = other.server;
-        self.libraries = other.libraries;
-        self.database = other.database;
-        self.log_level = other.log_level;
-        self.tmdb_access_token = other.tmdb_access_token;
-        self.tvdb_api_key = other.tvdb_api_key;
+        *self = other;
     }
 
     /// Read `MARINER_`-prefixed environment variables and override the
