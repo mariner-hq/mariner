@@ -118,6 +118,29 @@ Later on, all written comments will be used to generate our docs, so
 we must ensure that upon completing any task, we do a quick check that
 all documentation points are updated (rust files, and markdown files).
 
+### `docs/architecture.md` must stay in sync
+
+`docs/architecture.md` is the living architecture reference — it contains
+ERDs, sequence diagrams, data-flow diagrams, and layer descriptions that
+reflect the **current** state of the system. Any task that touches one of
+these areas must update the corresponding diagram or section:
+
+| If your task changes… | Update this in `docs/architecture.md` |
+|---|---|
+| Database schema (migration) | §3 Entity Relationship Diagram |
+| Scanner behaviour or phases | §7 Scanner Architecture |
+| Metadata provider trait or a provider impl | §6 Metadata Provider Architecture |
+| Error types, status-code mapping, or `ApiError` | §9 Error Architecture |
+| Crate dependencies or workspace structure | §2 Crate Architecture |
+| Config fields, env vars, or precedence rules | §8 Configuration Resolution |
+| Data flow between layers | §4 Metadata Resolution Flow or §5 Request Lifecycle |
+| Deferred gaps are closed or new ones introduced | §11 Current Gaps |
+| Repository function signatures or module structure | §10 Repository Pattern |
+
+This is not optional — an outdated diagram is worse than no diagram.
+Treat it the same way you treat `mariner.toml.example`: if the real
+system changed, the doc must change with it.
+
 ## ADR-013: Testing is mandatory
 Even when a task doesn't strictly mention testing, write solid test cases
 for all happy flows and edge cases with proper titles — unless there's a
