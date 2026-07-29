@@ -5,68 +5,7 @@
 **Nothing**
 
 ## Backlog
- 
-### MAR-013: REST API scaffolding + OpenAPI spec — pending
- 
-**Context**
- 
-`crates/api` has been a stub since MAR-001. This task wires it into
-`mariner`'s `main.rs` for real — the first task where Axum actually
-serves a request.
- 
-**Description**
- 
-1. Axum router scaffolding in `crates/api`, mounted from `mariner`'s
-   `main.rs`, bound to `Config.server` (MAR-002).
-2. A `/health` endpoint as the first real route — proves the wiring end
-   to end.
-3. OpenAPI spec generation via `utoipa` (or confirm the current
-   recommended Axum-integrated OpenAPI crate against its own docs rather
-   than assuming — don't default to a name from memory without checking
-   it's still current). Spec generated from route annotations, not
-   hand-maintained separately.
-4. Centralized error-handling middleware mapping internal error types
-   (`ModelError`, `ProviderError`, `ScanError`, `ConfigError`) to proper
-   HTTP status codes and a consistent JSON error body shape — not each
-   handler inventing its own error response.
-5. Request tracing/logging middleware, and CORS configuration (needed
-   once MAR-030+'s web UI runs as a separate origin in dev).
-6. All routes under a versioned prefix (`/api/v1/...`).
-**Design decisions**
- 
-- **Any handler that does blocking work must wrap it in
-  `tokio::task::spawn_blocking`.** This is the first task where the
-  scanner's still-open blocking-fs-in-async issue (flagged repeatedly in
-  review) actually matters: a blocking call inside a handler stalls that
-  worker thread for *every* concurrent request, not just other scans.
-  State this as a standing rule for every task from here on, not just a
-  one-time fix.
-**Out of scope**
- 
-- Business-logic endpoints — MAR-014/015
-- Auth middleware — MAR-025
-- Rate limiting
-**Acceptance criteria**
- 
-- [ ] Standard build/lint/fmt gate passes
-- [ ] `/health` returns 200 with a real response body
-- [ ] OpenAPI spec is generated and reachable (e.g. `/api/v1/openapi.json`)
-- [ ] Named tests: each mapped error type produces the correct HTTP
-      status and body shape; a deliberately-blocking test handler proves
-      concurrent requests aren't stalled by it (this is the test that
-      actually verifies the spawn_blocking rule, not just documents it)
-- [ ] `.agent/context.md` updated with the router structure and error-
-      mapping table
-**Key constraints from existing ADRs**
- 
-- ADR-002: Axum, tokio
-- ADR-006: consistent error boundary
-- ADR-013: tests mandatory
-**Dependencies**
- 
-- MAR-002 (server bind config)
----
- 
+
 ### MAR-014: Library browsing endpoints — pending
  
 **Context**

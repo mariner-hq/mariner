@@ -1,6 +1,6 @@
 # Codebase Context
 
-Last updated: 2026-07-28 (MAR-012: Manual metadata override/editing)
+Last updated: 2026-07-29 (MAR-013: REST API scaffolding + OpenAPI spec)
 
 ## Current state
 Cargo workspace with four member crates bootstrapped:
@@ -8,7 +8,8 @@ Cargo workspace with four member crates bootstrapped:
 ```
 crates/core/      — package `mariner-core`, config system (MAR-002), domain models
                     (MAR-003), metadata provider trait + stub (MAR-006)
-crates/api/       — lib crate, stub only (axum + tokio deps added)
+crates/api/       — Axum HTTP layer: router, health endpoint, OpenAPI spec,
+                    centralized error handling, CORS + tracing middleware
 crates/mariner/   — binary crate, opens SQLite DB and applies migrations on startup
 crates/mariner-bench/— bench harness (not verified against ADR-009 north stars yet)
 ```
@@ -479,6 +480,107 @@ metadata (provider values with overrides layered on top), and revert a single fi
 | `apply_override_rejects_non_numeric_runtime` | `"abc"` for runtime → `InvalidFieldValue` |
 | `apply_override_rejects_empty_value` | Empty string for any field → `InvalidFieldValue` |
 | `apply_override_accepts_valid_numeric_values` | `"1999"`, `"0"`, `"-1"` all accepted for numeric fields |
+
+## API scaffolding (`crates/api/`) — MAR-013
+
+### Router structure
+
+<!-- Keep this table in sync with the route definitions in crates/api/src/routes/ -->
+
+| Prefix | Route | Method | Handler | OpenAPI tag |
+|---|---|---|---|---|
+| `/api/v1` | `/health` | GET | `routes::health::health_check` | `system` |
+| `/api/v1` | `/openapi.json` | GET | utoipa-swagger-ui (compile-time constant from `ApiDoc::openapi()` — no script) | — |
+| `/api/v1` | `/swagger-ui/` | GET | utoipa-swagger-ui (Swagger UI HTML) | — |
+
+### Middleware stack (innermost first)
+
+1. **Versioned API routes** nested under `/api/v1`
+2. **Swagger UI** + OpenAPI JSON spec
+3. **Request tracing/logging** via `tower-http::TraceLayer`
+4. **CORS** via `tower-http::CorsLayer` (permissive — tightened later)
+
+### Shared state
+
+`AppState { db: SqlitePool }` — the only shared state at this point.
+Injectable into handlers via Axum's `State` extractor.
+
+### Error-to-HTTP mapping
+
+Every API handler returns errors through [`ApiError`] which wraps the
+internal error types and maps them to a consistent JSON body:
+
+```json
+{
+    "code": "not_found",
+    "message": "library not found: movies"
+}
+```
+
+| Internal error | HTTP status | Error code |
+|---|---|---|
+| `ModelError::LibraryNotFound` | 404 | `not_found` |
+| `ModelError::MediaItemNotFound` | 404 | `not_found` |
+| `ModelError::MediaMetadataNotFound` | 404 | `not_found` |
+| `ModelError::MetadataOverrideNotFound` | 404 | `not_found` |
+| `ModelError::UserNotFound` | 404 | `not_found` |
+| `ModelError::InvalidLibraryType` | 422 | `unprocessable_entity` |
+| `ModelError::InvalidFieldName` | 422 | `unprocessable_entity` |
+| `ModelError::InvalidFieldValue` | 422 | `unprocessable_entity` |
+| `ModelError::DatabaseError` | 500 | `internal_server_error` |
+| `ProviderError::NotFound` | 404 | `not_found` |
+| `ProviderError::AmbiguousMatch` | 409 | `conflict` |
+| `ProviderError::InvalidCredentials` | 401 | `unauthorized` |
+| `ProviderError::ProviderFailure` | 502 | `bad_gateway` |
+| `ProviderError::RateLimited` | 429 | `too_many_requests` |
+| `ScanError::InvalidLibraryPath` | 422 | `unprocessable_entity` |
+| `ScanError::DatabaseError` | 500 | `internal_server_error` |
+| `ScanError::FsError` | 500 | `internal_server_error` |
+| `ConfigError::FileNotFound` | 404 | `not_found` |
+| `ConfigError::ParseError` | 422 | `unprocessable_entity` |
+| `ConfigError::InvalidEnvVar` | 422 | `unprocessable_entity` |
+| `ApiError::Internal` | 500 | `internal_server_error` |
+
+### Tests (27 new — all pass)
+
+#### Error mapping tests (18)
+- Every error variant in `ModelError`, `ProviderError`, `ScanError`, `ConfigError`
+  plus `ApiError::Internal` has a dedicated test asserting the correct HTTP
+  status code and error body shape.
+
+#### Health endpoint tests (2)
+- `health_check_returns_200` — status 200
+- `health_check_body_has_ok_status` — body contains `{"status": "ok"}`
+
+#### Router integration tests (3)
+- `health_route_returns_200` — full stack via `create_router`
+- `openapi_json_is_reachable` — OpenAPI 3.0.3 spec served at `/api/v1/openapi.json`
+- `swagger_ui_is_reachable` — Swagger UI HTML served at `/api/v1/swagger-ui/`
+
+#### spawn_blocking concurrency test (1)
+- `blocking_handler_does_not_stall_concurrent_requests` — fires two 200ms
+  blocking requests and one instant request concurrently via `tokio::join!`,
+  asserting total elapsed < 500ms. Proves that `spawn_blocking` is used
+  correctly and blocking work does not stall the async runtime.
+
+### Dependencies added to `crates/api`
+
+- `tower = "0.5"` — for `ServiceExt::oneshot` in tests
+- `tower-http = { version = "0.6", features = ["cors", "trace"] }` — middleware
+- `tracing = "0.1"` — telemetry
+- `serde = { version = "1", features = ["derive"] }` — serialization
+- `serde_json = "1"` — JSON support
+- `utoipa = { version = "4", features = ["axum_extras"] }` — OpenAPI
+- `utoipa-swagger-ui = { version = "6", features = ["axum"] }` — Swagger UI
+- `thiserror = "2"` — error derives
+- `sqlx = { workspace = true }` — for `SqlitePool` in `AppState`
+- `anyhow = "1"` — permitted at API boundary per ADR-006
+
+### Dependencies added to `crates/mariner`
+
+- `tracing = "0.1"`
+- `tracing-subscriber = { version = "0.3", features = ["env-filter"] }`
+- Tokio `net` and `time` features (for `TcpListener`)
 
 ## Configuration system (`crates/core/src/config.rs`)
 
