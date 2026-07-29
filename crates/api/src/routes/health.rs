@@ -4,6 +4,10 @@ use axum::Json;
 use serde::Serialize;
 use utoipa::ToSchema;
 
+// Used in #[utoipa::path] — not referenced in non-macro Rust code.
+#[allow(unused_imports)]
+use crate::error::ErrorBody;
+
 /// Response body for the health-check endpoint.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct HealthResponse {
@@ -20,7 +24,7 @@ pub struct HealthResponse {
     path = "/api/v1/health",
     responses(
         (status = 200, description = "Service is healthy and accepting requests", body = HealthResponse),
-        (status = 500, description = "Internal server error", body = crate::error::ErrorBody),
+        (status = 500, description = "Internal server error", body = ErrorBody),
     ),
     tag = "system"
 )]

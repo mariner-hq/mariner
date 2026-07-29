@@ -21,6 +21,7 @@
 pub mod error;
 pub mod routes;
 
+use crate::error::ErrorBody;
 use axum::Router;
 use sqlx::SqlitePool;
 use std::net::SocketAddr;
@@ -43,7 +44,7 @@ use utoipa_swagger_ui::SwaggerUi;
         routes::health::health_check,
     ),
     components(
-        schemas(routes::health::HealthResponse, crate::error::ErrorBody)
+        schemas(routes::health::HealthResponse, ErrorBody)
     ),
     tags(
         (name = "system", description = "System endpoints — health, metrics, version")
@@ -176,6 +177,27 @@ mod tests {
         assert_eq!(
             health_path, "/api/v1/health",
             "OpenAPI health endpoint path mismatch"
+        );
+
+        // Verify the 500 response references a schema that actually exists.
+        let health_path_item = &paths[health_path];
+        let health_responses = &health_path_item["get"]["responses"];
+        let resp_500 = health_responses
+            .get("500")
+            .expect("health endpoint should have a 500 response documented");
+        let ref_path = resp_500["content"]["application/json"]["schema"]["$ref"]
+            .as_str()
+            .expect("500 response should have a $ref");
+        // The ref points to something like "#/components/schemas/..."
+        let resolved = ref_path
+            .strip_prefix("#/components/schemas/")
+            .expect("$ref should point to a component schema");
+        assert!(
+            spec["components"]["schemas"]
+                .as_object()
+                .unwrap()
+                .contains_key(resolved),
+            "$ref '{resolved}' must have a matching entry in components/schemas"
         );
     }
 
