@@ -57,15 +57,60 @@ instead of the people who'd like to sell them something.
 
 ## Getting started
 
+### Prerequisites
+
+- Rust stable toolchain
+- A media library somewhere on disk
+
+### Build and run
+
 ```bash
 git clone <repo-url>
 cd mariner
 cargo build --workspace
+```
+
+Before starting the server, copy the example config and customise it:
+
+```bash
+cp mariner.toml.example mariner.toml
+# Edit mariner.toml with your library paths, API keys, etc.
+```
+
+Then start Mariner:
+
+```bash
 cargo run --bin mariner
 ```
 
-Requires the Rust stable toolchain. Early days, see `.agent/tasks.md`
-for what's built so far and what's next.
+The server binds to the address and port configured in `mariner.toml`
+(default: `127.0.0.1:7797`).
+
+### Interacting with the API
+
+Once the server is running, you can reach these endpoints:
+
+| Endpoint | Description |
+|---|---|
+| `GET /api/v1/health` | Health check — returns `{"status": "ok"}` |
+| `GET /api/v1/openapi.json` | OpenAPI 3.0 spec (auto-generated from route annotations) |
+| `GET /api/v1/swagger-ui/` | Interactive API browser (Swagger UI) |
+
+Quick smoke test:
+
+```bash
+$ curl http://127.0.0.1:7797/api/v1/health
+{"status":"ok"}
+```
+
+Open `http://127.0.0.1:7797/api/v1/swagger-ui/` in a browser for a
+clickable API reference.
+
+> **Note:** All routes are under the `/api/v1/` prefix. Auth isn't wired yet
+> (see MAR-025), so the API is fully open during development — only run it on
+> trusted networks.
+
+See `.agent/tasks.md` for what's built so far and what's next.
 
 ## Benchmarking the scanner
 

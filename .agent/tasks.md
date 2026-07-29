@@ -5,23 +5,7 @@
 **Nothing**
 
 ## Backlog
- 
-### MAR-013: REST API scaffolding + OpenAPI spec — done
 
-**Acceptance criteria**
-
-- [x] Standard build/lint/fmt gate passes
-- [x] `/health` returns 200 with a real response body
-- [x] OpenAPI spec is generated and reachable (e.g. `/api/v1/openapi.json`)
-- [x] Named tests: each mapped error type produces the correct HTTP
-      status and body shape; a deliberately-blocking test handler proves
-      concurrent requests aren't stalled by it (this is the test that
-      actually verifies the spawn_blocking rule, not just documents it)
-- [x] `.agent/context.md` updated with the router structure and error-
-      mapping table
- 
----
- 
 ### MAR-014: Library browsing endpoints — pending
  
 **Context**

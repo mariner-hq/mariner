@@ -566,7 +566,7 @@ internal error types and maps them to a consistent JSON body:
 ### Dependencies added to `crates/api`
 
 - `tower = "0.5"` — for `ServiceExt::oneshot` in tests
-- `tower-http = { version = "0.5", features = ["cors", "trace"] }` — middleware
+- `tower-http = { version = "0.6", features = ["cors", "trace"] }` — middleware
 - `tracing = "0.1"` — telemetry
 - `serde = { version = "1", features = ["derive"] }` — serialization
 - `serde_json = "1"` — JSON support
