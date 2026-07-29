@@ -490,13 +490,13 @@ metadata (provider values with overrides layered on top), and revert a single fi
 | Prefix | Route | Method | Handler | OpenAPI tag |
 |---|---|---|---|---|
 | `/api/v1` | `/health` | GET | `routes::health::health_check` | `system` |
-| `/api/v1` | `/openapi.json` | GET | utoipa-swagger-ui (compile-time constant from `ApiDoc::openapi()` — no script) | — |
-| `/api/v1` | `/swagger-ui/` | GET | utoipa-swagger-ui (Swagger UI HTML) | — |
+| `/api/v1` | `/openapi.json` | GET | `routes::openapi::serve_spec` (compile-time constant from `ApiDoc::openapi()` — no script) | — |
+| `/api/v1` | `/docs` | GET | utoipa-scalar (Scalar UI HTML, spec embedded) | — |
 
 ### Middleware stack (innermost first)
 
 1. **Versioned API routes** nested under `/api/v1`
-2. **Swagger UI** + OpenAPI JSON spec
+2. **Scalar UI** + OpenAPI JSON spec
 3. **Request tracing/logging** via `tower-http::TraceLayer`
 4. **CORS** via `tower-http::CorsLayer` (permissive — tightened later)
 
@@ -554,8 +554,8 @@ internal error types and maps them to a consistent JSON body:
 
 #### Router integration tests (3)
 - `health_route_returns_200` — full stack via `create_router`
-- `openapi_json_is_reachable` — OpenAPI 3.0.3 spec served at `/api/v1/openapi.json`
-- `swagger_ui_is_reachable` — Swagger UI HTML served at `/api/v1/swagger-ui/`
+- `openapi_json_is_reachable` — OpenAPI 3.1.0 spec served at `/api/v1/openapi.json`
+- `scalar_ui_is_reachable` — Scalar UI HTML served at `/api/v1/docs`
 
 #### spawn_blocking concurrency test (1)
 - `blocking_handler_does_not_stall_concurrent_requests` — fires two 200ms
@@ -570,8 +570,8 @@ internal error types and maps them to a consistent JSON body:
 - `tracing = "0.1"` — telemetry
 - `serde = { version = "1", features = ["derive"] }` — serialization
 - `serde_json = "1"` — JSON support
-- `utoipa = { version = "4", features = ["axum_extras"] }` — OpenAPI
-- `utoipa-swagger-ui = { version = "6", features = ["axum"] }` — Swagger UI
+- `utoipa = { version = "5", features = ["axum_extras"] }` — OpenAPI
+- `utoipa-scalar = { version = "0.2", features = ["axum"] }` — Scalar UI
 - `thiserror = "2"` — error derives
 - `sqlx = { workspace = true }` — for `SqlitePool` in `AppState`
 - `anyhow = "1"` — permitted at API boundary per ADR-006
