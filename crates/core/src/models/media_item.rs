@@ -147,6 +147,65 @@ pub async fn find_by_library_id(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
+/// Find media items in a library with offset/limit pagination, ordered by path.
+pub async fn find_by_library_id_paginated(
+    pool: &SqlitePool,
+    library_id: i64,
+    offset: i64,
+    limit: i64,
+) -> Result<Vec<MediaItem>, ModelError> {
+    sqlx::query_as::<_, MediaItem>(
+        "SELECT id, library_id, path, size, mtime, missing_since, created_at, updated_at \
+         FROM media_items WHERE library_id = ?1 ORDER BY path LIMIT ?2 OFFSET ?3",
+    )
+    .bind(library_id)
+    .bind(limit)
+    .bind(offset)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
+/// Count media items in a library.
+pub async fn count_by_library_id(pool: &SqlitePool, library_id: i64) -> Result<i64, ModelError> {
+    let row: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM media_items WHERE library_id = ?1")
+        .bind(library_id)
+        .fetch_one(pool)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    Ok(row.0)
+}
+
+/// Batch-count media items per library — one query instead of N.
+///
+/// Returns a map from library_id → count. Libraries with zero items are
+/// omitted from the result.
+pub async fn counts_by_library_ids(
+    pool: &SqlitePool,
+    library_ids: &[i64],
+) -> Result<std::collections::HashMap<i64, i64>, ModelError> {
+    if library_ids.is_empty() {
+        return Ok(std::collections::HashMap::new());
+    }
+
+    let mut builder = sqlx::QueryBuilder::new(
+        "SELECT library_id, COUNT(*) FROM media_items WHERE library_id IN (",
+    );
+    let mut separated = builder.separated(", ");
+    for id in library_ids {
+        separated.push_bind(*id);
+    }
+    separated.push_unseparated(") GROUP BY library_id");
+
+    let rows: Vec<(i64, i64)> = builder
+        .build_query_as()
+        .fetch_all(pool)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+
+    Ok(rows.into_iter().collect())
+}
+
 /// Preload all paths for a library into a collection.
 ///
 /// Used by the scanner to avoid per-file DB lookups during a scan
