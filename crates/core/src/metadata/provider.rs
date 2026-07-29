@@ -57,7 +57,7 @@ pub struct ProviderSearchResult {
     /// Display title of the matched item.
     pub title: String,
     /// Release year, if known.
-    pub year: Option<i32>,
+    pub year: Option<i64>,
     /// The type of media this result represents (e.g. "movie", "tv", "music").
     pub media_type: ProviderMediaType,
 }
@@ -115,11 +115,11 @@ pub struct ProviderMetadata {
     /// The title of the item.
     pub title: String,
     /// Release year, if known.
-    pub year: Option<i32>,
+    pub year: Option<i64>,
     /// The type of media this metadata represents (movie, tv, music, …).
     pub media_type: ProviderMediaType,
     /// Runtime in minutes, if applicable.
-    pub runtime: Option<i32>,
+    pub runtime: Option<i64>,
     /// A short synopsis or overview.
     pub overview: Option<String>,
     /// URL or reference to a poster / cover image.
@@ -131,7 +131,7 @@ pub struct ProviderMetadata {
     /// Average user rating / vote score on the provider's platform.
     pub vote_average: Option<f64>,
     /// Number of votes the rating is based on.
-    pub vote_count: Option<i32>,
+    pub vote_count: Option<i64>,
 }
 
 // ---------------------------------------------------------------------------
@@ -162,4 +162,41 @@ pub trait MetadataProvider: Send + Sync {
     ///
     /// `provider_id` is a value previously returned from [`search`](Self::search).
     async fn fetch_details(&self, provider_id: &str) -> Result<ProviderMetadata, ProviderError>;
+}
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_provider_media_type_error_displays_correctly() {
+        let err = ParseProviderMediaTypeError("invalid".into());
+        assert_eq!(err.to_string(), "invalid provider media type: invalid");
+    }
+
+    #[test]
+    fn parse_provider_media_type_from_str_known_values() {
+        assert_eq!(
+            "movie".parse::<ProviderMediaType>().unwrap(),
+            ProviderMediaType::Movie
+        );
+        assert_eq!(
+            "TV".parse::<ProviderMediaType>().unwrap(),
+            ProviderMediaType::Tv
+        );
+        assert_eq!(
+            "Music".parse::<ProviderMediaType>().unwrap(),
+            ProviderMediaType::Music
+        );
+    }
+
+    #[test]
+    fn parse_provider_media_type_from_str_unknown_falls_to_other() {
+        let result: ProviderMediaType = "podcast".parse().unwrap();
+        assert_eq!(result, ProviderMediaType::Other("podcast".into()));
+    }
 }

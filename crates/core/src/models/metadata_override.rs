@@ -117,10 +117,7 @@ pub async fn update(
     field_name: &str,
     override_value: &str,
 ) -> Result<MetadataOverride, ModelError> {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_err(|e| ModelError::DatabaseError(format!("system clock error: {e}")))?
-        .as_secs() as i64;
+    let now = crate::util::now_secs()?;
 
     let result = sqlx::query(
         "UPDATE metadata_overrides SET override_value = ?1, updated_at = ?2 \
@@ -203,10 +200,7 @@ pub async fn apply_override(
     match update(pool, media_item_id, field_name, override_value).await {
         Ok(ov) => Ok(ov),
         Err(ModelError::MetadataOverrideNotFound(_)) => {
-            let now = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_err(|e| ModelError::DatabaseError(format!("system clock error: {e}")))?
-                .as_secs() as i64;
+            let now = crate::util::now_secs()?;
 
             insert(
                 pool,

@@ -80,10 +80,7 @@ pub struct NewLibrary {
 /// Return the current Unix time in seconds, or a `DatabaseError` if the system
 /// clock is before the Unix epoch (practically impossible on modern hardware).
 fn now_or_err() -> Result<i64, ModelError> {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .map_err(|e| ModelError::DatabaseError(format!("system clock error: {e}")))
+    crate::util::now_secs()
 }
 
 /// Insert a new library and return the full row with its generated id.

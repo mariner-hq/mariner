@@ -81,10 +81,7 @@ pub async fn update(
     is_admin: bool,
 ) -> Result<User, ModelError> {
     let is_admin_int: i64 = if is_admin { 1 } else { 0 };
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_err(|e| ModelError::DatabaseError(format!("system clock error: {e}")))?
-        .as_secs() as i64;
+    let now = crate::util::now_secs()?;
 
     let rows = sqlx::query(
         "UPDATE users SET display_name = ?1, is_admin = ?2, updated_at = ?3 WHERE id = ?4",

@@ -427,7 +427,7 @@ impl MetadataProvider for TvdbProvider {
             .map(|r| {
                 let tvdb_id = r.tvdb_id.or(r.id).unwrap_or_default();
                 let title = r.name.unwrap_or_default();
-                let year = r.year.as_ref().and_then(|y| y.parse::<i32>().ok());
+                let year = r.year.as_ref().and_then(|y| y.parse::<i64>().ok());
 
                 ProviderSearchResult {
                     provider_id: format!("{prefix}{tvdb_id}"),
@@ -471,14 +471,14 @@ impl MetadataProvider for TvdbProvider {
                         other => other,
                     })?;
 
-                let year = detail.year.as_ref().and_then(|y| y.parse::<i32>().ok());
+                let year = detail.year.as_ref().and_then(|y| y.parse::<i64>().ok());
 
                 Ok(ProviderMetadata {
                     provider_id: provider_id.to_string(),
                     title: detail.name.unwrap_or_default(),
                     year,
                     media_type: ProviderMediaType::Movie,
-                    runtime: detail.runtime,
+                    runtime: detail.runtime.map(|r| r as i64),
                     overview: None,
                     poster_url: detail.image,
                     provider: "tvdb".to_string(),
@@ -498,14 +498,14 @@ impl MetadataProvider for TvdbProvider {
                         other => other,
                     })?;
 
-                let year = detail.year.as_ref().and_then(|y| y.parse::<i32>().ok());
+                let year = detail.year.as_ref().and_then(|y| y.parse::<i64>().ok());
 
                 Ok(ProviderMetadata {
                     provider_id: provider_id.to_string(),
                     title: detail.name.unwrap_or_default(),
                     year,
                     media_type: ProviderMediaType::Tv,
-                    runtime: detail.average_runtime,
+                    runtime: detail.average_runtime.map(|r| r as i64),
                     overview: None,
                     poster_url: detail.image,
                     provider: "tvdb".to_string(),

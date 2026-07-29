@@ -314,9 +314,9 @@ impl MusicBrainzProvider {
 
     /// Extract a year from a `first-release-date` string. The date may be a
     /// full ISO date (`"1991-09-24"`) or just a year (`"2006"`).
-    fn parse_year(date: Option<&str>) -> Option<i32> {
+    fn parse_year(date: Option<&str>) -> Option<i64> {
         date.and_then(|d| d.split('-').next())
-            .and_then(|y| y.parse::<i32>().ok())
+            .and_then(|y| y.parse::<i64>().ok())
     }
 }
 
@@ -396,7 +396,7 @@ impl MetadataProvider for MusicBrainzProvider {
         let year = Self::parse_year(detail.first_release_date.as_deref());
 
         let (vote_average, vote_count) = match detail.rating {
-            Some(ref r) => (r.value, r.votes_count),
+            Some(ref r) => (r.value, r.votes_count.map(|v| v as i64)),
             None => (None, None),
         };
 
