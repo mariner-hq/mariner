@@ -161,7 +161,7 @@ fn detect_root_element(xml: &str) -> Result<(), NfoError> {
 /// # Examples
 ///
 /// ```
-/// use mariner_core::metadata::nfo::nfo_path_for;
+/// use mariner_core::metadata::nfo_path_for;
 /// use std::path::Path;
 ///
 /// let nfo_path = nfo_path_for(Path::new("/media/movies/Example Title (2010).mkv"));
@@ -190,7 +190,7 @@ pub fn nfo_path_for(media_path: &Path) -> PathBuf {
 /// # Example
 ///
 /// ```no_run
-/// use mariner_core::metadata::nfo::import;
+/// use mariner_core::metadata::import;
 /// use std::path::Path;
 ///
 /// let metadata = import(Path::new("/media/movies/Example Title (2010).nfo")).unwrap();
@@ -229,7 +229,7 @@ pub fn import(nfo_path: &Path) -> Result<ProviderMetadata, NfoError> {
 /// # Example
 ///
 /// ```no_run
-/// use mariner_core::metadata::nfo::{export, nfo_path_for};
+/// use mariner_core::metadata::{export, nfo_path_for};
 /// use mariner_core::metadata::{ProviderMediaType, ProviderMetadata};
 /// use std::path::Path;
 ///

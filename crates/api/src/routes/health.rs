@@ -1,19 +1,11 @@
 //! Health-check endpoint — proves the HTTP server is wired and responding.
 
+use crate::routes::dto::HealthResponse;
 use axum::Json;
-use serde::Serialize;
-use utoipa::ToSchema;
 
 // Used in #[utoipa::path] — not referenced in non-macro Rust code.
 #[allow(unused_imports)]
 use crate::error::ErrorBody;
-
-/// Response body for the health-check endpoint.
-#[derive(Debug, Serialize, ToSchema)]
-pub struct HealthResponse {
-    /// Always `"ok"` when the server is healthy.
-    pub status: String,
-}
 
 /// Returns a simple health-check response.
 ///
@@ -29,9 +21,7 @@ pub struct HealthResponse {
     tag = "system"
 )]
 pub async fn health_check() -> Json<HealthResponse> {
-    Json(HealthResponse {
-        status: "ok".to_string(),
-    })
+    Json(HealthResponse::healthy())
 }
 
 #[cfg(test)]

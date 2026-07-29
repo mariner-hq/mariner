@@ -3,6 +3,9 @@
 //! These are distinct from internal domain structs so that future schema
 //! changes to the database or domain model don't become API-breaking changes.
 
+use mariner_core::models::library::Library;
+use mariner_core::models::metadata_override::EffectiveMetadata;
+use mariner_core::models::MediaItem;
 use serde::Serialize;
 use utoipa::ToSchema;
 
@@ -51,4 +54,88 @@ pub struct PaginatedItemsResponse {
     pub total: i64,
     pub offset: i64,
     pub limit: i64,
+}
+
+/// Response body for the health-check endpoint.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct HealthResponse {
+    /// Always "ok" when the server is healthy.
+    pub status: String,
+}
+
+// ---------------------------------------------------------------------------
+// Constructors
+// ---------------------------------------------------------------------------
+
+impl HealthResponse {
+    /// Return the standard healthy response.
+    pub fn healthy() -> Self {
+        HealthResponse {
+            status: "ok".to_string(),
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Constructors
+// ---------------------------------------------------------------------------
+
+impl LibraryResponse {
+    /// Build a `LibraryResponse` from a domain library and its item count.
+    ///
+    /// Centralises the domain-to-DTO mapping so handlers don't repeat the
+    /// field-by-field assignment.
+    pub fn from_library(lib: &Library, item_count: i64) -> Self {
+        LibraryResponse {
+            id: lib.id,
+            name: lib.name.clone(),
+            r#type: lib.r#type.as_str().to_owned(),
+            item_count,
+            created_at: lib.created_at,
+            updated_at: lib.updated_at,
+        }
+    }
+}
+
+impl ItemResponse {
+    /// Build an `ItemResponse` from a media item and optional effective metadata.
+    ///
+    /// When `meta` is `None`, all metadata fields are set to `None` and
+    /// `has_overrides` is `false`. This centralises the mapping so that
+    /// handlers don't repeat the field-by-field assignment.
+    pub fn from_item(item: &MediaItem, meta: Option<&EffectiveMetadata>) -> Self {
+        ItemResponse {
+            id: item.id,
+            library_id: item.library_id,
+            path: item.path.clone(),
+            size: item.size,
+            mtime: item.mtime,
+            missing_since: item.missing_since,
+            created_at: item.created_at,
+            updated_at: item.updated_at,
+            title: meta.map(|m| m.title.clone()),
+            year: meta.and_then(|m| m.year),
+            runtime: meta.and_then(|m| m.runtime),
+            overview: meta.and_then(|m| m.overview.clone()),
+            poster_url: meta.and_then(|m| m.poster_url.clone()),
+            provider_id: meta.and_then(|m| m.provider_id.clone()),
+            provider: meta.and_then(|m| m.provider.clone()),
+            release_date: meta.and_then(|m| m.release_date.clone()),
+            vote_average: meta.and_then(|m| m.vote_average),
+            vote_count: meta.and_then(|m| m.vote_count),
+            has_overrides: meta.map(|m| m.has_overrides).unwrap_or(false),
+        }
+    }
+}
+
+impl PaginatedItemsResponse {
+    /// Build a paginated response from the items list and pagination metadata.
+    pub fn from_items(items: Vec<ItemResponse>, total: i64, offset: i64, limit: i64) -> Self {
+        PaginatedItemsResponse {
+            items,
+            total,
+            offset,
+            limit,
+        }
+    }
 }

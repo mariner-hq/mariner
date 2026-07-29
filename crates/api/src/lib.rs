@@ -49,7 +49,7 @@ use utoipa_scalar::{Scalar, Servable};
     ),
     components(
         schemas(
-            routes::health::HealthResponse,
+            routes::dto::HealthResponse,
             routes::dto::LibraryResponse,
             routes::dto::ItemResponse,
             routes::dto::PaginatedItemsResponse,

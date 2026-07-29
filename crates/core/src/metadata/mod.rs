@@ -14,7 +14,7 @@
 
 mod http_client;
 mod musicbrainz;
-pub mod nfo;
+mod nfo;
 mod provider;
 mod stub;
 mod tmdb;
@@ -22,6 +22,7 @@ mod tvdb;
 
 pub use http_client::{build_http_client, HttpClient};
 pub use musicbrainz::MusicBrainzProvider;
+pub use nfo::{export, import, nfo_path_for, NfoError};
 pub use provider::{
     MetadataProvider, ParseProviderMediaTypeError, ProviderError, ProviderMediaType,
     ProviderMetadata, ProviderSearchResult,
