@@ -1,0 +1,221 @@
+//! Item detail endpoint — single media item with merged effective metadata.
+
+use crate::error::ApiError;
+use crate::routes::dto::ItemResponse;
+use crate::routes::libraries::item_with_metadata;
+use axum::extract::{Path, State};
+use axum::Json;
+use mariner_core::models::media_item;
+use sqlx::SqlitePool;
+
+// Used in #[utoipa::path] — not referenced in non-macro Rust code.
+#[allow(unused_imports)]
+use crate::error::ErrorBody;
+
+/// Get a single media item with its effective metadata.
+///
+/// Returns the item's raw fields (path, size, etc.) together with merged
+/// effective metadata from the provider and any manual overrides.
+#[utoipa::path(
+    get,
+    path = "/api/v1/items/{id}",
+    responses(
+        (status = 200, description = "Item details with effective metadata", body = ItemResponse),
+        (status = 404, description = "Item not found", body = ErrorBody),
+        (status = 500, description = "Internal server error", body = ErrorBody),
+    ),
+    tag = "items"
+)]
+pub async fn get_item(
+    State(db): State<SqlitePool>,
+    Path(id): Path<i64>,
+) -> Result<Json<ItemResponse>, ApiError> {
+    let item = media_item::find_by_id(&db, id).await?;
+    let response = item_with_metadata(&db, item).await?;
+    Ok(Json(response))
+}
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::body::Body;
+    use axum::http::{Request, StatusCode};
+    use axum::routing::get;
+    use axum::Router;
+    use http_body_util::BodyExt;
+    use mariner_core::models::library::{insert, LibraryType, NewLibrary};
+    use mariner_core::models::media_item::{self, NewMediaItem};
+    use mariner_core::models::media_metadata::{self, NewMediaMetadata};
+    use mariner_core::test_support::{now_secs, test_pool};
+    use tower::util::ServiceExt;
+
+    fn test_router(pool: SqlitePool) -> Router {
+        Router::new()
+            .route("/items/:id", get(get_item))
+            .with_state(pool)
+    }
+
+    async fn body_json(response: axum::response::Response) -> serde_json::Value {
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        serde_json::from_slice(&bytes).unwrap()
+    }
+
+    #[tokio::test]
+    async fn get_item_returns_item_with_metadata() {
+        let pool = test_pool().await;
+        let app = test_router(pool.clone());
+
+        let t = now_secs();
+        let lib = insert(
+            &pool,
+            &NewLibrary {
+                name: "Movies".to_owned(),
+                r#type: LibraryType::Movie,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("seed library");
+
+        let item = media_item::insert(
+            &pool,
+            &NewMediaItem {
+                library_id: lib.id,
+                path: "/movies/inception.mkv".to_owned(),
+                size: 2_000_000_000,
+                mtime: t,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("seed item");
+
+        media_metadata::insert(
+            &pool,
+            &NewMediaMetadata {
+                media_item_id: item.id,
+                title: "Inception".to_owned(),
+                year: Some(2010),
+                runtime: Some(148),
+                overview: Some("A thief who steals corporate secrets...".to_owned()),
+                poster_url: None,
+                provider_id: Some("tmdb-27205".to_owned()),
+                provider: Some("tmdb".to_owned()),
+                release_date: Some("2010-07-16".to_owned()),
+                vote_average: Some(8.369),
+                vote_count: Some(35678),
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("seed metadata");
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/items/{}", item.id))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+
+        // Item fields
+        assert_eq!(body["id"], item.id);
+        assert_eq!(body["library_id"], lib.id);
+        assert_eq!(body["path"], "/movies/inception.mkv");
+        assert_eq!(body["size"], 2_000_000_000);
+
+        // Merged metadata fields
+        assert_eq!(body["title"], "Inception");
+        assert_eq!(body["year"], 2010);
+        assert_eq!(body["runtime"], 148);
+        assert_eq!(body["overview"], "A thief who steals corporate secrets...");
+        assert!(body["poster_url"].is_null());
+        assert_eq!(body["provider_id"], "tmdb-27205");
+        assert_eq!(body["provider"], "tmdb");
+        assert_eq!(body["release_date"], "2010-07-16");
+        assert!((body["vote_average"].as_f64().unwrap() - 8.369).abs() < 0.001);
+        assert_eq!(body["vote_count"], 35678);
+        assert!(!body["has_overrides"].as_bool().unwrap());
+    }
+
+    #[tokio::test]
+    async fn get_item_returns_404_for_nonexistent_id() {
+        let pool = test_pool().await;
+        let app = test_router(pool);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri("/items/9999")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(res.status(), StatusCode::NOT_FOUND);
+        let body = body_json(res).await;
+        assert_eq!(body["code"], "not_found");
+        assert!(body["message"].as_str().unwrap().contains("9999"));
+    }
+
+    #[tokio::test]
+    async fn get_item_returns_null_metadata_when_no_metadata_row() {
+        let pool = test_pool().await;
+        let app = test_router(pool.clone());
+
+        let t = now_secs();
+        let lib = insert(
+            &pool,
+            &NewLibrary {
+                name: "Movies".to_owned(),
+                r#type: LibraryType::Movie,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("seed library");
+
+        let item = media_item::insert(
+            &pool,
+            &NewMediaItem {
+                library_id: lib.id,
+                path: "/movies/unknown.mkv".to_owned(),
+                size: 500_000_000,
+                mtime: t,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("seed item");
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/items/{}", item.id))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        assert!(body["title"].is_null());
+        assert!(!body["has_overrides"].as_bool().unwrap());
+    }
+}

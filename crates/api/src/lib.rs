@@ -42,12 +42,24 @@ use utoipa_scalar::{Scalar, Servable};
 #[openapi(
     paths(
         routes::health::health_check,
+        routes::libraries::list_libraries,
+        routes::libraries::get_library,
+        routes::libraries::get_library_items,
+        routes::items::get_item,
     ),
     components(
-        schemas(routes::health::HealthResponse, ErrorBody)
+        schemas(
+            routes::health::HealthResponse,
+            routes::dto::LibraryResponse,
+            routes::dto::ItemResponse,
+            routes::dto::PaginatedItemsResponse,
+            ErrorBody
+        )
     ),
     tags(
-        (name = "system", description = "System endpoints — health, metrics, version")
+        (name = "system", description = "System endpoints — health, metrics, version"),
+        (name = "libraries", description = "Library browsing — list, detail, and paginated items"),
+        (name = "items", description = "Media item detail — single item with merged metadata"),
     )
 )]
 pub struct ApiDoc;
@@ -61,6 +73,13 @@ pub struct ApiDoc;
 pub struct AppState {
     /// The SQLite connection pool, shared across all handlers.
     pub db: SqlitePool,
+}
+
+/// Allow handlers to extract `SqlitePool` directly from `AppState`.
+impl axum::extract::FromRef<AppState> for SqlitePool {
+    fn from_ref(state: &AppState) -> Self {
+        state.db.clone()
+    }
 }
 
 // ---------------------------------------------------------------------------

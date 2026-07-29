@@ -2,7 +2,10 @@
 //!
 //! All routes are mounted under `/api/v1` in the main router.
 
+pub mod dto;
 pub mod health;
+pub mod items;
+pub mod libraries;
 pub mod openapi;
 
 use axum::{routing::get, Router};
@@ -12,4 +15,8 @@ pub fn router() -> Router<crate::AppState> {
     Router::new()
         .route("/health", get(health::health_check))
         .route("/openapi.json", get(openapi::serve_spec))
+        .route("/libraries", get(libraries::list_libraries))
+        .route("/libraries/:id", get(libraries::get_library))
+        .route("/libraries/:id/items", get(libraries::get_library_items))
+        .route("/items/:id", get(items::get_item))
 }

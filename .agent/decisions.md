@@ -177,3 +177,50 @@ just the one that issued the call — degrading the entire server under load.
 - **No escape hatch.** There is no exception for "it's just a tiny
   sleep/read/lock." Every blocking call in the async runtime creates a
   cumulative stall. Use `spawn_blocking` unconditionally.
+
+## ADR-017: Response DTOs live in dedicated `dto` modules
+
+Every API response type (`LibraryResponse`, `ItemResponse`,
+`PaginatedItemsResponse`, etc.) is defined in a `dto.rs` module under
+`crates/api/src/routes/` — flat for now, per-group subdirectories as the
+route surface grows. Handlers import DTOs from the `dto` module, never
+from each other's handler modules.
+
+This keeps wire-format types decoupled from handler logic and avoids
+cross-module re-imports guarded by `#[allow(unused_imports)]` (which
+silence real dead-import warnings and mask utoipa macro hygiene changes).
+
+When a new endpoint returns a DTO that already exists, import it from
+`dto` — do not duplicate the struct or re-import through another handler
+module.
+
+## ADR-018: Cross-crate test infrastructure via `test-utils` feature
+
+When crate A needs access to crate B's test helpers (in-memory DB pool,
+clock stubs, factory functions), crate B gates those helpers behind a
+`test-utils` feature:
+
+```toml
+[features]
+test-utils = ["sqlx/migrate", "sqlx/macros"]
+```
+
+And wraps the module:
+
+```rust
+#[cfg(any(test, feature = "test-utils"))]
+pub mod test_support;
+```
+
+Crate A enables it in `[dev-dependencies]` only — never in
+`[dependencies]` — so production builds never compile test code:
+
+```toml
+[dev-dependencies]
+mariner-core = { path = "../core", features = ["test-utils"] }
+```
+
+This is the single sanctioned pattern for cross-crate test sharing in
+this workspace. Do not invent a second mechanism (e.g. a separate
+`test-utils` crate, `#[cfg(test)]` re-exports in `lib.rs`, or a build
+script that copies helpers).

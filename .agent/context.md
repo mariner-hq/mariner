@@ -492,6 +492,10 @@ metadata (provider values with overrides layered on top), and revert a single fi
 | `/api/v1` | `/health` | GET | `routes::health::health_check` | `system` |
 | `/api/v1` | `/openapi.json` | GET | `routes::openapi::serve_spec` (compile-time constant from `ApiDoc::openapi()` — no script) | — |
 | `/api/v1` | `/docs` | GET | utoipa-scalar (Scalar UI HTML, spec embedded) | — |
+| `/api/v1` | `/libraries` | GET | `routes::libraries::list_libraries` | `libraries` |
+| `/api/v1` | `/libraries/{id}` | GET | `routes::libraries::get_library` | `libraries` |
+| `/api/v1` | `/libraries/{id}/items` | GET | `routes::libraries::get_library_items` | `libraries` |
+| `/api/v1` | `/items/{id}` | GET | `routes::items::get_item` | `items` |
 
 ### Middleware stack (innermost first)
 
@@ -541,7 +545,7 @@ internal error types and maps them to a consistent JSON body:
 | `ConfigError::InvalidEnvVar` | 422 | `unprocessable_entity` |
 | `ApiError::Internal` | 500 | `internal_server_error` |
 
-### Tests (27 new — all pass)
+### Tests (44 new — all pass)
 
 #### Error mapping tests (18)
 - Every error variant in `ModelError`, `ProviderError`, `ScanError`, `ConfigError`
@@ -562,6 +566,48 @@ internal error types and maps them to a consistent JSON body:
   blocking requests and one instant request concurrently via `tokio::join!`,
   asserting total elapsed < 500ms. Proves that `spawn_blocking` is used
   correctly and blocking work does not stall the async runtime.
+
+#### Library browsing endpoints — MAR-014 (20 new)
+- **`routes::libraries::tests` (14):** `list_libraries_returns_all_libraries`,
+  `list_libraries_returns_empty_array_when_none`, `get_library_returns_library_by_id`,
+  `get_library_returns_404_for_nonexistent_id`, `library_items_returns_paginated_items_with_metadata`,
+  `library_items_paginates_past_boundary`, `library_items_offset_exceeds_total_returns_empty_items`,
+  `library_items_returns_404_for_nonexistent_library`,
+  `library_items_default_pagination_is_sane`, `item_response_includes_effective_metadata`,
+  `item_response_without_metadata_has_null_title`, `clamp_pagination_enforces_upper_bound`,
+  `clamp_pagination_enforces_lower_bound`, `clamp_pagination_uses_defaults`
+- **`routes::items::tests` (3):** `get_item_returns_item_with_metadata`,
+  `get_item_returns_404_for_nonexistent_id`, `get_item_returns_null_metadata_when_no_metadata_row`
+
+### DTO shapes (MAR-014)
+
+Response DTOs are defined in a shared `routes::dto` module so both `libraries.rs`
+and `items.rs` use them without cross-module imports:
+
+- **`LibraryResponse`**: `{ id, name, type, item_count, created_at, updated_at }`
+- **`ItemResponse`**: `{ id, library_id, path, size, mtime, missing_since, created_at,
+  updated_at }` + effective metadata fields (`title`, `year`, `runtime`, `overview`,
+  `poster_url`, `provider_id`, `provider`, `release_date`, `vote_average`, `vote_count`,
+  `has_overrides`). `title` is `null` when no metadata row exists.
+- **`PaginatedItemsResponse`**: `{ items: Vec<ItemResponse>, total, offset, limit }`
+
+### Pagination defaults
+
+- Default `limit`: 20
+- Maximum `limit`: 100 (enforced — exceeding this silently clamped)
+- Minimum `limit`: 1 (enforced — 0 or negative silently clamped)
+- Default `offset`: 0
+- Query params: `offset` (optional i64), `limit` (optional i64)
+
+### Shared state update (MAR-014)
+
+`AppState` now implements `FromRef<AppState> for SqlitePool` so handlers can extract
+`SqlitePool` directly via `State(db): State<SqlitePool>` without reaching into
+`AppState.db`.
+
+### API dev-dependencies added (MAR-014)
+
+- `mariner-core = { path = "../core", features = ["test-utils"] }` — pulls in `sqlx/migrate` + `sqlx/macros` transitively for in-memory test pool setup (ADR-018)
 
 ### Dependencies added to `crates/api`
 
@@ -630,6 +676,8 @@ functions; they never write SQL directly.
 - Repository functions: `insert`, `find_by_id`, `find_with_library_by_id`,
   `find_scan_preload_by_library_id`, `update_size_mtime`, `mark_missing`,
   `clear_missing`
+- Repository functions added in MAR-014: `find_by_library_id_paginated` (offset/limit),
+  `count_by_library_id`, `counts_by_library_ids` (batch-count via `QueryBuilder`)
 - **Test module co-located** — `insert_media_item_linked_to_library`, `duplicate_library_id_path_is_rejected`, `nonexistent_library_id_is_rejected`
 
 ### `media_metadata.rs`

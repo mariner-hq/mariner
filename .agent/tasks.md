@@ -6,7 +6,7 @@
 
 ## Backlog
 
-### MAR-014: Library browsing endpoints — pending
+### MAR-014: Library browsing endpoints — done
  
 **Context**
  
@@ -50,6 +50,17 @@ and the repository functions from MAR-003/011/012.
  
 - MAR-013 (router, error mapping)
 - MAR-012 (effective metadata)
+**Implementation notes**
+ 
+- Four endpoints added: `GET /api/v1/libraries` (list), `GET /api/v1/libraries/{id}` (detail),
+  `GET /api/v1/libraries/{id}/items` (paginated items), `GET /api/v1/items/{id}` (item detail).
+- Response DTOs (`LibraryResponse`, `ItemResponse`, `PaginatedItemsResponse`) distinct from
+  internal domain structs per the task spec.
+- Default page limit: 20, max: 100, enforced by `clamp_pagination`.
+- Pagination through `find_by_library_id_paginated` + `count_by_library_id` in
+  `media_item.rs`.
+- Each item response carries effective metadata (provider + overrides) merged in.
+- `FromRef` impl added to `AppState` so handlers can extract `SqlitePool` directly.
 ---
  
 ### MAR-015: Search endpoints — pending
