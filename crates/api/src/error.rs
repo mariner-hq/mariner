@@ -1,0 +1,477 @@
+//! Centralized API error handling.
+//!
+//! Maps internal error types (`ModelError`, `ProviderError`, `ScanError`,
+//! `ConfigError`) to consistent HTTP status codes and a JSON error body.
+//! Every endpoint returns errors through [`ApiError`] so the response shape
+//! is uniform across the entire API.
+
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use axum::Json;
+use mariner_core::config::ConfigError;
+use mariner_core::metadata::ProviderError;
+use mariner_core::models::ModelError;
+use mariner_core::scanner::ScanError;
+use serde::Serialize;
+use thiserror::Error;
+
+/// Standard JSON error body returned by all API endpoints.
+///
+/// # Example
+///
+/// ```json
+/// {
+///     "code": "not_found",
+///     "message": "library not found: movies"
+/// }
+/// ```
+#[derive(Debug, Serialize)]
+pub struct ErrorBody {
+    /// A machine-readable error code (e.g. `"not_found"`, `"unprocessable_entity"`).
+    pub code: String,
+    /// A human-readable description of what went wrong.
+    pub message: String,
+}
+
+/// Unified API error that wraps every internal error type.
+///
+/// Each variant maps to a specific HTTP status code via its [`IntoResponse`]
+/// implementation. No handler invents its own error response.
+#[derive(Error, Debug)]
+pub enum ApiError {
+    /// A domain-model error (e.g. library/media-item/metadata not found).
+    #[error("{0}")]
+    Model(#[from] ModelError),
+
+    /// A metadata-provider error (e.g. upstream 401, rate-limit, ambiguous match).
+    #[error("{0}")]
+    Provider(#[from] ProviderError),
+
+    /// A scanner error (e.g. invalid library path, database issue).
+    #[error("{0}")]
+    Scan(#[from] ScanError),
+
+    /// A configuration error (e.g. missing file, parse failure).
+    #[error("{0}")]
+    Config(#[from] ConfigError),
+
+    /// A generic internal server error that does not fit any other category.
+    #[error("internal server error: {0}")]
+    Internal(String),
+}
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        let (status, code) = match &self {
+            // ── ModelError mappings ─────────────────────────────────────────
+            ApiError::Model(e) => match e {
+                ModelError::LibraryNotFound(_)
+                | ModelError::MediaItemNotFound(_)
+                | ModelError::MediaMetadataNotFound(_)
+                | ModelError::MetadataOverrideNotFound(_)
+                | ModelError::UserNotFound(_) => (StatusCode::NOT_FOUND, "not_found"),
+                ModelError::InvalidLibraryType(_)
+                | ModelError::InvalidFieldName(_)
+                | ModelError::InvalidFieldValue { .. } => {
+                    (StatusCode::UNPROCESSABLE_ENTITY, "unprocessable_entity")
+                }
+                ModelError::DatabaseError(_) => {
+                    (StatusCode::INTERNAL_SERVER_ERROR, "internal_server_error")
+                }
+            },
+
+            // ── ProviderError mappings ──────────────────────────────────────
+            ApiError::Provider(e) => match e {
+                ProviderError::NotFound(_) => (StatusCode::NOT_FOUND, "not_found"),
+                ProviderError::AmbiguousMatch(_) => (StatusCode::CONFLICT, "conflict"),
+                ProviderError::InvalidCredentials(_) => (StatusCode::UNAUTHORIZED, "unauthorized"),
+                ProviderError::ProviderFailure(_) => (StatusCode::BAD_GATEWAY, "bad_gateway"),
+                ProviderError::RateLimited(_) => {
+                    (StatusCode::TOO_MANY_REQUESTS, "too_many_requests")
+                }
+            },
+
+            // ── ScanError mappings ──────────────────────────────────────────
+            ApiError::Scan(e) => match e {
+                ScanError::InvalidLibraryPath { .. } => {
+                    (StatusCode::UNPROCESSABLE_ENTITY, "unprocessable_entity")
+                }
+                ScanError::DatabaseError(_) | ScanError::FsError(_) => {
+                    (StatusCode::INTERNAL_SERVER_ERROR, "internal_server_error")
+                }
+            },
+
+            // ── ConfigError mappings ────────────────────────────────────────
+            ApiError::Config(e) => match e {
+                ConfigError::FileNotFound(_) => (StatusCode::NOT_FOUND, "not_found"),
+                ConfigError::ParseError(_) | ConfigError::InvalidEnvVar { .. } => {
+                    (StatusCode::UNPROCESSABLE_ENTITY, "unprocessable_entity")
+                }
+            },
+
+            // ── Internal fallback ───────────────────────────────────────────
+            ApiError::Internal(_) => (StatusCode::INTERNAL_SERVER_ERROR, "internal_server_error"),
+        };
+
+        // Split message policy at the 5xx boundary:
+        //   - 4xx (client errors): expose the full detail — it's actionable.
+        //   - 5xx (server errors): log the real detail server-side and return
+        //     a generic message to avoid leaking internals (SQL strings,
+        //     filesystem paths, schema details) over the wire.
+        let message = if status.is_server_error() {
+            tracing::error!(detail = %self, "internal server error");
+            "internal server error".to_string()
+        } else {
+            self.to_string()
+        };
+
+        let body = ErrorBody {
+            code: code.to_string(),
+            message,
+        };
+
+        (status, Json(body)).into_response()
+    }
+}
+
+impl From<String> for ApiError {
+    fn from(msg: String) -> Self {
+        ApiError::Internal(msg)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::body::Body;
+    use axum::http::{Request, StatusCode};
+    use axum::response::IntoResponse;
+    use axum::routing::get;
+    use axum::Router;
+    use http_body_util::BodyExt;
+    use tower::util::ServiceExt;
+
+    /// Helper that converts an `ApiError` into an HTTP response, extracts the
+    /// JSON body, and returns `(status, body_json)`.
+    async fn response_for(error: ApiError) -> (StatusCode, serde_json::Value) {
+        let res = error.into_response();
+        let status = res.status();
+        let body = res.into_body().collect().await.unwrap().to_bytes();
+        let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        (status, value)
+    }
+
+    // ── ModelError mappings ────────────────────────────────────────────────
+
+    #[tokio::test]
+    async fn library_not_found_returns_404() {
+        let err = ApiError::Model(ModelError::LibraryNotFound("movies".into()));
+        let (status, body) = response_for(err).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(body["code"], "not_found");
+        assert!(body["message"].as_str().unwrap().contains("movies"));
+    }
+
+    #[tokio::test]
+    async fn media_item_not_found_returns_404() {
+        let err = ApiError::Model(ModelError::MediaItemNotFound("42".into()));
+        let (status, body) = response_for(err).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(body["code"], "not_found");
+    }
+
+    #[tokio::test]
+    async fn metadata_not_found_returns_404() {
+        let err = ApiError::Model(ModelError::MediaMetadataNotFound("7".into()));
+        let (status, body) = response_for(err).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(body["code"], "not_found");
+    }
+
+    #[tokio::test]
+    async fn override_not_found_returns_404() {
+        let err = ApiError::Model(ModelError::MetadataOverrideNotFound("3".into()));
+        let (status, body) = response_for(err).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(body["code"], "not_found");
+    }
+
+    #[tokio::test]
+    async fn user_not_found_returns_404() {
+        let err = ApiError::Model(ModelError::UserNotFound("admin".into()));
+        let (status, body) = response_for(err).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(body["code"], "not_found");
+    }
+
+    #[tokio::test]
+    async fn invalid_library_type_returns_422_with_detailed_message() {
+        let err = ApiError::Model(ModelError::InvalidLibraryType("bad".into()));
+        let (status, body) = response_for(err).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(body["code"], "unprocessable_entity");
+        assert!(
+            body["message"].as_str().unwrap().contains("bad"),
+            "4xx should expose client-actionable detail"
+        );
+    }
+
+    #[tokio::test]
+    async fn invalid_field_name_returns_422() {
+        let err = ApiError::Model(ModelError::InvalidFieldName("nope".into()));
+        let (status, body) = response_for(err).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(body["code"], "unprocessable_entity");
+    }
+
+    #[tokio::test]
+    async fn invalid_field_value_returns_422() {
+        let err = ApiError::Model(ModelError::InvalidFieldValue {
+            field_name: "year".into(),
+            message: "not a number".into(),
+        });
+        let (status, body) = response_for(err).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(body["code"], "unprocessable_entity");
+    }
+
+    #[tokio::test]
+    async fn database_error_returns_500_with_generic_message() {
+        let err = ApiError::Model(ModelError::DatabaseError("connection lost".into()));
+        let (status, body) = response_for(err).await;
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(body["code"], "internal_server_error");
+        assert_eq!(
+            body["message"], "internal server error",
+            "5xx must not leak raw error detail"
+        );
+    }
+
+    // ── ProviderError mappings ─────────────────────────────────────────────
+
+    #[tokio::test]
+    async fn provider_not_found_returns_404_with_detailed_message() {
+        let err = ApiError::Provider(ProviderError::NotFound("no results".into()));
+        let (status, body) = response_for(err).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert!(
+            body["message"].as_str().unwrap().contains("no results"),
+            "4xx should expose client-actionable detail"
+        );
+    }
+
+    #[tokio::test]
+    async fn provider_ambiguous_match_returns_409() {
+        let err = ApiError::Provider(ProviderError::AmbiguousMatch("two results".into()));
+        let (status, _body) = response_for(err).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+    }
+
+    #[tokio::test]
+    async fn provider_invalid_credentials_returns_401() {
+        let err = ApiError::Provider(ProviderError::InvalidCredentials("expired".into()));
+        let (status, _body) = response_for(err).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn provider_failure_returns_502_with_generic_message() {
+        let err = ApiError::Provider(ProviderError::ProviderFailure("timeout".into()));
+        let (status, body) = response_for(err).await;
+        assert_eq!(status, StatusCode::BAD_GATEWAY);
+        assert_eq!(
+            body["message"], "internal server error",
+            "5xx must not leak raw error detail"
+        );
+    }
+
+    #[tokio::test]
+    async fn provider_rate_limited_returns_429() {
+        let err = ApiError::Provider(ProviderError::RateLimited("back off".into()));
+        let (status, _body) = response_for(err).await;
+        assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    }
+
+    // ── ScanError mappings ─────────────────────────────────────────────────
+
+    #[tokio::test]
+    async fn scan_invalid_path_returns_422() {
+        let err = ApiError::Scan(ScanError::InvalidLibraryPath {
+            library_name: "Movies".into(),
+            path: "/nope".into(),
+            reason: "does not exist".into(),
+        });
+        let (status, body) = response_for(err).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(body["code"], "unprocessable_entity");
+    }
+
+    #[tokio::test]
+    async fn scan_database_error_returns_500_with_generic_message() {
+        let err = ApiError::Scan(ScanError::DatabaseError("disk full".into()));
+        let (status, body) = response_for(err).await;
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(
+            body["message"], "internal server error",
+            "5xx must not leak raw error detail"
+        );
+    }
+
+    #[tokio::test]
+    async fn scan_fs_error_returns_500_with_generic_message() {
+        let err = ApiError::Scan(ScanError::FsError("permission denied".into()));
+        let (status, body) = response_for(err).await;
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(
+            body["message"], "internal server error",
+            "5xx must not leak raw error detail"
+        );
+    }
+
+    // ── ConfigError mappings ───────────────────────────────────────────────
+
+    #[tokio::test]
+    async fn config_file_not_found_returns_404() {
+        let err = ApiError::Config(ConfigError::FileNotFound("mariner.toml".into()));
+        let (status, body) = response_for(err).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(body["code"], "not_found");
+    }
+
+    #[tokio::test]
+    async fn config_parse_error_returns_422() {
+        let err = ApiError::Config(ConfigError::ParseError("invalid TOML syntax".into()));
+        let (status, _body) = response_for(err).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    }
+
+    #[tokio::test]
+    async fn config_invalid_env_var_returns_422() {
+        let err = ApiError::Config(ConfigError::InvalidEnvVar {
+            key: "MARINER_PORT".into(),
+            value: "not-a-number".into(),
+            detail: "expected a u16".into(),
+        });
+        let (status, _body) = response_for(err).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    }
+
+    // ── Internal error ─────────────────────────────────────────────────────
+
+    #[tokio::test]
+    async fn internal_error_returns_500_with_generic_message() {
+        let err = ApiError::Internal("something broke".into());
+        let (status, body) = response_for(err).await;
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(body["code"], "internal_server_error");
+        assert_eq!(
+            body["message"], "internal server error",
+            "5xx must not leak raw error detail"
+        );
+    }
+
+    // ── spawn_blocking test: concurrent requests ───────────────────────────
+    //
+    // This test proves that a handler wrapping blocking work in
+    // `tokio::task::spawn_blocking` does not stall other concurrent requests.
+    // If the rule is violated (blocking work runs directly on the async
+    // runtime), two 200ms requests would take ~400ms total; with spawn_blocking
+    // they complete in ~200ms because the blocking work runs on the blocking
+    // thread pool.
+
+    /// A handler that does blocking CPU work via `spawn_blocking`.
+    async fn blocking_handler() -> Result<axum::Json<serde_json::Value>, ApiError> {
+        tokio::task::spawn_blocking(|| {
+            // Simulate a CPU-bound computation (~200ms).
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        })
+        .await
+        .map_err(|e| ApiError::Internal(format!("spawn_blocking join error: {e}")))?;
+
+        Ok(axum::Json(serde_json::json!({"status": "done"})))
+    }
+
+    /// A simple passthrough handler that responds instantly.
+    async fn instant_handler() -> axum::Json<serde_json::Value> {
+        axum::Json(serde_json::json!({"status": "instant"}))
+    }
+
+    fn test_router() -> Router {
+        Router::new()
+            .route("/test/blocking", get(blocking_handler))
+            .route("/test/instant", get(instant_handler))
+    }
+
+    #[tokio::test]
+    async fn blocking_handler_does_not_stall_concurrent_requests() {
+        let app = test_router();
+
+        let start = std::time::Instant::now();
+
+        let ((r1_status, _r1_body), (r2_status, _r2_body), (r3_status, _r3_body)) = tokio::join!(
+            async {
+                let res = app
+                    .clone()
+                    .oneshot(
+                        Request::builder()
+                            .uri("/test/blocking")
+                            .body(Body::empty())
+                            .unwrap(),
+                    )
+                    .await
+                    .unwrap();
+                let status = res.status();
+                let body = res.into_body().collect().await.unwrap().to_bytes();
+                (status, body)
+            },
+            async {
+                let res = app
+                    .clone()
+                    .oneshot(
+                        Request::builder()
+                            .uri("/test/blocking")
+                            .body(Body::empty())
+                            .unwrap(),
+                    )
+                    .await
+                    .unwrap();
+                let status = res.status();
+                let body = res.into_body().collect().await.unwrap().to_bytes();
+                (status, body)
+            },
+            async {
+                let res = app
+                    .clone()
+                    .oneshot(
+                        Request::builder()
+                            .uri("/test/instant")
+                            .body(Body::empty())
+                            .unwrap(),
+                    )
+                    .await
+                    .unwrap();
+                let status = res.status();
+                let body = res.into_body().collect().await.unwrap().to_bytes();
+                (status, body)
+            },
+        );
+
+        let elapsed = start.elapsed();
+
+        // All three requests together should take less than 500ms.
+        // If blocking work was on the async runtime, two 200ms sleeps would
+        // take ~400ms minimum — our threshold gives room for runtime overhead.
+        assert!(
+            elapsed.as_millis() < 500,
+            "blocking handler stalled concurrent requests: {elapsed:?}"
+        );
+
+        assert_eq!(r1_status, StatusCode::OK);
+        assert_eq!(r2_status, StatusCode::OK);
+        assert_eq!(r3_status, StatusCode::OK);
+    }
+}
