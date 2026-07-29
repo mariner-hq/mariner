@@ -19,7 +19,8 @@ pub struct HealthResponse {
     get,
     path = "/api/v1/health",
     responses(
-        (status = 200, description = "Service is healthy and accepting requests", body = HealthResponse)
+        (status = 200, description = "Service is healthy and accepting requests", body = HealthResponse),
+        (status = 500, description = "Internal server error", body = crate::error::ErrorBody),
     ),
     tag = "system"
 )]
