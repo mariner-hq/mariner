@@ -272,27 +272,27 @@ fn movie_nfo_to_provider_metadata(movie: &MovieNfo) -> ProviderMetadata {
     ProviderMetadata {
         provider_id: String::new(),
         title: movie.title.clone().unwrap_or_default(),
-        year: movie.year,
+        year: movie.year.map(|y| y as i64),
         media_type: ProviderMediaType::Movie,
-        runtime: movie.runtime,
+        runtime: movie.runtime.map(|r| r as i64),
         overview: movie.plot.clone(),
         poster_url: movie.poster.clone(),
         provider: "nfo".to_string(),
         release_date: movie.premiered.clone(),
         vote_average: movie.rating,
-        vote_count: movie.votes,
+        vote_count: movie.votes.map(|v| v as i64),
     }
 }
 
 fn provider_metadata_to_movie_nfo(meta: &ProviderMetadata) -> MovieNfo {
     MovieNfo {
         title: Some(meta.title.clone()),
-        year: meta.year,
+        year: meta.year.map(|y| y as i32),
         plot: meta.overview.clone(),
-        runtime: meta.runtime,
+        runtime: meta.runtime.map(|r| r as i32),
         premiered: meta.release_date.clone(),
         rating: meta.vote_average,
-        votes: meta.vote_count,
+        votes: meta.vote_count.map(|v| v as i32),
         poster: meta.poster_url.clone(),
     }
 }

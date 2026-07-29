@@ -338,7 +338,7 @@ impl MetadataProvider for TmdbProvider {
                     .or(r.first_air_date)
                     .as_ref()
                     .and_then(|d| d.split('-').next())
-                    .and_then(|y| y.parse::<i32>().ok());
+                    .and_then(|y| y.parse::<i64>().ok());
 
                 ProviderSearchResult {
                     provider_id: format!("{prefix}{}", r.id),
@@ -386,20 +386,20 @@ impl MetadataProvider for TmdbProvider {
                     .release_date
                     .as_ref()
                     .and_then(|d| d.split('-').next())
-                    .and_then(|y| y.parse::<i32>().ok());
+                    .and_then(|y| y.parse::<i64>().ok());
 
                 Ok(ProviderMetadata {
                     provider_id: provider_id.to_string(),
                     title: detail.title.unwrap_or_default(),
                     year,
                     media_type: ProviderMediaType::Movie,
-                    runtime: detail.runtime,
+                    runtime: detail.runtime.map(|r| r as i64),
                     overview: detail.overview,
                     poster_url: Self::poster_url(detail.poster_path.as_deref()),
                     provider: "tmdb".to_string(),
                     release_date: detail.release_date,
                     vote_average: detail.vote_average,
-                    vote_count: detail.vote_count,
+                    vote_count: detail.vote_count.map(|c| c as i64),
                 })
             }
             ProviderMediaType::Tv => {
@@ -417,10 +417,10 @@ impl MetadataProvider for TmdbProvider {
                     .first_air_date
                     .as_ref()
                     .and_then(|d| d.split('-').next())
-                    .and_then(|y| y.parse::<i32>().ok());
+                    .and_then(|y| y.parse::<i64>().ok());
 
                 // Use the first episode runtime if available.
-                let runtime = detail.episode_run_time.first().copied();
+                let runtime = detail.episode_run_time.first().copied().map(|r| r as i64);
 
                 Ok(ProviderMetadata {
                     provider_id: provider_id.to_string(),
@@ -433,7 +433,7 @@ impl MetadataProvider for TmdbProvider {
                     provider: "tmdb".to_string(),
                     release_date: detail.first_air_date,
                     vote_average: detail.vote_average,
-                    vote_count: detail.vote_count,
+                    vote_count: detail.vote_count.map(|c| c as i64),
                 })
             }
             // Safety net — unreachable in practice (provider_id prefix parsing

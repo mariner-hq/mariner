@@ -4,6 +4,7 @@ pub mod config;
 pub mod metadata;
 pub mod models;
 pub mod scanner;
+pub mod util;
 
 /// Shared test helpers — in-memory SQLite pool with migrations, `now_secs()`, etc.
 ///

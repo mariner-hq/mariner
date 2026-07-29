@@ -1,6 +1,6 @@
 # Codebase Context
 
-Last updated: 2026-07-29 (MAR-013: REST API scaffolding + OpenAPI spec)
+Last updated: 2026-07-30 (architecture review — type consistency, error derives, docs)
 
 ## Current state
 Cargo workspace with four member crates bootstrapped:
@@ -11,7 +11,8 @@ crates/core/      — package `mariner-core`, config system (MAR-002), domain mo
 crates/api/       — Axum HTTP layer: router, health endpoint, OpenAPI spec,
                     centralized error handling, CORS + tracing middleware
 crates/mariner/   — binary crate, opens SQLite DB and applies migrations on startup
-crates/mariner-bench/— bench harness (not verified against ADR-009 north stars yet)
+crates/mariner-bench/— bench harness, scan throughput verified at 127k files/sec
+                       (6 193 files in 48ms), idle RAM not yet measured per ADR-009
 ```
 
 ## Recent improvements (post-commit review)
@@ -915,7 +916,17 @@ Additive migration — does not modify any existing columns or constraints.
 
 ### Extended model fields (`models/media_metadata.rs`)
 
-The `MediaMetadata` struct now includes the four new columns. `NewMediaMetadata`
-and `UpdateMediaMetadata` carry the corresponding `Option` fields. The struct
-no longer derives `Eq` (because `Option<f64>` for `vote_average` does not
-implement `Eq`); `PartialEq` is sufficient for all test assertions.
+- **No auto-scan on startup**: The binary crate starts the HTTP server but does not
+  trigger a library scan. A fresh Mariner instance has no media in the database
+  until populated externally (e.g., via `mariner-bench` or a future trigger-scan
+  endpoint). This gap will be closed by MAR-018 (direct-play streaming) or a
+  dedicated startup-scan task.
+- **i32 → i64 widening at provider boundary**: External APIs (TMDb, TVDb, MusicBrainz)
+  return i32 for year, runtime, and vote_count. The domain types (`ProviderMetadata`,
+  `ProviderSearchResult`, `MediaMetadata`, `EffectiveMetadata`, `ItemResponse`) all use
+  i64 for consistency with SQLite INTEGER columns. Widening casts live in each
+  provider's `fetch_details`/`search` implementation — they're the single correct
+  place for this conversion.
+- **`ScanError` and `ConfigError` now derive `Clone` + `PartialEq` + `Eq`**
+  (2026-07-30 review), matching the convention established by `ModelError` and
+  `ProviderError`.

@@ -212,7 +212,7 @@ pub struct Config {
 // ---------------------------------------------------------------------------
 
 /// Errors that can occur while loading or resolving [`Config`].
-#[derive(Debug, Error)]
+#[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum ConfigError {
     /// An explicitly-provided config file path does not exist on disk.
     #[error("config file not found: {0}")]

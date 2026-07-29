@@ -114,10 +114,7 @@ pub async fn update(
     pool: &SqlitePool,
     fields: &UpdateMediaMetadata,
 ) -> Result<MediaMetadata, ModelError> {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_err(|e| ModelError::DatabaseError(format!("system clock error: {e}")))?
-        .as_secs() as i64;
+    let now = crate::util::now_secs()?;
 
     let result = sqlx::query(
         "UPDATE media_metadata SET \
@@ -167,10 +164,7 @@ pub async fn upsert_from_provider(
     media_item_id: i64,
     metadata: &ProviderMetadata,
 ) -> Result<MediaMetadata, ModelError> {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_err(|e| ModelError::DatabaseError(format!("system clock error: {e}")))?
-        .as_secs() as i64;
+    let now = crate::util::now_secs()?;
 
     sqlx::query_as::<_, MediaMetadata>(
         "INSERT INTO media_metadata \
@@ -196,15 +190,15 @@ pub async fn upsert_from_provider(
     )
     .bind(media_item_id)
     .bind(&metadata.title)
-    .bind(metadata.year.map(|y| y as i64))
-    .bind(metadata.runtime.map(|r| r as i64))
+    .bind(metadata.year)
+    .bind(metadata.runtime)
     .bind(&metadata.overview)
     .bind(&metadata.poster_url)
     .bind(Some(&metadata.provider_id))
     .bind(Some(&metadata.provider))
     .bind(&metadata.release_date)
     .bind(metadata.vote_average)
-    .bind(metadata.vote_count.map(|c| c as i64))
+    .bind(metadata.vote_count)
     .bind(now)
     .bind(now)
     .fetch_one(pool)

@@ -20,7 +20,9 @@ things:
 2. **Incremental (change detection)** — second scan against the same database:
    every file should be skipped (MAR-005), proving no unnecessary DB writes.
 
-RAM measurements are not yet recorded.
+RAM measurements are not yet recorded — deferred to MAR-039 (benchmark suite task).
+The bench binary exists and is functional; measuring idle RSS requires running
+separately from the scanner bench and sampling `/proc/self/status`.
 
 ## North-star targets
 

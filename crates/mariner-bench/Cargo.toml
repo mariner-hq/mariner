@@ -7,3 +7,7 @@ edition = "2021"
 mariner-core = { path = "../core" }
 sqlx = { workspace = true, features = ["migrate", "macros"] }
 tokio = { version = "1", features = ["rt", "macros", "fs", "time"] }
+
+[dev-dependencies]
+mariner-core = { path = "../core", features = ["test-utils"] }
+tempfile = "3"

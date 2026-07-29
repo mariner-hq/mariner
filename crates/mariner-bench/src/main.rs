@@ -566,3 +566,115 @@ async fn main() {
     // Done.
     eprintln!("  Done.");
 }
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mariner_core::models::library::insert;
+    use mariner_core::test_support::{now_secs, test_pool};
+    use std::fs;
+    use tempfile::TempDir;
+
+    fn create_test_file(dir: &Path, name: &str, content: &[u8]) {
+        let file_path = dir.join(name);
+        fs::write(&file_path, content).expect("write test file");
+    }
+
+    #[tokio::test]
+    async fn bench_scan_library_inserts_files() {
+        let pool = test_pool().await;
+        let dir = TempDir::new().expect("temp dir");
+
+        // Create a few test media files.
+        create_test_file(dir.path(), "movie1.mp4", &[0u8; 100]);
+        create_test_file(dir.path(), "movie2.mkv", &[0u8; 200]);
+        create_test_file(dir.path(), "README.txt", b"not a media file");
+
+        let t = now_secs();
+        let lib = insert(
+            &pool,
+            &mariner_core::models::NewLibrary {
+                name: "Bench Test".to_owned(),
+                r#type: LibraryType::Movie,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert library");
+
+        let report = scan_library(&lib, dir.path(), &pool)
+            .await
+            .expect("scan should succeed");
+
+        assert_eq!(report.files_found, 2, "only .mp4 and .mkv should match");
+        assert_eq!(report.files_inserted, 2);
+        assert_eq!(report.files_skipped, 0);
+        assert!(report.issues.is_empty(), "no issues expected");
+    }
+
+    #[tokio::test]
+    async fn bench_scan_incremental_skips_unchanged_files() {
+        let pool = test_pool().await;
+        let dir = TempDir::new().expect("temp dir");
+
+        create_test_file(dir.path(), "movie.mp4", &[0u8; 100]);
+
+        let t = now_secs();
+        let lib = insert(
+            &pool,
+            &mariner_core::models::NewLibrary {
+                name: "Incremental Test".to_owned(),
+                r#type: LibraryType::Movie,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert library");
+
+        // First scan — all files should be inserted.
+        let report1 = scan_library(&lib, dir.path(), &pool)
+            .await
+            .expect("first scan");
+        assert_eq!(report1.files_inserted, 1);
+
+        // Second scan — file unchanged, should be skipped.
+        let report2 = scan_library(&lib, dir.path(), &pool)
+            .await
+            .expect("second scan");
+        assert_eq!(report2.files_inserted, 0);
+        assert_eq!(report2.files_skipped, 1);
+    }
+
+    #[tokio::test]
+    async fn bench_scan_empty_library_succeeds() {
+        let pool = test_pool().await;
+        let dir = TempDir::new().expect("temp dir");
+
+        let t = now_secs();
+        let lib = insert(
+            &pool,
+            &mariner_core::models::NewLibrary {
+                name: "Empty".to_owned(),
+                r#type: LibraryType::Movie,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert library");
+
+        let report = scan_library(&lib, dir.path(), &pool)
+            .await
+            .expect("empty scan should succeed");
+
+        assert_eq!(report.files_found, 0);
+        assert_eq!(report.files_inserted, 0);
+        assert!(report.issues.is_empty());
+    }
+}

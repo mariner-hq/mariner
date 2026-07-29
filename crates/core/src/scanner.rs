@@ -6,13 +6,14 @@
 //!
 //! # Async safety
 //!
-//! The walk uses `tokio::fs::read_dir` but also calls synchronous
-//! `std::fs::metadata()` / `std::fs::symlink_metadata()` on each entry.
-//! When `scan_library` is wired to an HTTP request handler (trigger-scan,
-//! scheduled rescan), those stat calls **must** be replaced with
-//! `tokio::fs::metadata()` or wrapped in `tokio::task::spawn_blocking`
-//! per ADR-016.  Currently called only from the binary crate on startup,
-//! so there is no runtime stall — yet.
+//! All filesystem I/O in the scanner uses `tokio::fs` (async) throughout —
+//! `tokio::fs::read_dir`, `tokio::fs::symlink_metadata`, `tokio::fs::canonicalize`.
+//! The scanner is ADR-016 compliant and safe to call from HTTP request handlers
+//! (trigger-scan, scheduled rescan).
+//!
+//! The `mariner-bench` binary also calls `scan_library` from a `tokio::main`
+//! context; the async I/O there is purely sequential (single bench thread) and
+//! does not contend with other tasks.
 
 use crate::models::{Library, LibraryType, NewMediaItem, ScanPreload};
 use sqlx::SqlitePool;
@@ -25,7 +26,7 @@ use thiserror::Error;
 // ---------------------------------------------------------------------------
 
 /// Errors from the scanner engine.
-#[derive(Error, Debug)]
+#[derive(Error, Debug, Clone, PartialEq, Eq)]
 pub enum ScanError {
     /// The library's root path does not exist or is not a directory.
     #[error("invalid path for library '{library_name}': {path} is {reason}")]
@@ -105,6 +106,11 @@ fn has_matching_extension(path: &Path, extensions: &[&str]) -> bool {
 
 /// Produce the current Unix time in seconds, or a `ScanError::DatabaseError`
 /// if the system clock is before the epoch (practically impossible).
+///
+/// This duplicates `crate::util::now_secs()` because the scanner maps to its
+/// own `ScanError` domain type, not `ModelError`. Adding a `From<ModelError>`
+/// impl for `ScanError` would couple these modules unnecessarily for a
+/// one-line helper — the duplication is intentional and bounded.
 fn now_secs() -> Result<i64, ScanError> {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -303,7 +309,7 @@ struct ScannedFile {
 /// canonicalised paths for symlink-only directories to detect loops.
 ///
 /// For regular (non-symlink) directories we skip the expensive
-/// `std::fs::canonicalize` call — it walks every path component with
+/// `tokio::fs::canonicalize` call — it walks every path component with
 /// individual stat syscalls, which is painful over network filesystems.
 async fn walk_directory(
     root: &Path,
@@ -319,12 +325,13 @@ async fn walk_directory(
         // Only resolve the canonical path if the directory is a symlink.
         // `symlink_metadata` is a single stat (lstat) — much cheaper than
         // `canonicalize` (realpath), especially over NFS/SMB.
-        let is_symlink = std::fs::symlink_metadata(&dir)
+        let is_symlink = tokio::fs::symlink_metadata(&dir)
+            .await
             .map(|m| m.file_type().is_symlink())
             .unwrap_or(false);
 
         let loop_key = if is_symlink {
-            match std::fs::canonicalize(&dir) {
+            match tokio::fs::canonicalize(&dir).await {
                 Ok(c) => c,
                 Err(e) => {
                     record_issue(report, &dir, format!("cannot resolve symlink: {}", e));
@@ -340,7 +347,7 @@ async fn walk_directory(
             continue;
         }
 
-        let entries = match std::fs::read_dir(&dir) {
+        let mut entries = match tokio::fs::read_dir(&dir).await {
             Ok(entries) => entries,
             Err(e) => {
                 record_issue(report, &dir, format!("cannot read directory: {}", e));
@@ -348,9 +355,10 @@ async fn walk_directory(
             }
         };
 
-        for entry_result in entries {
-            let entry = match entry_result {
-                Ok(e) => e,
+        loop {
+            let entry = match entries.next_entry().await {
+                Ok(Some(e)) => e,
+                Ok(None) => break,
                 Err(e) => {
                     record_issue(report, &dir, format!("error reading entry: {}", e));
                     continue;
@@ -371,7 +379,7 @@ async fn walk_directory(
 /// Uses `DirEntry::metadata()` (cached from `readdir` on Linux) when
 /// possible to avoid a redundant per-file stat syscall in `handle_file`.
 async fn handle_entry(
-    entry: std::fs::DirEntry,
+    entry: tokio::fs::DirEntry,
     stack: &mut Vec<PathBuf>,
     extensions: &[&str],
     scanned_files: &mut Vec<ScannedFile>,
@@ -385,7 +393,7 @@ async fn handle_entry(
         return;
     }
 
-    let file_type = match entry.file_type() {
+    let file_type = match entry.file_type().await {
         Ok(ft) => ft,
         Err(e) => {
             record_issue(
@@ -424,7 +432,7 @@ async fn handle_entry(
 
     // Snapshot the DirEntry metadata (cached from readdir on Linux).
     // Pass it to handle_file to avoid a redundant stat syscall.
-    let entry_metadata = entry.metadata().ok();
+    let entry_metadata = entry.metadata().await.ok();
 
     handle_file(
         &path,
@@ -433,7 +441,8 @@ async fn handle_entry(
         scanned_files,
         seen,
         report,
-    );
+    )
+    .await;
 }
 
 // ---------------------------------------------------------------------------
@@ -445,7 +454,7 @@ async fn handle_entry(
 /// No database operations are performed here — the file metadata is
 /// buffered in `scanned_files` and processed in bulk after the walk
 /// completes. This decouples filesystem I/O from database I/O.
-fn handle_file(
+async fn handle_file(
     path: &Path,
     entry_metadata: Option<&std::fs::Metadata>,
     extensions: &[&str],
@@ -461,9 +470,12 @@ fn handle_file(
     report.files_found += 1;
 
     let db_path = path.to_string_lossy().to_string();
-    // Clone: we need `db_path` in both the `seen` set (for change detection)
-    // and the `ScannedFile` struct (pushed below). The String is moved into
-    // ScannedFile, so we clone for the set.
+    // Clone: `HashSet::insert` takes ownership. We need `db_path` in both the
+    // `seen` set (for change-detection below) and the `ScannedFile` struct
+    // (pushed at the end of this function). The String is moved into
+    // ScannedFile, so we clone for the set. On a 10k-file scan with
+    // ~200-byte paths this costs ~2 MB — acceptable for the scanner's
+    // throughput profile.
     seen.insert(db_path.clone());
 
     // Use the metadata cached from readdir if available, otherwise stat.
@@ -472,7 +484,7 @@ fn handle_file(
         // buffer, but we need to return the Metadata by value to escape
         // that scope. Metadata is ~96 bytes on Linux — cheap to clone.
         Some(m) => m.clone(),
-        None => match std::fs::metadata(path) {
+        None => match tokio::fs::metadata(path).await {
             Ok(m) => m,
             Err(e) => {
                 record_issue(report, path, format!("cannot read metadata: {}", e));
