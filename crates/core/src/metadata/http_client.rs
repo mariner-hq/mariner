@@ -29,14 +29,14 @@ const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
 /// |---|---|
 /// | Timeout | 30 seconds per request |
 /// | User-Agent | `Mariner/0.1.0` |
-/// | TLS backend | `rustls` (no native OpenSSL dependency) |
+/// | TLS backend | Pure Rust (no native C TLS dependency) |
 /// | HTTP/2 | Enabled (default in reqwest) |
 ///
 /// # Errors
 ///
 /// Returns [`ProviderError::ProviderFailure`] if the HTTP client cannot be
 /// constructed (e.g. TLS backend initialisation fails).  This is extremely
-/// rare with rustls, but panicking would violate ADR-006 — and worse, would
+/// rare with the pure-Rust TLS backend, but panicking would violate ADR-006 — and worse, would
 /// crash the process at startup for every provider that depends on this
 /// helper.
 ///

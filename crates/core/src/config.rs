@@ -24,6 +24,7 @@
 //! | `MARINER_DATABASE__PATH` | [`DatabaseConfig::path`] |
 //! | `MARINER_LOG_LEVEL` | [`Config::log_level`] (`trace`, `debug`, `info`, `warn`, `error`) |
 //! | `MARINER_TMDB__ACCESS_TOKEN` | [`Config::tmdb_access_token`] (TMDb API Read Access Token) |
+//! | `MARINER_TVDB__API_KEY`      | [`Config::tvdb_api_key`] (TVDb API key, v4 login credential) |
 //!
 //! # Example
 //!
