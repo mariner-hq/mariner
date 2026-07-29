@@ -11,3 +11,6 @@ Thumbs.db
 *.swp
 *.swo
 *~
+
+# Local testing
+data/
