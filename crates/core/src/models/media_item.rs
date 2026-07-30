@@ -24,6 +24,10 @@ pub struct MediaItem {
     pub season_id: Option<i64>,
     /// `NULL` for movies/music; the episode number within its season (MAR-017).
     pub episode_number: Option<i64>,
+    /// `NULL` for movies/TV; the album this track belongs to (MAR-018).
+    pub album_id: Option<i64>,
+    /// `NULL` for movies/TV; the track number within its album (MAR-018).
+    pub track_number: Option<i64>,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -37,6 +41,8 @@ pub struct NewMediaItem {
     pub mtime: i64,
     pub season_id: Option<i64>,
     pub episode_number: Option<i64>,
+    pub album_id: Option<i64>,
+    pub track_number: Option<i64>,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -52,6 +58,8 @@ pub struct MediaItemWithLibrary {
     pub mtime: i64,
     pub season_id: Option<i64>,
     pub episode_number: Option<i64>,
+    pub album_id: Option<i64>,
+    pub track_number: Option<i64>,
     pub created_at: i64,
     pub updated_at: i64,
     pub library_name: String,
@@ -62,10 +70,10 @@ pub struct MediaItemWithLibrary {
 pub async fn insert(pool: &SqlitePool, new: &NewMediaItem) -> Result<MediaItem, ModelError> {
     sqlx::query_as::<_, MediaItem>(
         "INSERT INTO media_items (library_id, path, size, mtime, created_at, updated_at, \
-                               season_id, episode_number) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) \
+                               season_id, episode_number, album_id, track_number) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10) \
          RETURNING id, library_id, path, size, mtime, missing_since, season_id, \
-                   episode_number, created_at, updated_at",
+                   episode_number, album_id, track_number, created_at, updated_at",
     )
     .bind(new.library_id)
     .bind(&new.path)
@@ -75,6 +83,8 @@ pub async fn insert(pool: &SqlitePool, new: &NewMediaItem) -> Result<MediaItem, 
     .bind(new.updated_at)
     .bind(new.season_id)
     .bind(new.episode_number)
+    .bind(new.album_id)
+    .bind(new.track_number)
     .fetch_one(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
@@ -84,7 +94,7 @@ pub async fn insert(pool: &SqlitePool, new: &NewMediaItem) -> Result<MediaItem, 
 pub async fn find_by_id(pool: &SqlitePool, id: i64) -> Result<MediaItem, ModelError> {
     sqlx::query_as::<_, MediaItem>(
         "SELECT id, library_id, path, size, mtime, missing_since, season_id, \
-                episode_number, created_at, updated_at \
+                episode_number, album_id, track_number, created_at, updated_at \
          FROM media_items WHERE id = ?1",
     )
     .bind(id)
@@ -102,7 +112,7 @@ pub async fn find_by_path_and_library(
 ) -> Result<MediaItem, ModelError> {
     sqlx::query_as::<_, MediaItem>(
         "SELECT id, library_id, path, size, mtime, missing_since, season_id, \
-                episode_number, created_at, updated_at \
+                episode_number, album_id, track_number, created_at, updated_at \
          FROM media_items WHERE path = ?1 AND library_id = ?2",
     )
     .bind(path)
@@ -161,7 +171,7 @@ pub async fn find_by_library_id(
 ) -> Result<Vec<MediaItem>, ModelError> {
     sqlx::query_as::<_, MediaItem>(
         "SELECT id, library_id, path, size, mtime, missing_since, season_id, \
-                episode_number, created_at, updated_at \
+                episode_number, album_id, track_number, created_at, updated_at \
          FROM media_items WHERE library_id = ?1 ORDER BY path",
     )
     .bind(library_id)
@@ -179,7 +189,7 @@ pub async fn find_by_library_id_paginated(
 ) -> Result<Vec<MediaItem>, ModelError> {
     sqlx::query_as::<_, MediaItem>(
         "SELECT id, library_id, path, size, mtime, missing_since, season_id, \
-                episode_number, created_at, updated_at \
+                episode_number, album_id, track_number, created_at, updated_at \
          FROM media_items WHERE library_id = ?1 ORDER BY path LIMIT ?2 OFFSET ?3",
     )
     .bind(library_id)
@@ -245,6 +255,7 @@ pub async fn search_by_title(
     sqlx::query_as::<_, MediaItem>(
         "SELECT mi.id, mi.library_id, mi.path, mi.size, mi.mtime, \
                 mi.missing_since, mi.season_id, mi.episode_number, \
+                mi.album_id, mi.track_number, \
                 mi.created_at, mi.updated_at \
          FROM media_items mi \
          JOIN media_metadata mm ON mm.media_item_id = mi.id \
@@ -310,6 +321,7 @@ pub async fn find_with_library_by_id(
     sqlx::query_as::<_, MediaItemWithLibrary>(
         "SELECT mi.id, mi.library_id, mi.path, mi.size, mi.mtime, \
                 mi.season_id, mi.episode_number, \
+                mi.album_id, mi.track_number, \
                 mi.created_at, mi.updated_at, \
                 l.name AS library_name, l.type AS library_type \
          FROM media_items mi \
@@ -501,6 +513,52 @@ pub async fn link_to_season(
     find_by_id(pool, params.id).await
 }
 
+/// Parameters for linking a media item to an album (MAR-018).
+pub struct LinkToAlbumParams {
+    /// The media item to link.
+    pub id: i64,
+    /// The target album (must reference a valid albums row).
+    pub album_id: i64,
+    /// The track number within the album.
+    pub track_number: i64,
+}
+
+/// Link a media item to an album and set its track number (MAR-018).
+///
+/// Sets both `album_id` and `track_number` in a single update. Validates
+/// that the album exists before performing the write — a nonexistent
+/// `album_id` returns `AlbumNotFound`. Returns the updated row on
+/// success, or `MediaItemNotFound` if no `media_items` row matches.
+pub async fn link_to_album(
+    pool: &SqlitePool,
+    params: &LinkToAlbumParams,
+) -> Result<MediaItem, ModelError> {
+    // Validate that the album exists before touching media_items.
+    crate::models::album::find_by_id(pool, params.album_id).await?;
+
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|e| ModelError::DatabaseError(format!("system clock error: {e}")))?
+        .as_secs() as i64;
+
+    let result = sqlx::query(
+        "UPDATE media_items SET album_id = ?1, track_number = ?2, updated_at = ?3 WHERE id = ?4",
+    )
+    .bind(params.album_id)
+    .bind(params.track_number)
+    .bind(now)
+    .bind(params.id)
+    .execute(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+
+    if result.rows_affected() == 0 {
+        return Err(ModelError::MediaItemNotFound(params.id.to_string()));
+    }
+
+    find_by_id(pool, params.id).await
+}
+
 /// Find all media items (episodes) belonging to a season, ordered by episode number.
 ///
 /// Loads every row for the given season without pagination — fine for repository
@@ -512,7 +570,7 @@ pub async fn find_by_season_id(
 ) -> Result<Vec<MediaItem>, ModelError> {
     sqlx::query_as::<_, MediaItem>(
         "SELECT id, library_id, path, size, mtime, missing_since, season_id, \
-                episode_number, created_at, updated_at \
+                episode_number, album_id, track_number, created_at, updated_at \
          FROM media_items WHERE season_id = ?1 ORDER BY episode_number",
     )
     .bind(season_id)
@@ -539,6 +597,7 @@ pub async fn find_by_show_id(
     sqlx::query_as::<_, MediaItem>(
         "SELECT mi.id, mi.library_id, mi.path, mi.size, mi.mtime, \
                 mi.missing_since, mi.season_id, mi.episode_number, \
+                mi.album_id, mi.track_number, \
                 mi.created_at, mi.updated_at \
          FROM media_items mi \
          JOIN tv_seasons ts ON ts.id = mi.season_id \
@@ -562,7 +621,7 @@ pub async fn find_by_show_id(
 /// Maximum rows per batch INSERT statement.
 ///
 /// Derived from SQLite's `SQLITE_MAX_VARIABLE_NUMBER` (32,766 since v3.32.0),
-/// divided by 8 bind-parameters per row, with comfortable headroom.
+/// divided by 10 bind-parameters per row, with comfortable headroom.
 /// Verified against the bundled SQLite 3.51.3 shipped by `libsqlite3-sys` 0.37.
 const BATCH_CHUNK_SIZE: usize = 2_000;
 
@@ -589,7 +648,7 @@ pub async fn insert_batch(pool: &SqlitePool, items: &[NewMediaItem]) -> Result<u
         let mut qb: QueryBuilder<sqlx::Sqlite> = QueryBuilder::new(
             "INSERT OR IGNORE INTO media_items \
              (library_id, path, size, mtime, created_at, updated_at, \
-              season_id, episode_number) ",
+              season_id, episode_number, album_id, track_number) ",
         );
 
         qb.push_values(chunk, |mut b, item| {
@@ -600,7 +659,9 @@ pub async fn insert_batch(pool: &SqlitePool, items: &[NewMediaItem]) -> Result<u
                 .push_bind(item.created_at)
                 .push_bind(item.updated_at)
                 .push_bind(item.season_id)
-                .push_bind(item.episode_number);
+                .push_bind(item.episode_number)
+                .push_bind(item.album_id)
+                .push_bind(item.track_number);
         });
 
         let query = qb.build();
@@ -761,6 +822,8 @@ mod tests {
                 mtime: t,
                 season_id: None,
                 episode_number: None,
+                album_id: None,
+                track_number: None,
                 created_at: t,
                 updated_at: t,
             },
@@ -801,6 +864,8 @@ mod tests {
             mtime: t,
             season_id: None,
             episode_number: None,
+            album_id: None,
+            track_number: None,
             created_at: t,
             updated_at: t,
         };
@@ -832,6 +897,8 @@ mod tests {
                 mtime: t,
                 season_id: None,
                 episode_number: None,
+                album_id: None,
+                track_number: None,
                 created_at: t,
                 updated_at: t,
             },
@@ -888,6 +955,8 @@ mod tests {
                 mtime: t,
                 season_id: None,
                 episode_number: None,
+                album_id: None,
+                track_number: None,
                 created_at: t,
                 updated_at: t,
             },
@@ -904,6 +973,8 @@ mod tests {
                 mtime: t,
                 season_id: None,
                 episode_number: None,
+                album_id: None,
+                track_number: None,
                 created_at: t,
                 updated_at: t,
             },
@@ -983,6 +1054,8 @@ mod tests {
                 mtime: t,
                 season_id: None,
                 episode_number: None,
+                album_id: None,
+                track_number: None,
                 created_at: t,
                 updated_at: t,
             },
@@ -1044,6 +1117,8 @@ mod tests {
                 mtime: t,
                 season_id: None,
                 episode_number: None,
+                album_id: None,
+                track_number: None,
                 created_at: t,
                 updated_at: t,
             },
@@ -1060,6 +1135,8 @@ mod tests {
                 mtime: t,
                 season_id: None,
                 episode_number: None,
+                album_id: None,
+                track_number: None,
                 created_at: t,
                 updated_at: t,
             },
@@ -1131,6 +1208,8 @@ mod tests {
                 mtime: t,
                 season_id: None,
                 episode_number: None,
+                album_id: None,
+                track_number: None,
                 created_at: t,
                 updated_at: t,
             },
@@ -1196,6 +1275,8 @@ mod tests {
                 mtime: t,
                 season_id: None,
                 episode_number: None,
+                album_id: None,
+                track_number: None,
                 created_at: t,
                 updated_at: t,
             },
@@ -1256,6 +1337,8 @@ mod tests {
                 mtime: t,
                 season_id: None,
                 episode_number: None,
+                album_id: None,
+                track_number: None,
                 created_at: t,
                 updated_at: t,
             },
@@ -1338,6 +1421,8 @@ mod tests {
                 mtime: t,
                 season_id: None,
                 episode_number: None,
+                album_id: None,
+                track_number: None,
                 created_at: t,
                 updated_at: t,
             },
@@ -1354,6 +1439,8 @@ mod tests {
                 mtime: t,
                 season_id: None,
                 episode_number: None,
+                album_id: None,
+                track_number: None,
                 created_at: t,
                 updated_at: t,
             },
@@ -1452,6 +1539,8 @@ mod tests {
                     mtime: t,
                     season_id: None,
                     episode_number: None,
+                    album_id: None,
+                    track_number: None,
                     created_at: t,
                     updated_at: t,
                 },
@@ -1522,6 +1611,8 @@ mod tests {
                     mtime: t,
                     season_id: None,
                     episode_number: None,
+                    album_id: None,
+                    track_number: None,
                     created_at: t,
                     updated_at: t,
                 },
@@ -1638,6 +1729,8 @@ mod tests {
                 mtime: ctx.t,
                 season_id: None,
                 episode_number: None,
+                album_id: None,
+                track_number: None,
                 created_at: ctx.t,
                 updated_at: ctx.t,
             },
@@ -1705,6 +1798,8 @@ mod tests {
                 mtime: ctx.t,
                 season_id: Some(ctx.season_id),
                 episode_number: Some(5),
+                album_id: None,
+                track_number: None,
                 created_at: ctx.t,
                 updated_at: ctx.t,
             },
@@ -1723,6 +1818,8 @@ mod tests {
                 mtime: ctx.t,
                 season_id: None,
                 episode_number: None,
+                album_id: None,
+                track_number: None,
                 created_at: ctx.t,
                 updated_at: ctx.t,
             },
@@ -1780,6 +1877,8 @@ mod tests {
                 mtime: t,
                 season_id: None,
                 episode_number: None,
+                album_id: None,
+                track_number: None,
                 created_at: t,
                 updated_at: t,
             },
@@ -1824,6 +1923,8 @@ mod tests {
                 mtime: ctx.t,
                 season_id: Some(ctx.season_id),
                 episode_number: Some(2),
+                album_id: None,
+                track_number: None,
                 created_at: ctx.t,
                 updated_at: ctx.t,
             },
@@ -1840,6 +1941,8 @@ mod tests {
                 mtime: ctx.t,
                 season_id: Some(ctx.season_id),
                 episode_number: Some(1),
+                album_id: None,
+                track_number: None,
                 created_at: ctx.t,
                 updated_at: ctx.t,
             },
@@ -1884,6 +1987,8 @@ mod tests {
                 mtime: ctx.t,
                 season_id: Some(ctx.season_id),
                 episode_number: Some(5),
+                album_id: None,
+                track_number: None,
                 created_at: ctx.t,
                 updated_at: ctx.t,
             },
@@ -1901,6 +2006,8 @@ mod tests {
                 mtime: ctx.t,
                 season_id: Some(season2.id),
                 episode_number: Some(1),
+                album_id: None,
+                track_number: None,
                 created_at: ctx.t,
                 updated_at: ctx.t,
             },
@@ -1918,5 +2025,136 @@ mod tests {
         assert_eq!(episodes[0].episode_number, Some(5));
         assert_eq!(episodes[1].season_id, Some(season2.id));
         assert_eq!(episodes[1].episode_number, Some(1));
+    }
+
+    // ── MAR-018: album / track_number ──────────────────────────────────
+
+    #[tokio::test]
+    async fn link_to_album_nonexistent_album_returns_album_not_found() {
+        let pool = test_support::test_pool().await;
+
+        let err = link_to_album(
+            &pool,
+            &LinkToAlbumParams {
+                id: 1,
+                album_id: 9999,
+                track_number: 1,
+            },
+        )
+        .await
+        .expect_err("should fail");
+
+        assert!(
+            matches!(&err, ModelError::AlbumNotFound(id) if id == "9999"),
+            "expected AlbumNotFound(\"9999\"), got: {err}"
+        );
+    }
+
+    #[tokio::test]
+    async fn insert_media_item_with_album_id_and_track_number_round_trips() {
+        let pool = test_support::test_pool().await;
+        let t = test_support::now_secs();
+
+        // Seed an artist and album.
+        let artist = crate::models::artist::insert(
+            &pool,
+            &crate::models::NewArtist {
+                name: "Daft Punk".to_owned(),
+                provider_id: None,
+                provider: None,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert artist");
+
+        let album = crate::models::album::insert(
+            &pool,
+            &crate::models::NewAlbum {
+                artist_id: artist.id,
+                title: "Discovery".to_owned(),
+                year: Some(2001),
+                provider_id: None,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert album");
+
+        // Seed a music library.
+        let lib = library::insert(
+            &pool,
+            &NewLibrary {
+                name: "Music".to_owned(),
+                r#type: LibraryType::Music,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert library");
+
+        // Insert an item linked to the album.
+        let item = insert(
+            &pool,
+            &NewMediaItem {
+                library_id: lib.id,
+                path: "/music/daft_punk/discovery/01_one_more_time.flac".to_owned(),
+                size: 50_000_000,
+                mtime: t,
+                season_id: None,
+                episode_number: None,
+                album_id: Some(album.id),
+                track_number: Some(1),
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert media item");
+
+        assert_eq!(item.album_id, Some(album.id));
+        assert_eq!(item.track_number, Some(1));
+
+        // Round-trip through find_by_id.
+        let found = find_by_id(&pool, item.id).await.expect("find_by_id");
+        assert_eq!(found.album_id, Some(album.id));
+        assert_eq!(found.track_number, Some(1));
+
+        // A movie item in a different library should still have NULL album fields.
+        let movie_lib = library::insert(
+            &pool,
+            &NewLibrary {
+                name: "Movies".to_owned(),
+                r#type: LibraryType::Movie,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert movie library");
+
+        let movie_item = insert(
+            &pool,
+            &NewMediaItem {
+                library_id: movie_lib.id,
+                path: "/movies/example_title.mkv".to_owned(),
+                size: 2_000_000_000,
+                mtime: t,
+                season_id: None,
+                episode_number: None,
+                album_id: None,
+                track_number: None,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert movie item");
+
+        assert_eq!(movie_item.album_id, None);
+        assert_eq!(movie_item.track_number, None);
     }
 }

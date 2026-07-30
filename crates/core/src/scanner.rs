@@ -244,6 +244,8 @@ pub async fn scan_library(
                 mtime: sf.mtime,
                 season_id: None,
                 episode_number: None,
+                album_id: None,
+                track_number: None,
                 created_at: now,
                 updated_at: now,
             });

@@ -180,6 +180,28 @@ erDiagram
     LIBRARIES ||--o{ TV_SHOWS : "ON DELETE RESTRICT"
     TV_SHOWS ||--o{ TV_SEASONS : "ON DELETE RESTRICT"
     TV_SEASONS ||--o{ MEDIA_ITEMS : "ON DELETE RESTRICT, season_id FK"
+
+    ARTISTS {
+        INTEGER id PK
+        TEXT name
+        TEXT provider_id
+        TEXT provider
+        INTEGER created_at
+        INTEGER updated_at
+    }
+
+    ALBUMS {
+        INTEGER id PK
+        INTEGER artist_id FK
+        TEXT title
+        INTEGER year
+        TEXT provider_id
+        INTEGER created_at
+        INTEGER updated_at
+    }
+
+    ARTISTS ||--o{ ALBUMS : "ON DELETE RESTRICT"
+    ALBUMS ||--o{ MEDIA_ITEMS : "ON DELETE RESTRICT, album_id FK"
 ```
 
 **Key schema decisions:**
@@ -191,6 +213,10 @@ erDiagram
 - `TV_SHOWS` and `TV_SEASONS` are logical groupings populated by the enrichment pipeline (MAR-024), not by the scanner.
 - A partial unique index on `media_items(season_id, episode_number) WHERE season_id IS NOT NULL` prevents two files claiming the same episode slot within a season.
 - `media_items.library_id` and `media_items.season_id → tv_seasons.show_id → tv_shows.library_id` are expected to be consistent (both point to the same library). This invariant is enforced by the enrichment pipeline (MAR-024) — not by the schema itself — since the scanner creates items with `season_id = NULL` and enrichment sets both fields in the same library context.
+- `ARTISTS` and `ALBUMS` are logical groupings populated by the enrichment pipeline (MAR-024), not by the scanner.
+- **Known simplification:** No disc-number support in v1. Multi-disc albums with colliding track numbers (two discs each with "track 1") are unhandled. No `UNIQUE(album_id, track_number)` constraint — would incorrectly reject multi-disc albums.
+- `media_items` stays the single source of truth for files — music tracks reuse the same table with `album_id`/`track_number` populated (MAR-018). No separate `tracks` table.
+- Compilation/various-artists albums are unhandled in v1.
 
 ---
 

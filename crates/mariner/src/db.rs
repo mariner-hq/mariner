@@ -95,6 +95,17 @@ mod tests {
             .await
             .expect("tv_shows table exists and is queryable");
         assert!(shows.is_empty(), "no shows in fresh database");
+
+        // Verify MAR-018 tables were created and are queryable.
+        let artist = models::artist::find_by_name(&pool, "nonexistent")
+            .await
+            .expect("artists table exists and is queryable");
+        assert!(artist.is_none(), "no artists in fresh database");
+
+        let albums = models::album::find_by_artist_id(&pool, 9999)
+            .await
+            .expect("albums table exists and is queryable");
+        assert!(albums.is_empty(), "no albums in fresh database");
     }
 
     #[tokio::test]
@@ -197,6 +208,8 @@ mod tests {
                 mtime: t,
                 season_id: None,
                 episode_number: None,
+                album_id: None,
+                track_number: None,
                 created_at: t,
                 updated_at: t,
             },
@@ -342,6 +355,8 @@ mod tests {
                 mtime: t,
                 season_id: Some(s1.id),
                 episode_number: Some(1),
+                album_id: None,
+                track_number: None,
                 created_at: t,
                 updated_at: t,
             },
@@ -358,6 +373,8 @@ mod tests {
                 mtime: t,
                 season_id: Some(s2.id),
                 episode_number: Some(1),
+                album_id: None,
+                track_number: None,
                 created_at: t,
                 updated_at: t,
             },
