@@ -30,8 +30,6 @@ CREATE TABLE IF NOT EXISTS media_items (
     UNIQUE(library_id, path)
 );
 
-CREATE INDEX IF NOT EXISTS idx_media_items_library_id ON media_items(library_id);
-
 CREATE TABLE IF NOT EXISTS media_metadata (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
     media_item_id   INTEGER NOT NULL REFERENCES media_items(id) ON DELETE RESTRICT,
@@ -46,8 +44,6 @@ CREATE TABLE IF NOT EXISTS media_metadata (
     UNIQUE(media_item_id)
 );
 
-CREATE INDEX IF NOT EXISTS idx_media_metadata_media_item_id ON media_metadata(media_item_id);
-
 CREATE TABLE IF NOT EXISTS metadata_overrides (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
     media_item_id   INTEGER NOT NULL REFERENCES media_items(id) ON DELETE RESTRICT,
@@ -57,8 +53,6 @@ CREATE TABLE IF NOT EXISTS metadata_overrides (
     updated_at      INTEGER NOT NULL,
     UNIQUE(media_item_id, field_name)
 );
-
-CREATE INDEX IF NOT EXISTS idx_metadata_overrides_media_item_id ON metadata_overrides(media_item_id);
 
 CREATE TABLE IF NOT EXISTS users (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,

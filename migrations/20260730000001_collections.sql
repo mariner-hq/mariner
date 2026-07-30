@@ -38,5 +38,4 @@ CREATE TABLE IF NOT EXISTS collection_items (
     UNIQUE(collection_id, media_item_id)
 );
 
-CREATE INDEX IF NOT EXISTS idx_collection_items_collection_id ON collection_items(collection_id);
 CREATE INDEX IF NOT EXISTS idx_collection_items_media_item_id ON collection_items(media_item_id);

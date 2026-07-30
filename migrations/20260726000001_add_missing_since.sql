@@ -9,3 +9,6 @@
 -- modify any existing columns or constraints.
 
 ALTER TABLE media_items ADD COLUMN missing_since INTEGER;
+
+-- Speeds up present-vs-missing filtering (WHERE missing_since IS NULL / IS NOT NULL).
+CREATE INDEX IF NOT EXISTS idx_media_items_missing_since ON media_items(missing_since);

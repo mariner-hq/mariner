@@ -279,3 +279,16 @@ This prevents three problems:
 
 New DTOs added in future tasks must follow this pattern from their first
 commit — do not treat it as a refactor to do later.
+
+## ADR-020: No method should exceed two parameters
+
+To ensure our code base is easy to understand and extend, every method
+must have at max 2 parameters, if for any reason there is a need to introduce
+a third parameter, then the method should start accepting a struct/interfact/type
+and all call sites must adapt.
+
+This applies to existing methods and all new methods introduced to the codebase.
+
+In case there is a need to have a method with more than 2 parameters, an explicit
+approval from the human is needed, and the change is later documented as a comment
+on top of the method's signature to avoid reverting it by later changes.

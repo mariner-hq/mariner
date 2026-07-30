@@ -53,6 +53,7 @@ crates/mariner-bench/— bench harness, 127k files/sec throughput (6 193 files /
 - `media_items` gains `album_id` (→ albums RESTRICT) and `track_number` — both NULL for movies/TV, populated for music tracks
 - **Known simplification:** No disc-number support in v1. Multi-disc albums with colliding track numbers unhandled. No `UNIQUE(album_id, track_number)` constraint — would incorrectly reject multi-disc albums.
 - Compilation/various-artists albums unhandled in v1.
+- **Index discipline (2026-07-30):** Removed 5 redundant explicit indexes whose column(s) duplicate the leftmost column of a UNIQUE constraint (SQLite's implicit UNIQUE index covers the lookup): `idx_media_items_library_id`, `idx_media_metadata_media_item_id`, `idx_metadata_overrides_media_item_id`, `idx_collection_items_collection_id`, `idx_tv_seasons_show_id`. Added `idx_media_items_missing_since` (on `media_items(missing_since)` in the MAR-005 migration) and `idx_media_items_album_id` (on `media_items(album_id)` in the MAR-018 migration).
 
 ## Metadata providers (`crates/core/src/metadata/`)
 
