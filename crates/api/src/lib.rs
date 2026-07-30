@@ -46,6 +46,7 @@ use utoipa_scalar::{Scalar, Servable};
         routes::libraries::get_library,
         routes::libraries::get_library_items,
         routes::items::get_item,
+        routes::search::global_search,
     ),
     components(
         schemas(
@@ -60,6 +61,7 @@ use utoipa_scalar::{Scalar, Servable};
         (name = "system", description = "System endpoints — health, metrics, version"),
         (name = "libraries", description = "Library browsing — list, detail, and paginated items"),
         (name = "items", description = "Media item detail — single item with merged metadata"),
+        (name = "search", description = "Local library search — title substring matching against scanned metadata"),
     )
 )]
 pub struct ApiDoc;

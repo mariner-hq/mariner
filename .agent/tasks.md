@@ -6,46 +6,6 @@
 
 ## Backlog
  
-### MAR-015: Search endpoints — pending
- 
-**Context**
- 
-**This is local library search — finding something already in Mariner's
-own scanned/cached data — not a live query against TMDb/TVDb/MusicBrainz.**
-Stating this explicitly because "search endpoints" is genuinely ambiguous
-without it, and the two are very different features.
- 
-**Description**
- 
-1. `GET /api/v1/search?q=...&type=...` — matches against effective
-   metadata titles (not raw filenames), optionally filtered by media type.
-2. **v1 uses simple `LIKE '%query%'` substring matching, not SQLite
-   FTS5.** A full-text search virtual table is a real, worthwhile
-   upgrade later, but it's meaningful added scope (a virtual table plus
-   keeping it in sync with the source table via triggers) — explicitly
-   deferred, not silently skipped. Note this in `context.md` as a known
-   future improvement.
-**Out of scope**
- 
-- FTS5 / full-text search — future task
-- Live external provider search — that's MAR-006-009's existing `search()`
-  trait method, already built, unrelated to this endpoint
-**Acceptance criteria**
- 
-- [ ] Standard build/lint/fmt gate passes
-- [ ] Named tests: substring match finds expected items, type filter
-      narrows results, no-match returns an empty list (not an error —
-      an empty search result is not a failure case)
-- [ ] `.agent/context.md` updated, noting FTS5 as deferred
-**Key constraints from existing ADRs**
- 
-- ADR-013: tests mandatory
-- ADR-014: repository pattern
-**Dependencies**
- 
-- MAR-014 (DTO shapes, router patterns to reuse)
----
- 
 ### MAR-016: Collections and playlists — pending
  
 **Context**
@@ -340,3 +300,6 @@ recommendation to confirm, not a silent assumption.
 - MAR-010: NFO file import/export
 - MAR-011: Local metadata cache layer (upsert + optional find)
 - MAR-012: Manual metadata override/editing (apply_override, clear_override, effective_metadata)
+- MAR-013: API scaffolding (Axum, health, OpenAPI)
+- MAR-014: Library browsing endpoints (list, detail, paginated items)
+- MAR-015: Search endpoints (title substring search)
