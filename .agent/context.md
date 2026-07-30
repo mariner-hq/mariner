@@ -34,6 +34,13 @@ crates/mariner-bench/— bench harness, 127k files/sec throughput (6 193 files /
 - Added `provider_id TEXT`, `release_date TEXT`, `vote_average REAL`, `vote_count INTEGER`
 - Genres/cast/crew → deferred
 
+**`migrations/20260730000001_collections.sql` (MAR-016):**
+- Tables: `collections` (id, name, owner_user_id → users RESTRICT, created_at, updated_at), `collection_items` (id, collection_id → collections CASCADE, media_item_id → media_items CASCADE, position INTEGER, created_at)
+- `collections.owner_user_id` uses `ON DELETE RESTRICT` — consistent with ADR-011's RESTRICT-everywhere default. Deleting a user should not silently orphan or destroy their collections.
+- `collection_items.media_item_id` uses `ON DELETE CASCADE` — a deliberate, documented exception to ADR-011. Losing a join-row when a media item is deleted just shrinks a collection by one item; it's not data loss. `collection_items.collection_id` also uses CASCADE — deleting a collection removes membership rows (meaningless without the parent).
+- `UNIQUE(collection_id, media_item_id)` prevents duplicate membership.
+- `position` is a simple integer for manual ordering; gaps/duplicates handled at application layer.
+
 ## Metadata providers (`crates/core/src/metadata/`)
 
 **`MetadataProvider` trait** (async_trait, Send + Sync): `search(query, media_type) -> Vec<ProviderSearchResult>`, `fetch_details(provider_id) -> ProviderMetadata`. Provider ID format encodes media type: `tmdb-movie-{id}`, `tvdb-tv-{id}`, `mb-music-{mbid}`.
@@ -61,6 +68,7 @@ Per **ADR-014**: each module owns its struct definition + all typed async functi
 | `media_metadata.rs` | `MediaMetadata`, `UpdateMediaMetadata` | `insert`, `find_by_media_item_id`, `find_optional_by_media_item_id`, `find_by_media_item_ids`, `upsert_from_provider`, `delete` |
 | `metadata_override.rs` | `MetadataOverride`, `EffectiveMetadata` (title + 4 overridable fields + all non-overridable + has_overrides flag) | `apply_override`, `clear_override`, `effective_metadata`, `effective_metadata_batch` |
 | `user.rs` | `User` (password_hash: PHC/Argon2id) | `insert`, `find_by_id`, `find_by_username`, `update`, `delete` |
+| `collection.rs` | `Collection`, `NewCollection`, `CollectionItem`, `NewCollectionItem` | `insert`, `find_by_id`, `find_by_owner_id`, `update_name`, `delete`, `count_by_owner_id`, `add_item`, `remove_item`, `update_item_position`, `find_items_by_collection_id`, `count_items_by_collection_id`, `reorder_items` |
 
 **Override layering rule:** effective = override_value OR provider_value OR NULL, field by field. Provider data is never mutated — verified by `metadata_override_does_not_destroy_provider_values` integration test.
 

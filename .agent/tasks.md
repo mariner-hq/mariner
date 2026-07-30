@@ -6,58 +6,6 @@
 
 ## Backlog
  
-### MAR-016: Collections and playlists — pending
- 
-**Context**
- 
-Not in MAR-003's original schema — this task adds its own additive
-migration for `collections` and `collection_items` (a join table between
-collections and media items), following the same repository-pattern and
-FK-discipline conventions MAR-003 established.
- 
-**Description**
- 
-1. New migration: `collections` (name, owner user, created/updated
-   timestamps) and `collection_items` (collection_id, media_item_id,
-   position/sort order for manual ordering within a collection).
-2. Repository functions per ADR-014, same one-file-per-table pattern.
-3. Scope is schema + repository layer only, matching how MAR-003 preceded
-   MAR-013/014 — no HTTP endpoints in this task.
-**Design decisions**
- 
-- **`collection_items.media_item_id` uses `ON DELETE CASCADE`, not
-  `RESTRICT`** — a deliberate, reasoned exception to MAR-003's
-  RESTRICT-everywhere default, not a violation of it. Losing one join-
-  row when a media item is deleted just shrinks a collection by one
-  item; it isn't data loss the way losing a whole `media_item` or
-  `library` row would be. `collections.owner_user_id` still uses
-  `RESTRICT` — deleting a user shouldn't silently orphan or destroy
-  their collections.
-**Out of scope**
- 
-- HTTP endpoints — future task
-- Smart/rule-based playlists — MAR-017
-**Acceptance criteria**
- 
-- [ ] Standard build/lint/fmt gate passes
-- [ ] Named tests: create a collection, add/reorder/remove items,
-      deleting a media item that's in a collection removes just that
-      membership row (collection survives), deleting a user with
-      collections is rejected (RESTRICT)
-- [ ] `.agent/context.md` updated with the schema and the CASCADE-vs-
-      RESTRICT rationale above, so it doesn't read as an inconsistency
-      to whoever looks at it next
-**Key constraints from existing ADRs**
- 
-- ADR-011: the CASCADE choice here is deliberate and documented, not a
-  silent departure from the RESTRICT default
-- ADR-014: repository pattern
-- ADR-013: tests mandatory
-**Dependencies**
- 
-- MAR-003 (established the FK-discipline convention this extends)
----
- 
 ### MAR-017: Smart playlist logic — pending
  
 **Context**
@@ -303,3 +251,4 @@ recommendation to confirm, not a silent assumption.
 - MAR-013: API scaffolding (Axum, health, OpenAPI)
 - MAR-014: Library browsing endpoints (list, detail, paginated items)
 - MAR-015: Search endpoints (title substring search)
+- MAR-016: Collections and playlists
