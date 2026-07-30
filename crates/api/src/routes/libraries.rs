@@ -4,7 +4,9 @@
 //! future schema changes don't become API-breaking changes.
 
 use crate::error::ApiError;
-use crate::routes::dto::{ItemResponse, LibraryResponse, PaginatedItemsResponse};
+use crate::routes::dto::{
+    ItemResponse, LibraryResponse, PaginatedItemsParams, PaginatedItemsResponse,
+};
 use axum::extract::{Path, Query, State};
 use axum::Json;
 use mariner_core::models::library::{self};
@@ -141,7 +143,15 @@ pub async fn get_library_items(
 
     let (offset, limit) = clamp_pagination(params);
     let total = media_item::count_by_library_id(&db, library_id).await?;
-    let items = media_item::find_by_library_id_paginated(&db, library_id, offset, limit).await?;
+    let items = media_item::find_by_library_id_paginated(
+        &db,
+        &media_item::FindPaginated {
+            library_id,
+            offset,
+            limit,
+        },
+    )
+    .await?;
 
     // Fetch effective metadata for all items in a single batch round-trip
     // (2 queries) instead of N+1 per-item queries.
@@ -155,10 +165,12 @@ pub async fn get_library_items(
     }
 
     Ok(Json(PaginatedItemsResponse::from_items(
-        item_responses,
-        total,
-        offset,
-        limit,
+        PaginatedItemsParams {
+            items: item_responses,
+            total,
+            offset,
+            limit,
+        },
     )))
 }
 

@@ -72,34 +72,37 @@ pub async fn find_by_id(pool: &SqlitePool, id: i64) -> Result<User, ModelError> 
     .ok_or_else(|| ModelError::UserNotFound(id.to_string()))
 }
 
+/// Fields for updating an existing user.
+#[derive(Debug, Clone)]
+pub struct UpdateUser {
+    pub id: i64,
+    pub display_name: Option<String>,
+    pub is_admin: bool,
+}
+
 /// Update a user's display_name and is_admin flag by id.
 /// Returns `UserNotFound` if no user with the given id exists.
-pub async fn update(
-    pool: &SqlitePool,
-    id: i64,
-    display_name: Option<String>,
-    is_admin: bool,
-) -> Result<User, ModelError> {
-    let is_admin_int: i64 = if is_admin { 1 } else { 0 };
+pub async fn update(pool: &SqlitePool, params: &UpdateUser) -> Result<User, ModelError> {
+    let is_admin_int: i64 = if params.is_admin { 1 } else { 0 };
     let now = crate::util::now_secs()?;
 
     let rows = sqlx::query(
         "UPDATE users SET display_name = ?1, is_admin = ?2, updated_at = ?3 WHERE id = ?4",
     )
-    .bind(&display_name)
+    .bind(&params.display_name)
     .bind(is_admin_int)
     .bind(now)
-    .bind(id)
+    .bind(params.id)
     .execute(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))?
     .rows_affected();
 
     if rows == 0 {
-        return Err(ModelError::UserNotFound(id.to_string()));
+        return Err(ModelError::UserNotFound(params.id.to_string()));
     }
 
-    find_by_id(pool, id).await
+    find_by_id(pool, params.id).await
 }
 
 /// Delete a user by id.
@@ -250,9 +253,16 @@ mod tests {
         // Wait a full second so the seconds-precision updated_at advances.
         tokio::time::sleep(std::time::Duration::from_secs(1)).await;
 
-        let updated = update(&pool, user.id, Some("Carol Davies".to_owned()), true)
-            .await
-            .expect("update should succeed");
+        let updated = update(
+            &pool,
+            &UpdateUser {
+                id: user.id,
+                display_name: Some("Carol Davies".to_owned()),
+                is_admin: true,
+            },
+        )
+        .await
+        .expect("update should succeed");
 
         assert_eq!(updated.id, user.id);
         assert_eq!(updated.username, "carol");
@@ -275,9 +285,16 @@ mod tests {
     async fn update_nonexistent_returns_not_found() {
         let pool = test_support::test_pool().await;
 
-        let err = update(&pool, 99999, None, false)
-            .await
-            .expect_err("expected UserNotFound");
+        let err = update(
+            &pool,
+            &UpdateUser {
+                id: 99999,
+                display_name: None,
+                is_admin: false,
+            },
+        )
+        .await
+        .expect_err("expected UserNotFound");
 
         assert_eq!(err, ModelError::UserNotFound("99999".to_owned()));
     }

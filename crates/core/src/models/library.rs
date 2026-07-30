@@ -140,34 +140,37 @@ pub async fn find_all(pool: &SqlitePool) -> Result<Vec<Library>, ModelError> {
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
+/// Fields for updating an existing library.
+#[derive(Debug, Clone)]
+pub struct UpdateLibrary {
+    pub id: i64,
+    pub name: String,
+    pub r#type: LibraryType,
+}
+
 /// Update a library's name and type, returning the updated row.
 ///
 /// Returns `ModelError::LibraryNotFound` if no library with the given id exists.
-pub async fn update(
-    pool: &SqlitePool,
-    id: i64,
-    name: &str,
-    r#type: LibraryType,
-) -> Result<Library, ModelError> {
+pub async fn update(pool: &SqlitePool, params: &UpdateLibrary) -> Result<Library, ModelError> {
     let now = now_or_err()?;
-    let type_str = r#type.as_str();
+    let type_str = params.r#type.as_str();
 
     let rows_affected =
         sqlx::query("UPDATE libraries SET name = ?1, type = ?2, updated_at = ?3 WHERE id = ?4")
-            .bind(name)
+            .bind(&params.name)
             .bind(type_str)
             .bind(now)
-            .bind(id)
+            .bind(params.id)
             .execute(pool)
             .await
             .map_err(|e| ModelError::DatabaseError(e.to_string()))?
             .rows_affected();
 
     if rows_affected == 0 {
-        return Err(ModelError::LibraryNotFound(id.to_string()));
+        return Err(ModelError::LibraryNotFound(params.id.to_string()));
     }
 
-    find_by_id(pool, id).await
+    find_by_id(pool, params.id).await
 }
 
 /// Delete a library by its id.
@@ -345,9 +348,16 @@ mod tests {
         .await
         .expect("insert library");
 
-        let updated = update(&pool, lib.id, "Films", LibraryType::Other)
-            .await
-            .expect("update library");
+        let updated = update(
+            &pool,
+            &UpdateLibrary {
+                id: lib.id,
+                name: "Films".to_owned(),
+                r#type: LibraryType::Other,
+            },
+        )
+        .await
+        .expect("update library");
 
         assert_eq!(updated.id, lib.id);
         assert_eq!(updated.name, "Films");
@@ -365,9 +375,16 @@ mod tests {
     async fn update_nonexistent_library_returns_not_found() {
         let pool = test_support::test_pool().await;
 
-        let err = update(&pool, 9999, "Ghost", LibraryType::Music)
-            .await
-            .expect_err("should fail");
+        let err = update(
+            &pool,
+            &UpdateLibrary {
+                id: 9999,
+                name: "Ghost".to_owned(),
+                r#type: LibraryType::Music,
+            },
+        )
+        .await
+        .expect_err("should fail");
 
         assert!(
             matches!(&err, ModelError::LibraryNotFound(id) if id == "9999"),
