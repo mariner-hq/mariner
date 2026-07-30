@@ -217,6 +217,8 @@ mod tests {
                 path: path.to_owned(),
                 size,
                 mtime: t,
+                season_id: None,
+                episode_number: None,
                 created_at: t,
                 updated_at: t,
             },
