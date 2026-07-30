@@ -167,6 +167,20 @@ pub struct TmdbProvider {
     base_url: Option<String>,
 }
 
+/// Configuration for [`TmdbProvider::with_mock_base`].
+///
+/// Bundle the three required parameters into a single struct so the
+/// constructor stays at two parameters (ADR-020).
+#[cfg(test)]
+pub struct MockBaseConfig {
+    /// TMDb API Read Access Token (Bearer token).
+    pub access_token: String,
+    /// HTTP client (typically pointed at a mock server).
+    pub client: HttpClient,
+    /// Override API base URL (e.g. `mock_server.uri() + "/3"`).
+    pub base_url: String,
+}
+
 impl TmdbProvider {
     /// Create a new `TmdbProvider` with the given TMDb API Read Access Token.
     ///
@@ -201,11 +215,11 @@ impl TmdbProvider {
 
     /// Create a `TmdbProvider` pointed at a mock server URL — test only.
     #[cfg(test)]
-    pub fn with_mock_base(access_token: String, client: HttpClient, base_url: String) -> Self {
+    pub fn with_mock_base(config: MockBaseConfig) -> Self {
         Self {
-            client,
-            access_token,
-            base_url: Some(base_url),
+            client: config.client,
+            access_token: config.access_token,
+            base_url: Some(config.base_url),
         }
     }
 
@@ -581,7 +595,11 @@ mod tests {
             .build()
             .expect("test client should build");
         let base = format!("{}/3", server.uri());
-        let provider = TmdbProvider::with_mock_base("test-token".into(), client, base);
+        let provider = TmdbProvider::with_mock_base(MockBaseConfig {
+            access_token: "test-token".into(),
+            client,
+            base_url: base,
+        });
         (server, provider)
     }
 

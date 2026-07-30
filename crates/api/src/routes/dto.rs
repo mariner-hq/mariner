@@ -140,14 +140,22 @@ impl ItemResponse {
     }
 }
 
+/// Parameters for building a paginated items response.
+pub struct PaginatedItemsParams {
+    pub items: Vec<ItemResponse>,
+    pub total: i64,
+    pub offset: i64,
+    pub limit: i64,
+}
+
 impl PaginatedItemsResponse {
     /// Build a paginated response from the items list and pagination metadata.
-    pub fn from_items(items: Vec<ItemResponse>, total: i64, offset: i64, limit: i64) -> Self {
+    pub fn from_items(params: PaginatedItemsParams) -> Self {
         PaginatedItemsResponse {
-            items,
-            total,
-            offset,
-            limit,
+            items: params.items,
+            total: params.total,
+            offset: params.offset,
+            limit: params.limit,
         }
     }
 }

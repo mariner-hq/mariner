@@ -5,7 +5,7 @@
 //! metadata providers (TMDb/TVDb/MusicBrainz). See MAR-015.
 
 use crate::error::ApiError;
-use crate::routes::dto::{ItemResponse, PaginatedItemsResponse};
+use crate::routes::dto::{ItemResponse, PaginatedItemsParams, PaginatedItemsResponse};
 use axum::extract::{Query, State};
 use axum::Json;
 use mariner_core::models::media_item;
@@ -77,19 +77,31 @@ pub async fn global_search(
     // Empty query returns empty results — not an error.
     if params.q.trim().is_empty() {
         return Ok(Json(PaginatedItemsResponse::from_items(
-            Vec::new(),
-            0,
-            offset,
-            limit,
+            PaginatedItemsParams {
+                items: Vec::new(),
+                total: 0,
+                offset,
+                limit,
+            },
         )));
     }
 
     let media_type = params.r#type.as_deref();
 
     // Run count and results queries in parallel.
+    let count_params = media_item::CountSearchByTitle {
+        query: &params.q,
+        media_type,
+    };
+    let search_params = media_item::SearchByTitle {
+        query: &params.q,
+        media_type,
+        offset,
+        limit,
+    };
     let (total, items) = tokio::try_join!(
-        media_item::count_search_by_title(&db, &params.q, media_type),
-        media_item::search_by_title(&db, &params.q, media_type, offset, limit),
+        media_item::count_search_by_title(&db, &count_params),
+        media_item::search_by_title(&db, &search_params),
     )?;
 
     // Fetch effective metadata for all results in a single batch round-trip.
@@ -103,10 +115,12 @@ pub async fn global_search(
     }
 
     Ok(Json(PaginatedItemsResponse::from_items(
-        item_responses,
-        total,
-        offset,
-        limit,
+        PaginatedItemsParams {
+            items: item_responses,
+            total,
+            offset,
+            limit,
+        },
     )))
 }
 

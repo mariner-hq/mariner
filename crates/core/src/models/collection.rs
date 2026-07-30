@@ -88,26 +88,36 @@ pub async fn find_by_owner_id(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
+/// Parameters for updating a collection's name.
+#[derive(Debug, Clone)]
+pub struct UpdateCollectionName {
+    pub id: i64,
+    pub name: String,
+}
+
 /// Update a collection's name, returning the updated row.
 ///
 /// Returns `CollectionNotFound` if no collection with the given id exists.
-pub async fn update_name(pool: &SqlitePool, id: i64, name: &str) -> Result<Collection, ModelError> {
+pub async fn update_name(
+    pool: &SqlitePool,
+    params: &UpdateCollectionName,
+) -> Result<Collection, ModelError> {
     let now = crate::util::now_secs()?;
 
     let rows = sqlx::query("UPDATE collections SET name = ?1, updated_at = ?2 WHERE id = ?3")
-        .bind(name)
+        .bind(&params.name)
         .bind(now)
-        .bind(id)
+        .bind(params.id)
         .execute(pool)
         .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?
         .rows_affected();
 
     if rows == 0 {
-        return Err(ModelError::CollectionNotFound(id.to_string()));
+        return Err(ModelError::CollectionNotFound(params.id.to_string()));
     }
 
-    find_by_id(pool, id).await
+    find_by_id(pool, params.id).await
 }
 
 /// Delete a collection by its id.
@@ -160,17 +170,23 @@ pub async fn add_item(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
+/// Parameters for removing an item from a collection.
+#[derive(Debug, Clone)]
+pub struct RemoveCollectionItem {
+    pub collection_id: i64,
+    pub media_item_id: i64,
+}
+
 /// Remove a media item from a collection by its id.
 ///
 /// Idempotent — returns `Ok(())` even if the row does not exist.
 pub async fn remove_item(
     pool: &SqlitePool,
-    collection_id: i64,
-    media_item_id: i64,
+    params: &RemoveCollectionItem,
 ) -> Result<(), ModelError> {
     sqlx::query("DELETE FROM collection_items WHERE collection_id = ?1 AND media_item_id = ?2")
-        .bind(collection_id)
-        .bind(media_item_id)
+        .bind(params.collection_id)
+        .bind(params.media_item_id)
         .execute(pool)
         .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
@@ -178,22 +194,28 @@ pub async fn remove_item(
     Ok(())
 }
 
+/// Parameters for updating an item's position in a collection.
+#[derive(Debug, Clone)]
+pub struct UpdateItemPosition {
+    pub collection_id: i64,
+    pub media_item_id: i64,
+    pub position: i64,
+}
+
 /// Update the position of a media item within a collection.
 ///
 /// Returns `Ok(())` even if the row does not exist (idempotent).
 pub async fn update_item_position(
     pool: &SqlitePool,
-    collection_id: i64,
-    media_item_id: i64,
-    position: i64,
+    params: &UpdateItemPosition,
 ) -> Result<(), ModelError> {
     sqlx::query(
         "UPDATE collection_items SET position = ?1 \
          WHERE collection_id = ?2 AND media_item_id = ?3",
     )
-    .bind(position)
-    .bind(collection_id)
-    .bind(media_item_id)
+    .bind(params.position)
+    .bind(params.collection_id)
+    .bind(params.media_item_id)
     .execute(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
@@ -230,6 +252,13 @@ pub async fn count_items_by_collection_id(
     Ok(row.0)
 }
 
+/// Parameters for reordering items in a collection.
+#[derive(Debug, Clone)]
+pub struct ReorderItems<'a> {
+    pub collection_id: i64,
+    pub ordering: &'a [(i64, i64)],
+}
+
 /// Reorder items in a collection by replacing the position of each item.
 ///
 /// Takes a slice of (media_item_id, new_position) pairs. Each pair is
@@ -241,12 +270,8 @@ pub async fn count_items_by_collection_id(
 /// nonexistent id, silently passes through — the UPDATE matches zero rows
 /// and the transaction commits successfully. This is intentional:
 /// caller-level validation belongs in the HTTP layer, not the repository.
-pub async fn reorder_items(
-    pool: &SqlitePool,
-    collection_id: i64,
-    ordering: &[(i64, i64)],
-) -> Result<(), ModelError> {
-    if ordering.is_empty() {
+pub async fn reorder_items(pool: &SqlitePool, params: ReorderItems<'_>) -> Result<(), ModelError> {
+    if params.ordering.is_empty() {
         return Ok(());
     }
 
@@ -255,13 +280,13 @@ pub async fn reorder_items(
         .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
 
-    for (media_item_id, position) in ordering {
+    for (media_item_id, position) in params.ordering {
         sqlx::query(
             "UPDATE collection_items SET position = ?1 \
              WHERE collection_id = ?2 AND media_item_id = ?3",
         )
         .bind(position)
-        .bind(collection_id)
+        .bind(params.collection_id)
         .bind(media_item_id)
         .execute(&mut *tx)
         .await
@@ -461,9 +486,15 @@ mod tests {
 
         tokio::time::sleep(std::time::Duration::from_secs(1)).await;
 
-        let updated = update_name(&ctx.pool, col.id, "New Name")
-            .await
-            .expect("update_name");
+        let updated = update_name(
+            &ctx.pool,
+            &UpdateCollectionName {
+                id: col.id,
+                name: "New Name".to_owned(),
+            },
+        )
+        .await
+        .expect("update_name");
 
         assert_eq!(updated.id, col.id);
         assert_eq!(updated.name, "New Name");
@@ -481,9 +512,15 @@ mod tests {
     async fn update_nonexistent_collection_returns_not_found() {
         let ctx = setup().await;
 
-        let err = update_name(&ctx.pool, 9999, "Ghost")
-            .await
-            .expect_err("should fail");
+        let err = update_name(
+            &ctx.pool,
+            &UpdateCollectionName {
+                id: 9999,
+                name: "Ghost".to_owned(),
+            },
+        )
+        .await
+        .expect_err("should fail");
 
         assert!(
             matches!(&err, ModelError::CollectionNotFound(id) if id == "9999"),
@@ -672,9 +709,15 @@ mod tests {
         .expect("add item");
 
         // Remove the item.
-        remove_item(&ctx.pool, col.id, media_item_id)
-            .await
-            .expect("remove item");
+        remove_item(
+            &ctx.pool,
+            &RemoveCollectionItem {
+                collection_id: col.id,
+                media_item_id,
+            },
+        )
+        .await
+        .expect("remove item");
 
         // Verify the collection is now empty.
         let items = find_items_by_collection_id(&ctx.pool, col.id)
@@ -700,7 +743,14 @@ mod tests {
         .expect("insert collection");
 
         // Removing a non-existent item should not error.
-        let result = remove_item(&ctx.pool, col.id, 9999).await;
+        let result = remove_item(
+            &ctx.pool,
+            &RemoveCollectionItem {
+                collection_id: col.id,
+                media_item_id: 9999,
+            },
+        )
+        .await;
         assert!(
             result.is_ok(),
             "removing a non-existent item should be idempotent"
@@ -724,7 +774,15 @@ mod tests {
         .expect("insert collection");
 
         // Updating a position on a non-existent item should not error.
-        let result = update_item_position(&ctx.pool, col.id, 9999, 42).await;
+        let result = update_item_position(
+            &ctx.pool,
+            &UpdateItemPosition {
+                collection_id: col.id,
+                media_item_id: 9999,
+                position: 42,
+            },
+        )
+        .await;
         assert!(
             result.is_ok(),
             "update_item_position on a non-existent row should be idempotent"
@@ -774,12 +832,26 @@ mod tests {
         .expect("add item B");
 
         // Swap positions: A → 1, B → 0.
-        update_item_position(&ctx.pool, col.id, item_a, 1)
-            .await
-            .expect("update position A");
-        update_item_position(&ctx.pool, col.id, item_b, 0)
-            .await
-            .expect("update position B");
+        update_item_position(
+            &ctx.pool,
+            &UpdateItemPosition {
+                collection_id: col.id,
+                media_item_id: item_a,
+                position: 1,
+            },
+        )
+        .await
+        .expect("update position A");
+        update_item_position(
+            &ctx.pool,
+            &UpdateItemPosition {
+                collection_id: col.id,
+                media_item_id: item_b,
+                position: 0,
+            },
+        )
+        .await
+        .expect("update position B");
 
         let items = find_items_by_collection_id(&ctx.pool, col.id)
             .await
@@ -849,9 +921,15 @@ mod tests {
         .expect("add C");
 
         // Reverse order: C→0, B→1, A→2.
-        reorder_items(&ctx.pool, col.id, &[(item_c, 0), (item_b, 1), (item_a, 2)])
-            .await
-            .expect("reorder items");
+        reorder_items(
+            &ctx.pool,
+            ReorderItems {
+                collection_id: col.id,
+                ordering: &[(item_c, 0), (item_b, 1), (item_a, 2)],
+            },
+        )
+        .await
+        .expect("reorder items");
 
         let items = find_items_by_collection_id(&ctx.pool, col.id)
             .await

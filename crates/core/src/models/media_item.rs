@@ -104,23 +104,31 @@ pub async fn find_by_id(pool: &SqlitePool, id: i64) -> Result<MediaItem, ModelEr
     .ok_or_else(|| ModelError::MediaItemNotFound(id.to_string()))
 }
 
+/// Parameters for finding a media item by path and library.
+#[derive(Debug, Clone)]
+pub struct FindByPathAndLibrary {
+    pub path: String,
+    pub library_id: i64,
+}
+
 /// Find a media item by its path and library id (used after insert to retrieve the row).
 pub async fn find_by_path_and_library(
     pool: &SqlitePool,
-    path: &str,
-    library_id: i64,
+    params: &FindByPathAndLibrary,
 ) -> Result<MediaItem, ModelError> {
     sqlx::query_as::<_, MediaItem>(
         "SELECT id, library_id, path, size, mtime, missing_since, season_id, \
                 episode_number, album_id, track_number, created_at, updated_at \
          FROM media_items WHERE path = ?1 AND library_id = ?2",
     )
-    .bind(path)
-    .bind(library_id)
+    .bind(&params.path)
+    .bind(params.library_id)
     .fetch_optional(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))?
-    .ok_or_else(|| ModelError::MediaItemNotFound(format!("{path} in library {library_id}")))
+    .ok_or_else(|| {
+        ModelError::MediaItemNotFound(format!("{} in library {}", params.path, params.library_id))
+    })
 }
 
 /// Thin struct for the scanner's preload step — carries the fields needed
@@ -180,21 +188,27 @@ pub async fn find_by_library_id(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
+/// Parameters for paginated media item queries.
+#[derive(Debug, Clone)]
+pub struct FindPaginated {
+    pub library_id: i64,
+    pub offset: i64,
+    pub limit: i64,
+}
+
 /// Find media items in a library with offset/limit pagination, ordered by path.
 pub async fn find_by_library_id_paginated(
     pool: &SqlitePool,
-    library_id: i64,
-    offset: i64,
-    limit: i64,
+    params: &FindPaginated,
 ) -> Result<Vec<MediaItem>, ModelError> {
     sqlx::query_as::<_, MediaItem>(
         "SELECT id, library_id, path, size, mtime, missing_since, season_id, \
                 episode_number, album_id, track_number, created_at, updated_at \
          FROM media_items WHERE library_id = ?1 ORDER BY path LIMIT ?2 OFFSET ?3",
     )
-    .bind(library_id)
-    .bind(limit)
-    .bind(offset)
+    .bind(params.library_id)
+    .bind(params.limit)
+    .bind(params.offset)
     .fetch_all(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
@@ -240,6 +254,15 @@ pub async fn counts_by_library_ids(
     Ok(rows.into_iter().collect())
 }
 
+/// Parameters for title-based search.
+#[derive(Debug, Clone)]
+pub struct SearchByTitle<'a> {
+    pub query: &'a str,
+    pub media_type: Option<&'a str>,
+    pub offset: i64,
+    pub limit: i64,
+}
+
 /// Search media items by title substring, optionally filtered by library type.
 ///
 /// Joins through `media_metadata` and `libraries` to match against the
@@ -247,10 +270,7 @@ pub async fn counts_by_library_ids(
 /// `LIKE '%query%'` matching — not FTS5 (deferred to a future task).
 pub async fn search_by_title(
     pool: &SqlitePool,
-    query: &str,
-    media_type: Option<&str>,
-    offset: i64,
-    limit: i64,
+    params: &SearchByTitle<'_>,
 ) -> Result<Vec<MediaItem>, ModelError> {
     sqlx::query_as::<_, MediaItem>(
         "SELECT mi.id, mi.library_id, mi.path, mi.size, mi.mtime, \
@@ -265,20 +285,26 @@ pub async fn search_by_title(
          ORDER BY mm.title \
          LIMIT ?3 OFFSET ?4",
     )
-    .bind(query)
-    .bind(media_type)
-    .bind(limit)
-    .bind(offset)
+    .bind(params.query)
+    .bind(params.media_type)
+    .bind(params.limit)
+    .bind(params.offset)
     .fetch_all(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
+/// Parameters for counting search results by title.
+#[derive(Debug, Clone)]
+pub struct CountSearchByTitle<'a> {
+    pub query: &'a str,
+    pub media_type: Option<&'a str>,
+}
+
 /// Count media items matching a title search, optionally filtered by library type.
 pub async fn count_search_by_title(
     pool: &SqlitePool,
-    query: &str,
-    media_type: Option<&str>,
+    params: &CountSearchByTitle<'_>,
 ) -> Result<i64, ModelError> {
     let row: (i64,) = sqlx::query_as(
         "SELECT COUNT(*) \
@@ -288,8 +314,8 @@ pub async fn count_search_by_title(
          WHERE mm.title LIKE '%' || ?1 || '%' \
            AND (?2 IS NULL OR l.type = ?2)",
     )
-    .bind(query)
-    .bind(media_type)
+    .bind(params.query)
+    .bind(params.media_type)
     .fetch_one(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
@@ -335,6 +361,14 @@ pub async fn find_with_library_by_id(
     .ok_or_else(|| ModelError::MediaItemNotFound(id.to_string()))
 }
 
+/// Parameters for updating size and mtime of a media item.
+#[derive(Debug, Clone)]
+pub struct UpdateSizeMtime {
+    pub id: i64,
+    pub size: i64,
+    pub mtime: i64,
+}
+
 /// Update only the size, mtime, and updated_at of a media item.
 ///
 /// Used by the scanner when a file's size or mtime has changed (MAR-005).
@@ -344,9 +378,7 @@ pub async fn find_with_library_by_id(
 /// overrides survive a routine mtime change.
 pub async fn update_size_mtime(
     pool: &SqlitePool,
-    id: i64,
-    size: i64,
-    mtime: i64,
+    params: &UpdateSizeMtime,
 ) -> Result<MediaItem, ModelError> {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -355,42 +387,48 @@ pub async fn update_size_mtime(
 
     let result =
         sqlx::query("UPDATE media_items SET size = ?1, mtime = ?2, updated_at = ?3 WHERE id = ?4")
-            .bind(size)
-            .bind(mtime)
+            .bind(params.size)
+            .bind(params.mtime)
             .bind(now)
-            .bind(id)
+            .bind(params.id)
             .execute(pool)
             .await
             .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
 
     if result.rows_affected() == 0 {
-        return Err(ModelError::MediaItemNotFound(id.to_string()));
+        return Err(ModelError::MediaItemNotFound(params.id.to_string()));
     }
 
-    find_by_id(pool, id).await
+    find_by_id(pool, params.id).await
+}
+
+/// Parameters for marking a media item as missing.
+#[derive(Debug, Clone)]
+pub struct MarkMissing {
+    pub id: i64,
+    pub missing_since: i64,
 }
 
 /// Set `missing_since` on a media item. Called by the scanner when a
 /// previously-known file is no longer found on disk.
 pub async fn mark_missing(
     pool: &SqlitePool,
-    id: i64,
-    missing_since: i64,
+    params: &MarkMissing,
 ) -> Result<MediaItem, ModelError> {
     let result =
         sqlx::query("UPDATE media_items SET missing_since = ?1, updated_at = ?2 WHERE id = ?3")
-            .bind(missing_since)
-            .bind(missing_since)
-            .bind(id)
+            .bind(params.missing_since)
+            .bind(params.missing_since)
+            .bind(params.id)
             .execute(pool)
             .await
             .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
 
     if result.rows_affected() == 0 {
-        return Err(ModelError::MediaItemNotFound(id.to_string()));
+        return Err(ModelError::MediaItemNotFound(params.id.to_string()));
     }
 
-    find_by_id(pool, id).await
+    find_by_id(pool, params.id).await
 }
 
 /// Clear `missing_since` back to `NULL` (file has reappeared on disk).
@@ -417,14 +455,18 @@ pub async fn clear_missing(pool: &SqlitePool, id: i64) -> Result<MediaItem, Mode
     find_by_id(pool, id).await
 }
 
+/// Parameters for updating a media item's path/size/mtime.
+#[derive(Debug, Clone)]
+pub struct UpdateMediaItem {
+    pub id: i64,
+    pub path: String,
+    pub size: i64,
+    pub mtime: i64,
+}
+
 /// Update the size and mtime of a media item.
 /// Returns the updated row on success, or `MediaItemNotFound` if no row matches.
-pub async fn update(
-    pool: &SqlitePool,
-    id: i64,
-    size: i64,
-    mtime: i64,
-) -> Result<MediaItem, ModelError> {
+pub async fn update(pool: &SqlitePool, params: &UpdateMediaItem) -> Result<MediaItem, ModelError> {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_err(|e| ModelError::DatabaseError(format!("system clock error: {e}")))?
@@ -432,19 +474,19 @@ pub async fn update(
 
     let result =
         sqlx::query("UPDATE media_items SET size = ?1, mtime = ?2, updated_at = ?3 WHERE id = ?4")
-            .bind(size)
-            .bind(mtime)
+            .bind(params.size)
+            .bind(params.mtime)
             .bind(now)
-            .bind(id)
+            .bind(params.id)
             .execute(pool)
             .await
             .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
 
     if result.rows_affected() == 0 {
-        return Err(ModelError::MediaItemNotFound(id.to_string()));
+        return Err(ModelError::MediaItemNotFound(params.id.to_string()));
     }
 
-    find_by_id(pool, id).await
+    find_by_id(pool, params.id).await
 }
 
 /// Delete a media item by its id.
@@ -752,13 +794,19 @@ pub async fn clear_missing_batch(pool: &SqlitePool, ids: &[i64]) -> Result<(), M
     Ok(())
 }
 
+/// Parameters for batch-marking media items as missing.
+#[derive(Debug, Clone)]
+pub struct MarkMissingBatch<'a> {
+    pub ids: &'a [i64],
+    pub missing_since: i64,
+}
+
 /// Bulk-set `missing_since` for many media items (files gone missing).
 pub async fn mark_missing_batch(
     pool: &SqlitePool,
-    ids: &[i64],
-    missing_since: i64,
+    params: MarkMissingBatch<'_>,
 ) -> Result<(), ModelError> {
-    if ids.is_empty() {
+    if params.ids.is_empty() {
         return Ok(());
     }
 
@@ -767,10 +815,10 @@ pub async fn mark_missing_batch(
         .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
 
-    for id in ids {
+    for id in params.ids {
         sqlx::query("UPDATE media_items SET missing_since = ?1, updated_at = ?2 WHERE id = ?3")
-            .bind(missing_since)
-            .bind(missing_since)
+            .bind(params.missing_since)
+            .bind(params.missing_since)
             .bind(id)
             .execute(&mut *tx)
             .await
@@ -1063,9 +1111,15 @@ mod tests {
         .await
         .expect("insert media item");
 
-        let found = find_by_path_and_library(&pool, "/movies/test.mkv", lib.id)
-            .await
-            .expect("should find by path and library");
+        let found = find_by_path_and_library(
+            &pool,
+            &FindByPathAndLibrary {
+                path: "/movies/test.mkv".to_owned(),
+                library_id: lib.id,
+            },
+        )
+        .await
+        .expect("should find by path and library");
 
         assert_eq!(found.id, item.id);
         assert_eq!(found.path, "/movies/test.mkv");
@@ -1076,9 +1130,15 @@ mod tests {
     async fn find_by_path_and_library_sad_not_found() {
         let pool = test_support::test_pool().await;
 
-        let err = find_by_path_and_library(&pool, "/nonexistent/path.mkv", 999)
-            .await
-            .expect_err("should return MediaItemNotFound");
+        let err = find_by_path_and_library(
+            &pool,
+            &FindByPathAndLibrary {
+                path: "/nonexistent/path.mkv".to_owned(),
+                library_id: 999,
+            },
+        )
+        .await
+        .expect_err("should return MediaItemNotFound");
 
         assert!(
             matches!(&err, ModelError::MediaItemNotFound(_)),
@@ -1220,9 +1280,17 @@ mod tests {
         let new_size = 600_000_000;
         let new_mtime = t + 3600;
 
-        let updated = update(&pool, item.id, new_size, new_mtime)
-            .await
-            .expect("update should succeed");
+        let updated = update(
+            &pool,
+            &UpdateMediaItem {
+                id: item.id,
+                path: item.path.clone(),
+                size: new_size,
+                mtime: new_mtime,
+            },
+        )
+        .await
+        .expect("update should succeed");
 
         assert_eq!(updated.id, item.id);
         assert_eq!(updated.size, new_size);
@@ -1235,9 +1303,17 @@ mod tests {
         let pool = test_support::test_pool().await;
         let t = test_support::now_secs();
 
-        let err = update(&pool, 99999, 100, t)
-            .await
-            .expect_err("should return MediaItemNotFound");
+        let err = update(
+            &pool,
+            &UpdateMediaItem {
+                id: 99999,
+                path: String::new(),
+                size: 100,
+                mtime: t,
+            },
+        )
+        .await
+        .expect_err("should return MediaItemNotFound");
 
         assert!(
             matches!(&err, ModelError::MediaItemNotFound(_)),
@@ -1368,16 +1444,32 @@ mod tests {
         .expect("insert metadata");
 
         // Substring match
-        let results = search_by_title(&pool, "incept", None, 0, 20)
-            .await
-            .expect("search");
+        let results = search_by_title(
+            &pool,
+            &SearchByTitle {
+                query: "incept",
+                media_type: None,
+                offset: 0,
+                limit: 20,
+            },
+        )
+        .await
+        .expect("search");
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].id, item.id);
 
         // No match
-        let empty = search_by_title(&pool, "zzzznomatch", None, 0, 20)
-            .await
-            .expect("search");
+        let empty = search_by_title(
+            &pool,
+            &SearchByTitle {
+                query: "zzzznomatch",
+                media_type: None,
+                offset: 0,
+                limit: 20,
+            },
+        )
+        .await
+        .expect("search");
         assert!(empty.is_empty());
     }
 
@@ -1491,22 +1583,46 @@ mod tests {
         .expect("insert tv metadata");
 
         // Without filter: both
-        let all = search_by_title(&pool, "Shared", None, 0, 20)
-            .await
-            .expect("search all");
+        let all = search_by_title(
+            &pool,
+            &SearchByTitle {
+                query: "Shared",
+                media_type: None,
+                offset: 0,
+                limit: 20,
+            },
+        )
+        .await
+        .expect("search all");
         assert_eq!(all.len(), 2);
 
         // With movie filter
-        let movies = search_by_title(&pool, "Shared", Some("movie"), 0, 20)
-            .await
-            .expect("search movies");
+        let movies = search_by_title(
+            &pool,
+            &SearchByTitle {
+                query: "Shared",
+                media_type: Some("movie"),
+                offset: 0,
+                limit: 20,
+            },
+        )
+        .await
+        .expect("search movies");
         assert_eq!(movies.len(), 1);
         assert_eq!(movies[0].id, movie_item.id);
 
         // With tv filter
-        let tv = search_by_title(&pool, "Shared", Some("tv"), 0, 20)
-            .await
-            .expect("search tv");
+        let tv = search_by_title(
+            &pool,
+            &SearchByTitle {
+                query: "Shared",
+                media_type: Some("tv"),
+                offset: 0,
+                limit: 20,
+            },
+        )
+        .await
+        .expect("search tv");
         assert_eq!(tv.len(), 1);
         assert_eq!(tv[0].id, tv_item.id);
     }
@@ -1571,15 +1687,31 @@ mod tests {
         }
 
         // First page: limit=2
-        let page1 = search_by_title(&pool, "Page", None, 0, 2)
-            .await
-            .expect("search page1");
+        let page1 = search_by_title(
+            &pool,
+            &SearchByTitle {
+                query: "Page",
+                media_type: None,
+                offset: 0,
+                limit: 2,
+            },
+        )
+        .await
+        .expect("search page1");
         assert_eq!(page1.len(), 2);
 
         // Second page: offset=2, limit=2
-        let page2 = search_by_title(&pool, "Page", None, 2, 2)
-            .await
-            .expect("search page2");
+        let page2 = search_by_title(
+            &pool,
+            &SearchByTitle {
+                query: "Page",
+                media_type: None,
+                offset: 2,
+                limit: 2,
+            },
+        )
+        .await
+        .expect("search page2");
         assert_eq!(page2.len(), 1);
     }
 
@@ -1642,14 +1774,26 @@ mod tests {
             .expect("insert metadata");
         }
 
-        let count = count_search_by_title(&pool, "Count", None)
-            .await
-            .expect("count");
+        let count = count_search_by_title(
+            &pool,
+            &CountSearchByTitle {
+                query: "Count",
+                media_type: None,
+            },
+        )
+        .await
+        .expect("count");
         assert_eq!(count, 2);
 
-        let count_no_match = count_search_by_title(&pool, "Nonexistent", None)
-            .await
-            .expect("count no match");
+        let count_no_match = count_search_by_title(
+            &pool,
+            &CountSearchByTitle {
+                query: "Nonexistent",
+                media_type: None,
+            },
+        )
+        .await
+        .expect("count no match");
         assert_eq!(count_no_match, 0);
     }
 

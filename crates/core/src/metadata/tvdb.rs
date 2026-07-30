@@ -179,6 +179,36 @@ pub struct TvdbProvider {
     base_url: Option<String>,
 }
 
+/// Configuration for [`TvdbProvider::with_client_token`].
+///
+/// Bundle the three required parameters into a single struct so the
+/// constructor stays at two parameters (ADR-020).
+pub struct ClientTokenConfig {
+    /// TVDb API key — kept for re-login if the token expires.
+    pub api_key: String,
+    /// HTTP client (typically pointed at a mock server).
+    pub client: HttpClient,
+    /// Pre-set bearer token (e.g. for tests that shouldn't hit the real
+    /// login endpoint).
+    pub token: String,
+}
+
+/// Configuration for [`TvdbProvider::with_mock_base`].
+///
+/// Bundle the four required parameters into a single struct so the
+/// constructor stays at two parameters (ADR-020).
+#[cfg(test)]
+pub struct TvdbMockBaseConfig {
+    /// TVDb API key — kept for re-login if the token expires.
+    pub api_key: String,
+    /// HTTP client (typically pointed at a mock server).
+    pub client: HttpClient,
+    /// Pre-set bearer token.
+    pub token: String,
+    /// Override API base URL (e.g. `mock_server.uri() + "/v4"`).
+    pub base_url: String,
+}
+
 impl TvdbProvider {
     /// Create a new `TvdbProvider` with the given TVDb API key.
     ///
@@ -202,11 +232,11 @@ impl TvdbProvider {
 
     /// Create a `TvdbProvider` with a custom HTTP client and a pre-set token
     /// (e.g. for tests that shouldn't hit the real login endpoint).
-    pub fn with_client_token(api_key: String, client: HttpClient, token: String) -> Self {
+    pub fn with_client_token(config: ClientTokenConfig) -> Self {
         Self {
-            client,
-            api_key,
-            token: Mutex::new(Some(token)),
+            client: config.client,
+            api_key: config.api_key,
+            token: Mutex::new(Some(config.token)),
             #[cfg(test)]
             base_url: None,
         }
@@ -214,17 +244,12 @@ impl TvdbProvider {
 
     /// Create a `TvdbProvider` pointed at a mock server URL — test only.
     #[cfg(test)]
-    pub fn with_mock_base(
-        api_key: String,
-        client: HttpClient,
-        token: String,
-        base_url: String,
-    ) -> Self {
+    pub fn with_mock_base(config: TvdbMockBaseConfig) -> Self {
         Self {
-            client,
-            api_key,
-            token: Mutex::new(Some(token)),
-            base_url: Some(base_url),
+            client: config.client,
+            api_key: config.api_key,
+            token: Mutex::new(Some(config.token)),
+            base_url: Some(config.base_url),
         }
     }
 
@@ -625,12 +650,12 @@ mod tests {
             .build()
             .expect("test client should build");
         let base = format!("{}/v4", server.uri());
-        let provider = TvdbProvider::with_mock_base(
-            "test-api-key".into(),
+        let provider = TvdbProvider::with_mock_base(TvdbMockBaseConfig {
+            api_key: "test-api-key".into(),
             client,
-            "test-bearer-token".into(),
-            base,
-        );
+            token: "test-bearer-token".into(),
+            base_url: base,
+        });
         (server, provider)
     }
 

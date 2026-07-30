@@ -167,14 +167,10 @@ async fn preload_scan_data(
 ///
 /// A single unreadable file or directory does not abort the whole scan —
 /// issues accumulate in the returned `ScanReport`.
-pub async fn scan_library(
-    library: &Library,
-    root_path: &Path,
-    pool: &SqlitePool,
-) -> Result<ScanReport, ScanError> {
+pub async fn scan_library(params: ScanLibraryParams<'_>) -> Result<ScanReport, ScanError> {
     // Validate the root path — `is_dir()` already implies existence.
-    if !root_path.is_dir() {
-        let reason = if root_path.exists() {
+    if !params.root_path.is_dir() {
+        let reason = if params.root_path.exists() {
             "not a directory"
         } else {
             "does not exist"
@@ -182,14 +178,14 @@ pub async fn scan_library(
         return Err(ScanError::InvalidLibraryPath {
             // Clone: moving library name into the error variant by value.
             // This is on the error path, so the allocation is irrelevant.
-            library_name: library.name.clone(),
-            path: root_path.to_string_lossy().to_string(),
+            library_name: params.library.name.clone(),
+            path: params.root_path.to_string_lossy().to_string(),
             reason: reason.to_owned(),
         });
     }
 
-    let extensions = matching_extensions(library.r#type);
-    let preloaded = preload_scan_data(pool, library.id).await?;
+    let extensions = matching_extensions(params.library.r#type);
+    let preloaded = preload_scan_data(params.pool, params.library.id).await?;
     let estimated_capacity = preloaded.len().max(512);
 
     let mut report = ScanReport {
@@ -207,13 +203,13 @@ pub async fn scan_library(
     let mut scanned_files: Vec<ScannedFile> = Vec::with_capacity(estimated_capacity);
     let mut seen: HashSet<String> = HashSet::with_capacity(estimated_capacity);
 
-    walk_directory(
-        root_path,
+    walk_directory(&mut WalkDirectoryParams {
+        root: params.root_path,
         extensions,
-        &mut scanned_files,
-        &mut seen,
-        &mut report,
-    )
+        scanned_files: &mut scanned_files,
+        seen: &mut seen,
+        report: &mut report,
+    })
     .await;
 
     // ── Phase 2: batch-process collected files against DB state ──────────
@@ -238,7 +234,7 @@ pub async fn scan_library(
         } else {
             // New file.
             to_insert.push(NewMediaItem {
-                library_id: library.id,
+                library_id: params.library.id,
                 path: sf.db_path.clone(),
                 size: sf.size,
                 mtime: sf.mtime,
@@ -254,7 +250,7 @@ pub async fn scan_library(
 
     // Execute batch operations (each manages its own transaction).
 
-    let inserted = crate::models::media_item::insert_batch(pool, &to_insert)
+    let inserted = crate::models::media_item::insert_batch(params.pool, &to_insert)
         .await
         .map_err(|e| ScanError::DatabaseError(e.to_string()))?;
     report.files_inserted = inserted as usize;
@@ -263,12 +259,12 @@ pub async fn scan_library(
     // (should be zero under normal operation, but INSERT OR IGNORE handles races).
     report.files_skipped += to_insert.len() - (inserted as usize);
 
-    crate::models::media_item::update_size_mtime_batch(pool, &to_update)
+    crate::models::media_item::update_size_mtime_batch(params.pool, &to_update)
         .await
         .map_err(|e| ScanError::DatabaseError(e.to_string()))?;
     report.files_updated = to_update.len();
 
-    crate::models::media_item::clear_missing_batch(pool, &reappeared_ids)
+    crate::models::media_item::clear_missing_batch(params.pool, &reappeared_ids)
         .await
         .map_err(|e| ScanError::DatabaseError(e.to_string()))?;
     report.files_reappeared = reappeared_ids.len();
@@ -281,12 +277,25 @@ pub async fn scan_library(
         }
     }
 
-    crate::models::media_item::mark_missing_batch(pool, &missing_ids, now)
-        .await
-        .map_err(|e| ScanError::DatabaseError(e.to_string()))?;
+    crate::models::media_item::mark_missing_batch(
+        params.pool,
+        crate::models::media_item::MarkMissingBatch {
+            ids: &missing_ids,
+            missing_since: now,
+        },
+    )
+    .await
+    .map_err(|e| ScanError::DatabaseError(e.to_string()))?;
     report.files_marked_missing = missing_ids.len();
 
     Ok(report)
+}
+
+/// Bundled parameters for [`scan_library`].
+pub struct ScanLibraryParams<'a> {
+    pub library: &'a Library,
+    pub root_path: &'a Path,
+    pub pool: &'a SqlitePool,
 }
 
 // ---------------------------------------------------------------------------
@@ -308,6 +317,15 @@ struct ScannedFile {
 // Directory walk
 // ---------------------------------------------------------------------------
 
+/// Bundled parameters for [`walk_directory`].
+struct WalkDirectoryParams<'a> {
+    root: &'a Path,
+    extensions: &'static [&'static str],
+    scanned_files: &'a mut Vec<ScannedFile>,
+    seen: &'a mut HashSet<String>,
+    report: &'a mut ScanReport,
+}
+
 /// Iterative DFS over the filesystem tree. Uses a `Vec`-based stack to
 /// avoid the boxing overhead of recursive async functions, and tracks
 /// canonicalised paths for symlink-only directories to detect loops.
@@ -315,15 +333,9 @@ struct ScannedFile {
 /// For regular (non-symlink) directories we skip the expensive
 /// `tokio::fs::canonicalize` call — it walks every path component with
 /// individual stat syscalls, which is painful over network filesystems.
-async fn walk_directory(
-    root: &Path,
-    extensions: &'static [&'static str],
-    scanned_files: &mut Vec<ScannedFile>,
-    seen: &mut HashSet<String>,
-    report: &mut ScanReport,
-) {
+async fn walk_directory(params: &mut WalkDirectoryParams<'_>) {
     let mut visited: HashSet<PathBuf> = HashSet::new();
-    let mut stack: Vec<PathBuf> = vec![root.to_path_buf()];
+    let mut stack: Vec<PathBuf> = vec![params.root.to_path_buf()];
 
     while let Some(dir) = stack.pop() {
         // Only resolve the canonical path if the directory is a symlink.
@@ -338,7 +350,11 @@ async fn walk_directory(
             match tokio::fs::canonicalize(&dir).await {
                 Ok(c) => c,
                 Err(e) => {
-                    record_issue(report, &dir, format!("cannot resolve symlink: {}", e));
+                    record_issue(
+                        params.report,
+                        &dir,
+                        format!("cannot resolve symlink: {}", e),
+                    );
                     continue;
                 }
             }
@@ -354,7 +370,7 @@ async fn walk_directory(
         let mut entries = match tokio::fs::read_dir(&dir).await {
             Ok(entries) => entries,
             Err(e) => {
-                record_issue(report, &dir, format!("cannot read directory: {}", e));
+                record_issue(params.report, &dir, format!("cannot read directory: {}", e));
                 continue;
             }
         };
@@ -364,12 +380,20 @@ async fn walk_directory(
                 Ok(Some(e)) => e,
                 Ok(None) => break,
                 Err(e) => {
-                    record_issue(report, &dir, format!("error reading entry: {}", e));
+                    record_issue(params.report, &dir, format!("error reading entry: {}", e));
                     continue;
                 }
             };
 
-            handle_entry(entry, &mut stack, extensions, scanned_files, seen, report).await;
+            handle_entry(&mut HandleEntryParams {
+                entry,
+                stack: &mut stack,
+                extensions: params.extensions,
+                scanned_files: params.scanned_files,
+                seen: params.seen,
+                report: params.report,
+            })
+            .await;
         }
     }
 }
@@ -378,38 +402,41 @@ async fn walk_directory(
 // Entry handling
 // ---------------------------------------------------------------------------
 
+/// Bundled parameters for [`handle_entry`].
+struct HandleEntryParams<'a> {
+    entry: tokio::fs::DirEntry,
+    stack: &'a mut Vec<PathBuf>,
+    extensions: &'a [&'a str],
+    scanned_files: &'a mut Vec<ScannedFile>,
+    seen: &'a mut HashSet<String>,
+    report: &'a mut ScanReport,
+}
+
 /// Process one `DirEntry`, dispatching to directory or file handling.
 ///
 /// Uses `DirEntry::metadata()` (cached from `readdir` on Linux) when
 /// possible to avoid a redundant per-file stat syscall in `handle_file`.
-async fn handle_entry(
-    entry: tokio::fs::DirEntry,
-    stack: &mut Vec<PathBuf>,
-    extensions: &[&str],
-    scanned_files: &mut Vec<ScannedFile>,
-    seen: &mut HashSet<String>,
-    report: &mut ScanReport,
-) {
-    let file_name = entry.file_name();
+async fn handle_entry(params: &mut HandleEntryParams<'_>) {
+    let file_name = params.entry.file_name();
 
     // Skip hidden files/directories (names starting with '.').
     if file_name.to_string_lossy().starts_with('.') {
         return;
     }
 
-    let file_type = match entry.file_type().await {
+    let file_type = match params.entry.file_type().await {
         Ok(ft) => ft,
         Err(e) => {
             record_issue(
-                report,
-                &entry.path(),
+                params.report,
+                &params.entry.path(),
                 format!("cannot determine file type: {}", e),
             );
             return;
         }
     };
 
-    let path = entry.path();
+    let path = params.entry.path();
 
     // Determine whether this entry is a directory, following symlinks.
     // DirEntry::file_type() does not follow symlinks, so a symlink to a
@@ -429,7 +456,7 @@ async fn handle_entry(
     };
 
     if is_dir {
-        stack.push(path);
+        params.stack.push(path);
         return;
     }
 
@@ -452,16 +479,16 @@ async fn handle_entry(
 
     // Snapshot the DirEntry metadata (cached from readdir on Linux).
     // Pass it to handle_file to avoid a redundant stat syscall.
-    let entry_metadata = entry.metadata().await.ok();
+    let entry_metadata = params.entry.metadata().await.ok();
 
-    handle_file(
-        &path,
-        entry_metadata.as_ref(),
-        extensions,
-        scanned_files,
-        seen,
-        report,
-    )
+    handle_file(&mut HandleFileParams {
+        path: &path,
+        entry_metadata: entry_metadata.as_ref(),
+        extensions: params.extensions,
+        scanned_files: params.scanned_files,
+        seen: params.seen,
+        report: params.report,
+    })
     .await;
 }
 
@@ -469,45 +496,52 @@ async fn handle_entry(
 // File processing (collect-only — no DB I/O)
 // ---------------------------------------------------------------------------
 
+/// Bundled parameters for [`handle_file`].
+struct HandleFileParams<'a, 'b> {
+    path: &'a Path,
+    entry_metadata: Option<&'b std::fs::Metadata>,
+    extensions: &'a [&'a str],
+    scanned_files: &'a mut Vec<ScannedFile>,
+    seen: &'a mut HashSet<String>,
+    report: &'a mut ScanReport,
+}
+
 /// Collect metadata for a single media file.
 ///
 /// No database operations are performed here — the file metadata is
 /// buffered in `scanned_files` and processed in bulk after the walk
 /// completes. This decouples filesystem I/O from database I/O.
-async fn handle_file(
-    path: &Path,
-    entry_metadata: Option<&std::fs::Metadata>,
-    extensions: &[&str],
-    scanned_files: &mut Vec<ScannedFile>,
-    seen: &mut HashSet<String>,
-    report: &mut ScanReport,
-) {
+async fn handle_file(params: &mut HandleFileParams<'_, '_>) {
     // Extension check — skip non-media files early.
-    if !has_matching_extension(path, extensions) {
+    if !has_matching_extension(params.path, params.extensions) {
         return;
     }
 
-    report.files_found += 1;
+    params.report.files_found += 1;
 
-    let db_path = path.to_string_lossy().to_string();
+    let db_path = params.path.to_string_lossy().to_string();
     // Clone: `HashSet::insert` takes ownership. We need `db_path` in both the
     // `seen` set (for change-detection below) and the `ScannedFile` struct
     // (pushed at the end of this function). The String is moved into
     // ScannedFile, so we clone for the set. On a 10k-file scan with
     // ~200-byte paths this costs ~2 MB — acceptable for the scanner's
     // throughput profile.
-    seen.insert(db_path.clone());
+    params.seen.insert(db_path.clone());
 
     // Use the metadata cached from readdir if available, otherwise stat.
-    let metadata = match entry_metadata {
+    let metadata = match params.entry_metadata {
         // Clone: the DirEntry::metadata() result borrows from the readdir
         // buffer, but we need to return the Metadata by value to escape
         // that scope. Metadata is ~96 bytes on Linux — cheap to clone.
         Some(m) => m.clone(),
-        None => match tokio::fs::metadata(path).await {
+        None => match tokio::fs::metadata(params.path).await {
             Ok(m) => m,
             Err(e) => {
-                record_issue(report, path, format!("cannot read metadata: {}", e));
+                record_issue(
+                    params.report,
+                    params.path,
+                    format!("cannot read metadata: {}", e),
+                );
                 return;
             }
         },
@@ -519,8 +553,8 @@ async fn handle_file(
             Ok(d) => d.as_secs() as i64,
             Err(e) => {
                 record_issue(
-                    report,
-                    path,
+                    params.report,
+                    params.path,
                     format!("cannot convert modification time: {}", e),
                 );
                 return;
@@ -528,15 +562,15 @@ async fn handle_file(
         },
         Err(e) => {
             record_issue(
-                report,
-                path,
+                params.report,
+                params.path,
                 format!("cannot read modification time: {}", e),
             );
             return;
         }
     };
 
-    scanned_files.push(ScannedFile {
+    params.scanned_files.push(ScannedFile {
         db_path,
         size,
         mtime,
@@ -612,9 +646,13 @@ mod tests {
         // No extension.
         touch(&dir.path().join("README"));
 
-        let report = scan_library(&lib, dir.path(), &pool)
-            .await
-            .expect("scan should succeed");
+        let report = scan_library(ScanLibraryParams {
+            library: &lib,
+            root_path: dir.path(),
+            pool: &pool,
+        })
+        .await
+        .expect("scan should succeed");
 
         assert_eq!(report.files_found, 2, "only .mp4 and .mkv match");
         assert_eq!(report.files_inserted, 2);
@@ -636,9 +674,13 @@ mod tests {
         touch(&dir.path().join("video.mp4")); // Should be ignored.
         touch(&dir.path().join("doc.pdf")); // Should be ignored.
 
-        let report = scan_library(&lib, dir.path(), &pool)
-            .await
-            .expect("scan should succeed");
+        let report = scan_library(ScanLibraryParams {
+            library: &lib,
+            root_path: dir.path(),
+            pool: &pool,
+        })
+        .await
+        .expect("scan should succeed");
 
         assert_eq!(report.files_found, 2);
         assert_eq!(report.files_inserted, 2);
@@ -654,9 +696,13 @@ mod tests {
         touch(&dir.path().join("anything.mp4"));
         touch(&dir.path().join("data.bin"));
 
-        let report = scan_library(&lib, dir.path(), &pool)
-            .await
-            .expect("scan should succeed");
+        let report = scan_library(ScanLibraryParams {
+            library: &lib,
+            root_path: dir.path(),
+            pool: &pool,
+        })
+        .await
+        .expect("scan should succeed");
 
         assert_eq!(report.files_found, 0);
         assert_eq!(report.files_inserted, 0);
@@ -682,9 +728,13 @@ mod tests {
         fs::create_dir(&hidden_dir).expect("create hidden dir");
         touch(&hidden_dir.join("inside.mkv"));
 
-        let report = scan_library(&lib, dir.path(), &pool)
-            .await
-            .expect("scan should succeed");
+        let report = scan_library(ScanLibraryParams {
+            library: &lib,
+            root_path: dir.path(),
+            pool: &pool,
+        })
+        .await
+        .expect("scan should succeed");
 
         assert_eq!(report.files_found, 1, "only the visible file");
         assert_eq!(report.files_inserted, 1);
@@ -705,16 +755,24 @@ mod tests {
         touch(&dir.path().join("movie.mkv"));
 
         // First scan — inserts both files.
-        let report1 = scan_library(&lib, dir.path(), &pool)
-            .await
-            .expect("first scan");
+        let report1 = scan_library(ScanLibraryParams {
+            library: &lib,
+            root_path: dir.path(),
+            pool: &pool,
+        })
+        .await
+        .expect("first scan");
         assert_eq!(report1.files_inserted, 2);
         assert_eq!(report1.files_skipped, 0);
 
         // Second scan — both should be skipped (unchanged).
-        let report2 = scan_library(&lib, dir.path(), &pool)
-            .await
-            .expect("second scan");
+        let report2 = scan_library(ScanLibraryParams {
+            library: &lib,
+            root_path: dir.path(),
+            pool: &pool,
+        })
+        .await
+        .expect("second scan");
         assert_eq!(report2.files_found, 2, "both still found on disk");
         assert_eq!(report2.files_inserted, 0, "no new inserts");
         assert_eq!(report2.files_skipped, 2, "both unchanged");
@@ -738,16 +796,22 @@ mod tests {
         touch(&movie_path);
 
         // First scan inserts.
-        let report1 = scan_library(&lib, dir.path(), &pool)
-            .await
-            .expect("first scan");
+        let report1 = scan_library(ScanLibraryParams {
+            library: &lib,
+            root_path: dir.path(),
+            pool: &pool,
+        })
+        .await
+        .expect("first scan");
         assert_eq!(report1.files_inserted, 1);
 
         // Capture the item's updated_at from the DB.
         let item = crate::models::media_item::find_by_path_and_library(
             &pool,
-            &movie_path.to_string_lossy(),
-            lib.id,
+            &crate::models::media_item::FindByPathAndLibrary {
+                path: movie_path.to_string_lossy().to_string(),
+                library_id: lib.id,
+            },
         )
         .await
         .expect("find item");
@@ -757,17 +821,23 @@ mod tests {
         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
 
         // Second scan — file unchanged.
-        let report2 = scan_library(&lib, dir.path(), &pool)
-            .await
-            .expect("second scan");
+        let report2 = scan_library(ScanLibraryParams {
+            library: &lib,
+            root_path: dir.path(),
+            pool: &pool,
+        })
+        .await
+        .expect("second scan");
         assert_eq!(report2.files_skipped, 1);
         assert_eq!(report2.files_updated, 0);
 
         // Verify updated_at was NOT touched.
         let item_after = crate::models::media_item::find_by_path_and_library(
             &pool,
-            &movie_path.to_string_lossy(),
-            lib.id,
+            &crate::models::media_item::FindByPathAndLibrary {
+                path: movie_path.to_string_lossy().to_string(),
+                library_id: lib.id,
+            },
         )
         .await
         .expect("find item after");
@@ -793,16 +863,22 @@ mod tests {
         touch(&movie_path);
 
         // First scan inserts.
-        let report1 = scan_library(&lib, dir.path(), &pool)
-            .await
-            .expect("first scan");
+        let report1 = scan_library(ScanLibraryParams {
+            library: &lib,
+            root_path: dir.path(),
+            pool: &pool,
+        })
+        .await
+        .expect("first scan");
         assert_eq!(report1.files_inserted, 1);
 
         // Retrieve the item id.
         let item = crate::models::media_item::find_by_path_and_library(
             &pool,
-            &movie_path.to_string_lossy(),
-            lib.id,
+            &crate::models::media_item::FindByPathAndLibrary {
+                path: movie_path.to_string_lossy().to_string(),
+                library_id: lib.id,
+            },
         )
         .await
         .expect("find item");
@@ -838,9 +914,13 @@ mod tests {
         touch_with_size(&movie_path, 2048);
 
         // Second scan — should detect change.
-        let report2 = scan_library(&lib, dir.path(), &pool)
-            .await
-            .expect("second scan");
+        let report2 = scan_library(ScanLibraryParams {
+            library: &lib,
+            root_path: dir.path(),
+            pool: &pool,
+        })
+        .await
+        .expect("second scan");
         assert_eq!(
             report2.files_updated, 1,
             "file should be flagged as updated"
@@ -901,9 +981,13 @@ mod tests {
         perms.set_mode(0o000);
         fs::set_permissions(&bad_dir, perms).expect("set permissions");
 
-        let report = scan_library(&lib, dir.path(), &pool)
-            .await
-            .expect("scan should complete despite unreadable dir");
+        let report = scan_library(ScanLibraryParams {
+            library: &lib,
+            root_path: dir.path(),
+            pool: &pool,
+        })
+        .await
+        .expect("scan should complete despite unreadable dir");
 
         assert_eq!(report.files_found, 1, "only found the good file");
         assert_eq!(report.files_inserted, 1);
@@ -934,12 +1018,20 @@ mod tests {
         touch(&dir.path().join("shared.mkv"));
 
         // Both libraries scan the same directory.
-        let report_a = scan_library(&lib_a, dir.path(), &pool)
-            .await
-            .expect("scan A");
-        let report_b = scan_library(&lib_b, dir.path(), &pool)
-            .await
-            .expect("scan B");
+        let report_a = scan_library(ScanLibraryParams {
+            library: &lib_a,
+            root_path: dir.path(),
+            pool: &pool,
+        })
+        .await
+        .expect("scan A");
+        let report_b = scan_library(ScanLibraryParams {
+            library: &lib_b,
+            root_path: dir.path(),
+            pool: &pool,
+        })
+        .await
+        .expect("scan B");
 
         assert_eq!(report_a.files_inserted, 1);
         assert_eq!(report_b.files_inserted, 1);
@@ -974,14 +1066,20 @@ mod tests {
         touch(&movie_path);
 
         // First scan inserts.
-        scan_library(&lib, dir.path(), &pool)
-            .await
-            .expect("first scan");
+        scan_library(ScanLibraryParams {
+            library: &lib,
+            root_path: dir.path(),
+            pool: &pool,
+        })
+        .await
+        .expect("first scan");
 
         let item = crate::models::media_item::find_by_path_and_library(
             &pool,
-            &movie_path.to_string_lossy(),
-            lib.id,
+            &crate::models::media_item::FindByPathAndLibrary {
+                path: movie_path.to_string_lossy().to_string(),
+                library_id: lib.id,
+            },
         )
         .await
         .expect("find item");
@@ -1013,9 +1111,13 @@ mod tests {
         fs::remove_file(&movie_path).expect("remove file");
 
         // Second scan — should mark as missing.
-        let report2 = scan_library(&lib, dir.path(), &pool)
-            .await
-            .expect("second scan");
+        let report2 = scan_library(ScanLibraryParams {
+            library: &lib,
+            root_path: dir.path(),
+            pool: &pool,
+        })
+        .await
+        .expect("second scan");
         assert_eq!(report2.files_marked_missing, 1, "one file marked missing");
         assert_eq!(report2.files_inserted, 0, "no inserts");
         assert_eq!(report2.files_skipped, 0, "no skips");
@@ -1054,17 +1156,25 @@ mod tests {
         touch(&movie_path);
 
         // First scan inserts.
-        scan_library(&lib, dir.path(), &pool)
-            .await
-            .expect("first scan");
+        scan_library(ScanLibraryParams {
+            library: &lib,
+            root_path: dir.path(),
+            pool: &pool,
+        })
+        .await
+        .expect("first scan");
 
         // Remove the file.
         fs::remove_file(&movie_path).expect("remove file");
 
         // Second scan — marks as missing.
-        let report2 = scan_library(&lib, dir.path(), &pool)
-            .await
-            .expect("second scan");
+        let report2 = scan_library(ScanLibraryParams {
+            library: &lib,
+            root_path: dir.path(),
+            pool: &pool,
+        })
+        .await
+        .expect("second scan");
         assert_eq!(report2.files_marked_missing, 1);
 
         // Recreate the file with different content to guarantee changed
@@ -1073,17 +1183,23 @@ mod tests {
             .expect("write reappeared file");
 
         // Third scan — should reappear.
-        let report3 = scan_library(&lib, dir.path(), &pool)
-            .await
-            .expect("third scan");
+        let report3 = scan_library(ScanLibraryParams {
+            library: &lib,
+            root_path: dir.path(),
+            pool: &pool,
+        })
+        .await
+        .expect("third scan");
         assert_eq!(report3.files_reappeared, 1, "file reappeared");
         assert_eq!(report3.files_updated, 1, "size/mtime changed so updated");
 
         // Verify missing_since was cleared.
         let item = crate::models::media_item::find_by_path_and_library(
             &pool,
-            &movie_path.to_string_lossy(),
-            lib.id,
+            &crate::models::media_item::FindByPathAndLibrary {
+                path: movie_path.to_string_lossy().to_string(),
+                library_id: lib.id,
+            },
         )
         .await
         .expect("find item");
@@ -1102,9 +1218,13 @@ mod tests {
         let pool = test_support::test_pool().await;
         let lib = create_library(&pool, "Movies", LibraryType::Movie).await;
 
-        let err = scan_library(&lib, Path::new("/this/path/does/not/exist"), &pool)
-            .await
-            .expect_err("should fail");
+        let err = scan_library(ScanLibraryParams {
+            library: &lib,
+            root_path: Path::new("/this/path/does/not/exist"),
+            pool: &pool,
+        })
+        .await
+        .expect_err("should fail");
 
         assert!(
             matches!(&err, ScanError::InvalidLibraryPath { .. }),
@@ -1124,9 +1244,13 @@ mod tests {
         let file_path = dir.path().join("not_a_dir.mkv");
         touch(&file_path);
 
-        let err = scan_library(&lib, &file_path, &pool)
-            .await
-            .expect_err("should fail");
+        let err = scan_library(ScanLibraryParams {
+            library: &lib,
+            root_path: &file_path,
+            pool: &pool,
+        })
+        .await
+        .expect_err("should fail");
 
         assert!(
             matches!(&err, ScanError::InvalidLibraryPath { .. }),
@@ -1155,9 +1279,13 @@ mod tests {
         symlink(&b, a.join("link_to_b")).expect("symlink a -> b");
         symlink(&a, b.join("link_to_a")).expect("symlink b -> a");
 
-        let report = scan_library(&lib, dir.path(), &pool)
-            .await
-            .expect("scan should not loop");
+        let report = scan_library(ScanLibraryParams {
+            library: &lib,
+            root_path: dir.path(),
+            pool: &pool,
+        })
+        .await
+        .expect("scan should not loop");
 
         assert_eq!(report.files_found, 1, "only the real file");
         assert_eq!(report.files_inserted, 1);
@@ -1184,9 +1312,13 @@ mod tests {
         let link_name = dir.path().join("nas_mount");
         symlink(real_dir.path(), &link_name).expect("symlink to real dir");
 
-        let report = scan_library(&lib, dir.path(), &pool)
-            .await
-            .expect("scan should succeed");
+        let report = scan_library(ScanLibraryParams {
+            library: &lib,
+            root_path: dir.path(),
+            pool: &pool,
+        })
+        .await
+        .expect("scan should succeed");
 
         assert_eq!(
             report.files_found, 1,

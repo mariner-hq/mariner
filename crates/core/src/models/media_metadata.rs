@@ -1,4 +1,3 @@
-use crate::metadata::ProviderMetadata;
 use crate::models::error::ModelError;
 use sqlx::SqlitePool;
 
@@ -148,6 +147,13 @@ pub async fn update(
     find_by_media_item_id(pool, fields.media_item_id).await
 }
 
+/// Parameters for upserting provider-sourced metadata.
+#[derive(Clone)]
+pub struct UpsertMetadata<'a> {
+    pub media_item_id: i64,
+    pub metadata: &'a crate::metadata::ProviderMetadata,
+}
+
 /// Upsert provider-sourced metadata for a media item.
 ///
 /// Inserts a new `media_metadata` row if none exists for the given
@@ -161,8 +167,7 @@ pub async fn update(
 /// (unchanged) and `metadata_overrides` (separate table) intact.
 pub async fn upsert_from_provider(
     pool: &SqlitePool,
-    media_item_id: i64,
-    metadata: &ProviderMetadata,
+    params: UpsertMetadata<'_>,
 ) -> Result<MediaMetadata, ModelError> {
     let now = crate::util::now_secs()?;
 
@@ -188,17 +193,17 @@ pub async fn upsert_from_provider(
                    provider_id, provider, release_date, vote_average, vote_count, \
                    created_at, updated_at",
     )
-    .bind(media_item_id)
-    .bind(&metadata.title)
-    .bind(metadata.year)
-    .bind(metadata.runtime)
-    .bind(&metadata.overview)
-    .bind(&metadata.poster_url)
-    .bind(Some(&metadata.provider_id))
-    .bind(Some(&metadata.provider))
-    .bind(&metadata.release_date)
-    .bind(metadata.vote_average)
-    .bind(metadata.vote_count)
+    .bind(params.media_item_id)
+    .bind(&params.metadata.title)
+    .bind(params.metadata.year)
+    .bind(params.metadata.runtime)
+    .bind(&params.metadata.overview)
+    .bind(&params.metadata.poster_url)
+    .bind(Some(&params.metadata.provider_id))
+    .bind(Some(&params.metadata.provider))
+    .bind(&params.metadata.release_date)
+    .bind(params.metadata.vote_average)
+    .bind(params.metadata.vote_count)
     .bind(now)
     .bind(now)
     .fetch_one(pool)
@@ -682,9 +687,15 @@ mod tests {
             vote_count: Some(35000),
         };
 
-        let result = upsert_from_provider(&pool, item_id, &metadata)
-            .await
-            .expect("upsert_from_provider should create a new row");
+        let result = upsert_from_provider(
+            &pool,
+            UpsertMetadata {
+                media_item_id: item_id,
+                metadata: &metadata,
+            },
+        )
+        .await
+        .expect("upsert_from_provider should create a new row");
 
         assert_eq!(result.media_item_id, item_id);
         assert_eq!(result.title, "Inception");
@@ -719,19 +730,21 @@ mod tests {
         // First upsert — create the initial row.
         let first = upsert_from_provider(
             &pool,
-            item_id,
-            &ProviderMetadata {
-                provider_id: "tmdb-550".to_owned(),
-                title: "Inception".to_owned(),
-                year: Some(2010),
-                media_type: ProviderMediaType::Movie,
-                runtime: Some(148),
-                overview: Some("Original overview".to_owned()),
-                poster_url: Some("https://example.com/old.jpg".to_owned()),
-                provider: "tmdb".to_owned(),
-                release_date: Some("2010-07-16".to_owned()),
-                vote_average: Some(8.4),
-                vote_count: Some(35000),
+            UpsertMetadata {
+                media_item_id: item_id,
+                metadata: &ProviderMetadata {
+                    provider_id: "tmdb-550".to_owned(),
+                    title: "Inception".to_owned(),
+                    year: Some(2010),
+                    media_type: ProviderMediaType::Movie,
+                    runtime: Some(148),
+                    overview: Some("Original overview".to_owned()),
+                    poster_url: Some("https://example.com/old.jpg".to_owned()),
+                    provider: "tmdb".to_owned(),
+                    release_date: Some("2010-07-16".to_owned()),
+                    vote_average: Some(8.4),
+                    vote_count: Some(35000),
+                },
             },
         )
         .await
@@ -747,19 +760,21 @@ mod tests {
         // Second upsert — replace with different provider data.
         let second = upsert_from_provider(
             &pool,
-            item_id,
-            &ProviderMetadata {
-                provider_id: "tvdb-999".to_owned(),
-                title: "Inception (Revisited)".to_owned(),
-                year: Some(2011),
-                media_type: ProviderMediaType::Movie,
-                runtime: Some(150),
-                overview: Some("Replaced overview".to_owned()),
-                poster_url: Some("https://example.com/new.jpg".to_owned()),
-                provider: "tvdb".to_owned(),
-                release_date: Some("2011-08-01".to_owned()),
-                vote_average: Some(7.9),
-                vote_count: Some(12000),
+            UpsertMetadata {
+                media_item_id: item_id,
+                metadata: &ProviderMetadata {
+                    provider_id: "tvdb-999".to_owned(),
+                    title: "Inception (Revisited)".to_owned(),
+                    year: Some(2011),
+                    media_type: ProviderMediaType::Movie,
+                    runtime: Some(150),
+                    overview: Some("Replaced overview".to_owned()),
+                    poster_url: Some("https://example.com/new.jpg".to_owned()),
+                    provider: "tvdb".to_owned(),
+                    release_date: Some("2011-08-01".to_owned()),
+                    vote_average: Some(7.9),
+                    vote_count: Some(12000),
+                },
             },
         )
         .await
@@ -800,19 +815,21 @@ mod tests {
         // Step 1: Upsert provider metadata.
         upsert_from_provider(
             &pool,
-            item_id,
-            &ProviderMetadata {
-                provider_id: "tmdb-550".to_owned(),
-                title: "Inception".to_owned(),
-                year: Some(2010),
-                media_type: ProviderMediaType::Movie,
-                runtime: Some(148),
-                overview: Some("Original overview".to_owned()),
-                poster_url: Some("https://example.com/poster.jpg".to_owned()),
-                provider: "tmdb".to_owned(),
-                release_date: Some("2010-07-16".to_owned()),
-                vote_average: Some(8.4),
-                vote_count: Some(35000),
+            UpsertMetadata {
+                media_item_id: item_id,
+                metadata: &ProviderMetadata {
+                    provider_id: "tmdb-550".to_owned(),
+                    title: "Inception".to_owned(),
+                    year: Some(2010),
+                    media_type: ProviderMediaType::Movie,
+                    runtime: Some(148),
+                    overview: Some("Original overview".to_owned()),
+                    poster_url: Some("https://example.com/poster.jpg".to_owned()),
+                    provider: "tmdb".to_owned(),
+                    release_date: Some("2010-07-16".to_owned()),
+                    vote_average: Some(8.4),
+                    vote_count: Some(35000),
+                },
             },
         )
         .await
@@ -838,19 +855,21 @@ mod tests {
 
         upsert_from_provider(
             &pool,
-            item_id,
-            &ProviderMetadata {
-                provider_id: "tvdb-999".to_owned(),
-                title: "Inception (Re-fetched)".to_owned(),
-                year: Some(2011),
-                media_type: ProviderMediaType::Movie,
-                runtime: Some(150),
-                overview: Some("Re-fetched overview".to_owned()),
-                poster_url: Some("https://example.com/new.jpg".to_owned()),
-                provider: "tvdb".to_owned(),
-                release_date: Some("2011-08-01".to_owned()),
-                vote_average: Some(7.9),
-                vote_count: Some(12000),
+            UpsertMetadata {
+                media_item_id: item_id,
+                metadata: &ProviderMetadata {
+                    provider_id: "tvdb-999".to_owned(),
+                    title: "Inception (Re-fetched)".to_owned(),
+                    year: Some(2011),
+                    media_type: ProviderMediaType::Movie,
+                    runtime: Some(150),
+                    overview: Some("Re-fetched overview".to_owned()),
+                    poster_url: Some("https://example.com/new.jpg".to_owned()),
+                    provider: "tvdb".to_owned(),
+                    release_date: Some("2011-08-01".to_owned()),
+                    vote_average: Some(7.9),
+                    vote_count: Some(12000),
+                },
             },
         )
         .await
