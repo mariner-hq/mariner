@@ -156,8 +156,30 @@ erDiagram
     }
 
     LIBRARIES ||--o{ MEDIA_ITEMS : "ON DELETE RESTRICT"
+    TV_SHOWS {
+        INTEGER id PK
+        INTEGER library_id FK
+        TEXT title
+        TEXT provider_id
+        TEXT provider
+        INTEGER created_at
+        INTEGER updated_at
+    }
+
+    TV_SEASONS {
+        INTEGER id PK
+        INTEGER show_id FK
+        INTEGER season_number
+        TEXT provider_id
+        INTEGER created_at
+        INTEGER updated_at
+    }
+
     MEDIA_ITEMS ||--o| MEDIA_METADATA : "ON DELETE RESTRICT, 1:1"
     MEDIA_ITEMS ||--o{ METADATA_OVERRIDES : "ON DELETE RESTRICT"
+    LIBRARIES ||--o{ TV_SHOWS : "ON DELETE RESTRICT"
+    TV_SHOWS ||--o{ TV_SEASONS : "ON DELETE RESTRICT"
+    TV_SEASONS ||--o{ MEDIA_ITEMS : "ON DELETE RESTRICT, season_id FK"
 ```
 
 **Key schema decisions:**
@@ -165,6 +187,10 @@ erDiagram
 - `ON DELETE RESTRICT` everywhere — no silent cascading deletes.
 - `metadata_overrides` stores manual edits in a **separate table** from provider data. Overriding a field never overwrites the provider's original value — it layers on top.
 - `missing_since` on `media_items` implements soft-delete: files that disappear from disk are marked, not deleted. If they reappear, the flag is cleared.
+- `media_items` stays the single source of truth for files — TV episodes reuse the same table with `season_id`/`episode_number` populated (MAR-017). No separate `episodes` table.
+- `TV_SHOWS` and `TV_SEASONS` are logical groupings populated by the enrichment pipeline (MAR-024), not by the scanner.
+- A partial unique index on `media_items(season_id, episode_number) WHERE season_id IS NOT NULL` prevents two files claiming the same episode slot within a season.
+- `media_items.library_id` and `media_items.season_id → tv_seasons.show_id → tv_shows.library_id` are expected to be consistent (both point to the same library). This invariant is enforced by the enrichment pipeline (MAR-024) — not by the schema itself — since the scanner creates items with `season_id = NULL` and enrichment sets both fields in the same library context.
 
 ---
 
@@ -433,6 +459,8 @@ graph LR
         MI[media_item.rs<br/>struct + batch ops]
         MM[media_metadata.rs<br/>upsert logic]
         MO[metadata_override.rs<br/>effective_metadata]
+        TS[tv_show.rs<br/>CRUD]
+        TSN[tv_season.rs<br/>CRUD]
         U[user.rs<br/>CRUD]
     end
 
@@ -441,6 +469,8 @@ graph LR
     HANDLERS[API Handlers] --> L
     HANDLERS --> MI
     HANDLERS --> MO
+    HANDLERS --> TS
+    HANDLERS --> TSN
     TESTS[Integration Tests] --> L
 
     style L fill:#1565c0,color:#fff
@@ -467,6 +497,6 @@ No raw `sqlx::query!` call lives outside `crates/core/src/models/`. Callers neve
 | Automatic scan-on-startup | Not yet assigned | Fresh instance has empty DB until scan triggered externally (bench binary, future trigger-scan endpoint) |
 | FTS5 full-text search | MAR-015 | v1 uses `LIKE '%query%'` substring matching |
 | Transcoding | MAR-019/020 | Phase 1 is direct-play only |
-| Collections/playlists | MAR-016 | Schema not yet created |
+| Collections/playlists | MAR-016 | Schema created, API endpoints deferred |
 | Subtitle extraction | MAR-021/022 | Not yet scoped |
 | Idle RAM measurement | MAR-039 | Scanner throughput measured; RSS deferred |

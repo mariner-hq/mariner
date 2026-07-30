@@ -453,6 +453,8 @@ mod tests {
                 path: "/test/media.mkv".to_owned(),
                 size: 1_000_000_000,
                 mtime: t,
+                season_id: None,
+                episode_number: None,
                 created_at: t,
                 updated_at: t,
             },

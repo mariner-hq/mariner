@@ -71,6 +71,8 @@ impl IntoResponse for ApiError {
                 | ModelError::MediaMetadataNotFound(_)
                 | ModelError::MetadataOverrideNotFound(_)
                 | ModelError::CollectionNotFound(_)
+                | ModelError::TvShowNotFound(_)
+                | ModelError::TvSeasonNotFound(_)
                 | ModelError::UserNotFound(_) => (StatusCode::NOT_FOUND, "not_found"),
                 ModelError::InvalidLibraryType(_)
                 | ModelError::InvalidFieldName(_)
@@ -214,6 +216,22 @@ mod tests {
     #[tokio::test]
     async fn user_not_found_returns_404() {
         let err = ApiError::Model(ModelError::UserNotFound("admin".into()));
+        let (status, body) = response_for(err).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(body["code"], "not_found");
+    }
+
+    #[tokio::test]
+    async fn tv_show_not_found_returns_404() {
+        let err = ApiError::Model(ModelError::TvShowNotFound("5".into()));
+        let (status, body) = response_for(err).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(body["code"], "not_found");
+    }
+
+    #[tokio::test]
+    async fn tv_season_not_found_returns_404() {
+        let err = ApiError::Model(ModelError::TvSeasonNotFound("10".into()));
         let (status, body) = response_for(err).await;
         assert_eq!(status, StatusCode::NOT_FOUND);
         assert_eq!(body["code"], "not_found");
