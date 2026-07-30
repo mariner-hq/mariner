@@ -10,14 +10,20 @@ pub mod library;
 pub mod media_item;
 pub mod media_metadata;
 pub mod metadata_override;
+pub mod tv_season;
+pub mod tv_show;
 pub mod user;
 
 pub use collection::{Collection, CollectionItem, NewCollection, NewCollectionItem};
 pub use error::ModelError;
 pub use library::{Library, LibraryType, NewLibrary};
-pub use media_item::{MediaItem, MediaItemWithLibrary, NewMediaItem, ScanPreload};
+pub use media_item::{
+    LinkToSeasonParams, MediaItem, MediaItemWithLibrary, NewMediaItem, ScanPreload,
+};
 pub use media_metadata::{MediaMetadata, NewMediaMetadata, UpdateMediaMetadata};
 pub use metadata_override::{
     EffectiveMetadata, MetadataOverride, NewMetadataOverride, OVERRIDE_FIELDS,
 };
+pub use tv_season::{NewTvSeason, TvSeason};
+pub use tv_show::{NewTvShow, TvShow};
 pub use user::{NewUser, User};

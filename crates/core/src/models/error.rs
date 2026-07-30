@@ -23,6 +23,14 @@ pub enum ModelError {
     #[error("collection not found: {0}")]
     CollectionNotFound(String),
 
+    /// A TV show with the given identifier was not found.
+    #[error("TV show not found: {0}")]
+    TvShowNotFound(String),
+
+    /// A TV season with the given identifier was not found.
+    #[error("TV season not found: {0}")]
+    TvSeasonNotFound(String),
+
     /// A user with the given identifier was not found.
     #[error("user not found: {0}")]
     UserNotFound(String),

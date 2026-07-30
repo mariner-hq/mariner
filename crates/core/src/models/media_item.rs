@@ -1,9 +1,14 @@
 use crate::models::error::ModelError;
+use crate::models::tv_season;
 use sqlx::QueryBuilder;
 use sqlx::SqlitePool;
 
 /// An individual media file discovered during a scan.
 /// Links to a library via `library_id`.
+///
+/// For TV episodes, `season_id` and `episode_number` are populated (MAR-017).
+/// Movies and music items keep both `NULL` — the schema enforces this with a
+/// partial unique index on `(season_id, episode_number)`.
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
 pub struct MediaItem {
     pub id: i64,
@@ -15,6 +20,10 @@ pub struct MediaItem {
     /// was found missing during a scan. Set by the scanner (MAR-005); never
     /// hard-deleted per ADR-011.
     pub missing_since: Option<i64>,
+    /// `NULL` for movies/music; the TV season this episode belongs to (MAR-017).
+    pub season_id: Option<i64>,
+    /// `NULL` for movies/music; the episode number within its season (MAR-017).
+    pub episode_number: Option<i64>,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -26,6 +35,8 @@ pub struct NewMediaItem {
     pub path: String,
     pub size: i64,
     pub mtime: i64,
+    pub season_id: Option<i64>,
+    pub episode_number: Option<i64>,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -39,6 +50,8 @@ pub struct MediaItemWithLibrary {
     pub path: String,
     pub size: i64,
     pub mtime: i64,
+    pub season_id: Option<i64>,
+    pub episode_number: Option<i64>,
     pub created_at: i64,
     pub updated_at: i64,
     pub library_name: String,
@@ -48,9 +61,11 @@ pub struct MediaItemWithLibrary {
 /// Insert a new media item and return the full row with its generated id.
 pub async fn insert(pool: &SqlitePool, new: &NewMediaItem) -> Result<MediaItem, ModelError> {
     sqlx::query_as::<_, MediaItem>(
-        "INSERT INTO media_items (library_id, path, size, mtime, created_at, updated_at) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6) \
-         RETURNING id, library_id, path, size, mtime, missing_since, created_at, updated_at",
+        "INSERT INTO media_items (library_id, path, size, mtime, created_at, updated_at, \
+                               season_id, episode_number) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) \
+         RETURNING id, library_id, path, size, mtime, missing_since, season_id, \
+                   episode_number, created_at, updated_at",
     )
     .bind(new.library_id)
     .bind(&new.path)
@@ -58,6 +73,8 @@ pub async fn insert(pool: &SqlitePool, new: &NewMediaItem) -> Result<MediaItem, 
     .bind(new.mtime)
     .bind(new.created_at)
     .bind(new.updated_at)
+    .bind(new.season_id)
+    .bind(new.episode_number)
     .fetch_one(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
@@ -66,7 +83,8 @@ pub async fn insert(pool: &SqlitePool, new: &NewMediaItem) -> Result<MediaItem, 
 /// Find a media item by its id.
 pub async fn find_by_id(pool: &SqlitePool, id: i64) -> Result<MediaItem, ModelError> {
     sqlx::query_as::<_, MediaItem>(
-        "SELECT id, library_id, path, size, mtime, missing_since, created_at, updated_at \
+        "SELECT id, library_id, path, size, mtime, missing_since, season_id, \
+                episode_number, created_at, updated_at \
          FROM media_items WHERE id = ?1",
     )
     .bind(id)
@@ -83,7 +101,8 @@ pub async fn find_by_path_and_library(
     library_id: i64,
 ) -> Result<MediaItem, ModelError> {
     sqlx::query_as::<_, MediaItem>(
-        "SELECT id, library_id, path, size, mtime, missing_since, created_at, updated_at \
+        "SELECT id, library_id, path, size, mtime, missing_since, season_id, \
+                episode_number, created_at, updated_at \
          FROM media_items WHERE path = ?1 AND library_id = ?2",
     )
     .bind(path)
@@ -141,7 +160,8 @@ pub async fn find_by_library_id(
     library_id: i64,
 ) -> Result<Vec<MediaItem>, ModelError> {
     sqlx::query_as::<_, MediaItem>(
-        "SELECT id, library_id, path, size, mtime, missing_since, created_at, updated_at \
+        "SELECT id, library_id, path, size, mtime, missing_since, season_id, \
+                episode_number, created_at, updated_at \
          FROM media_items WHERE library_id = ?1 ORDER BY path",
     )
     .bind(library_id)
@@ -158,7 +178,8 @@ pub async fn find_by_library_id_paginated(
     limit: i64,
 ) -> Result<Vec<MediaItem>, ModelError> {
     sqlx::query_as::<_, MediaItem>(
-        "SELECT id, library_id, path, size, mtime, missing_since, created_at, updated_at \
+        "SELECT id, library_id, path, size, mtime, missing_since, season_id, \
+                episode_number, created_at, updated_at \
          FROM media_items WHERE library_id = ?1 ORDER BY path LIMIT ?2 OFFSET ?3",
     )
     .bind(library_id)
@@ -223,7 +244,8 @@ pub async fn search_by_title(
 ) -> Result<Vec<MediaItem>, ModelError> {
     sqlx::query_as::<_, MediaItem>(
         "SELECT mi.id, mi.library_id, mi.path, mi.size, mi.mtime, \
-                mi.missing_since, mi.created_at, mi.updated_at \
+                mi.missing_since, mi.season_id, mi.episode_number, \
+                mi.created_at, mi.updated_at \
          FROM media_items mi \
          JOIN media_metadata mm ON mm.media_item_id = mi.id \
          JOIN libraries l ON l.id = mi.library_id \
@@ -287,6 +309,7 @@ pub async fn find_with_library_by_id(
 ) -> Result<MediaItemWithLibrary, ModelError> {
     sqlx::query_as::<_, MediaItemWithLibrary>(
         "SELECT mi.id, mi.library_id, mi.path, mi.size, mi.mtime, \
+                mi.season_id, mi.episode_number, \
                 mi.created_at, mi.updated_at, \
                 l.name AS library_name, l.type AS library_type \
          FROM media_items mi \
@@ -304,8 +327,9 @@ pub async fn find_with_library_by_id(
 ///
 /// Used by the scanner when a file's size or mtime has changed (MAR-005).
 /// Does **not** touch any other columns — in particular, it does not modify
-/// `missing_since` or any metadata-related data, so a re-encoded file's
-/// TMDb match and manual overrides survive a routine mtime change.
+/// `missing_since`, `season_id`, `episode_number`, or any metadata-related
+/// data, so a re-encoded file's TV season link, provider match, and manual
+/// overrides survive a routine mtime change.
 pub async fn update_size_mtime(
     pool: &SqlitePool,
     id: i64,
@@ -423,6 +447,110 @@ pub async fn delete(pool: &SqlitePool, id: i64) -> Result<(), ModelError> {
     Ok(())
 }
 
+/// Parameters for linking a media item to a TV season (MAR-017).
+#[derive(Debug, Clone)]
+pub struct LinkToSeasonParams {
+    /// The media item to link.
+    pub id: i64,
+    /// The target season (must reference a valid tv_seasons row).
+    pub season_id: i64,
+    /// The episode number within the season.
+    pub episode_number: i64,
+}
+
+/// Link a media item to a TV season and set its episode number (MAR-017).
+///
+/// Sets both `season_id` and `episode_number` in a single update. Validates
+/// that the season exists before performing the write — a nonexistent
+/// `season_id` returns `TvSeasonNotFound`. Returns the updated row on
+/// success, or `MediaItemNotFound` if no `media_items` row matches.
+pub async fn link_to_season(
+    pool: &SqlitePool,
+    params: &LinkToSeasonParams,
+) -> Result<MediaItem, ModelError> {
+    // Validate that the season exists before touching media_items.
+    // Without this check a bogus season_id would hit the FK constraint
+    // and produce an opaque DatabaseError instead of a typed TvSeasonNotFound.
+    //
+    // NOTE: there is a theoretical TOCTOU window between this SELECT and the
+    // UPDATE below -- a concurrent deletion of the season could still trigger
+    // the FK constraint. In practice this is irrelevant because seasons are
+    // only deleted through admin operations, never during enrichment.
+    tv_season::find_by_id(pool, params.season_id).await?;
+
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|e| ModelError::DatabaseError(format!("system clock error: {e}")))?
+        .as_secs() as i64;
+
+    let result = sqlx::query(
+        "UPDATE media_items SET season_id = ?1, episode_number = ?2, updated_at = ?3 WHERE id = ?4",
+    )
+    .bind(params.season_id)
+    .bind(params.episode_number)
+    .bind(now)
+    .bind(params.id)
+    .execute(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+
+    if result.rows_affected() == 0 {
+        return Err(ModelError::MediaItemNotFound(params.id.to_string()));
+    }
+
+    find_by_id(pool, params.id).await
+}
+
+/// Find all media items (episodes) belonging to a season, ordered by episode number.
+///
+/// Loads every row for the given season without pagination — fine for repository
+/// callers but a production TV-browsing endpoint should use a paginated variant
+/// (to be added when TV endpoints are built).
+pub async fn find_by_season_id(
+    pool: &SqlitePool,
+    season_id: i64,
+) -> Result<Vec<MediaItem>, ModelError> {
+    sqlx::query_as::<_, MediaItem>(
+        "SELECT id, library_id, path, size, mtime, missing_since, season_id, \
+                episode_number, created_at, updated_at \
+         FROM media_items WHERE season_id = ?1 ORDER BY episode_number",
+    )
+    .bind(season_id)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
+/// Find all media items belonging to episodes across all seasons of a show.
+///
+/// Joins through `tv_seasons` to resolve the show → seasons → episodes
+/// relationship. Ordered by season_number, then episode_number.
+///
+/// Only returns episodes that have been linked to a season — items with
+/// `season_id = NULL` (unlinked files) are excluded.
+///
+/// Loads every episode for every season without pagination — fine for repository
+/// callers but a production TV-browsing endpoint should use a paginated variant
+/// (to be added when TV endpoints are built).
+pub async fn find_by_show_id(
+    pool: &SqlitePool,
+    show_id: i64,
+) -> Result<Vec<MediaItem>, ModelError> {
+    sqlx::query_as::<_, MediaItem>(
+        "SELECT mi.id, mi.library_id, mi.path, mi.size, mi.mtime, \
+                mi.missing_since, mi.season_id, mi.episode_number, \
+                mi.created_at, mi.updated_at \
+         FROM media_items mi \
+         JOIN tv_seasons ts ON ts.id = mi.season_id \
+         WHERE ts.show_id = ?1 \
+         ORDER BY ts.season_number, mi.episode_number",
+    )
+    .bind(show_id)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
 // ---------------------------------------------------------------------------
 // Batch operations — used by the scanner for bulk inserts/updates. Each
 // function manages its own transaction so callers don't need to pass one.
@@ -434,7 +562,7 @@ pub async fn delete(pool: &SqlitePool, id: i64) -> Result<(), ModelError> {
 /// Maximum rows per batch INSERT statement.
 ///
 /// Derived from SQLite's `SQLITE_MAX_VARIABLE_NUMBER` (32,766 since v3.32.0),
-/// divided by 6 bind-parameters per row, with comfortable headroom.
+/// divided by 8 bind-parameters per row, with comfortable headroom.
 /// Verified against the bundled SQLite 3.51.3 shipped by `libsqlite3-sys` 0.37.
 const BATCH_CHUNK_SIZE: usize = 2_000;
 
@@ -459,7 +587,9 @@ pub async fn insert_batch(pool: &SqlitePool, items: &[NewMediaItem]) -> Result<u
     // All chunks share one transaction — a single fsync at commit time.
     for chunk in items.chunks(BATCH_CHUNK_SIZE) {
         let mut qb: QueryBuilder<sqlx::Sqlite> = QueryBuilder::new(
-            "INSERT OR IGNORE INTO media_items (library_id, path, size, mtime, created_at, updated_at) ",
+            "INSERT OR IGNORE INTO media_items \
+             (library_id, path, size, mtime, created_at, updated_at, \
+              season_id, episode_number) ",
         );
 
         qb.push_values(chunk, |mut b, item| {
@@ -468,7 +598,9 @@ pub async fn insert_batch(pool: &SqlitePool, items: &[NewMediaItem]) -> Result<u
                 .push_bind(item.size)
                 .push_bind(item.mtime)
                 .push_bind(item.created_at)
-                .push_bind(item.updated_at);
+                .push_bind(item.updated_at)
+                .push_bind(item.season_id)
+                .push_bind(item.episode_number);
         });
 
         let query = qb.build();
@@ -594,7 +726,9 @@ pub async fn mark_missing_batch(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::{library, LibraryType, NewLibrary, NewMediaItem};
+    use crate::models::{
+        library, tv_season, tv_show, LibraryType, NewLibrary, NewMediaItem, NewTvSeason, NewTvShow,
+    };
     use crate::test_support;
 
     // ------------------------------------------------------------------
@@ -625,6 +759,8 @@ mod tests {
                 path: "/tv/s01e01.mkv".to_owned(),
                 size: 1_500_000_000,
                 mtime: t,
+                season_id: None,
+                episode_number: None,
                 created_at: t,
                 updated_at: t,
             },
@@ -663,6 +799,8 @@ mod tests {
             path: "/music/track.flac".to_owned(),
             size: 50_000_000,
             mtime: t,
+            season_id: None,
+            episode_number: None,
             created_at: t,
             updated_at: t,
         };
@@ -692,6 +830,8 @@ mod tests {
                 path: "/some/path.mkv".to_owned(),
                 size: 100_000_000,
                 mtime: t,
+                season_id: None,
+                episode_number: None,
                 created_at: t,
                 updated_at: t,
             },
@@ -746,6 +886,8 @@ mod tests {
                 path: "/movies/the_movie.mkv".to_owned(),
                 size: 1_000_000_000,
                 mtime: t,
+                season_id: None,
+                episode_number: None,
                 created_at: t,
                 updated_at: t,
             },
@@ -760,6 +902,8 @@ mod tests {
                 path: "/movies/the_movie.mkv".to_owned(),
                 size: 1_000_000_000,
                 mtime: t,
+                season_id: None,
+                episode_number: None,
                 created_at: t,
                 updated_at: t,
             },
@@ -837,6 +981,8 @@ mod tests {
                 path: "/movies/test.mkv".to_owned(),
                 size: 1_000_000_000,
                 mtime: t,
+                season_id: None,
+                episode_number: None,
                 created_at: t,
                 updated_at: t,
             },
@@ -896,6 +1042,8 @@ mod tests {
                 path: "/music/a_track.flac".to_owned(),
                 size: 10_000_000,
                 mtime: t,
+                season_id: None,
+                episode_number: None,
                 created_at: t,
                 updated_at: t,
             },
@@ -910,6 +1058,8 @@ mod tests {
                 path: "/music/b_track.flac".to_owned(),
                 size: 20_000_000,
                 mtime: t,
+                season_id: None,
+                episode_number: None,
                 created_at: t,
                 updated_at: t,
             },
@@ -979,6 +1129,8 @@ mod tests {
                 path: "/movies/update_test.mkv".to_owned(),
                 size: 500_000_000,
                 mtime: t,
+                season_id: None,
+                episode_number: None,
                 created_at: t,
                 updated_at: t,
             },
@@ -1042,6 +1194,8 @@ mod tests {
                 path: "/movies/delete_me.mkv".to_owned(),
                 size: 300_000_000,
                 mtime: t,
+                season_id: None,
+                episode_number: None,
                 created_at: t,
                 updated_at: t,
             },
@@ -1100,6 +1254,8 @@ mod tests {
                 path: "/movies/found.mkv".to_owned(),
                 size: 1_000_000_000,
                 mtime: t,
+                season_id: None,
+                episode_number: None,
                 created_at: t,
                 updated_at: t,
             },
@@ -1180,6 +1336,8 @@ mod tests {
                 path: "/movies/shared_title.mkv".to_owned(),
                 size: 1_000_000_000,
                 mtime: t,
+                season_id: None,
+                episode_number: None,
                 created_at: t,
                 updated_at: t,
             },
@@ -1194,6 +1352,8 @@ mod tests {
                 path: "/tv/shared_title.mkv".to_owned(),
                 size: 500_000_000,
                 mtime: t,
+                season_id: None,
+                episode_number: None,
                 created_at: t,
                 updated_at: t,
             },
@@ -1290,6 +1450,8 @@ mod tests {
                     path: format!("/movies/page_{i}.mkv"),
                     size: 1_000_000_000,
                     mtime: t,
+                    season_id: None,
+                    episode_number: None,
                     created_at: t,
                     updated_at: t,
                 },
@@ -1358,6 +1520,8 @@ mod tests {
                     path: format!("/movies/count_{i}.mkv"),
                     size: 1_000_000_000,
                     mtime: t,
+                    season_id: None,
+                    episode_number: None,
                     created_at: t,
                     updated_at: t,
                 },
@@ -1396,5 +1560,363 @@ mod tests {
             .await
             .expect("count no match");
         assert_eq!(count_no_match, 0);
+    }
+
+    // ------------------------------------------------------------------
+    // TV episode linking (MAR-017)
+    // ------------------------------------------------------------------
+
+    /// Pre-seeded TV hierarchy -- holds a library, show, and season ready for use.
+    struct TvTestContext {
+        library_id: i64,
+        show_id: i64,
+        season_id: i64,
+        t: i64,
+    }
+
+    /// Pre-seeded TV hierarchy -- holds a library, show, and season ready for use.
+    async fn seed_tv_hierarchy(pool: &SqlitePool) -> TvTestContext {
+        let t = test_support::now_secs();
+        let lib = library::insert(
+            pool,
+            &NewLibrary {
+                name: "TV Tests".to_owned(),
+                r#type: LibraryType::Tv,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("seed library");
+
+        let show = tv_show::insert(
+            pool,
+            &NewTvShow {
+                library_id: lib.id,
+                title: "Test Show".to_owned(),
+                provider_id: None,
+                provider: None,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("seed show");
+
+        let season = tv_season::insert(
+            pool,
+            &NewTvSeason {
+                show_id: show.id,
+                season_number: 1,
+                provider_id: None,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("seed season");
+
+        TvTestContext {
+            library_id: lib.id,
+            show_id: show.id,
+            season_id: season.id,
+            t,
+        }
+    }
+
+    #[tokio::test]
+    async fn link_to_season_sets_season_id_and_episode_number() {
+        let pool = test_support::test_pool().await;
+        let ctx = seed_tv_hierarchy(&pool).await;
+
+        let item = insert(
+            &pool,
+            &NewMediaItem {
+                library_id: ctx.library_id,
+                path: "/tv/test_show/s01e03.mkv".to_owned(),
+                size: 500_000_000,
+                mtime: ctx.t,
+                season_id: None,
+                episode_number: None,
+                created_at: ctx.t,
+                updated_at: ctx.t,
+            },
+        )
+        .await
+        .expect("insert media item");
+
+        // Before linking, both fields are NULL.
+        assert!(item.season_id.is_none());
+        assert!(item.episode_number.is_none());
+
+        // Link to the season.
+        let linked = link_to_season(
+            &pool,
+            &LinkToSeasonParams {
+                id: item.id,
+                season_id: ctx.season_id,
+                episode_number: 3,
+            },
+        )
+        .await
+        .expect("link_to_season");
+
+        assert_eq!(linked.id, item.id);
+        assert_eq!(linked.season_id, Some(ctx.season_id));
+        assert_eq!(linked.episode_number, Some(3));
+        // Other fields are unchanged.
+        assert_eq!(linked.path, "/tv/test_show/s01e03.mkv");
+        assert_eq!(linked.size, 500_000_000);
+    }
+
+    #[tokio::test]
+    async fn link_to_season_nonexistent_item_returns_not_found() {
+        let pool = test_support::test_pool().await;
+        let ctx = seed_tv_hierarchy(&pool).await;
+
+        let err = link_to_season(
+            &pool,
+            &LinkToSeasonParams {
+                id: 99999,
+                season_id: ctx.season_id,
+                episode_number: 1,
+            },
+        )
+        .await
+        .expect_err("should fail");
+        assert!(
+            matches!(&err, ModelError::MediaItemNotFound(id) if id == "99999"),
+            "expected MediaItemNotFound, got: {err}"
+        );
+    }
+
+    #[tokio::test]
+    async fn duplicate_season_episode_is_rejected() {
+        let pool = test_support::test_pool().await;
+        let ctx = seed_tv_hierarchy(&pool).await;
+
+        // Insert two episode files.
+        let episode_a = insert(
+            &pool,
+            &NewMediaItem {
+                library_id: ctx.library_id,
+                path: "/tv/test_show/s01e05.mkv".to_owned(),
+                size: 500_000_000,
+                mtime: ctx.t,
+                season_id: Some(ctx.season_id),
+                episode_number: Some(5),
+                created_at: ctx.t,
+                updated_at: ctx.t,
+            },
+        )
+        .await
+        .expect("insert episode A");
+
+        // Attempt to link episode B to the same (season_id, episode_number).
+        // Should fail with a UNIQUE constraint violation on the partial index.
+        let episode_b = insert(
+            &pool,
+            &NewMediaItem {
+                library_id: ctx.library_id,
+                path: "/tv/test_show/s01e05_alt.mkv".to_owned(),
+                size: 600_000_000,
+                mtime: ctx.t,
+                season_id: None,
+                episode_number: None,
+                created_at: ctx.t,
+                updated_at: ctx.t,
+            },
+        )
+        .await
+        .expect("insert episode B");
+
+        // Use link_to_season (same as what the enrichment pipeline will use).
+        let err = link_to_season(
+            &pool,
+            &LinkToSeasonParams {
+                id: episode_b.id,
+                season_id: ctx.season_id,
+                episode_number: 5,
+            },
+        )
+        .await
+        .expect_err("duplicate season+episode should be rejected");
+
+        let msg = err.to_string().to_lowercase();
+        assert!(
+            msg.contains("unique") || msg.contains("constraint"),
+            "expected UNIQUE constraint violation, got: {err}"
+        );
+
+        // Episode A is still intact.
+        let found = find_by_id(&pool, episode_a.id).await.expect("episode A");
+        assert_eq!(found.season_id, Some(ctx.season_id));
+        assert_eq!(found.episode_number, Some(5));
+    }
+
+    #[tokio::test]
+    async fn movie_round_trips_with_null_season_id() {
+        let pool = test_support::test_pool().await;
+        let t = test_support::now_secs();
+
+        let lib = library::insert(
+            &pool,
+            &NewLibrary {
+                name: "Movies".to_owned(),
+                r#type: LibraryType::Movie,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert movie library");
+
+        let item = insert(
+            &pool,
+            &NewMediaItem {
+                library_id: lib.id,
+                path: "/movies/inception.mkv".to_owned(),
+                size: 2_000_000_000,
+                mtime: t,
+                season_id: None,
+                episode_number: None,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert movie");
+
+        // After insert, season fields are NULL.
+        assert!(item.season_id.is_none(), "movie should have no season_id");
+        assert!(
+            item.episode_number.is_none(),
+            "movie should have no episode_number"
+        );
+
+        // Round-trip through find_by_id.
+        let found = find_by_id(&pool, item.id).await.expect("find_by_id");
+        assert!(found.season_id.is_none());
+        assert!(found.episode_number.is_none());
+
+        // Round-trip through find_with_library_by_id.
+        let joined = find_with_library_by_id(&pool, item.id)
+            .await
+            .expect("find_with_library_by_id");
+        assert!(joined.season_id.is_none());
+        assert!(joined.episode_number.is_none());
+        assert_eq!(joined.library_name, "Movies");
+        assert_eq!(joined.library_type, "movie");
+    }
+
+    #[tokio::test]
+    async fn find_by_season_id_returns_episodes_ordered() {
+        let pool = test_support::test_pool().await;
+        let ctx = seed_tv_hierarchy(&pool).await;
+
+        // Insert episode 2 first, then episode 1.
+        let _e2 = insert(
+            &pool,
+            &NewMediaItem {
+                library_id: ctx.library_id,
+                path: "/tv/test_show/s01e02.mkv".to_owned(),
+                size: 500_000_000,
+                mtime: ctx.t,
+                season_id: Some(ctx.season_id),
+                episode_number: Some(2),
+                created_at: ctx.t,
+                updated_at: ctx.t,
+            },
+        )
+        .await
+        .expect("insert episode 2");
+
+        let _e1 = insert(
+            &pool,
+            &NewMediaItem {
+                library_id: ctx.library_id,
+                path: "/tv/test_show/s01e01.mkv".to_owned(),
+                size: 500_000_000,
+                mtime: ctx.t,
+                season_id: Some(ctx.season_id),
+                episode_number: Some(1),
+                created_at: ctx.t,
+                updated_at: ctx.t,
+            },
+        )
+        .await
+        .expect("insert episode 1");
+
+        let episodes = find_by_season_id(&pool, ctx.season_id)
+            .await
+            .expect("find_by_season_id");
+        assert_eq!(episodes.len(), 2);
+        assert_eq!(episodes[0].episode_number, Some(1));
+        assert_eq!(episodes[1].episode_number, Some(2));
+    }
+
+    #[tokio::test]
+    async fn find_by_show_id_returns_episodes_across_seasons() {
+        let pool = test_support::test_pool().await;
+        let ctx = seed_tv_hierarchy(&pool).await;
+
+        // Create a second season under the same show.
+        let season2 = tv_season::insert(
+            &pool,
+            &NewTvSeason {
+                show_id: ctx.show_id,
+                season_number: 2,
+                provider_id: None,
+                created_at: ctx.t,
+                updated_at: ctx.t,
+            },
+        )
+        .await
+        .expect("insert season 2");
+
+        // Link episode 5 to season 1.
+        let _e_s1e5 = insert(
+            &pool,
+            &NewMediaItem {
+                library_id: ctx.library_id,
+                path: "/tv/test_show/s01e05.mkv".to_owned(),
+                size: 500_000_000,
+                mtime: ctx.t,
+                season_id: Some(ctx.season_id),
+                episode_number: Some(5),
+                created_at: ctx.t,
+                updated_at: ctx.t,
+            },
+        )
+        .await
+        .expect("insert s01e05");
+
+        // Link episode 1 to season 2.
+        let _e_s2e1 = insert(
+            &pool,
+            &NewMediaItem {
+                library_id: ctx.library_id,
+                path: "/tv/test_show/s02e01.mkv".to_owned(),
+                size: 500_000_000,
+                mtime: ctx.t,
+                season_id: Some(season2.id),
+                episode_number: Some(1),
+                created_at: ctx.t,
+                updated_at: ctx.t,
+            },
+        )
+        .await
+        .expect("insert s02e01");
+
+        let episodes = find_by_show_id(&pool, ctx.show_id)
+            .await
+            .expect("find_by_show_id");
+
+        // Ordered by season_number, then episode_number: s01e05, then s02e01.
+        assert_eq!(episodes.len(), 2);
+        assert_eq!(episodes[0].season_id, Some(ctx.season_id));
+        assert_eq!(episodes[0].episode_number, Some(5));
+        assert_eq!(episodes[1].season_id, Some(season2.id));
+        assert_eq!(episodes[1].episode_number, Some(1));
     }
 }

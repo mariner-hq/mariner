@@ -6,77 +6,6 @@
 
 ## Backlog
 
-## MAR-017: TV show/season/episode data model
-
-### Context
-
-`media_items` is flat — one row per file, no concept of a parent show or
-season. Every TV-specific piece of the product (season tabs, an episode
-list grouped under a show, "next episode," resume-within-a-season) has
-nothing to bind to structurally. This is the single largest gap found in
-the pre-streaming checkpoint review, and it blocks TV browsing
-regardless of how complete the metadata providers are.
-
-### Description
-
-1. Additive migration:
-   - `tv_shows` (id, `library_id` FK, `title`, `provider_id` nullable,
-     `provider` nullable, `created_at`, `updated_at`) — the logical show,
-     distinct from any single episode file.
-   - `tv_seasons` (id, `show_id` FK → `tv_shows`, `season_number`,
-     `provider_id` nullable, `created_at`, `updated_at`).
-   - `media_items` gains two nullable columns: `season_id` (FK →
-     `tv_seasons`) and `episode_number`. Both `NULL` for movies and music
-     — only populated for items belonging to a TV library.
-2. Repository modules per ADR-014: `models/tv_show.rs`, `models/tv_season.rs`,
-   plus new functions on `media_item.rs` for linking/querying by season.
-
-### Design decisions
-
-- **`media_items` stays the single source of truth for files — no
-  separate `episodes` table.** An episode is just a `media_item` with
-  `season_id`/`episode_number` populated. This reuses all of MAR-004/005's
-  scanning, dedup, and change-detection logic unchanged rather than
-  forking a parallel code path for TV.
-- **FK delete behavior follows the existing RESTRICT default**
-  (`tv_shows.library_id`, `tv_seasons.show_id`, `media_items.season_id`
-  all `ON DELETE RESTRICT`) — no silent cascade, consistent with every
-  other table so far.
-- **`UNIQUE(season_id, episode_number)`** on `media_items` — a schema-level
-  guard against two files claiming the same episode slot within a season.
-
-### Out of scope
-
-- Actually populating these tables from a scan or a provider — that's
-  MAR-024 (the enrichment pipeline)
-- Any HTTP endpoint — a future task
-- Multi-episode files (e.g. a single file containing two episodes) — not
-  handled in v1, flag as a known limitation if encountered
-
-### Acceptance criteria
-
-- [ ] Standard build/lint/fmt gate passes
-- [ ] Named tests: insert a show, insert a season under it, link a
-      media_item to a season+episode_number, duplicate
-      `(season_id, episode_number)` is rejected, deleting a show with
-      seasons fails (RESTRICT), deleting a season with linked media_items
-      fails (RESTRICT), a media_item with `season_id = NULL` (a movie)
-      round-trips correctly and is unaffected by any of this
-- [ ] `.agent/context.md` updated with the schema and the "media_items
-      stays the source of truth" rationale
-
-### Key constraints from existing ADRs
-
-- ADR-011: RESTRICT-by-default holds; no new CASCADE introduced here
-- ADR-014: repository pattern, one file per table
-- ADR-013: tests mandatory
-
-### Dependencies
-
-- MAR-003 (base schema and FK conventions this extends)
-
----
-
 ## MAR-018: Music artist/album data model
 
 ### Context
@@ -589,3 +518,4 @@ deferred.
 - MAR-014: Library browsing endpoints (list, detail, paginated items)
 - MAR-015: Search endpoints (title substring search)
 - MAR-016: Collections and playlists
+- MAR-017: TV show/season/episode data model

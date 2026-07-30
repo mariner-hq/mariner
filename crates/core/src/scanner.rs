@@ -242,6 +242,8 @@ pub async fn scan_library(
                 path: sf.db_path.clone(),
                 size: sf.size,
                 mtime: sf.mtime,
+                season_id: None,
+                episode_number: None,
                 created_at: now,
                 updated_at: now,
             });
