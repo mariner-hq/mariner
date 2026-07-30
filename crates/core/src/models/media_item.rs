@@ -209,6 +209,60 @@ pub async fn counts_by_library_ids(
     Ok(rows.into_iter().collect())
 }
 
+/// Search media items by title substring, optionally filtered by library type.
+///
+/// Joins through `media_metadata` and `libraries` to match against the
+/// effective metadata title (not the raw filename). Uses simple
+/// `LIKE '%query%'` matching — not FTS5 (deferred to a future task).
+pub async fn search_by_title(
+    pool: &SqlitePool,
+    query: &str,
+    media_type: Option<&str>,
+    offset: i64,
+    limit: i64,
+) -> Result<Vec<MediaItem>, ModelError> {
+    sqlx::query_as::<_, MediaItem>(
+        "SELECT mi.id, mi.library_id, mi.path, mi.size, mi.mtime, \
+                mi.missing_since, mi.created_at, mi.updated_at \
+         FROM media_items mi \
+         JOIN media_metadata mm ON mm.media_item_id = mi.id \
+         JOIN libraries l ON l.id = mi.library_id \
+         WHERE mm.title LIKE '%' || ?1 || '%' \
+           AND (?2 IS NULL OR l.type = ?2) \
+         ORDER BY mm.title \
+         LIMIT ?3 OFFSET ?4",
+    )
+    .bind(query)
+    .bind(media_type)
+    .bind(limit)
+    .bind(offset)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
+/// Count media items matching a title search, optionally filtered by library type.
+pub async fn count_search_by_title(
+    pool: &SqlitePool,
+    query: &str,
+    media_type: Option<&str>,
+) -> Result<i64, ModelError> {
+    let row: (i64,) = sqlx::query_as(
+        "SELECT COUNT(*) \
+         FROM media_items mi \
+         JOIN media_metadata mm ON mm.media_item_id = mi.id \
+         JOIN libraries l ON l.id = mi.library_id \
+         WHERE mm.title LIKE '%' || ?1 || '%' \
+           AND (?2 IS NULL OR l.type = ?2)",
+    )
+    .bind(query)
+    .bind(media_type)
+    .fetch_one(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    Ok(row.0)
+}
+
 /// Preload all paths for a library into a collection.
 ///
 /// Used by the scanner to avoid per-file DB lookups during a scan
@@ -1016,5 +1070,331 @@ mod tests {
         delete(&pool, 99999)
             .await
             .expect("delete of nonexistent id should return Ok");
+    }
+
+    // ------------------------------------------------------------------
+    // search_by_title / count_search_by_title
+    // ------------------------------------------------------------------
+
+    #[tokio::test]
+    async fn search_by_title_finds_substring_match() {
+        let pool = test_support::test_pool().await;
+        let t = test_support::now_secs();
+
+        let lib = library::insert(
+            &pool,
+            &NewLibrary {
+                name: "Search Movies".to_owned(),
+                r#type: LibraryType::Movie,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert library");
+
+        let item = insert(
+            &pool,
+            &NewMediaItem {
+                library_id: lib.id,
+                path: "/movies/found.mkv".to_owned(),
+                size: 1_000_000_000,
+                mtime: t,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert item");
+
+        crate::models::media_metadata::insert(
+            &pool,
+            &crate::models::NewMediaMetadata {
+                media_item_id: item.id,
+                title: "Example Title".to_owned(),
+                year: Some(2010),
+                runtime: Some(148),
+                overview: None,
+                poster_url: None,
+                provider_id: None,
+                provider: None,
+                release_date: None,
+                vote_average: None,
+                vote_count: None,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert metadata");
+
+        // Substring match
+        let results = search_by_title(&pool, "incept", None, 0, 20)
+            .await
+            .expect("search");
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].id, item.id);
+
+        // No match
+        let empty = search_by_title(&pool, "zzzznomatch", None, 0, 20)
+            .await
+            .expect("search");
+        assert!(empty.is_empty());
+    }
+
+    #[tokio::test]
+    async fn search_by_title_respects_type_filter() {
+        let pool = test_support::test_pool().await;
+        let t = test_support::now_secs();
+
+        // Movie library
+        let movie_lib = library::insert(
+            &pool,
+            &NewLibrary {
+                name: "Filter Movies".to_owned(),
+                r#type: LibraryType::Movie,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert movie lib");
+
+        // TV library
+        let tv_lib = library::insert(
+            &pool,
+            &NewLibrary {
+                name: "Filter TV".to_owned(),
+                r#type: LibraryType::Tv,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert tv lib");
+
+        let movie_item = insert(
+            &pool,
+            &NewMediaItem {
+                library_id: movie_lib.id,
+                path: "/movies/shared_title.mkv".to_owned(),
+                size: 1_000_000_000,
+                mtime: t,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert movie item");
+
+        let tv_item = insert(
+            &pool,
+            &NewMediaItem {
+                library_id: tv_lib.id,
+                path: "/tv/shared_title.mkv".to_owned(),
+                size: 500_000_000,
+                mtime: t,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert tv item");
+
+        crate::models::media_metadata::insert(
+            &pool,
+            &crate::models::NewMediaMetadata {
+                media_item_id: movie_item.id,
+                title: "Shared Title".to_owned(),
+                year: Some(2020),
+                runtime: Some(120),
+                overview: None,
+                poster_url: None,
+                provider_id: None,
+                provider: None,
+                release_date: None,
+                vote_average: None,
+                vote_count: None,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert movie metadata");
+
+        crate::models::media_metadata::insert(
+            &pool,
+            &crate::models::NewMediaMetadata {
+                media_item_id: tv_item.id,
+                title: "Shared Title".to_owned(),
+                year: Some(2021),
+                runtime: Some(45),
+                overview: None,
+                poster_url: None,
+                provider_id: None,
+                provider: None,
+                release_date: None,
+                vote_average: None,
+                vote_count: None,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert tv metadata");
+
+        // Without filter: both
+        let all = search_by_title(&pool, "Shared", None, 0, 20)
+            .await
+            .expect("search all");
+        assert_eq!(all.len(), 2);
+
+        // With movie filter
+        let movies = search_by_title(&pool, "Shared", Some("movie"), 0, 20)
+            .await
+            .expect("search movies");
+        assert_eq!(movies.len(), 1);
+        assert_eq!(movies[0].id, movie_item.id);
+
+        // With tv filter
+        let tv = search_by_title(&pool, "Shared", Some("tv"), 0, 20)
+            .await
+            .expect("search tv");
+        assert_eq!(tv.len(), 1);
+        assert_eq!(tv[0].id, tv_item.id);
+    }
+
+    #[tokio::test]
+    async fn search_by_title_respects_pagination() {
+        let pool = test_support::test_pool().await;
+        let t = test_support::now_secs();
+
+        let lib = library::insert(
+            &pool,
+            &NewLibrary {
+                name: "Paginate Movies".to_owned(),
+                r#type: LibraryType::Movie,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert library");
+
+        // Insert 3 items all with titles containing "Page"
+        for (i, title) in ["Page One", "Page Two", "Page Three"].iter().enumerate() {
+            let item = insert(
+                &pool,
+                &NewMediaItem {
+                    library_id: lib.id,
+                    path: format!("/movies/page_{i}.mkv"),
+                    size: 1_000_000_000,
+                    mtime: t,
+                    created_at: t,
+                    updated_at: t,
+                },
+            )
+            .await
+            .expect("insert item");
+
+            crate::models::media_metadata::insert(
+                &pool,
+                &crate::models::NewMediaMetadata {
+                    media_item_id: item.id,
+                    title: title.to_string(),
+                    year: Some(2020 + i as i64),
+                    runtime: Some(120),
+                    overview: None,
+                    poster_url: None,
+                    provider_id: None,
+                    provider: None,
+                    release_date: None,
+                    vote_average: None,
+                    vote_count: None,
+                    created_at: t,
+                    updated_at: t,
+                },
+            )
+            .await
+            .expect("insert metadata");
+        }
+
+        // First page: limit=2
+        let page1 = search_by_title(&pool, "Page", None, 0, 2)
+            .await
+            .expect("search page1");
+        assert_eq!(page1.len(), 2);
+
+        // Second page: offset=2, limit=2
+        let page2 = search_by_title(&pool, "Page", None, 2, 2)
+            .await
+            .expect("search page2");
+        assert_eq!(page2.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn count_search_by_title_returns_correct_total() {
+        let pool = test_support::test_pool().await;
+        let t = test_support::now_secs();
+
+        let lib = library::insert(
+            &pool,
+            &NewLibrary {
+                name: "Count Movies".to_owned(),
+                r#type: LibraryType::Movie,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert library");
+
+        // Insert 2 items
+        for (i, title) in ["Count One", "Count Two"].iter().enumerate() {
+            let item = insert(
+                &pool,
+                &NewMediaItem {
+                    library_id: lib.id,
+                    path: format!("/movies/count_{i}.mkv"),
+                    size: 1_000_000_000,
+                    mtime: t,
+                    created_at: t,
+                    updated_at: t,
+                },
+            )
+            .await
+            .expect("insert item");
+
+            crate::models::media_metadata::insert(
+                &pool,
+                &crate::models::NewMediaMetadata {
+                    media_item_id: item.id,
+                    title: title.to_string(),
+                    year: Some(2020),
+                    runtime: Some(120),
+                    overview: None,
+                    poster_url: None,
+                    provider_id: None,
+                    provider: None,
+                    release_date: None,
+                    vote_average: None,
+                    vote_count: None,
+                    created_at: t,
+                    updated_at: t,
+                },
+            )
+            .await
+            .expect("insert metadata");
+        }
+
+        let count = count_search_by_title(&pool, "Count", None)
+            .await
+            .expect("count");
+        assert_eq!(count, 2);
+
+        let count_no_match = count_search_by_title(&pool, "Nonexistent", None)
+            .await
+            .expect("count no match");
+        assert_eq!(count_no_match, 0);
     }
 }
