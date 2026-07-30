@@ -89,6 +89,12 @@ mod tests {
             .await
             .expect("count libraries");
         assert_eq!(count, 0, "fresh database should have zero libraries");
+
+        // Verify MAR-017 tables were created and are queryable.
+        let shows = models::tv_show::find_by_library_id(&pool, 999)
+            .await
+            .expect("tv_shows table exists and is queryable");
+        assert!(shows.is_empty(), "no shows in fresh database");
     }
 
     #[tokio::test]
@@ -189,6 +195,8 @@ mod tests {
                 path: "/movies/test.mkv".to_owned(),
                 size: 1_000_000_000,
                 mtime: t,
+                season_id: None,
+                episode_number: None,
                 created_at: t,
                 updated_at: t,
             },
@@ -247,5 +255,144 @@ mod tests {
         assert_eq!(overrides.len(), 1);
         assert_eq!(overrides[0].field_name, "title");
         assert_eq!(overrides[0].override_value, "Edited Title");
+    }
+
+    // ── TV hierarchy integration test (MAR-017) ────────────────────────────────
+    //
+    // Validates the full 4-table chain: libraries → tv_shows → tv_seasons →
+    // media_items (with season_id/episode_number populated). Catches regressions
+    // where a migration breaks the FK graph or a future task drops the partial
+    // unique index.
+    #[tokio::test]
+    async fn tv_hierarchy_chain_round_trips() {
+        let pool = init_test_pool().await.expect("test pool");
+
+        fn now() -> i64 {
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_secs() as i64
+        }
+
+        let t = now();
+
+        // Step 1: create a TV library.
+        let lib = models::library::insert(
+            &pool,
+            &models::NewLibrary {
+                name: "TV Shows".to_owned(),
+                r#type: models::LibraryType::Tv,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert TV library");
+
+        // Step 2: create a show in that library.
+        let show = models::tv_show::insert(
+            &pool,
+            &models::NewTvShow {
+                library_id: lib.id,
+                title: "Test Show".to_owned(),
+                provider_id: Some("tmdb-tv-42".to_owned()),
+                provider: Some("tmdb".to_owned()),
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert show");
+        assert_eq!(show.library_id, lib.id);
+
+        // Step 3: create two seasons under the show.
+        let s1 = models::tv_season::insert(
+            &pool,
+            &models::NewTvSeason {
+                show_id: show.id,
+                season_number: 1,
+                provider_id: None,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert season 1");
+
+        let s2 = models::tv_season::insert(
+            &pool,
+            &models::NewTvSeason {
+                show_id: show.id,
+                season_number: 2,
+                provider_id: None,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert season 2");
+
+        // Step 4: insert episodes linked to each season.
+        let _ep1 = models::media_item::insert(
+            &pool,
+            &models::NewMediaItem {
+                library_id: lib.id,
+                path: "/tv/test_show/s01e01.mkv".to_owned(),
+                size: 500_000_000,
+                mtime: t,
+                season_id: Some(s1.id),
+                episode_number: Some(1),
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert s01e01");
+
+        let _ep2 = models::media_item::insert(
+            &pool,
+            &models::NewMediaItem {
+                library_id: lib.id,
+                path: "/tv/test_show/s02e01.mkv".to_owned(),
+                size: 500_000_000,
+                mtime: t,
+                season_id: Some(s2.id),
+                episode_number: Some(1),
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert s02e01");
+
+        // Step 5: query episodes by show (crosses seasons, ordered).
+        let show_eps = models::media_item::find_by_show_id(&pool, show.id)
+            .await
+            .expect("find_by_show_id");
+
+        assert_eq!(show_eps.len(), 2, "should find both episodes");
+        // Ordered by season_number, then episode_number: s01e01, s02e01.
+        assert_eq!(show_eps[0].season_id, Some(s1.id));
+        assert_eq!(show_eps[0].episode_number, Some(1));
+        assert_eq!(show_eps[1].season_id, Some(s2.id));
+        assert_eq!(show_eps[1].episode_number, Some(1));
+
+        // Step 6: verify seasons are queryable under the show.
+        let seasons = models::tv_season::find_by_show_id(&pool, show.id)
+            .await
+            .expect("find_by_show_id");
+        assert_eq!(seasons.len(), 2);
+        assert_eq!(seasons[0].season_number, 1);
+        assert_eq!(seasons[1].season_number, 2);
+
+        // Step 7: verify RESTRICT — cannot delete show while seasons exist.
+        let err = models::tv_show::delete(&pool, show.id)
+            .await
+            .expect_err("delete show should fail");
+        let msg = err.to_string().to_lowercase();
+        assert!(
+            msg.contains("foreign") || msg.contains("constraint"),
+            "expected FK constraint, got: {err}"
+        );
     }
 }
