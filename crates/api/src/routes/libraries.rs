@@ -219,6 +219,8 @@ mod tests {
                 mtime: t,
                 season_id: None,
                 episode_number: None,
+                album_id: None,
+                track_number: None,
                 created_at: t,
                 updated_at: t,
             },

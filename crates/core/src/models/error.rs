@@ -31,6 +31,14 @@ pub enum ModelError {
     #[error("TV season not found: {0}")]
     TvSeasonNotFound(String),
 
+    /// An artist with the given identifier was not found.
+    #[error("artist not found: {0}")]
+    ArtistNotFound(String),
+
+    /// An album with the given identifier was not found.
+    #[error("album not found: {0}")]
+    AlbumNotFound(String),
+
     /// A user with the given identifier was not found.
     #[error("user not found: {0}")]
     UserNotFound(String),

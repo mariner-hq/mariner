@@ -44,6 +44,14 @@ pub struct ItemResponse {
     pub release_date: Option<String>,
     pub vote_average: Option<f64>,
     pub vote_count: Option<i64>,
+    /// TV season this episode belongs to (MAR-017); NULL for movies/music.
+    pub season_id: Option<i64>,
+    /// Episode number within its season (MAR-017); NULL for movies/music.
+    pub episode_number: Option<i64>,
+    /// Album this track belongs to (MAR-018); NULL for movies/TV.
+    pub album_id: Option<i64>,
+    /// Track number within its album (MAR-018); NULL for movies/TV.
+    pub track_number: Option<i64>,
     pub has_overrides: bool,
 }
 
@@ -111,6 +119,10 @@ impl ItemResponse {
             size: item.size,
             mtime: item.mtime,
             missing_since: item.missing_since,
+            season_id: item.season_id,
+            episode_number: item.episode_number,
+            album_id: item.album_id,
+            track_number: item.track_number,
             created_at: item.created_at,
             updated_at: item.updated_at,
             title: meta.map(|m| m.title.clone()),

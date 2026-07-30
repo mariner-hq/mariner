@@ -48,6 +48,12 @@ crates/mariner-bench/— bench harness, 127k files/sec throughput (6 193 files /
 - Partial unique index `idx_media_items_season_episode` on `(season_id, episode_number) WHERE season_id IS NOT NULL` — schema-level guard against two files in the same season claiming the same episode
 - `media_items` stays the single source of truth for files — an episode is just a `media_item` with season_id/episode_number populated, reusing all of MAR-004/005's scanning/dedup/change-detection logic
 
+**`migrations/20260730000003_artists_albums.sql` (MAR-018):**
+- Tables: `artists` (id, name UNIQUE, provider_id, provider, created_at, updated_at), `albums` (id, artist_id → artists RESTRICT, title, year, provider_id, created_at, updated_at, UNIQUE(artist_id, title))
+- `media_items` gains `album_id` (→ albums RESTRICT) and `track_number` — both NULL for movies/TV, populated for music tracks
+- **Known simplification:** No disc-number support in v1. Multi-disc albums with colliding track numbers unhandled. No `UNIQUE(album_id, track_number)` constraint — would incorrectly reject multi-disc albums.
+- Compilation/various-artists albums unhandled in v1.
+
 ## Metadata providers (`crates/core/src/metadata/`)
 
 **`MetadataProvider` trait** (async_trait, Send + Sync): `search(query, media_type) -> Vec<ProviderSearchResult>`, `fetch_details(provider_id) -> ProviderMetadata`. Provider ID format encodes media type: `tmdb-movie-{id}`, `tvdb-tv-{id}`, `mb-music-{mbid}`.
@@ -71,13 +77,15 @@ Per **ADR-014**: each module owns its struct definition + all typed async functi
 | Module | Key structs | Key functions |
 |--------|------------|---------------|
 | `library.rs` | `Library`, `LibraryType` (Movie/Tv/Music/Other) | `insert`, `find_by_id`, `find_by_name`, `count`, `delete` |
-| `media_item.rs` | `MediaItem` (missing_since: Option<i64>, season_id: Option<i64>, episode_number: Option<i64>), `MediaItemWithLibrary`, `ScanPreload` | `insert`, `find_by_id`, `find_with_library_by_id`, `find_by_library_id_paginated`, `count_by_library_id`, `counts_by_library_ids`, `update_size_mtime`, `mark_missing`, `clear_missing`, `link_to_season`, `find_by_season_id`, `find_by_show_id`, batch variants, **`search_by_title`**, **`count_search_by_title`** |
+| `media_item.rs` | `MediaItem` (missing_since: Option<i64>, season_id: Option<i64>, episode_number: Option<i64>, album_id: Option<i64>, track_number: Option<i64>), `MediaItemWithLibrary`, `ScanPreload` | `insert`, `find_by_id`, `find_with_library_by_id`, `find_by_library_id_paginated`, `count_by_library_id`, `counts_by_library_ids`, `update_size_mtime`, `mark_missing`, `clear_missing`, `link_to_season`, `link_to_album`, `find_by_season_id`, `find_by_show_id`, batch variants, **`search_by_title`**, **`count_search_by_title`** |
 | `media_metadata.rs` | `MediaMetadata`, `UpdateMediaMetadata` | `insert`, `find_by_media_item_id`, `find_optional_by_media_item_id`, `find_by_media_item_ids`, `upsert_from_provider`, `delete` |
 | `metadata_override.rs` | `MetadataOverride`, `EffectiveMetadata` (title + 4 overridable fields + all non-overridable + has_overrides flag) | `apply_override`, `clear_override`, `effective_metadata`, `effective_metadata_batch` |
 | `user.rs` | `User` (password_hash: PHC/Argon2id) | `insert`, `find_by_id`, `find_by_username`, `update`, `delete` |
 | `collection.rs` | `Collection`, `NewCollection`, `CollectionItem`, `NewCollectionItem` | `insert`, `find_by_id`, `find_by_owner_id`, `update_name`, `delete`, `count_by_owner_id`, `add_item`, `remove_item`, `update_item_position`, `find_items_by_collection_id`, `count_items_by_collection_id`, `reorder_items` |
 | `tv_show.rs` | `TvShow`, `NewTvShow` | `insert`, `find_by_id`, `find_by_library_id`, `delete` |
 | `tv_season.rs` | `TvSeason`, `NewTvSeason` | `insert`, `find_by_id`, `find_by_show_id`, `delete` |
+| `artist.rs` | `Artist`, `NewArtist` | `insert`, `find_by_id`, `find_by_name`, `delete` |
+| `album.rs` | `Album`, `NewAlbum` | `insert`, `find_by_id`, `find_by_artist_id`, `delete` |
 
 **Override layering rule:** effective = override_value OR provider_value OR NULL, field by field. Provider data is never mutated — verified by `metadata_override_does_not_destroy_provider_values` integration test.
 

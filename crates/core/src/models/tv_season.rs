@@ -376,6 +376,8 @@ mod tests {
                 updated_at: t,
                 season_id: Some(season.id),
                 episode_number: Some(1),
+                album_id: None,
+                track_number: None,
             },
         )
         .await

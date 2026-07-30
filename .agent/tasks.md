@@ -6,63 +6,6 @@
 
 ## Backlog
 
-## MAR-018: Music artist/album data model
-
-### Context
-
-Same shape of gap as MAR-017, for music: no artist or album grouping,
-no track number. "Browse by artist" isn't buildable on the current
-schema any more than TV grouping was.
-
-### Description
-
-1. Additive migration:
-   - `artists` (id, `name`, `provider_id` nullable, `provider` nullable,
-     `created_at`, `updated_at`).
-   - `albums` (id, `artist_id` FK → `artists`, `title`, `year` nullable,
-     `provider_id` nullable, `created_at`, `updated_at`).
-   - `media_items` gains two nullable columns: `album_id` (FK → `albums`)
-     and `track_number`.
-2. Repository modules: `models/artist.rs`, `models/album.rs`.
-
-### Design decisions
-
-- **No disc-number support in v1.** A multi-disc album's track numbering
-  will collide if two discs both have a "track 1" — flagged explicitly as
-  a known simplification rather than silently handled wrong. Revisit if
-  it turns out to matter in practice.
-- Same RESTRICT-by-default FK behavior as MAR-017, same reasoning.
-- **No `UNIQUE(album_id, track_number)` constraint**, specifically
-  because of the disc-number gap above — enforcing it now would incorrectly
-  reject legitimate multi-disc albums. Revisit once disc-number support
-  exists.
-
-### Out of scope
-
-- Disc-number support (see above)
-- Compilation/various-artists album handling — flag as unhandled, not
-  silently guessed at
-- Population from scan/provider — MAR-024
-
-### Acceptance criteria
-
-- [ ] Standard build/lint/fmt gate passes
-- [ ] Named tests: insert an artist, insert an album under it, link a
-      media_item to an album+track_number, deleting an artist with
-      albums fails (RESTRICT), deleting an album with linked media_items
-      fails (RESTRICT)
-- [ ] `.agent/context.md` updated, explicitly noting the disc-number gap
-
-### Key constraints from existing ADRs
-
-- ADR-011, ADR-014, ADR-013 — same as MAR-017
-
-### Dependencies
-
-- MAR-003
-
----
-
 ## MAR-019: Genre taxonomy data model
 
 ### Context
@@ -518,4 +461,5 @@ deferred.
 - MAR-014: Library browsing endpoints (list, detail, paginated items)
 - MAR-015: Search endpoints (title substring search)
 - MAR-016: Collections and playlists
-- MAR-017: TV show/season/episode data model
+- MAR-017: TV show/season data model
+- MAR-018: Music artist/album data model
