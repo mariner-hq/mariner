@@ -19,6 +19,10 @@ pub enum ModelError {
     #[error("metadata override not found: {0}")]
     MetadataOverrideNotFound(String),
 
+    /// A collection with the given identifier was not found.
+    #[error("collection not found: {0}")]
+    CollectionNotFound(String),
+
     /// A user with the given identifier was not found.
     #[error("user not found: {0}")]
     UserNotFound(String),
