@@ -9,41 +9,32 @@ Last updated: 2026-07-30
 Mariner is a self-hosted media server written in Rust. It scans local media
 folders, enriches files with metadata from external providers (TMDb, TVDb,
 MusicBrainz), and exposes everything over a REST API. The entire system
-compiles to a single statically linked binary that embeds its own SQLite
-database and OpenAPI specification.
+compiles to a single binary that embeds its own SQLite database and
+OpenAPI specification.
 
-```
-┌─────────────────────────────────────────────────────────────┐
-│                      mariner binary                          │
-│                                                             │
-│  ┌──────────┐    ┌──────────────┐    ┌───────────────────┐  │
-│  │  Config   │───▶│    Core      │◀───│  Metadata         │  │
-│  │  (TOML +  │    │  (scanner,   │    │  Providers        │  │
-│  │   env)    │    │   models)    │    │  (TMDb,TVDb,MB)   │  │
-│  └──────────┘    └──────┬───────┘    └───────────────────┘  │
-│                         │                                    │
-│                         ▼                                    │
-│                  ┌──────────────┐                            │
-│                  │    SQLite    │                            │
-│                  │  (migrations │                            │
-│                  │   embedded)  │                            │
-│                  └──────┬───────┘                            │
-│                         │                                    │
-│  ┌──────────────────────▼──────────────────────────────┐    │
-│  │                    API Layer                          │    │
-│  │  ┌────────┐  ┌──────────┐  ┌──────────────────────┐ │    │
-│  │  │ Router │  │  Error   │  │  DTOs (wire format)   │ │    │
-│  │  │ /api/v1│  │  Mapping │  │  decoupled from domain │ │    │
-│  │  └────────┘  └──────────┘  └──────────────────────┘ │    │
-│  └──────────────────────┬──────────────────────────────┘    │
-│                         │                                    │
-│  ┌──────────────────────▼──────────────────────────────┐    │
-│  │  Middleware: CORS · Tracing · Scalar UI (docs)       │    │
-│  └─────────────────────────────────────────────────────┘    │
-│                         │                                    │
-│                         ▼                                    │
-│                   HTTP :7797                                 │
-└─────────────────────────────────────────────────────────────┘
+```mermaid
+graph TD
+    CONFIG[Config<br/>TOML file + MARINER_* env vars]
+    CORE[Core<br/>scanner, domain models]
+    PROVIDERS[Metadata Providers<br/>TMDb, TVDb, MusicBrainz]
+    DB[(SQLite<br/>migrations embedded)]
+    API[API Layer<br/>Router, Error Mapping, DTOs]
+    MW[Middleware<br/>CORS, Tracing, Scalar UI]
+    HTTP((HTTP :7797))
+
+    CONFIG --> CORE
+    PROVIDERS --> CORE
+    CORE --> DB
+    DB --> API
+    API --> MW
+    MW --> HTTP
+
+    style CONFIG fill:#455a64,color:#fff
+    style CORE fill:#1565c0,color:#fff
+    style PROVIDERS fill:#2e7d32,color:#fff
+    style DB fill:#f57f17,color:#fff
+    style API fill:#6a1b9a,color:#fff
+    style MW fill:#37474f,color:#fff
 ```
 
 ---
@@ -82,7 +73,6 @@ graph TD
     ROUTER --> HANDLERS
     HANDLERS --> MODELS
     HANDLERS --> DTOS
-    HANDLERS --> PROVIDERS
     ERRORS --> MODELS
     ERRORS --> PROVIDERS
     ERRORS --> CONFIG
@@ -180,18 +170,21 @@ erDiagram
 
 ## 4. Metadata Resolution Flow
 
-This is the most architecturally significant data path — how a raw file on disk becomes a fully enriched API response.
+This is the most architecturally significant data path — how a raw file on
+disk becomes a fully enriched API response. Note that metadata enrichment
+from external providers is **not yet wired into an automated pipeline**;
+the providers exist and are tested, but the scanner does not call them
+during a scan. Enrichment will be triggered by a future task.
 
 ```mermaid
 sequenceDiagram
     participant Disk as Filesystem
     participant Scan as Scanner
     participant DB as SQLite
-    participant Prov as Metadata Provider
     participant API as HTTP Handler
     participant Client
 
-    Note over Scan,DB: ── Phase 1: Scan ──
+    Note over Scan,DB: Phase 1 — Scan (filesystem → DB only)
 
     Scan->>DB: Preload existing paths + metadata into HashMap
     Scan->>Disk: Walk directory tree (async tokio::fs)
@@ -210,10 +203,8 @@ sequenceDiagram
         Scan->>DB: CLEAR missing_since
     end
 
-    Note over Prov,Client: ── Phase 2: Metadata Enrichment (separate from scan) ──
+    Note over API,Client: Phase 2 — API request (read-time merge of DB rows)
 
-    Prov->>Prov: Search external API by filename/title
-    Prov-->>DB: INSERT or UPSERT provider metadata
     Client->>API: GET /api/v1/items/{id}
     API->>DB: Fetch media_item row
     API->>DB: Fetch media_metadata (provider data)
@@ -222,7 +213,16 @@ sequenceDiagram
     API-->>Client: ItemResponse with effective metadata
 ```
 
-**The override layering rule:** effective values are computed as `override_value OR provider_value OR NULL`, field by field. Provider data is never mutated by an override — this is verified by the cross-table integration test `metadata_override_does_not_destroy_provider_values`.
+**How metadata gets into the DB:** the scanner populates `media_items` only.
+`media_metadata` rows are inserted by a separate enrichment step (not yet
+automated — providers are implemented and tested but not triggered during
+scanning). `metadata_overrides` rows are inserted via the manual
+`apply_override` repository function (MAR-012).
+
+**The override layering rule:** effective values are computed as
+`override_value OR provider_value OR NULL`, field by field. Provider data
+is never mutated by an override — this is verified by the cross-table
+integration test `metadata_override_does_not_destroy_provider_values`.
 
 ---
 
@@ -377,29 +377,35 @@ Nested keys use double-underscore (`__`) as separator. Semicolon (`;`) is the li
 
 ```mermaid
 graph TD
-    subgraph "core crate (thiserror enums)"
+    subgraph core["core crate (thiserror enums)"]
         ME[ModelError]
         PE[ProviderError]
         SE[ScanError]
         CE[ConfigError]
     end
 
-    subgraph "api crate"
-        AE[ApiError enum<br/>5 variants with #[from]]
-        IR[IntoResponse impl<br/>exhaustive match on every sub-variant]
+    subgraph api["api crate"]
+        AE["ApiError enum
+        (5 variants, each From-lower-error)"]
+        IR["IntoResponse impl
+        (exhaustive match on every sub-variant)"]
     end
 
-    ME -->|#[from]| AE
-    PE -->|#[from]| AE
-    SE -->|#[from]| AE
-    CE -->|#[from]| AE
+    ME -->|"From impl"| AE
+    PE -->|"From impl"| AE
+    SE -->|"From impl"| AE
+    CE -->|"From impl"| AE
 
     AE --> IR
-    IR --> C4["4xx: full detail in message"]
-    IR --> C5["5xx: generic 'internal server error'<br/>real detail logged via tracing::error!"]
+    IR --> CLIENT["4xx responses
+    full detail in message body"]
+    IR --> SERVER["5xx responses
+    generic message, detail logged server-side"]
 
     style AE fill:#b71c1c,color:#fff
     style IR fill:#b71c1c,color:#fff
+    style CLIENT fill:#ff9800,color:#000
+    style SERVER fill:#d32f2f,color:#fff
 ```
 
 **HTTP status code mapping:**
@@ -435,7 +441,6 @@ graph LR
     HANDLERS[API Handlers] --> L
     HANDLERS --> MI
     HANDLERS --> MO
-    PROVIDERS[Metadata Providers] --> MM
     TESTS[Integration Tests] --> L
 
     style L fill:#1565c0,color:#fff
@@ -459,7 +464,7 @@ No raw `sqlx::query!` call lives outside `crates/core/src/models/`. Callers neve
 | Gap | Deferred to | Why |
 |-----|-------------|-----|
 | Authentication on all endpoints | MAR-025 | API is fully open — acceptable for trusted-network dev |
-| Scan-on-startup | MAR-018 | Fresh instance has empty DB until scan triggered |
+| Automatic scan-on-startup | Not yet assigned | Fresh instance has empty DB until scan triggered externally (bench binary, future trigger-scan endpoint) |
 | FTS5 full-text search | MAR-015 | v1 uses `LIKE '%query%'` substring matching |
 | Transcoding | MAR-019/020 | Phase 1 is direct-play only |
 | Collections/playlists | MAR-016 | Schema not yet created |
