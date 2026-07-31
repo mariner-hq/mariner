@@ -39,6 +39,22 @@ the boundary via `as_i64()`. Deliberately NOT newtyped: join-row PKs
 `MediaItemCrew.id`) and table PKs without domain meaning (`MediaMetadata.id`,
 `MetadataOverride.id`).
 
+**Service layer (ADR-021/022/027, 2026-07-31):** New `crates/core/src/services/`
+module — application services between HTTP handlers and repositories:
+`BrowseService` (paginated item listing by library/genre/person + single-item
+detail, with batch metadata/genre/cast/crew enrichment; returns
+`PaginatedItemsResult`/`EnrichedItem`), `LibraryService`, `GenreService`,
+`PersonService` (each with a `*WithCount` result), `SearchService` (empty-query
+short-circuit moved out of the handler), and `ServiceError` (transparently
+wraps `ModelError`). `AppState` now holds one service per capability
+(`AppState::new(pool)`); handlers extract the single service they need via
+`FromRef` and map results to DTOs (`ItemResponse::from_enriched`,
+`PaginatedItemsResponse::from_result`). No handler coordinates repositories
+anymore — ADR-022 satisfied. The old duplicated batch-enrichment loop and
+`item_with_metadata` helper are gone. Scanner remains free functions (single
+capability already; `ScannerService` conversion deferred to Phase 3).
+Core's tokio dependency gained the `macros` feature for `try_join!`.
+
 ## Schema design (MAR-003, MAR-005, MAR-006)
 
 **`migrations/20260725000001_initial_schema.sql`:**
