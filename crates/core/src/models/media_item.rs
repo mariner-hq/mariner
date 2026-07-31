@@ -248,6 +248,42 @@ pub async fn find_by_genre_id_paginated(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
+/// Parameters for finding media items a person is credited in, paginated.
+#[derive(Debug, Clone)]
+pub struct FindByPersonPaginated {
+    pub person_id: i64,
+    pub offset: i64,
+    pub limit: i64,
+}
+
+/// Find distinct media items a person is credited in (cast or crew), paginated.
+///
+/// Uses UNION to collect media_item_ids from both cast and crew tables,
+/// then joins to media_items to return full rows ordered by path.
+pub async fn find_by_person_id_paginated(
+    pool: &SqlitePool,
+    params: &FindByPersonPaginated,
+) -> Result<Vec<MediaItem>, ModelError> {
+    sqlx::query_as::<_, MediaItem>(
+        "SELECT mi.id, mi.library_id, mi.path, mi.size, mi.mtime, \
+                mi.missing_since, mi.season_id, mi.episode_number, \
+                mi.album_id, mi.track_number, mi.created_at, mi.updated_at \
+         FROM media_items mi \
+         WHERE mi.id IN ( \
+             SELECT media_item_id FROM media_item_cast WHERE person_id = ?1 \
+             UNION \
+             SELECT media_item_id FROM media_item_crew WHERE person_id = ?1 \
+         ) \
+         ORDER BY mi.path LIMIT ?2 OFFSET ?3",
+    )
+    .bind(params.person_id)
+    .bind(params.limit)
+    .bind(params.offset)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
 /// Count media items in a library.
 pub async fn count_by_library_id(pool: &SqlitePool, library_id: i64) -> Result<i64, ModelError> {
     let row: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM media_items WHERE library_id = ?1")

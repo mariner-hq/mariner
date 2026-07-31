@@ -153,6 +153,8 @@ mod tests {
         assert_eq!(body["vote_count"], 35678);
         assert!(!body["has_overrides"].as_bool().unwrap());
         assert!(body["genres"].is_array());
+        assert!(body["cast"].is_array());
+        assert!(body["crew"].is_array());
     }
 
     #[tokio::test]
@@ -227,5 +229,7 @@ mod tests {
         assert!(body["title"].is_null());
         assert!(!body["has_overrides"].as_bool().unwrap());
         assert!(body["genres"].is_array());
+        assert!(body["cast"].is_array());
+        assert!(body["crew"].is_array());
     }
 }

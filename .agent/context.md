@@ -1,6 +1,6 @@
 # Codebase Context
 
-Last updated: 2026-07-30
+Last updated: 2026-07-31
 
 ## Current state
 
@@ -61,6 +61,15 @@ crates/mariner-bench/— bench harness, 127k files/sec throughput (6 193 files /
 - Explicit index `idx_media_item_genres_genre_id` on `media_item_genres(genre_id)` — the UNIQUE(media_item_id, genre_id) index does NOT have genre_id as its leftmost column, so a standalone genre_id index is needed for reverse genre→item lookups
 - Genres attach at the `media_item_id` level uniformly for both movies and TV. The rejected alternative (genre on `tv_shows.id` for TV + `media_item_id` for movies — a polymorphic join) would branch every genre query on media type. The accepted trade-off is redundancy (show-level genre duplicated across episode rows) for one uniform join path.
 
+**`migrations/20260731000002_cast_crew.sql` (MAR-020):**
+- Tables: `people` (id, name, provider_id nullable, headshot_url nullable, created_at, updated_at), `media_item_cast` (id, media_item_id → media_items CASCADE, person_id → people CASCADE, character_name nullable, billing_order, created_at, UNIQUE(media_item_id, person_id, character_name)), `media_item_crew` (id, media_item_id → media_items CASCADE, person_id → people CASCADE, job, created_at, UNIQUE(media_item_id, person_id, job))
+- CASCADE on both FK sides in both join tables — same deliberate exception pattern as MAR-016/MAR-019
+- No UNIQUE on people(name) — different people can share the same name
+- Same person can play multiple characters on the same item (different character_name rows)
+- Same person can hold multiple crew roles on the same item (different job rows)
+- Explicit indexes `idx_media_item_cast_person_id` and `idx_media_item_crew_person_id` for reverse person→credit lookups
+- Cast/crew attach at the `media_item_id` level uniformly, same convention as MAR-019 genres
+
 ## Metadata providers (`crates/core/src/metadata/`)
 
 **`MetadataProvider` trait** (async_trait, Send + Sync): `search(query, media_type) -> Vec<ProviderSearchResult>`, `fetch_details(provider_id) -> ProviderMetadata`. Provider ID format encodes media type: `tmdb-movie-{id}`, `tvdb-tv-{id}`, `mb-music-{mbid}`.
@@ -84,7 +93,7 @@ Per **ADR-014**: each module owns its struct definition + all typed async functi
 | Module | Key structs | Key functions |
 |--------|------------|---------------|
 | `library.rs` | `Library`, `LibraryType` (Movie/Tv/Music/Other) | `insert`, `find_by_id`, `find_by_name`, `count`, `delete` |
-| `media_item.rs` | `MediaItem` (missing_since: Option<i64>, season_id: Option<i64>, episode_number: Option<i64>, album_id: Option<i64>, track_number: Option<i64>), `MediaItemWithLibrary`, `ScanPreload` | `insert`, `find_by_id`, `find_with_library_by_id`, `find_by_library_id_paginated`, `count_by_library_id`, `counts_by_library_ids`, `update_size_mtime`, `mark_missing`, `clear_missing`, `link_to_season`, `link_to_album`, `find_by_season_id`, `find_by_show_id`, batch variants, **`search_by_title`**, **`count_search_by_title`** |
+| `media_item.rs` | `MediaItem` (missing_since: Option<i64>, season_id: Option<i64>, episode_number: Option<i64>, album_id: Option<i64>, track_number: Option<i64>), `MediaItemWithLibrary`, `ScanPreload`, `FindByGenrePaginated`, `FindByPersonPaginated` | `insert`, `find_by_id`, `find_with_library_by_id`, `find_by_library_id_paginated`, `count_by_library_id`, `counts_by_library_ids`, `update_size_mtime`, `mark_missing`, `clear_missing`, `link_to_season`, `link_to_album`, `find_by_season_id`, `find_by_show_id`, `find_by_genre_id_paginated`, `find_by_person_id_paginated`, batch variants, **`search_by_title`**, **`count_search_by_title`** |
 | `media_metadata.rs` | `MediaMetadata`, `UpdateMediaMetadata` | `insert`, `find_by_media_item_id`, `find_optional_by_media_item_id`, `find_by_media_item_ids`, `upsert_from_provider`, `delete` |
 | `metadata_override.rs` | `MetadataOverride`, `EffectiveMetadata` (title + 4 overridable fields + all non-overridable + has_overrides flag) | `apply_override`, `clear_override`, `effective_metadata`, `effective_metadata_batch` |
 | `user.rs` | `User` (password_hash: PHC/Argon2id) | `insert`, `find_by_id`, `find_by_username`, `update`, `delete` |
@@ -94,6 +103,7 @@ Per **ADR-014**: each module owns its struct definition + all typed async functi
 | `artist.rs` | `Artist`, `NewArtist` | `insert`, `find_by_id`, `find_by_name`, `delete` |
 | `album.rs` | `Album`, `NewAlbum` | `insert`, `find_by_id`, `find_by_artist_id`, `delete` |
 | `genre.rs` | `Genre`, `NewGenre`, `MediaItemGenre` | `insert`, `find_by_id`, `find_by_name`, `delete`, `tag_item`, `untag_item`, `find_genres_for_item`, `find_item_ids_by_genre`, `count_items_by_genre` |
+| `person.rs` | `Person`, `NewPerson`, `MediaItemCast`, `NewMediaItemCast`, `MediaItemCrew`, `NewMediaItemCrew`, `CastWithPerson`, `CrewWithPerson` | `insert`, `find_by_id`, `find_all`, `find_by_name`, `delete`, `credit_as_cast`, `uncredit_cast`, `credit_as_crew`, `uncredit_crew`, `find_cast_for_item`, `find_crew_for_item`, `find_cast_for_items_batch`, `find_crew_for_items_batch`, `count_credits_by_person`, `count_credits_by_people_batch`, `count_items_by_person` |
 
 **Override layering rule:** effective = override_value OR provider_value OR NULL, field by field. Provider data is never mutated — verified by `metadata_override_does_not_destroy_provider_values` integration test.
 
@@ -140,6 +150,9 @@ Three-layer precedence: (1) hardcoded defaults → (2) optional `mariner.toml` �
 | `/api/v1` | `/genres` | GET | `routes::genres::list_genres` | `genres` |
 | `/api/v1` | `/genres/{id}` | GET | `routes::genres::get_genre` | `genres` |
 | `/api/v1` | `/genres/{id}/items` | GET | `routes::genres::get_genre_items` | `genres` |
+| `/api/v1` | `/people` | GET | `routes::people::list_people` | `people` |
+| `/api/v1` | `/people/{id}` | GET | `routes::people::get_person` | `people` |
+| `/api/v1` | `/people/{id}/credits` | GET | `routes::people::get_person_credits` | `people` |
 | `/api/v1` | `/items/{id}` | GET | `routes::items::get_item` | `items` |
 | `/api/v1` | `/search` | GET | `routes::search::global_search` | `search` |
 
@@ -147,9 +160,11 @@ Three-layer precedence: (1) hardcoded defaults → (2) optional `mariner.toml` �
 
 **Shared state:** `AppState { db: SqlitePool }`. `FromRef<AppState> for SqlitePool` allows direct `State(db): State<SqlitePool>` extraction.
 
-**DTOs** (in `routes/dto.rs`, per ADR-017/019): `HealthResponse`, `LibraryResponse::from_library()`, `GenreResponse::from_genre()`, `GenreSummary` (`{id, name}` — lightweight genre reference for item embedding), `ItemResponse::from_item()` + `with_genres()`, `PaginatedItemsResponse::from_items()`. Handlers call constructors — never hand-roll struct literals.
+**DTOs** (in `routes/dto.rs`, per ADR-017/019): `HealthResponse`, `LibraryResponse::from_library()`, `GenreResponse::from_genre()`, `GenreSummary` (`{id, name}` — lightweight genre reference for item embedding), `CastSummary` (`{id, person_id, name, character_name, headshot_url, billing_order}`), `CrewSummary` (`{id, person_id, name, job, headshot_url}`), `PersonResponse::from_person()`, `ItemResponse::from_item()` + `with_genres()` + `with_cast()` + `with_crew()`, `PaginatedItemsResponse::from_items()`. Handlers call constructors — never hand-roll struct literals.
 
-**Genre embedding in items:** `ItemResponse.genres` is populated via `find_genres_for_items_batch` (one JOIN query per request, no N+1), then mapped to `GenreSummary` during the item loop. The same pattern applies to all item-returning endpoints (libraries, search, genre browse, item detail). Future model-introduction tasks (MAR-020 cast & crew) must follow this pattern.
+**Genre embedding in items:** `ItemResponse.genres` is populated via `find_genres_for_items_batch` (one JOIN query per request, no N+1), then mapped to `GenreSummary` during the item loop. The same pattern applies to all item-returning endpoints (libraries, search, genre browse, item detail).
+
+**Cast & crew embedding in items (MAR-020):** `ItemResponse.cast` and `ItemResponse.crew` follow the same batch-fetch pattern as genres — `find_cast_for_items_batch` and `find_crew_for_items_batch` each run a single JOIN query per request. All item-returning endpoints (libraries, search, genre browse, person credits, item detail) include cast and crew when available.
 
 **Pagination:** default limit=20, max=100, min=1, default offset=0. Applied consistently via `clamp_pagination`.
 
