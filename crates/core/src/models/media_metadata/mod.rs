@@ -4,9 +4,8 @@
 //! functions are crate-internal (see the cfg'd re-exports below).
 
 mod model;
-// Some repository functions are not yet consumed by a service; the allow
-// covers them in production builds (ADR-023).
-#[cfg_attr(not(feature = "test-utils"), allow(dead_code))]
+// Repository functions not yet consumed by a service are expected —
+// they exist for future write-capable services (ADR-023).
 mod repo;
 
 pub use model::*;

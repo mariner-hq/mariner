@@ -132,9 +132,14 @@ pub struct ScannerService {
 }
 
 impl ScannerService {
-    /// Create a scanner service backed by the given pool. The service starts
-    /// with an empty event bus — events are only observable if the bus is
-    /// shared via [`with_event_bus`](Self::with_event_bus).
+    /// Create a scanner backed by the given pool.
+    ///
+    /// The scanner starts with an **empty** event bus — any
+    /// [`LibraryScanned`] events it publishes are silently discarded.
+    /// This is the right constructor for benchmarks and one-shot CLI
+    /// scans where no subscribers exist. For the HTTP server, use
+    /// [`with_event_bus`](Self::with_event_bus) to share the bus
+    /// registered in [`AppState`].
     pub fn new(pool: SqlitePool) -> Self {
         Self {
             pool,
