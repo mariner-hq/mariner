@@ -202,6 +202,24 @@ erDiagram
 
     ARTISTS ||--o{ ALBUMS : "ON DELETE RESTRICT"
     ALBUMS ||--o{ MEDIA_ITEMS : "ON DELETE RESTRICT, album_id FK"
+
+    GENRES {
+        INTEGER id PK
+        TEXT name UK "unique genre name"
+        INTEGER created_at
+        INTEGER updated_at
+    }
+
+    MEDIA_ITEM_GENRES {
+        INTEGER id PK
+        INTEGER media_item_id FK
+        INTEGER genre_id FK
+        INTEGER created_at
+        UNIQUE "(media_item_id, genre_id)"
+    }
+
+    GENRES ||--o{ MEDIA_ITEM_GENRES : "ON DELETE CASCADE"
+    MEDIA_ITEMS ||--o{ MEDIA_ITEM_GENRES : "ON DELETE CASCADE"
 ```
 
 **Key schema decisions:**
@@ -214,10 +232,12 @@ erDiagram
 - A partial unique index on `media_items(season_id, episode_number) WHERE season_id IS NOT NULL` prevents two files claiming the same episode slot within a season.
 - `media_items.library_id` and `media_items.season_id → tv_seasons.show_id → tv_shows.library_id` are expected to be consistent (both point to the same library). This invariant is enforced by the enrichment pipeline (MAR-024) — not by the schema itself — since the scanner creates items with `season_id = NULL` and enrichment sets both fields in the same library context.
 - `ARTISTS` and `ALBUMS` are logical groupings populated by the enrichment pipeline (MAR-024), not by the scanner.
+- **Genres attach at the `media_item_id` level uniformly** (MAR-019), not at the show level for TV. The alternative (genre on `tv_shows.id` for TV + `media_item_id` for movies — a polymorphic join) was rejected because it branches every genre query on media type. The accepted trade-off is real redundancy (a show's genre duplicated across every episode row) for one uniform join path.
+- **CASCADE on join tables:** `collection_items` (MAR-016) and `media_item_genres` (MAR-019) use `ON DELETE CASCADE` — a deliberate exception to the RESTRICT-everywhere default. Losing a join-row when the parent or child is deleted is not meaningful data loss.
 - **Known simplification:** No disc-number support in v1. Multi-disc albums with colliding track numbers (two discs each with "track 1") are unhandled. No `UNIQUE(album_id, track_number)` constraint — would incorrectly reject multi-disc albums.
 - `media_items` stays the single source of truth for files — music tracks reuse the same table with `album_id`/`track_number` populated (MAR-018). No separate `tracks` table.
 - Compilation/various-artists albums are unhandled in v1.
-- **Index discipline (2026-07-30):** No explicit single-column index is created when that column is already the leftmost column of a UNIQUE constraint (SQLite's implicit UNIQUE index covers the lookup). Redundant indexes removed: `idx_media_items_library_id`, `idx_media_metadata_media_item_id`, `idx_metadata_overrides_media_item_id`, `idx_collection_items_collection_id`, `idx_tv_seasons_show_id`. Missing indexes added: `idx_media_items_missing_since` (present-vs-missing filtering) and `idx_media_items_album_id` (music browsing FK lookups).
+- **Index discipline (2026-07-30):** No explicit single-column index is created when that column is already the leftmost column of a UNIQUE constraint (SQLite's implicit UNIQUE index covers the lookup). Redundant indexes removed: `idx_media_items_library_id`, `idx_media_metadata_media_item_id`, `idx_metadata_overrides_media_item_id`, `idx_collection_items_collection_id`, `idx_tv_seasons_show_id`. Missing indexes added: `idx_media_items_missing_since` (present-vs-missing filtering), `idx_media_items_album_id` (music browsing FK lookups), and `idx_media_item_genres_genre_id` (reverse genre→item lookups).
 
 ---
 

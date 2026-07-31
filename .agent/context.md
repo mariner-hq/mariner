@@ -55,6 +55,12 @@ crates/mariner-bench/— bench harness, 127k files/sec throughput (6 193 files /
 - Compilation/various-artists albums unhandled in v1.
 - **Index discipline (2026-07-30):** Removed 5 redundant explicit indexes whose column(s) duplicate the leftmost column of a UNIQUE constraint (SQLite's implicit UNIQUE index covers the lookup): `idx_media_items_library_id`, `idx_media_metadata_media_item_id`, `idx_metadata_overrides_media_item_id`, `idx_collection_items_collection_id`, `idx_tv_seasons_show_id`. Added `idx_media_items_missing_since` (on `media_items(missing_since)` in the MAR-005 migration) and `idx_media_items_album_id` (on `media_items(album_id)` in the MAR-018 migration).
 
+**`migrations/20260731000001_genres.sql` (MAR-019):**
+- Tables: `genres` (id, name UNIQUE, created_at, updated_at), `media_item_genres` (id, media_item_id → media_items CASCADE, genre_id → genres CASCADE, UNIQUE(media_item_id, genre_id))
+- CASCADE on both FKs — deliberate exception to ADR-011's RESTRICT-everywhere default, same pattern as MAR-016's `collection_items`
+- Explicit index `idx_media_item_genres_genre_id` on `media_item_genres(genre_id)` — the UNIQUE(media_item_id, genre_id) index does NOT have genre_id as its leftmost column, so a standalone genre_id index is needed for reverse genre→item lookups
+- Genres attach at the `media_item_id` level uniformly for both movies and TV. The rejected alternative (genre on `tv_shows.id` for TV + `media_item_id` for movies — a polymorphic join) would branch every genre query on media type. The accepted trade-off is redundancy (show-level genre duplicated across episode rows) for one uniform join path.
+
 ## Metadata providers (`crates/core/src/metadata/`)
 
 **`MetadataProvider` trait** (async_trait, Send + Sync): `search(query, media_type) -> Vec<ProviderSearchResult>`, `fetch_details(provider_id) -> ProviderMetadata`. Provider ID format encodes media type: `tmdb-movie-{id}`, `tvdb-tv-{id}`, `mb-music-{mbid}`.
@@ -87,6 +93,7 @@ Per **ADR-014**: each module owns its struct definition + all typed async functi
 | `tv_season.rs` | `TvSeason`, `NewTvSeason` | `insert`, `find_by_id`, `find_by_show_id`, `delete` |
 | `artist.rs` | `Artist`, `NewArtist` | `insert`, `find_by_id`, `find_by_name`, `delete` |
 | `album.rs` | `Album`, `NewAlbum` | `insert`, `find_by_id`, `find_by_artist_id`, `delete` |
+| `genre.rs` | `Genre`, `NewGenre`, `MediaItemGenre` | `insert`, `find_by_id`, `find_by_name`, `delete`, `tag_item`, `untag_item`, `find_genres_for_item`, `find_item_ids_by_genre`, `count_items_by_genre` |
 
 **Override layering rule:** effective = override_value OR provider_value OR NULL, field by field. Provider data is never mutated — verified by `metadata_override_does_not_destroy_provider_values` integration test.
 
@@ -130,6 +137,9 @@ Three-layer precedence: (1) hardcoded defaults → (2) optional `mariner.toml` �
 | `/api/v1` | `/libraries` | GET | `routes::libraries::list_libraries` | `libraries` |
 | `/api/v1` | `/libraries/{id}` | GET | `routes::libraries::get_library` | `libraries` |
 | `/api/v1` | `/libraries/{id}/items` | GET | `routes::libraries::get_library_items` | `libraries` |
+| `/api/v1` | `/genres` | GET | `routes::genres::list_genres` | `genres` |
+| `/api/v1` | `/genres/{id}` | GET | `routes::genres::get_genre` | `genres` |
+| `/api/v1` | `/genres/{id}/items` | GET | `routes::genres::get_genre_items` | `genres` |
 | `/api/v1` | `/items/{id}` | GET | `routes::items::get_item` | `items` |
 | `/api/v1` | `/search` | GET | `routes::search::global_search` | `search` |
 
@@ -137,7 +147,9 @@ Three-layer precedence: (1) hardcoded defaults → (2) optional `mariner.toml` �
 
 **Shared state:** `AppState { db: SqlitePool }`. `FromRef<AppState> for SqlitePool` allows direct `State(db): State<SqlitePool>` extraction.
 
-**DTOs** (in `routes/dto.rs`, per ADR-017/019): `HealthResponse`, `LibraryResponse::from_library()`, `ItemResponse::from_item()`, `PaginatedItemsResponse::from_items()`. Handlers call constructors — never hand-roll struct literals.
+**DTOs** (in `routes/dto.rs`, per ADR-017/019): `HealthResponse`, `LibraryResponse::from_library()`, `GenreResponse::from_genre()`, `GenreSummary` (`{id, name}` — lightweight genre reference for item embedding), `ItemResponse::from_item()` + `with_genres()`, `PaginatedItemsResponse::from_items()`. Handlers call constructors — never hand-roll struct literals.
+
+**Genre embedding in items:** `ItemResponse.genres` is populated via `find_genres_for_items_batch` (one JOIN query per request, no N+1), then mapped to `GenreSummary` during the item loop. The same pattern applies to all item-returning endpoints (libraries, search, genre browse, item detail). Future model-introduction tasks (MAR-020 cast & crew) must follow this pattern.
 
 **Pagination:** default limit=20, max=100, min=1, default offset=0. Applied consistently via `clamp_pagination`.
 

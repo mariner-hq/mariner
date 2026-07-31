@@ -3,6 +3,7 @@
 //! All routes are mounted under `/api/v1` in the main router.
 
 pub mod dto;
+pub mod genres;
 pub mod health;
 pub mod items;
 pub mod libraries;
@@ -19,6 +20,9 @@ pub fn router() -> Router<crate::AppState> {
         .route("/libraries", get(libraries::list_libraries))
         .route("/libraries/:id", get(libraries::get_library))
         .route("/libraries/:id/items", get(libraries::get_library_items))
+        .route("/genres", get(genres::list_genres))
+        .route("/genres/:id", get(genres::get_genre))
+        .route("/genres/:id/items", get(genres::get_genre_items))
         .route("/items/:id", get(items::get_item))
         .route("/search", get(search::global_search))
 }

@@ -6,8 +6,6 @@
 
 ## Backlog
 
-## MAR-019: Genre taxonomy data model
-
 ### Context
 
 No genre storage exists anywhere. This blocks the "Genre ▾" filter chip
@@ -95,6 +93,10 @@ render today.
    - `media_item_crew` (`media_item_id` FK, `person_id` FK, `job` — e.g.
      "Director", "Writer").
 2. Repository modules: `models/person.rs`, plus cast/crew join functions.
+3. Wire cast/crew into `ItemResponse` via the same batch-fetch + constructor
+   pattern used for genres (see MAR-019's `GenreSummary`, `find_genres_for_items_batch`,
+   `ItemResponse::with_genres`). Every endpoint that returns items — library browse,
+   search, genre browse, item detail — lists cast/crew when available.
 
 ### Design decisions
 
@@ -123,6 +125,10 @@ render today.
       the `people` rows
 - [ ] `.agent/context.md` updated, referencing MAR-019's decision instead
       of re-explaining it
+- [ ] **API endpoints** — follow the same three-endpoint pattern established
+      by MAR-019 (list all people + credit count, get a single person,
+      paginated credits for a person). Do not defer API exposure to a later
+      task — it is now part of every model-introduction task.
 
 ### Key constraints from existing ADRs
 
@@ -463,3 +469,4 @@ deferred.
 - MAR-016: Collections and playlists
 - MAR-017: TV show/season data model
 - MAR-018: Music artist/album data model
+- MAR-019: Genre taxonomy data model

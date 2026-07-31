@@ -214,6 +214,40 @@ pub async fn find_by_library_id_paginated(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
+/// Parameters for finding media items tagged with a given genre, paginated.
+#[derive(Debug, Clone)]
+pub struct FindByGenrePaginated {
+    pub genre_id: i64,
+    pub offset: i64,
+    pub limit: i64,
+}
+
+/// Find media items tagged with a given genre, with offset/limit pagination.
+///
+/// Joins `media_items` with `media_item_genres` and returns full `MediaItem`
+/// structs ordered by path. This avoids an N+1 ID→item fetch when building
+/// API responses.
+pub async fn find_by_genre_id_paginated(
+    pool: &SqlitePool,
+    params: &FindByGenrePaginated,
+) -> Result<Vec<MediaItem>, ModelError> {
+    sqlx::query_as::<_, MediaItem>(
+        "SELECT mi.id, mi.library_id, mi.path, mi.size, mi.mtime, \
+                mi.missing_since, mi.season_id, mi.episode_number, \
+                mi.album_id, mi.track_number, mi.created_at, mi.updated_at \
+         FROM media_items mi \
+         JOIN media_item_genres mig ON mig.media_item_id = mi.id \
+         WHERE mig.genre_id = ?1 \
+         ORDER BY mi.path LIMIT ?2 OFFSET ?3",
+    )
+    .bind(params.genre_id)
+    .bind(params.limit)
+    .bind(params.offset)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
 /// Count media items in a library.
 pub async fn count_by_library_id(pool: &SqlitePool, library_id: i64) -> Result<i64, ModelError> {
     let row: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM media_items WHERE library_id = ?1")

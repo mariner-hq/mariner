@@ -45,6 +45,9 @@ use utoipa_scalar::{Scalar, Servable};
         routes::libraries::list_libraries,
         routes::libraries::get_library,
         routes::libraries::get_library_items,
+        routes::genres::list_genres,
+        routes::genres::get_genre,
+        routes::genres::get_genre_items,
         routes::items::get_item,
         routes::search::global_search,
     ),
@@ -52,6 +55,8 @@ use utoipa_scalar::{Scalar, Servable};
         schemas(
             routes::dto::HealthResponse,
             routes::dto::LibraryResponse,
+            routes::dto::GenreResponse,
+            routes::dto::GenreSummary,
             routes::dto::ItemResponse,
             routes::dto::PaginatedItemsResponse,
             ErrorBody
@@ -60,6 +65,7 @@ use utoipa_scalar::{Scalar, Servable};
     tags(
         (name = "system", description = "System endpoints — health, metrics, version"),
         (name = "libraries", description = "Library browsing — list, detail, and paginated items"),
+        (name = "genres", description = "Genre browsing — list, detail, and paginated items by genre"),
         (name = "items", description = "Media item detail — single item with merged metadata"),
         (name = "search", description = "Local library search — title substring matching against scanned metadata"),
     )

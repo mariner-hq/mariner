@@ -39,6 +39,10 @@ pub enum ModelError {
     #[error("album not found: {0}")]
     AlbumNotFound(String),
 
+    /// A genre with the given identifier was not found.
+    #[error("genre not found: {0}")]
+    GenreNotFound(String),
+
     /// A user with the given identifier was not found.
     #[error("user not found: {0}")]
     UserNotFound(String),

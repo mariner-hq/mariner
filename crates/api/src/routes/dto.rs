@@ -5,9 +5,39 @@
 
 use mariner_core::models::library::Library;
 use mariner_core::models::metadata_override::EffectiveMetadata;
+use mariner_core::models::Genre;
 use mariner_core::models::MediaItem;
 use serde::Serialize;
 use utoipa::ToSchema;
+
+/// Lightweight genre reference for embedding in item responses.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct GenreSummary {
+    pub id: i64,
+    pub name: String,
+}
+
+impl GenreSummary {
+    /// Build from a domain genre.
+    pub fn from_genre(genre: &Genre) -> Self {
+        GenreSummary {
+            id: genre.id,
+            name: genre.name.clone(),
+        }
+    }
+}
+
+/// Extract genre summaries for a single item from a batch genre map.
+///
+/// Returns an empty `Vec` if the item has no genres or isn't in the map.
+pub fn genre_summaries_from_batch(
+    map: &std::collections::HashMap<i64, Vec<Genre>>,
+    item_id: i64,
+) -> Vec<GenreSummary> {
+    map.get(&item_id)
+        .map(|gs| gs.iter().map(GenreSummary::from_genre).collect())
+        .unwrap_or_default()
+}
 
 /// A library as exposed over the API — does not include internal-only fields.
 #[derive(Debug, Serialize, ToSchema)]
@@ -53,6 +83,9 @@ pub struct ItemResponse {
     /// Track number within its album (MAR-018); NULL for movies/TV.
     pub track_number: Option<i64>,
     pub has_overrides: bool,
+    /// Genres tagged on this item (empty vec if none or not yet enriched).
+    #[schema(required)]
+    pub genres: Vec<GenreSummary>,
 }
 
 /// Paginated wrapper for item lists.
@@ -64,11 +97,38 @@ pub struct PaginatedItemsResponse {
     pub limit: i64,
 }
 
+/// A genre as exposed over the API — includes item count for UI badges.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct GenreResponse {
+    pub id: i64,
+    pub name: String,
+    pub item_count: i64,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
 /// Response body for the health-check endpoint.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct HealthResponse {
     /// Always "ok" when the server is healthy.
     pub status: String,
+}
+
+// ---------------------------------------------------------------------------
+// Constructors
+// ---------------------------------------------------------------------------
+
+impl GenreResponse {
+    /// Build a `GenreResponse` from a domain genre and its tagged-item count.
+    pub fn from_genre(genre: &Genre, item_count: i64) -> Self {
+        GenreResponse {
+            id: genre.id,
+            name: genre.name.clone(),
+            item_count,
+            created_at: genre.created_at,
+            updated_at: genre.updated_at,
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -136,7 +196,17 @@ impl ItemResponse {
             vote_average: meta.and_then(|m| m.vote_average),
             vote_count: meta.and_then(|m| m.vote_count),
             has_overrides: meta.map(|m| m.has_overrides).unwrap_or(false),
+            genres: Vec::new(),
         }
+    }
+
+    /// Attach genre summaries to an item response.
+    ///
+    /// Call after [`from_item`] when genre data is available. Items without
+    /// genres get an empty vec — callers don't need to conditionally call this.
+    pub fn with_genres(mut self, genres: Vec<GenreSummary>) -> Self {
+        self.genres = genres;
+        self
     }
 }
 
