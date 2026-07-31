@@ -93,10 +93,6 @@ pub async fn global_search(
     let media_type = params.r#type.as_deref();
 
     // Run count and results queries in parallel.
-    let count_params = media_item::CountSearchByTitle {
-        query: &params.q,
-        media_type,
-    };
     let search_params = media_item::SearchByTitle {
         query: &params.q,
         media_type,
@@ -104,7 +100,7 @@ pub async fn global_search(
         limit,
     };
     let (total, items) = tokio::try_join!(
-        media_item::count_search_by_title(&db, &count_params),
+        media_item::count_search_by_title(&db, &params.q, media_type),
         media_item::search_by_title(&db, &search_params),
     )?;
 

@@ -15,6 +15,18 @@ crates/mariner/    — binary crate, opens SQLite DB, applies migrations on star
 crates/mariner-bench/— bench harness, 127k files/sec throughput (6 193 files / 48ms)
 ```
 
+**ADR-020 enforcement state (2026-07-31):** Param structs exist only for
+functions genuinely beyond the ADR's 3-param guideline (e.g. `ScanLibraryParams`,
+`SearchByTitle`, `FindPaginated`, scanner internals). The over-strict conversions
+from commit `8a634a6` (10 structs on 3-param functions: `FindByPathAndLibrary`,
+`MarkMissing`, `MarkMissingBatch`, `CountSearchByTitle`, `FindOverride`,
+`ClearOverride`, `DeleteOverrideParams`, `UpdateCollectionName`,
+`RemoveCollectionItem`, `ReorderItems`) were reverted. Remaining param structs at
+the 4-param borderline (`UpdateLibrary`, `UpdateUser`, `UpdateOverrideParams`,
+`ApplyOverride`, `UpdateItemPosition`, `UpdateSizeMtime`, `UpsertMetadata`,
+`PaginatedItemsParams`, provider test configs) are kept. See
+`docs/adr-compliance-plan.md` for the full ADR-021–027 roadmap.
+
 ## Schema design (MAR-003, MAR-005, MAR-006)
 
 **`migrations/20260725000001_initial_schema.sql`:**

@@ -277,15 +277,9 @@ pub async fn scan_library(params: ScanLibraryParams<'_>) -> Result<ScanReport, S
         }
     }
 
-    crate::models::media_item::mark_missing_batch(
-        params.pool,
-        crate::models::media_item::MarkMissingBatch {
-            ids: &missing_ids,
-            missing_since: now,
-        },
-    )
-    .await
-    .map_err(|e| ScanError::DatabaseError(e.to_string()))?;
+    crate::models::media_item::mark_missing_batch(params.pool, &missing_ids, now)
+        .await
+        .map_err(|e| ScanError::DatabaseError(e.to_string()))?;
     report.files_marked_missing = missing_ids.len();
 
     Ok(report)
@@ -808,10 +802,8 @@ mod tests {
         // Capture the item's updated_at from the DB.
         let item = crate::models::media_item::find_by_path_and_library(
             &pool,
-            &crate::models::media_item::FindByPathAndLibrary {
-                path: movie_path.to_string_lossy().to_string(),
-                library_id: lib.id,
-            },
+            &movie_path.to_string_lossy(),
+            lib.id,
         )
         .await
         .expect("find item");
@@ -834,10 +826,8 @@ mod tests {
         // Verify updated_at was NOT touched.
         let item_after = crate::models::media_item::find_by_path_and_library(
             &pool,
-            &crate::models::media_item::FindByPathAndLibrary {
-                path: movie_path.to_string_lossy().to_string(),
-                library_id: lib.id,
-            },
+            &movie_path.to_string_lossy(),
+            lib.id,
         )
         .await
         .expect("find item after");
@@ -875,10 +865,8 @@ mod tests {
         // Retrieve the item id.
         let item = crate::models::media_item::find_by_path_and_library(
             &pool,
-            &crate::models::media_item::FindByPathAndLibrary {
-                path: movie_path.to_string_lossy().to_string(),
-                library_id: lib.id,
-            },
+            &movie_path.to_string_lossy(),
+            lib.id,
         )
         .await
         .expect("find item");
@@ -1076,10 +1064,8 @@ mod tests {
 
         let item = crate::models::media_item::find_by_path_and_library(
             &pool,
-            &crate::models::media_item::FindByPathAndLibrary {
-                path: movie_path.to_string_lossy().to_string(),
-                library_id: lib.id,
-            },
+            &movie_path.to_string_lossy(),
+            lib.id,
         )
         .await
         .expect("find item");
@@ -1196,10 +1182,8 @@ mod tests {
         // Verify missing_since was cleared.
         let item = crate::models::media_item::find_by_path_and_library(
             &pool,
-            &crate::models::media_item::FindByPathAndLibrary {
-                path: movie_path.to_string_lossy().to_string(),
-                library_id: lib.id,
-            },
+            &movie_path.to_string_lossy(),
+            lib.id,
         )
         .await
         .expect("find item");

@@ -43,33 +43,24 @@ pub async fn insert(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Parameters for finding a metadata override by media item and field.
-#[derive(Debug, Clone)]
-pub struct FindOverride {
-    pub media_item_id: i64,
-    pub field_name: String,
-}
-
 /// Find a metadata override by media item id and field name.
 pub async fn find_by_media_item_id_and_field(
     pool: &SqlitePool,
-    params: &FindOverride,
+    media_item_id: i64,
+    field_name: &str,
 ) -> Result<MetadataOverride, ModelError> {
     sqlx::query_as::<_, MetadataOverride>(
         "SELECT id, media_item_id, field_name, override_value, created_at, updated_at \
          FROM metadata_overrides \
          WHERE media_item_id = ?1 AND field_name = ?2",
     )
-    .bind(params.media_item_id)
-    .bind(&params.field_name)
+    .bind(media_item_id)
+    .bind(field_name)
     .fetch_optional(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))?
     .ok_or_else(|| {
-        ModelError::MetadataOverrideNotFound(format!(
-            "{} for media item {}",
-            params.field_name, params.media_item_id
-        ))
+        ModelError::MetadataOverrideNotFound(format!("{field_name} for media item {media_item_id}"))
     })
 }
 
@@ -153,14 +144,7 @@ pub async fn update(
         )));
     }
 
-    find_by_media_item_id_and_field(
-        pool,
-        &FindOverride {
-            media_item_id: params.media_item_id,
-            field_name: params.field_name.clone(),
-        },
-    )
-    .await
+    find_by_media_item_id_and_field(pool, params.media_item_id, &params.field_name).await
 }
 
 /// The set of valid field names for manual metadata overrides.
@@ -256,20 +240,6 @@ pub async fn apply_override(
     }
 }
 
-/// Parameters for clearing a metadata override.
-#[derive(Debug, Clone)]
-pub struct ClearOverride {
-    pub media_item_id: i64,
-    pub field_name: String,
-}
-
-/// Parameters for deleting a metadata override row.
-#[derive(Debug, Clone)]
-pub struct DeleteOverrideParams {
-    pub media_item_id: i64,
-    pub field_name: String,
-}
-
 /// Clear (revert) a manual metadata override for a single field.
 ///
 /// This deletes the override row so the effective value falls back to the
@@ -277,16 +247,13 @@ pub struct DeleteOverrideParams {
 ///
 /// `field_name` must be one of the supported `OVERRIDE_FIELDS` or an
 /// `InvalidFieldName` error is returned.
-pub async fn clear_override(pool: &SqlitePool, params: &ClearOverride) -> Result<(), ModelError> {
-    validate_field_name(&params.field_name)?;
-    delete(
-        pool,
-        &DeleteOverrideParams {
-            media_item_id: params.media_item_id,
-            field_name: params.field_name.clone(),
-        },
-    )
-    .await
+pub async fn clear_override(
+    pool: &SqlitePool,
+    media_item_id: i64,
+    field_name: &str,
+) -> Result<(), ModelError> {
+    validate_field_name(field_name)?;
+    delete(pool, media_item_id, field_name).await
 }
 
 /// The effective metadata for a media item — provider-sourced values with
@@ -458,13 +425,17 @@ fn build_effective(
 
 /// Delete a metadata override row. Idempotent — returns `Ok(())` even if
 /// the row does not exist.
-pub async fn delete(pool: &SqlitePool, params: &DeleteOverrideParams) -> Result<(), ModelError> {
+pub async fn delete(
+    pool: &SqlitePool,
+    media_item_id: i64,
+    field_name: &str,
+) -> Result<(), ModelError> {
     sqlx::query(
         "DELETE FROM metadata_overrides \
          WHERE media_item_id = ?1 AND field_name = ?2",
     )
-    .bind(params.media_item_id)
-    .bind(&params.field_name)
+    .bind(media_item_id)
+    .bind(field_name)
     .execute(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
@@ -623,15 +594,9 @@ mod tests {
         .await
         .expect("insert override");
 
-        let ov = find_by_media_item_id_and_field(
-            &pool,
-            &FindOverride {
-                media_item_id,
-                field_name: "title".to_owned(),
-            },
-        )
-        .await
-        .expect("should find the override by field name");
+        let ov = find_by_media_item_id_and_field(&pool, media_item_id, "title")
+            .await
+            .expect("should find the override by field name");
 
         assert_eq!(ov.field_name, "title");
         assert_eq!(ov.override_value, "Custom Title");
@@ -642,15 +607,9 @@ mod tests {
         let pool = test_support::test_pool().await;
         let media_item_id = seed_media_item(&pool).await;
 
-        let err = find_by_media_item_id_and_field(
-            &pool,
-            &FindOverride {
-                media_item_id,
-                field_name: "nonexistent".to_owned(),
-            },
-        )
-        .await
-        .expect_err("should return error for nonexistent field");
+        let err = find_by_media_item_id_and_field(&pool, media_item_id, "nonexistent")
+            .await
+            .expect_err("should return error for nonexistent field");
 
         assert!(
             matches!(err, ModelError::MetadataOverrideNotFound(_)),
@@ -744,15 +703,9 @@ mod tests {
         .await
         .expect("insert override");
 
-        delete(
-            &pool,
-            &DeleteOverrideParams {
-                media_item_id,
-                field_name: "title".to_owned(),
-            },
-        )
-        .await
-        .expect("delete should succeed");
+        delete(&pool, media_item_id, "title")
+            .await
+            .expect("delete should succeed");
 
         let all = find_by_media_item_id(&pool, media_item_id)
             .await
@@ -767,15 +720,9 @@ mod tests {
         let media_item_id = seed_media_item(&pool).await;
 
         // Idempotent — deleting a nonexistent override should succeed.
-        delete(
-            &pool,
-            &DeleteOverrideParams {
-                media_item_id,
-                field_name: "nonexistent".to_owned(),
-            },
-        )
-        .await
-        .expect("delete of nonexistent override should be idempotent");
+        delete(&pool, media_item_id, "nonexistent")
+            .await
+            .expect("delete of nonexistent override should be idempotent");
     }
 
     // ── helpers for effective-metadata tests ─────────────────────
@@ -833,15 +780,9 @@ mod tests {
         assert_eq!(ov.field_name, "title");
         assert_eq!(ov.override_value, "Manual Title");
 
-        let found = find_by_media_item_id_and_field(
-            &pool,
-            &FindOverride {
-                media_item_id,
-                field_name: "title".to_owned(),
-            },
-        )
-        .await
-        .expect("should find the inserted override");
+        let found = find_by_media_item_id_and_field(&pool, media_item_id, "title")
+            .await
+            .expect("should find the inserted override");
         assert_eq!(found.override_value, "Manual Title");
     }
 
@@ -928,38 +869,20 @@ mod tests {
         .expect("insert override");
 
         // Verify override is present.
-        let found = find_by_media_item_id_and_field(
-            &pool,
-            &FindOverride {
-                media_item_id,
-                field_name: "title".to_owned(),
-            },
-        )
-        .await
-        .expect("should find override");
+        let found = find_by_media_item_id_and_field(&pool, media_item_id, "title")
+            .await
+            .expect("should find override");
         assert_eq!(found.override_value, "Overridden Title");
 
         // Clear the override.
-        clear_override(
-            &pool,
-            &ClearOverride {
-                media_item_id,
-                field_name: "title".to_owned(),
-            },
-        )
-        .await
-        .expect("clear_override should succeed");
+        clear_override(&pool, media_item_id, "title")
+            .await
+            .expect("clear_override should succeed");
 
         // Verify override is gone.
-        let err = find_by_media_item_id_and_field(
-            &pool,
-            &FindOverride {
-                media_item_id,
-                field_name: "title".to_owned(),
-            },
-        )
-        .await
-        .expect_err("override should no longer exist");
+        let err = find_by_media_item_id_and_field(&pool, media_item_id, "title")
+            .await
+            .expect_err("override should no longer exist");
         assert!(
             matches!(err, ModelError::MetadataOverrideNotFound(_)),
             "expected MetadataOverrideNotFound, got {err:?}"
@@ -972,15 +895,9 @@ mod tests {
         let media_item_id = seed_media_item(&pool).await;
 
         // Clearing a nonexistent override should succeed.
-        clear_override(
-            &pool,
-            &ClearOverride {
-                media_item_id,
-                field_name: "title".to_owned(),
-            },
-        )
-        .await
-        .expect("clear_override on nonexistent override should be idempotent");
+        clear_override(&pool, media_item_id, "title")
+            .await
+            .expect("clear_override on nonexistent override should be idempotent");
     }
 
     #[tokio::test]
@@ -988,15 +905,9 @@ mod tests {
         let pool = test_support::test_pool().await;
         let media_item_id = seed_media_item(&pool).await;
 
-        let err = clear_override(
-            &pool,
-            &ClearOverride {
-                media_item_id,
-                field_name: "nonexistent_field".to_owned(),
-            },
-        )
-        .await
-        .expect_err("should reject invalid field name");
+        let err = clear_override(&pool, media_item_id, "nonexistent_field")
+            .await
+            .expect_err("should reject invalid field name");
 
         assert!(
             matches!(err, ModelError::InvalidFieldName(ref name) if name == "nonexistent_field"),
@@ -1129,15 +1040,9 @@ mod tests {
         );
 
         // Clear the override.
-        clear_override(
-            &pool,
-            &ClearOverride {
-                media_item_id,
-                field_name: "title".to_owned(),
-            },
-        )
-        .await
-        .expect("clear_override should succeed");
+        clear_override(&pool, media_item_id, "title")
+            .await
+            .expect("clear_override should succeed");
 
         // Verify it reverts to provider value.
         let after = effective_metadata(&pool, media_item_id)
