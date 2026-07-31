@@ -16,7 +16,7 @@ Estimated total: **17 steps** across **5 phases**.
 | Phase 2: Service layer (ADR-021/022/027) | ✅ **COMPLETE** (2026-07-31) |
 | Phase 3: Module encapsulation (ADR-023) | ✅ **COMPLETE** (2026-07-31) |
 | Phase 4: Constructors (ADR-026) | ✅ **COMPLETE** (2026-07-31) |
-| Phase 5: Domain events (ADR-025) | ⏳ pending |
+| Phase 5: Domain events (ADR-025) | ✅ **COMPLETE** (2026-07-31) |
 
 ---
 
@@ -576,6 +576,49 @@ adding real side effects (search indexing, WebSocket notifications, etc.
 come later).
 
 **Verification gate:** `cargo test --workspace && bash scripts/verify.sh`
+
+### Phase 5 — delivered (2026-07-31)
+
+All five steps landed in one commit. Design decisions, as applied:
+
+**Step 5.1 — event trait and bus** (`crates/core/src/events.rs`, exported from
+`mariner_core`). `DomainEvent` requires `Any + Debug + Send + Sync + 'static`
+and provides `event_name()` (stable `&'static str` used by subscribers to
+filter) and `as_any()` (downcast for subscribers that need the concrete type).
+`EventSubscriber` uses `#[async_trait]` (core already depends on it for the
+metadata providers) so `handle` futures are `Send`. `EventBus` stores
+subscribers as `Arc<dyn EventSubscriber>` — not the plan sketch's `Box` — so
+the bus is `Clone` (required because `AppState` derives `Clone` for Axum).
+Subscribers run sequentially in registration order; a failing subscriber is
+responsible for containing its own error.
+
+**Step 5.2 — first events.** `LibraryScanned { library_id, report }` and
+`ItemMetadataUpdated { item_id, provider }`, each with a public
+`EVENT_NAME` const. Only `LibraryScanned` is wired; `ItemMetadataUpdated` is
+defined for the enrichment pipeline (MAR-024) and nothing publishes it yet.
+
+**Step 5.3 — scanner wiring** (`crates/core/src/scanner/service.rs`). The plan
+said the scanner takes `&EventBus`; applied as **constructor injection**
+instead of a per-call parameter: `ScannerService` owns an `EventBus`,
+`new(pool)` starts with an empty bus, `with_event_bus(pool, bus)` shares one.
+This keeps every existing call site (bench + ~25 tests) unchanged while still
+making the bus a real dependency. `scan_library` publishes `LibraryScanned`
+once the scan completes (success only).
+
+**Step 5.4 — bus in `AppState`** (`crates/api/src/lib.rs`): `AppState` gained
+an `events: EventBus` field, populated by `AppState::new`.
+
+**Step 5.5 — logging subscriber** (`crates/api/src/events.rs`):
+`LoggingSubscriber` logs every event at info level with `tracing`. Registered
+inside `AppState::new`, so the mariner binary picks it up with no extra wiring.
+`async-trait` was added to the api crate's dependencies.
+
+Tests: 5 bus/event unit tests in `events.rs`, a scanner test proving a real
+scan publishes `LibraryScanned` with the correct library id + report, and an
+api test asserting `AppState::new` registers the subscriber.
+
+**All phases 0–5 complete — ADRs 020–027 fully implemented.** Remaining gap:
+`ItemMetadataUpdated` is published by no one until MAR-024 lands.
 
 ---
 

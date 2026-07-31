@@ -1,0 +1,270 @@
+//! In-process domain events (ADR-025).
+//!
+//! Business actions emit *facts that already happened* ([`DomainEvent`]) onto
+//! the [`EventBus`] instead of directly coordinating unrelated concerns. This
+//! keeps use cases focused while letting new behaviors (search indexing,
+//! cache refresh, WebSocket notifications, metrics, audit logging) be added as
+//! subscribers without modifying the business logic that published the event.
+//!
+//! The bus is strictly in-process: subscribers run sequentially on the
+//! publisher's task, in registration order. A subscriber that fails is
+//! responsible for containing its own error — a logging subscriber must not
+//! break the scan that published the event.
+
+use crate::domain::{ItemId, LibraryId};
+use crate::scanner::ScanReport;
+use async_trait::async_trait;
+use std::any::Any;
+use std::fmt::Debug;
+use std::sync::Arc;
+
+#[cfg(test)]
+use std::sync::Mutex;
+
+/// A domain event — something that already happened, not a command.
+pub trait DomainEvent: Any + Debug + Send + Sync + 'static {
+    /// Stable name for the event type. Subscribers use it in `interested_in`.
+    fn event_name(&self) -> &'static str;
+
+    /// Downcast support for subscribers that need the concrete event type.
+    fn as_any(&self) -> &dyn Any;
+}
+
+/// A subscriber registered on the bus.
+///
+/// `handle` runs on the publisher's task via [`EventBus::publish`]; it must be
+/// `Send` (enforced via `async-trait`, matching the metadata providers).
+#[async_trait]
+pub trait EventSubscriber: Send + Sync + 'static {
+    /// Whether this subscriber wants to handle the given event.
+    fn interested_in(&self, event: &dyn DomainEvent) -> bool;
+
+    /// Handle the event. Called only when [`interested_in`](Self::interested_in)
+    /// returned `true`.
+    async fn handle(&self, event: &dyn DomainEvent);
+}
+
+/// In-process event bus. Subscribers are matched per event by
+/// [`EventSubscriber::interested_in`].
+///
+/// Cheap to clone (subscribers are shared via `Arc`) so the bus can be owned
+/// by `AppState`, the scanner, and any other publisher that needs it.
+#[derive(Clone, Default)]
+pub struct EventBus {
+    subscribers: Vec<Arc<dyn EventSubscriber>>,
+}
+
+impl EventBus {
+    /// Create an empty bus. Subscribers are registered with [`subscribe`](Self::subscribe).
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Register a subscriber. It starts receiving matching events immediately.
+    pub fn subscribe(&mut self, subscriber: impl EventSubscriber) {
+        self.subscribers.push(Arc::new(subscriber));
+    }
+
+    /// Publish an event to every interested subscriber, in registration order.
+    pub async fn publish(&self, event: &dyn DomainEvent) {
+        for subscriber in &self.subscribers {
+            if subscriber.interested_in(event) {
+                subscriber.handle(event).await;
+            }
+        }
+    }
+
+    /// Number of registered subscribers (used by wiring tests).
+    pub fn subscriber_count(&self) -> usize {
+        self.subscribers.len()
+    }
+}
+
+/// Emitted after a library scan completes (MAR-004/005).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LibraryScanned {
+    /// The library that was scanned.
+    pub library_id: LibraryId,
+    /// The scan summary (inserts, updates, missing files, …).
+    pub report: ScanReport,
+}
+
+impl LibraryScanned {
+    /// Stable event name for subscribers.
+    pub const EVENT_NAME: &'static str = "library.scanned";
+}
+
+impl DomainEvent for LibraryScanned {
+    fn event_name(&self) -> &'static str {
+        Self::EVENT_NAME
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
+/// Emitted after a media item's metadata is (re)written by a provider.
+///
+/// Defined now for the enrichment pipeline (MAR-024); nothing publishes it
+/// yet — the wiring pattern is proven by [`LibraryScanned`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ItemMetadataUpdated {
+    /// The media item whose metadata changed.
+    pub item_id: ItemId,
+    /// The provider that supplied the metadata (e.g. "tmdb", "tvdb").
+    pub provider: String,
+}
+
+impl ItemMetadataUpdated {
+    /// Stable event name for subscribers.
+    pub const EVENT_NAME: &'static str = "item.metadata_updated";
+}
+
+impl DomainEvent for ItemMetadataUpdated {
+    fn event_name(&self) -> &'static str {
+        Self::EVENT_NAME
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::ItemId;
+    use crate::scanner::ScanReport;
+
+    /// Test subscriber that records the names of events it was interested in.
+    #[derive(Clone)]
+    struct RecordingSubscriber {
+        seen: Arc<Mutex<Vec<&'static str>>>,
+        interest_prefix: &'static str,
+    }
+
+    #[async_trait]
+    impl EventSubscriber for RecordingSubscriber {
+        fn interested_in(&self, event: &dyn DomainEvent) -> bool {
+            event.event_name().starts_with(self.interest_prefix)
+        }
+
+        async fn handle(&self, event: &dyn DomainEvent) {
+            self.seen.lock().unwrap().push(event.event_name());
+        }
+    }
+
+    fn scanned_event() -> LibraryScanned {
+        LibraryScanned {
+            library_id: LibraryId(7),
+            report: ScanReport {
+                files_found: 3,
+                files_inserted: 3,
+                files_skipped: 0,
+                files_updated: 0,
+                files_marked_missing: 0,
+                files_reappeared: 0,
+                issues: Vec::new(),
+            },
+        }
+    }
+
+    #[tokio::test]
+    async fn publish_delivers_to_interested_subscribers() {
+        let seen: Arc<Mutex<Vec<&'static str>>> = Arc::new(Mutex::new(Vec::new()));
+        let mut bus = EventBus::new();
+        bus.subscribe(RecordingSubscriber {
+            seen: seen.clone(),
+            interest_prefix: "library",
+        });
+
+        bus.publish(&scanned_event()).await;
+
+        let seen = seen.lock().unwrap();
+        assert_eq!(*seen, vec!["library.scanned"]);
+    }
+
+    #[tokio::test]
+    async fn publish_skips_uninterested_subscribers() {
+        let seen: Arc<Mutex<Vec<&'static str>>> = Arc::new(Mutex::new(Vec::new()));
+        let mut bus = EventBus::new();
+        bus.subscribe(RecordingSubscriber {
+            seen: seen.clone(),
+            interest_prefix: "item",
+        });
+
+        bus.publish(&scanned_event()).await;
+
+        assert!(seen.lock().unwrap().is_empty(), "no event delivered");
+    }
+
+    #[test]
+    fn event_names_are_stable() {
+        assert_eq!(LibraryScanned::EVENT_NAME, "library.scanned");
+        assert_eq!(ItemMetadataUpdated::EVENT_NAME, "item.metadata_updated");
+        assert_eq!(scanned_event().event_name(), "library.scanned");
+        assert_eq!(
+            ItemMetadataUpdated {
+                item_id: ItemId(1),
+                provider: "tmdb".to_owned(),
+            }
+            .event_name(),
+            "item.metadata_updated"
+        );
+    }
+
+    #[test]
+    fn subscriber_count_tracks_registrations() {
+        let mut bus = EventBus::new();
+        assert_eq!(bus.subscriber_count(), 0);
+
+        let seen: Arc<Mutex<Vec<&'static str>>> = Arc::new(Mutex::new(Vec::new()));
+        bus.subscribe(RecordingSubscriber {
+            seen,
+            interest_prefix: "library",
+        });
+        bus.subscribe(RecordingSubscriber {
+            seen: Arc::new(Mutex::new(Vec::new())),
+            interest_prefix: "item",
+        });
+
+        assert_eq!(bus.subscriber_count(), 2);
+    }
+
+    #[tokio::test]
+    async fn subscribers_can_downcast_to_concrete_event() {
+        let mut bus = EventBus::new();
+        let subscriber = DowncastingSubscriber::default();
+        bus.subscribe(subscriber.clone());
+
+        bus.publish(&scanned_event()).await;
+
+        let captured = subscriber.captured.lock().unwrap();
+        let captured = captured.as_ref().expect("LibraryScanned captured");
+        assert_eq!(captured.library_id, LibraryId(7));
+        assert_eq!(captured.report.files_inserted, 3);
+    }
+
+    /// Subscriber that downcasts the event to its concrete type.
+    #[derive(Default, Clone)]
+    struct DowncastingSubscriber {
+        captured: Arc<Mutex<Option<LibraryScanned>>>,
+    }
+
+    #[async_trait]
+    impl EventSubscriber for DowncastingSubscriber {
+        fn interested_in(&self, event: &dyn DomainEvent) -> bool {
+            event.event_name() == LibraryScanned::EVENT_NAME
+        }
+
+        async fn handle(&self, event: &dyn DomainEvent) {
+            let concrete = event.as_any().downcast_ref::<LibraryScanned>().unwrap();
+            *self.captured.lock().unwrap() = Some(concrete.clone());
+        }
+    }
+}

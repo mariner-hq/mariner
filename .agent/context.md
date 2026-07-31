@@ -89,6 +89,19 @@ builder chains. `collection::insert` now binds its own `updated_at` (was
 reusing `created_at`). No builders for join-row inputs (`NewCollectionItem`,
 `NewMediaItemGenre/Cast/Crew`) or `UpdateMediaMetadata`/`*Params` plumbing.
 
+**Domain events (ADR-025, 2026-07-31):** `crates/core/src/events.rs`
+(`mariner_core::events`) — `DomainEvent` trait (`Any + Debug + Send + Sync`,
+`event_name()` + `as_any()`), `EventSubscriber` trait (`#[async_trait]`,
+`interested_in`/`handle`), and `EventBus` (subscribers as `Arc<dyn …>` so the
+bus is Clone; `subscribe(impl EventSubscriber)`, `async publish`,
+`subscriber_count`). First events: `LibraryScanned` (wired) and
+`ItemMetadataUpdated` (defined for MAR-024, nothing publishes it yet).
+`ScannerService` owns an `EventBus` (`new(pool)` = empty; `with_event_bus` for
+sharing) and publishes `LibraryScanned` after a successful scan — call sites
+unchanged. `AppState` gained `events: EventBus`; `AppState::new` registers
+`api::events::LoggingSubscriber` (logs every event via tracing; first
+consumer proving the plumbing). api crate gained `async-trait` dependency.
+
 ## Schema design (MAR-003, MAR-005, MAR-006)
 
 **`migrations/20260725000001_initial_schema.sql`:**

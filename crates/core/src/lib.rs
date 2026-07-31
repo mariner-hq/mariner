@@ -2,6 +2,7 @@
 
 pub mod config;
 pub mod domain;
+pub mod events;
 pub mod metadata;
 pub mod models;
 pub mod scanner;

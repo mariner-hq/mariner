@@ -16,6 +16,7 @@
 //! does not contend with other tasks.
 
 use crate::domain::{ItemId, LibraryId};
+use crate::events::{EventBus, LibraryScanned};
 use crate::models::{Library, NewMediaItem, ScanPreload};
 use crate::scanner::walker;
 use sqlx::SqlitePool;
@@ -24,7 +25,13 @@ use std::path::Path;
 use thiserror::Error;
 
 #[cfg(test)]
+use crate::events::{DomainEvent, EventSubscriber};
+#[cfg(test)]
 use crate::models::LibraryType;
+#[cfg(test)]
+use async_trait::async_trait;
+#[cfg(test)]
+use std::sync::{Arc, Mutex};
 
 // ---------------------------------------------------------------------------
 // Public types
@@ -114,15 +121,30 @@ async fn preload_scan_data(
 
 /// The scanner engine — owns the database pool and drives the two-phase
 /// filesystem scan. Represents exactly one business capability (ADR-027).
+///
+/// Also owns an [`EventBus`] (ADR-025): a successful scan publishes
+/// [`LibraryScanned`] so unrelated concerns (search index, cache refresh,
+/// notifications) can react without the scanner knowing about them.
 #[derive(Clone)]
 pub struct ScannerService {
     pool: SqlitePool,
+    events: EventBus,
 }
 
 impl ScannerService {
-    /// Create a scanner service backed by the given pool.
+    /// Create a scanner service backed by the given pool. The service starts
+    /// with an empty event bus — events are only observable if the bus is
+    /// shared via [`with_event_bus`](Self::with_event_bus).
     pub fn new(pool: SqlitePool) -> Self {
-        Self { pool }
+        Self {
+            pool,
+            events: EventBus::new(),
+        }
+    }
+
+    /// Create a scanner that publishes domain events to the given bus.
+    pub fn with_event_bus(pool: SqlitePool, events: EventBus) -> Self {
+        Self { pool, events }
     }
 
     /// Scan a library's root path, inserting new files and detecting changes.
@@ -268,6 +290,16 @@ impl ScannerService {
             .map_err(|e| ScanError::DatabaseError(e.to_string()))?;
         report.files_marked_missing = missing_ids.len();
 
+        // Publish the completion fact (ADR-025) — the scan already happened.
+        // Subscribers (search index, cache refresh, notifications) react
+        // without the scanner knowing them.
+        self.events
+            .publish(&LibraryScanned {
+                library_id: library.id,
+                report: report.clone(),
+            })
+            .await;
+
         Ok(report)
     }
 }
@@ -320,6 +352,56 @@ mod tests {
             "expected no issues, got: {:?}",
             report.issues
         );
+    }
+
+    // ------------------------------------------------------------------
+    // Domain events (ADR-025)
+    // ------------------------------------------------------------------
+
+    /// Test subscriber that captures every `LibraryScanned` event it receives.
+    #[derive(Clone)]
+    struct CapturingSubscriber {
+        scanned: Arc<Mutex<Vec<LibraryScanned>>>,
+    }
+
+    #[async_trait]
+    impl EventSubscriber for CapturingSubscriber {
+        fn interested_in(&self, event: &dyn DomainEvent) -> bool {
+            event.event_name() == LibraryScanned::EVENT_NAME
+        }
+
+        async fn handle(&self, event: &dyn DomainEvent) {
+            if let Some(ev) = event.as_any().downcast_ref::<LibraryScanned>() {
+                self.scanned.lock().unwrap().push(ev.clone());
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn scan_publishes_library_scanned_event() {
+        let pool = test_support::test_pool().await;
+        let lib = create_library(&pool, "Movies", LibraryType::Movie).await;
+        let dir = TempDir::new().expect("temp dir");
+        touch(&dir.path().join("movie.mkv"));
+
+        let scanned: Arc<Mutex<Vec<LibraryScanned>>> = Arc::new(Mutex::new(Vec::new()));
+        let mut bus = EventBus::new();
+        bus.subscribe(CapturingSubscriber {
+            scanned: scanned.clone(),
+        });
+
+        let report = ScannerService::with_event_bus(pool.clone(), bus)
+            .scan_library(&lib, dir.path())
+            .await
+            .expect("scan");
+
+        assert_eq!(report.files_inserted, 1, "one file inserted");
+
+        let scanned = scanned.lock().unwrap();
+        assert_eq!(scanned.len(), 1, "exactly one LibraryScanned published");
+        assert_eq!(scanned[0].library_id, lib.id);
+        assert_eq!(scanned[0].report.files_inserted, 1);
+        assert_eq!(scanned[0].report.files_found, 1);
     }
 
     // ------------------------------------------------------------------
