@@ -1,3 +1,4 @@
+use crate::domain::ItemId;
 use crate::models::error::ModelError;
 use sqlx::SqlitePool;
 
@@ -7,7 +8,7 @@ use sqlx::SqlitePool;
 #[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
 pub struct MediaMetadata {
     pub id: i64,
-    pub media_item_id: i64,
+    pub media_item_id: ItemId,
     pub title: String,
     pub year: Option<i64>,
     pub runtime: Option<i64>,
@@ -25,7 +26,7 @@ pub struct MediaMetadata {
 /// Fields needed to create a new metadata row.
 #[derive(Debug, Clone)]
 pub struct NewMediaMetadata {
-    pub media_item_id: i64,
+    pub media_item_id: ItemId,
     pub title: String,
     pub year: Option<i64>,
     pub runtime: Option<i64>,
@@ -43,7 +44,7 @@ pub struct NewMediaMetadata {
 /// Fields that can be updated on an existing metadata row.
 #[derive(Debug, Clone)]
 pub struct UpdateMediaMetadata {
-    pub media_item_id: i64,
+    pub media_item_id: ItemId,
     pub title: String,
     pub year: Option<i64>,
     pub runtime: Option<i64>,
@@ -92,7 +93,7 @@ pub async fn insert(
 /// Find media metadata by the associated media item id.
 pub async fn find_by_media_item_id(
     pool: &SqlitePool,
-    media_item_id: i64,
+    media_item_id: ItemId,
 ) -> Result<MediaMetadata, ModelError> {
     sqlx::query_as::<_, MediaMetadata>(
         "SELECT id, media_item_id, title, year, runtime, overview, poster_url, \
@@ -150,7 +151,7 @@ pub async fn update(
 /// Parameters for upserting provider-sourced metadata.
 #[derive(Clone)]
 pub struct UpsertMetadata<'a> {
-    pub media_item_id: i64,
+    pub media_item_id: ItemId,
     pub metadata: &'a crate::metadata::ProviderMetadata,
 }
 
@@ -217,7 +218,7 @@ pub async fn upsert_from_provider(
 /// to hit a provider without treating "not found" as an error condition.
 pub async fn find_optional_by_media_item_id(
     pool: &SqlitePool,
-    media_item_id: i64,
+    media_item_id: ItemId,
 ) -> Result<Option<MediaMetadata>, ModelError> {
     sqlx::query_as::<_, MediaMetadata>(
         "SELECT id, media_item_id, title, year, runtime, overview, poster_url, \
@@ -236,7 +237,7 @@ pub async fn find_optional_by_media_item_id(
 /// Returns an empty `Vec` when `ids` is empty — no query is executed.
 pub async fn find_by_media_item_ids(
     pool: &SqlitePool,
-    ids: &[i64],
+    ids: &[ItemId],
 ) -> Result<Vec<MediaMetadata>, ModelError> {
     if ids.is_empty() {
         return Ok(Vec::new());
@@ -262,7 +263,7 @@ pub async fn find_by_media_item_ids(
 
 /// Delete media metadata by media item id. Idempotent — returns `Ok(())`
 /// even if no row exists.
-pub async fn delete(pool: &SqlitePool, media_item_id: i64) -> Result<(), ModelError> {
+pub async fn delete(pool: &SqlitePool, media_item_id: ItemId) -> Result<(), ModelError> {
     sqlx::query("DELETE FROM media_metadata WHERE media_item_id = ?1")
         .bind(media_item_id)
         .execute(pool)
@@ -275,6 +276,7 @@ pub async fn delete(pool: &SqlitePool, media_item_id: i64) -> Result<(), ModelEr
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::ItemId;
     use crate::metadata::{ProviderMediaType, ProviderMetadata};
     use crate::models::{
         library, media_item, metadata_override, LibraryType, NewLibrary, NewMediaItem,
@@ -283,7 +285,7 @@ mod tests {
     use crate::test_support;
 
     /// Helper: insert a library + media item and return (item_id, t).
-    async fn seed_media_item(pool: &sqlx::SqlitePool) -> (i64, i64) {
+    async fn seed_media_item(pool: &sqlx::SqlitePool) -> (ItemId, i64) {
         let t = test_support::now_secs();
 
         let lib = library::insert(
@@ -440,7 +442,7 @@ mod tests {
     async fn find_by_media_item_id_nonexistent_returns_not_found() {
         let pool = test_support::test_pool().await;
 
-        let err = find_by_media_item_id(&pool, 999)
+        let err = find_by_media_item_id(&pool, ItemId(999))
             .await
             .expect_err("should return error for nonexistent id");
 
@@ -610,7 +612,7 @@ mod tests {
         let err = update(
             &pool,
             &UpdateMediaMetadata {
-                media_item_id: 999,
+                media_item_id: ItemId(999),
                 title: "No Title".to_owned(),
                 year: None,
                 runtime: None,
@@ -911,7 +913,7 @@ mod tests {
     async fn find_optional_by_media_item_id_returns_none_when_absent() {
         let pool = test_support::test_pool().await;
 
-        let result = find_optional_by_media_item_id(&pool, 999)
+        let result = find_optional_by_media_item_id(&pool, ItemId(999))
             .await
             .expect("find_optional should not error on absent id");
 
@@ -958,7 +960,7 @@ mod tests {
         let pool = test_support::test_pool().await;
 
         // Should not error even though no row exists.
-        delete(&pool, 999)
+        delete(&pool, ItemId(999))
             .await
             .expect("delete on nonexistent id should return Ok");
     }

@@ -11,6 +11,7 @@ use crate::routes::dto::{
 };
 use axum::extract::{Query, State};
 use axum::Json;
+use mariner_core::domain::ItemId;
 use mariner_core::models::genre;
 use mariner_core::models::media_item;
 use mariner_core::models::metadata_override;
@@ -105,7 +106,7 @@ pub async fn global_search(
     )?;
 
     // Fetch effective metadata, genres, cast, and crew in parallel batch round-trips.
-    let item_ids: Vec<i64> = items.iter().map(|i| i.id).collect();
+    let item_ids: Vec<ItemId> = items.iter().map(|i| i.id).collect();
     let (metadata_map, genre_map, cast_map, crew_map) = tokio::try_join!(
         metadata_override::effective_metadata_batch(&db, &item_ids),
         genre::find_genres_for_items_batch(&db, &item_ids),
@@ -149,6 +150,7 @@ mod tests {
     use axum::routing::get;
     use axum::Router;
     use http_body_util::BodyExt;
+    use mariner_core::domain::LibraryId;
     use mariner_core::models::library::{insert as insert_library, LibraryType, NewLibrary};
     use mariner_core::models::media_item::{self, NewMediaItem};
     use mariner_core::models::media_metadata::{self, NewMediaMetadata};
@@ -169,7 +171,7 @@ mod tests {
     /// Seed a media item with metadata in the given library for testing.
     async fn seed_item_in_library(
         pool: &SqlitePool,
-        lib_id: i64,
+        lib_id: LibraryId,
         title: &str,
         year: Option<i64>,
         path: &str,
@@ -660,7 +662,7 @@ mod tests {
         let result = &body["items"][0];
 
         // Item fields
-        assert_eq!(result["id"], item.id);
+        assert_eq!(result["id"], item.id.as_i64());
         assert_eq!(result["path"], "/movies/example_title.mkv");
         assert_eq!(result["size"], 2_000_000_000);
 

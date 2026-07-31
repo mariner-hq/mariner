@@ -1,3 +1,4 @@
+use crate::domain::{SeasonId, ShowId};
 use crate::models::error::ModelError;
 use sqlx::SqlitePool;
 
@@ -8,8 +9,8 @@ use sqlx::SqlitePool;
 /// this table stores only the provider-specific season identifier.
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
 pub struct TvSeason {
-    pub id: i64,
-    pub show_id: i64,
+    pub id: SeasonId,
+    pub show_id: ShowId,
     pub season_number: i64,
     pub provider_id: Option<String>,
     pub created_at: i64,
@@ -19,7 +20,7 @@ pub struct TvSeason {
 /// Fields needed to create a new TV season row.
 #[derive(Debug, Clone)]
 pub struct NewTvSeason {
-    pub show_id: i64,
+    pub show_id: ShowId,
     pub season_number: i64,
     pub provider_id: Option<String>,
     pub created_at: i64,
@@ -44,7 +45,7 @@ pub async fn insert(pool: &SqlitePool, new: &NewTvSeason) -> Result<TvSeason, Mo
 }
 
 /// Find a TV season by its id.
-pub async fn find_by_id(pool: &SqlitePool, id: i64) -> Result<TvSeason, ModelError> {
+pub async fn find_by_id(pool: &SqlitePool, id: SeasonId) -> Result<TvSeason, ModelError> {
     sqlx::query_as::<_, TvSeason>(
         "SELECT id, show_id, season_number, provider_id, created_at, updated_at \
          FROM tv_seasons WHERE id = ?1",
@@ -57,7 +58,10 @@ pub async fn find_by_id(pool: &SqlitePool, id: i64) -> Result<TvSeason, ModelErr
 }
 
 /// Find all seasons belonging to a show, ordered by season_number.
-pub async fn find_by_show_id(pool: &SqlitePool, show_id: i64) -> Result<Vec<TvSeason>, ModelError> {
+pub async fn find_by_show_id(
+    pool: &SqlitePool,
+    show_id: ShowId,
+) -> Result<Vec<TvSeason>, ModelError> {
     sqlx::query_as::<_, TvSeason>(
         "SELECT id, show_id, season_number, provider_id, created_at, updated_at \
          FROM tv_seasons WHERE show_id = ?1 ORDER BY season_number",
@@ -72,7 +76,7 @@ pub async fn find_by_show_id(pool: &SqlitePool, show_id: i64) -> Result<Vec<TvSe
 ///
 /// Returns `DatabaseError` if a foreign key constraint is triggered
 /// (e.g. the season still has linked media_items — `ON DELETE RESTRICT`).
-pub async fn delete(pool: &SqlitePool, id: i64) -> Result<(), ModelError> {
+pub async fn delete(pool: &SqlitePool, id: SeasonId) -> Result<(), ModelError> {
     sqlx::query("DELETE FROM tv_seasons WHERE id = ?1")
         .bind(id)
         .execute(pool)
@@ -85,6 +89,7 @@ pub async fn delete(pool: &SqlitePool, id: i64) -> Result<(), ModelError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::{SeasonId, ShowId};
     use crate::models::{library, tv_show, LibraryType, NewLibrary, NewTvShow};
     use crate::test_support;
 
@@ -92,7 +97,7 @@ mod tests {
         test_support::now_secs()
     }
 
-    async fn seed_show(pool: &SqlitePool) -> i64 {
+    async fn seed_show(pool: &SqlitePool) -> ShowId {
         let lib = library::insert(
             pool,
             &NewLibrary {
@@ -142,7 +147,7 @@ mod tests {
 
         assert_eq!(season.show_id, show_id);
         assert_eq!(season.season_number, 1);
-        assert!(season.id > 0);
+        assert!(season.id > SeasonId(0));
 
         let found = find_by_id(&pool, season.id).await.expect("find_by_id");
         assert_eq!(found.id, season.id);
@@ -243,7 +248,9 @@ mod tests {
     async fn find_by_id_returns_not_found_for_nonexistent_id() {
         let pool = test_support::test_pool().await;
 
-        let err = find_by_id(&pool, 9999).await.expect_err("should fail");
+        let err = find_by_id(&pool, SeasonId(9999))
+            .await
+            .expect_err("should fail");
         assert!(
             matches!(&err, ModelError::TvSeasonNotFound(id) if id == "9999"),
             "expected TvSeasonNotFound(\"9999\"), got: {err}"
@@ -333,7 +340,7 @@ mod tests {
     #[tokio::test]
     async fn delete_nonexistent_season_is_noop() {
         let pool = test_support::test_pool().await;
-        delete(&pool, 9999)
+        delete(&pool, SeasonId(9999))
             .await
             .expect("delete of missing id should be Ok");
     }

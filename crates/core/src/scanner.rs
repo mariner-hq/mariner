@@ -15,6 +15,7 @@
 //! context; the async I/O there is purely sequential (single bench thread) and
 //! does not contend with other tasks.
 
+use crate::domain::{ItemId, LibraryId};
 use crate::models::{Library, LibraryType, NewMediaItem, ScanPreload};
 use sqlx::SqlitePool;
 use std::collections::{HashMap, HashSet};
@@ -133,7 +134,7 @@ fn record_issue(report: &mut ScanReport, path: &Path, message: String) {
 /// by path. This avoids doing one `SELECT` per file during the walk.
 async fn preload_scan_data(
     pool: &SqlitePool,
-    library_id: i64,
+    library_id: LibraryId,
 ) -> Result<HashMap<String, ScanPreload>, ScanError> {
     let rows = crate::models::media_item::find_scan_preload_by_library_id(pool, library_id)
         .await
@@ -216,8 +217,8 @@ pub async fn scan_library(params: ScanLibraryParams<'_>) -> Result<ScanReport, S
 
     let now = now_secs()?;
     let mut to_insert: Vec<NewMediaItem> = Vec::with_capacity(scanned_files.len());
-    let mut to_update: Vec<(i64, i64, i64)> = Vec::new(); // (id, size, mtime)
-    let mut reappeared_ids: Vec<i64> = Vec::new();
+    let mut to_update: Vec<(ItemId, i64, i64)> = Vec::new(); // (id, size, mtime)
+    let mut reappeared_ids: Vec<ItemId> = Vec::new();
 
     for sf in &scanned_files {
         if let Some(preload) = preloaded.get(&sf.db_path) {
@@ -270,7 +271,7 @@ pub async fn scan_library(params: ScanLibraryParams<'_>) -> Result<ScanReport, S
     report.files_reappeared = reappeared_ids.len();
 
     // Mark files that were in the DB but NOT seen on disk.
-    let mut missing_ids: Vec<i64> = Vec::new();
+    let mut missing_ids: Vec<ItemId> = Vec::new();
     for (path, preload) in &preloaded {
         if !seen.contains(path) && preload.missing_since.is_none() {
             missing_ids.push(preload.id);

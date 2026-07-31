@@ -1,3 +1,4 @@
+use crate::domain::{AlbumId, ArtistId};
 use crate::models::error::ModelError;
 use sqlx::SqlitePool;
 
@@ -10,8 +11,8 @@ use sqlx::SqlitePool;
 /// handled — revisit if it matters in practice.
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
 pub struct Album {
-    pub id: i64,
-    pub artist_id: i64,
+    pub id: AlbumId,
+    pub artist_id: ArtistId,
     pub title: String,
     pub year: Option<i64>,
     pub provider_id: Option<String>,
@@ -22,7 +23,7 @@ pub struct Album {
 /// Fields needed to create a new album row.
 #[derive(Debug, Clone)]
 pub struct NewAlbum {
-    pub artist_id: i64,
+    pub artist_id: ArtistId,
     pub title: String,
     pub year: Option<i64>,
     pub provider_id: Option<String>,
@@ -56,7 +57,7 @@ pub async fn insert(pool: &SqlitePool, new: &NewAlbum) -> Result<Album, ModelErr
 }
 
 /// Find an album by its id.
-pub async fn find_by_id(pool: &SqlitePool, id: i64) -> Result<Album, ModelError> {
+pub async fn find_by_id(pool: &SqlitePool, id: AlbumId) -> Result<Album, ModelError> {
     sqlx::query_as::<_, Album>(
         "SELECT id, artist_id, title, year, provider_id, created_at, updated_at \
          FROM albums WHERE id = ?1",
@@ -71,7 +72,7 @@ pub async fn find_by_id(pool: &SqlitePool, id: i64) -> Result<Album, ModelError>
 /// Find all albums belonging to an artist, ordered by year then title.
 pub async fn find_by_artist_id(
     pool: &SqlitePool,
-    artist_id: i64,
+    artist_id: ArtistId,
 ) -> Result<Vec<Album>, ModelError> {
     sqlx::query_as::<_, Album>(
         "SELECT id, artist_id, title, year, provider_id, created_at, updated_at \
@@ -87,7 +88,7 @@ pub async fn find_by_artist_id(
 ///
 /// Returns `DatabaseError` if a foreign key constraint is triggered
 /// (e.g. the album still has linked media_items — `ON DELETE RESTRICT`).
-pub async fn delete(pool: &SqlitePool, id: i64) -> Result<(), ModelError> {
+pub async fn delete(pool: &SqlitePool, id: AlbumId) -> Result<(), ModelError> {
     sqlx::query("DELETE FROM albums WHERE id = ?1")
         .bind(id)
         .execute(pool)
@@ -100,6 +101,7 @@ pub async fn delete(pool: &SqlitePool, id: i64) -> Result<(), ModelError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::{AlbumId, ArtistId};
     use crate::models::{artist, NewArtist};
     use crate::test_support;
 
@@ -107,7 +109,7 @@ mod tests {
         test_support::now_secs()
     }
 
-    async fn seed_artist(pool: &sqlx::SqlitePool) -> i64 {
+    async fn seed_artist(pool: &sqlx::SqlitePool) -> ArtistId {
         let a = artist::insert(
             pool,
             &NewArtist {
@@ -146,7 +148,7 @@ mod tests {
         assert_eq!(album.artist_id, artist_id);
         assert_eq!(album.title, "OK Computer");
         assert_eq!(album.year, Some(1997));
-        assert!(album.id > 0);
+        assert!(album.id > AlbumId(0));
 
         let found = find_by_id(&pool, album.id).await.expect("find_by_id");
         assert_eq!(found.id, album.id);
@@ -157,7 +159,9 @@ mod tests {
     async fn find_by_id_returns_not_found_for_nonexistent_id() {
         let pool = test_support::test_pool().await;
 
-        let err = find_by_id(&pool, 9999).await.expect_err("should fail");
+        let err = find_by_id(&pool, AlbumId(9999))
+            .await
+            .expect_err("should fail");
         assert!(
             matches!(&err, ModelError::AlbumNotFound(id) if id == "9999"),
             "expected AlbumNotFound(\"9999\"), got: {err}"
@@ -250,7 +254,7 @@ mod tests {
     #[tokio::test]
     async fn delete_nonexistent_album_is_noop() {
         let pool = test_support::test_pool().await;
-        delete(&pool, 9999)
+        delete(&pool, AlbumId(9999))
             .await
             .expect("delete of missing id should be Ok");
     }

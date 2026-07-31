@@ -5,13 +5,14 @@
 //! genres for TV). This means a TV show's genre is duplicated across every
 //! one of its episode rows, in exchange for a single uniform join path.
 
+use crate::domain::{GenreId, ItemId};
 use crate::models::error::ModelError;
 use sqlx::SqlitePool;
 
 /// A single genre in the flat taxonomy.
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
 pub struct Genre {
-    pub id: i64,
+    pub id: GenreId,
     pub name: String,
     pub created_at: i64,
     pub updated_at: i64,
@@ -29,16 +30,16 @@ pub struct NewGenre {
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
 pub struct MediaItemGenre {
     pub id: i64,
-    pub media_item_id: i64,
-    pub genre_id: i64,
+    pub media_item_id: ItemId,
+    pub genre_id: GenreId,
     pub created_at: i64,
 }
 
 /// Fields needed to tag a media item with a genre.
 #[derive(Debug, Clone)]
 pub struct NewMediaItemGenre {
-    pub media_item_id: i64,
-    pub genre_id: i64,
+    pub media_item_id: ItemId,
+    pub genre_id: GenreId,
     pub created_at: i64,
 }
 
@@ -67,7 +68,7 @@ pub async fn insert(pool: &SqlitePool, new: &NewGenre) -> Result<Genre, ModelErr
 }
 
 /// Find a genre by its id.
-pub async fn find_by_id(pool: &SqlitePool, id: i64) -> Result<Genre, ModelError> {
+pub async fn find_by_id(pool: &SqlitePool, id: GenreId) -> Result<Genre, ModelError> {
     sqlx::query_as::<_, Genre>(
         "SELECT id, name, created_at, updated_at \
          FROM genres WHERE id = ?1",
@@ -104,7 +105,7 @@ pub async fn find_by_name(pool: &SqlitePool, name: &str) -> Result<Option<Genre>
 /// Genre tags in `media_item_genres` are cascade-deleted automatically
 /// (ON DELETE CASCADE on the FK). The `genres` row itself is removed.
 /// This is idempotent — deleting a nonexistent genre returns `Ok(())`.
-pub async fn delete(pool: &SqlitePool, id: i64) -> Result<(), ModelError> {
+pub async fn delete(pool: &SqlitePool, id: GenreId) -> Result<(), ModelError> {
     sqlx::query("DELETE FROM genres WHERE id = ?1")
         .bind(id)
         .execute(pool)
@@ -147,8 +148,8 @@ pub async fn tag_item(
 /// matching tag existed (idempotent).
 pub async fn untag_item(
     pool: &SqlitePool,
-    media_item_id: i64,
-    genre_id: i64,
+    media_item_id: ItemId,
+    genre_id: GenreId,
 ) -> Result<bool, ModelError> {
     let result = sqlx::query(
         "DELETE FROM media_item_genres \
@@ -166,7 +167,7 @@ pub async fn untag_item(
 /// Find all genres tagged to a given media item.
 pub async fn find_genres_for_item(
     pool: &SqlitePool,
-    media_item_id: i64,
+    media_item_id: ItemId,
 ) -> Result<Vec<Genre>, ModelError> {
     sqlx::query_as::<_, Genre>(
         "SELECT g.id, g.name, g.created_at, g.updated_at \
@@ -188,8 +189,8 @@ pub async fn find_genres_for_item(
 /// missing key as an empty genre list.
 pub async fn find_genres_for_items_batch(
     pool: &SqlitePool,
-    media_item_ids: &[i64],
-) -> Result<std::collections::HashMap<i64, Vec<Genre>>, ModelError> {
+    media_item_ids: &[ItemId],
+) -> Result<std::collections::HashMap<ItemId, Vec<Genre>>, ModelError> {
     if media_item_ids.is_empty() {
         return Ok(std::collections::HashMap::new());
     }
@@ -210,8 +211,8 @@ pub async fn find_genres_for_items_batch(
 
     #[derive(Debug, sqlx::FromRow)]
     struct GenreJoin {
-        media_item_id: i64,
-        id: i64,
+        media_item_id: ItemId,
+        id: GenreId,
         name: String,
         created_at: i64,
         updated_at: i64,
@@ -223,7 +224,7 @@ pub async fn find_genres_for_items_batch(
         .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
 
-    let mut map: std::collections::HashMap<i64, Vec<Genre>> = std::collections::HashMap::new();
+    let mut map: std::collections::HashMap<ItemId, Vec<Genre>> = std::collections::HashMap::new();
     for row in rows {
         map.entry(row.media_item_id).or_default().push(Genre {
             id: row.id,
@@ -239,7 +240,7 @@ pub async fn find_genres_for_items_batch(
 /// Parameters for a paginated reverse genre→item lookup.
 #[derive(Debug, Clone)]
 pub struct FindItemsByGenreParams {
-    pub genre_id: i64,
+    pub genre_id: GenreId,
     pub offset: i64,
     pub limit: i64,
 }
@@ -256,8 +257,8 @@ pub struct FindItemsByGenreParams {
 pub async fn find_item_ids_by_genre(
     pool: &SqlitePool,
     params: &FindItemsByGenreParams,
-) -> Result<Vec<i64>, ModelError> {
-    let rows: Vec<(i64,)> = sqlx::query_as(
+) -> Result<Vec<ItemId>, ModelError> {
+    let rows: Vec<(ItemId,)> = sqlx::query_as(
         "SELECT media_item_id FROM media_item_genres \
          WHERE genre_id = ?1 ORDER BY media_item_id \
          LIMIT ?2 OFFSET ?3",
@@ -273,7 +274,7 @@ pub async fn find_item_ids_by_genre(
 }
 
 /// Return the count of media items tagged with a given genre.
-pub async fn count_items_by_genre(pool: &SqlitePool, genre_id: i64) -> Result<i64, ModelError> {
+pub async fn count_items_by_genre(pool: &SqlitePool, genre_id: GenreId) -> Result<i64, ModelError> {
     let row: (i64,) =
         sqlx::query_as("SELECT COUNT(*) as \"count!\" FROM media_item_genres WHERE genre_id = ?1")
             .bind(genre_id)
@@ -290,8 +291,8 @@ pub async fn count_items_by_genre(pool: &SqlitePool, genre_id: i64) -> Result<i6
 /// omitted from the map — callers should treat a missing key as count 0.
 pub async fn count_items_by_genres_batch(
     pool: &SqlitePool,
-    genre_ids: &[i64],
-) -> Result<std::collections::HashMap<i64, i64>, ModelError> {
+    genre_ids: &[GenreId],
+) -> Result<std::collections::HashMap<GenreId, i64>, ModelError> {
     if genre_ids.is_empty() {
         return Ok(std::collections::HashMap::new());
     }
@@ -309,7 +310,7 @@ pub async fn count_items_by_genres_batch(
 
     #[derive(Debug, sqlx::FromRow)]
     struct GenreCount {
-        genre_id: i64,
+        genre_id: GenreId,
         count: i64,
     }
 
@@ -330,6 +331,7 @@ pub async fn count_items_by_genres_batch(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::{GenreId, ItemId};
     use crate::models::media_item::{self, NewMediaItem};
     use crate::models::NewLibrary;
     use crate::models::{library, LibraryType};
@@ -343,7 +345,7 @@ mod tests {
     static NEXT_ITEM_ID: AtomicU64 = AtomicU64::new(0);
 
     /// Helper: insert a media item in a temporary library and return its id.
-    async fn insert_test_media_item(pool: &sqlx::SqlitePool, t: i64) -> i64 {
+    async fn insert_test_media_item(pool: &sqlx::SqlitePool, t: i64) -> ItemId {
         let lib = library::insert(
             pool,
             &NewLibrary {
@@ -402,7 +404,7 @@ mod tests {
         .expect("insert genre");
 
         assert_eq!(genre.name, "Action");
-        assert!(genre.id > 0);
+        assert!(genre.id > GenreId(0));
 
         let found = find_by_id(&pool, genre.id).await.expect("find_by_id");
         assert_eq!(found.id, genre.id);
@@ -413,7 +415,9 @@ mod tests {
     async fn find_by_id_returns_not_found_for_nonexistent_id() {
         let pool = test_support::test_pool().await;
 
-        let err = find_by_id(&pool, 9999).await.expect_err("should fail");
+        let err = find_by_id(&pool, GenreId(9999))
+            .await
+            .expect_err("should fail");
         assert!(
             matches!(&err, ModelError::GenreNotFound(id) if id == "9999"),
             "expected GenreNotFound(\"9999\"), got: {err}"
@@ -514,7 +518,7 @@ mod tests {
     #[tokio::test]
     async fn delete_nonexistent_genre_is_noop() {
         let pool = test_support::test_pool().await;
-        delete(&pool, 9999)
+        delete(&pool, GenreId(9999))
             .await
             .expect("delete of missing id should be Ok");
     }

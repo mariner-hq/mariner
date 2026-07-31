@@ -1,3 +1,4 @@
+use crate::domain::ItemId;
 use crate::models::error::ModelError;
 use sqlx::SqlitePool;
 
@@ -6,7 +7,7 @@ use sqlx::SqlitePool;
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
 pub struct MetadataOverride {
     pub id: i64,
-    pub media_item_id: i64,
+    pub media_item_id: ItemId,
     pub field_name: String,
     pub override_value: String,
     pub created_at: i64,
@@ -16,7 +17,7 @@ pub struct MetadataOverride {
 /// Fields needed to create a new metadata override row.
 #[derive(Debug, Clone)]
 pub struct NewMetadataOverride {
-    pub media_item_id: i64,
+    pub media_item_id: ItemId,
     pub field_name: String,
     pub override_value: String,
     pub created_at: i64,
@@ -46,7 +47,7 @@ pub async fn insert(
 /// Find a metadata override by media item id and field name.
 pub async fn find_by_media_item_id_and_field(
     pool: &SqlitePool,
-    media_item_id: i64,
+    media_item_id: ItemId,
     field_name: &str,
 ) -> Result<MetadataOverride, ModelError> {
     sqlx::query_as::<_, MetadataOverride>(
@@ -67,7 +68,7 @@ pub async fn find_by_media_item_id_and_field(
 /// Find all metadata overrides for a given media item.
 pub async fn find_by_media_item_id(
     pool: &SqlitePool,
-    media_item_id: i64,
+    media_item_id: ItemId,
 ) -> Result<Vec<MetadataOverride>, ModelError> {
     sqlx::query_as::<_, MetadataOverride>(
         "SELECT id, media_item_id, field_name, override_value, created_at, updated_at \
@@ -84,7 +85,7 @@ pub async fn find_by_media_item_id(
 /// Returns an empty `Vec` when `ids` is empty — no query is executed.
 pub async fn find_by_media_item_ids(
     pool: &SqlitePool,
-    ids: &[i64],
+    ids: &[ItemId],
 ) -> Result<Vec<MetadataOverride>, ModelError> {
     if ids.is_empty() {
         return Ok(Vec::new());
@@ -110,7 +111,7 @@ pub async fn find_by_media_item_ids(
 /// Parameters for updating a metadata override value.
 #[derive(Debug, Clone)]
 pub struct UpdateOverrideParams {
-    pub media_item_id: i64,
+    pub media_item_id: ItemId,
     pub field_name: String,
     pub override_value: String,
 }
@@ -190,7 +191,7 @@ fn validate_override_value(field_name: &str, override_value: &str) -> Result<(),
 /// Parameters for applying a metadata override.
 #[derive(Debug, Clone)]
 pub struct ApplyOverride {
-    pub media_item_id: i64,
+    pub media_item_id: ItemId,
     pub field_name: String,
     pub override_value: String,
 }
@@ -249,7 +250,7 @@ pub async fn apply_override(
 /// `InvalidFieldName` error is returned.
 pub async fn clear_override(
     pool: &SqlitePool,
-    media_item_id: i64,
+    media_item_id: ItemId,
     field_name: &str,
 ) -> Result<(), ModelError> {
     validate_field_name(field_name)?;
@@ -265,7 +266,7 @@ pub async fn clear_override(
 #[derive(Debug, Clone, PartialEq)]
 pub struct EffectiveMetadata {
     /// The media item this metadata belongs to.
-    pub media_item_id: i64,
+    pub media_item_id: ItemId,
     /// Overridable: effective title (provider or overridden).
     pub title: String,
     /// Overridable: effective year (provider or overridden).
@@ -299,7 +300,7 @@ pub struct EffectiveMetadata {
 /// exist, or with overrides applied when they do.
 pub async fn effective_metadata(
     pool: &SqlitePool,
-    media_item_id: i64,
+    media_item_id: ItemId,
 ) -> Result<Option<EffectiveMetadata>, ModelError> {
     let provider =
         crate::models::media_metadata::find_optional_by_media_item_id(pool, media_item_id).await?;
@@ -323,8 +324,8 @@ pub async fn effective_metadata(
 /// Returns an empty `HashMap` when `ids` is empty — no queries are executed.
 pub async fn effective_metadata_batch(
     pool: &SqlitePool,
-    ids: &[i64],
-) -> Result<std::collections::HashMap<i64, EffectiveMetadata>, ModelError> {
+    ids: &[ItemId],
+) -> Result<std::collections::HashMap<ItemId, EffectiveMetadata>, ModelError> {
     if ids.is_empty() {
         return Ok(std::collections::HashMap::new());
     }
@@ -333,7 +334,7 @@ pub async fn effective_metadata_batch(
     let override_rows = find_by_media_item_ids(pool, ids).await?;
 
     // Group overrides by media_item_id for O(1) lookup per metadata row.
-    let mut overrides_by_item: std::collections::HashMap<i64, Vec<MetadataOverride>> =
+    let mut overrides_by_item: std::collections::HashMap<ItemId, Vec<MetadataOverride>> =
         std::collections::HashMap::new();
     for ov in override_rows {
         overrides_by_item
@@ -355,7 +356,7 @@ pub async fn effective_metadata_batch(
 
 /// Build an [`EffectiveMetadata`] from a provider metadata row and its overrides.
 fn build_effective(
-    media_item_id: i64,
+    media_item_id: ItemId,
     provider: crate::models::media_metadata::MediaMetadata,
     overrides: &[MetadataOverride],
 ) -> EffectiveMetadata {
@@ -427,7 +428,7 @@ fn build_effective(
 /// the row does not exist.
 pub async fn delete(
     pool: &SqlitePool,
-    media_item_id: i64,
+    media_item_id: ItemId,
     field_name: &str,
 ) -> Result<(), ModelError> {
     sqlx::query(
@@ -446,6 +447,7 @@ pub async fn delete(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::ItemId;
     use crate::models::{
         library, media_item, media_metadata, LibraryType, NewLibrary, NewMediaItem,
         NewMediaMetadata,
@@ -454,7 +456,7 @@ mod tests {
 
     /// Helper: create a library + media item so we have a valid
     /// `media_item_id` to use in override tests.
-    async fn seed_media_item(pool: &SqlitePool) -> i64 {
+    async fn seed_media_item(pool: &SqlitePool) -> ItemId {
         let t = test_support::now_secs();
         let lib = library::insert(
             pool,
@@ -731,7 +733,7 @@ mod tests {
     /// Returns (media_item_id, media_metadata).
     async fn seed_media_item_with_metadata(
         pool: &sqlx::SqlitePool,
-    ) -> (i64, media_metadata::MediaMetadata) {
+    ) -> (ItemId, media_metadata::MediaMetadata) {
         let media_item_id = seed_media_item(pool).await;
         let t = test_support::now_secs();
 

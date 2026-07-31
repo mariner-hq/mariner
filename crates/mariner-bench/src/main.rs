@@ -14,6 +14,7 @@
 //! `config.libraries` (plain paths, treated as Movie type).
 
 use mariner_core::config::Config;
+use mariner_core::domain::LibraryId;
 use mariner_core::models::{self, library, media_item, Library, LibraryType, NewLibrary};
 use mariner_core::scanner::{scan_library, ScanError, ScanLibraryParams, ScanReport};
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
@@ -212,7 +213,7 @@ async fn ensure_library(pool: &SqlitePool, target: &LibraryTarget) -> Result<Lib
 // Scanner pre-run: count existing media items for the library
 // ---------------------------------------------------------------------------
 
-async fn count_media_items(pool: &SqlitePool, library_id: i64) -> Result<usize, String> {
+async fn count_media_items(pool: &SqlitePool, library_id: LibraryId) -> Result<usize, String> {
     let preloads = media_item::find_scan_preload_by_library_id(pool, library_id)
         .await
         .map_err(|e| format!("failed to preload items for count: {e}"))?;

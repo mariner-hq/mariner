@@ -10,6 +10,7 @@ use crate::routes::dto::{
 };
 use axum::extract::{Path, Query, State};
 use axum::Json;
+use mariner_core::domain::{ItemId, PersonId};
 use mariner_core::models::genre;
 use mariner_core::models::media_item;
 use mariner_core::models::metadata_override;
@@ -45,7 +46,7 @@ pub async fn list_people(
 ) -> Result<Json<Vec<PersonResponse>>, ApiError> {
     let people = person::find_all(&db).await?;
 
-    let ids: Vec<i64> = people.iter().map(|p| p.id).collect();
+    let ids: Vec<PersonId> = people.iter().map(|p| p.id).collect();
     let counts = person::count_credits_by_people_batch(&db, &ids).await?;
 
     let result = people
@@ -77,7 +78,7 @@ pub async fn get_person(
     State(db): State<SqlitePool>,
     Path(id): Path<i64>,
 ) -> Result<Json<PersonResponse>, ApiError> {
-    let p = person::find_by_id(&db, id).await?;
+    let p = person::find_by_id(&db, PersonId(id)).await?;
     let credit_count = person::count_credits_by_person(&db, p.id).await?;
 
     Ok(Json(PersonResponse::from_person(&p, credit_count)))
@@ -108,14 +109,14 @@ pub async fn get_person_credits(
     Query(params): Query<PaginationParams>,
 ) -> Result<Json<PaginatedItemsResponse>, ApiError> {
     // Verify the person exists first (404 for bad id, not empty list).
-    let _person = person::find_by_id(&db, person_id).await?;
+    let _person = person::find_by_id(&db, PersonId(person_id)).await?;
 
     let (offset, limit) = clamp_pagination(params);
-    let total = person::count_items_by_person(&db, person_id).await?;
+    let total = person::count_items_by_person(&db, PersonId(person_id)).await?;
     let items = media_item::find_by_person_id_paginated(
         &db,
         &media_item::FindByPersonPaginated {
-            person_id,
+            person_id: PersonId(person_id),
             offset,
             limit,
         },
@@ -123,7 +124,7 @@ pub async fn get_person_credits(
     .await?;
 
     // Fetch effective metadata, genres, cast, and crew in parallel batch round-trips.
-    let item_ids: Vec<i64> = items.iter().map(|i| i.id).collect();
+    let item_ids: Vec<ItemId> = items.iter().map(|i| i.id).collect();
     let (metadata_map, genre_map, cast_map, crew_map) = tokio::try_join!(
         metadata_override::effective_metadata_batch(&db, &item_ids),
         genre::find_genres_for_items_batch(&db, &item_ids),
@@ -167,6 +168,7 @@ mod tests {
     use axum::routing::get;
     use axum::Router;
     use http_body_util::BodyExt;
+    use mariner_core::domain::LibraryId;
     use mariner_core::models::library::{insert, Library, LibraryType, NewLibrary};
     use mariner_core::models::media_item::{self, NewMediaItem};
     use mariner_core::models::media_metadata::{self, NewMediaMetadata};
@@ -201,7 +203,7 @@ mod tests {
         .expect("seed library")
     }
 
-    async fn seed_item(pool: &SqlitePool, library_id: i64) -> i64 {
+    async fn seed_item(pool: &SqlitePool, library_id: LibraryId) -> ItemId {
         let t = now_secs();
         let item = media_item::insert(
             pool,
@@ -223,7 +225,7 @@ mod tests {
         item.id
     }
 
-    async fn seed_metadata(pool: &SqlitePool, media_item_id: i64, title: &str) {
+    async fn seed_metadata(pool: &SqlitePool, media_item_id: ItemId, title: &str) {
         let t = now_secs();
         media_metadata::insert(
             pool,
@@ -392,7 +394,7 @@ mod tests {
 
         assert_eq!(res.status(), StatusCode::OK);
         let body = body_json(res).await;
-        assert_eq!(body["id"], person.id);
+        assert_eq!(body["id"], person.id.as_i64());
         assert_eq!(body["name"], "Keanu Reeves");
         assert_eq!(body["credit_count"], 1);
     }

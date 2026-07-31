@@ -11,6 +11,7 @@ use crate::routes::dto::{
 };
 use axum::extract::{Path, Query, State};
 use axum::Json;
+use mariner_core::domain::{ItemId, LibraryId};
 use mariner_core::models::genre;
 use mariner_core::models::library::{self};
 use mariner_core::models::media_item;
@@ -97,7 +98,7 @@ pub async fn list_libraries(
 ) -> Result<Json<Vec<LibraryResponse>>, ApiError> {
     let libraries = library::find_all(&db).await?;
 
-    let ids: Vec<i64> = libraries.iter().map(|l| l.id).collect();
+    let ids: Vec<LibraryId> = libraries.iter().map(|l| l.id).collect();
     let counts = media_item::counts_by_library_ids(&db, &ids).await?;
 
     let result = libraries
@@ -128,7 +129,7 @@ pub async fn get_library(
     State(db): State<SqlitePool>,
     Path(id): Path<i64>,
 ) -> Result<Json<LibraryResponse>, ApiError> {
-    let lib = library::find_by_id(&db, id).await?;
+    let lib = library::find_by_id(&db, LibraryId(id)).await?;
     let item_count = media_item::count_by_library_id(&db, lib.id).await?;
 
     Ok(Json(LibraryResponse::from_library(&lib, item_count)))
@@ -159,14 +160,14 @@ pub async fn get_library_items(
     Query(params): Query<PaginationParams>,
 ) -> Result<Json<PaginatedItemsResponse>, ApiError> {
     // Verify the library exists first (so we return 404 for a bad id, not an empty list).
-    let _lib = library::find_by_id(&db, library_id).await?;
+    let _lib = library::find_by_id(&db, LibraryId(library_id)).await?;
 
     let (offset, limit) = clamp_pagination(params);
-    let total = media_item::count_by_library_id(&db, library_id).await?;
+    let total = media_item::count_by_library_id(&db, LibraryId(library_id)).await?;
     let items = media_item::find_by_library_id_paginated(
         &db,
         &media_item::FindPaginated {
-            library_id,
+            library_id: LibraryId(library_id),
             offset,
             limit,
         },
@@ -174,7 +175,7 @@ pub async fn get_library_items(
     .await?;
 
     // Fetch effective metadata, genres, cast, and crew in parallel batch round-trips.
-    let item_ids: Vec<i64> = items.iter().map(|i| i.id).collect();
+    let item_ids: Vec<ItemId> = items.iter().map(|i| i.id).collect();
     let (metadata_map, genre_map, cast_map, crew_map) = tokio::try_join!(
         metadata_override::effective_metadata_batch(&db, &item_ids),
         genre::find_genres_for_items_batch(&db, &item_ids),
@@ -249,7 +250,7 @@ mod tests {
 
     async fn seed_item(
         pool: &SqlitePool,
-        library_id: i64,
+        library_id: LibraryId,
         path: &str,
         size: i64,
     ) -> mariner_core::models::MediaItem {
@@ -273,7 +274,12 @@ mod tests {
         .expect("seed item")
     }
 
-    async fn seed_metadata(pool: &SqlitePool, media_item_id: i64, title: &str, year: Option<i64>) {
+    async fn seed_metadata(
+        pool: &SqlitePool,
+        media_item_id: ItemId,
+        title: &str,
+        year: Option<i64>,
+    ) {
         let t = now_secs();
         media_metadata::insert(
             pool,
@@ -369,7 +375,7 @@ mod tests {
 
         assert_eq!(res.status(), StatusCode::OK);
         let body = body_json(res).await;
-        assert_eq!(body["id"], lib.id);
+        assert_eq!(body["id"], lib.id.as_i64());
         assert_eq!(body["name"], "Movies");
         assert_eq!(body["type"], "movie");
         assert_eq!(body["item_count"], 0);

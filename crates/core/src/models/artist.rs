@@ -1,3 +1,4 @@
+use crate::domain::ArtistId;
 use crate::models::error::ModelError;
 use sqlx::SqlitePool;
 
@@ -6,7 +7,7 @@ use sqlx::SqlitePool;
 /// not by the scanner.
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
 pub struct Artist {
-    pub id: i64,
+    pub id: ArtistId,
     pub name: String,
     pub provider_id: Option<String>,
     pub provider: Option<String>,
@@ -42,7 +43,7 @@ pub async fn insert(pool: &SqlitePool, new: &NewArtist) -> Result<Artist, ModelE
 }
 
 /// Find an artist by its id.
-pub async fn find_by_id(pool: &SqlitePool, id: i64) -> Result<Artist, ModelError> {
+pub async fn find_by_id(pool: &SqlitePool, id: ArtistId) -> Result<Artist, ModelError> {
     sqlx::query_as::<_, Artist>(
         "SELECT id, name, provider_id, provider, created_at, updated_at \
          FROM artists WHERE id = ?1",
@@ -70,7 +71,7 @@ pub async fn find_by_name(pool: &SqlitePool, name: &str) -> Result<Option<Artist
 ///
 /// Returns `DatabaseError` if a foreign key constraint is triggered
 /// (e.g. the artist still has albums — `ON DELETE RESTRICT`).
-pub async fn delete(pool: &SqlitePool, id: i64) -> Result<(), ModelError> {
+pub async fn delete(pool: &SqlitePool, id: ArtistId) -> Result<(), ModelError> {
     sqlx::query("DELETE FROM artists WHERE id = ?1")
         .bind(id)
         .execute(pool)
@@ -83,6 +84,7 @@ pub async fn delete(pool: &SqlitePool, id: i64) -> Result<(), ModelError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::ArtistId;
     use crate::test_support;
 
     fn now() -> i64 {
@@ -109,7 +111,7 @@ mod tests {
 
         assert_eq!(artist.name, "Radiohead");
         assert_eq!(artist.provider_id.as_deref(), Some("mb-123"));
-        assert!(artist.id > 0);
+        assert!(artist.id > ArtistId(0));
 
         let found = find_by_id(&pool, artist.id).await.expect("find_by_id");
         assert_eq!(found.id, artist.id);
@@ -120,7 +122,9 @@ mod tests {
     async fn find_by_id_returns_not_found_for_nonexistent_id() {
         let pool = test_support::test_pool().await;
 
-        let err = find_by_id(&pool, 9999).await.expect_err("should fail");
+        let err = find_by_id(&pool, ArtistId(9999))
+            .await
+            .expect_err("should fail");
         assert!(
             matches!(&err, ModelError::ArtistNotFound(id) if id == "9999"),
             "expected ArtistNotFound(\"9999\"), got: {err}"
@@ -191,7 +195,7 @@ mod tests {
     #[tokio::test]
     async fn delete_nonexistent_artist_is_noop() {
         let pool = test_support::test_pool().await;
-        delete(&pool, 9999)
+        delete(&pool, ArtistId(9999))
             .await
             .expect("delete of missing id should be Ok");
     }

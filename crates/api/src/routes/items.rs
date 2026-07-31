@@ -5,6 +5,7 @@ use crate::routes::dto::ItemResponse;
 use crate::routes::libraries::item_with_metadata;
 use axum::extract::{Path, State};
 use axum::Json;
+use mariner_core::domain::ItemId;
 use mariner_core::models::media_item;
 use sqlx::SqlitePool;
 
@@ -30,7 +31,7 @@ pub async fn get_item(
     State(db): State<SqlitePool>,
     Path(id): Path<i64>,
 ) -> Result<Json<ItemResponse>, ApiError> {
-    let item = media_item::find_by_id(&db, id).await?;
+    let item = media_item::find_by_id(&db, ItemId(id)).await?;
     let response = item_with_metadata(&db, item).await?;
     Ok(Json(response))
 }
@@ -135,8 +136,8 @@ mod tests {
         let body = body_json(res).await;
 
         // Item fields
-        assert_eq!(body["id"], item.id);
-        assert_eq!(body["library_id"], lib.id);
+        assert_eq!(body["id"], item.id.as_i64());
+        assert_eq!(body["library_id"], lib.id.as_i64());
         assert_eq!(body["path"], "/movies/example_title.mkv");
         assert_eq!(body["size"], 2_000_000_000);
 

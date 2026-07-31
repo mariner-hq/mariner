@@ -9,6 +9,8 @@ use std::path::Path;
 use thiserror::Error;
 
 #[cfg(test)]
+use mariner_core::domain::{ArtistId, LibraryId};
+#[cfg(test)]
 use mariner_core::models;
 
 /// Migrations embedded into the binary at compile time via `sqlx::migrate!()`.
@@ -91,7 +93,7 @@ mod tests {
         assert_eq!(count, 0, "fresh database should have zero libraries");
 
         // Verify MAR-017 tables were created and are queryable.
-        let shows = models::tv_show::find_by_library_id(&pool, 999)
+        let shows = models::tv_show::find_by_library_id(&pool, LibraryId(999))
             .await
             .expect("tv_shows table exists and is queryable");
         assert!(shows.is_empty(), "no shows in fresh database");
@@ -102,7 +104,7 @@ mod tests {
             .expect("artists table exists and is queryable");
         assert!(artist.is_none(), "no artists in fresh database");
 
-        let albums = models::album::find_by_artist_id(&pool, 9999)
+        let albums = models::album::find_by_artist_id(&pool, ArtistId(9999))
             .await
             .expect("albums table exists and is queryable");
         assert!(albums.is_empty(), "no albums in fresh database");

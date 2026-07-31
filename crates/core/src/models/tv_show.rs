@@ -1,3 +1,4 @@
+use crate::domain::{LibraryId, ShowId};
 use crate::models::error::ModelError;
 use sqlx::SqlitePool;
 
@@ -5,8 +6,8 @@ use sqlx::SqlitePool;
 /// Populated by the enrichment pipeline (MAR-024), not by the scanner.
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
 pub struct TvShow {
-    pub id: i64,
-    pub library_id: i64,
+    pub id: ShowId,
+    pub library_id: LibraryId,
     pub title: String,
     pub provider_id: Option<String>,
     pub provider: Option<String>,
@@ -17,7 +18,7 @@ pub struct TvShow {
 /// Fields needed to create a new TV show row.
 #[derive(Debug, Clone)]
 pub struct NewTvShow {
-    pub library_id: i64,
+    pub library_id: LibraryId,
     pub title: String,
     pub provider_id: Option<String>,
     pub provider: Option<String>,
@@ -44,7 +45,7 @@ pub async fn insert(pool: &SqlitePool, new: &NewTvShow) -> Result<TvShow, ModelE
 }
 
 /// Find a TV show by its id.
-pub async fn find_by_id(pool: &SqlitePool, id: i64) -> Result<TvShow, ModelError> {
+pub async fn find_by_id(pool: &SqlitePool, id: ShowId) -> Result<TvShow, ModelError> {
     sqlx::query_as::<_, TvShow>(
         "SELECT id, library_id, title, provider_id, provider, created_at, updated_at \
          FROM tv_shows WHERE id = ?1",
@@ -59,7 +60,7 @@ pub async fn find_by_id(pool: &SqlitePool, id: i64) -> Result<TvShow, ModelError
 /// Find all TV shows belonging to a library.
 pub async fn find_by_library_id(
     pool: &SqlitePool,
-    library_id: i64,
+    library_id: LibraryId,
 ) -> Result<Vec<TvShow>, ModelError> {
     sqlx::query_as::<_, TvShow>(
         "SELECT id, library_id, title, provider_id, provider, created_at, updated_at \
@@ -75,7 +76,7 @@ pub async fn find_by_library_id(
 ///
 /// Returns `DatabaseError` if a foreign key constraint is triggered
 /// (e.g. the show still has seasons — `ON DELETE RESTRICT`).
-pub async fn delete(pool: &SqlitePool, id: i64) -> Result<(), ModelError> {
+pub async fn delete(pool: &SqlitePool, id: ShowId) -> Result<(), ModelError> {
     sqlx::query("DELETE FROM tv_shows WHERE id = ?1")
         .bind(id)
         .execute(pool)
@@ -88,6 +89,7 @@ pub async fn delete(pool: &SqlitePool, id: i64) -> Result<(), ModelError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::{LibraryId, ShowId};
     use crate::models::{library, LibraryType, NewLibrary};
     use crate::test_support;
 
@@ -95,7 +97,7 @@ mod tests {
         test_support::now_secs()
     }
 
-    async fn seed_library(pool: &SqlitePool) -> i64 {
+    async fn seed_library(pool: &SqlitePool) -> LibraryId {
         let lib = library::insert(
             pool,
             &NewLibrary {
@@ -133,7 +135,7 @@ mod tests {
         assert_eq!(show.title, "Example Title");
         assert_eq!(show.library_id, lib_id);
         assert_eq!(show.provider_id.as_deref(), Some("tmdb-tv-123"));
-        assert!(show.id > 0);
+        assert!(show.id > ShowId(0));
 
         let found = find_by_id(&pool, show.id).await.expect("find_by_id");
         assert_eq!(found.id, show.id);
@@ -144,7 +146,9 @@ mod tests {
     async fn find_by_id_returns_not_found_for_nonexistent_id() {
         let pool = test_support::test_pool().await;
 
-        let err = find_by_id(&pool, 9999).await.expect_err("should fail");
+        let err = find_by_id(&pool, ShowId(9999))
+            .await
+            .expect_err("should fail");
         assert!(
             matches!(&err, ModelError::TvShowNotFound(id) if id == "9999"),
             "expected TvShowNotFound(\"9999\"), got: {err}"
@@ -235,7 +239,7 @@ mod tests {
     #[tokio::test]
     async fn delete_nonexistent_show_is_noop() {
         let pool = test_support::test_pool().await;
-        delete(&pool, 9999)
+        delete(&pool, ShowId(9999))
             .await
             .expect("delete of missing id should be Ok");
     }
