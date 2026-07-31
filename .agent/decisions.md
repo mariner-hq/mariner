@@ -280,15 +280,215 @@ This prevents three problems:
 New DTOs added in future tasks must follow this pattern from their first
 commit — do not treat it as a refactor to do later.
 
-## ADR-020: No method should exceed two parameters
+## ADR-020: Prefer cohesive parameter objects over long parameter lists
 
-To ensure our code base is easy to understand and extend, every method
-must have at max 2 parameters, if for any reason there is a need to introduce
-a third parameter, then the method should start accepting a struct/interfact/type
-and all call sites must adapt.
+Function signatures should communicate intent.
 
-This applies to existing methods and all new methods introduced to the codebase.
+When multiple parameters naturally belong to a single concept, represent that concept as its own type instead of passing a growing list of primitives.
 
-In case there is a need to have a method with more than 2 parameters, an explicit
-approval from the human is needed, and the change is later documented as a comment
-on top of the method's signature to avoid reverting it by later changes.
+Prefer:
+
+```rust
+service.create_library(CreateLibraryRequest {
+    name,
+    path,
+    provider,
+});
+```
+
+over:
+
+```rust
+service.create_library(name, path, provider);
+```
+
+when those values collectively represent one business concept.
+
+### Guidelines
+
+- Zero to three parameters is generally acceptable when each parameter has a distinct responsibility.
+- If a function grows beyond three parameters, evaluate whether a cohesive domain type or options struct better represents the inputs.
+- Do not introduce "parameter bag" structs solely to reduce parameter count. Every new type should model a meaningful concept in the domain.
+- Prefer domain-specific types (`LibraryId`, `LibraryPath`, `ScanOptions`) over generic primitives (`String`, `PathBuf`, `bool`) whenever practical.
+
+The goal is not to minimize parameter count—it is to maximize readability, type safety, and maintainability.
+
+## ADR-021: Dependency direction
+
+Dependencies always point inward.
+
+The workspace follows a strict dependency hierarchy:
+
+```text
+┌─────────────┐
+│     API     │
+└──────┬──────┘
+       │
+┌──────▼──────┐
+│ Application │
+│  Services   │
+└──────┬──────┘
+       │
+┌──────▼──────┐
+│   Domain    │
+│    Core     │
+└──────┬──────┘
+       │
+┌──────▼──────┐
+│Repositories │
+│ / Providers │
+└─────────────┘
+```
+
+Rules:
+
+- Outer layers may depend on inner layers.
+- Inner layers must never depend on outer layers.
+- `core` must not depend on HTTP, Axum, DTOs, or transport-specific types.
+- API response/request DTOs never appear in `core`.
+- Business logic must remain reusable outside HTTP (CLI, tests, future gRPC, etc.).
+
+Any exception requires a dedicated ADR.
+
+---
+
+## ADR-022: Business logic belongs in services
+
+HTTP handlers coordinate requests; they do not implement business logic.
+
+Responsibilities are split as follows:
+
+- **Handlers**
+  - Validate and deserialize requests.
+  - Invoke exactly one application service where practical.
+  - Convert service results into DTOs.
+  - Never coordinate multiple repositories.
+
+- **Application Services**
+  - Implement use cases.
+  - Coordinate repositories and providers.
+  - Enforce business rules.
+  - Own transactions.
+
+- **Repositories**
+  - Persist and retrieve data.
+  - Never contain business decisions.
+
+If a handler begins orchestrating multiple repositories or providers, that logic belongs in a service.
+
+---
+
+## ADR-023: Module encapsulation
+
+Every module exposes a minimal public API.
+
+A module should have one obvious entry point, while implementation details remain private.
+
+Example:
+
+```text
+scanner/
+├── mod.rs
+├── service.rs
+├── hashing.rs
+├── metadata.rs
+└── walker.rs
+```
+
+External modules import only:
+
+```rust
+scanner::ScannerService
+```
+
+Implementation modules should not become part of the project's public API.
+
+This reduces coupling and makes future refactoring significantly easier.
+
+---
+
+## ADR-024: Domain-specific types over primitives
+
+Avoid primitive obsession.
+
+Whenever a primitive has domain meaning, represent it with its own type.
+
+Prefer:
+
+```rust
+LibraryId
+ItemId
+LibraryPath
+ProviderId
+```
+
+instead of:
+
+```rust
+String
+Uuid
+PathBuf
+```
+
+when the semantic meaning matters.
+
+This allows the compiler to prevent entire classes of bugs by making invalid states unrepresentable.
+
+---
+
+## ADR-025: Domain events for side effects
+
+Business actions should emit domain events instead of directly coordinating unrelated concerns.
+
+Example:
+
+```text
+Library scanned
+        │
+        ▼
+LibraryScanned event
+        │
+        ├── Update search index
+        ├── Refresh cache
+        ├── Notify websocket clients
+        ├── Publish metrics
+        └── Write audit log
+```
+
+This keeps use cases focused while allowing new behaviors to be added without modifying existing business logic.
+
+Events should describe facts that already happened, not commands.
+
+---
+
+## ADR-026: Constructors represent invariants
+
+Constructors exist to guarantee valid domain objects.
+
+When creating complex objects:
+
+- Simple types may expose `new()`.
+- Types with many optional fields should expose a builder.
+- Invalid objects must not be constructible.
+
+Never expose public mutable fields simply to make construction easier.
+
+The compiler should enforce domain invariants wherever practical.
+
+---
+
+## ADR-027: Services own one business capability
+
+Each service should represent one business capability.
+
+Examples:
+
+- `ScannerService`
+- `LibraryService`
+- `MetadataService`
+
+Avoid "mega services" that gradually absorb unrelated responsibilities.
+
+If a service begins handling multiple independent capabilities, split it into smaller services before complexity accumulates.
+
+Service boundaries should reflect business concepts rather than implementation details.

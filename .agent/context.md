@@ -51,8 +51,10 @@ wraps `ModelError`). `AppState` now holds one service per capability
 `FromRef` and map results to DTOs (`ItemResponse::from_enriched`,
 `PaginatedItemsResponse::from_result`). No handler coordinates repositories
 anymore — ADR-022 satisfied. The old duplicated batch-enrichment loop and
-`item_with_metadata` helper are gone. Scanner remains free functions (single
-capability already; `ScannerService` conversion deferred to Phase 3).
+`item_with_metadata` helper are gone. Scanner lives in its own `scanner/`
+directory (separate from `services/` — it is a single capability that predates
+the service layer pattern; its service struct is named `ScannerService`
+for ADR-023 consistency).
 Core's tokio dependency gained the `macros` feature for `try_join!`.
 
 **Module encapsulation (ADR-023, 2026-07-31):** Every model is now a
