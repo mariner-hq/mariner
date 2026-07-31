@@ -8,6 +8,7 @@ pub mod album;
 pub mod artist;
 pub mod collection;
 pub mod error;
+pub mod genre;
 pub mod library;
 pub mod media_item;
 pub mod media_metadata;
@@ -20,10 +21,11 @@ pub use album::{Album, NewAlbum};
 pub use artist::{Artist, NewArtist};
 pub use collection::{Collection, CollectionItem, NewCollection, NewCollectionItem};
 pub use error::ModelError;
+pub use genre::{FindItemsByGenreParams, Genre, MediaItemGenre, NewGenre, NewMediaItemGenre};
 pub use library::{Library, LibraryType, NewLibrary};
 pub use media_item::{
-    LinkToAlbumParams, LinkToSeasonParams, MediaItem, MediaItemWithLibrary, NewMediaItem,
-    ScanPreload,
+    FindByGenrePaginated, LinkToAlbumParams, LinkToSeasonParams, MediaItem, MediaItemWithLibrary,
+    NewMediaItem, ScanPreload,
 };
 pub use media_metadata::{MediaMetadata, NewMediaMetadata, UpdateMediaMetadata};
 pub use metadata_override::{

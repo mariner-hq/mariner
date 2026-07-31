@@ -152,6 +152,7 @@ mod tests {
         assert!((body["vote_average"].as_f64().unwrap() - 8.369).abs() < 0.001);
         assert_eq!(body["vote_count"], 35678);
         assert!(!body["has_overrides"].as_bool().unwrap());
+        assert!(body["genres"].is_array());
     }
 
     #[tokio::test]
@@ -225,5 +226,6 @@ mod tests {
         let body = body_json(res).await;
         assert!(body["title"].is_null());
         assert!(!body["has_overrides"].as_bool().unwrap());
+        assert!(body["genres"].is_array());
     }
 }

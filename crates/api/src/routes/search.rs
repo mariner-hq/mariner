@@ -5,9 +5,12 @@
 //! metadata providers (TMDb/TVDb/MusicBrainz). See MAR-015.
 
 use crate::error::ApiError;
-use crate::routes::dto::{ItemResponse, PaginatedItemsParams, PaginatedItemsResponse};
+use crate::routes::dto::{
+    genre_summaries_from_batch, ItemResponse, PaginatedItemsParams, PaginatedItemsResponse,
+};
 use axum::extract::{Query, State};
 use axum::Json;
+use mariner_core::models::genre;
 use mariner_core::models::media_item;
 use mariner_core::models::metadata_override;
 use serde::Deserialize;
@@ -107,11 +110,13 @@ pub async fn global_search(
     // Fetch effective metadata for all results in a single batch round-trip.
     let item_ids: Vec<i64> = items.iter().map(|i| i.id).collect();
     let metadata_map = metadata_override::effective_metadata_batch(&db, &item_ids).await?;
+    let genre_map = genre::find_genres_for_items_batch(&db, &item_ids).await?;
 
     let mut item_responses = Vec::with_capacity(items.len());
     for item in items {
         let meta = metadata_map.get(&item.id);
-        item_responses.push(ItemResponse::from_item(&item, meta));
+        let genres = genre_summaries_from_batch(&genre_map, item.id);
+        item_responses.push(ItemResponse::from_item(&item, meta).with_genres(genres));
     }
 
     Ok(Json(PaginatedItemsResponse::from_items(
@@ -665,5 +670,6 @@ mod tests {
         assert!((result["vote_average"].as_f64().unwrap() - 8.369).abs() < 0.001);
         assert_eq!(result["vote_count"], 35678);
         assert!(!result["has_overrides"].as_bool().unwrap());
+        assert!(result["genres"].is_array());
     }
 }

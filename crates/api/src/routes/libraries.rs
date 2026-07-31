@@ -5,10 +5,12 @@
 
 use crate::error::ApiError;
 use crate::routes::dto::{
-    ItemResponse, LibraryResponse, PaginatedItemsParams, PaginatedItemsResponse,
+    genre_summaries_from_batch, GenreSummary, ItemResponse, LibraryResponse, PaginatedItemsParams,
+    PaginatedItemsResponse,
 };
 use axum::extract::{Path, Query, State};
 use axum::Json;
+use mariner_core::models::genre;
 use mariner_core::models::library::{self};
 use mariner_core::models::media_item;
 use mariner_core::models::metadata_override::{self, effective_metadata};
@@ -37,7 +39,7 @@ const DEFAULT_PAGE_LIMIT: i64 = 20;
 /// Maximum number of items per page.
 const MAX_PAGE_LIMIT: i64 = 100;
 
-fn clamp_pagination(params: PaginationParams) -> (i64, i64) {
+pub(crate) fn clamp_pagination(params: PaginationParams) -> (i64, i64) {
     let offset = params.offset.unwrap_or(0).max(0);
     let limit = params
         .limit
@@ -52,7 +54,9 @@ pub(crate) async fn item_with_metadata(
     item: mariner_core::models::MediaItem,
 ) -> Result<ItemResponse, ApiError> {
     let meta = effective_metadata(pool, item.id).await?;
-    Ok(ItemResponse::from_item(&item, meta.as_ref()))
+    let genres = genre::find_genres_for_item(pool, item.id).await?;
+    let genre_summaries: Vec<GenreSummary> = genres.iter().map(GenreSummary::from_genre).collect();
+    Ok(ItemResponse::from_item(&item, meta.as_ref()).with_genres(genre_summaries))
 }
 
 // ---------------------------------------------------------------------------
@@ -157,11 +161,13 @@ pub async fn get_library_items(
     // (2 queries) instead of N+1 per-item queries.
     let item_ids: Vec<i64> = items.iter().map(|i| i.id).collect();
     let metadata_map = metadata_override::effective_metadata_batch(&db, &item_ids).await?;
+    let genre_map = genre::find_genres_for_items_batch(&db, &item_ids).await?;
 
     let mut item_responses = Vec::with_capacity(items.len());
     for item in items {
         let meta = metadata_map.get(&item.id);
-        item_responses.push(ItemResponse::from_item(&item, meta));
+        let genres = genre_summaries_from_batch(&genre_map, item.id);
+        item_responses.push(ItemResponse::from_item(&item, meta).with_genres(genres));
     }
 
     Ok(Json(PaginatedItemsResponse::from_items(
@@ -406,6 +412,7 @@ mod tests {
                 item["title"].as_str().is_some(),
                 "item should have a title from merged metadata"
             );
+            assert!(item["genres"].is_array(), "item should have a genres array");
         }
     }
 
@@ -562,6 +569,7 @@ mod tests {
         assert_eq!(item["release_date"], "2023-01-01");
         assert!((item["vote_average"].as_f64().unwrap() - 7.5).abs() < 0.001);
         assert_eq!(item["vote_count"], 100);
+        assert!(item["genres"].is_array());
     }
 
     #[tokio::test]
