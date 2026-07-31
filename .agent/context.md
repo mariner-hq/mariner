@@ -57,6 +57,22 @@ the service layer pattern; its service struct is named `ScannerService`
 for ADR-023 consistency).
 Core's tokio dependency gained the `macros` feature for `try_join!`.
 
+**Technical probing (MAR-021, 2026-07-31):** New `crates/core/src/probe.rs` —
+`probe_file(path)` shells out to `ffprobe` with explicit argument vectors (no
+shell string interpolation — same command-construction rule MAR-028's ffmpeg
+pipeline commits to) and parses its `-show_format -show_streams` JSON into
+`ProbedTechnicalInfo` (container, primary video/audio codec + resolution,
+fractional duration, per-track audio/subtitle lists). The executable path is
+injectable via `probe_file_with_ffprobe` so tests stub the binary — a real one
+isn't practical in CI. `models/technical_info/` (ADR-023 facade) stores the
+result across `media_technical_info` + `media_audio_tracks` +
+`media_subtitle_tracks` via `store_probe_result` (summary upsert + track
+replacement, single transaction). **`ffprobe` becomes a required host
+dependency from this task on**, and probing deliberately does NOT run inline
+during scans (see the MAR-021 design decision) — it runs as a batched step of
+MAR-024's enrichment pipeline. No service/API consumer yet: the repo
+functions are `pub(crate)` until MAR-024 calls them (ADR-023).
+
 **Module encapsulation (ADR-023, 2026-07-31):** Every model is now a
 subdirectory with the plan's primary facade structure — `models/<name>/`
 with `mod.rs` (facade: `mod model; mod repo; pub use model::*;` + cfg'd
@@ -103,6 +119,11 @@ sharing) and publishes `LibraryScanned` after a successful scan — call sites
 unchanged. `AppState` gained `events: EventBus`; `AppState::new` registers
 `api::events::LoggingSubscriber` (logs every event via tracing; first
 consumer proving the plumbing). api crate gained `async-trait` dependency.
+
+**Review skill (2026-07-31):** `.agents/skills/nour-review/SKILL.md` gained a
+sixth, binary criterion — ADR Compliance (Yes/No). Reviews verify changes
+against every ADR in `.agent/decisions.md` (Phase 4 step 5); a No verdict is a
+blocking Must Fix and is a gate, not part of the weighted score.
 
 ## Schema design (MAR-003, MAR-005, MAR-006)
 
@@ -159,6 +180,14 @@ consumer proving the plumbing). api crate gained `async-trait` dependency.
 - Explicit indexes `idx_media_item_cast_person_id` and `idx_media_item_crew_person_id` for reverse person→credit lookups
 - Cast/crew attach at the `media_item_id` level uniformly, same convention as MAR-019 genres
 
+**`migrations/20260731000003_technical_info.sql` (MAR-021):**
+- Tables: `media_technical_info` (1:1 with media_item — `UNIQUE(media_item_id)`, `container`, `video_codec`, `audio_codec`, `resolution_width`, `resolution_height`, `duration_seconds REAL`, `created_at`, `updated_at`), `media_audio_tracks` (`track_index`, `codec`, `language`, `channels`, `UNIQUE(media_item_id, track_index)`), `media_subtitle_tracks` (`track_index`, `codec`, `language`, `UNIQUE(media_item_id, track_index)`)
+- CASCADE on all three `media_item_id` FKs — derived data, deliberate exception to ADR-011's RESTRICT-everywhere default, same pattern as MAR-016/019/020 join tables
+- Summary columns all nullable (a music file has no video stream; a video may have no audio); `duration_seconds` is REAL (fractional) — whole-second rounding would lose precision for playback/seek math
+- Re-probing upserts the summary row (`ON CONFLICT(media_item_id) DO UPDATE`, original `created_at` preserved) and delete-and-reinserts track rows — never duplicates
+- No explicit per-table `media_item_id` index — the `UNIQUE(media_item_id, track_index)` indexes already have it as leftmost column (index discipline, 2026-07-30)
+- Probing runs as a batched step of MAR-024's enrichment pipeline — never inline during scanning (MAR-021 design decision; ffprobe is now a required host dependency)
+
 ## Metadata providers (`crates/core/src/metadata/`)
 
 **`MetadataProvider` trait** (async_trait, Send + Sync): `search(query, media_type) -> Vec<ProviderSearchResult>`, `fetch_details(provider_id) -> ProviderMetadata`. Provider ID format encodes media type: `tmdb-movie-{id}`, `tvdb-tv-{id}`, `mb-music-{mbid}`.
@@ -193,6 +222,7 @@ Per **ADR-014**: each module owns its struct definition + all typed async functi
 | `album.rs` | `Album`, `NewAlbum` | `insert`, `find_by_id`, `find_by_artist_id`, `delete` |
 | `genre.rs` | `Genre`, `NewGenre`, `MediaItemGenre` | `insert`, `find_by_id`, `find_by_name`, `delete`, `tag_item`, `untag_item`, `find_genres_for_item`, `find_item_ids_by_genre`, `count_items_by_genre` |
 | `person.rs` | `Person`, `NewPerson`, `MediaItemCast`, `NewMediaItemCast`, `MediaItemCrew`, `NewMediaItemCrew`, `CastWithPerson`, `CrewWithPerson` | `insert`, `find_by_id`, `find_all`, `find_by_name`, `delete`, `credit_as_cast`, `uncredit_cast`, `credit_as_crew`, `uncredit_crew`, `find_cast_for_item`, `find_crew_for_item`, `find_cast_for_items_batch`, `find_crew_for_items_batch`, `count_credits_by_person`, `count_credits_by_people_batch`, `count_items_by_person` |
+| `technical_info.rs` | `MediaTechnicalInfo`, `MediaAudioTrack`, `MediaSubtitleTrack` | `store_probe_result`, `find_optional_by_media_item_id`, `find_audio_tracks_by_media_item_id`, `find_subtitle_tracks_by_media_item_id` |
 
 **Override layering rule:** effective = override_value OR provider_value OR NULL, field by field. Provider data is never mutated — verified by `metadata_override_does_not_destroy_provider_values` integration test.
 
@@ -293,6 +323,7 @@ Every handler returns `Result<Json<T>, ApiError>`. `ApiError` has `From` impls f
 - All gates pass: `cargo build/check/fmt/clippy/test --workspace`
 - Web framework: Axum (ADR-002); DB: SQLite/sqlx (ADR-003)
 - Errors: `thiserror` in core, `anyhow` at api/mariner boundary (ADR-006)
+- **Host dependencies: `ffprobe` (MAR-021, required from this task on) — resolved from `PATH`, no config field yet**; ffmpeg will join it at MAR-028
 - Licensing: dual MIT/Apache-2.0 (ADR-007)
 - Providers: pluggable trait (ADR-005)
 - Model provider: DeepSeek (ADR-010)

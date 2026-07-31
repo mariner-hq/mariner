@@ -6,80 +6,6 @@
 
 ## Backlog
 
-## MAR-021: Probed technical/stream metadata
-
-### Context
-
-MAR-028 (formerly MAR-019, software transcoding) needs to decide
-direct-play vs. transcode based on a file's actual codec/container —
-that decision currently has nothing to check against. Without this
-table, every stream request would need to re-probe the file from
-scratch, adding latency to every playback start.
-
-### Design decision — stated explicitly, per request
-
-**Probing does not run inline during the filesystem scan (MAR-004/005).**
-Running `ffprobe` synchronously per file during a scan would meaningfully
-regress the scan-speed benchmark (the 48ms-on-6k-files result depends on
-the scan doing nothing but `stat()` and batched inserts) — `ffprobe`
-invocations are not free, and thousands of them would turn a sub-second
-scan into a multi-minute one. Instead, probing happens as part of
-MAR-024's enrichment pipeline, as its own batched step, decoupled from
-the fast local scan. This also means **`ffprobe` becomes a required host
-dependency starting at this task**, not at the transcoding task as
-originally assumed — worth being explicit about, since it moves the
-"single binary, zero-dependency deploy" tension earlier than previously
-flagged.
-
-### Description
-
-1. Additive migration: `media_technical_info` (`media_item_id` FK,
-   `UNIQUE(media_item_id)`, `container`, `video_codec`, `audio_codec`,
-   `resolution_width`, `resolution_height`, `duration_seconds`,
-   `created_at`, `updated_at`). Audio/subtitle *tracks* (there can be more
-   than one per file) go in two further tables: `media_audio_tracks`
-   (`media_item_id` FK, `track_index`, `codec`, `language` nullable,
-   `channels` nullable) and `media_subtitle_tracks` (`media_item_id` FK,
-   `track_index`, `codec`, `language` nullable) — not JSON blobs, so
-   they're queryable (e.g. "find all items with an English subtitle
-   track") without deserializing.
-2. A probing function that shells out to `ffprobe` (same
-   `Command::new`-with-explicit-args safety rule as the ffmpeg pipeline
-   — no shell interpolation) and parses its JSON output into the schema
-   above.
-
-### Out of scope
-
-- Calling this automatically from the scanner — explicitly rejected, see
-  design decision
-- Any transcoding decision logic itself — that's MAR-028's job, this
-  task only supplies the data it needs
-
-### Acceptance criteria
-
-- [ ] Standard build/lint/fmt gate passes
-- [ ] Named tests: probing a real test media file (or a mocked
-      `ffprobe` output fixture, if a real one isn't practical in CI)
-      populates all three tables correctly, a file with multiple audio
-      tracks stores all of them, re-probing updates rather than
-      duplicates rows, a malformed/unprobeable file produces a named
-      error rather than a panic
-- [ ] `.agent/context.md` updated, explicitly documenting the new
-      `ffprobe` host dependency and the "not inline with scanning"
-      decision
-
-### Key constraints from existing ADRs
-
-- ADR-011, ADR-014, ADR-013
-- Same command-construction safety rule MAR-028 (ffmpeg) already commits
-  to — no shell string interpolation
-
-### Dependencies
-
-- MAR-003
-
----
-
 ## MAR-022: Favorites / watchlist
 
 ### Context
@@ -337,3 +263,4 @@ deferred.
 - MAR-018: Music artist/album data model
 - MAR-019: Genre taxonomy data model
 - MAR-020: Cast & crew data model
+- MAR-021: Probed technical/stream metadata (ffprobe)

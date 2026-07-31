@@ -5,6 +5,7 @@ pub mod domain;
 pub mod events;
 pub mod metadata;
 pub mod models;
+pub mod probe;
 pub mod scanner;
 pub mod services;
 pub mod util;

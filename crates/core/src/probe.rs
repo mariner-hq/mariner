@@ -1,0 +1,421 @@
+//! Technical media probing via `ffprobe` (MAR-021).
+//!
+//! Probes a media file on disk and parses ffprobe's JSON output into the
+//! schema-shaped [`ProbedTechnicalInfo`] struct consumed by the
+//! `models::technical_info` repository. This module only talks to the
+//! subprocess and parses its output — it has no database knowledge.
+//!
+//! # Host dependency
+//!
+//! `ffprobe` becomes a required host dependency starting at this task (see
+//! the MAR-021 design decision). The binary is resolved from `PATH` by
+//! default; the executable path is injectable for tests.
+//!
+//! # Command safety
+//!
+//! The probe uses `tokio::process::Command` with explicit argument vectors —
+//! no shell, no string interpolation, the file path is passed as a single
+//! argument. This is the same command-construction rule the ffmpeg
+//! transcoding pipeline (MAR-028) commits to.
+//!
+//! # Runtime safety
+//!
+//! `tokio::process::Command` is async — this is ADR-016 compliant when called
+//! from async contexts (no blocking of executor threads).
+
+use std::path::Path;
+
+use serde::Deserialize;
+use thiserror::Error;
+
+/// The ffprobe binary name resolved from `PATH` by default.
+pub const FFPROBE: &str = "ffprobe";
+
+// ---------------------------------------------------------------------------
+// Probing result types
+// ---------------------------------------------------------------------------
+
+/// Probed technical data for one media file — the data stored across
+/// `media_technical_info`, `media_audio_tracks` and `media_subtitle_tracks`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProbedTechnicalInfo {
+    /// Container format as reported by ffprobe's `format.format_name`
+    /// (e.g. "matroska,webm", "mov,mp4,m4a,3gp,3g2,mj2").
+    pub container: Option<String>,
+    /// Codec of the primary (first) video stream, e.g. "h264".
+    pub video_codec: Option<String>,
+    /// Codec of the primary (first) audio stream, e.g. "aac".
+    pub audio_codec: Option<String>,
+    /// Width of the primary video stream in pixels.
+    pub resolution_width: Option<i64>,
+    /// Height of the primary video stream in pixels.
+    pub resolution_height: Option<i64>,
+    /// Total duration in seconds, fractional (from `format.duration`).
+    pub duration_seconds: Option<f64>,
+    /// Every audio stream in the file, in stream order.
+    pub audio_tracks: Vec<ProbedAudioTrack>,
+    /// Every subtitle stream in the file, in stream order.
+    pub subtitle_tracks: Vec<ProbedSubtitleTrack>,
+}
+
+/// A single audio stream probed from the file.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProbedAudioTrack {
+    /// The stream index as reported by ffprobe (unique per file).
+    pub track_index: i64,
+    /// Codec identifier, e.g. "aac", "ac3", "flac".
+    pub codec: Option<String>,
+    /// ISO 639 language tag from the stream's tags, if reported.
+    pub language: Option<String>,
+    /// Channel count, if reported.
+    pub channels: Option<i64>,
+}
+
+/// A single subtitle stream probed from the file.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProbedSubtitleTrack {
+    /// The stream index as reported by ffprobe (unique per file).
+    pub track_index: i64,
+    /// Codec identifier, e.g. "subrip", "ass", "hdmv_pgs_subtitle".
+    pub codec: Option<String>,
+    /// ISO 639 language tag from the stream's tags, if reported.
+    pub language: Option<String>,
+}
+
+// ---------------------------------------------------------------------------
+// Error type
+// ---------------------------------------------------------------------------
+
+/// Errors that can occur when probing a media file with ffprobe.
+#[derive(Error, Debug, Clone, PartialEq, Eq)]
+pub enum ProbeError {
+    /// The ffprobe executable could not be spawned (missing, not on PATH, …).
+    #[error("ffprobe executable not found: {0}")]
+    FfprobeNotFound(String),
+
+    /// ffprobe ran but exited non-zero — the file is unprobeable (missing,
+    /// corrupt, or an unsupported container).
+    #[error("ffprobe failed (exit {status}): {stderr}")]
+    FfprobeFailed {
+        /// Exit status description, e.g. "exit status: 1".
+        status: String,
+        /// ffprobe's stderr output (may be empty).
+        stderr: String,
+    },
+
+    /// ffprobe succeeded but its output is not valid JSON.
+    #[error("ffprobe output is not valid JSON: {0}")]
+    InvalidJson(String),
+}
+
+// ---------------------------------------------------------------------------
+// Probing
+// ---------------------------------------------------------------------------
+
+/// Probe a media file with `ffprobe` resolved from `PATH`.
+pub async fn probe_file(path: &Path) -> Result<ProbedTechnicalInfo, ProbeError> {
+    probe_file_with_ffprobe(Path::new(FFPROBE), path).await
+}
+
+/// Probe a media file using a specific ffprobe executable.
+///
+/// `ffprobe_path` is injectable so tests can substitute a stub binary (a real
+/// ffprobe may not exist in CI). Production callers use [`probe_file`].
+pub async fn probe_file_with_ffprobe(
+    ffprobe_path: &Path,
+    path: &Path,
+) -> Result<ProbedTechnicalInfo, ProbeError> {
+    let output = tokio::process::Command::new(ffprobe_path)
+        .args([
+            "-v",
+            "error",
+            "-print_format",
+            "json",
+            "-show_format",
+            "-show_streams",
+        ])
+        .arg(path)
+        .output()
+        .await
+        .map_err(|e| match e.kind() {
+            std::io::ErrorKind::NotFound => {
+                ProbeError::FfprobeNotFound(ffprobe_path.display().to_string())
+            }
+            _ => ProbeError::FfprobeFailed {
+                status: "spawn error".to_string(),
+                stderr: e.to_string(),
+            },
+        })?;
+
+    if !output.status.success() {
+        return Err(ProbeError::FfprobeFailed {
+            status: output.status.to_string(),
+            stderr: String::from_utf8_lossy(&output.stderr).trim().to_string(),
+        });
+    }
+
+    parse_ffprobe_json(&String::from_utf8_lossy(&output.stdout))
+}
+
+/// Parse ffprobe's `-show_format -show_streams` JSON output.
+///
+/// Public so tests can exercise the parser directly with fixture output; the
+/// summary codec/resolution fields come from the first video/audio stream.
+pub fn parse_ffprobe_json(json: &str) -> Result<ProbedTechnicalInfo, ProbeError> {
+    let output: FfprobeOutput =
+        serde_json::from_str(json).map_err(|e| ProbeError::InvalidJson(e.to_string()))?;
+
+    let mut video_codec = None;
+    let mut audio_codec = None;
+    let mut resolution_width = None;
+    let mut resolution_height = None;
+    let mut audio_tracks = Vec::new();
+    let mut subtitle_tracks = Vec::new();
+
+    // `stream` is borrowed from `output.streams`; its `String` fields cannot be
+    // moved out of the borrow, so each site clones them into the owned result.
+    for (ordinal, stream) in output.streams.iter().enumerate() {
+        let index = stream.index.unwrap_or(ordinal as i64);
+        match stream.codec_type.as_deref() {
+            Some("video") => {
+                // First video stream defines the summary fields.
+                if video_codec.is_none() {
+                    video_codec = stream.codec_name.clone();
+                    resolution_width = stream.width;
+                    resolution_height = stream.height;
+                }
+            }
+            Some("audio") => {
+                // First audio stream defines the summary codec; all audio
+                // streams are kept as track rows.
+                if audio_codec.is_none() {
+                    audio_codec = stream.codec_name.clone();
+                }
+                audio_tracks.push(ProbedAudioTrack {
+                    track_index: index,
+                    codec: stream.codec_name.clone(),
+                    language: stream.tags.language.clone(),
+                    channels: stream.channels,
+                });
+            }
+            Some("subtitle") => {
+                subtitle_tracks.push(ProbedSubtitleTrack {
+                    track_index: index,
+                    codec: stream.codec_name.clone(),
+                    language: stream.tags.language.clone(),
+                });
+            }
+            // Data/attachment/unknown streams carry no playback-relevant
+            // codec info for direct-play decisions — ignored.
+            _ => {}
+        }
+    }
+
+    let format = output.format.as_ref();
+    Ok(ProbedTechnicalInfo {
+        container: format.and_then(|f| f.format_name.clone()),
+        video_codec,
+        audio_codec,
+        resolution_width,
+        resolution_height,
+        duration_seconds: format
+            .and_then(|f| f.duration.as_deref())
+            .and_then(|d| d.parse::<f64>().ok()),
+        audio_tracks,
+        subtitle_tracks,
+    })
+}
+
+// ---------------------------------------------------------------------------
+// ffprobe JSON model — only the fields this module consumes
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Deserialize)]
+struct FfprobeOutput {
+    #[serde(default)]
+    streams: Vec<FfprobeStream>,
+    format: Option<FfprobeFormat>,
+}
+
+#[derive(Debug, Deserialize)]
+struct FfprobeStream {
+    index: Option<i64>,
+    codec_name: Option<String>,
+    codec_type: Option<String>,
+    width: Option<i64>,
+    height: Option<i64>,
+    channels: Option<i64>,
+    #[serde(default)]
+    tags: FfprobeTags,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct FfprobeTags {
+    #[serde(default)]
+    language: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct FfprobeFormat {
+    format_name: Option<String>,
+    /// Emitted as a string by ffprobe (e.g. "123.456000").
+    duration: Option<String>,
+}
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::write_fake_ffprobe;
+    use std::path::Path;
+
+    /// Representative ffprobe output for a movie: video + two audio tracks
+    /// (eng aac stereo, fre ac3 5.1) + one eng subtitle track.
+    const MOVIE_FIXTURE_JSON: &str = r#"{
+      "streams": [
+        {"index": 0, "codec_name": "h264", "codec_type": "video", "width": 1920, "height": 1080},
+        {"index": 1, "codec_name": "aac", "codec_type": "audio", "channels": 2, "tags": {"language": "eng", "title": "English"}},
+        {"index": 2, "codec_name": "ac3", "codec_type": "audio", "channels": 6, "tags": {"language": "fre"}},
+        {"index": 3, "codec_name": "subrip", "codec_type": "subtitle", "tags": {"language": "eng"}}
+      ],
+      "format": {"format_name": "matroska,webm", "duration": "123.456000"}
+    }"#;
+
+    fn movie_fixture_json() -> String {
+        format!("cat <<'EOF'\n{MOVIE_FIXTURE_JSON}\nEOF")
+    }
+
+    #[test]
+    fn parse_ffprobe_json_movie_with_multiple_audio_tracks() {
+        let probed = parse_ffprobe_json(MOVIE_FIXTURE_JSON).expect("parse fixture");
+
+        // Summary fields come from the first video/audio stream + format.
+        assert_eq!(probed.container.as_deref(), Some("matroska,webm"));
+        assert_eq!(probed.video_codec.as_deref(), Some("h264"));
+        assert_eq!(probed.audio_codec.as_deref(), Some("aac"));
+        assert_eq!(probed.resolution_width, Some(1920));
+        assert_eq!(probed.resolution_height, Some(1080));
+        assert_eq!(probed.duration_seconds, Some(123.456));
+
+        // Every audio stream is kept as a track row, in stream order.
+        assert_eq!(probed.audio_tracks.len(), 2);
+        assert_eq!(probed.audio_tracks[0].track_index, 1);
+        assert_eq!(probed.audio_tracks[0].codec.as_deref(), Some("aac"));
+        assert_eq!(probed.audio_tracks[0].language.as_deref(), Some("eng"));
+        assert_eq!(probed.audio_tracks[0].channels, Some(2));
+        assert_eq!(probed.audio_tracks[1].track_index, 2);
+        assert_eq!(probed.audio_tracks[1].codec.as_deref(), Some("ac3"));
+        assert_eq!(probed.audio_tracks[1].language.as_deref(), Some("fre"));
+        assert_eq!(probed.audio_tracks[1].channels, Some(6));
+
+        assert_eq!(probed.subtitle_tracks.len(), 1);
+        assert_eq!(probed.subtitle_tracks[0].track_index, 3);
+        assert_eq!(probed.subtitle_tracks[0].codec.as_deref(), Some("subrip"));
+        assert_eq!(probed.subtitle_tracks[0].language.as_deref(), Some("eng"));
+    }
+
+    #[test]
+    fn parse_ffprobe_json_music_file_without_video() {
+        let json = r#"{
+          "streams": [
+            {"index": 0, "codec_name": "flac", "codec_type": "audio", "channels": 2, "tags": {"language": "eng"}}
+          ],
+          "format": {"format_name": "flac", "duration": "214.500000"}
+        }"#;
+
+        let probed = parse_ffprobe_json(json).expect("parse fixture");
+        assert_eq!(probed.container.as_deref(), Some("flac"));
+        assert_eq!(probed.video_codec, None);
+        assert_eq!(probed.resolution_width, None);
+        assert_eq!(probed.resolution_height, None);
+        assert_eq!(probed.audio_codec.as_deref(), Some("flac"));
+        assert_eq!(probed.duration_seconds, Some(214.5));
+        assert_eq!(probed.audio_tracks.len(), 1);
+        assert!(probed.subtitle_tracks.is_empty());
+    }
+
+    #[test]
+    fn parse_ffprobe_json_missing_optional_fields_yield_nulls() {
+        // Minimal output: a stream with no codec info and no format section.
+        let probed = parse_ffprobe_json(r#"{"streams": [{"index": 0, "codec_type": "audio"}]}"#)
+            .expect("parse minimal fixture");
+
+        assert_eq!(probed.container, None);
+        assert_eq!(probed.video_codec, None);
+        assert_eq!(probed.audio_codec, None);
+        assert_eq!(probed.resolution_width, None);
+        assert_eq!(probed.resolution_height, None);
+        assert_eq!(probed.duration_seconds, None);
+        assert_eq!(probed.audio_tracks.len(), 1);
+        assert_eq!(probed.audio_tracks[0].codec, None);
+        assert_eq!(probed.audio_tracks[0].language, None);
+        assert_eq!(probed.audio_tracks[0].channels, None);
+    }
+
+    #[test]
+    fn parse_ffprobe_json_ignores_non_media_streams() {
+        let json = r#"{
+          "streams": [
+            {"index": 0, "codec_name": "h264", "codec_type": "video", "width": 640, "height": 360},
+            {"index": 1, "codec_name": "mjpeg", "codec_type": "video", "width": 600, "height": 600},
+            {"index": 2, "codec_name": "bin_data", "codec_type": "data"}
+          ],
+          "format": {"format_name": "mov,mp4,m4a,3gp,3g2,mj2", "duration": "5.000000"}
+        }"#;
+
+        let probed = parse_ffprobe_json(json).expect("parse fixture");
+        // Only the first video stream defines the summary; data streams are ignored.
+        assert_eq!(probed.video_codec.as_deref(), Some("h264"));
+        assert_eq!(probed.resolution_width, Some(640));
+        assert!(probed.audio_tracks.is_empty());
+        assert!(probed.subtitle_tracks.is_empty());
+    }
+
+    #[test]
+    fn parse_ffprobe_json_invalid_json_returns_named_error() {
+        let err = parse_ffprobe_json("this is not json").expect_err("must fail");
+        assert!(matches!(err, ProbeError::InvalidJson(_)));
+    }
+
+    #[tokio::test]
+    async fn probe_file_with_ffprobe_runs_binary_and_parses_output() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let fake = write_fake_ffprobe(tmp.path(), &movie_fixture_json());
+
+        let probed = probe_file_with_ffprobe(&fake, Path::new("/media/movie.mkv"))
+            .await
+            .expect("probe should succeed");
+
+        assert_eq!(probed.container.as_deref(), Some("matroska,webm"));
+        assert_eq!(probed.video_codec.as_deref(), Some("h264"));
+        assert_eq!(probed.audio_tracks.len(), 2);
+        assert_eq!(probed.subtitle_tracks.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn probe_file_with_ffprobe_unprobeable_file_returns_named_error() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        // Fake ffprobe that fails like a real one would on a corrupt/missing file.
+        let fake = write_fake_ffprobe(
+            tmp.path(),
+            "echo 'ffprobe: error opening input: No such file or directory' >&2\nexit 1",
+        );
+
+        let err = probe_file_with_ffprobe(&fake, Path::new("/media/broken.mkv"))
+            .await
+            .expect_err("probe must fail");
+        assert!(matches!(err, ProbeError::FfprobeFailed { .. }));
+    }
+
+    #[tokio::test]
+    async fn probe_file_with_ffprobe_missing_binary_returns_named_error() {
+        let missing = Path::new("/nonexistent/ffprobe");
+        let err = probe_file_with_ffprobe(missing, Path::new("/media/movie.mkv"))
+            .await
+            .expect_err("probe must fail");
+        assert!(matches!(err, ProbeError::FfprobeNotFound(_)));
+    }
+}
