@@ -75,12 +75,23 @@ For each changed file, do the following (in order of priority):
    - `sqlx::query!` for static queries; migrations in `migrations/`.
    - No `.clone()`-to-satisfy-the-borrow-checker without a comment.
    - No `unsafe` without a comment justifying it and a linked issue.
-5. **Check anti-fabrication**: are there any invented values (API shapes, ffmpeg flags, metadata fields, HTTP headers) that aren't backed by real sources? Flag them with `// NOT FOUND — needs human confirmation`.
+5. **Check ADR compliance** — read `.agent/decisions.md` in full and verify the
+   changes strictly follow every ADR in it that touches the changed areas (all of
+   them, ADR-000 through ADR-027 — layer split, error handling, providers, config
+   integrity, DTOs, services, documentation sync, etc., not just the obvious ones).
+   Produce a strict Yes/No verdict: **Yes** = the changes follow every applicable
+   ADR without exception; **No** = at least one ADR is violated, contradicted, or
+   silently worked around (e.g. a config field added without syncing
+   `mariner.toml.example`, HTTP logic leaking into core). If No, record the exact
+   ADR(s) violated and how — this is a blocking Must Fix regardless of score.
+6. **Check anti-fabrication**: are there any invented values (API shapes, ffmpeg flags, metadata fields, HTTP headers) that aren't backed by real sources? Flag them with `// NOT FOUND — needs human confirmation`.
 
 ## Phase 5: Score with Dynamic Weights
 
-Before scoring, choose weights for the five criteria. Weights MUST sum to 100%.
-Choose weights based on the type of change:
+Before scoring, choose weights for the five scored criteria. Weights MUST sum to 100%.
+ADR Compliance is a sixth, binary criterion — scored Yes/No, never weighted — and it
+is a gate: a No verdict blocks the merge regardless of the weighted score. Choose
+weights based on the type of change:
 
 | Change type | Correctness | Test Coverage | Efficiency | Maintainability | Reusability |
 |-------------|-------------|---------------|------------|-----------------|-------------|
@@ -92,19 +103,20 @@ Choose weights based on the type of change:
 
 You may adjust these slightly if the task demands it, but state the weights explicitly and justify any deviation.
 
-Score each criterion 1–10:
+Score each criterion 1–10, except ADR Compliance which is strictly Yes/No:
 - **Correctness** — edge cases, regressions, security, error handling, concurrency.
 - **Test coverage** — meaningful tests for the changes. Quality over quantity. Both unit and integration where needed.
 - **Efficiency** — algorithmic cost, database queries, hot-path overhead, allocations.
 - **Maintainability** — clarity, structure, error types, naming, adherence to layer conventions.
 - **Reusability** — patterns, duplication, trait design, typing. Is this a one-off or reusable?
+- **ADR Compliance** — Yes/No: do the changes strictly follow every applicable ADR in `.agent/decisions.md` with no violations (see Phase 4, step 5)? A No verdict must be listed under Must Fix with the violated ADR(s) cited.
 
-Calculate the overall weighted score. Add one sentence per criterion on what could improve it.
+Calculate the overall weighted score from the five scored criteria only (ADR Compliance is a gate, not part of the weighted average). Add one sentence per criterion on what could improve it.
 
 ## Phase 6: Recommendations in Three Buckets
 
 ### Must Fix (blocks merge)
-Bugs, security issues, missing core tests that leave critical paths uncovered, wrong architecture (e.g., HTTP in core), data loss risks, migration problems.
+Bugs, security issues, missing core tests that leave critical paths uncovered, wrong architecture (e.g., HTTP in core), data loss risks, migration problems, and any ADR violation (ADR Compliance = No).
 
 ### Should Fix (worth doing in this PR)
 Logic issues that aren't outright bugs, test gaps for non-critical paths, error messages that could be clearer, missing documentation on public API, minor convention violations.
@@ -151,7 +163,8 @@ Produce a single markdown report with these sections:
 | Efficiency | X% | N/10 | ... |
 | Maintainability | X% | N/10 | ... |
 | Reusability | X% | N/10 | ... |
-| **Overall** | **100%** | **X.X/10** | |
+| ADR Compliance | — | Yes/No | If No: cite the violated ADR(s) — blocks merge. |
+| **Overall** | **100%** | **X.X/10** | Weighted from the five scored criteria only. |
 
 ---
 
