@@ -1374,27 +1374,29 @@ async fn insert_media_item_with_album_id_and_track_number_round_trips() {
     // Seed an artist and album.
     let artist = crate::models::artist::insert(
         &pool,
-        &crate::models::NewArtist {
-            name: "Daft Punk".to_owned(),
-            provider_id: None,
-            provider: None,
-            created_at: t,
-            updated_at: t,
-        },
+        &crate::models::NewArtist::builder()
+            .name("Daft Punk")
+            .provider_id(None)
+            .provider(None)
+            .created_at(t)
+            .updated_at(t)
+            .build()
+            .expect("valid NewArtist"),
     )
     .await
     .expect("insert artist");
 
     let album = crate::models::album::insert(
         &pool,
-        &crate::models::NewAlbum {
-            artist_id: artist.id,
-            title: "Discovery".to_owned(),
-            year: Some(2001),
-            provider_id: None,
-            created_at: t,
-            updated_at: t,
-        },
+        &crate::models::NewAlbum::builder()
+            .artist_id(artist.id)
+            .title("Discovery")
+            .year(Some(2001))
+            .provider_id(None)
+            .created_at(t)
+            .updated_at(t)
+            .build()
+            .expect("valid NewAlbum"),
     )
     .await
     .expect("insert album");

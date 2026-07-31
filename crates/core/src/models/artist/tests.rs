@@ -15,13 +15,14 @@ async fn insert_and_query_artist() {
 
     let artist = insert(
         &pool,
-        &NewArtist {
-            name: "Radiohead".to_owned(),
-            provider_id: Some("mb-123".to_owned()),
-            provider: Some("musicbrainz".to_owned()),
-            created_at: t,
-            updated_at: t,
-        },
+        &NewArtist::builder()
+            .name("Radiohead")
+            .provider_id(Some("mb-123".to_owned()))
+            .provider(Some("musicbrainz".to_owned()))
+            .created_at(t)
+            .updated_at(t)
+            .build()
+            .expect("valid NewArtist"),
     )
     .await
     .expect("insert artist");
@@ -55,13 +56,14 @@ async fn find_by_name_returns_artist_when_found() {
 
     insert(
         &pool,
-        &NewArtist {
-            name: "Miles Davis".to_owned(),
-            provider_id: None,
-            provider: None,
-            created_at: t,
-            updated_at: t,
-        },
+        &NewArtist::builder()
+            .name("Miles Davis")
+            .provider_id(None)
+            .provider(None)
+            .created_at(t)
+            .updated_at(t)
+            .build()
+            .expect("valid NewArtist"),
     )
     .await
     .expect("insert artist");
@@ -88,13 +90,14 @@ async fn delete_artist_succeeds_when_no_albums() {
 
     let artist = insert(
         &pool,
-        &NewArtist {
-            name: "Nirvana".to_owned(),
-            provider_id: None,
-            provider: None,
-            created_at: t,
-            updated_at: t,
-        },
+        &NewArtist::builder()
+            .name("Nirvana")
+            .provider_id(None)
+            .provider(None)
+            .created_at(t)
+            .updated_at(t)
+            .build()
+            .expect("valid NewArtist"),
     )
     .await
     .expect("insert artist");
@@ -124,13 +127,14 @@ async fn delete_artist_with_albums_fails() {
 
     let artist = insert(
         &pool,
-        &NewArtist {
-            name: "Portishead".to_owned(),
-            provider_id: None,
-            provider: None,
-            created_at: t,
-            updated_at: t,
-        },
+        &NewArtist::builder()
+            .name("Portishead")
+            .provider_id(None)
+            .provider(None)
+            .created_at(t)
+            .updated_at(t)
+            .build()
+            .expect("valid NewArtist"),
     )
     .await
     .expect("insert artist");
@@ -138,14 +142,15 @@ async fn delete_artist_with_albums_fails() {
     // Insert an album under the artist.
     let _album = crate::models::album::insert(
         &pool,
-        &crate::models::NewAlbum {
-            artist_id: artist.id,
-            title: "Dummy".to_owned(),
-            year: Some(1994),
-            provider_id: None,
-            created_at: t,
-            updated_at: t,
-        },
+        &crate::models::NewAlbum::builder()
+            .artist_id(artist.id)
+            .title("Dummy")
+            .year(Some(1994))
+            .provider_id(None)
+            .created_at(t)
+            .updated_at(t)
+            .build()
+            .expect("valid NewAlbum"),
     )
     .await
     .expect("insert album");

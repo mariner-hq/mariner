@@ -14,19 +14,19 @@ use sqlx::SqlitePool;
 pub async fn insert(pool: &SqlitePool, new: &NewAlbum) -> Result<Album, ModelError> {
     // Pre-validate that the artist exists — produces ArtistNotFound,
     // not a raw DatabaseError("FOREIGN KEY constraint failed").
-    crate::models::artist::find_by_id(pool, new.artist_id).await?;
+    crate::models::artist::find_by_id(pool, new.artist_id()).await?;
 
     sqlx::query_as::<_, Album>(
         "INSERT INTO albums (artist_id, title, year, provider_id, created_at, updated_at) \
              VALUES (?1, ?2, ?3, ?4, ?5, ?6) \
              RETURNING id, artist_id, title, year, provider_id, created_at, updated_at",
     )
-    .bind(new.artist_id)
-    .bind(&new.title)
-    .bind(new.year)
-    .bind(&new.provider_id)
-    .bind(new.created_at)
-    .bind(new.updated_at)
+    .bind(new.artist_id())
+    .bind(new.title())
+    .bind(new.year())
+    .bind(new.provider_id())
+    .bind(new.created_at())
+    .bind(new.updated_at())
     .fetch_one(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))

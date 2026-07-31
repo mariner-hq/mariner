@@ -10,15 +10,17 @@ fn now() -> i64 {
 }
 
 async fn seed_artist(pool: &sqlx::SqlitePool) -> ArtistId {
+    let t = now();
     let a = artist::insert(
         pool,
-        &NewArtist {
-            name: "Radiohead".to_owned(),
-            provider_id: None,
-            provider: None,
-            created_at: now(),
-            updated_at: now(),
-        },
+        &NewArtist::builder()
+            .name("Radiohead")
+            .provider_id(None)
+            .provider(None)
+            .created_at(t)
+            .updated_at(t)
+            .build()
+            .expect("valid NewArtist"),
     )
     .await
     .expect("seed artist");
@@ -33,14 +35,15 @@ async fn insert_and_query_album() {
 
     let album = insert(
         &pool,
-        &NewAlbum {
-            artist_id,
-            title: "OK Computer".to_owned(),
-            year: Some(1997),
-            provider_id: Some("mb-456".to_owned()),
-            created_at: t,
-            updated_at: t,
-        },
+        &NewAlbum::builder()
+            .artist_id(artist_id)
+            .title("OK Computer")
+            .year(Some(1997))
+            .provider_id(Some("mb-456".to_owned()))
+            .created_at(t)
+            .updated_at(t)
+            .build()
+            .expect("valid NewAlbum"),
     )
     .await
     .expect("insert album");
@@ -76,28 +79,30 @@ async fn find_by_artist_id_returns_albums_ordered() {
 
     insert(
         &pool,
-        &NewAlbum {
-            artist_id,
-            title: "In Rainbows".to_owned(),
-            year: Some(2007),
-            provider_id: None,
-            created_at: t,
-            updated_at: t,
-        },
+        &NewAlbum::builder()
+            .artist_id(artist_id)
+            .title("In Rainbows")
+            .year(Some(2007))
+            .provider_id(None)
+            .created_at(t)
+            .updated_at(t)
+            .build()
+            .expect("valid NewAlbum"),
     )
     .await
     .expect("album 2007");
 
     insert(
         &pool,
-        &NewAlbum {
-            artist_id,
-            title: "Kid A".to_owned(),
-            year: Some(2000),
-            provider_id: None,
-            created_at: t,
-            updated_at: t,
-        },
+        &NewAlbum::builder()
+            .artist_id(artist_id)
+            .title("Kid A")
+            .year(Some(2000))
+            .provider_id(None)
+            .created_at(t)
+            .updated_at(t)
+            .build()
+            .expect("valid NewAlbum"),
     )
     .await
     .expect("album 2000");
@@ -129,14 +134,15 @@ async fn delete_album_succeeds_when_no_media_items() {
 
     let album = insert(
         &pool,
-        &NewAlbum {
-            artist_id,
-            title: "The Bends".to_owned(),
-            year: Some(1995),
-            provider_id: None,
-            created_at: t,
-            updated_at: t,
-        },
+        &NewAlbum::builder()
+            .artist_id(artist_id)
+            .title("The Bends")
+            .year(Some(1995))
+            .provider_id(None)
+            .created_at(t)
+            .updated_at(t)
+            .build()
+            .expect("valid NewAlbum"),
     )
     .await
     .expect("insert album");
@@ -180,14 +186,15 @@ async fn delete_album_with_linked_media_items_fails() {
 
     let album = insert(
         &pool,
-        &NewAlbum {
-            artist_id,
-            title: "Kid A".to_owned(),
-            year: Some(2000),
-            provider_id: None,
-            created_at: t,
-            updated_at: t,
-        },
+        &NewAlbum::builder()
+            .artist_id(artist_id)
+            .title("Kid A")
+            .year(Some(2000))
+            .provider_id(None)
+            .created_at(t)
+            .updated_at(t)
+            .build()
+            .expect("valid NewAlbum"),
     )
     .await
     .expect("insert album");

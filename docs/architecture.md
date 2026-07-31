@@ -1,6 +1,6 @@
 # Mariner — Architecture
 
-Last updated: 2026-07-30
+Last updated: 2026-07-31
 
 ---
 
@@ -58,7 +58,8 @@ graph TD
     subgraph "crates/core — domain (mariner-core)"
         CONFIG[Config system]
         SCANNER[Scanner engine]
-        SERVICES[Application Services<br/>Library, Browse, Genre, Person, Search]
+        EVENTS[EventBus<br/>domain events]
+        SERVICES[Application Services<br/>Browse, Library, Search, Genre, Person]
         MODELS[Models / Repository]
         PROVIDERS[Metadata providers]
         NFO[NFO import/export]
@@ -81,6 +82,7 @@ graph TD
     ERRORS --> SCANNER
     ERRORS --> SERVICES
     SCANNER --> MODELS
+    SCANNER --> EVENTS
     PROVIDERS --> MODELS
     BENCH --> SCANNER
     BENCH --> MODELS
@@ -541,18 +543,33 @@ graph TD
 
 ---
 
-## 10. Repository Pattern (ADR-014)
+## 10. Repository Pattern (ADR-014, ADR-023)
+
+Each entity is a subdirectory with three source files plus tests (ADR-023):
+
+```text
+crates/core/src/models/<name>/
+├── mod.rs     — facade: pub use model::*; pub(crate) use repo::*; + cfg(test) mod tests
+├── model.rs   — public data types (Collection, NewCollection, …) with #[derive(sqlx::FromRow)]
+├── repo.rs    — crate-internal repository functions (insert, find_by_id, …)
+└── tests.rs   — unit tests for this model's repository
+```
 
 ```mermaid
 graph LR
-    subgraph "crates/core/src/models/"
-        L[library.rs<br/>struct + all queries]
-        MI[media_item.rs<br/>struct + batch ops]
-        MM[media_metadata.rs<br/>upsert logic]
-        MO[metadata_override.rs<br/>effective_metadata]
-        TS[tv_show.rs<br/>CRUD]
-        TSN[tv_season.rs<br/>CRUD]
-        U[user.rs<br/>CRUD]
+    subgraph "crates/core/src/models/ — 12 entity modules"
+        L[library/<br/>model.rs + repo.rs]
+        MI[media_item/<br/>model.rs + repo.rs]
+        MM[media_metadata/<br/>model.rs + repo.rs]
+        MO[metadata_override/<br/>model.rs + repo.rs]
+        G[genre/<br/>model.rs + repo.rs]
+        P[person/<br/>model.rs + repo.rs]
+        C[collection/<br/>model.rs + repo.rs]
+        TS[tv_show/<br/>model.rs + repo.rs]
+        TSN[tv_season/<br/>model.rs + repo.rs]
+        U[user/<br/>model.rs + repo.rs]
+        AR[artist/<br/>model.rs + repo.rs]
+        AL[album/<br/>model.rs + repo.rs]
     end
 
     SCANNER[Scanner] --> MI
@@ -560,24 +577,28 @@ graph LR
     SERVICES[Application Services<br/>core/services] --> L
     SERVICES --> MI
     SERVICES --> MO
-    SERVICES --> TS
-    SERVICES --> TSN
+    SERVICES --> G
+    SERVICES --> P
     HANDLERS[API Handlers] --> SERVICES
-    TESTS[Integration Tests] --> L
 
     style L fill:#1565c0,color:#fff
     style MI fill:#1565c0,color:#fff
     style MM fill:#1565c0,color:#fff
     style MO fill:#1565c0,color:#fff
-    style U fill:#1565c0,color:#fff
+    style G fill:#1565c0,color:#fff
+    style P fill:#1565c0,color:#fff
+    style C fill:#1565c0,color:#fff
 ```
 
-Every table gets exactly one module that owns:
-- The struct definition (`#[derive(sqlx::FromRow)]`)
-- Every typed async function that touches that table (insert, find, update, delete, batch)
-- All business rules embedded in queries (FK constraints, uniqueness, upsert semantics)
+**Visibility rules (ADR-023):**
+- `model.rs` types are `pub` — visible to all crates.
+- `repo.rs` functions are `pub(crate)` in production builds — the API crate cannot import
+  them directly; handlers must go through services (ADR-022).
+- Under the `test-utils` feature (enabled by mariner/mariner-bench dev-dependencies),
+  repos are re-exported as `pub` so integration tests can seed data (ADR-018).
 
-No raw `sqlx::query!` call lives outside `crates/core/src/models/`. Callers never write SQL themselves and never reach into another table's module.
+No raw `sqlx::query!` call lives outside `crates/core/src/models/`. Callers never
+write SQL themselves and never reach into another table's module.
 
 ---
 

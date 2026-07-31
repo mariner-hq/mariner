@@ -14,11 +14,11 @@ pub async fn insert(pool: &SqlitePool, new: &NewArtist) -> Result<Artist, ModelE
              VALUES (?1, ?2, ?3, ?4, ?5) \
              RETURNING id, name, provider_id, provider, created_at, updated_at",
     )
-    .bind(&new.name)
-    .bind(&new.provider_id)
-    .bind(&new.provider)
-    .bind(new.created_at)
-    .bind(new.updated_at)
+    .bind(new.name())
+    .bind(new.provider_id())
+    .bind(new.provider())
+    .bind(new.created_at())
+    .bind(new.updated_at())
     .fetch_one(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
