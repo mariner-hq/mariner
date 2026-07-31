@@ -27,18 +27,19 @@ async fn seed_media_item(pool: &sqlx::SqlitePool) -> (ItemId, i64) {
 
     let item = media_item::insert(
         pool,
-        &NewMediaItem {
-            library_id: lib.id,
-            path: "/movies/test.mkv".to_owned(),
-            size: 1_000_000_000,
-            mtime: t,
-            season_id: None,
-            episode_number: None,
-            album_id: None,
-            track_number: None,
-            created_at: t,
-            updated_at: t,
-        },
+        &NewMediaItem::builder()
+            .library_id(lib.id)
+            .path("/movies/test.mkv".to_owned())
+            .size(1_000_000_000)
+            .mtime(t)
+            .season_id(None)
+            .episode_number(None)
+            .album_id(None)
+            .track_number(None)
+            .created_at(t)
+            .updated_at(t)
+            .build()
+            .expect("valid NewMediaItem"),
     )
     .await
     .expect("insert media item");
@@ -67,39 +68,41 @@ async fn insert_and_find_metadata_by_media_item_id() {
 
     let item = media_item::insert(
         &pool,
-        &NewMediaItem {
-            library_id: lib.id,
-            path: "/movies/test.mkv".to_owned(),
-            size: 1_000_000_000,
-            mtime: t,
-            season_id: None,
-            episode_number: None,
-            album_id: None,
-            track_number: None,
-            created_at: t,
-            updated_at: t,
-        },
+        &NewMediaItem::builder()
+            .library_id(lib.id)
+            .path("/movies/test.mkv".to_owned())
+            .size(1_000_000_000)
+            .mtime(t)
+            .season_id(None)
+            .episode_number(None)
+            .album_id(None)
+            .track_number(None)
+            .created_at(t)
+            .updated_at(t)
+            .build()
+            .expect("valid NewMediaItem"),
     )
     .await
     .expect("insert media item");
 
     let _meta = insert(
         &pool,
-        &NewMediaMetadata {
-            media_item_id: item.id,
-            title: "Original Title".to_owned(),
-            year: Some(2020),
-            runtime: Some(7200),
-            overview: Some("Original overview".to_owned()),
-            poster_url: Some("https://example.com/poster.jpg".to_owned()),
-            provider_id: Some("ext-123".to_owned()),
-            provider: Some("tmdb".to_owned()),
-            release_date: Some("2020-06-15".to_owned()),
-            vote_average: Some(7.5),
-            vote_count: Some(1200),
-            created_at: t,
-            updated_at: t,
-        },
+        &NewMediaMetadata::builder()
+            .media_item_id(item.id)
+            .title("Original Title".to_owned())
+            .year(Some(2020))
+            .runtime(Some(7200))
+            .overview(Some("Original overview".to_owned()))
+            .poster_url(Some("https://example.com/poster.jpg".to_owned()))
+            .provider_id(Some("ext-123".to_owned()))
+            .provider(Some("tmdb".to_owned()))
+            .release_date(Some("2020-06-15".to_owned()))
+            .vote_average(Some(7.5))
+            .vote_count(Some(1200))
+            .created_at(t)
+            .updated_at(t)
+            .build()
+            .expect("valid NewMediaMetadata"),
     )
     .await
     .expect("insert metadata");
@@ -130,21 +133,22 @@ async fn insert_minimal_fields() {
 
     let meta = insert(
         &pool,
-        &NewMediaMetadata {
-            media_item_id: item_id,
-            title: "Minimal".to_owned(),
-            year: None,
-            runtime: None,
-            overview: None,
-            poster_url: None,
-            provider_id: None,
-            provider: None,
-            release_date: None,
-            vote_average: None,
-            vote_count: None,
-            created_at: t,
-            updated_at: t,
-        },
+        &NewMediaMetadata::builder()
+            .media_item_id(item_id)
+            .title("Minimal".to_owned())
+            .year(None)
+            .runtime(None)
+            .overview(None)
+            .poster_url(None)
+            .provider_id(None)
+            .provider(None)
+            .release_date(None)
+            .vote_average(None)
+            .vote_count(None)
+            .created_at(t)
+            .updated_at(t)
+            .build()
+            .expect("valid NewMediaMetadata"),
     )
     .await
     .expect("insert metadata");
@@ -184,21 +188,22 @@ async fn update_changes_title_and_year_and_bumps_updated_at() {
     // Insert initial metadata.
     let original = insert(
         &pool,
-        &NewMediaMetadata {
-            media_item_id: item_id,
-            title: "Old Title".to_owned(),
-            year: Some(2020),
-            runtime: Some(7200),
-            overview: Some("Old overview".to_owned()),
-            poster_url: Some("https://example.com/old.jpg".to_owned()),
-            provider_id: Some("ext-999".to_owned()),
-            provider: Some("tmdb".to_owned()),
-            release_date: Some("2020-01-01".to_owned()),
-            vote_average: Some(6.0),
-            vote_count: Some(500),
-            created_at: t,
-            updated_at: t,
-        },
+        &NewMediaMetadata::builder()
+            .media_item_id(item_id)
+            .title("Old Title".to_owned())
+            .year(Some(2020))
+            .runtime(Some(7200))
+            .overview(Some("Old overview".to_owned()))
+            .poster_url(Some("https://example.com/old.jpg".to_owned()))
+            .provider_id(Some("ext-999".to_owned()))
+            .provider(Some("tmdb".to_owned()))
+            .release_date(Some("2020-01-01".to_owned()))
+            .vote_average(Some(6.0))
+            .vote_count(Some(500))
+            .created_at(t)
+            .updated_at(t)
+            .build()
+            .expect("valid NewMediaMetadata"),
     )
     .await
     .expect("insert initial metadata");
@@ -253,21 +258,22 @@ async fn update_partial_fields_preserve_unchanged_values() {
 
     let original = insert(
         &pool,
-        &NewMediaMetadata {
-            media_item_id: item_id,
-            title: "Original".to_owned(),
-            year: Some(1999),
-            runtime: Some(5400),
-            overview: Some("Original overview".to_owned()),
-            poster_url: Some("https://example.com/poster.jpg".to_owned()),
-            provider_id: Some("ext-111".to_owned()),
-            provider: Some("tmdb".to_owned()),
-            release_date: Some("1999-03-31".to_owned()),
-            vote_average: Some(8.7),
-            vote_count: Some(2000),
-            created_at: t,
-            updated_at: t,
-        },
+        &NewMediaMetadata::builder()
+            .media_item_id(item_id)
+            .title("Original".to_owned())
+            .year(Some(1999))
+            .runtime(Some(5400))
+            .overview(Some("Original overview".to_owned()))
+            .poster_url(Some("https://example.com/poster.jpg".to_owned()))
+            .provider_id(Some("ext-111".to_owned()))
+            .provider(Some("tmdb".to_owned()))
+            .release_date(Some("1999-03-31".to_owned()))
+            .vote_average(Some(8.7))
+            .vote_count(Some(2000))
+            .created_at(t)
+            .updated_at(t)
+            .build()
+            .expect("valid NewMediaMetadata"),
     )
     .await
     .expect("insert initial metadata");
@@ -365,21 +371,22 @@ async fn delete_removes_metadata_then_find_returns_not_found() {
 
     insert(
         &pool,
-        &NewMediaMetadata {
-            media_item_id: item_id,
-            title: "To Delete".to_owned(),
-            year: None,
-            runtime: None,
-            overview: None,
-            poster_url: None,
-            provider_id: None,
-            provider: None,
-            release_date: None,
-            vote_average: None,
-            vote_count: None,
-            created_at: t,
-            updated_at: t,
-        },
+        &NewMediaMetadata::builder()
+            .media_item_id(item_id)
+            .title("To Delete".to_owned())
+            .year(None)
+            .runtime(None)
+            .overview(None)
+            .poster_url(None)
+            .provider_id(None)
+            .provider(None)
+            .release_date(None)
+            .vote_average(None)
+            .vote_count(None)
+            .created_at(t)
+            .updated_at(t)
+            .build()
+            .expect("valid NewMediaMetadata"),
     )
     .await
     .expect("insert metadata");
@@ -653,21 +660,22 @@ async fn find_optional_by_media_item_id_returns_some_when_present() {
     // Insert metadata directly.
     insert(
         &pool,
-        &NewMediaMetadata {
-            media_item_id: item_id,
-            title: "Found".to_owned(),
-            year: None,
-            runtime: None,
-            overview: None,
-            poster_url: None,
-            provider_id: None,
-            provider: None,
-            release_date: None,
-            vote_average: None,
-            vote_count: None,
-            created_at: t,
-            updated_at: t,
-        },
+        &NewMediaMetadata::builder()
+            .media_item_id(item_id)
+            .title("Found".to_owned())
+            .year(None)
+            .runtime(None)
+            .overview(None)
+            .poster_url(None)
+            .provider_id(None)
+            .provider(None)
+            .release_date(None)
+            .vote_average(None)
+            .vote_count(None)
+            .created_at(t)
+            .updated_at(t)
+            .build()
+            .expect("valid NewMediaMetadata"),
     )
     .await
     .expect("insert metadata");
@@ -688,4 +696,68 @@ async fn delete_nonexistent_returns_ok() {
     delete(&pool, ItemId(999))
         .await
         .expect("delete on nonexistent id should return Ok");
+}
+
+// ------------------------------------------------------------------
+// NewMediaMetadata::builder / MediaMetadata::builder (ADR-026)
+// ------------------------------------------------------------------
+
+#[test]
+fn new_media_metadata_builder_builds_valid_value() {
+    let t = test_support::now_secs();
+    let meta = NewMediaMetadata::builder()
+        .media_item_id(ItemId(1))
+        .title("Example Title")
+        .year(Some(2010))
+        .runtime(Some(148))
+        .poster_url(Some("http://example.com/poster.jpg".to_owned()))
+        .vote_average(Some(8.3))
+        .created_at(t)
+        .updated_at(t)
+        .build()
+        .expect("valid metadata");
+
+    assert_eq!(meta.media_item_id(), ItemId(1));
+    assert_eq!(meta.title(), "Example Title");
+    assert_eq!(meta.year(), Some(2010));
+    assert_eq!(meta.runtime(), Some(148));
+    assert_eq!(meta.poster_url(), Some("http://example.com/poster.jpg"));
+    assert_eq!(meta.vote_average(), Some(8.3));
+    assert_eq!(meta.overview(), None);
+    assert_eq!(meta.created_at(), t);
+    assert_eq!(meta.updated_at(), t);
+}
+
+#[test]
+fn new_media_metadata_builder_rejects_empty_title() {
+    let t = test_support::now_secs();
+    let err = NewMediaMetadata::builder()
+        .media_item_id(ItemId(1))
+        .title("")
+        .created_at(t)
+        .updated_at(t)
+        .build()
+        .expect_err("empty title must be rejected");
+    assert!(matches!(err, ModelError::InvalidModel(_)));
+}
+
+#[test]
+fn media_metadata_builder_builds_valid_row() {
+    let t = test_support::now_secs();
+    let meta = MediaMetadata::builder()
+        .id(1)
+        .media_item_id(ItemId(1))
+        .title("Example Title")
+        .year(Some(2010))
+        .poster_url(Some("http://example.com/p.jpg".to_owned()))
+        .vote_average(Some(8.3))
+        .created_at(t)
+        .updated_at(t)
+        .build()
+        .expect("valid row");
+
+    assert_eq!(meta.title, "Example Title");
+    assert_eq!(meta.year, Some(2010));
+    assert_eq!(meta.poster_url.as_deref(), Some("http://example.com/p.jpg"));
+    assert_eq!(meta.vote_average, Some(8.3));
 }

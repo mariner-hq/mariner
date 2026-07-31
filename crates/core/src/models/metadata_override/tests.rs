@@ -26,18 +26,19 @@ async fn seed_media_item(pool: &SqlitePool) -> ItemId {
 
     let item = media_item::insert(
         pool,
-        &NewMediaItem {
-            library_id: lib.id,
-            path: "/test/media.mkv".to_owned(),
-            size: 1_000_000_000,
-            mtime: t,
-            season_id: None,
-            episode_number: None,
-            album_id: None,
-            track_number: None,
-            created_at: t,
-            updated_at: t,
-        },
+        &NewMediaItem::builder()
+            .library_id(lib.id)
+            .path("/test/media.mkv".to_owned())
+            .size(1_000_000_000)
+            .mtime(t)
+            .season_id(None)
+            .episode_number(None)
+            .album_id(None)
+            .track_number(None)
+            .created_at(t)
+            .updated_at(t)
+            .build()
+            .expect("valid NewMediaItem"),
     )
     .await
     .expect("insert media item");
@@ -293,21 +294,22 @@ async fn seed_media_item_with_metadata(
 
     let meta = media_metadata::insert(
         pool,
-        &NewMediaMetadata {
-            media_item_id,
-            title: "Original Title".to_owned(),
-            year: Some(2020),
-            runtime: Some(148),
-            overview: Some("Original overview.".to_owned()),
-            poster_url: Some("http://example.com/poster.jpg".to_owned()),
-            provider_id: Some("tmdb-123".to_owned()),
-            provider: Some("tmdb".to_owned()),
-            release_date: Some("2020-06-15".to_owned()),
-            vote_average: Some(7.5),
-            vote_count: Some(1000),
-            created_at: t,
-            updated_at: t,
-        },
+        &NewMediaMetadata::builder()
+            .media_item_id(media_item_id)
+            .title("Original Title".to_owned())
+            .year(Some(2020))
+            .runtime(Some(148))
+            .overview(Some("Original overview.".to_owned()))
+            .poster_url(Some("http://example.com/poster.jpg".to_owned()))
+            .provider_id(Some("tmdb-123".to_owned()))
+            .provider(Some("tmdb".to_owned()))
+            .release_date(Some("2020-06-15".to_owned()))
+            .vote_average(Some(7.5))
+            .vote_count(Some(1000))
+            .created_at(t)
+            .updated_at(t)
+            .build()
+            .expect("valid NewMediaMetadata"),
     )
     .await
     .expect("insert media_metadata");
@@ -922,4 +924,45 @@ async fn apply_override_accepts_valid_numeric_values() {
         // range-checking pass.
         panic!("should accept parseable integers, got {e:?}")
     });
+}
+
+// ------------------------------------------------------------------
+// EffectiveMetadata::builder (ADR-026)
+// ------------------------------------------------------------------
+
+#[test]
+fn effective_metadata_builder_rejects_empty_title() {
+    let err = EffectiveMetadata::builder()
+        .media_item_id(ItemId(1))
+        .title("")
+        .build()
+        .expect_err("empty title must be rejected");
+    assert!(matches!(err, ModelError::InvalidModel(_)));
+}
+
+#[test]
+fn effective_metadata_builder_requires_media_item_id() {
+    let err = EffectiveMetadata::builder()
+        .title("Example Title")
+        .build()
+        .expect_err("missing media_item_id must be rejected");
+    assert!(matches!(err, ModelError::InvalidModel(_)));
+}
+
+#[test]
+fn effective_metadata_builder_builds_valid_value() {
+    let effective = EffectiveMetadata::builder()
+        .media_item_id(ItemId(1))
+        .title("Example Title")
+        .year(Some(2010))
+        .provider(Some("tmdb".to_owned()))
+        .has_overrides(true)
+        .build()
+        .expect("valid effective metadata");
+
+    assert_eq!(effective.media_item_id, ItemId(1));
+    assert_eq!(effective.title, "Example Title");
+    assert_eq!(effective.year, Some(2010));
+    assert_eq!(effective.provider.as_deref(), Some("tmdb"));
+    assert!(effective.has_overrides);
 }

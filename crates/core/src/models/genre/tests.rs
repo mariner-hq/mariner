@@ -34,18 +34,19 @@ async fn insert_test_media_item(pool: &sqlx::SqlitePool, t: i64) -> ItemId {
 
     let item = media_item::insert(
         pool,
-        &NewMediaItem {
-            library_id: lib.id,
-            path: "/tmp/test.mkv".to_owned(),
-            size: 1024,
-            mtime: t,
-            season_id: None,
-            episode_number: None,
-            album_id: None,
-            track_number: None,
-            created_at: t,
-            updated_at: t,
-        },
+        &NewMediaItem::builder()
+            .library_id(lib.id)
+            .path("/tmp/test.mkv".to_owned())
+            .size(1024)
+            .mtime(t)
+            .season_id(None)
+            .episode_number(None)
+            .album_id(None)
+            .track_number(None)
+            .created_at(t)
+            .updated_at(t)
+            .build()
+            .expect("valid NewMediaItem"),
     )
     .await
     .expect("insert test media item");

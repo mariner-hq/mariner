@@ -287,18 +287,19 @@ async fn delete_season_with_linked_media_items_fails() {
 
     let _item = crate::models::media_item::insert(
         &pool,
-        &crate::models::NewMediaItem {
-            library_id: lib_id,
-            path: "/tv/example_title/s01e01.mkv".to_owned(),
-            size: 1_000_000_000,
-            mtime: t,
-            created_at: t,
-            updated_at: t,
-            season_id: Some(season.id),
-            episode_number: Some(1),
-            album_id: None,
-            track_number: None,
-        },
+        &crate::models::NewMediaItem::builder()
+            .library_id(lib_id)
+            .path("/tv/example_title/s01e01.mkv".to_owned())
+            .size(1_000_000_000)
+            .mtime(t)
+            .created_at(t)
+            .updated_at(t)
+            .season_id(Some(season.id))
+            .episode_number(Some(1))
+            .album_id(None)
+            .track_number(None)
+            .build()
+            .expect("valid NewMediaItem"),
     )
     .await
     .expect("insert media item");

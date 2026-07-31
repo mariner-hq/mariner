@@ -252,18 +252,19 @@ async fn delete_library_with_media_items_fails() {
     // Insert a media item so the FK constraint triggers.
     let _item = crate::models::media_item::insert(
         &pool,
-        &NewMediaItem {
-            library_id: lib.id,
-            path: "/movies/test.mkv".to_owned(),
-            size: 1_000_000_000,
-            mtime: t,
-            season_id: None,
-            episode_number: None,
-            album_id: None,
-            track_number: None,
-            created_at: t,
-            updated_at: t,
-        },
+        &NewMediaItem::builder()
+            .library_id(lib.id)
+            .path("/movies/test.mkv".to_owned())
+            .size(1_000_000_000)
+            .mtime(t)
+            .season_id(None)
+            .episode_number(None)
+            .album_id(None)
+            .track_number(None)
+            .created_at(t)
+            .updated_at(t)
+            .build()
+            .expect("valid NewMediaItem"),
     )
     .await
     .expect("insert media item");

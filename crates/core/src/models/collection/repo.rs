@@ -9,17 +9,15 @@ use sqlx::SqlitePool;
 
 /// Insert a new collection and return the full row with its generated id.
 pub async fn insert(pool: &SqlitePool, new: &NewCollection) -> Result<Collection, ModelError> {
-    let now = new.created_at;
-
     sqlx::query_as::<_, Collection>(
         "INSERT INTO collections (name, owner_user_id, created_at, updated_at) \
          VALUES (?1, ?2, ?3, ?4) \
          RETURNING id, name, owner_user_id, created_at, updated_at",
     )
-    .bind(&new.name)
-    .bind(new.owner_user_id)
-    .bind(now)
-    .bind(now)
+    .bind(new.name())
+    .bind(new.owner_user_id())
+    .bind(new.created_at())
+    .bind(new.updated_at())
     .fetch_one(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))

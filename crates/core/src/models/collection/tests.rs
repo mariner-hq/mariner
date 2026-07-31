@@ -56,18 +56,19 @@ async fn insert_test_media_item(pool: &SqlitePool, t: i64, suffix: &str) -> Item
 
     let item = crate::models::media_item::insert(
         pool,
-        &crate::models::NewMediaItem {
-            library_id: lib.id,
-            path: format!("/test/movie_{suffix}.mkv"),
-            size: 1_000_000_000,
-            mtime: t,
-            season_id: None,
-            episode_number: None,
-            album_id: None,
-            track_number: None,
-            created_at: t,
-            updated_at: t,
-        },
+        &crate::models::NewMediaItem::builder()
+            .library_id(lib.id)
+            .path(format!("/test/movie_{suffix}.mkv"))
+            .size(1_000_000_000)
+            .mtime(t)
+            .season_id(None)
+            .episode_number(None)
+            .album_id(None)
+            .track_number(None)
+            .created_at(t)
+            .updated_at(t)
+            .build()
+            .expect("valid NewMediaItem"),
     )
     .await
     .expect("insert test media item");
@@ -85,12 +86,13 @@ async fn create_collection_round_trips() {
 
     let col = insert(
         &ctx.pool,
-        &NewCollection {
-            name: "Favorites".to_owned(),
-            owner_user_id: ctx.user_id,
-            created_at: ctx.t,
-            updated_at: ctx.t,
-        },
+        &NewCollection::builder()
+            .name("Favorites".to_owned())
+            .owner_user_id(ctx.user_id)
+            .created_at(ctx.t)
+            .updated_at(ctx.t)
+            .build()
+            .expect("valid NewCollection"),
     )
     .await
     .expect("insert collection");
@@ -127,24 +129,26 @@ async fn find_collections_by_owner_id() {
 
     let _a = insert(
         &ctx.pool,
-        &NewCollection {
-            name: "B List".to_owned(),
-            owner_user_id: ctx.user_id,
-            created_at: ctx.t,
-            updated_at: ctx.t,
-        },
+        &NewCollection::builder()
+            .name("B List".to_owned())
+            .owner_user_id(ctx.user_id)
+            .created_at(ctx.t)
+            .updated_at(ctx.t)
+            .build()
+            .expect("valid NewCollection"),
     )
     .await
     .expect("insert B List");
 
     let _b = insert(
         &ctx.pool,
-        &NewCollection {
-            name: "A List".to_owned(),
-            owner_user_id: ctx.user_id,
-            created_at: ctx.t,
-            updated_at: ctx.t,
-        },
+        &NewCollection::builder()
+            .name("A List".to_owned())
+            .owner_user_id(ctx.user_id)
+            .created_at(ctx.t)
+            .updated_at(ctx.t)
+            .build()
+            .expect("valid NewCollection"),
     )
     .await
     .expect("insert A List");
@@ -176,12 +180,13 @@ async fn update_collection_name() {
 
     let col = insert(
         &ctx.pool,
-        &NewCollection {
-            name: "Old Name".to_owned(),
-            owner_user_id: ctx.user_id,
-            created_at: ctx.t,
-            updated_at: ctx.t,
-        },
+        &NewCollection::builder()
+            .name("Old Name".to_owned())
+            .owner_user_id(ctx.user_id)
+            .created_at(ctx.t)
+            .updated_at(ctx.t)
+            .build()
+            .expect("valid NewCollection"),
     )
     .await
     .expect("insert collection");
@@ -224,12 +229,13 @@ async fn delete_collection_succeeds() {
 
     let col = insert(
         &ctx.pool,
-        &NewCollection {
-            name: "To Delete".to_owned(),
-            owner_user_id: ctx.user_id,
-            created_at: ctx.t,
-            updated_at: ctx.t,
-        },
+        &NewCollection::builder()
+            .name("To Delete".to_owned())
+            .owner_user_id(ctx.user_id)
+            .created_at(ctx.t)
+            .updated_at(ctx.t)
+            .build()
+            .expect("valid NewCollection"),
     )
     .await
     .expect("insert collection");
@@ -267,12 +273,13 @@ async fn count_collections_by_owner() {
 
     let _col = insert(
         &ctx.pool,
-        &NewCollection {
-            name: "Only One".to_owned(),
-            owner_user_id: ctx.user_id,
-            created_at: ctx.t,
-            updated_at: ctx.t,
-        },
+        &NewCollection::builder()
+            .name("Only One".to_owned())
+            .owner_user_id(ctx.user_id)
+            .created_at(ctx.t)
+            .updated_at(ctx.t)
+            .build()
+            .expect("valid NewCollection"),
     )
     .await
     .expect("insert collection");
@@ -294,12 +301,13 @@ async fn add_item_to_collection() {
 
     let col = insert(
         &ctx.pool,
-        &NewCollection {
-            name: "Playlist".to_owned(),
-            owner_user_id: ctx.user_id,
-            created_at: ctx.t,
-            updated_at: ctx.t,
-        },
+        &NewCollection::builder()
+            .name("Playlist".to_owned())
+            .owner_user_id(ctx.user_id)
+            .created_at(ctx.t)
+            .updated_at(ctx.t)
+            .build()
+            .expect("valid NewCollection"),
     )
     .await
     .expect("insert collection");
@@ -329,12 +337,13 @@ async fn add_duplicate_item_to_collection_rejected() {
 
     let col = insert(
         &ctx.pool,
-        &NewCollection {
-            name: "Dup Test".to_owned(),
-            owner_user_id: ctx.user_id,
-            created_at: ctx.t,
-            updated_at: ctx.t,
-        },
+        &NewCollection::builder()
+            .name("Dup Test".to_owned())
+            .owner_user_id(ctx.user_id)
+            .created_at(ctx.t)
+            .updated_at(ctx.t)
+            .build()
+            .expect("valid NewCollection"),
     )
     .await
     .expect("insert collection");
@@ -376,12 +385,13 @@ async fn remove_item_from_collection() {
 
     let col = insert(
         &ctx.pool,
-        &NewCollection {
-            name: "Remove Test".to_owned(),
-            owner_user_id: ctx.user_id,
-            created_at: ctx.t,
-            updated_at: ctx.t,
-        },
+        &NewCollection::builder()
+            .name("Remove Test".to_owned())
+            .owner_user_id(ctx.user_id)
+            .created_at(ctx.t)
+            .updated_at(ctx.t)
+            .build()
+            .expect("valid NewCollection"),
     )
     .await
     .expect("insert collection");
@@ -416,12 +426,13 @@ async fn remove_item_idempotent() {
 
     let col = insert(
         &ctx.pool,
-        &NewCollection {
-            name: "Idempotent".to_owned(),
-            owner_user_id: ctx.user_id,
-            created_at: ctx.t,
-            updated_at: ctx.t,
-        },
+        &NewCollection::builder()
+            .name("Idempotent".to_owned())
+            .owner_user_id(ctx.user_id)
+            .created_at(ctx.t)
+            .updated_at(ctx.t)
+            .build()
+            .expect("valid NewCollection"),
     )
     .await
     .expect("insert collection");
@@ -440,12 +451,13 @@ async fn update_item_position_idempotent_on_nonexistent_row() {
 
     let col = insert(
         &ctx.pool,
-        &NewCollection {
-            name: "Pos Idempotent".to_owned(),
-            owner_user_id: ctx.user_id,
-            created_at: ctx.t,
-            updated_at: ctx.t,
-        },
+        &NewCollection::builder()
+            .name("Pos Idempotent".to_owned())
+            .owner_user_id(ctx.user_id)
+            .created_at(ctx.t)
+            .updated_at(ctx.t)
+            .build()
+            .expect("valid NewCollection"),
     )
     .await
     .expect("insert collection");
@@ -474,12 +486,13 @@ async fn update_item_position_works() {
 
     let col = insert(
         &ctx.pool,
-        &NewCollection {
-            name: "Reorder Test".to_owned(),
-            owner_user_id: ctx.user_id,
-            created_at: ctx.t,
-            updated_at: ctx.t,
-        },
+        &NewCollection::builder()
+            .name("Reorder Test".to_owned())
+            .owner_user_id(ctx.user_id)
+            .created_at(ctx.t)
+            .updated_at(ctx.t)
+            .build()
+            .expect("valid NewCollection"),
     )
     .await
     .expect("insert collection");
@@ -551,12 +564,13 @@ async fn reorder_items_in_transaction() {
 
     let col = insert(
         &ctx.pool,
-        &NewCollection {
-            name: "Transaction Reorder".to_owned(),
-            owner_user_id: ctx.user_id,
-            created_at: ctx.t,
-            updated_at: ctx.t,
-        },
+        &NewCollection::builder()
+            .name("Transaction Reorder".to_owned())
+            .owner_user_id(ctx.user_id)
+            .created_at(ctx.t)
+            .updated_at(ctx.t)
+            .build()
+            .expect("valid NewCollection"),
     )
     .await
     .expect("insert collection");
@@ -621,12 +635,13 @@ async fn find_items_by_collection_id_returns_empty_for_empty_collection() {
 
     let col = insert(
         &ctx.pool,
-        &NewCollection {
-            name: "Empty".to_owned(),
-            owner_user_id: ctx.user_id,
-            created_at: ctx.t,
-            updated_at: ctx.t,
-        },
+        &NewCollection::builder()
+            .name("Empty".to_owned())
+            .owner_user_id(ctx.user_id)
+            .created_at(ctx.t)
+            .updated_at(ctx.t)
+            .build()
+            .expect("valid NewCollection"),
     )
     .await
     .expect("insert collection");
@@ -645,12 +660,13 @@ async fn count_items_by_collection_id_works() {
 
     let col = insert(
         &ctx.pool,
-        &NewCollection {
-            name: "Count Test".to_owned(),
-            owner_user_id: ctx.user_id,
-            created_at: ctx.t,
-            updated_at: ctx.t,
-        },
+        &NewCollection::builder()
+            .name("Count Test".to_owned())
+            .owner_user_id(ctx.user_id)
+            .created_at(ctx.t)
+            .updated_at(ctx.t)
+            .build()
+            .expect("valid NewCollection"),
     )
     .await
     .expect("insert collection");
@@ -705,12 +721,13 @@ async fn deleting_media_item_cascades_from_collection_items() {
 
     let col = insert(
         &ctx.pool,
-        &NewCollection {
-            name: "Cascade Test".to_owned(),
-            owner_user_id: ctx.user_id,
-            created_at: ctx.t,
-            updated_at: ctx.t,
-        },
+        &NewCollection::builder()
+            .name("Cascade Test".to_owned())
+            .owner_user_id(ctx.user_id)
+            .created_at(ctx.t)
+            .updated_at(ctx.t)
+            .build()
+            .expect("valid NewCollection"),
     )
     .await
     .expect("insert collection");
@@ -755,12 +772,13 @@ async fn deleting_collection_cascades_its_items() {
 
     let col = insert(
         &ctx.pool,
-        &NewCollection {
-            name: "Will Be Deleted".to_owned(),
-            owner_user_id: ctx.user_id,
-            created_at: ctx.t,
-            updated_at: ctx.t,
-        },
+        &NewCollection::builder()
+            .name("Will Be Deleted".to_owned())
+            .owner_user_id(ctx.user_id)
+            .created_at(ctx.t)
+            .updated_at(ctx.t)
+            .build()
+            .expect("valid NewCollection"),
     )
     .await
     .expect("insert collection");
@@ -793,12 +811,13 @@ async fn deleting_user_with_collections_rejected() {
 
     let col = insert(
         &ctx.pool,
-        &NewCollection {
-            name: "User Dep".to_owned(),
-            owner_user_id: ctx.user_id,
-            created_at: ctx.t,
-            updated_at: ctx.t,
-        },
+        &NewCollection::builder()
+            .name("User Dep".to_owned())
+            .owner_user_id(ctx.user_id)
+            .created_at(ctx.t)
+            .updated_at(ctx.t)
+            .build()
+            .expect("valid NewCollection"),
     )
     .await
     .expect("insert collection");
@@ -819,4 +838,38 @@ async fn deleting_user_with_collections_rejected() {
         .await
         .expect("collection should survive");
     assert_eq!(found.name, "User Dep");
+}
+
+// ------------------------------------------------------------------
+// NewCollection::builder (ADR-026)
+// ------------------------------------------------------------------
+
+#[test]
+fn new_collection_builder_builds_valid_collection() {
+    let t = test_support::now_secs();
+    let col = NewCollection::builder()
+        .name("Favorites")
+        .owner_user_id(UserId(1))
+        .created_at(t)
+        .updated_at(t)
+        .build()
+        .expect("valid collection");
+
+    assert_eq!(col.name(), "Favorites");
+    assert_eq!(col.owner_user_id(), UserId(1));
+    assert_eq!(col.created_at(), t);
+    assert_eq!(col.updated_at(), t);
+}
+
+#[test]
+fn new_collection_builder_rejects_empty_name() {
+    let t = test_support::now_secs();
+    let err = NewCollection::builder()
+        .name("")
+        .owner_user_id(UserId(1))
+        .created_at(t)
+        .updated_at(t)
+        .build()
+        .expect_err("empty name must be rejected");
+    assert!(matches!(err, ModelError::InvalidModel(_)));
 }

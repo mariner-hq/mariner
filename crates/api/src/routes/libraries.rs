@@ -181,18 +181,19 @@ mod tests {
         let t = now_secs();
         media_item::insert(
             pool,
-            &NewMediaItem {
-                library_id,
-                path: path.to_owned(),
-                size,
-                mtime: t,
-                season_id: None,
-                episode_number: None,
-                album_id: None,
-                track_number: None,
-                created_at: t,
-                updated_at: t,
-            },
+            &NewMediaItem::builder()
+                .library_id(library_id)
+                .path(path.to_owned())
+                .size(size)
+                .mtime(t)
+                .season_id(None)
+                .episode_number(None)
+                .album_id(None)
+                .track_number(None)
+                .created_at(t)
+                .updated_at(t)
+                .build()
+                .expect("valid NewMediaItem"),
         )
         .await
         .expect("seed item")
@@ -207,21 +208,22 @@ mod tests {
         let t = now_secs();
         media_metadata::insert(
             pool,
-            &NewMediaMetadata {
-                media_item_id,
-                title: title.to_owned(),
-                year,
-                runtime: Some(120),
-                overview: Some("Test overview".to_owned()),
-                poster_url: Some("http://example.com/poster.jpg".to_owned()),
-                provider_id: Some("test-1".to_owned()),
-                provider: Some("test".to_owned()),
-                release_date: Some("2023-01-01".to_owned()),
-                vote_average: Some(7.5),
-                vote_count: Some(100),
-                created_at: t,
-                updated_at: t,
-            },
+            &NewMediaMetadata::builder()
+                .media_item_id(media_item_id)
+                .title(title.to_owned())
+                .year(year)
+                .runtime(Some(120))
+                .overview(Some("Test overview".to_owned()))
+                .poster_url(Some("http://example.com/poster.jpg".to_owned()))
+                .provider_id(Some("test-1".to_owned()))
+                .provider(Some("test".to_owned()))
+                .release_date(Some("2023-01-01".to_owned()))
+                .vote_average(Some(7.5))
+                .vote_count(Some(100))
+                .created_at(t)
+                .updated_at(t)
+                .build()
+                .expect("valid NewMediaMetadata"),
         )
         .await
         .expect("seed metadata");

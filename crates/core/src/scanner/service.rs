@@ -216,18 +216,21 @@ impl ScannerService {
                 }
             } else {
                 // New file.
-                to_insert.push(NewMediaItem {
-                    library_id: library.id,
-                    path: sf.db_path.clone(),
-                    size: sf.size,
-                    mtime: sf.mtime,
-                    season_id: None,
-                    episode_number: None,
-                    album_id: None,
-                    track_number: None,
-                    created_at: now,
-                    updated_at: now,
-                });
+                to_insert.push(
+                    NewMediaItem::builder()
+                        .library_id(library.id)
+                        .path(sf.db_path.clone())
+                        .size(sf.size)
+                        .mtime(sf.mtime)
+                        .season_id(None)
+                        .episode_number(None)
+                        .album_id(None)
+                        .track_number(None)
+                        .created_at(now)
+                        .updated_at(now)
+                        .build()
+                        .map_err(|e| ScanError::DatabaseError(e.to_string()))?,
+                );
             }
         }
 
@@ -546,23 +549,24 @@ mod tests {
         let t = test_support::now_secs();
         let meta = media_metadata::insert(
             &pool,
-            &NewMediaMetadata {
-                media_item_id: item.id,
-                title: "Example Title".to_owned(),
-                year: Some(1999),
-                runtime: Some(136),
-                overview: Some(
+            &NewMediaMetadata::builder()
+                .media_item_id(item.id)
+                .title("Example Title".to_owned())
+                .year(Some(1999))
+                .runtime(Some(136))
+                .overview(Some(
                     "A computer hacker learns about the true nature of reality.".to_owned(),
-                ),
-                poster_url: Some("http://example.com/example_title.jpg".to_owned()),
-                provider: Some("tmdb".to_owned()),
-                provider_id: None,
-                release_date: None,
-                vote_average: None,
-                vote_count: None,
-                created_at: t,
-                updated_at: t,
-            },
+                ))
+                .poster_url(Some("http://example.com/example_title.jpg".to_owned()))
+                .provider(Some("tmdb".to_owned()))
+                .provider_id(None)
+                .release_date(None)
+                .vote_average(None)
+                .vote_count(None)
+                .created_at(t)
+                .updated_at(t)
+                .build()
+                .expect("valid NewMediaMetadata"),
         )
         .await
         .expect("insert metadata");
@@ -730,21 +734,22 @@ mod tests {
         let t = test_support::now_secs();
         media_metadata::insert(
             &pool,
-            &NewMediaMetadata {
-                media_item_id: item.id,
-                title: "Deleted Movie".to_owned(),
-                year: Some(2000),
-                runtime: None,
-                overview: None,
-                poster_url: None,
-                provider: Some("tmdb".to_owned()),
-                provider_id: None,
-                release_date: None,
-                vote_average: None,
-                vote_count: None,
-                created_at: t,
-                updated_at: t,
-            },
+            &NewMediaMetadata::builder()
+                .media_item_id(item.id)
+                .title("Deleted Movie".to_owned())
+                .year(Some(2000))
+                .runtime(None)
+                .overview(None)
+                .poster_url(None)
+                .provider(Some("tmdb".to_owned()))
+                .provider_id(None)
+                .release_date(None)
+                .vote_average(None)
+                .vote_count(None)
+                .created_at(t)
+                .updated_at(t)
+                .build()
+                .expect("valid NewMediaMetadata"),
         )
         .await
         .expect("insert metadata");

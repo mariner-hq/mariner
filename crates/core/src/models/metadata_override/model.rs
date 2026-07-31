@@ -1,4 +1,5 @@
 use crate::domain::ItemId;
+use crate::models::error::ModelError;
 
 /// A manual override layered on top of provider-sourced metadata.
 /// This preserves the original provider values (in `media_metadata`) intact.
@@ -47,6 +48,10 @@ pub struct ApplyOverride {
 /// Only the 5 supported override fields (`title`, `year`, `runtime`, `overview`,
 /// `poster_url`) can differ from the provider values. All other fields pass
 /// through unchanged.
+///
+/// ADR-026: a computed read-model consumed by the API layer, so its fields stay
+/// public for reading; [`EffectiveMetadata::builder`] is the only construction
+/// path and rejects an empty `title`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct EffectiveMetadata {
     /// The media item this metadata belongs to.
@@ -74,4 +79,109 @@ pub struct EffectiveMetadata {
     /// Whether any manual overrides were applied (true) or the result is pure
     /// provider data (false).
     pub has_overrides: bool,
+}
+
+impl EffectiveMetadata {
+    /// Start building effective metadata (ADR-026).
+    pub fn builder() -> EffectiveMetadataBuilder {
+        EffectiveMetadataBuilder::default()
+    }
+}
+
+/// Builder for [`EffectiveMetadata`] (ADR-026).
+///
+/// Required fields are `media_item_id` and `title` (non-empty); everything else
+/// defaults to `None`/`false`, mirroring a pure provider pass-through.
+#[derive(Debug, Clone, Default)]
+pub struct EffectiveMetadataBuilder {
+    media_item_id: Option<ItemId>,
+    title: Option<String>,
+    year: Option<i64>,
+    runtime: Option<i64>,
+    overview: Option<String>,
+    poster_url: Option<String>,
+    provider_id: Option<String>,
+    provider: Option<String>,
+    release_date: Option<String>,
+    vote_average: Option<f64>,
+    vote_count: Option<i64>,
+    has_overrides: bool,
+}
+
+impl EffectiveMetadataBuilder {
+    pub fn media_item_id(mut self, value: ItemId) -> Self {
+        self.media_item_id = Some(value);
+        self
+    }
+    pub fn title(mut self, value: impl Into<String>) -> Self {
+        self.title = Some(value.into());
+        self
+    }
+    pub fn year(mut self, value: Option<i64>) -> Self {
+        self.year = value;
+        self
+    }
+    pub fn runtime(mut self, value: Option<i64>) -> Self {
+        self.runtime = value;
+        self
+    }
+    pub fn overview(mut self, value: Option<String>) -> Self {
+        self.overview = value;
+        self
+    }
+    pub fn poster_url(mut self, value: Option<String>) -> Self {
+        self.poster_url = value;
+        self
+    }
+    pub fn provider_id(mut self, value: Option<String>) -> Self {
+        self.provider_id = value;
+        self
+    }
+    pub fn provider(mut self, value: Option<String>) -> Self {
+        self.provider = value;
+        self
+    }
+    pub fn release_date(mut self, value: Option<String>) -> Self {
+        self.release_date = value;
+        self
+    }
+    pub fn vote_average(mut self, value: Option<f64>) -> Self {
+        self.vote_average = value;
+        self
+    }
+    pub fn vote_count(mut self, value: Option<i64>) -> Self {
+        self.vote_count = value;
+        self
+    }
+    pub fn has_overrides(mut self, value: bool) -> Self {
+        self.has_overrides = value;
+        self
+    }
+
+    /// Build the effective metadata, rejecting a missing `media_item_id` and an
+    /// empty `title`.
+    pub fn build(self) -> Result<EffectiveMetadata, ModelError> {
+        let title = self
+            .title
+            .ok_or(ModelError::InvalidModel("missing required field: title"))?;
+        if title.trim().is_empty() {
+            return Err(ModelError::InvalidModel("field 'title' must not be empty"));
+        }
+        Ok(EffectiveMetadata {
+            media_item_id: self.media_item_id.ok_or(ModelError::InvalidModel(
+                "missing required field: media_item_id",
+            ))?,
+            title,
+            year: self.year,
+            runtime: self.runtime,
+            overview: self.overview,
+            poster_url: self.poster_url,
+            provider_id: self.provider_id,
+            provider: self.provider,
+            release_date: self.release_date,
+            vote_average: self.vote_average,
+            vote_count: self.vote_count,
+            has_overrides: self.has_overrides,
+        })
+    }
 }

@@ -94,6 +94,9 @@ impl IntoResponse for ApiError {
                 | ModelError::InvalidFieldValue { .. } => {
                     (StatusCode::UNPROCESSABLE_ENTITY, "unprocessable_entity")
                 }
+                ModelError::InvalidModel(_) => {
+                    (StatusCode::UNPROCESSABLE_ENTITY, "unprocessable_entity")
+                }
                 ModelError::DatabaseError(_) => {
                     (StatusCode::INTERNAL_SERVER_ERROR, "internal_server_error")
                 }
