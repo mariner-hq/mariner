@@ -63,6 +63,7 @@ graph TD
         MODELS[Models / Repository]
         PROVIDERS[Metadata providers]
         NFO[NFO import/export]
+        PROBE[Probe engine<br/>ffprobe]
     end
 
     subgraph "crates/mariner-bench — benchmarks"
@@ -83,6 +84,7 @@ graph TD
     ERRORS --> SERVICES
     SCANNER --> MODELS
     SCANNER --> EVENTS
+    MODELS --> PROBE
     PROVIDERS --> MODELS
     BENCH --> SCANNER
     BENCH --> MODELS
@@ -258,6 +260,44 @@ erDiagram
     MEDIA_ITEMS ||--o{ MEDIA_ITEM_CAST : "ON DELETE CASCADE"
     PEOPLE ||--o{ MEDIA_ITEM_CREW : "ON DELETE CASCADE"
     MEDIA_ITEMS ||--o{ MEDIA_ITEM_CREW : "ON DELETE CASCADE"
+
+    MEDIA_TECHNICAL_INFO {
+        INTEGER id PK
+        INTEGER media_item_id FK "1:1, unique"
+        TEXT container
+        TEXT video_codec
+        TEXT audio_codec
+        INTEGER resolution_width
+        INTEGER resolution_height
+        REAL duration_seconds "fractional"
+        INTEGER created_at
+        INTEGER updated_at
+    }
+
+    MEDIA_AUDIO_TRACKS {
+        INTEGER id PK
+        INTEGER media_item_id FK
+        INTEGER track_index
+        TEXT codec
+        TEXT language "nullable"
+        INTEGER channels
+        INTEGER created_at
+        UNIQUE "(media_item_id, track_index)"
+    }
+
+    MEDIA_SUBTITLE_TRACKS {
+        INTEGER id PK
+        INTEGER media_item_id FK
+        INTEGER track_index
+        TEXT codec
+        TEXT language "nullable"
+        INTEGER created_at
+        UNIQUE "(media_item_id, track_index)"
+    }
+
+    MEDIA_ITEMS ||--o| MEDIA_TECHNICAL_INFO : "ON DELETE CASCADE, 1:1"
+    MEDIA_ITEMS ||--o{ MEDIA_AUDIO_TRACKS : "ON DELETE CASCADE"
+    MEDIA_ITEMS ||--o{ MEDIA_SUBTITLE_TRACKS : "ON DELETE CASCADE"
 ```
 
 **Key schema decisions:**
@@ -277,6 +317,7 @@ erDiagram
 - Compilation/various-artists albums are unhandled in v1.
 - **Index discipline (2026-07-30):** No explicit single-column index is created when that column is already the leftmost column of a UNIQUE constraint (SQLite's implicit UNIQUE index covers the lookup). Redundant indexes removed: `idx_media_items_library_id`, `idx_media_metadata_media_item_id`, `idx_metadata_overrides_media_item_id`, `idx_collection_items_collection_id`, `idx_tv_seasons_show_id`. Missing indexes added: `idx_media_items_missing_since` (present-vs-missing filtering), `idx_media_items_album_id` (music browsing FK lookups), and `idx_media_item_genres_genre_id` (reverse genre→item lookups).
 - **Cast & crew (MAR-020):** `people`, `media_item_cast`, and `media_item_crew` tables. CASCADE on both FK sides in join tables — same deliberate exception pattern as MAR-016/MAR-019. No UNIQUE on `people.name` — different actors can share names (dedup via provider_id). Same person can play multiple characters (different character_name rows) and hold multiple crew roles (different job rows) on the same item. Cast/crew attach at the `media_item_id` level uniformly, same convention as genres.
+- **Technical probing (MAR-021):** `media_technical_info` (1:1 with `media_items`) plus `media_audio_tracks`/`media_subtitle_tracks` hold ffprobe probe results — file-level summary fields (container, primary video/audio codec, resolution, fractional duration) and one row per audio/subtitle stream, stored relationally so track queries don't require JSON deserialization. CASCADE on all three FKs — probe data is derived from the file and meaningless without it (same exception pattern as MAR-016/019/020). Re-probing upserts the summary row and replaces track rows — never duplicates. Summary/track columns are nullable (music has no video stream; ffprobe may omit fields). **Probing is not inline with scanning** — it runs as a batched step of MAR-024's enrichment pipeline, keeping the fast local scan (MAR-004/005) untouched.
 
 ---
 
@@ -557,7 +598,7 @@ crates/core/src/models/<name>/
 
 ```mermaid
 graph LR
-    subgraph "crates/core/src/models/ — 12 entity modules"
+    subgraph "crates/core/src/models/ — 13 entity modules"
         L[library/<br/>model.rs + repo.rs]
         MI[media_item/<br/>model.rs + repo.rs]
         MM[media_metadata/<br/>model.rs + repo.rs]
@@ -570,6 +611,7 @@ graph LR
         U[user/<br/>model.rs + repo.rs]
         AR[artist/<br/>model.rs + repo.rs]
         AL[album/<br/>model.rs + repo.rs]
+        TI[technical_info/<br/>model.rs + repo.rs]
     end
 
     SCANNER[Scanner] --> MI
@@ -588,6 +630,7 @@ graph LR
     style G fill:#1565c0,color:#fff
     style P fill:#1565c0,color:#fff
     style C fill:#1565c0,color:#fff
+    style TI fill:#1565c0,color:#fff
 ```
 
 **Visibility rules (ADR-023):**
@@ -609,7 +652,7 @@ write SQL themselves and never reach into another table's module.
 | Authentication on all endpoints | MAR-025 | API is fully open — acceptable for trusted-network dev |
 | Automatic scan-on-startup | Not yet assigned | Fresh instance has empty DB until scan triggered externally (bench binary, future trigger-scan endpoint) |
 | FTS5 full-text search | MAR-015 | v1 uses `LIKE '%query%'` substring matching |
-| Transcoding | MAR-019/020 | Phase 1 is direct-play only |
+| Transcoding | MAR-028 | Phase 1 is direct-play only |
 | Collections/playlists | MAR-016 | Schema created, API endpoints deferred |
-| Subtitle extraction | MAR-021/022 | Not yet scoped |
+| Subtitle extraction | MAR-030/031 | Not yet scoped |
 | Idle RAM measurement | MAR-039 | Scanner throughput measured; RSS deferred |
