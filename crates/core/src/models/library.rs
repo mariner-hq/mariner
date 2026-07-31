@@ -1,3 +1,4 @@
+use crate::domain::LibraryId;
 use crate::models::error::ModelError;
 use sqlx::SqlitePool;
 use std::str::FromStr;
@@ -61,7 +62,7 @@ impl FromStr for LibraryType {
 /// Names are unique — they serve as the human-facing identifier in the UI.
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
 pub struct Library {
-    pub id: i64,
+    pub id: LibraryId,
     pub name: String,
     pub r#type: LibraryType,
     pub created_at: i64,
@@ -103,7 +104,7 @@ pub async fn insert(pool: &SqlitePool, new: &NewLibrary) -> Result<Library, Mode
 }
 
 /// Find a library by its id.
-pub async fn find_by_id(pool: &SqlitePool, id: i64) -> Result<Library, ModelError> {
+pub async fn find_by_id(pool: &SqlitePool, id: LibraryId) -> Result<Library, ModelError> {
     sqlx::query_as::<_, Library>(
         "SELECT id, name, type, created_at, updated_at FROM libraries WHERE id = ?1",
     )
@@ -143,7 +144,7 @@ pub async fn find_all(pool: &SqlitePool) -> Result<Vec<Library>, ModelError> {
 /// Fields for updating an existing library.
 #[derive(Debug, Clone)]
 pub struct UpdateLibrary {
-    pub id: i64,
+    pub id: LibraryId,
     pub name: String,
     pub r#type: LibraryType,
 }
@@ -177,7 +178,7 @@ pub async fn update(pool: &SqlitePool, params: &UpdateLibrary) -> Result<Library
 ///
 /// Returns `DatabaseError` if a foreign key constraint is triggered
 /// (e.g. the library still has media items — `ON DELETE RESTRICT`).
-pub async fn delete(pool: &SqlitePool, id: i64) -> Result<(), ModelError> {
+pub async fn delete(pool: &SqlitePool, id: LibraryId) -> Result<(), ModelError> {
     sqlx::query("DELETE FROM libraries WHERE id = ?1")
         .bind(id)
         .execute(pool)
@@ -218,7 +219,7 @@ mod tests {
         assert_eq!(lib.r#type, LibraryType::Movie);
         assert_eq!(lib.created_at, t);
         assert_eq!(lib.updated_at, t);
-        assert!(lib.id > 0, "should have a generated id");
+        assert!(lib.id > LibraryId(0), "should have a generated id");
 
         // Verify find_by_id round-trips.
         let found = find_by_id(&pool, lib.id).await.expect("find_by_id");
@@ -264,7 +265,9 @@ mod tests {
     async fn find_by_id_returns_not_found_for_nonexistent_id() {
         let pool = test_support::test_pool().await;
 
-        let err = find_by_id(&pool, 9999).await.expect_err("should fail");
+        let err = find_by_id(&pool, LibraryId(9999))
+            .await
+            .expect_err("should fail");
 
         assert!(
             matches!(&err, ModelError::LibraryNotFound(id) if id == "9999"),
@@ -378,7 +381,7 @@ mod tests {
         let err = update(
             &pool,
             &UpdateLibrary {
-                id: 9999,
+                id: LibraryId(9999),
                 name: "Ghost".to_owned(),
                 r#type: LibraryType::Music,
             },
@@ -421,7 +424,7 @@ mod tests {
         let pool = test_support::test_pool().await;
 
         // Deleting a non-existent id is not an error — DELETE matches zero rows.
-        delete(&pool, 9999)
+        delete(&pool, LibraryId(9999))
             .await
             .expect("delete of missing id should be Ok");
     }

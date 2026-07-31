@@ -1,3 +1,4 @@
+use crate::domain::UserId;
 use crate::models::error::ModelError;
 use sqlx::SqlitePool;
 
@@ -6,7 +7,7 @@ use sqlx::SqlitePool;
 /// stores the hash as an opaque string only.
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
 pub struct User {
-    pub id: i64,
+    pub id: UserId,
     pub username: String,
     pub password_hash: String,
     pub display_name: Option<String>,
@@ -60,7 +61,7 @@ pub async fn find_by_username(pool: &SqlitePool, username: &str) -> Result<User,
 }
 
 /// Find a user by their id.
-pub async fn find_by_id(pool: &SqlitePool, id: i64) -> Result<User, ModelError> {
+pub async fn find_by_id(pool: &SqlitePool, id: UserId) -> Result<User, ModelError> {
     sqlx::query_as::<_, User>(
         "SELECT id, username, password_hash, display_name, is_admin, created_at, updated_at \
          FROM users WHERE id = ?1",
@@ -75,7 +76,7 @@ pub async fn find_by_id(pool: &SqlitePool, id: i64) -> Result<User, ModelError> 
 /// Fields for updating an existing user.
 #[derive(Debug, Clone)]
 pub struct UpdateUser {
-    pub id: i64,
+    pub id: UserId,
     pub display_name: Option<String>,
     pub is_admin: bool,
 }
@@ -107,7 +108,7 @@ pub async fn update(pool: &SqlitePool, params: &UpdateUser) -> Result<User, Mode
 
 /// Delete a user by id.
 /// Idempotent — returns `Ok(())` even if the user does not exist.
-pub async fn delete(pool: &SqlitePool, id: i64) -> Result<(), ModelError> {
+pub async fn delete(pool: &SqlitePool, id: UserId) -> Result<(), ModelError> {
     sqlx::query("DELETE FROM users WHERE id = ?1")
         .bind(id)
         .execute(pool)
@@ -224,7 +225,7 @@ mod tests {
     async fn find_by_id_nonexistent_returns_not_found() {
         let pool = test_support::test_pool().await;
 
-        let err = find_by_id(&pool, 99999)
+        let err = find_by_id(&pool, UserId(99999))
             .await
             .expect_err("expected UserNotFound");
 
@@ -288,7 +289,7 @@ mod tests {
         let err = update(
             &pool,
             &UpdateUser {
-                id: 99999,
+                id: UserId(99999),
                 display_name: None,
                 is_admin: false,
             },
@@ -334,7 +335,7 @@ mod tests {
         let pool = test_support::test_pool().await;
 
         // Deleting a non-existent id should return Ok(()).
-        let result = delete(&pool, 99999).await;
+        let result = delete(&pool, UserId(99999)).await;
         assert!(
             result.is_ok(),
             "deleting a non-existent user should be idempotent"

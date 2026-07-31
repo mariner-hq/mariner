@@ -12,7 +12,7 @@ Estimated total: **17 steps** across **5 phases**.
 | Phase | Status |
 |---|---|
 | Phase 0: ADR-020 fix | ✅ **COMPLETE** (2026-07-31) |
-| Phase 1: Domain types (ADR-024) | ⏳ pending |
+| Phase 1: Domain types (ADR-024) | ✅ **COMPLETE** (2026-07-31) |
 | Phase 2: Service layer (ADR-021/022/027) | ⏳ pending |
 | Phase 3: Module encapsulation (ADR-023) | ⏳ pending |
 | Phase 4: Constructors (ADR-026) | ⏳ pending |

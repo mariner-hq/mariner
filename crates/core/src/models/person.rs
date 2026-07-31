@@ -6,6 +6,7 @@
 //! items. Both use the same `media_item_id`-level convention as genres
 //! (MAR-019).
 
+use crate::domain::{ItemId, PersonId};
 use crate::models::error::ModelError;
 use sqlx::SqlitePool;
 
@@ -16,7 +17,7 @@ use sqlx::SqlitePool;
 /// A person — actor, director, writer, etc.
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
 pub struct Person {
-    pub id: i64,
+    pub id: PersonId,
     pub name: String,
     pub provider_id: Option<String>,
     pub headshot_url: Option<String>,
@@ -42,8 +43,8 @@ pub struct NewPerson {
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
 pub struct MediaItemCast {
     pub id: i64,
-    pub media_item_id: i64,
-    pub person_id: i64,
+    pub media_item_id: ItemId,
+    pub person_id: PersonId,
     pub character_name: Option<String>,
     pub billing_order: Option<i64>,
     pub created_at: i64,
@@ -52,8 +53,8 @@ pub struct MediaItemCast {
 /// Fields needed to credit a person as cast on a media item.
 #[derive(Debug, Clone)]
 pub struct NewMediaItemCast {
-    pub media_item_id: i64,
-    pub person_id: i64,
+    pub media_item_id: ItemId,
+    pub person_id: PersonId,
     pub character_name: Option<String>,
     pub billing_order: Option<i64>,
     pub created_at: i64,
@@ -67,8 +68,8 @@ pub struct NewMediaItemCast {
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
 pub struct MediaItemCrew {
     pub id: i64,
-    pub media_item_id: i64,
-    pub person_id: i64,
+    pub media_item_id: ItemId,
+    pub person_id: PersonId,
     pub job: String,
     pub created_at: i64,
 }
@@ -76,8 +77,8 @@ pub struct MediaItemCrew {
 /// Fields needed to credit a person as crew on a media item.
 #[derive(Debug, Clone)]
 pub struct NewMediaItemCrew {
-    pub media_item_id: i64,
-    pub person_id: i64,
+    pub media_item_id: ItemId,
+    pub person_id: PersonId,
     pub job: String,
     pub created_at: i64,
 }
@@ -104,7 +105,7 @@ pub async fn insert(pool: &SqlitePool, new: &NewPerson) -> Result<Person, ModelE
 }
 
 /// Find a person by their id.
-pub async fn find_by_id(pool: &SqlitePool, id: i64) -> Result<Person, ModelError> {
+pub async fn find_by_id(pool: &SqlitePool, id: PersonId) -> Result<Person, ModelError> {
     sqlx::query_as::<_, Person>(
         "SELECT id, name, provider_id, headshot_url, created_at, updated_at \
          FROM people WHERE id = ?1",
@@ -144,7 +145,7 @@ pub async fn find_by_name(pool: &SqlitePool, name: &str) -> Result<Option<Person
 /// Cast and crew credits in `media_item_cast` and `media_item_crew` are
 /// cascade-deleted automatically (ON DELETE CASCADE on the FK). This is
 /// idempotent — deleting a nonexistent person returns `Ok(())`.
-pub async fn delete(pool: &SqlitePool, id: i64) -> Result<(), ModelError> {
+pub async fn delete(pool: &SqlitePool, id: PersonId) -> Result<(), ModelError> {
     sqlx::query("DELETE FROM people WHERE id = ?1")
         .bind(id)
         .execute(pool)
@@ -201,8 +202,8 @@ pub async fn credit_as_cast(
 /// Parameters for removing a cast credit.
 #[derive(Debug, Clone)]
 pub struct UncreditCastParams<'a> {
-    pub media_item_id: i64,
-    pub person_id: i64,
+    pub media_item_id: ItemId,
+    pub person_id: PersonId,
     pub character_name: Option<&'a str>,
 }
 
@@ -239,7 +240,7 @@ pub async fn uncredit_cast(
 /// Find all cast roles for a single media item, ordered by billing_order.
 pub async fn find_cast_for_item(
     pool: &SqlitePool,
-    media_item_id: i64,
+    media_item_id: ItemId,
 ) -> Result<Vec<CastWithPerson>, ModelError> {
     sqlx::query_as::<_, CastWithPerson>(
         "SELECT mic.id, mic.media_item_id, mic.person_id, p.name, \
@@ -286,8 +287,8 @@ pub async fn credit_as_crew(
 /// Parameters for removing a crew credit.
 #[derive(Debug, Clone)]
 pub struct UncreditCrewParams<'a> {
-    pub media_item_id: i64,
-    pub person_id: i64,
+    pub media_item_id: ItemId,
+    pub person_id: PersonId,
     pub job: &'a str,
 }
 
@@ -313,7 +314,7 @@ pub async fn uncredit_crew(
 /// Find all crew roles for a single media item, ordered by job.
 pub async fn find_crew_for_item(
     pool: &SqlitePool,
-    media_item_id: i64,
+    media_item_id: ItemId,
 ) -> Result<Vec<CrewWithPerson>, ModelError> {
     sqlx::query_as::<_, CrewWithPerson>(
         "SELECT micr.id, micr.media_item_id, micr.person_id, p.name, \
@@ -337,8 +338,8 @@ pub async fn find_crew_for_item(
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct CastWithPerson {
     pub id: i64,
-    pub media_item_id: i64,
-    pub person_id: i64,
+    pub media_item_id: ItemId,
+    pub person_id: PersonId,
     pub name: String,
     pub headshot_url: Option<String>,
     pub character_name: Option<String>,
@@ -350,8 +351,8 @@ pub struct CastWithPerson {
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct CrewWithPerson {
     pub id: i64,
-    pub media_item_id: i64,
-    pub person_id: i64,
+    pub media_item_id: ItemId,
+    pub person_id: PersonId,
     pub name: String,
     pub headshot_url: Option<String>,
     pub job: String,
@@ -364,8 +365,8 @@ pub struct CrewWithPerson {
 /// billing_order). Items with no cast are omitted from the map.
 pub async fn find_cast_for_items_batch(
     pool: &SqlitePool,
-    media_item_ids: &[i64],
-) -> Result<std::collections::HashMap<i64, Vec<CastWithPerson>>, ModelError> {
+    media_item_ids: &[ItemId],
+) -> Result<std::collections::HashMap<ItemId, Vec<CastWithPerson>>, ModelError> {
     if media_item_ids.is_empty() {
         return Ok(std::collections::HashMap::new());
     }
@@ -393,7 +394,7 @@ pub async fn find_cast_for_items_batch(
         .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
 
-    let mut map: std::collections::HashMap<i64, Vec<CastWithPerson>> =
+    let mut map: std::collections::HashMap<ItemId, Vec<CastWithPerson>> =
         std::collections::HashMap::new();
     for row in rows {
         map.entry(row.media_item_id).or_default().push(row);
@@ -408,8 +409,8 @@ pub async fn find_cast_for_items_batch(
 /// job). Items with no crew are omitted from the map.
 pub async fn find_crew_for_items_batch(
     pool: &SqlitePool,
-    media_item_ids: &[i64],
-) -> Result<std::collections::HashMap<i64, Vec<CrewWithPerson>>, ModelError> {
+    media_item_ids: &[ItemId],
+) -> Result<std::collections::HashMap<ItemId, Vec<CrewWithPerson>>, ModelError> {
     if media_item_ids.is_empty() {
         return Ok(std::collections::HashMap::new());
     }
@@ -435,7 +436,7 @@ pub async fn find_crew_for_items_batch(
         .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
 
-    let mut map: std::collections::HashMap<i64, Vec<CrewWithPerson>> =
+    let mut map: std::collections::HashMap<ItemId, Vec<CrewWithPerson>> =
         std::collections::HashMap::new();
     for row in rows {
         map.entry(row.media_item_id).or_default().push(row);
@@ -449,7 +450,10 @@ pub async fn find_crew_for_items_batch(
 // ---------------------------------------------------------------------------
 
 /// Count total credits (cast + crew) for a single person.
-pub async fn count_credits_by_person(pool: &SqlitePool, person_id: i64) -> Result<i64, ModelError> {
+pub async fn count_credits_by_person(
+    pool: &SqlitePool,
+    person_id: PersonId,
+) -> Result<i64, ModelError> {
     let row: (i64,) = sqlx::query_as(
         "SELECT ( \
             (SELECT COUNT(*) FROM media_item_cast WHERE person_id = ?1) + \
@@ -470,8 +474,8 @@ pub async fn count_credits_by_person(pool: &SqlitePool, person_id: i64) -> Resul
 /// omitted from the map — callers should treat a missing key as 0.
 pub async fn count_credits_by_people_batch(
     pool: &SqlitePool,
-    person_ids: &[i64],
-) -> Result<std::collections::HashMap<i64, i64>, ModelError> {
+    person_ids: &[PersonId],
+) -> Result<std::collections::HashMap<PersonId, i64>, ModelError> {
     if person_ids.is_empty() {
         return Ok(std::collections::HashMap::new());
     }
@@ -498,7 +502,7 @@ pub async fn count_credits_by_people_batch(
 
     #[derive(Debug, sqlx::FromRow)]
     struct CreditCount {
-        person_id: i64,
+        person_id: PersonId,
         count: i64,
     }
 
@@ -517,7 +521,10 @@ pub async fn count_credits_by_people_batch(
 }
 
 /// Count distinct media items a person is credited in (cast or crew).
-pub async fn count_items_by_person(pool: &SqlitePool, person_id: i64) -> Result<i64, ModelError> {
+pub async fn count_items_by_person(
+    pool: &SqlitePool,
+    person_id: PersonId,
+) -> Result<i64, ModelError> {
     let row: (i64,) = sqlx::query_as(
         "SELECT COUNT(DISTINCT media_item_id) as \"count!\" FROM ( \
          SELECT media_item_id FROM media_item_cast WHERE person_id = ?1 \
@@ -540,6 +547,7 @@ pub async fn count_items_by_person(pool: &SqlitePool, person_id: i64) -> Result<
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::{LibraryId, PersonId};
     use crate::models::library::{insert as insert_lib, Library, LibraryType, NewLibrary};
     use crate::models::media_item::{self, NewMediaItem};
     use crate::test_support::{now_secs, test_pool};
@@ -565,7 +573,7 @@ mod tests {
 
     async fn insert_test_item(
         pool: &SqlitePool,
-        library_id: i64,
+        library_id: LibraryId,
         path: &str,
     ) -> media_item::MediaItem {
         let t = now();
@@ -612,7 +620,7 @@ mod tests {
 
         assert_eq!(person.name, "Keanu Reeves");
         assert_eq!(person.provider_id.as_deref(), Some("tmdb-6384"));
-        assert!(person.id > 0);
+        assert!(person.id > PersonId(0));
 
         let found = find_by_id(&pool, person.id).await.expect("find by id");
         assert_eq!(found, person);
@@ -621,7 +629,7 @@ mod tests {
     #[tokio::test]
     async fn find_by_id_returns_not_found_for_nonexistent_id() {
         let pool = test_pool().await;
-        let result = find_by_id(&pool, 9999).await;
+        let result = find_by_id(&pool, PersonId(9999)).await;
         assert!(result.is_err());
         match result.unwrap_err() {
             ModelError::PersonNotFound(msg) => assert!(msg.contains("9999")),
@@ -726,7 +734,9 @@ mod tests {
     #[tokio::test]
     async fn delete_nonexistent_person_is_noop() {
         let pool = test_pool().await;
-        delete(&pool, 9999).await.expect("delete nonexistent");
+        delete(&pool, PersonId(9999))
+            .await
+            .expect("delete nonexistent");
     }
 
     // -------------------------------------------------------------------
@@ -1142,7 +1152,7 @@ mod tests {
             &pool,
             &UncreditCastParams {
                 media_item_id: item.id,
-                person_id: 9999,
+                person_id: PersonId(9999),
                 character_name: Some("Nobody"),
             },
         )
@@ -1476,7 +1486,7 @@ mod tests {
             &pool,
             &UncreditCrewParams {
                 media_item_id: item.id,
-                person_id: 9999,
+                person_id: PersonId(9999),
                 job: "Gaffer",
             },
         )

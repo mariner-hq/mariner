@@ -3,6 +3,7 @@
 //! These are distinct from internal domain structs so that future schema
 //! changes to the database or domain model don't become API-breaking changes.
 
+use mariner_core::domain::ItemId;
 use mariner_core::models::library::Library;
 use mariner_core::models::metadata_override::EffectiveMetadata;
 use mariner_core::models::person::{CastWithPerson, CrewWithPerson};
@@ -23,7 +24,7 @@ impl GenreSummary {
     /// Build from a domain genre.
     pub fn from_genre(genre: &Genre) -> Self {
         GenreSummary {
-            id: genre.id,
+            id: genre.id.as_i64(),
             name: genre.name.clone(),
         }
     }
@@ -33,8 +34,8 @@ impl GenreSummary {
 ///
 /// Returns an empty `Vec` if the item has no genres or isn't in the map.
 pub fn genre_summaries_from_batch(
-    map: &std::collections::HashMap<i64, Vec<Genre>>,
-    item_id: i64,
+    map: &std::collections::HashMap<ItemId, Vec<Genre>>,
+    item_id: ItemId,
 ) -> Vec<GenreSummary> {
     map.get(&item_id)
         .map(|gs| gs.iter().map(GenreSummary::from_genre).collect())
@@ -61,7 +62,7 @@ impl CastSummary {
     pub fn from_cast_with_person(c: &CastWithPerson) -> Self {
         CastSummary {
             id: c.id,
-            person_id: c.person_id,
+            person_id: c.person_id.as_i64(),
             name: c.name.clone(),
             character_name: c.character_name.clone(),
             headshot_url: c.headshot_url.clone(),
@@ -85,7 +86,7 @@ impl CrewSummary {
     pub fn from_crew_with_person(c: &CrewWithPerson) -> Self {
         CrewSummary {
             id: c.id,
-            person_id: c.person_id,
+            person_id: c.person_id.as_i64(),
             name: c.name.clone(),
             job: c.job.clone(),
             headshot_url: c.headshot_url.clone(),
@@ -95,8 +96,8 @@ impl CrewSummary {
 
 /// Extract cast summaries for a single item from a batch cast map.
 pub fn cast_summaries_from_batch(
-    map: &std::collections::HashMap<i64, Vec<CastWithPerson>>,
-    item_id: i64,
+    map: &std::collections::HashMap<ItemId, Vec<CastWithPerson>>,
+    item_id: ItemId,
 ) -> Vec<CastSummary> {
     map.get(&item_id)
         .map(|cs| cs.iter().map(CastSummary::from_cast_with_person).collect())
@@ -105,8 +106,8 @@ pub fn cast_summaries_from_batch(
 
 /// Extract crew summaries for a single item from a batch crew map.
 pub fn crew_summaries_from_batch(
-    map: &std::collections::HashMap<i64, Vec<CrewWithPerson>>,
-    item_id: i64,
+    map: &std::collections::HashMap<ItemId, Vec<CrewWithPerson>>,
+    item_id: ItemId,
 ) -> Vec<CrewSummary> {
     map.get(&item_id)
         .map(|cs| cs.iter().map(CrewSummary::from_crew_with_person).collect())
@@ -214,7 +215,7 @@ impl GenreResponse {
     /// Build a `GenreResponse` from a domain genre and its tagged-item count.
     pub fn from_genre(genre: &Genre, item_count: i64) -> Self {
         GenreResponse {
-            id: genre.id,
+            id: genre.id.as_i64(),
             name: genre.name.clone(),
             item_count,
             created_at: genre.created_at,
@@ -227,7 +228,7 @@ impl PersonResponse {
     /// Build a `PersonResponse` from a domain person and their credit count.
     pub fn from_person(person: &Person, credit_count: i64) -> Self {
         PersonResponse {
-            id: person.id,
+            id: person.id.as_i64(),
             name: person.name.clone(),
             provider_id: person.provider_id.clone(),
             headshot_url: person.headshot_url.clone(),
@@ -262,7 +263,7 @@ impl LibraryResponse {
     /// field-by-field assignment.
     pub fn from_library(lib: &Library, item_count: i64) -> Self {
         LibraryResponse {
-            id: lib.id,
+            id: lib.id.as_i64(),
             name: lib.name.clone(),
             r#type: lib.r#type.as_str().to_owned(),
             item_count,
@@ -280,15 +281,15 @@ impl ItemResponse {
     /// handlers don't repeat the field-by-field assignment.
     pub fn from_item(item: &MediaItem, meta: Option<&EffectiveMetadata>) -> Self {
         ItemResponse {
-            id: item.id,
-            library_id: item.library_id,
+            id: item.id.as_i64(),
+            library_id: item.library_id.as_i64(),
             path: item.path.clone(),
             size: item.size,
             mtime: item.mtime,
             missing_since: item.missing_since,
-            season_id: item.season_id,
+            season_id: item.season_id.map(|s| s.as_i64()),
             episode_number: item.episode_number,
-            album_id: item.album_id,
+            album_id: item.album_id.map(|a| a.as_i64()),
             track_number: item.track_number,
             created_at: item.created_at,
             updated_at: item.updated_at,

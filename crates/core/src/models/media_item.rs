@@ -1,3 +1,4 @@
+use crate::domain::{AlbumId, GenreId, ItemId, LibraryId, PersonId, SeasonId, ShowId};
 use crate::models::error::ModelError;
 use crate::models::tv_season;
 use sqlx::QueryBuilder;
@@ -11,8 +12,8 @@ use sqlx::SqlitePool;
 /// partial unique index on `(season_id, episode_number)`.
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
 pub struct MediaItem {
-    pub id: i64,
-    pub library_id: i64,
+    pub id: ItemId,
+    pub library_id: LibraryId,
     pub path: String,
     pub size: i64,
     pub mtime: i64,
@@ -21,11 +22,11 @@ pub struct MediaItem {
     /// hard-deleted per ADR-011.
     pub missing_since: Option<i64>,
     /// `NULL` for movies/music; the TV season this episode belongs to (MAR-017).
-    pub season_id: Option<i64>,
+    pub season_id: Option<SeasonId>,
     /// `NULL` for movies/music; the episode number within its season (MAR-017).
     pub episode_number: Option<i64>,
     /// `NULL` for movies/TV; the album this track belongs to (MAR-018).
-    pub album_id: Option<i64>,
+    pub album_id: Option<AlbumId>,
     /// `NULL` for movies/TV; the track number within its album (MAR-018).
     pub track_number: Option<i64>,
     pub created_at: i64,
@@ -35,13 +36,13 @@ pub struct MediaItem {
 /// Fields needed to create a new media item row.
 #[derive(Debug, Clone)]
 pub struct NewMediaItem {
-    pub library_id: i64,
+    pub library_id: LibraryId,
     pub path: String,
     pub size: i64,
     pub mtime: i64,
-    pub season_id: Option<i64>,
+    pub season_id: Option<SeasonId>,
     pub episode_number: Option<i64>,
-    pub album_id: Option<i64>,
+    pub album_id: Option<AlbumId>,
     pub track_number: Option<i64>,
     pub created_at: i64,
     pub updated_at: i64,
@@ -51,14 +52,14 @@ pub struct NewMediaItem {
 /// Flat struct for `sqlx::FromRow` compatibility with a JOIN query.
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
 pub struct MediaItemWithLibrary {
-    pub id: i64,
-    pub library_id: i64,
+    pub id: ItemId,
+    pub library_id: LibraryId,
     pub path: String,
     pub size: i64,
     pub mtime: i64,
-    pub season_id: Option<i64>,
+    pub season_id: Option<SeasonId>,
     pub episode_number: Option<i64>,
-    pub album_id: Option<i64>,
+    pub album_id: Option<AlbumId>,
     pub track_number: Option<i64>,
     pub created_at: i64,
     pub updated_at: i64,
@@ -91,7 +92,7 @@ pub async fn insert(pool: &SqlitePool, new: &NewMediaItem) -> Result<MediaItem, 
 }
 
 /// Find a media item by its id.
-pub async fn find_by_id(pool: &SqlitePool, id: i64) -> Result<MediaItem, ModelError> {
+pub async fn find_by_id(pool: &SqlitePool, id: ItemId) -> Result<MediaItem, ModelError> {
     sqlx::query_as::<_, MediaItem>(
         "SELECT id, library_id, path, size, mtime, missing_since, season_id, \
                 episode_number, album_id, track_number, created_at, updated_at \
@@ -108,7 +109,7 @@ pub async fn find_by_id(pool: &SqlitePool, id: i64) -> Result<MediaItem, ModelEr
 pub async fn find_by_path_and_library(
     pool: &SqlitePool,
     path: &str,
-    library_id: i64,
+    library_id: LibraryId,
 ) -> Result<MediaItem, ModelError> {
     sqlx::query_as::<_, MediaItem>(
         "SELECT id, library_id, path, size, mtime, missing_since, season_id, \
@@ -127,7 +128,7 @@ pub async fn find_by_path_and_library(
 /// to detect changes without fetching the full row.
 #[derive(Debug, Clone)]
 pub struct ScanPreload {
-    pub id: i64,
+    pub id: ItemId,
     pub path: String,
     pub size: i64,
     pub mtime: i64,
@@ -139,9 +140,9 @@ pub struct ScanPreload {
 /// per-file DB lookups.
 pub async fn find_scan_preload_by_library_id(
     pool: &SqlitePool,
-    library_id: i64,
+    library_id: LibraryId,
 ) -> Result<Vec<ScanPreload>, ModelError> {
-    sqlx::query_as::<_, (i64, String, i64, i64, Option<i64>)>(
+    sqlx::query_as::<_, (ItemId, String, i64, i64, Option<i64>)>(
         "SELECT id, path, size, mtime, missing_since FROM media_items WHERE library_id = ?1",
     )
     .bind(library_id)
@@ -167,7 +168,7 @@ pub async fn find_scan_preload_by_library_id(
 /// [`find_by_library_id_paginated`] for production callers.
 pub async fn find_by_library_id(
     pool: &SqlitePool,
-    library_id: i64,
+    library_id: LibraryId,
 ) -> Result<Vec<MediaItem>, ModelError> {
     sqlx::query_as::<_, MediaItem>(
         "SELECT id, library_id, path, size, mtime, missing_since, season_id, \
@@ -183,7 +184,7 @@ pub async fn find_by_library_id(
 /// Parameters for paginated media item queries.
 #[derive(Debug, Clone)]
 pub struct FindPaginated {
-    pub library_id: i64,
+    pub library_id: LibraryId,
     pub offset: i64,
     pub limit: i64,
 }
@@ -209,7 +210,7 @@ pub async fn find_by_library_id_paginated(
 /// Parameters for finding media items tagged with a given genre, paginated.
 #[derive(Debug, Clone)]
 pub struct FindByGenrePaginated {
-    pub genre_id: i64,
+    pub genre_id: GenreId,
     pub offset: i64,
     pub limit: i64,
 }
@@ -243,7 +244,7 @@ pub async fn find_by_genre_id_paginated(
 /// Parameters for finding media items a person is credited in, paginated.
 #[derive(Debug, Clone)]
 pub struct FindByPersonPaginated {
-    pub person_id: i64,
+    pub person_id: PersonId,
     pub offset: i64,
     pub limit: i64,
 }
@@ -277,7 +278,10 @@ pub async fn find_by_person_id_paginated(
 }
 
 /// Count media items in a library.
-pub async fn count_by_library_id(pool: &SqlitePool, library_id: i64) -> Result<i64, ModelError> {
+pub async fn count_by_library_id(
+    pool: &SqlitePool,
+    library_id: LibraryId,
+) -> Result<i64, ModelError> {
     let row: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM media_items WHERE library_id = ?1")
         .bind(library_id)
         .fetch_one(pool)
@@ -292,8 +296,8 @@ pub async fn count_by_library_id(pool: &SqlitePool, library_id: i64) -> Result<i
 /// omitted from the result.
 pub async fn counts_by_library_ids(
     pool: &SqlitePool,
-    library_ids: &[i64],
-) -> Result<std::collections::HashMap<i64, i64>, ModelError> {
+    library_ids: &[LibraryId],
+) -> Result<std::collections::HashMap<LibraryId, i64>, ModelError> {
     if library_ids.is_empty() {
         return Ok(std::collections::HashMap::new());
     }
@@ -307,7 +311,7 @@ pub async fn counts_by_library_ids(
     }
     separated.push_unseparated(") GROUP BY library_id");
 
-    let rows: Vec<(i64, i64)> = builder
+    let rows: Vec<(LibraryId, i64)> = builder
         .build_query_as()
         .fetch_all(pool)
         .await
@@ -384,7 +388,7 @@ pub async fn count_search_by_title(
 /// (one bulk SELECT instead of N individual checks).
 pub async fn find_paths_by_library_id(
     pool: &SqlitePool,
-    library_id: i64,
+    library_id: LibraryId,
 ) -> Result<Vec<String>, ModelError> {
     let rows: Vec<(String,)> = sqlx::query_as("SELECT path FROM media_items WHERE library_id = ?1")
         .bind(library_id)
@@ -398,7 +402,7 @@ pub async fn find_paths_by_library_id(
 /// Find a media item with its library name and type via JOIN.
 pub async fn find_with_library_by_id(
     pool: &SqlitePool,
-    id: i64,
+    id: ItemId,
 ) -> Result<MediaItemWithLibrary, ModelError> {
     sqlx::query_as::<_, MediaItemWithLibrary>(
         "SELECT mi.id, mi.library_id, mi.path, mi.size, mi.mtime, \
@@ -420,7 +424,7 @@ pub async fn find_with_library_by_id(
 /// Parameters for updating size and mtime of a media item.
 #[derive(Debug, Clone)]
 pub struct UpdateSizeMtime {
-    pub id: i64,
+    pub id: ItemId,
     pub size: i64,
     pub mtime: i64,
 }
@@ -462,7 +466,7 @@ pub async fn update_size_mtime(
 /// previously-known file is no longer found on disk.
 pub async fn mark_missing(
     pool: &SqlitePool,
-    id: i64,
+    id: ItemId,
     missing_since: i64,
 ) -> Result<MediaItem, ModelError> {
     let result =
@@ -484,7 +488,7 @@ pub async fn mark_missing(
 /// Clear `missing_since` back to `NULL` (file has reappeared on disk).
 /// Returns the updated row on success, or `MediaItemNotFound` if no row
 /// matches.
-pub async fn clear_missing(pool: &SqlitePool, id: i64) -> Result<MediaItem, ModelError> {
+pub async fn clear_missing(pool: &SqlitePool, id: ItemId) -> Result<MediaItem, ModelError> {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_err(|e| ModelError::DatabaseError(format!("system clock error: {e}")))?
@@ -508,7 +512,7 @@ pub async fn clear_missing(pool: &SqlitePool, id: i64) -> Result<MediaItem, Mode
 /// Parameters for updating a media item's path/size/mtime.
 #[derive(Debug, Clone)]
 pub struct UpdateMediaItem {
-    pub id: i64,
+    pub id: ItemId,
     pub path: String,
     pub size: i64,
     pub mtime: i64,
@@ -541,7 +545,7 @@ pub async fn update(pool: &SqlitePool, params: &UpdateMediaItem) -> Result<Media
 
 /// Delete a media item by its id.
 /// Returns `Ok(())` whether or not a matching row existed.
-pub async fn delete(pool: &SqlitePool, id: i64) -> Result<(), ModelError> {
+pub async fn delete(pool: &SqlitePool, id: ItemId) -> Result<(), ModelError> {
     sqlx::query("DELETE FROM media_items WHERE id = ?1")
         .bind(id)
         .execute(pool)
@@ -555,9 +559,9 @@ pub async fn delete(pool: &SqlitePool, id: i64) -> Result<(), ModelError> {
 #[derive(Debug, Clone)]
 pub struct LinkToSeasonParams {
     /// The media item to link.
-    pub id: i64,
+    pub id: ItemId,
     /// The target season (must reference a valid tv_seasons row).
-    pub season_id: i64,
+    pub season_id: SeasonId,
     /// The episode number within the season.
     pub episode_number: i64,
 }
@@ -608,9 +612,9 @@ pub async fn link_to_season(
 /// Parameters for linking a media item to an album (MAR-018).
 pub struct LinkToAlbumParams {
     /// The media item to link.
-    pub id: i64,
+    pub id: ItemId,
     /// The target album (must reference a valid albums row).
-    pub album_id: i64,
+    pub album_id: AlbumId,
     /// The track number within the album.
     pub track_number: i64,
 }
@@ -658,7 +662,7 @@ pub async fn link_to_album(
 /// (to be added when TV endpoints are built).
 pub async fn find_by_season_id(
     pool: &SqlitePool,
-    season_id: i64,
+    season_id: SeasonId,
 ) -> Result<Vec<MediaItem>, ModelError> {
     sqlx::query_as::<_, MediaItem>(
         "SELECT id, library_id, path, size, mtime, missing_since, season_id, \
@@ -684,7 +688,7 @@ pub async fn find_by_season_id(
 /// (to be added when TV endpoints are built).
 pub async fn find_by_show_id(
     pool: &SqlitePool,
-    show_id: i64,
+    show_id: ShowId,
 ) -> Result<Vec<MediaItem>, ModelError> {
     sqlx::query_as::<_, MediaItem>(
         "SELECT mi.id, mi.library_id, mi.path, mi.size, mi.mtime, \
@@ -778,7 +782,7 @@ pub async fn insert_batch(pool: &SqlitePool, items: &[NewMediaItem]) -> Result<u
 /// transaction so the fsync is amortised across every row.
 pub async fn update_size_mtime_batch(
     pool: &SqlitePool,
-    updates: &[(i64, i64, i64)], // (id, size, mtime)
+    updates: &[(ItemId, i64, i64)], // (id, size, mtime)
 ) -> Result<(), ModelError> {
     if updates.is_empty() {
         return Ok(());
@@ -813,7 +817,7 @@ pub async fn update_size_mtime_batch(
 }
 
 /// Bulk-clear `missing_since` for many media items (files reappeared).
-pub async fn clear_missing_batch(pool: &SqlitePool, ids: &[i64]) -> Result<(), ModelError> {
+pub async fn clear_missing_batch(pool: &SqlitePool, ids: &[ItemId]) -> Result<(), ModelError> {
     if ids.is_empty() {
         return Ok(());
     }
@@ -847,7 +851,7 @@ pub async fn clear_missing_batch(pool: &SqlitePool, ids: &[i64]) -> Result<(), M
 /// Bulk-set `missing_since` for many media items (files gone missing).
 pub async fn mark_missing_batch(
     pool: &SqlitePool,
-    ids: &[i64],
+    ids: &[ItemId],
     missing_since: i64,
 ) -> Result<(), ModelError> {
     if ids.is_empty() {
@@ -879,6 +883,7 @@ pub async fn mark_missing_batch(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::{AlbumId, ItemId, LibraryId, SeasonId, ShowId};
     use crate::models::{
         library, tv_season, tv_show, LibraryType, NewLibrary, NewMediaItem, NewTvSeason, NewTvShow,
     };
@@ -983,7 +988,7 @@ mod tests {
         let err = insert(
             &pool,
             &NewMediaItem {
-                library_id: 999,
+                library_id: LibraryId(999),
                 path: "/some/path.mkv".to_owned(),
                 size: 100_000_000,
                 mtime: t,
@@ -1106,7 +1111,7 @@ mod tests {
     async fn find_by_id_sad_not_found() {
         let pool = test_support::test_pool().await;
 
-        let err = find_by_id(&pool, 99999)
+        let err = find_by_id(&pool, ItemId(99999))
             .await
             .expect_err("should return MediaItemNotFound");
 
@@ -1168,7 +1173,7 @@ mod tests {
     async fn find_by_path_and_library_sad_not_found() {
         let pool = test_support::test_pool().await;
 
-        let err = find_by_path_and_library(&pool, "/nonexistent/path.mkv", 999)
+        let err = find_by_path_and_library(&pool, "/nonexistent/path.mkv", LibraryId(999))
             .await
             .expect_err("should return MediaItemNotFound");
 
@@ -1338,7 +1343,7 @@ mod tests {
         let err = update(
             &pool,
             &UpdateMediaItem {
-                id: 99999,
+                id: ItemId(99999),
                 path: String::new(),
                 size: 100,
                 mtime: t,
@@ -1410,7 +1415,7 @@ mod tests {
         let pool = test_support::test_pool().await;
 
         // Deleting an id that never existed should still return Ok(()).
-        delete(&pool, 99999)
+        delete(&pool, ItemId(99999))
             .await
             .expect("delete of nonexistent id should return Ok");
     }
@@ -1823,9 +1828,9 @@ mod tests {
 
     /// Pre-seeded TV hierarchy -- holds a library, show, and season ready for use.
     struct TvTestContext {
-        library_id: i64,
-        show_id: i64,
-        season_id: i64,
+        library_id: LibraryId,
+        show_id: ShowId,
+        season_id: SeasonId,
         t: i64,
     }
 
@@ -1934,7 +1939,7 @@ mod tests {
         let err = link_to_season(
             &pool,
             &LinkToSeasonParams {
-                id: 99999,
+                id: ItemId(99999),
                 season_id: ctx.season_id,
                 episode_number: 1,
             },
@@ -2200,8 +2205,8 @@ mod tests {
         let err = link_to_album(
             &pool,
             &LinkToAlbumParams {
-                id: 1,
-                album_id: 9999,
+                id: ItemId(1),
+                album_id: AlbumId(9999),
                 track_number: 1,
             },
         )

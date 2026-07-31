@@ -27,6 +27,18 @@ the 4-param borderline (`UpdateLibrary`, `UpdateUser`, `UpdateOverrideParams`,
 `PaginatedItemsParams`, provider test configs) are kept. See
 `docs/adr-compliance-plan.md` for the full ADR-021–027 roadmap.
 
+**ADR-024 state (2026-07-31):** Entity IDs are newtype wrappers in
+`crates/core/src/domain.rs` (exported from `mariner_core`): `LibraryId`,
+`ItemId`, `UserId`, `CollectionId`, `GenreId`, `PersonId`, `ShowId`,
+`SeasonId`, `ArtistId`, `AlbumId`. Each is a `Copy` wrapper over `i64` with
+`From<i64>` / `Display` / `as_i64()` and sqlx Type/Encode/Decode impls
+(defined via the `id_type!` macro). Every model struct, repository signature,
+scanner path, and API handler now uses them; DTOs stay `i64` and convert at
+the boundary via `as_i64()`. Deliberately NOT newtyped: join-row PKs
+(`CollectionItem.id`, `MediaItemGenre.id`, `MediaItemCast.id`,
+`MediaItemCrew.id`) and table PKs without domain meaning (`MediaMetadata.id`,
+`MetadataOverride.id`).
+
 ## Schema design (MAR-003, MAR-005, MAR-006)
 
 **`migrations/20260725000001_initial_schema.sql`:**

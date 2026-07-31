@@ -1,12 +1,13 @@
+use crate::domain::{CollectionId, ItemId, UserId};
 use crate::models::error::ModelError;
 use sqlx::SqlitePool;
 
 /// A user-owned collection (playlist) of media items.
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
 pub struct Collection {
-    pub id: i64,
+    pub id: CollectionId,
     pub name: String,
-    pub owner_user_id: i64,
+    pub owner_user_id: UserId,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -15,7 +16,7 @@ pub struct Collection {
 #[derive(Debug, Clone)]
 pub struct NewCollection {
     pub name: String,
-    pub owner_user_id: i64,
+    pub owner_user_id: UserId,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -24,8 +25,8 @@ pub struct NewCollection {
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
 pub struct CollectionItem {
     pub id: i64,
-    pub collection_id: i64,
-    pub media_item_id: i64,
+    pub collection_id: CollectionId,
+    pub media_item_id: ItemId,
     pub position: i64,
     pub created_at: i64,
 }
@@ -33,8 +34,8 @@ pub struct CollectionItem {
 /// Fields needed to add an item to a collection.
 #[derive(Debug, Clone)]
 pub struct NewCollectionItem {
-    pub collection_id: i64,
-    pub media_item_id: i64,
+    pub collection_id: CollectionId,
+    pub media_item_id: ItemId,
     pub position: i64,
     pub created_at: i64,
 }
@@ -62,7 +63,7 @@ pub async fn insert(pool: &SqlitePool, new: &NewCollection) -> Result<Collection
 }
 
 /// Find a collection by its id.
-pub async fn find_by_id(pool: &SqlitePool, id: i64) -> Result<Collection, ModelError> {
+pub async fn find_by_id(pool: &SqlitePool, id: CollectionId) -> Result<Collection, ModelError> {
     sqlx::query_as::<_, Collection>(
         "SELECT id, name, owner_user_id, created_at, updated_at FROM collections WHERE id = ?1",
     )
@@ -76,7 +77,7 @@ pub async fn find_by_id(pool: &SqlitePool, id: i64) -> Result<Collection, ModelE
 /// Find all collections owned by a given user, ordered by name.
 pub async fn find_by_owner_id(
     pool: &SqlitePool,
-    owner_user_id: i64,
+    owner_user_id: UserId,
 ) -> Result<Vec<Collection>, ModelError> {
     sqlx::query_as::<_, Collection>(
         "SELECT id, name, owner_user_id, created_at, updated_at \
@@ -91,7 +92,11 @@ pub async fn find_by_owner_id(
 /// Update a collection's name, returning the updated row.
 ///
 /// Returns `CollectionNotFound` if no collection with the given id exists.
-pub async fn update_name(pool: &SqlitePool, id: i64, name: &str) -> Result<Collection, ModelError> {
+pub async fn update_name(
+    pool: &SqlitePool,
+    id: CollectionId,
+    name: &str,
+) -> Result<Collection, ModelError> {
     let now = crate::util::now_secs()?;
 
     let rows = sqlx::query("UPDATE collections SET name = ?1, updated_at = ?2 WHERE id = ?3")
@@ -114,7 +119,7 @@ pub async fn update_name(pool: &SqlitePool, id: i64, name: &str) -> Result<Colle
 ///
 /// Succeeds even if the collection does not exist (idempotent).
 /// Collection membership rows are removed via `ON DELETE CASCADE`.
-pub async fn delete(pool: &SqlitePool, id: i64) -> Result<(), ModelError> {
+pub async fn delete(pool: &SqlitePool, id: CollectionId) -> Result<(), ModelError> {
     sqlx::query("DELETE FROM collections WHERE id = ?1")
         .bind(id)
         .execute(pool)
@@ -125,7 +130,10 @@ pub async fn delete(pool: &SqlitePool, id: i64) -> Result<(), ModelError> {
 }
 
 /// Return the number of collections owned by a given user.
-pub async fn count_by_owner_id(pool: &SqlitePool, owner_user_id: i64) -> Result<i64, ModelError> {
+pub async fn count_by_owner_id(
+    pool: &SqlitePool,
+    owner_user_id: UserId,
+) -> Result<i64, ModelError> {
     let row: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM collections WHERE owner_user_id = ?1")
         .bind(owner_user_id)
         .fetch_one(pool)
@@ -165,8 +173,8 @@ pub async fn add_item(
 /// Idempotent — returns `Ok(())` even if the row does not exist.
 pub async fn remove_item(
     pool: &SqlitePool,
-    collection_id: i64,
-    media_item_id: i64,
+    collection_id: CollectionId,
+    media_item_id: ItemId,
 ) -> Result<(), ModelError> {
     sqlx::query("DELETE FROM collection_items WHERE collection_id = ?1 AND media_item_id = ?2")
         .bind(collection_id)
@@ -181,8 +189,8 @@ pub async fn remove_item(
 /// Parameters for updating an item's position in a collection.
 #[derive(Debug, Clone)]
 pub struct UpdateItemPosition {
-    pub collection_id: i64,
-    pub media_item_id: i64,
+    pub collection_id: CollectionId,
+    pub media_item_id: ItemId,
     pub position: i64,
 }
 
@@ -210,7 +218,7 @@ pub async fn update_item_position(
 /// Find all items in a collection, ordered by position.
 pub async fn find_items_by_collection_id(
     pool: &SqlitePool,
-    collection_id: i64,
+    collection_id: CollectionId,
 ) -> Result<Vec<CollectionItem>, ModelError> {
     sqlx::query_as::<_, CollectionItem>(
         "SELECT id, collection_id, media_item_id, position, created_at \
@@ -225,7 +233,7 @@ pub async fn find_items_by_collection_id(
 /// Count the number of items in a collection.
 pub async fn count_items_by_collection_id(
     pool: &SqlitePool,
-    collection_id: i64,
+    collection_id: CollectionId,
 ) -> Result<i64, ModelError> {
     let row: (i64,) =
         sqlx::query_as("SELECT COUNT(*) FROM collection_items WHERE collection_id = ?1")
@@ -249,8 +257,8 @@ pub async fn count_items_by_collection_id(
 /// caller-level validation belongs in the HTTP layer, not the repository.
 pub async fn reorder_items(
     pool: &SqlitePool,
-    collection_id: i64,
-    ordering: &[(i64, i64)],
+    collection_id: CollectionId,
+    ordering: &[(ItemId, i64)],
 ) -> Result<(), ModelError> {
     if ordering.is_empty() {
         return Ok(());
@@ -292,7 +300,7 @@ mod tests {
 
     struct TestContext {
         pool: SqlitePool,
-        user_id: i64,
+        user_id: UserId,
         t: i64,
     }
 
@@ -322,7 +330,7 @@ mod tests {
     }
 
     /// Helper: insert a library and a media item, returning the media_item_id.
-    async fn insert_test_media_item(pool: &SqlitePool, t: i64, suffix: &str) -> i64 {
+    async fn insert_test_media_item(pool: &SqlitePool, t: i64, suffix: &str) -> ItemId {
         let lib = crate::models::library::insert(
             pool,
             &crate::models::NewLibrary {
@@ -380,7 +388,7 @@ mod tests {
         assert_eq!(col.owner_user_id, ctx.user_id);
         assert_eq!(col.created_at, ctx.t);
         assert_eq!(col.updated_at, ctx.t);
-        assert!(col.id > 0);
+        assert!(col.id > CollectionId(0));
 
         // Verify find_by_id round-trips.
         let found = find_by_id(&ctx.pool, col.id).await.expect("find_by_id");
@@ -392,7 +400,9 @@ mod tests {
     async fn find_collection_by_id_not_found() {
         let ctx = setup().await;
 
-        let err = find_by_id(&ctx.pool, 9999).await.expect_err("should fail");
+        let err = find_by_id(&ctx.pool, CollectionId(9999))
+            .await
+            .expect_err("should fail");
 
         assert!(
             matches!(&err, ModelError::CollectionNotFound(id) if id == "9999"),
@@ -487,7 +497,7 @@ mod tests {
     async fn update_nonexistent_collection_returns_not_found() {
         let ctx = setup().await;
 
-        let err = update_name(&ctx.pool, 9999, "Ghost")
+        let err = update_name(&ctx.pool, CollectionId(9999), "Ghost")
             .await
             .expect_err("should fail");
 
@@ -528,7 +538,7 @@ mod tests {
     async fn delete_nonexistent_collection_is_idempotent() {
         let ctx = setup().await;
 
-        let result = delete(&ctx.pool, 9999).await;
+        let result = delete(&ctx.pool, CollectionId(9999)).await;
         assert!(
             result.is_ok(),
             "deleting a non-existent collection is idempotent"
@@ -706,7 +716,7 @@ mod tests {
         .expect("insert collection");
 
         // Removing a non-existent item should not error.
-        let result = remove_item(&ctx.pool, col.id, 9999).await;
+        let result = remove_item(&ctx.pool, col.id, ItemId(9999)).await;
         assert!(
             result.is_ok(),
             "removing a non-existent item should be idempotent"
@@ -734,7 +744,7 @@ mod tests {
             &ctx.pool,
             &UpdateItemPosition {
                 collection_id: col.id,
-                media_item_id: 9999,
+                media_item_id: ItemId(9999),
                 position: 42,
             },
         )

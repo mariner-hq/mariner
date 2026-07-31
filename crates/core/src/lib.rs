@@ -1,10 +1,15 @@
 //! Mariner core: scanning, metadata, library domain model
 
 pub mod config;
+pub mod domain;
 pub mod metadata;
 pub mod models;
 pub mod scanner;
 pub mod util;
+
+pub use domain::{
+    AlbumId, ArtistId, CollectionId, GenreId, ItemId, LibraryId, PersonId, SeasonId, ShowId, UserId,
+};
 
 /// Shared test helpers — in-memory SQLite pool with migrations, `now_secs()`, etc.
 ///
