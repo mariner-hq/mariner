@@ -16,7 +16,7 @@
 use mariner_core::config::Config;
 use mariner_core::domain::LibraryId;
 use mariner_core::models::{self, library, media_item, Library, LibraryType, NewLibrary};
-use mariner_core::scanner::{scan_library, ScanError, ScanLibraryParams, ScanReport};
+use mariner_core::scanner::{ScanError, ScanReport, ScannerService};
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use sqlx::SqlitePool;
 use std::path::{Path, PathBuf};
@@ -268,12 +268,9 @@ async fn benchmark_library(
 
     let start = Instant::now();
 
-    let report = scan_library(ScanLibraryParams {
-        library: lib,
-        root_path: &target.root,
-        pool,
-    })
-    .await?;
+    let report = ScannerService::new(pool.clone())
+        .scan_library(lib, &target.root)
+        .await?;
 
     let elapsed = start.elapsed();
 
@@ -613,13 +610,10 @@ mod tests {
         .await
         .expect("insert library");
 
-        let report = scan_library(ScanLibraryParams {
-            library: &lib,
-            root_path: dir.path(),
-            pool: &pool,
-        })
-        .await
-        .expect("scan should succeed");
+        let report = ScannerService::new(pool.clone())
+            .scan_library(&lib, dir.path())
+            .await
+            .expect("scan should succeed");
 
         assert_eq!(report.files_found, 2, "only .mp4 and .mkv should match");
         assert_eq!(report.files_inserted, 2);
@@ -648,23 +642,17 @@ mod tests {
         .expect("insert library");
 
         // First scan — all files should be inserted.
-        let report1 = scan_library(ScanLibraryParams {
-            library: &lib,
-            root_path: dir.path(),
-            pool: &pool,
-        })
-        .await
-        .expect("first scan");
+        let report1 = ScannerService::new(pool.clone())
+            .scan_library(&lib, dir.path())
+            .await
+            .expect("first scan");
         assert_eq!(report1.files_inserted, 1);
 
         // Second scan — file unchanged, should be skipped.
-        let report2 = scan_library(ScanLibraryParams {
-            library: &lib,
-            root_path: dir.path(),
-            pool: &pool,
-        })
-        .await
-        .expect("second scan");
+        let report2 = ScannerService::new(pool.clone())
+            .scan_library(&lib, dir.path())
+            .await
+            .expect("second scan");
         assert_eq!(report2.files_inserted, 0);
         assert_eq!(report2.files_skipped, 1);
     }
@@ -687,13 +675,10 @@ mod tests {
         .await
         .expect("insert library");
 
-        let report = scan_library(ScanLibraryParams {
-            library: &lib,
-            root_path: dir.path(),
-            pool: &pool,
-        })
-        .await
-        .expect("empty scan should succeed");
+        let report = ScannerService::new(pool.clone())
+            .scan_library(&lib, dir.path())
+            .await
+            .expect("empty scan should succeed");
 
         assert_eq!(report.files_found, 0);
         assert_eq!(report.files_inserted, 0);

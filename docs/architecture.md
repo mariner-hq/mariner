@@ -417,13 +417,13 @@ graph TD
 
 ```mermaid
 flowchart TD
-    START([scan_library called]) --> VALIDATE{root_path.is_dir?}
+    START([ScannerService::scan_library called]) --> VALIDATE{root_path.is_dir?}
     VALIDATE -->|no| ERR([ScanError::InvalidLibraryPath])
     VALIDATE -->|yes| PRELOAD[Preload DB state<br/>HashMap path → ScanPreload]
 
     PRELOAD --> PHASE1
 
-    subgraph PHASE1["Phase 1: Filesystem walk (no DB I/O)"]
+    subgraph PHASE1["Phase 1: Filesystem walk (no DB I/O)<br/>private walker module (ADR-023)"]
         WALK[Iterative DFS with Vec stack<br/>tokio::fs::read_dir<br/>Symlink-loop detection via canonicalize]
         FILTER[Extension filter per library type<br/>Skip hidden files/dirs<br/>Collect ScannedFile structs in Vec]
         WALK --> FILTER

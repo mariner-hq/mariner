@@ -13,4 +13,7 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 [dev-dependencies]
+# Re-open the repository layer for the binary crate's tests (ADR-018):
+# db.rs tests probe tables via repository functions.
+mariner-core = { path = "../core", features = ["test-utils"] }
 tempfile = "3"

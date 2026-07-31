@@ -16,11 +16,15 @@
 //! does not contend with other tasks.
 
 use crate::domain::{ItemId, LibraryId};
-use crate::models::{Library, LibraryType, NewMediaItem, ScanPreload};
+use crate::models::{Library, NewMediaItem, ScanPreload};
+use crate::scanner::walker;
 use sqlx::SqlitePool;
 use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use thiserror::Error;
+
+#[cfg(test)]
+use crate::models::LibraryType;
 
 // ---------------------------------------------------------------------------
 // Public types
@@ -73,38 +77,6 @@ pub struct ScanReport {
     pub issues: Vec<ScanIssue>,
 }
 
-// ---------------------------------------------------------------------------
-// Extension lists
-// ---------------------------------------------------------------------------
-
-/// Video file extensions recognised for `Movie` and `Tv` libraries.
-const VIDEO_EXTENSIONS: &[&str] = &["mp4", "mkv", "avi", "mov", "wmv", "flv", "webm", "m4v"];
-
-/// Audio file extensions recognised for `Music` libraries.
-const AUDIO_EXTENSIONS: &[&str] = &["mp3", "flac", "wav", "aac", "ogg", "wma", "m4a", "opus"];
-
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
-/// Return the list of file extensions that match the given library type.
-fn matching_extensions(library_type: LibraryType) -> &'static [&'static str] {
-    match library_type {
-        LibraryType::Movie | LibraryType::Tv => VIDEO_EXTENSIONS,
-        LibraryType::Music => AUDIO_EXTENSIONS,
-        // `Other` libraries have no automatic extension matching.
-        LibraryType::Other => &[],
-    }
-}
-
-/// Check whether `path` has one of the given extensions (case-insensitive).
-fn has_matching_extension(path: &Path, extensions: &[&str]) -> bool {
-    path.extension()
-        .and_then(|e| e.to_str())
-        .map(|e| extensions.contains(&e.to_lowercase().as_str()))
-        .unwrap_or(false)
-}
-
 /// Produce the current Unix time in seconds, or a `ScanError::DatabaseError`
 /// if the system clock is before the epoch (practically impossible).
 ///
@@ -117,13 +89,6 @@ fn now_secs() -> Result<i64, ScanError> {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .map_err(|e| ScanError::DatabaseError(format!("system clock error: {e}")))
-}
-
-fn record_issue(report: &mut ScanReport, path: &Path, message: String) {
-    report.issues.push(ScanIssue {
-        path: path.to_string_lossy().to_string(),
-        message,
-    });
 }
 
 // ---------------------------------------------------------------------------
@@ -147,429 +112,161 @@ async fn preload_scan_data(
 // Public entry point
 // ---------------------------------------------------------------------------
 
-/// Scan a library's root path, inserting new files and detecting changes.
-///
-/// Uses a **two-phase** approach:
-/// 1. Walk the filesystem, collecting file metadata into an in-memory buffer.
-/// 2. Process the buffer against the preloaded DB state in batched operations.
-///
-/// This decouples filesystem I/O from database I/O and allows bulk INSERT
-/// within a single transaction — eliminating the per-row fsync overhead
-/// that previously dominated first-scan time.
-///
-/// MAR-005 behaviour:
-/// - Files already known with unchanged size/mtime are skipped (counted).
-/// - Files whose size or mtime changed are updated in place (`files_updated`).
-///   Their `media_metadata` rows are **not** touched.
-/// - Previously-known files not found on disk get `missing_since` set
-///   (`files_marked_missing`). They are **not** deleted (ADR-011).
-/// - Files previously marked missing that reappear have `missing_since`
-///   cleared (`files_reappeared`).
-///
-/// A single unreadable file or directory does not abort the whole scan —
-/// issues accumulate in the returned `ScanReport`.
-pub async fn scan_library(params: ScanLibraryParams<'_>) -> Result<ScanReport, ScanError> {
-    // Validate the root path — `is_dir()` already implies existence.
-    if !params.root_path.is_dir() {
-        let reason = if params.root_path.exists() {
-            "not a directory"
-        } else {
-            "does not exist"
-        };
-        return Err(ScanError::InvalidLibraryPath {
-            // Clone: moving library name into the error variant by value.
-            // This is on the error path, so the allocation is irrelevant.
-            library_name: params.library.name.clone(),
-            path: params.root_path.to_string_lossy().to_string(),
-            reason: reason.to_owned(),
-        });
+/// The scanner engine — owns the database pool and drives the two-phase
+/// filesystem scan. Represents exactly one business capability (ADR-027).
+#[derive(Clone)]
+pub struct ScannerService {
+    pool: SqlitePool,
+}
+
+impl ScannerService {
+    /// Create a scanner service backed by the given pool.
+    pub fn new(pool: SqlitePool) -> Self {
+        Self { pool }
     }
 
-    let extensions = matching_extensions(params.library.r#type);
-    let preloaded = preload_scan_data(params.pool, params.library.id).await?;
-    let estimated_capacity = preloaded.len().max(512);
-
-    let mut report = ScanReport {
-        files_found: 0,
-        files_inserted: 0,
-        files_skipped: 0,
-        files_updated: 0,
-        files_marked_missing: 0,
-        files_reappeared: 0,
-        issues: Vec::new(),
-    };
-
-    // ── Phase 1: walk the filesystem, collect file metadata ─────────────
-
-    let mut scanned_files: Vec<ScannedFile> = Vec::with_capacity(estimated_capacity);
-    let mut seen: HashSet<String> = HashSet::with_capacity(estimated_capacity);
-
-    walk_directory(&mut WalkDirectoryParams {
-        root: params.root_path,
-        extensions,
-        scanned_files: &mut scanned_files,
-        seen: &mut seen,
-        report: &mut report,
-    })
-    .await;
-
-    // ── Phase 2: batch-process collected files against DB state ──────────
-
-    let now = now_secs()?;
-    let mut to_insert: Vec<NewMediaItem> = Vec::with_capacity(scanned_files.len());
-    let mut to_update: Vec<(ItemId, i64, i64)> = Vec::new(); // (id, size, mtime)
-    let mut reappeared_ids: Vec<ItemId> = Vec::new();
-
-    for sf in &scanned_files {
-        if let Some(preload) = preloaded.get(&sf.db_path) {
-            // Known file — reappeared?
-            if preload.missing_since.is_some() {
-                reappeared_ids.push(preload.id);
-            }
-            // Changed?
-            if preload.size != sf.size || preload.mtime != sf.mtime {
-                to_update.push((preload.id, sf.size, sf.mtime));
+    /// Scan a library's root path, inserting new files and detecting changes.
+    ///
+    /// Uses a **two-phase** approach:
+    /// 1. Walk the filesystem, collecting file metadata into an in-memory buffer.
+    /// 2. Process the buffer against the preloaded DB state in batched operations.
+    ///
+    /// This decouples filesystem I/O from database I/O and allows bulk INSERT
+    /// within a single transaction — eliminating the per-row fsync overhead
+    /// that previously dominated first-scan time.
+    ///
+    /// MAR-005 behaviour:
+    /// - Files already known with unchanged size/mtime are skipped (counted).
+    /// - Files whose size or mtime changed are updated in place (`files_updated`).
+    ///   Their `media_metadata` rows are **not** touched.
+    /// - Previously-known files not found on disk get `missing_since` set
+    ///   (`files_marked_missing`). They are **not** deleted (ADR-011).
+    /// - Files previously marked missing that reappear have `missing_since`
+    ///   cleared (`files_reappeared`).
+    ///
+    /// A single unreadable file or directory does not abort the whole scan —
+    /// issues accumulate in the returned `ScanReport`.
+    pub async fn scan_library(
+        &self,
+        library: &Library,
+        root_path: &Path,
+    ) -> Result<ScanReport, ScanError> {
+        // Validate the root path — `is_dir()` already implies existence.
+        if !root_path.is_dir() {
+            let reason = if root_path.exists() {
+                "not a directory"
             } else {
-                report.files_skipped += 1;
-            }
-        } else {
-            // New file.
-            to_insert.push(NewMediaItem {
-                library_id: params.library.id,
-                path: sf.db_path.clone(),
-                size: sf.size,
-                mtime: sf.mtime,
-                season_id: None,
-                episode_number: None,
-                album_id: None,
-                track_number: None,
-                created_at: now,
-                updated_at: now,
+                "does not exist"
+            };
+            return Err(ScanError::InvalidLibraryPath {
+                // Clone: moving library name into the error variant by value.
+                // This is on the error path, so the allocation is irrelevant.
+                library_name: library.name.clone(),
+                path: root_path.to_string_lossy().to_string(),
+                reason: reason.to_owned(),
             });
         }
-    }
 
-    // Execute batch operations (each manages its own transaction).
+        let extensions = walker::matching_extensions(library.r#type);
+        let preloaded = preload_scan_data(&self.pool, library.id).await?;
+        let estimated_capacity = preloaded.len().max(512);
 
-    let inserted = crate::models::media_item::insert_batch(params.pool, &to_insert)
-        .await
-        .map_err(|e| ScanError::DatabaseError(e.to_string()))?;
-    report.files_inserted = inserted as usize;
-
-    // Difference between scanned new files and actual rows inserted = duplicates
-    // (should be zero under normal operation, but INSERT OR IGNORE handles races).
-    report.files_skipped += to_insert.len() - (inserted as usize);
-
-    crate::models::media_item::update_size_mtime_batch(params.pool, &to_update)
-        .await
-        .map_err(|e| ScanError::DatabaseError(e.to_string()))?;
-    report.files_updated = to_update.len();
-
-    crate::models::media_item::clear_missing_batch(params.pool, &reappeared_ids)
-        .await
-        .map_err(|e| ScanError::DatabaseError(e.to_string()))?;
-    report.files_reappeared = reappeared_ids.len();
-
-    // Mark files that were in the DB but NOT seen on disk.
-    let mut missing_ids: Vec<ItemId> = Vec::new();
-    for (path, preload) in &preloaded {
-        if !seen.contains(path) && preload.missing_since.is_none() {
-            missing_ids.push(preload.id);
-        }
-    }
-
-    crate::models::media_item::mark_missing_batch(params.pool, &missing_ids, now)
-        .await
-        .map_err(|e| ScanError::DatabaseError(e.to_string()))?;
-    report.files_marked_missing = missing_ids.len();
-
-    Ok(report)
-}
-
-/// Bundled parameters for [`scan_library`].
-pub struct ScanLibraryParams<'a> {
-    pub library: &'a Library,
-    pub root_path: &'a Path,
-    pub pool: &'a SqlitePool,
-}
-
-// ---------------------------------------------------------------------------
-// Two-phase types
-// ---------------------------------------------------------------------------
-
-/// Minimal metadata collected for each file found during a scan.
-/// Buffered in-memory during the walk, then processed in bulk.
-struct ScannedFile {
-    /// The key used for preloaded-HashMap lookup (the file's path as a String).
-    db_path: String,
-    /// File size in bytes.
-    size: i64,
-    /// Modification time as Unix epoch seconds.
-    mtime: i64,
-}
-
-// ---------------------------------------------------------------------------
-// Directory walk
-// ---------------------------------------------------------------------------
-
-/// Bundled parameters for [`walk_directory`].
-struct WalkDirectoryParams<'a> {
-    root: &'a Path,
-    extensions: &'static [&'static str],
-    scanned_files: &'a mut Vec<ScannedFile>,
-    seen: &'a mut HashSet<String>,
-    report: &'a mut ScanReport,
-}
-
-/// Iterative DFS over the filesystem tree. Uses a `Vec`-based stack to
-/// avoid the boxing overhead of recursive async functions, and tracks
-/// canonicalised paths for symlink-only directories to detect loops.
-///
-/// For regular (non-symlink) directories we skip the expensive
-/// `tokio::fs::canonicalize` call — it walks every path component with
-/// individual stat syscalls, which is painful over network filesystems.
-async fn walk_directory(params: &mut WalkDirectoryParams<'_>) {
-    let mut visited: HashSet<PathBuf> = HashSet::new();
-    let mut stack: Vec<PathBuf> = vec![params.root.to_path_buf()];
-
-    while let Some(dir) = stack.pop() {
-        // Only resolve the canonical path if the directory is a symlink.
-        // `symlink_metadata` is a single stat (lstat) — much cheaper than
-        // `canonicalize` (realpath), especially over NFS/SMB.
-        let is_symlink = tokio::fs::symlink_metadata(&dir)
-            .await
-            .map(|m| m.file_type().is_symlink())
-            .unwrap_or(false);
-
-        let loop_key = if is_symlink {
-            match tokio::fs::canonicalize(&dir).await {
-                Ok(c) => c,
-                Err(e) => {
-                    record_issue(
-                        params.report,
-                        &dir,
-                        format!("cannot resolve symlink: {}", e),
-                    );
-                    continue;
-                }
-            }
-        } else {
-            dir.clone()
+        let mut report = ScanReport {
+            files_found: 0,
+            files_inserted: 0,
+            files_skipped: 0,
+            files_updated: 0,
+            files_marked_missing: 0,
+            files_reappeared: 0,
+            issues: Vec::new(),
         };
 
-        if !visited.insert(loop_key) {
-            // Already visited — symlink loop.
-            continue;
-        }
+        // ── Phase 1: walk the filesystem, collect file metadata ─────────────
 
-        let mut entries = match tokio::fs::read_dir(&dir).await {
-            Ok(entries) => entries,
-            Err(e) => {
-                record_issue(params.report, &dir, format!("cannot read directory: {}", e));
-                continue;
-            }
-        };
+        let mut scanned_files: Vec<walker::ScannedFile> = Vec::with_capacity(estimated_capacity);
+        let mut seen: HashSet<String> = HashSet::with_capacity(estimated_capacity);
 
-        loop {
-            let entry = match entries.next_entry().await {
-                Ok(Some(e)) => e,
-                Ok(None) => break,
-                Err(e) => {
-                    record_issue(params.report, &dir, format!("error reading entry: {}", e));
-                    continue;
+        walker::walk_directory(&mut walker::WalkDirectoryParams {
+            root: root_path,
+            extensions,
+            scanned_files: &mut scanned_files,
+            seen: &mut seen,
+            report: &mut report,
+        })
+        .await;
+
+        // ── Phase 2: batch-process collected files against DB state ──────────
+
+        let now = now_secs()?;
+        let mut to_insert: Vec<NewMediaItem> = Vec::with_capacity(scanned_files.len());
+        let mut to_update: Vec<(ItemId, i64, i64)> = Vec::new(); // (id, size, mtime)
+        let mut reappeared_ids: Vec<ItemId> = Vec::new();
+
+        for sf in &scanned_files {
+            if let Some(preload) = preloaded.get(&sf.db_path) {
+                // Known file — reappeared?
+                if preload.missing_since.is_some() {
+                    reappeared_ids.push(preload.id);
                 }
-            };
-
-            handle_entry(&mut HandleEntryParams {
-                entry,
-                stack: &mut stack,
-                extensions: params.extensions,
-                scanned_files: params.scanned_files,
-                seen: params.seen,
-                report: params.report,
-            })
-            .await;
-        }
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Entry handling
-// ---------------------------------------------------------------------------
-
-/// Bundled parameters for [`handle_entry`].
-struct HandleEntryParams<'a> {
-    entry: tokio::fs::DirEntry,
-    stack: &'a mut Vec<PathBuf>,
-    extensions: &'a [&'a str],
-    scanned_files: &'a mut Vec<ScannedFile>,
-    seen: &'a mut HashSet<String>,
-    report: &'a mut ScanReport,
-}
-
-/// Process one `DirEntry`, dispatching to directory or file handling.
-///
-/// Uses `DirEntry::metadata()` (cached from `readdir` on Linux) when
-/// possible to avoid a redundant per-file stat syscall in `handle_file`.
-async fn handle_entry(params: &mut HandleEntryParams<'_>) {
-    let file_name = params.entry.file_name();
-
-    // Skip hidden files/directories (names starting with '.').
-    if file_name.to_string_lossy().starts_with('.') {
-        return;
-    }
-
-    let file_type = match params.entry.file_type().await {
-        Ok(ft) => ft,
-        Err(e) => {
-            record_issue(
-                params.report,
-                &params.entry.path(),
-                format!("cannot determine file type: {}", e),
-            );
-            return;
-        }
-    };
-
-    let path = params.entry.path();
-
-    // Determine whether this entry is a directory, following symlinks.
-    // DirEntry::file_type() does not follow symlinks, so a symlink to a
-    // directory reports is_symlink() == true with is_dir() == false.
-    // Resolve via tokio::fs::metadata (async, follows symlinks) to stay
-    // ADR-016 compliant — sync Path::is_dir()/is_file() can block on
-    // network filesystems.
-    let is_dir = if file_type.is_dir() {
-        true
-    } else if file_type.is_symlink() {
-        tokio::fs::metadata(&path)
-            .await
-            .map(|m| m.is_dir())
-            .unwrap_or(false)
-    } else {
-        false
-    };
-
-    if is_dir {
-        params.stack.push(path);
-        return;
-    }
-
-    // Only process as a media file if it's a regular file or a symlink
-    // to a regular file. Broken symlinks, device nodes, etc. are skipped.
-    let is_file = if file_type.is_file() {
-        true
-    } else if file_type.is_symlink() {
-        tokio::fs::metadata(&path)
-            .await
-            .map(|m| m.is_file())
-            .unwrap_or(false)
-    } else {
-        false
-    };
-
-    if !is_file {
-        return;
-    }
-
-    // Snapshot the DirEntry metadata (cached from readdir on Linux).
-    // Pass it to handle_file to avoid a redundant stat syscall.
-    let entry_metadata = params.entry.metadata().await.ok();
-
-    handle_file(&mut HandleFileParams {
-        path: &path,
-        entry_metadata: entry_metadata.as_ref(),
-        extensions: params.extensions,
-        scanned_files: params.scanned_files,
-        seen: params.seen,
-        report: params.report,
-    })
-    .await;
-}
-
-// ---------------------------------------------------------------------------
-// File processing (collect-only — no DB I/O)
-// ---------------------------------------------------------------------------
-
-/// Bundled parameters for [`handle_file`].
-struct HandleFileParams<'a, 'b> {
-    path: &'a Path,
-    entry_metadata: Option<&'b std::fs::Metadata>,
-    extensions: &'a [&'a str],
-    scanned_files: &'a mut Vec<ScannedFile>,
-    seen: &'a mut HashSet<String>,
-    report: &'a mut ScanReport,
-}
-
-/// Collect metadata for a single media file.
-///
-/// No database operations are performed here — the file metadata is
-/// buffered in `scanned_files` and processed in bulk after the walk
-/// completes. This decouples filesystem I/O from database I/O.
-async fn handle_file(params: &mut HandleFileParams<'_, '_>) {
-    // Extension check — skip non-media files early.
-    if !has_matching_extension(params.path, params.extensions) {
-        return;
-    }
-
-    params.report.files_found += 1;
-
-    let db_path = params.path.to_string_lossy().to_string();
-    // Clone: `HashSet::insert` takes ownership. We need `db_path` in both the
-    // `seen` set (for change-detection below) and the `ScannedFile` struct
-    // (pushed at the end of this function). The String is moved into
-    // ScannedFile, so we clone for the set. On a 10k-file scan with
-    // ~200-byte paths this costs ~2 MB — acceptable for the scanner's
-    // throughput profile.
-    params.seen.insert(db_path.clone());
-
-    // Use the metadata cached from readdir if available, otherwise stat.
-    let metadata = match params.entry_metadata {
-        // Clone: the DirEntry::metadata() result borrows from the readdir
-        // buffer, but we need to return the Metadata by value to escape
-        // that scope. Metadata is ~96 bytes on Linux — cheap to clone.
-        Some(m) => m.clone(),
-        None => match tokio::fs::metadata(params.path).await {
-            Ok(m) => m,
-            Err(e) => {
-                record_issue(
-                    params.report,
-                    params.path,
-                    format!("cannot read metadata: {}", e),
-                );
-                return;
+                // Changed?
+                if preload.size != sf.size || preload.mtime != sf.mtime {
+                    to_update.push((preload.id, sf.size, sf.mtime));
+                } else {
+                    report.files_skipped += 1;
+                }
+            } else {
+                // New file.
+                to_insert.push(NewMediaItem {
+                    library_id: library.id,
+                    path: sf.db_path.clone(),
+                    size: sf.size,
+                    mtime: sf.mtime,
+                    season_id: None,
+                    episode_number: None,
+                    album_id: None,
+                    track_number: None,
+                    created_at: now,
+                    updated_at: now,
+                });
             }
-        },
-    };
-
-    let size = metadata.len() as i64;
-    let mtime = match metadata.modified() {
-        Ok(time) => match time.duration_since(std::time::UNIX_EPOCH) {
-            Ok(d) => d.as_secs() as i64,
-            Err(e) => {
-                record_issue(
-                    params.report,
-                    params.path,
-                    format!("cannot convert modification time: {}", e),
-                );
-                return;
-            }
-        },
-        Err(e) => {
-            record_issue(
-                params.report,
-                params.path,
-                format!("cannot read modification time: {}", e),
-            );
-            return;
         }
-    };
 
-    params.scanned_files.push(ScannedFile {
-        db_path,
-        size,
-        mtime,
-    });
+        // Execute batch operations (each manages its own transaction).
+
+        let inserted = crate::models::media_item::insert_batch(&self.pool, &to_insert)
+            .await
+            .map_err(|e| ScanError::DatabaseError(e.to_string()))?;
+        report.files_inserted = inserted as usize;
+
+        // Difference between scanned new files and actual rows inserted = duplicates
+        // (should be zero under normal operation, but INSERT OR IGNORE handles races).
+        report.files_skipped += to_insert.len() - (inserted as usize);
+
+        crate::models::media_item::update_size_mtime_batch(&self.pool, &to_update)
+            .await
+            .map_err(|e| ScanError::DatabaseError(e.to_string()))?;
+        report.files_updated = to_update.len();
+
+        crate::models::media_item::clear_missing_batch(&self.pool, &reappeared_ids)
+            .await
+            .map_err(|e| ScanError::DatabaseError(e.to_string()))?;
+        report.files_reappeared = reappeared_ids.len();
+
+        // Mark files that were in the DB but NOT seen on disk.
+        let mut missing_ids: Vec<ItemId> = Vec::new();
+        for (path, preload) in &preloaded {
+            if !seen.contains(path) && preload.missing_since.is_none() {
+                missing_ids.push(preload.id);
+            }
+        }
+
+        crate::models::media_item::mark_missing_batch(&self.pool, &missing_ids, now)
+            .await
+            .map_err(|e| ScanError::DatabaseError(e.to_string()))?;
+        report.files_marked_missing = missing_ids.len();
+
+        Ok(report)
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -641,13 +338,10 @@ mod tests {
         // No extension.
         touch(&dir.path().join("README"));
 
-        let report = scan_library(ScanLibraryParams {
-            library: &lib,
-            root_path: dir.path(),
-            pool: &pool,
-        })
-        .await
-        .expect("scan should succeed");
+        let report = ScannerService::new(pool.clone())
+            .scan_library(&lib, dir.path())
+            .await
+            .expect("scan should succeed");
 
         assert_eq!(report.files_found, 2, "only .mp4 and .mkv match");
         assert_eq!(report.files_inserted, 2);
@@ -669,13 +363,10 @@ mod tests {
         touch(&dir.path().join("video.mp4")); // Should be ignored.
         touch(&dir.path().join("doc.pdf")); // Should be ignored.
 
-        let report = scan_library(ScanLibraryParams {
-            library: &lib,
-            root_path: dir.path(),
-            pool: &pool,
-        })
-        .await
-        .expect("scan should succeed");
+        let report = ScannerService::new(pool.clone())
+            .scan_library(&lib, dir.path())
+            .await
+            .expect("scan should succeed");
 
         assert_eq!(report.files_found, 2);
         assert_eq!(report.files_inserted, 2);
@@ -691,13 +382,10 @@ mod tests {
         touch(&dir.path().join("anything.mp4"));
         touch(&dir.path().join("data.bin"));
 
-        let report = scan_library(ScanLibraryParams {
-            library: &lib,
-            root_path: dir.path(),
-            pool: &pool,
-        })
-        .await
-        .expect("scan should succeed");
+        let report = ScannerService::new(pool.clone())
+            .scan_library(&lib, dir.path())
+            .await
+            .expect("scan should succeed");
 
         assert_eq!(report.files_found, 0);
         assert_eq!(report.files_inserted, 0);
@@ -723,13 +411,10 @@ mod tests {
         fs::create_dir(&hidden_dir).expect("create hidden dir");
         touch(&hidden_dir.join("inside.mkv"));
 
-        let report = scan_library(ScanLibraryParams {
-            library: &lib,
-            root_path: dir.path(),
-            pool: &pool,
-        })
-        .await
-        .expect("scan should succeed");
+        let report = ScannerService::new(pool.clone())
+            .scan_library(&lib, dir.path())
+            .await
+            .expect("scan should succeed");
 
         assert_eq!(report.files_found, 1, "only the visible file");
         assert_eq!(report.files_inserted, 1);
@@ -750,24 +435,18 @@ mod tests {
         touch(&dir.path().join("movie.mkv"));
 
         // First scan — inserts both files.
-        let report1 = scan_library(ScanLibraryParams {
-            library: &lib,
-            root_path: dir.path(),
-            pool: &pool,
-        })
-        .await
-        .expect("first scan");
+        let report1 = ScannerService::new(pool.clone())
+            .scan_library(&lib, dir.path())
+            .await
+            .expect("first scan");
         assert_eq!(report1.files_inserted, 2);
         assert_eq!(report1.files_skipped, 0);
 
         // Second scan — both should be skipped (unchanged).
-        let report2 = scan_library(ScanLibraryParams {
-            library: &lib,
-            root_path: dir.path(),
-            pool: &pool,
-        })
-        .await
-        .expect("second scan");
+        let report2 = ScannerService::new(pool.clone())
+            .scan_library(&lib, dir.path())
+            .await
+            .expect("second scan");
         assert_eq!(report2.files_found, 2, "both still found on disk");
         assert_eq!(report2.files_inserted, 0, "no new inserts");
         assert_eq!(report2.files_skipped, 2, "both unchanged");
@@ -791,13 +470,10 @@ mod tests {
         touch(&movie_path);
 
         // First scan inserts.
-        let report1 = scan_library(ScanLibraryParams {
-            library: &lib,
-            root_path: dir.path(),
-            pool: &pool,
-        })
-        .await
-        .expect("first scan");
+        let report1 = ScannerService::new(pool.clone())
+            .scan_library(&lib, dir.path())
+            .await
+            .expect("first scan");
         assert_eq!(report1.files_inserted, 1);
 
         // Capture the item's updated_at from the DB.
@@ -814,13 +490,10 @@ mod tests {
         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
 
         // Second scan — file unchanged.
-        let report2 = scan_library(ScanLibraryParams {
-            library: &lib,
-            root_path: dir.path(),
-            pool: &pool,
-        })
-        .await
-        .expect("second scan");
+        let report2 = ScannerService::new(pool.clone())
+            .scan_library(&lib, dir.path())
+            .await
+            .expect("second scan");
         assert_eq!(report2.files_skipped, 1);
         assert_eq!(report2.files_updated, 0);
 
@@ -854,13 +527,10 @@ mod tests {
         touch(&movie_path);
 
         // First scan inserts.
-        let report1 = scan_library(ScanLibraryParams {
-            library: &lib,
-            root_path: dir.path(),
-            pool: &pool,
-        })
-        .await
-        .expect("first scan");
+        let report1 = ScannerService::new(pool.clone())
+            .scan_library(&lib, dir.path())
+            .await
+            .expect("first scan");
         assert_eq!(report1.files_inserted, 1);
 
         // Retrieve the item id.
@@ -903,13 +573,10 @@ mod tests {
         touch_with_size(&movie_path, 2048);
 
         // Second scan — should detect change.
-        let report2 = scan_library(ScanLibraryParams {
-            library: &lib,
-            root_path: dir.path(),
-            pool: &pool,
-        })
-        .await
-        .expect("second scan");
+        let report2 = ScannerService::new(pool.clone())
+            .scan_library(&lib, dir.path())
+            .await
+            .expect("second scan");
         assert_eq!(
             report2.files_updated, 1,
             "file should be flagged as updated"
@@ -970,13 +637,10 @@ mod tests {
         perms.set_mode(0o000);
         fs::set_permissions(&bad_dir, perms).expect("set permissions");
 
-        let report = scan_library(ScanLibraryParams {
-            library: &lib,
-            root_path: dir.path(),
-            pool: &pool,
-        })
-        .await
-        .expect("scan should complete despite unreadable dir");
+        let report = ScannerService::new(pool.clone())
+            .scan_library(&lib, dir.path())
+            .await
+            .expect("scan should complete despite unreadable dir");
 
         assert_eq!(report.files_found, 1, "only found the good file");
         assert_eq!(report.files_inserted, 1);
@@ -1007,20 +671,14 @@ mod tests {
         touch(&dir.path().join("shared.mkv"));
 
         // Both libraries scan the same directory.
-        let report_a = scan_library(ScanLibraryParams {
-            library: &lib_a,
-            root_path: dir.path(),
-            pool: &pool,
-        })
-        .await
-        .expect("scan A");
-        let report_b = scan_library(ScanLibraryParams {
-            library: &lib_b,
-            root_path: dir.path(),
-            pool: &pool,
-        })
-        .await
-        .expect("scan B");
+        let report_a = ScannerService::new(pool.clone())
+            .scan_library(&lib_a, dir.path())
+            .await
+            .expect("scan A");
+        let report_b = ScannerService::new(pool.clone())
+            .scan_library(&lib_b, dir.path())
+            .await
+            .expect("scan B");
 
         assert_eq!(report_a.files_inserted, 1);
         assert_eq!(report_b.files_inserted, 1);
@@ -1055,13 +713,10 @@ mod tests {
         touch(&movie_path);
 
         // First scan inserts.
-        scan_library(ScanLibraryParams {
-            library: &lib,
-            root_path: dir.path(),
-            pool: &pool,
-        })
-        .await
-        .expect("first scan");
+        ScannerService::new(pool.clone())
+            .scan_library(&lib, dir.path())
+            .await
+            .expect("first scan");
 
         let item = crate::models::media_item::find_by_path_and_library(
             &pool,
@@ -1098,13 +753,10 @@ mod tests {
         fs::remove_file(&movie_path).expect("remove file");
 
         // Second scan — should mark as missing.
-        let report2 = scan_library(ScanLibraryParams {
-            library: &lib,
-            root_path: dir.path(),
-            pool: &pool,
-        })
-        .await
-        .expect("second scan");
+        let report2 = ScannerService::new(pool.clone())
+            .scan_library(&lib, dir.path())
+            .await
+            .expect("second scan");
         assert_eq!(report2.files_marked_missing, 1, "one file marked missing");
         assert_eq!(report2.files_inserted, 0, "no inserts");
         assert_eq!(report2.files_skipped, 0, "no skips");
@@ -1143,25 +795,19 @@ mod tests {
         touch(&movie_path);
 
         // First scan inserts.
-        scan_library(ScanLibraryParams {
-            library: &lib,
-            root_path: dir.path(),
-            pool: &pool,
-        })
-        .await
-        .expect("first scan");
+        ScannerService::new(pool.clone())
+            .scan_library(&lib, dir.path())
+            .await
+            .expect("first scan");
 
         // Remove the file.
         fs::remove_file(&movie_path).expect("remove file");
 
         // Second scan — marks as missing.
-        let report2 = scan_library(ScanLibraryParams {
-            library: &lib,
-            root_path: dir.path(),
-            pool: &pool,
-        })
-        .await
-        .expect("second scan");
+        let report2 = ScannerService::new(pool.clone())
+            .scan_library(&lib, dir.path())
+            .await
+            .expect("second scan");
         assert_eq!(report2.files_marked_missing, 1);
 
         // Recreate the file with different content to guarantee changed
@@ -1170,13 +816,10 @@ mod tests {
             .expect("write reappeared file");
 
         // Third scan — should reappear.
-        let report3 = scan_library(ScanLibraryParams {
-            library: &lib,
-            root_path: dir.path(),
-            pool: &pool,
-        })
-        .await
-        .expect("third scan");
+        let report3 = ScannerService::new(pool.clone())
+            .scan_library(&lib, dir.path())
+            .await
+            .expect("third scan");
         assert_eq!(report3.files_reappeared, 1, "file reappeared");
         assert_eq!(report3.files_updated, 1, "size/mtime changed so updated");
 
@@ -1203,13 +846,10 @@ mod tests {
         let pool = test_support::test_pool().await;
         let lib = create_library(&pool, "Movies", LibraryType::Movie).await;
 
-        let err = scan_library(ScanLibraryParams {
-            library: &lib,
-            root_path: Path::new("/this/path/does/not/exist"),
-            pool: &pool,
-        })
-        .await
-        .expect_err("should fail");
+        let err = ScannerService::new(pool.clone())
+            .scan_library(&lib, Path::new("/this/path/does/not/exist"))
+            .await
+            .expect_err("should fail");
 
         assert!(
             matches!(&err, ScanError::InvalidLibraryPath { .. }),
@@ -1229,13 +869,10 @@ mod tests {
         let file_path = dir.path().join("not_a_dir.mkv");
         touch(&file_path);
 
-        let err = scan_library(ScanLibraryParams {
-            library: &lib,
-            root_path: &file_path,
-            pool: &pool,
-        })
-        .await
-        .expect_err("should fail");
+        let err = ScannerService::new(pool.clone())
+            .scan_library(&lib, &file_path)
+            .await
+            .expect_err("should fail");
 
         assert!(
             matches!(&err, ScanError::InvalidLibraryPath { .. }),
@@ -1264,13 +901,10 @@ mod tests {
         symlink(&b, a.join("link_to_b")).expect("symlink a -> b");
         symlink(&a, b.join("link_to_a")).expect("symlink b -> a");
 
-        let report = scan_library(ScanLibraryParams {
-            library: &lib,
-            root_path: dir.path(),
-            pool: &pool,
-        })
-        .await
-        .expect("scan should not loop");
+        let report = ScannerService::new(pool.clone())
+            .scan_library(&lib, dir.path())
+            .await
+            .expect("scan should not loop");
 
         assert_eq!(report.files_found, 1, "only the real file");
         assert_eq!(report.files_inserted, 1);
@@ -1297,13 +931,10 @@ mod tests {
         let link_name = dir.path().join("nas_mount");
         symlink(real_dir.path(), &link_name).expect("symlink to real dir");
 
-        let report = scan_library(ScanLibraryParams {
-            library: &lib,
-            root_path: dir.path(),
-            pool: &pool,
-        })
-        .await
-        .expect("scan should succeed");
+        let report = ScannerService::new(pool.clone())
+            .scan_library(&lib, dir.path())
+            .await
+            .expect("scan should succeed");
 
         assert_eq!(
             report.files_found, 1,

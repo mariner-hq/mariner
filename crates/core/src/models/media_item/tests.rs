@@ -1,0 +1,1447 @@
+use crate::models::error::ModelError;
+use sqlx::SqlitePool;
+
+use super::*;
+use crate::domain::{AlbumId, ItemId, LibraryId, SeasonId, ShowId};
+use crate::models::{
+    library, tv_season, tv_show, LibraryType, NewLibrary, NewMediaItem, NewTvSeason, NewTvShow,
+};
+use crate::test_support;
+
+// ------------------------------------------------------------------
+// insert
+// ------------------------------------------------------------------
+
+#[tokio::test]
+async fn insert_media_item_linked_to_library() {
+    let pool = test_support::test_pool().await;
+    let t = test_support::now_secs();
+
+    let lib = library::insert(
+        &pool,
+        &NewLibrary {
+            name: "TV Shows".to_owned(),
+            r#type: LibraryType::Tv,
+            created_at: t,
+            updated_at: t,
+        },
+    )
+    .await
+    .expect("insert library");
+
+    let item = insert(
+        &pool,
+        &NewMediaItem {
+            library_id: lib.id,
+            path: "/tv/s01e01.mkv".to_owned(),
+            size: 1_500_000_000,
+            mtime: t,
+            season_id: None,
+            episode_number: None,
+            album_id: None,
+            track_number: None,
+            created_at: t,
+            updated_at: t,
+        },
+    )
+    .await
+    .expect("insert media item");
+
+    let joined = find_with_library_by_id(&pool, item.id)
+        .await
+        .expect("find media item with library");
+
+    assert_eq!(joined.path, "/tv/s01e01.mkv");
+    assert_eq!(joined.library_name, "TV Shows");
+    assert_eq!(joined.library_type, "tv");
+}
+
+#[tokio::test]
+async fn duplicate_library_id_path_is_rejected() {
+    let pool = test_support::test_pool().await;
+    let t = test_support::now_secs();
+
+    let lib = library::insert(
+        &pool,
+        &NewLibrary {
+            name: "Music".to_owned(),
+            r#type: LibraryType::Music,
+            created_at: t,
+            updated_at: t,
+        },
+    )
+    .await
+    .expect("insert library");
+
+    let new_item = NewMediaItem {
+        library_id: lib.id,
+        path: "/music/track.flac".to_owned(),
+        size: 50_000_000,
+        mtime: t,
+        season_id: None,
+        episode_number: None,
+        album_id: None,
+        track_number: None,
+        created_at: t,
+        updated_at: t,
+    };
+
+    insert(&pool, &new_item).await.expect("first insert");
+
+    let err = insert(&pool, &new_item)
+        .await
+        .expect_err("duplicate should be rejected");
+
+    let msg = err.to_string().to_lowercase();
+    assert!(
+        msg.contains("unique") || msg.contains("constraint"),
+        "expected unique/constraint error, got: {err}"
+    );
+}
+
+#[tokio::test]
+async fn nonexistent_library_id_is_rejected() {
+    let pool = test_support::test_pool().await;
+    let t = test_support::now_secs();
+
+    let err = insert(
+        &pool,
+        &NewMediaItem {
+            library_id: LibraryId(999),
+            path: "/some/path.mkv".to_owned(),
+            size: 100_000_000,
+            mtime: t,
+            season_id: None,
+            episode_number: None,
+            album_id: None,
+            track_number: None,
+            created_at: t,
+            updated_at: t,
+        },
+    )
+    .await
+    .expect_err("should fail FK constraint");
+
+    let msg = err.to_string().to_lowercase();
+    assert!(
+        msg.contains("foreign") || msg.contains("constraint"),
+        "expected foreign key constraint error, got: {err}"
+    );
+}
+
+/// Two different libraries scanning the same path should each get their
+/// own independent `media_items` row (the UNIQUE constraint is on
+/// `(library_id, path)`, not `path` alone).
+#[tokio::test]
+async fn same_path_different_libraries_dont_conflict() {
+    let pool = test_support::test_pool().await;
+    let t = test_support::now_secs();
+
+    let lib_a = library::insert(
+        &pool,
+        &NewLibrary {
+            name: "HD Movies".to_owned(),
+            r#type: LibraryType::Movie,
+            created_at: t,
+            updated_at: t,
+        },
+    )
+    .await
+    .expect("insert library A");
+
+    let lib_b = library::insert(
+        &pool,
+        &NewLibrary {
+            name: "4K Movies".to_owned(),
+            r#type: LibraryType::Movie,
+            created_at: t,
+            updated_at: t,
+        },
+    )
+    .await
+    .expect("insert library B");
+
+    // Same file path in both libraries.
+    let item_a = insert(
+        &pool,
+        &NewMediaItem {
+            library_id: lib_a.id,
+            path: "/movies/the_movie.mkv".to_owned(),
+            size: 1_000_000_000,
+            mtime: t,
+            season_id: None,
+            episode_number: None,
+            album_id: None,
+            track_number: None,
+            created_at: t,
+            updated_at: t,
+        },
+    )
+    .await
+    .expect("insert in library A");
+
+    let item_b = insert(
+        &pool,
+        &NewMediaItem {
+            library_id: lib_b.id,
+            path: "/movies/the_movie.mkv".to_owned(),
+            size: 1_000_000_000,
+            mtime: t,
+            season_id: None,
+            episode_number: None,
+            album_id: None,
+            track_number: None,
+            created_at: t,
+            updated_at: t,
+        },
+    )
+    .await
+    .expect("insert in library B");
+
+    // Each item has its own id.
+    assert_ne!(
+        item_a.id, item_b.id,
+        "same path in different libraries should produce distinct rows"
+    );
+
+    // Each belongs to the correct library.
+    assert_eq!(item_a.library_id, lib_a.id);
+    assert_eq!(item_b.library_id, lib_b.id);
+
+    // Each library's item list is independent.
+    let items_a = find_by_library_id(&pool, lib_a.id)
+        .await
+        .expect("library A items");
+    assert_eq!(items_a.len(), 1);
+    assert_eq!(items_a[0].id, item_a.id);
+
+    let items_b = find_by_library_id(&pool, lib_b.id)
+        .await
+        .expect("library B items");
+    assert_eq!(items_b.len(), 1);
+    assert_eq!(items_b[0].id, item_b.id);
+}
+
+// ------------------------------------------------------------------
+// find_by_id
+// ------------------------------------------------------------------
+
+#[tokio::test]
+async fn find_by_id_sad_not_found() {
+    let pool = test_support::test_pool().await;
+
+    let err = find_by_id(&pool, ItemId(99999))
+        .await
+        .expect_err("should return MediaItemNotFound");
+
+    assert!(
+        matches!(&err, ModelError::MediaItemNotFound(_)),
+        "expected MediaItemNotFound, got: {err}"
+    );
+}
+
+// ------------------------------------------------------------------
+// find_by_path_and_library
+// ------------------------------------------------------------------
+
+#[tokio::test]
+async fn find_by_path_and_library_happy() {
+    let pool = test_support::test_pool().await;
+    let t = test_support::now_secs();
+
+    let lib = library::insert(
+        &pool,
+        &NewLibrary {
+            name: "Movies".to_owned(),
+            r#type: LibraryType::Movie,
+            created_at: t,
+            updated_at: t,
+        },
+    )
+    .await
+    .expect("insert library");
+
+    let item = insert(
+        &pool,
+        &NewMediaItem {
+            library_id: lib.id,
+            path: "/movies/test.mkv".to_owned(),
+            size: 1_000_000_000,
+            mtime: t,
+            season_id: None,
+            episode_number: None,
+            album_id: None,
+            track_number: None,
+            created_at: t,
+            updated_at: t,
+        },
+    )
+    .await
+    .expect("insert media item");
+
+    let found = find_by_path_and_library(&pool, "/movies/test.mkv", lib.id)
+        .await
+        .expect("should find by path and library");
+
+    assert_eq!(found.id, item.id);
+    assert_eq!(found.path, "/movies/test.mkv");
+    assert_eq!(found.library_id, lib.id);
+}
+
+#[tokio::test]
+async fn find_by_path_and_library_sad_not_found() {
+    let pool = test_support::test_pool().await;
+
+    let err = find_by_path_and_library(&pool, "/nonexistent/path.mkv", LibraryId(999))
+        .await
+        .expect_err("should return MediaItemNotFound");
+
+    assert!(
+        matches!(&err, ModelError::MediaItemNotFound(_)),
+        "expected MediaItemNotFound, got: {err}"
+    );
+}
+
+// ------------------------------------------------------------------
+// find_by_library_id
+// ------------------------------------------------------------------
+
+#[tokio::test]
+async fn find_by_library_id_happy() {
+    let pool = test_support::test_pool().await;
+    let t = test_support::now_secs();
+
+    let lib = library::insert(
+        &pool,
+        &NewLibrary {
+            name: "Music".to_owned(),
+            r#type: LibraryType::Music,
+            created_at: t,
+            updated_at: t,
+        },
+    )
+    .await
+    .expect("insert library");
+
+    // Insert two items.
+    insert(
+        &pool,
+        &NewMediaItem {
+            library_id: lib.id,
+            path: "/music/a_track.flac".to_owned(),
+            size: 10_000_000,
+            mtime: t,
+            season_id: None,
+            episode_number: None,
+            album_id: None,
+            track_number: None,
+            created_at: t,
+            updated_at: t,
+        },
+    )
+    .await
+    .expect("insert first media item");
+
+    insert(
+        &pool,
+        &NewMediaItem {
+            library_id: lib.id,
+            path: "/music/b_track.flac".to_owned(),
+            size: 20_000_000,
+            mtime: t,
+            season_id: None,
+            episode_number: None,
+            album_id: None,
+            track_number: None,
+            created_at: t,
+            updated_at: t,
+        },
+    )
+    .await
+    .expect("insert second media item");
+
+    let items = find_by_library_id(&pool, lib.id)
+        .await
+        .expect("should find items");
+
+    assert_eq!(items.len(), 2);
+    // ORDER BY path — a_track before b_track.
+    assert_eq!(items[0].path, "/music/a_track.flac");
+    assert_eq!(items[1].path, "/music/b_track.flac");
+}
+
+#[tokio::test]
+async fn find_by_library_id_sad_empty() {
+    let pool = test_support::test_pool().await;
+    let t = test_support::now_secs();
+
+    let lib = library::insert(
+        &pool,
+        &NewLibrary {
+            name: "Empty".to_owned(),
+            r#type: LibraryType::Movie,
+            created_at: t,
+            updated_at: t,
+        },
+    )
+    .await
+    .expect("insert library");
+
+    let items = find_by_library_id(&pool, lib.id)
+        .await
+        .expect("should return empty vec, not error");
+
+    assert!(items.is_empty());
+}
+
+// ------------------------------------------------------------------
+// update
+// ------------------------------------------------------------------
+
+#[tokio::test]
+async fn update_happy() {
+    let pool = test_support::test_pool().await;
+    let t = test_support::now_secs();
+
+    let lib = library::insert(
+        &pool,
+        &NewLibrary {
+            name: "Movies".to_owned(),
+            r#type: LibraryType::Movie,
+            created_at: t,
+            updated_at: t,
+        },
+    )
+    .await
+    .expect("insert library");
+
+    let item = insert(
+        &pool,
+        &NewMediaItem {
+            library_id: lib.id,
+            path: "/movies/update_test.mkv".to_owned(),
+            size: 500_000_000,
+            mtime: t,
+            season_id: None,
+            episode_number: None,
+            album_id: None,
+            track_number: None,
+            created_at: t,
+            updated_at: t,
+        },
+    )
+    .await
+    .expect("insert media item");
+
+    let new_size = 600_000_000;
+    let new_mtime = t + 3600;
+
+    let updated = update(
+        &pool,
+        &UpdateMediaItem {
+            id: item.id,
+            path: item.path.clone(),
+            size: new_size,
+            mtime: new_mtime,
+        },
+    )
+    .await
+    .expect("update should succeed");
+
+    assert_eq!(updated.id, item.id);
+    assert_eq!(updated.size, new_size);
+    assert_eq!(updated.mtime, new_mtime);
+    assert!(updated.updated_at >= t, "updated_at should be refreshed");
+}
+
+#[tokio::test]
+async fn update_sad_not_found() {
+    let pool = test_support::test_pool().await;
+    let t = test_support::now_secs();
+
+    let err = update(
+        &pool,
+        &UpdateMediaItem {
+            id: ItemId(99999),
+            path: String::new(),
+            size: 100,
+            mtime: t,
+        },
+    )
+    .await
+    .expect_err("should return MediaItemNotFound");
+
+    assert!(
+        matches!(&err, ModelError::MediaItemNotFound(_)),
+        "expected MediaItemNotFound, got: {err}"
+    );
+}
+
+// ------------------------------------------------------------------
+// delete
+// ------------------------------------------------------------------
+
+#[tokio::test]
+async fn delete_happy() {
+    let pool = test_support::test_pool().await;
+    let t = test_support::now_secs();
+
+    let lib = library::insert(
+        &pool,
+        &NewLibrary {
+            name: "Movies".to_owned(),
+            r#type: LibraryType::Movie,
+            created_at: t,
+            updated_at: t,
+        },
+    )
+    .await
+    .expect("insert library");
+
+    let item = insert(
+        &pool,
+        &NewMediaItem {
+            library_id: lib.id,
+            path: "/movies/delete_me.mkv".to_owned(),
+            size: 300_000_000,
+            mtime: t,
+            season_id: None,
+            episode_number: None,
+            album_id: None,
+            track_number: None,
+            created_at: t,
+            updated_at: t,
+        },
+    )
+    .await
+    .expect("insert media item");
+
+    delete(&pool, item.id).await.expect("delete should succeed");
+
+    // Verify it's gone.
+    let err = find_by_id(&pool, item.id)
+        .await
+        .expect_err("item should be gone");
+
+    assert!(
+        matches!(&err, ModelError::MediaItemNotFound(_)),
+        "expected MediaItemNotFound, got: {err}"
+    );
+}
+
+#[tokio::test]
+async fn delete_sad_nonexistent() {
+    let pool = test_support::test_pool().await;
+
+    // Deleting an id that never existed should still return Ok(()).
+    delete(&pool, ItemId(99999))
+        .await
+        .expect("delete of nonexistent id should return Ok");
+}
+
+// ------------------------------------------------------------------
+// search_by_title / count_search_by_title
+// ------------------------------------------------------------------
+
+#[tokio::test]
+async fn search_by_title_finds_substring_match() {
+    let pool = test_support::test_pool().await;
+    let t = test_support::now_secs();
+
+    let lib = library::insert(
+        &pool,
+        &NewLibrary {
+            name: "Search Movies".to_owned(),
+            r#type: LibraryType::Movie,
+            created_at: t,
+            updated_at: t,
+        },
+    )
+    .await
+    .expect("insert library");
+
+    let item = insert(
+        &pool,
+        &NewMediaItem {
+            library_id: lib.id,
+            path: "/movies/found.mkv".to_owned(),
+            size: 1_000_000_000,
+            mtime: t,
+            season_id: None,
+            episode_number: None,
+            album_id: None,
+            track_number: None,
+            created_at: t,
+            updated_at: t,
+        },
+    )
+    .await
+    .expect("insert item");
+
+    crate::models::media_metadata::insert(
+        &pool,
+        &crate::models::NewMediaMetadata {
+            media_item_id: item.id,
+            title: "Example Title".to_owned(),
+            year: Some(2010),
+            runtime: Some(148),
+            overview: None,
+            poster_url: None,
+            provider_id: None,
+            provider: None,
+            release_date: None,
+            vote_average: None,
+            vote_count: None,
+            created_at: t,
+            updated_at: t,
+        },
+    )
+    .await
+    .expect("insert metadata");
+
+    // Substring match
+    let results = search_by_title(
+        &pool,
+        &SearchByTitle {
+            query: "incept",
+            media_type: None,
+            offset: 0,
+            limit: 20,
+        },
+    )
+    .await
+    .expect("search");
+    assert_eq!(results.len(), 1);
+    assert_eq!(results[0].id, item.id);
+
+    // No match
+    let empty = search_by_title(
+        &pool,
+        &SearchByTitle {
+            query: "zzzznomatch",
+            media_type: None,
+            offset: 0,
+            limit: 20,
+        },
+    )
+    .await
+    .expect("search");
+    assert!(empty.is_empty());
+}
+
+#[tokio::test]
+async fn search_by_title_respects_type_filter() {
+    let pool = test_support::test_pool().await;
+    let t = test_support::now_secs();
+
+    // Movie library
+    let movie_lib = library::insert(
+        &pool,
+        &NewLibrary {
+            name: "Filter Movies".to_owned(),
+            r#type: LibraryType::Movie,
+            created_at: t,
+            updated_at: t,
+        },
+    )
+    .await
+    .expect("insert movie lib");
+
+    // TV library
+    let tv_lib = library::insert(
+        &pool,
+        &NewLibrary {
+            name: "Filter TV".to_owned(),
+            r#type: LibraryType::Tv,
+            created_at: t,
+            updated_at: t,
+        },
+    )
+    .await
+    .expect("insert tv lib");
+
+    let movie_item = insert(
+        &pool,
+        &NewMediaItem {
+            library_id: movie_lib.id,
+            path: "/movies/shared_title.mkv".to_owned(),
+            size: 1_000_000_000,
+            mtime: t,
+            season_id: None,
+            episode_number: None,
+            album_id: None,
+            track_number: None,
+            created_at: t,
+            updated_at: t,
+        },
+    )
+    .await
+    .expect("insert movie item");
+
+    let tv_item = insert(
+        &pool,
+        &NewMediaItem {
+            library_id: tv_lib.id,
+            path: "/tv/shared_title.mkv".to_owned(),
+            size: 500_000_000,
+            mtime: t,
+            season_id: None,
+            episode_number: None,
+            album_id: None,
+            track_number: None,
+            created_at: t,
+            updated_at: t,
+        },
+    )
+    .await
+    .expect("insert tv item");
+
+    crate::models::media_metadata::insert(
+        &pool,
+        &crate::models::NewMediaMetadata {
+            media_item_id: movie_item.id,
+            title: "Shared Title".to_owned(),
+            year: Some(2020),
+            runtime: Some(120),
+            overview: None,
+            poster_url: None,
+            provider_id: None,
+            provider: None,
+            release_date: None,
+            vote_average: None,
+            vote_count: None,
+            created_at: t,
+            updated_at: t,
+        },
+    )
+    .await
+    .expect("insert movie metadata");
+
+    crate::models::media_metadata::insert(
+        &pool,
+        &crate::models::NewMediaMetadata {
+            media_item_id: tv_item.id,
+            title: "Shared Title".to_owned(),
+            year: Some(2021),
+            runtime: Some(45),
+            overview: None,
+            poster_url: None,
+            provider_id: None,
+            provider: None,
+            release_date: None,
+            vote_average: None,
+            vote_count: None,
+            created_at: t,
+            updated_at: t,
+        },
+    )
+    .await
+    .expect("insert tv metadata");
+
+    // Without filter: both
+    let all = search_by_title(
+        &pool,
+        &SearchByTitle {
+            query: "Shared",
+            media_type: None,
+            offset: 0,
+            limit: 20,
+        },
+    )
+    .await
+    .expect("search all");
+    assert_eq!(all.len(), 2);
+
+    // With movie filter
+    let movies = search_by_title(
+        &pool,
+        &SearchByTitle {
+            query: "Shared",
+            media_type: Some("movie"),
+            offset: 0,
+            limit: 20,
+        },
+    )
+    .await
+    .expect("search movies");
+    assert_eq!(movies.len(), 1);
+    assert_eq!(movies[0].id, movie_item.id);
+
+    // With tv filter
+    let tv = search_by_title(
+        &pool,
+        &SearchByTitle {
+            query: "Shared",
+            media_type: Some("tv"),
+            offset: 0,
+            limit: 20,
+        },
+    )
+    .await
+    .expect("search tv");
+    assert_eq!(tv.len(), 1);
+    assert_eq!(tv[0].id, tv_item.id);
+}
+
+#[tokio::test]
+async fn search_by_title_respects_pagination() {
+    let pool = test_support::test_pool().await;
+    let t = test_support::now_secs();
+
+    let lib = library::insert(
+        &pool,
+        &NewLibrary {
+            name: "Paginate Movies".to_owned(),
+            r#type: LibraryType::Movie,
+            created_at: t,
+            updated_at: t,
+        },
+    )
+    .await
+    .expect("insert library");
+
+    // Insert 3 items all with titles containing "Page"
+    for (i, title) in ["Page One", "Page Two", "Page Three"].iter().enumerate() {
+        let item = insert(
+            &pool,
+            &NewMediaItem {
+                library_id: lib.id,
+                path: format!("/movies/page_{i}.mkv"),
+                size: 1_000_000_000,
+                mtime: t,
+                season_id: None,
+                episode_number: None,
+                album_id: None,
+                track_number: None,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert item");
+
+        crate::models::media_metadata::insert(
+            &pool,
+            &crate::models::NewMediaMetadata {
+                media_item_id: item.id,
+                title: title.to_string(),
+                year: Some(2020 + i as i64),
+                runtime: Some(120),
+                overview: None,
+                poster_url: None,
+                provider_id: None,
+                provider: None,
+                release_date: None,
+                vote_average: None,
+                vote_count: None,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert metadata");
+    }
+
+    // First page: limit=2
+    let page1 = search_by_title(
+        &pool,
+        &SearchByTitle {
+            query: "Page",
+            media_type: None,
+            offset: 0,
+            limit: 2,
+        },
+    )
+    .await
+    .expect("search page1");
+    assert_eq!(page1.len(), 2);
+
+    // Second page: offset=2, limit=2
+    let page2 = search_by_title(
+        &pool,
+        &SearchByTitle {
+            query: "Page",
+            media_type: None,
+            offset: 2,
+            limit: 2,
+        },
+    )
+    .await
+    .expect("search page2");
+    assert_eq!(page2.len(), 1);
+}
+
+#[tokio::test]
+async fn count_search_by_title_returns_correct_total() {
+    let pool = test_support::test_pool().await;
+    let t = test_support::now_secs();
+
+    let lib = library::insert(
+        &pool,
+        &NewLibrary {
+            name: "Count Movies".to_owned(),
+            r#type: LibraryType::Movie,
+            created_at: t,
+            updated_at: t,
+        },
+    )
+    .await
+    .expect("insert library");
+
+    // Insert 2 items
+    for (i, title) in ["Count One", "Count Two"].iter().enumerate() {
+        let item = insert(
+            &pool,
+            &NewMediaItem {
+                library_id: lib.id,
+                path: format!("/movies/count_{i}.mkv"),
+                size: 1_000_000_000,
+                mtime: t,
+                season_id: None,
+                episode_number: None,
+                album_id: None,
+                track_number: None,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert item");
+
+        crate::models::media_metadata::insert(
+            &pool,
+            &crate::models::NewMediaMetadata {
+                media_item_id: item.id,
+                title: title.to_string(),
+                year: Some(2020),
+                runtime: Some(120),
+                overview: None,
+                poster_url: None,
+                provider_id: None,
+                provider: None,
+                release_date: None,
+                vote_average: None,
+                vote_count: None,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert metadata");
+    }
+
+    let count = count_search_by_title(&pool, "Count", None)
+        .await
+        .expect("count");
+    assert_eq!(count, 2);
+
+    let count_no_match = count_search_by_title(&pool, "Nonexistent", None)
+        .await
+        .expect("count no match");
+    assert_eq!(count_no_match, 0);
+}
+
+// ------------------------------------------------------------------
+// TV episode linking (MAR-017)
+// ------------------------------------------------------------------
+
+/// Pre-seeded TV hierarchy -- holds a library, show, and season ready for use.
+struct TvTestContext {
+    library_id: LibraryId,
+    show_id: ShowId,
+    season_id: SeasonId,
+    t: i64,
+}
+
+/// Pre-seeded TV hierarchy -- holds a library, show, and season ready for use.
+async fn seed_tv_hierarchy(pool: &SqlitePool) -> TvTestContext {
+    let t = test_support::now_secs();
+    let lib = library::insert(
+        pool,
+        &NewLibrary {
+            name: "TV Tests".to_owned(),
+            r#type: LibraryType::Tv,
+            created_at: t,
+            updated_at: t,
+        },
+    )
+    .await
+    .expect("seed library");
+
+    let show = tv_show::insert(
+        pool,
+        &NewTvShow {
+            library_id: lib.id,
+            title: "Test Show".to_owned(),
+            provider_id: None,
+            provider: None,
+            created_at: t,
+            updated_at: t,
+        },
+    )
+    .await
+    .expect("seed show");
+
+    let season = tv_season::insert(
+        pool,
+        &NewTvSeason {
+            show_id: show.id,
+            season_number: 1,
+            provider_id: None,
+            created_at: t,
+            updated_at: t,
+        },
+    )
+    .await
+    .expect("seed season");
+
+    TvTestContext {
+        library_id: lib.id,
+        show_id: show.id,
+        season_id: season.id,
+        t,
+    }
+}
+
+#[tokio::test]
+async fn link_to_season_sets_season_id_and_episode_number() {
+    let pool = test_support::test_pool().await;
+    let ctx = seed_tv_hierarchy(&pool).await;
+
+    let item = insert(
+        &pool,
+        &NewMediaItem {
+            library_id: ctx.library_id,
+            path: "/tv/test_show/s01e03.mkv".to_owned(),
+            size: 500_000_000,
+            mtime: ctx.t,
+            season_id: None,
+            episode_number: None,
+            album_id: None,
+            track_number: None,
+            created_at: ctx.t,
+            updated_at: ctx.t,
+        },
+    )
+    .await
+    .expect("insert media item");
+
+    // Before linking, both fields are NULL.
+    assert!(item.season_id.is_none());
+    assert!(item.episode_number.is_none());
+
+    // Link to the season.
+    let linked = link_to_season(
+        &pool,
+        &LinkToSeasonParams {
+            id: item.id,
+            season_id: ctx.season_id,
+            episode_number: 3,
+        },
+    )
+    .await
+    .expect("link_to_season");
+
+    assert_eq!(linked.id, item.id);
+    assert_eq!(linked.season_id, Some(ctx.season_id));
+    assert_eq!(linked.episode_number, Some(3));
+    // Other fields are unchanged.
+    assert_eq!(linked.path, "/tv/test_show/s01e03.mkv");
+    assert_eq!(linked.size, 500_000_000);
+}
+
+#[tokio::test]
+async fn link_to_season_nonexistent_item_returns_not_found() {
+    let pool = test_support::test_pool().await;
+    let ctx = seed_tv_hierarchy(&pool).await;
+
+    let err = link_to_season(
+        &pool,
+        &LinkToSeasonParams {
+            id: ItemId(99999),
+            season_id: ctx.season_id,
+            episode_number: 1,
+        },
+    )
+    .await
+    .expect_err("should fail");
+    assert!(
+        matches!(&err, ModelError::MediaItemNotFound(id) if id == "99999"),
+        "expected MediaItemNotFound, got: {err}"
+    );
+}
+
+#[tokio::test]
+async fn duplicate_season_episode_is_rejected() {
+    let pool = test_support::test_pool().await;
+    let ctx = seed_tv_hierarchy(&pool).await;
+
+    // Insert two episode files.
+    let episode_a = insert(
+        &pool,
+        &NewMediaItem {
+            library_id: ctx.library_id,
+            path: "/tv/test_show/s01e05.mkv".to_owned(),
+            size: 500_000_000,
+            mtime: ctx.t,
+            season_id: Some(ctx.season_id),
+            episode_number: Some(5),
+            album_id: None,
+            track_number: None,
+            created_at: ctx.t,
+            updated_at: ctx.t,
+        },
+    )
+    .await
+    .expect("insert episode A");
+
+    // Attempt to link episode B to the same (season_id, episode_number).
+    // Should fail with a UNIQUE constraint violation on the partial index.
+    let episode_b = insert(
+        &pool,
+        &NewMediaItem {
+            library_id: ctx.library_id,
+            path: "/tv/test_show/s01e05_alt.mkv".to_owned(),
+            size: 600_000_000,
+            mtime: ctx.t,
+            season_id: None,
+            episode_number: None,
+            album_id: None,
+            track_number: None,
+            created_at: ctx.t,
+            updated_at: ctx.t,
+        },
+    )
+    .await
+    .expect("insert episode B");
+
+    // Use link_to_season (same as what the enrichment pipeline will use).
+    let err = link_to_season(
+        &pool,
+        &LinkToSeasonParams {
+            id: episode_b.id,
+            season_id: ctx.season_id,
+            episode_number: 5,
+        },
+    )
+    .await
+    .expect_err("duplicate season+episode should be rejected");
+
+    let msg = err.to_string().to_lowercase();
+    assert!(
+        msg.contains("unique") || msg.contains("constraint"),
+        "expected UNIQUE constraint violation, got: {err}"
+    );
+
+    // Episode A is still intact.
+    let found = find_by_id(&pool, episode_a.id).await.expect("episode A");
+    assert_eq!(found.season_id, Some(ctx.season_id));
+    assert_eq!(found.episode_number, Some(5));
+}
+
+#[tokio::test]
+async fn movie_round_trips_with_null_season_id() {
+    let pool = test_support::test_pool().await;
+    let t = test_support::now_secs();
+
+    let lib = library::insert(
+        &pool,
+        &NewLibrary {
+            name: "Movies".to_owned(),
+            r#type: LibraryType::Movie,
+            created_at: t,
+            updated_at: t,
+        },
+    )
+    .await
+    .expect("insert movie library");
+
+    let item = insert(
+        &pool,
+        &NewMediaItem {
+            library_id: lib.id,
+            path: "/movies/example_title.mkv".to_owned(),
+            size: 2_000_000_000,
+            mtime: t,
+            season_id: None,
+            episode_number: None,
+            album_id: None,
+            track_number: None,
+            created_at: t,
+            updated_at: t,
+        },
+    )
+    .await
+    .expect("insert movie");
+
+    // After insert, season fields are NULL.
+    assert!(item.season_id.is_none(), "movie should have no season_id");
+    assert!(
+        item.episode_number.is_none(),
+        "movie should have no episode_number"
+    );
+
+    // Round-trip through find_by_id.
+    let found = find_by_id(&pool, item.id).await.expect("find_by_id");
+    assert!(found.season_id.is_none());
+    assert!(found.episode_number.is_none());
+
+    // Round-trip through find_with_library_by_id.
+    let joined = find_with_library_by_id(&pool, item.id)
+        .await
+        .expect("find_with_library_by_id");
+    assert!(joined.season_id.is_none());
+    assert!(joined.episode_number.is_none());
+    assert_eq!(joined.library_name, "Movies");
+    assert_eq!(joined.library_type, "movie");
+}
+
+#[tokio::test]
+async fn find_by_season_id_returns_episodes_ordered() {
+    let pool = test_support::test_pool().await;
+    let ctx = seed_tv_hierarchy(&pool).await;
+
+    // Insert episode 2 first, then episode 1.
+    let _e2 = insert(
+        &pool,
+        &NewMediaItem {
+            library_id: ctx.library_id,
+            path: "/tv/test_show/s01e02.mkv".to_owned(),
+            size: 500_000_000,
+            mtime: ctx.t,
+            season_id: Some(ctx.season_id),
+            episode_number: Some(2),
+            album_id: None,
+            track_number: None,
+            created_at: ctx.t,
+            updated_at: ctx.t,
+        },
+    )
+    .await
+    .expect("insert episode 2");
+
+    let _e1 = insert(
+        &pool,
+        &NewMediaItem {
+            library_id: ctx.library_id,
+            path: "/tv/test_show/s01e01.mkv".to_owned(),
+            size: 500_000_000,
+            mtime: ctx.t,
+            season_id: Some(ctx.season_id),
+            episode_number: Some(1),
+            album_id: None,
+            track_number: None,
+            created_at: ctx.t,
+            updated_at: ctx.t,
+        },
+    )
+    .await
+    .expect("insert episode 1");
+
+    let episodes = find_by_season_id(&pool, ctx.season_id)
+        .await
+        .expect("find_by_season_id");
+    assert_eq!(episodes.len(), 2);
+    assert_eq!(episodes[0].episode_number, Some(1));
+    assert_eq!(episodes[1].episode_number, Some(2));
+}
+
+#[tokio::test]
+async fn find_by_show_id_returns_episodes_across_seasons() {
+    let pool = test_support::test_pool().await;
+    let ctx = seed_tv_hierarchy(&pool).await;
+
+    // Create a second season under the same show.
+    let season2 = tv_season::insert(
+        &pool,
+        &NewTvSeason {
+            show_id: ctx.show_id,
+            season_number: 2,
+            provider_id: None,
+            created_at: ctx.t,
+            updated_at: ctx.t,
+        },
+    )
+    .await
+    .expect("insert season 2");
+
+    // Link episode 5 to season 1.
+    let _e_s1e5 = insert(
+        &pool,
+        &NewMediaItem {
+            library_id: ctx.library_id,
+            path: "/tv/test_show/s01e05.mkv".to_owned(),
+            size: 500_000_000,
+            mtime: ctx.t,
+            season_id: Some(ctx.season_id),
+            episode_number: Some(5),
+            album_id: None,
+            track_number: None,
+            created_at: ctx.t,
+            updated_at: ctx.t,
+        },
+    )
+    .await
+    .expect("insert s01e05");
+
+    // Link episode 1 to season 2.
+    let _e_s2e1 = insert(
+        &pool,
+        &NewMediaItem {
+            library_id: ctx.library_id,
+            path: "/tv/test_show/s02e01.mkv".to_owned(),
+            size: 500_000_000,
+            mtime: ctx.t,
+            season_id: Some(season2.id),
+            episode_number: Some(1),
+            album_id: None,
+            track_number: None,
+            created_at: ctx.t,
+            updated_at: ctx.t,
+        },
+    )
+    .await
+    .expect("insert s02e01");
+
+    let episodes = find_by_show_id(&pool, ctx.show_id)
+        .await
+        .expect("find_by_show_id");
+
+    // Ordered by season_number, then episode_number: s01e05, then s02e01.
+    assert_eq!(episodes.len(), 2);
+    assert_eq!(episodes[0].season_id, Some(ctx.season_id));
+    assert_eq!(episodes[0].episode_number, Some(5));
+    assert_eq!(episodes[1].season_id, Some(season2.id));
+    assert_eq!(episodes[1].episode_number, Some(1));
+}
+
+// ── MAR-018: album / track_number ──────────────────────────────────
+
+#[tokio::test]
+async fn link_to_album_nonexistent_album_returns_album_not_found() {
+    let pool = test_support::test_pool().await;
+
+    let err = link_to_album(
+        &pool,
+        &LinkToAlbumParams {
+            id: ItemId(1),
+            album_id: AlbumId(9999),
+            track_number: 1,
+        },
+    )
+    .await
+    .expect_err("should fail");
+
+    assert!(
+        matches!(&err, ModelError::AlbumNotFound(id) if id == "9999"),
+        "expected AlbumNotFound(\"9999\"), got: {err}"
+    );
+}
+
+#[tokio::test]
+async fn insert_media_item_with_album_id_and_track_number_round_trips() {
+    let pool = test_support::test_pool().await;
+    let t = test_support::now_secs();
+
+    // Seed an artist and album.
+    let artist = crate::models::artist::insert(
+        &pool,
+        &crate::models::NewArtist {
+            name: "Daft Punk".to_owned(),
+            provider_id: None,
+            provider: None,
+            created_at: t,
+            updated_at: t,
+        },
+    )
+    .await
+    .expect("insert artist");
+
+    let album = crate::models::album::insert(
+        &pool,
+        &crate::models::NewAlbum {
+            artist_id: artist.id,
+            title: "Discovery".to_owned(),
+            year: Some(2001),
+            provider_id: None,
+            created_at: t,
+            updated_at: t,
+        },
+    )
+    .await
+    .expect("insert album");
+
+    // Seed a music library.
+    let lib = library::insert(
+        &pool,
+        &NewLibrary {
+            name: "Music".to_owned(),
+            r#type: LibraryType::Music,
+            created_at: t,
+            updated_at: t,
+        },
+    )
+    .await
+    .expect("insert library");
+
+    // Insert an item linked to the album.
+    let item = insert(
+        &pool,
+        &NewMediaItem {
+            library_id: lib.id,
+            path: "/music/daft_punk/discovery/01_one_more_time.flac".to_owned(),
+            size: 50_000_000,
+            mtime: t,
+            season_id: None,
+            episode_number: None,
+            album_id: Some(album.id),
+            track_number: Some(1),
+            created_at: t,
+            updated_at: t,
+        },
+    )
+    .await
+    .expect("insert media item");
+
+    assert_eq!(item.album_id, Some(album.id));
+    assert_eq!(item.track_number, Some(1));
+
+    // Round-trip through find_by_id.
+    let found = find_by_id(&pool, item.id).await.expect("find_by_id");
+    assert_eq!(found.album_id, Some(album.id));
+    assert_eq!(found.track_number, Some(1));
+
+    // A movie item in a different library should still have NULL album fields.
+    let movie_lib = library::insert(
+        &pool,
+        &NewLibrary {
+            name: "Movies".to_owned(),
+            r#type: LibraryType::Movie,
+            created_at: t,
+            updated_at: t,
+        },
+    )
+    .await
+    .expect("insert movie library");
+
+    let movie_item = insert(
+        &pool,
+        &NewMediaItem {
+            library_id: movie_lib.id,
+            path: "/movies/example_title.mkv".to_owned(),
+            size: 2_000_000_000,
+            mtime: t,
+            season_id: None,
+            episode_number: None,
+            album_id: None,
+            track_number: None,
+            created_at: t,
+            updated_at: t,
+        },
+    )
+    .await
+    .expect("insert movie item");
+
+    assert_eq!(movie_item.album_id, None);
+    assert_eq!(movie_item.track_number, None);
+}
