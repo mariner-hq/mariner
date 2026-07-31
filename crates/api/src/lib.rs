@@ -19,10 +19,13 @@
 //! `/api/v1/docs/`).
 
 pub mod error;
+pub mod events;
 pub mod routes;
 
 use crate::error::ErrorBody;
+use crate::events::LoggingSubscriber;
 use axum::Router;
+use mariner_core::events::EventBus;
 use mariner_core::services::{
     BrowseService, GenreService, LibraryService, PersonService, SearchService,
 };
@@ -88,8 +91,9 @@ pub struct ApiDoc;
 
 /// Application state available to all request handlers via Axum's `State` extractor.
 ///
-/// Holds one application service per business capability (ADR-022, ADR-027).
-/// Handlers extract the single service they need via `FromRef`.
+/// Holds one application service per business capability (ADR-022, ADR-027)
+/// plus the in-process domain-event bus (ADR-025). Handlers extract the single
+/// service they need via `FromRef`.
 #[derive(Clone)]
 pub struct AppState {
     /// Item browsing: paginated listings and detail with enrichment.
@@ -102,18 +106,26 @@ pub struct AppState {
     pub person_service: PersonService,
     /// Title search.
     pub search_service: SearchService,
+    /// In-process domain-event bus. Subscribers are registered in
+    /// [`AppState::new`] — today that is the logging subscriber; future
+    /// subscribers (search index, websockets, …) register here too.
+    pub events: EventBus,
 }
 
 impl AppState {
     /// Build application state from a connection pool. Each service holds a
     /// pool clone — `SqlitePool` is cheap to clone (internally an Arc).
     pub fn new(pool: SqlitePool) -> Self {
+        let mut events = EventBus::new();
+        events.subscribe(LoggingSubscriber);
+
         Self {
             browse_service: BrowseService::new(pool.clone()),
             genre_service: GenreService::new(pool.clone()),
             library_service: LibraryService::new(pool.clone()),
             person_service: PersonService::new(pool.clone()),
             search_service: SearchService::new(pool.clone()),
+            events,
         }
     }
 }
@@ -212,6 +224,17 @@ mod tests {
     async fn body_text(response: axum::response::Response) -> String {
         let bytes = response.into_body().collect().await.unwrap().to_bytes();
         String::from_utf8(bytes.to_vec()).unwrap()
+    }
+
+    #[tokio::test]
+    async fn app_state_registers_logging_subscriber_on_bus() {
+        let state = test_state().await;
+
+        assert_eq!(
+            state.events.subscriber_count(),
+            1,
+            "AppState::new must register the logging subscriber (ADR-025)"
+        );
     }
 
     #[tokio::test]
