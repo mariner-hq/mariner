@@ -76,6 +76,7 @@ impl IntoResponse for ApiError {
                 | ModelError::ArtistNotFound(_)
                 | ModelError::AlbumNotFound(_)
                 | ModelError::GenreNotFound(_)
+                | ModelError::PersonNotFound(_)
                 | ModelError::UserNotFound(_) => (StatusCode::NOT_FOUND, "not_found"),
                 ModelError::InvalidLibraryType(_)
                 | ModelError::InvalidFieldName(_)

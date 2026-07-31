@@ -5,8 +5,10 @@
 
 use mariner_core::models::library::Library;
 use mariner_core::models::metadata_override::EffectiveMetadata;
+use mariner_core::models::person::{CastWithPerson, CrewWithPerson};
 use mariner_core::models::Genre;
 use mariner_core::models::MediaItem;
+use mariner_core::models::Person;
 use serde::Serialize;
 use utoipa::ToSchema;
 
@@ -36,6 +38,78 @@ pub fn genre_summaries_from_batch(
 ) -> Vec<GenreSummary> {
     map.get(&item_id)
         .map(|gs| gs.iter().map(GenreSummary::from_genre).collect())
+        .unwrap_or_default()
+}
+
+// ---------------------------------------------------------------------------
+// Cast & crew summary types (MAR-020)
+// ---------------------------------------------------------------------------
+
+/// Lightweight cast reference for embedding in item responses.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct CastSummary {
+    pub id: i64,
+    pub person_id: i64,
+    pub name: String,
+    pub character_name: Option<String>,
+    pub headshot_url: Option<String>,
+    pub billing_order: Option<i64>,
+}
+
+impl CastSummary {
+    /// Build from a domain cast-with-person join row.
+    pub fn from_cast_with_person(c: &CastWithPerson) -> Self {
+        CastSummary {
+            id: c.id,
+            person_id: c.person_id,
+            name: c.name.clone(),
+            character_name: c.character_name.clone(),
+            headshot_url: c.headshot_url.clone(),
+            billing_order: c.billing_order,
+        }
+    }
+}
+
+/// Lightweight crew reference for embedding in item responses.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct CrewSummary {
+    pub id: i64,
+    pub person_id: i64,
+    pub name: String,
+    pub job: String,
+    pub headshot_url: Option<String>,
+}
+
+impl CrewSummary {
+    /// Build from a domain crew-with-person join row.
+    pub fn from_crew_with_person(c: &CrewWithPerson) -> Self {
+        CrewSummary {
+            id: c.id,
+            person_id: c.person_id,
+            name: c.name.clone(),
+            job: c.job.clone(),
+            headshot_url: c.headshot_url.clone(),
+        }
+    }
+}
+
+/// Extract cast summaries for a single item from a batch cast map.
+pub fn cast_summaries_from_batch(
+    map: &std::collections::HashMap<i64, Vec<CastWithPerson>>,
+    item_id: i64,
+) -> Vec<CastSummary> {
+    map.get(&item_id)
+        .map(|cs| cs.iter().map(CastSummary::from_cast_with_person).collect())
+        .unwrap_or_default()
+}
+
+/// Extract crew summaries for a single item from a batch crew map.
+pub fn crew_summaries_from_batch(
+    map: &std::collections::HashMap<i64, Vec<CrewWithPerson>>,
+    item_id: i64,
+) -> Vec<CrewSummary> {
+    map.get(&item_id)
+        .map(|cs| cs.iter().map(CrewSummary::from_crew_with_person).collect())
         .unwrap_or_default()
 }
 
@@ -86,6 +160,12 @@ pub struct ItemResponse {
     /// Genres tagged on this item (empty vec if none or not yet enriched).
     #[schema(required)]
     pub genres: Vec<GenreSummary>,
+    /// Cast (actors) credited on this item, ordered by billing_order.
+    #[schema(required)]
+    pub cast: Vec<CastSummary>,
+    /// Crew (directors, writers, etc.) credited on this item, ordered by job.
+    #[schema(required)]
+    pub crew: Vec<CrewSummary>,
 }
 
 /// Paginated wrapper for item lists.
@@ -103,6 +183,18 @@ pub struct GenreResponse {
     pub id: i64,
     pub name: String,
     pub item_count: i64,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+/// A person as exposed over the API — includes credit count for UI badges.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct PersonResponse {
+    pub id: i64,
+    pub name: String,
+    pub provider_id: Option<String>,
+    pub headshot_url: Option<String>,
+    pub credit_count: i64,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -127,6 +219,21 @@ impl GenreResponse {
             item_count,
             created_at: genre.created_at,
             updated_at: genre.updated_at,
+        }
+    }
+}
+
+impl PersonResponse {
+    /// Build a `PersonResponse` from a domain person and their credit count.
+    pub fn from_person(person: &Person, credit_count: i64) -> Self {
+        PersonResponse {
+            id: person.id,
+            name: person.name.clone(),
+            provider_id: person.provider_id.clone(),
+            headshot_url: person.headshot_url.clone(),
+            credit_count,
+            created_at: person.created_at,
+            updated_at: person.updated_at,
         }
     }
 }
@@ -197,6 +304,8 @@ impl ItemResponse {
             vote_count: meta.and_then(|m| m.vote_count),
             has_overrides: meta.map(|m| m.has_overrides).unwrap_or(false),
             genres: Vec::new(),
+            cast: Vec::new(),
+            crew: Vec::new(),
         }
     }
 
@@ -206,6 +315,18 @@ impl ItemResponse {
     /// genres get an empty vec — callers don't need to conditionally call this.
     pub fn with_genres(mut self, genres: Vec<GenreSummary>) -> Self {
         self.genres = genres;
+        self
+    }
+
+    /// Attach cast summaries to an item response.
+    pub fn with_cast(mut self, cast: Vec<CastSummary>) -> Self {
+        self.cast = cast;
+        self
+    }
+
+    /// Attach crew summaries to an item response.
+    pub fn with_crew(mut self, crew: Vec<CrewSummary>) -> Self {
+        self.crew = crew;
         self
     }
 }

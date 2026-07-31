@@ -5,7 +5,8 @@
 
 use crate::error::ApiError;
 use crate::routes::dto::{
-    genre_summaries_from_batch, GenreSummary, ItemResponse, LibraryResponse, PaginatedItemsParams,
+    cast_summaries_from_batch, crew_summaries_from_batch, genre_summaries_from_batch, CastSummary,
+    CrewSummary, GenreSummary, ItemResponse, LibraryResponse, PaginatedItemsParams,
     PaginatedItemsResponse,
 };
 use axum::extract::{Path, Query, State};
@@ -53,10 +54,25 @@ pub(crate) async fn item_with_metadata(
     pool: &SqlitePool,
     item: mariner_core::models::MediaItem,
 ) -> Result<ItemResponse, ApiError> {
-    let meta = effective_metadata(pool, item.id).await?;
-    let genres = genre::find_genres_for_item(pool, item.id).await?;
+    let (meta, genres, cast, crew) = tokio::try_join!(
+        effective_metadata(pool, item.id),
+        genre::find_genres_for_item(pool, item.id),
+        mariner_core::models::person::find_cast_for_item(pool, item.id),
+        mariner_core::models::person::find_crew_for_item(pool, item.id),
+    )?;
     let genre_summaries: Vec<GenreSummary> = genres.iter().map(GenreSummary::from_genre).collect();
-    Ok(ItemResponse::from_item(&item, meta.as_ref()).with_genres(genre_summaries))
+    let cast_summaries: Vec<CastSummary> = cast
+        .iter()
+        .map(CastSummary::from_cast_with_person)
+        .collect();
+    let crew_summaries: Vec<CrewSummary> = crew
+        .iter()
+        .map(CrewSummary::from_crew_with_person)
+        .collect();
+    Ok(ItemResponse::from_item(&item, meta.as_ref())
+        .with_genres(genre_summaries)
+        .with_cast(cast_summaries)
+        .with_crew(crew_summaries))
 }
 
 // ---------------------------------------------------------------------------
@@ -157,17 +173,27 @@ pub async fn get_library_items(
     )
     .await?;
 
-    // Fetch effective metadata for all items in a single batch round-trip
-    // (2 queries) instead of N+1 per-item queries.
+    // Fetch effective metadata, genres, cast, and crew in parallel batch round-trips.
     let item_ids: Vec<i64> = items.iter().map(|i| i.id).collect();
-    let metadata_map = metadata_override::effective_metadata_batch(&db, &item_ids).await?;
-    let genre_map = genre::find_genres_for_items_batch(&db, &item_ids).await?;
+    let (metadata_map, genre_map, cast_map, crew_map) = tokio::try_join!(
+        metadata_override::effective_metadata_batch(&db, &item_ids),
+        genre::find_genres_for_items_batch(&db, &item_ids),
+        mariner_core::models::person::find_cast_for_items_batch(&db, &item_ids),
+        mariner_core::models::person::find_crew_for_items_batch(&db, &item_ids),
+    )?;
 
     let mut item_responses = Vec::with_capacity(items.len());
     for item in items {
         let meta = metadata_map.get(&item.id);
         let genres = genre_summaries_from_batch(&genre_map, item.id);
-        item_responses.push(ItemResponse::from_item(&item, meta).with_genres(genres));
+        let cast = cast_summaries_from_batch(&cast_map, item.id);
+        let crew = crew_summaries_from_batch(&crew_map, item.id);
+        item_responses.push(
+            ItemResponse::from_item(&item, meta)
+                .with_genres(genres)
+                .with_cast(cast)
+                .with_crew(crew),
+        );
     }
 
     Ok(Json(PaginatedItemsResponse::from_items(

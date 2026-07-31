@@ -8,6 +8,7 @@ pub mod health;
 pub mod items;
 pub mod libraries;
 pub mod openapi;
+pub mod people;
 pub mod search;
 
 use axum::{routing::get, Router};
@@ -23,6 +24,9 @@ pub fn router() -> Router<crate::AppState> {
         .route("/genres", get(genres::list_genres))
         .route("/genres/:id", get(genres::get_genre))
         .route("/genres/:id/items", get(genres::get_genre_items))
+        .route("/people", get(people::list_people))
+        .route("/people/:id", get(people::get_person))
+        .route("/people/:id/credits", get(people::get_person_credits))
         .route("/items/:id", get(items::get_item))
         .route("/search", get(search::global_search))
 }

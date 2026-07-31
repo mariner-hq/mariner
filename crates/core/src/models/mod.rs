@@ -13,6 +13,7 @@ pub mod library;
 pub mod media_item;
 pub mod media_metadata;
 pub mod metadata_override;
+pub mod person;
 pub mod tv_season;
 pub mod tv_show;
 pub mod user;
@@ -24,12 +25,16 @@ pub use error::ModelError;
 pub use genre::{FindItemsByGenreParams, Genre, MediaItemGenre, NewGenre, NewMediaItemGenre};
 pub use library::{Library, LibraryType, NewLibrary};
 pub use media_item::{
-    FindByGenrePaginated, LinkToAlbumParams, LinkToSeasonParams, MediaItem, MediaItemWithLibrary,
-    NewMediaItem, ScanPreload,
+    FindByGenrePaginated, FindByPersonPaginated, LinkToAlbumParams, LinkToSeasonParams, MediaItem,
+    MediaItemWithLibrary, NewMediaItem, ScanPreload,
 };
 pub use media_metadata::{MediaMetadata, NewMediaMetadata, UpdateMediaMetadata};
 pub use metadata_override::{
     EffectiveMetadata, MetadataOverride, NewMetadataOverride, OVERRIDE_FIELDS,
+};
+pub use person::{
+    CastWithPerson, CrewWithPerson, MediaItemCast, MediaItemCrew, NewMediaItemCast,
+    NewMediaItemCrew, NewPerson, Person, UncreditCastParams, UncreditCrewParams,
 };
 pub use tv_season::{NewTvSeason, TvSeason};
 pub use tv_show::{NewTvShow, TvShow};

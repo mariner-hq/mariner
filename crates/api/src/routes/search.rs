@@ -6,7 +6,8 @@
 
 use crate::error::ApiError;
 use crate::routes::dto::{
-    genre_summaries_from_batch, ItemResponse, PaginatedItemsParams, PaginatedItemsResponse,
+    cast_summaries_from_batch, crew_summaries_from_batch, genre_summaries_from_batch, ItemResponse,
+    PaginatedItemsParams, PaginatedItemsResponse,
 };
 use axum::extract::{Query, State};
 use axum::Json;
@@ -107,16 +108,27 @@ pub async fn global_search(
         media_item::search_by_title(&db, &search_params),
     )?;
 
-    // Fetch effective metadata for all results in a single batch round-trip.
+    // Fetch effective metadata, genres, cast, and crew in parallel batch round-trips.
     let item_ids: Vec<i64> = items.iter().map(|i| i.id).collect();
-    let metadata_map = metadata_override::effective_metadata_batch(&db, &item_ids).await?;
-    let genre_map = genre::find_genres_for_items_batch(&db, &item_ids).await?;
+    let (metadata_map, genre_map, cast_map, crew_map) = tokio::try_join!(
+        metadata_override::effective_metadata_batch(&db, &item_ids),
+        genre::find_genres_for_items_batch(&db, &item_ids),
+        mariner_core::models::person::find_cast_for_items_batch(&db, &item_ids),
+        mariner_core::models::person::find_crew_for_items_batch(&db, &item_ids),
+    )?;
 
     let mut item_responses = Vec::with_capacity(items.len());
     for item in items {
         let meta = metadata_map.get(&item.id);
         let genres = genre_summaries_from_batch(&genre_map, item.id);
-        item_responses.push(ItemResponse::from_item(&item, meta).with_genres(genres));
+        let cast = cast_summaries_from_batch(&cast_map, item.id);
+        let crew = crew_summaries_from_batch(&crew_map, item.id);
+        item_responses.push(
+            ItemResponse::from_item(&item, meta)
+                .with_genres(genres)
+                .with_cast(cast)
+                .with_crew(crew),
+        );
     }
 
     Ok(Json(PaginatedItemsResponse::from_items(
@@ -671,5 +683,7 @@ mod tests {
         assert_eq!(result["vote_count"], 35678);
         assert!(!result["has_overrides"].as_bool().unwrap());
         assert!(result["genres"].is_array());
+        assert!(result["cast"].is_array());
+        assert!(result["crew"].is_array());
     }
 }

@@ -220,6 +220,39 @@ erDiagram
 
     GENRES ||--o{ MEDIA_ITEM_GENRES : "ON DELETE CASCADE"
     MEDIA_ITEMS ||--o{ MEDIA_ITEM_GENRES : "ON DELETE CASCADE"
+
+    PEOPLE {
+        INTEGER id PK
+        TEXT name "not unique, duplicates possible"
+        TEXT provider_id
+        TEXT headshot_url
+        INTEGER created_at
+        INTEGER updated_at
+    }
+
+    MEDIA_ITEM_CAST {
+        INTEGER id PK
+        INTEGER media_item_id FK
+        INTEGER person_id FK
+        TEXT character_name "nullable"
+        INTEGER billing_order
+        INTEGER created_at
+        UNIQUE "(media_item_id, person_id, character_name)"
+    }
+
+    MEDIA_ITEM_CREW {
+        INTEGER id PK
+        INTEGER media_item_id FK
+        INTEGER person_id FK
+        TEXT job "e.g. Director, Writer"
+        INTEGER created_at
+        UNIQUE "(media_item_id, person_id, job)"
+    }
+
+    PEOPLE ||--o{ MEDIA_ITEM_CAST : "ON DELETE CASCADE"
+    MEDIA_ITEMS ||--o{ MEDIA_ITEM_CAST : "ON DELETE CASCADE"
+    PEOPLE ||--o{ MEDIA_ITEM_CREW : "ON DELETE CASCADE"
+    MEDIA_ITEMS ||--o{ MEDIA_ITEM_CREW : "ON DELETE CASCADE"
 ```
 
 **Key schema decisions:**
@@ -238,6 +271,7 @@ erDiagram
 - `media_items` stays the single source of truth for files — music tracks reuse the same table with `album_id`/`track_number` populated (MAR-018). No separate `tracks` table.
 - Compilation/various-artists albums are unhandled in v1.
 - **Index discipline (2026-07-30):** No explicit single-column index is created when that column is already the leftmost column of a UNIQUE constraint (SQLite's implicit UNIQUE index covers the lookup). Redundant indexes removed: `idx_media_items_library_id`, `idx_media_metadata_media_item_id`, `idx_metadata_overrides_media_item_id`, `idx_collection_items_collection_id`, `idx_tv_seasons_show_id`. Missing indexes added: `idx_media_items_missing_since` (present-vs-missing filtering), `idx_media_items_album_id` (music browsing FK lookups), and `idx_media_item_genres_genre_id` (reverse genre→item lookups).
+- **Cast & crew (MAR-020):** `people`, `media_item_cast`, and `media_item_crew` tables. CASCADE on both FK sides in join tables — same deliberate exception pattern as MAR-016/MAR-019. No UNIQUE on `people.name` — different actors can share names (dedup via provider_id). Same person can play multiple characters (different character_name rows) and hold multiple crew roles (different job rows) on the same item. Cast/crew attach at the `media_item_id` level uniformly, same convention as genres.
 
 ---
 
