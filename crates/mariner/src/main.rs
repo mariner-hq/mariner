@@ -24,7 +24,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Build the API state and start the HTTP server.
     let addr = SocketAddr::new(config.server.bind_address, config.server.port);
-    let state = api::AppState { db: pool };
+    let state = api::AppState::new(pool);
 
     tracing::info!(%addr, "starting HTTP server");
 

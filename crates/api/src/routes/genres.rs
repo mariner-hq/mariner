@@ -4,17 +4,11 @@
 //! future schema changes don't become API-breaking changes.
 
 use crate::error::ApiError;
-use crate::routes::dto::{
-    cast_summaries_from_batch, crew_summaries_from_batch, genre_summaries_from_batch,
-    GenreResponse, ItemResponse, PaginatedItemsParams, PaginatedItemsResponse,
-};
+use crate::routes::dto::{GenreResponse, PaginatedItemsResponse};
 use axum::extract::{Path, Query, State};
 use axum::Json;
-use mariner_core::domain::{GenreId, ItemId};
-use mariner_core::models::genre;
-use mariner_core::models::media_item;
-use mariner_core::models::metadata_override;
-use sqlx::SqlitePool;
+use mariner_core::domain::GenreId;
+use mariner_core::services::{BrowseService, GenreService};
 
 // Used in #[utoipa::path] — not referenced in non-macro Rust code.
 #[allow(unused_imports)]
@@ -42,19 +36,13 @@ use super::libraries::PaginationParams;
     tag = "genres"
 )]
 pub async fn list_genres(
-    State(db): State<SqlitePool>,
+    State(service): State<GenreService>,
 ) -> Result<Json<Vec<GenreResponse>>, ApiError> {
-    let genres = genre::find_all(&db).await?;
-
-    let ids: Vec<GenreId> = genres.iter().map(|g| g.id).collect();
-    let counts = genre::count_items_by_genres_batch(&db, &ids).await?;
+    let genres = service.list_all().await?;
 
     let result = genres
-        .into_iter()
-        .map(|g| {
-            let item_count = counts.get(&g.id).copied().unwrap_or(0);
-            GenreResponse::from_genre(&g, item_count)
-        })
+        .iter()
+        .map(|g| GenreResponse::from_genre(&g.genre, g.item_count))
         .collect();
 
     Ok(Json(result))
@@ -74,13 +62,12 @@ pub async fn list_genres(
     tag = "genres"
 )]
 pub async fn get_genre(
-    State(db): State<SqlitePool>,
+    State(service): State<GenreService>,
     Path(id): Path<i64>,
 ) -> Result<Json<GenreResponse>, ApiError> {
-    let genre = genre::find_by_id(&db, GenreId(id)).await?;
-    let item_count = genre::count_items_by_genre(&db, genre.id).await?;
+    let g = service.get_by_id(GenreId(id)).await?;
 
-    Ok(Json(GenreResponse::from_genre(&genre, item_count)))
+    Ok(Json(GenreResponse::from_genre(&g.genre, g.item_count)))
 }
 
 /// Get paginated media items tagged with a genre.
@@ -103,56 +90,16 @@ pub async fn get_genre(
     tag = "genres"
 )]
 pub async fn get_genre_items(
-    State(db): State<SqlitePool>,
+    State(service): State<BrowseService>,
     Path(genre_id): Path<i64>,
     Query(params): Query<PaginationParams>,
 ) -> Result<Json<PaginatedItemsResponse>, ApiError> {
-    // Verify the genre exists first (so we return 404 for a bad id, not an empty list).
-    let _genre = genre::find_by_id(&db, GenreId(genre_id)).await?;
-
     let (offset, limit) = clamp_pagination(params);
-    let total = genre::count_items_by_genre(&db, GenreId(genre_id)).await?;
-    let items = media_item::find_by_genre_id_paginated(
-        &db,
-        &media_item::FindByGenrePaginated {
-            genre_id: GenreId(genre_id),
-            offset,
-            limit,
-        },
-    )
-    .await?;
+    let result = service
+        .list_genre_items(GenreId(genre_id), offset, limit)
+        .await?;
 
-    // Fetch effective metadata, genres, cast, and crew in parallel batch round-trips.
-    let item_ids: Vec<ItemId> = items.iter().map(|i| i.id).collect();
-    let (metadata_map, genre_map, cast_map, crew_map) = tokio::try_join!(
-        metadata_override::effective_metadata_batch(&db, &item_ids),
-        genre::find_genres_for_items_batch(&db, &item_ids),
-        mariner_core::models::person::find_cast_for_items_batch(&db, &item_ids),
-        mariner_core::models::person::find_crew_for_items_batch(&db, &item_ids),
-    )?;
-
-    let mut item_responses = Vec::with_capacity(items.len());
-    for item in items {
-        let meta = metadata_map.get(&item.id);
-        let genres = genre_summaries_from_batch(&genre_map, item.id);
-        let cast = cast_summaries_from_batch(&cast_map, item.id);
-        let crew = crew_summaries_from_batch(&crew_map, item.id);
-        item_responses.push(
-            ItemResponse::from_item(&item, meta)
-                .with_genres(genres)
-                .with_cast(cast)
-                .with_crew(crew),
-        );
-    }
-
-    Ok(Json(PaginatedItemsResponse::from_items(
-        PaginatedItemsParams {
-            items: item_responses,
-            total,
-            offset,
-            limit,
-        },
-    )))
+    Ok(Json(PaginatedItemsResponse::from_result(result)))
 }
 
 // ---------------------------------------------------------------------------
@@ -167,7 +114,7 @@ mod tests {
     use axum::routing::get;
     use axum::Router;
     use http_body_util::BodyExt;
-    use mariner_core::domain::LibraryId;
+    use mariner_core::domain::{ItemId, LibraryId};
     use mariner_core::models::genre::{self as genre_repo, NewGenre, NewMediaItemGenre};
     use mariner_core::models::library::{insert, LibraryType, NewLibrary};
     use mariner_core::models::media_item::{self, NewMediaItem};
@@ -183,7 +130,7 @@ mod tests {
             .route("/genres", get(list_genres))
             .route("/genres/:id", get(get_genre))
             .route("/genres/:id/items", get(get_genre_items))
-            .with_state(pool)
+            .with_state(crate::AppState::new(pool))
     }
 
     async fn seed_library(pool: &SqlitePool) -> Library {

@@ -2,12 +2,10 @@
 
 use crate::error::ApiError;
 use crate::routes::dto::ItemResponse;
-use crate::routes::libraries::item_with_metadata;
 use axum::extract::{Path, State};
 use axum::Json;
 use mariner_core::domain::ItemId;
-use mariner_core::models::media_item;
-use sqlx::SqlitePool;
+use mariner_core::services::BrowseService;
 
 // Used in #[utoipa::path] — not referenced in non-macro Rust code.
 #[allow(unused_imports)]
@@ -28,12 +26,11 @@ use crate::error::ErrorBody;
     tag = "items"
 )]
 pub async fn get_item(
-    State(db): State<SqlitePool>,
+    State(service): State<BrowseService>,
     Path(id): Path<i64>,
 ) -> Result<Json<ItemResponse>, ApiError> {
-    let item = media_item::find_by_id(&db, ItemId(id)).await?;
-    let response = item_with_metadata(&db, item).await?;
-    Ok(Json(response))
+    let enriched = service.get_item(ItemId(id)).await?;
+    Ok(Json(ItemResponse::from_enriched(&enriched)))
 }
 
 // ---------------------------------------------------------------------------
@@ -52,12 +49,13 @@ mod tests {
     use mariner_core::models::media_item::{self, NewMediaItem};
     use mariner_core::models::media_metadata::{self, NewMediaMetadata};
     use mariner_core::test_support::{now_secs, test_pool};
+    use sqlx::SqlitePool;
     use tower::util::ServiceExt;
 
     fn test_router(pool: SqlitePool) -> Router {
         Router::new()
             .route("/items/:id", get(get_item))
-            .with_state(pool)
+            .with_state(crate::AppState::new(pool))
     }
 
     async fn body_json(response: axum::response::Response) -> serde_json::Value {

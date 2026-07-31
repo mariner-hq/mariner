@@ -58,6 +58,7 @@ graph TD
     subgraph "crates/core — domain (mariner-core)"
         CONFIG[Config system]
         SCANNER[Scanner engine]
+        SERVICES[Application Services<br/>Library, Browse, Genre, Person, Search]
         MODELS[Models / Repository]
         PROVIDERS[Metadata providers]
         NFO[NFO import/export]
@@ -71,12 +72,14 @@ graph TD
     MAIN --> DB
     MAIN --> ROUTER
     ROUTER --> HANDLERS
-    HANDLERS --> MODELS
+    HANDLERS --> SERVICES
+    SERVICES --> MODELS
     HANDLERS --> DTOS
     ERRORS --> MODELS
     ERRORS --> PROVIDERS
     ERRORS --> CONFIG
     ERRORS --> SCANNER
+    ERRORS --> SERVICES
     SCANNER --> MODELS
     PROVIDERS --> MODELS
     BENCH --> SCANNER
@@ -341,6 +344,7 @@ sequenceDiagram
     participant Tower as Middleware Stack
     participant Router as Axum Router
     participant Handler as Route Handler
+    participant Svc as Application Service (core/services)
     participant Repo as Repository (models/)
     participant DB as SQLite
 
@@ -349,25 +353,29 @@ sequenceDiagram
     Tower->>Tower: Trace (log method, path, status, duration)
     Tower->>Router: Routed to /api/v1/*
 
-    Router->>Handler: Extract State(SqlitePool) + Path/Query params
+    Router->>Handler: Extract State(Service) + Path/Query params
 
     alt Happy path
-        Handler->>Repo: find_by_id / find_all / effective_metadata
+        Handler->>Svc: One service call (one business capability)
+        Svc->>Repo: find_by_id / find_all / effective_metadata_batch
         Repo->>DB: sqlx::query_as! (compile-time checked)
         DB-->>Repo: Row(s)
-        Repo-->>Handler: Domain struct(s)
+        Repo-->>Svc: Domain struct(s)
+        Svc-->>Handler: Domain result (EnrichedItem, *WithCount, ...)
         Handler->>Handler: DTO::from_*(&domain) constructor
         Handler-->>Client: 200 JSON (ItemResponse, LibraryResponse, ...)
     else Not found
-        Repo-->>Handler: ModelError::*NotFound
+        Repo-->>Svc: ModelError::*NotFound
+        Svc-->>Handler: ServiceError::Repository(...)
         Handler-->>Client: 404 { "code": "not_found", "message": "..." }
     else Server error
-        Repo-->>Handler: ModelError::DatabaseError
+        Repo-->>Svc: ModelError::DatabaseError
+        Svc-->>Handler: ServiceError::Repository(...)
         Handler-->>Client: 500 { "code": "internal_server_error", "message": "internal server error" }
     end
 ```
 
-**Error propagation** is automatic — handlers never construct HTTP responses manually. `ApiError` implements `From<ModelError>`, `From<ProviderError>`, `From<ScanError>`, and `From<ConfigError>`, so the `?` operator converts any internal error to the correct HTTP status code and JSON body. Adding a new error variant to any mapped type produces a **compile-time exhaustiveness error** in `ApiError::into_response()` — missing mappings are caught before they reach production.
+**Error propagation** is automatic — handlers never construct HTTP responses manually. `ApiError` implements `From<ModelError>`, `From<ProviderError>`, `From<ScanError>`, `From<ConfigError>`, and `From<ServiceError>` (the latter decomposes to the wrapped `ModelError` mapping), so the `?` operator converts any internal error to the correct HTTP status code and JSON body. Adding a new error variant to any mapped type produces a **compile-time exhaustiveness error** in `ApiError::into_response()` — missing mappings are caught before they reach production.
 
 ---
 
@@ -489,6 +497,7 @@ graph TD
         PE[ProviderError]
         SE[ScanError]
         CE[ConfigError]
+        SVE[ServiceError<br/>wraps ModelError]
     end
 
     subgraph api["api crate"]
@@ -502,6 +511,7 @@ graph TD
     PE -->|"From impl"| AE
     SE -->|"From impl"| AE
     CE -->|"From impl"| AE
+    SVE -->|"From impl, decomposed to ModelError"| AE
 
     AE --> IR
     IR --> CLIENT["4xx responses
@@ -547,11 +557,12 @@ graph LR
 
     SCANNER[Scanner] --> MI
     SCANNER --> MM
-    HANDLERS[API Handlers] --> L
-    HANDLERS --> MI
-    HANDLERS --> MO
-    HANDLERS --> TS
-    HANDLERS --> TSN
+    SERVICES[Application Services<br/>core/services] --> L
+    SERVICES --> MI
+    SERVICES --> MO
+    SERVICES --> TS
+    SERVICES --> TSN
+    HANDLERS[API Handlers] --> SERVICES
     TESTS[Integration Tests] --> L
 
     style L fill:#1565c0,color:#fff

@@ -5,10 +5,15 @@ pub mod domain;
 pub mod metadata;
 pub mod models;
 pub mod scanner;
+pub mod services;
 pub mod util;
 
 pub use domain::{
     AlbumId, ArtistId, CollectionId, GenreId, ItemId, LibraryId, PersonId, SeasonId, ShowId, UserId,
+};
+pub use services::{
+    BrowseService, EnrichedItem, GenreService, GenreWithCount, LibraryService, LibraryWithCount,
+    PaginatedItemsResult, PersonService, PersonWithCount, SearchService, ServiceError,
 };
 
 /// Shared test helpers — in-memory SQLite pool with migrations, `now_secs()`, etc.

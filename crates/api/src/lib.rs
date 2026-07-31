@@ -23,6 +23,9 @@ pub mod routes;
 
 use crate::error::ErrorBody;
 use axum::Router;
+use mariner_core::services::{
+    BrowseService, GenreService, LibraryService, PersonService, SearchService,
+};
 use sqlx::SqlitePool;
 use std::net::SocketAddr;
 use tower_http::cors::CorsLayer;
@@ -84,16 +87,65 @@ pub struct ApiDoc;
 // ---------------------------------------------------------------------------
 
 /// Application state available to all request handlers via Axum's `State` extractor.
+///
+/// Holds one application service per business capability (ADR-022, ADR-027).
+/// Handlers extract the single service they need via `FromRef`.
 #[derive(Clone)]
 pub struct AppState {
-    /// The SQLite connection pool, shared across all handlers.
-    pub db: SqlitePool,
+    /// Item browsing: paginated listings and detail with enrichment.
+    pub browse_service: BrowseService,
+    /// Genre listing/detail.
+    pub genre_service: GenreService,
+    /// Library listing/detail.
+    pub library_service: LibraryService,
+    /// Person listing/detail.
+    pub person_service: PersonService,
+    /// Title search.
+    pub search_service: SearchService,
 }
 
-/// Allow handlers to extract `SqlitePool` directly from `AppState`.
-impl axum::extract::FromRef<AppState> for SqlitePool {
+impl AppState {
+    /// Build application state from a connection pool. Each service holds a
+    /// pool clone — `SqlitePool` is cheap to clone (internally an Arc).
+    pub fn new(pool: SqlitePool) -> Self {
+        Self {
+            browse_service: BrowseService::new(pool.clone()),
+            genre_service: GenreService::new(pool.clone()),
+            library_service: LibraryService::new(pool.clone()),
+            person_service: PersonService::new(pool.clone()),
+            search_service: SearchService::new(pool.clone()),
+        }
+    }
+}
+
+/// Allow handlers to extract each service directly from `AppState`.
+impl axum::extract::FromRef<AppState> for BrowseService {
     fn from_ref(state: &AppState) -> Self {
-        state.db.clone()
+        state.browse_service.clone()
+    }
+}
+
+impl axum::extract::FromRef<AppState> for GenreService {
+    fn from_ref(state: &AppState) -> Self {
+        state.genre_service.clone()
+    }
+}
+
+impl axum::extract::FromRef<AppState> for LibraryService {
+    fn from_ref(state: &AppState) -> Self {
+        state.library_service.clone()
+    }
+}
+
+impl axum::extract::FromRef<AppState> for PersonService {
+    fn from_ref(state: &AppState) -> Self {
+        state.person_service.clone()
+    }
+}
+
+impl axum::extract::FromRef<AppState> for SearchService {
+    fn from_ref(state: &AppState) -> Self {
+        state.search_service.clone()
     }
 }
 
@@ -154,7 +206,7 @@ mod tests {
             .connect_with(SqliteConnectOptions::new().filename(":memory:"))
             .await
             .expect("in-memory pool creation");
-        AppState { db: pool }
+        AppState::new(pool)
     }
 
     async fn body_text(response: axum::response::Response) -> String {

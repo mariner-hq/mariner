@@ -3,13 +3,13 @@
 //! These are distinct from internal domain structs so that future schema
 //! changes to the database or domain model don't become API-breaking changes.
 
-use mariner_core::domain::ItemId;
 use mariner_core::models::library::Library;
 use mariner_core::models::metadata_override::EffectiveMetadata;
 use mariner_core::models::person::{CastWithPerson, CrewWithPerson};
 use mariner_core::models::Genre;
 use mariner_core::models::MediaItem;
 use mariner_core::models::Person;
+use mariner_core::services::{EnrichedItem, PaginatedItemsResult};
 use serde::Serialize;
 use utoipa::ToSchema;
 
@@ -28,18 +28,6 @@ impl GenreSummary {
             name: genre.name.clone(),
         }
     }
-}
-
-/// Extract genre summaries for a single item from a batch genre map.
-///
-/// Returns an empty `Vec` if the item has no genres or isn't in the map.
-pub fn genre_summaries_from_batch(
-    map: &std::collections::HashMap<ItemId, Vec<Genre>>,
-    item_id: ItemId,
-) -> Vec<GenreSummary> {
-    map.get(&item_id)
-        .map(|gs| gs.iter().map(GenreSummary::from_genre).collect())
-        .unwrap_or_default()
 }
 
 // ---------------------------------------------------------------------------
@@ -92,26 +80,6 @@ impl CrewSummary {
             headshot_url: c.headshot_url.clone(),
         }
     }
-}
-
-/// Extract cast summaries for a single item from a batch cast map.
-pub fn cast_summaries_from_batch(
-    map: &std::collections::HashMap<ItemId, Vec<CastWithPerson>>,
-    item_id: ItemId,
-) -> Vec<CastSummary> {
-    map.get(&item_id)
-        .map(|cs| cs.iter().map(CastSummary::from_cast_with_person).collect())
-        .unwrap_or_default()
-}
-
-/// Extract crew summaries for a single item from a batch crew map.
-pub fn crew_summaries_from_batch(
-    map: &std::collections::HashMap<ItemId, Vec<CrewWithPerson>>,
-    item_id: ItemId,
-) -> Vec<CrewSummary> {
-    map.get(&item_id)
-        .map(|cs| cs.iter().map(CrewSummary::from_crew_with_person).collect())
-        .unwrap_or_default()
 }
 
 /// A library as exposed over the API — does not include internal-only fields.
@@ -330,24 +298,49 @@ impl ItemResponse {
         self.crew = crew;
         self
     }
-}
 
-/// Parameters for building a paginated items response.
-pub struct PaginatedItemsParams {
-    pub items: Vec<ItemResponse>,
-    pub total: i64,
-    pub offset: i64,
-    pub limit: i64,
+    /// Build an `ItemResponse` from an already-enriched domain item.
+    ///
+    /// Centralises the domain-to-DTO mapping for enriched items so handlers
+    /// never assemble the genre/cast/crew summaries themselves.
+    pub fn from_enriched(enriched: &EnrichedItem) -> Self {
+        ItemResponse::from_item(&enriched.item, enriched.metadata.as_ref())
+            .with_genres(
+                enriched
+                    .genres
+                    .iter()
+                    .map(GenreSummary::from_genre)
+                    .collect(),
+            )
+            .with_cast(
+                enriched
+                    .cast
+                    .iter()
+                    .map(CastSummary::from_cast_with_person)
+                    .collect(),
+            )
+            .with_crew(
+                enriched
+                    .crew
+                    .iter()
+                    .map(CrewSummary::from_crew_with_person)
+                    .collect(),
+            )
+    }
 }
 
 impl PaginatedItemsResponse {
-    /// Build a paginated response from the items list and pagination metadata.
-    pub fn from_items(params: PaginatedItemsParams) -> Self {
+    /// Build a paginated response from a service-level paginated result.
+    pub fn from_result(result: PaginatedItemsResult) -> Self {
         PaginatedItemsResponse {
-            items: params.items,
-            total: params.total,
-            offset: params.offset,
-            limit: params.limit,
+            items: result
+                .items
+                .iter()
+                .map(ItemResponse::from_enriched)
+                .collect(),
+            total: result.total,
+            offset: result.offset,
+            limit: result.limit,
         }
     }
 }

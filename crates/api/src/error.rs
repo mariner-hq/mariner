@@ -12,6 +12,7 @@ use mariner_core::config::ConfigError;
 use mariner_core::metadata::ProviderError;
 use mariner_core::models::ModelError;
 use mariner_core::scanner::ScanError;
+use mariner_core::services::ServiceError;
 use serde::Serialize;
 use thiserror::Error;
 use utoipa::ToSchema;
@@ -59,6 +60,16 @@ pub enum ApiError {
     /// A generic internal server error that does not fit any other category.
     #[error("internal server error: {0}")]
     Internal(String),
+}
+
+impl From<ServiceError> for ApiError {
+    fn from(e: ServiceError) -> Self {
+        match e {
+            // Decompose the service error so the existing ModelError
+            // mapping applies unchanged.
+            ServiceError::Repository(inner) => ApiError::Model(inner),
+        }
+    }
 }
 
 impl IntoResponse for ApiError {

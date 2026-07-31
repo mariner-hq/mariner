@@ -1,0 +1,62 @@
+//! Search service — local title-substring search (ADR-022).
+
+use crate::models::media_item;
+use crate::services::browse::{enrich_items, PaginatedItemsResult};
+use crate::services::ServiceError;
+use sqlx::SqlitePool;
+
+/// Search capability: title substring matching against effective metadata,
+/// with the same batch enrichment as browse listings.
+#[derive(Clone)]
+pub struct SearchService {
+    pool: SqlitePool,
+}
+
+impl SearchService {
+    /// Create a search service backed by the given pool.
+    pub fn new(pool: SqlitePool) -> Self {
+        Self { pool }
+    }
+
+    /// Search media items by title substring, optionally filtered by media
+    /// type, paginated and enriched.
+    ///
+    /// An empty or whitespace-only query returns an empty page (not an error).
+    pub async fn search(
+        &self,
+        query: &str,
+        media_type: Option<&str>,
+        offset: i64,
+        limit: i64,
+    ) -> Result<PaginatedItemsResult, ServiceError> {
+        // Empty query returns empty results — not an error.
+        if query.trim().is_empty() {
+            return Ok(PaginatedItemsResult {
+                items: Vec::new(),
+                total: 0,
+                offset,
+                limit,
+            });
+        }
+
+        // Run count and results queries in parallel.
+        let search_params = media_item::SearchByTitle {
+            query,
+            media_type,
+            offset,
+            limit,
+        };
+        let (total, items) = tokio::try_join!(
+            media_item::count_search_by_title(&self.pool, query, media_type),
+            media_item::search_by_title(&self.pool, &search_params),
+        )?;
+
+        let items = enrich_items(&self.pool, items).await?;
+        Ok(PaginatedItemsResult {
+            items,
+            total,
+            offset,
+            limit,
+        })
+    }
+}

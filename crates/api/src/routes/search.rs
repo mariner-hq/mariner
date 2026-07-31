@@ -5,18 +5,11 @@
 //! metadata providers (TMDb/TVDb/MusicBrainz). See MAR-015.
 
 use crate::error::ApiError;
-use crate::routes::dto::{
-    cast_summaries_from_batch, crew_summaries_from_batch, genre_summaries_from_batch, ItemResponse,
-    PaginatedItemsParams, PaginatedItemsResponse,
-};
+use crate::routes::dto::PaginatedItemsResponse;
 use axum::extract::{Query, State};
 use axum::Json;
-use mariner_core::domain::ItemId;
-use mariner_core::models::genre;
-use mariner_core::models::media_item;
-use mariner_core::models::metadata_override;
+use mariner_core::services::SearchService;
 use serde::Deserialize;
-use sqlx::SqlitePool;
 
 // Used in #[utoipa::path] — not referenced in non-macro Rust code.
 #[allow(unused_imports)]
@@ -74,68 +67,14 @@ fn clamp_pagination(params: &SearchParams) -> (i64, i64) {
     tag = "search"
 )]
 pub async fn global_search(
-    State(db): State<SqlitePool>,
+    State(service): State<SearchService>,
     Query(params): Query<SearchParams>,
 ) -> Result<Json<PaginatedItemsResponse>, ApiError> {
     let (offset, limit) = clamp_pagination(&params);
-
-    // Empty query returns empty results — not an error.
-    if params.q.trim().is_empty() {
-        return Ok(Json(PaginatedItemsResponse::from_items(
-            PaginatedItemsParams {
-                items: Vec::new(),
-                total: 0,
-                offset,
-                limit,
-            },
-        )));
-    }
-
     let media_type = params.r#type.as_deref();
 
-    // Run count and results queries in parallel.
-    let search_params = media_item::SearchByTitle {
-        query: &params.q,
-        media_type,
-        offset,
-        limit,
-    };
-    let (total, items) = tokio::try_join!(
-        media_item::count_search_by_title(&db, &params.q, media_type),
-        media_item::search_by_title(&db, &search_params),
-    )?;
-
-    // Fetch effective metadata, genres, cast, and crew in parallel batch round-trips.
-    let item_ids: Vec<ItemId> = items.iter().map(|i| i.id).collect();
-    let (metadata_map, genre_map, cast_map, crew_map) = tokio::try_join!(
-        metadata_override::effective_metadata_batch(&db, &item_ids),
-        genre::find_genres_for_items_batch(&db, &item_ids),
-        mariner_core::models::person::find_cast_for_items_batch(&db, &item_ids),
-        mariner_core::models::person::find_crew_for_items_batch(&db, &item_ids),
-    )?;
-
-    let mut item_responses = Vec::with_capacity(items.len());
-    for item in items {
-        let meta = metadata_map.get(&item.id);
-        let genres = genre_summaries_from_batch(&genre_map, item.id);
-        let cast = cast_summaries_from_batch(&cast_map, item.id);
-        let crew = crew_summaries_from_batch(&crew_map, item.id);
-        item_responses.push(
-            ItemResponse::from_item(&item, meta)
-                .with_genres(genres)
-                .with_cast(cast)
-                .with_crew(crew),
-        );
-    }
-
-    Ok(Json(PaginatedItemsResponse::from_items(
-        PaginatedItemsParams {
-            items: item_responses,
-            total,
-            offset,
-            limit,
-        },
-    )))
+    let result = service.search(&params.q, media_type, offset, limit).await?;
+    Ok(Json(PaginatedItemsResponse::from_result(result)))
 }
 
 // ---------------------------------------------------------------------------
@@ -155,12 +94,13 @@ mod tests {
     use mariner_core::models::media_item::{self, NewMediaItem};
     use mariner_core::models::media_metadata::{self, NewMediaMetadata};
     use mariner_core::test_support::{now_secs, test_pool};
+    use sqlx::SqlitePool;
     use tower::util::ServiceExt;
 
     fn test_router(pool: SqlitePool) -> Router {
         Router::new()
             .route("/search", get(global_search))
-            .with_state(pool)
+            .with_state(crate::AppState::new(pool))
     }
 
     async fn body_json(response: axum::response::Response) -> serde_json::Value {
