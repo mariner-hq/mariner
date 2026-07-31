@@ -195,18 +195,19 @@ async fn delete_album_with_linked_media_items_fails() {
     // Link a media item to the album.
     let _item = crate::models::media_item::insert(
         &pool,
-        &crate::models::NewMediaItem {
-            library_id: lib.id,
-            path: "/music/kid_a/01_everything_in_its_right_place.flac".to_owned(),
-            size: 50_000_000,
-            mtime: t,
-            created_at: t,
-            updated_at: t,
-            season_id: None,
-            episode_number: None,
-            album_id: Some(album.id),
-            track_number: Some(1),
-        },
+        &crate::models::NewMediaItem::builder()
+            .library_id(lib.id)
+            .path("/music/kid_a/01_everything_in_its_right_place.flac".to_owned())
+            .size(50_000_000)
+            .mtime(t)
+            .created_at(t)
+            .updated_at(t)
+            .season_id(None)
+            .episode_number(None)
+            .album_id(Some(album.id))
+            .track_number(Some(1))
+            .build()
+            .expect("valid NewMediaItem"),
     )
     .await
     .expect("insert media item");

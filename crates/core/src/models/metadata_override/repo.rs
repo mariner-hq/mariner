@@ -52,22 +52,22 @@ fn build_effective(
     media_item_id: ItemId,
     provider: crate::models::media_metadata::MediaMetadata,
     overrides: &[MetadataOverride],
-) -> EffectiveMetadata {
+) -> Result<EffectiveMetadata, ModelError> {
     if overrides.is_empty() {
-        return EffectiveMetadata {
-            media_item_id,
-            title: provider.title,
-            year: provider.year,
-            runtime: provider.runtime,
-            overview: provider.overview,
-            poster_url: provider.poster_url,
-            provider_id: provider.provider_id,
-            provider: provider.provider,
-            release_date: provider.release_date,
-            vote_average: provider.vote_average,
-            vote_count: provider.vote_count,
-            has_overrides: false,
-        };
+        return EffectiveMetadata::builder()
+            .media_item_id(media_item_id)
+            .title(provider.title)
+            .year(provider.year)
+            .runtime(provider.runtime)
+            .overview(provider.overview)
+            .poster_url(provider.poster_url)
+            .provider_id(provider.provider_id)
+            .provider(provider.provider)
+            .release_date(provider.release_date)
+            .vote_average(provider.vote_average)
+            .vote_count(provider.vote_count)
+            .has_overrides(false)
+            .build();
     }
 
     // Build a lookup: field_name -> &override_value
@@ -101,20 +101,20 @@ fn build_effective(
         .map(|&s| Some(s.to_owned()))
         .unwrap_or(provider.poster_url);
 
-    EffectiveMetadata {
-        media_item_id,
-        title,
-        year,
-        runtime,
-        overview,
-        poster_url,
-        provider_id: provider.provider_id,
-        provider: provider.provider,
-        release_date: provider.release_date,
-        vote_average: provider.vote_average,
-        vote_count: provider.vote_count,
-        has_overrides: true,
-    }
+    EffectiveMetadata::builder()
+        .media_item_id(media_item_id)
+        .title(title)
+        .year(year)
+        .runtime(runtime)
+        .overview(overview)
+        .poster_url(poster_url)
+        .provider_id(provider.provider_id)
+        .provider(provider.provider)
+        .release_date(provider.release_date)
+        .vote_average(provider.vote_average)
+        .vote_count(provider.vote_count)
+        .has_overrides(true)
+        .build()
 }
 
 /// Insert a new metadata override row and return the full row with its generated id.
@@ -314,7 +314,7 @@ pub async fn effective_metadata(
 
     let overrides = find_by_media_item_id(pool, media_item_id).await?;
 
-    Ok(Some(build_effective(media_item_id, provider, &overrides)))
+    Ok(Some(build_effective(media_item_id, provider, &overrides)?))
 }
 
 /// Read effective metadata for multiple media items in a single round-trip.
@@ -349,7 +349,7 @@ pub async fn effective_metadata_batch(
     for meta in metadata_rows {
         let item_id = meta.media_item_id;
         let item_overrides = overrides_by_item.remove(&item_id).unwrap_or_default();
-        let effective = build_effective(item_id, meta, &item_overrides);
+        let effective = build_effective(item_id, meta, &item_overrides)?;
         result.insert(item_id, effective);
     }
 

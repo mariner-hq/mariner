@@ -75,6 +75,20 @@ The scanner became a directory too: `scanner/mod.rs` (facade re-exporting
 `handle_entry`/`handle_file`, `ScannedFile`). Bench updated to
 `ScannerService::new(pool.clone()).scan_library(...)`.
 
+**Constructors (ADR-026, 2026-07-31):** The creation-input types
+`NewMediaItem`, `NewMediaMetadata`, `NewCollection` have private fields +
+`pub(crate)` accessors (repo layers bind through them) and builders
+(`NewMediaItem::builder()` etc.) whose `build()` requires every non-optional
+field and rejects empty `path`/`title`/`name` via `ModelError::InvalidModel`
+(API maps it to 422). `EffectiveMetadata` and `MediaMetadata` also expose
+builders; their fields stay `pub` (computed read model / DB row snapshot
+respectively — no app-side construction of invalid values is possible).
+`build_effective` (metadata_override repo) and the scanner's insert path are
+the production builder call sites; all ~80 test literals were converted to
+builder chains. `collection::insert` now binds its own `updated_at` (was
+reusing `created_at`). No builders for join-row inputs (`NewCollectionItem`,
+`NewMediaItemGenre/Cast/Crew`) or `UpdateMediaMetadata`/`*Params` plumbing.
+
 ## Schema design (MAR-003, MAR-005, MAR-006)
 
 **`migrations/20260725000001_initial_schema.sql`:**

@@ -15,7 +15,7 @@ Estimated total: **17 steps** across **5 phases**.
 | Phase 1: Domain types (ADR-024) | ✅ **COMPLETE** (2026-07-31) |
 | Phase 2: Service layer (ADR-021/022/027) | ✅ **COMPLETE** (2026-07-31) |
 | Phase 3: Module encapsulation (ADR-023) | ✅ **COMPLETE** (2026-07-31) |
-| Phase 4: Constructors (ADR-026) | ⏳ pending |
+| Phase 4: Constructors (ADR-026) | ✅ **COMPLETE** (2026-07-31) |
 | Phase 5: Domain events (ADR-025) | ⏳ pending |
 
 ---
@@ -469,6 +469,52 @@ those fields made private with accessor methods or validation in the
 constructor. Walk through `models/` and `scanner`.
 
 **Verification gate:** `cargo test --workspace && bash scripts/verify.sh`
+
+### Phase 4 — delivered (2026-07-31)
+
+All three steps landed in one commit. Design decisions, as applied:
+
+**Step 4.1 — `MediaMetadata::builder()`.** `MediaMetadata` is a DB row snapshot
+produced by `sqlx::FromRow`; there were zero manual construction sites. The
+builder is therefore the canonical ADR-026 construction path (used by
+tests; rows themselves keep coming from SQL). Fields stay `pub` — it is a
+read model; the DB is the invariant enforcer at this boundary.
+
+**Step 4.2 — builders for `NewMediaItem`, `NewMediaMetadata`, `NewCollection`,
+`EffectiveMetadata`.** The three `New*` input types got **private fields** +
+`pub(crate)` accessors (repo layers bind through them) + a builder whose
+`build()` requires every non-optional field. `EffectiveMetadata` is a computed
+read model consumed by the API crate, so its fields stay `pub`; its builder is
+now the single construction path and `build_effective` uses it in both
+branches.
+
+All ~80 construction sites were converted (production: scanner insert path +
+`build_effective`; tests: every struct literal). A one-off conversion script
+was used for the mechanical test-site rewrites and deleted afterwards.
+
+**Step 4.3 — pub-field audit.**
+
+- **Made private (invalid states were constructible):** `NewMediaItem`
+  (empty `path`), `NewMediaMetadata` (empty `title`), `NewCollection`
+  (empty `name`). `build()` returns `Result` and rejects missing required
+  fields + empty strings.
+- **Kept `pub` — DB row snapshots** (`MediaItem`, `Collection`,
+  `MetadataOverride`, …): only constructible by `sqlx::FromRow` from real
+  rows; no app-side construction path exists.
+- **Kept `pub` — `EffectiveMetadata`:** read model; consumers (API DTOs)
+  read fields directly.
+- **No action (already validated or plumbing):** `NewMetadataOverride`
+  (validated by `validate_field_name`/`validate_override_value` at the
+  `apply_override` boundary), `NewCollectionItem`/`NewMediaItemGenre`/
+  `NewMediaItemCast`/`NewMediaItemCrew` (small join-row inputs),
+  `UpdateMediaMetadata` (update-path input; not in builder scope),
+  `*Params` structs (internal repo plumbing).
+
+**Supporting changes:** `ModelError::InvalidModel(&'static str)` added and
+mapped to 422 in `crates/api/src/error.rs`; the scanner maps builder errors to
+`ScanError` (unreachable in practice — the walker never yields an empty path);
+`collection::insert` now binds its own `updated_at` instead of reusing
+`created_at` (latent inconsistency fixed while adding accessors).
 
 ---
 

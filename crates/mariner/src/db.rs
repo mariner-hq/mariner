@@ -203,18 +203,19 @@ mod tests {
 
         let item = models::media_item::insert(
             &pool,
-            &models::NewMediaItem {
-                library_id: lib.id,
-                path: "/movies/test.mkv".to_owned(),
-                size: 1_000_000_000,
-                mtime: t,
-                season_id: None,
-                episode_number: None,
-                album_id: None,
-                track_number: None,
-                created_at: t,
-                updated_at: t,
-            },
+            &models::NewMediaItem::builder()
+                .library_id(lib.id)
+                .path("/movies/test.mkv".to_owned())
+                .size(1_000_000_000)
+                .mtime(t)
+                .season_id(None)
+                .episode_number(None)
+                .album_id(None)
+                .track_number(None)
+                .created_at(t)
+                .updated_at(t)
+                .build()
+                .expect("valid NewMediaItem"),
         )
         .await
         .expect("insert media item");
@@ -222,21 +223,22 @@ mod tests {
         // Insert provider metadata.
         let _meta = models::media_metadata::insert(
             &pool,
-            &models::NewMediaMetadata {
-                media_item_id: item.id,
-                title: "Original Title".to_owned(),
-                year: Some(2020),
-                runtime: Some(7200),
-                overview: Some("Original overview".to_owned()),
-                poster_url: Some("https://example.com/poster.jpg".to_owned()),
-                provider: Some("tmdb".to_owned()),
-                provider_id: None,
-                release_date: None,
-                vote_average: None,
-                vote_count: None,
-                created_at: t,
-                updated_at: t,
-            },
+            &models::NewMediaMetadata::builder()
+                .media_item_id(item.id)
+                .title("Original Title".to_owned())
+                .year(Some(2020))
+                .runtime(Some(7200))
+                .overview(Some("Original overview".to_owned()))
+                .poster_url(Some("https://example.com/poster.jpg".to_owned()))
+                .provider(Some("tmdb".to_owned()))
+                .provider_id(None)
+                .release_date(None)
+                .vote_average(None)
+                .vote_count(None)
+                .created_at(t)
+                .updated_at(t)
+                .build()
+                .expect("valid NewMediaMetadata"),
         )
         .await
         .expect("insert metadata");
@@ -350,36 +352,38 @@ mod tests {
         // Step 4: insert episodes linked to each season.
         let _ep1 = models::media_item::insert(
             &pool,
-            &models::NewMediaItem {
-                library_id: lib.id,
-                path: "/tv/test_show/s01e01.mkv".to_owned(),
-                size: 500_000_000,
-                mtime: t,
-                season_id: Some(s1.id),
-                episode_number: Some(1),
-                album_id: None,
-                track_number: None,
-                created_at: t,
-                updated_at: t,
-            },
+            &models::NewMediaItem::builder()
+                .library_id(lib.id)
+                .path("/tv/test_show/s01e01.mkv".to_owned())
+                .size(500_000_000)
+                .mtime(t)
+                .season_id(Some(s1.id))
+                .episode_number(Some(1))
+                .album_id(None)
+                .track_number(None)
+                .created_at(t)
+                .updated_at(t)
+                .build()
+                .expect("valid NewMediaItem"),
         )
         .await
         .expect("insert s01e01");
 
         let _ep2 = models::media_item::insert(
             &pool,
-            &models::NewMediaItem {
-                library_id: lib.id,
-                path: "/tv/test_show/s02e01.mkv".to_owned(),
-                size: 500_000_000,
-                mtime: t,
-                season_id: Some(s2.id),
-                episode_number: Some(1),
-                album_id: None,
-                track_number: None,
-                created_at: t,
-                updated_at: t,
-            },
+            &models::NewMediaItem::builder()
+                .library_id(lib.id)
+                .path("/tv/test_show/s02e01.mkv".to_owned())
+                .size(500_000_000)
+                .mtime(t)
+                .season_id(Some(s2.id))
+                .episode_number(Some(1))
+                .album_id(None)
+                .track_number(None)
+                .created_at(t)
+                .updated_at(t)
+                .build()
+                .expect("valid NewMediaItem"),
         )
         .await
         .expect("insert s02e01");

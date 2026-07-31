@@ -29,16 +29,16 @@ pub async fn insert(pool: &SqlitePool, new: &NewMediaItem) -> Result<MediaItem, 
              RETURNING id, library_id, path, size, mtime, missing_since, season_id, \
                        episode_number, album_id, track_number, created_at, updated_at",
     )
-    .bind(new.library_id)
-    .bind(&new.path)
-    .bind(new.size)
-    .bind(new.mtime)
-    .bind(new.created_at)
-    .bind(new.updated_at)
-    .bind(new.season_id)
-    .bind(new.episode_number)
-    .bind(new.album_id)
-    .bind(new.track_number)
+    .bind(new.library_id())
+    .bind(new.path())
+    .bind(new.size())
+    .bind(new.mtime())
+    .bind(new.created_at())
+    .bind(new.updated_at())
+    .bind(new.season_id())
+    .bind(new.episode_number())
+    .bind(new.album_id())
+    .bind(new.track_number())
     .fetch_one(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
@@ -612,16 +612,16 @@ pub async fn insert_batch(pool: &SqlitePool, items: &[NewMediaItem]) -> Result<u
         );
 
         qb.push_values(chunk, |mut b, item| {
-            b.push_bind(item.library_id)
-                .push_bind(&item.path)
-                .push_bind(item.size)
-                .push_bind(item.mtime)
-                .push_bind(item.created_at)
-                .push_bind(item.updated_at)
-                .push_bind(item.season_id)
-                .push_bind(item.episode_number)
-                .push_bind(item.album_id)
-                .push_bind(item.track_number);
+            b.push_bind(item.library_id())
+                .push_bind(item.path())
+                .push_bind(item.size())
+                .push_bind(item.mtime())
+                .push_bind(item.created_at())
+                .push_bind(item.updated_at())
+                .push_bind(item.season_id())
+                .push_bind(item.episode_number())
+                .push_bind(item.album_id())
+                .push_bind(item.track_number());
         });
 
         let query = qb.build();

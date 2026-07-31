@@ -1,8 +1,13 @@
 use crate::domain::ItemId;
+use crate::models::error::ModelError;
 
 /// Provider-sourced metadata for a media item.
 /// One row per media item — original provider values are never overwritten;
 /// manual edits go into `metadata_overrides`.
+///
+/// ADR-026: this is a DB row snapshot (produced by `sqlx::FromRow`), so its
+/// fields stay public for reading; [`MediaMetadata::builder`] provides the
+/// canonical construction path and rejects an empty title.
 #[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
 pub struct MediaMetadata {
     pub id: i64,
@@ -21,22 +26,307 @@ pub struct MediaMetadata {
     pub updated_at: i64,
 }
 
+impl MediaMetadata {
+    /// Start building a metadata row (ADR-026).
+    pub fn builder() -> MediaMetadataBuilder {
+        MediaMetadataBuilder::default()
+    }
+}
+
+/// Builder for [`MediaMetadata`] (ADR-026).
+///
+/// Required fields (`id`, `media_item_id`, `title`, `created_at`, `updated_at`)
+/// must be set before [`build`](Self::build) succeeds; the provider-sourced
+/// optional fields default to `None`. `title` must not be empty.
+#[derive(Debug, Clone, Default)]
+pub struct MediaMetadataBuilder {
+    id: Option<i64>,
+    media_item_id: Option<ItemId>,
+    title: Option<String>,
+    year: Option<i64>,
+    runtime: Option<i64>,
+    overview: Option<String>,
+    poster_url: Option<String>,
+    provider_id: Option<String>,
+    provider: Option<String>,
+    release_date: Option<String>,
+    vote_average: Option<f64>,
+    vote_count: Option<i64>,
+    created_at: Option<i64>,
+    updated_at: Option<i64>,
+}
+
+impl MediaMetadataBuilder {
+    pub fn id(mut self, value: i64) -> Self {
+        self.id = Some(value);
+        self
+    }
+    pub fn media_item_id(mut self, value: ItemId) -> Self {
+        self.media_item_id = Some(value);
+        self
+    }
+    pub fn title(mut self, value: impl Into<String>) -> Self {
+        self.title = Some(value.into());
+        self
+    }
+    pub fn year(mut self, value: Option<i64>) -> Self {
+        self.year = value;
+        self
+    }
+    pub fn runtime(mut self, value: Option<i64>) -> Self {
+        self.runtime = value;
+        self
+    }
+    pub fn overview(mut self, value: Option<String>) -> Self {
+        self.overview = value;
+        self
+    }
+    pub fn poster_url(mut self, value: Option<String>) -> Self {
+        self.poster_url = value;
+        self
+    }
+    pub fn provider_id(mut self, value: Option<String>) -> Self {
+        self.provider_id = value;
+        self
+    }
+    pub fn provider(mut self, value: Option<String>) -> Self {
+        self.provider = value;
+        self
+    }
+    pub fn release_date(mut self, value: Option<String>) -> Self {
+        self.release_date = value;
+        self
+    }
+    pub fn vote_average(mut self, value: Option<f64>) -> Self {
+        self.vote_average = value;
+        self
+    }
+    pub fn vote_count(mut self, value: Option<i64>) -> Self {
+        self.vote_count = value;
+        self
+    }
+    pub fn created_at(mut self, value: i64) -> Self {
+        self.created_at = Some(value);
+        self
+    }
+    pub fn updated_at(mut self, value: i64) -> Self {
+        self.updated_at = Some(value);
+        self
+    }
+
+    /// Build the metadata row, rejecting missing required fields and an empty title.
+    pub fn build(self) -> Result<MediaMetadata, ModelError> {
+        let title = self
+            .title
+            .ok_or(ModelError::InvalidModel("missing required field: title"))?;
+        if title.trim().is_empty() {
+            return Err(ModelError::InvalidModel("field 'title' must not be empty"));
+        }
+        Ok(MediaMetadata {
+            id: self
+                .id
+                .ok_or(ModelError::InvalidModel("missing required field: id"))?,
+            media_item_id: self.media_item_id.ok_or(ModelError::InvalidModel(
+                "missing required field: media_item_id",
+            ))?,
+            title,
+            year: self.year,
+            runtime: self.runtime,
+            overview: self.overview,
+            poster_url: self.poster_url,
+            provider_id: self.provider_id,
+            provider: self.provider,
+            release_date: self.release_date,
+            vote_average: self.vote_average,
+            vote_count: self.vote_count,
+            created_at: self.created_at.ok_or(ModelError::InvalidModel(
+                "missing required field: created_at",
+            ))?,
+            updated_at: self.updated_at.ok_or(ModelError::InvalidModel(
+                "missing required field: updated_at",
+            ))?,
+        })
+    }
+}
+
 /// Fields needed to create a new metadata row.
+///
+/// ADR-026: fields are private and the only construction path is
+/// [`NewMediaMetadata::builder`], which requires every non-optional field and
+/// rejects an empty `title`. The repository layer reads fields through the
+/// `pub(crate)` accessors below.
 #[derive(Debug, Clone)]
 pub struct NewMediaMetadata {
-    pub media_item_id: ItemId,
-    pub title: String,
-    pub year: Option<i64>,
-    pub runtime: Option<i64>,
-    pub overview: Option<String>,
-    pub poster_url: Option<String>,
-    pub provider_id: Option<String>,
-    pub provider: Option<String>,
-    pub release_date: Option<String>,
-    pub vote_average: Option<f64>,
-    pub vote_count: Option<i64>,
-    pub created_at: i64,
-    pub updated_at: i64,
+    media_item_id: ItemId,
+    title: String,
+    year: Option<i64>,
+    runtime: Option<i64>,
+    overview: Option<String>,
+    poster_url: Option<String>,
+    provider_id: Option<String>,
+    provider: Option<String>,
+    release_date: Option<String>,
+    vote_average: Option<f64>,
+    vote_count: Option<i64>,
+    created_at: i64,
+    updated_at: i64,
+}
+
+impl NewMediaMetadata {
+    /// Start building new metadata (ADR-026).
+    pub fn builder() -> NewMediaMetadataBuilder {
+        NewMediaMetadataBuilder::default()
+    }
+
+    // Accessors used by the repository layer when binding INSERT parameters.
+    pub(crate) fn media_item_id(&self) -> ItemId {
+        self.media_item_id
+    }
+    pub(crate) fn title(&self) -> &str {
+        &self.title
+    }
+    pub(crate) fn year(&self) -> Option<i64> {
+        self.year
+    }
+    pub(crate) fn runtime(&self) -> Option<i64> {
+        self.runtime
+    }
+    pub(crate) fn overview(&self) -> Option<&str> {
+        self.overview.as_deref()
+    }
+    pub(crate) fn poster_url(&self) -> Option<&str> {
+        self.poster_url.as_deref()
+    }
+    pub(crate) fn provider_id(&self) -> Option<&str> {
+        self.provider_id.as_deref()
+    }
+    pub(crate) fn provider(&self) -> Option<&str> {
+        self.provider.as_deref()
+    }
+    pub(crate) fn release_date(&self) -> Option<&str> {
+        self.release_date.as_deref()
+    }
+    pub(crate) fn vote_average(&self) -> Option<f64> {
+        self.vote_average
+    }
+    pub(crate) fn vote_count(&self) -> Option<i64> {
+        self.vote_count
+    }
+    pub(crate) fn created_at(&self) -> i64 {
+        self.created_at
+    }
+    pub(crate) fn updated_at(&self) -> i64 {
+        self.updated_at
+    }
+}
+
+/// Builder for [`NewMediaMetadata`] (ADR-026).
+///
+/// Required fields (`media_item_id`, `title`, `created_at`, `updated_at`) must
+/// be set before [`build`](Self::build) succeeds; the provider-sourced optional
+/// fields default to `None`. `title` must not be empty.
+#[derive(Debug, Clone, Default)]
+pub struct NewMediaMetadataBuilder {
+    media_item_id: Option<ItemId>,
+    title: Option<String>,
+    year: Option<i64>,
+    runtime: Option<i64>,
+    overview: Option<String>,
+    poster_url: Option<String>,
+    provider_id: Option<String>,
+    provider: Option<String>,
+    release_date: Option<String>,
+    vote_average: Option<f64>,
+    vote_count: Option<i64>,
+    created_at: Option<i64>,
+    updated_at: Option<i64>,
+}
+
+impl NewMediaMetadataBuilder {
+    pub fn media_item_id(mut self, value: ItemId) -> Self {
+        self.media_item_id = Some(value);
+        self
+    }
+    pub fn title(mut self, value: impl Into<String>) -> Self {
+        self.title = Some(value.into());
+        self
+    }
+    pub fn year(mut self, value: Option<i64>) -> Self {
+        self.year = value;
+        self
+    }
+    pub fn runtime(mut self, value: Option<i64>) -> Self {
+        self.runtime = value;
+        self
+    }
+    pub fn overview(mut self, value: Option<String>) -> Self {
+        self.overview = value;
+        self
+    }
+    pub fn poster_url(mut self, value: Option<String>) -> Self {
+        self.poster_url = value;
+        self
+    }
+    pub fn provider_id(mut self, value: Option<String>) -> Self {
+        self.provider_id = value;
+        self
+    }
+    pub fn provider(mut self, value: Option<String>) -> Self {
+        self.provider = value;
+        self
+    }
+    pub fn release_date(mut self, value: Option<String>) -> Self {
+        self.release_date = value;
+        self
+    }
+    pub fn vote_average(mut self, value: Option<f64>) -> Self {
+        self.vote_average = value;
+        self
+    }
+    pub fn vote_count(mut self, value: Option<i64>) -> Self {
+        self.vote_count = value;
+        self
+    }
+    pub fn created_at(mut self, value: i64) -> Self {
+        self.created_at = Some(value);
+        self
+    }
+    pub fn updated_at(mut self, value: i64) -> Self {
+        self.updated_at = Some(value);
+        self
+    }
+
+    /// Build the new-metadata value, rejecting missing required fields and an
+    /// empty title.
+    pub fn build(self) -> Result<NewMediaMetadata, ModelError> {
+        let title = self
+            .title
+            .ok_or(ModelError::InvalidModel("missing required field: title"))?;
+        if title.trim().is_empty() {
+            return Err(ModelError::InvalidModel("field 'title' must not be empty"));
+        }
+        Ok(NewMediaMetadata {
+            media_item_id: self.media_item_id.ok_or(ModelError::InvalidModel(
+                "missing required field: media_item_id",
+            ))?,
+            title,
+            year: self.year,
+            runtime: self.runtime,
+            overview: self.overview,
+            poster_url: self.poster_url,
+            provider_id: self.provider_id,
+            provider: self.provider,
+            release_date: self.release_date,
+            vote_average: self.vote_average,
+            vote_count: self.vote_count,
+            created_at: self.created_at.ok_or(ModelError::InvalidModel(
+                "missing required field: created_at",
+            ))?,
+            updated_at: self.updated_at.ok_or(ModelError::InvalidModel(
+                "missing required field: updated_at",
+            ))?,
+        })
+    }
 }
 
 /// Fields that can be updated on an existing metadata row.

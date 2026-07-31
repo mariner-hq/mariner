@@ -74,4 +74,9 @@ pub enum ModelError {
     /// A database-level error (constraint violation, connection issue, etc.).
     #[error("database error: {0}")]
     DatabaseError(String),
+
+    /// An attempt to construct a model value that violates a domain invariant
+    /// (via its constructor or builder) — ADR-026.
+    #[error("invalid model: {0}")]
+    InvalidModel(&'static str),
 }

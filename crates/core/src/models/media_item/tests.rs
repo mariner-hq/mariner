@@ -31,18 +31,19 @@ async fn insert_media_item_linked_to_library() {
 
     let item = insert(
         &pool,
-        &NewMediaItem {
-            library_id: lib.id,
-            path: "/tv/s01e01.mkv".to_owned(),
-            size: 1_500_000_000,
-            mtime: t,
-            season_id: None,
-            episode_number: None,
-            album_id: None,
-            track_number: None,
-            created_at: t,
-            updated_at: t,
-        },
+        &NewMediaItem::builder()
+            .library_id(lib.id)
+            .path("/tv/s01e01.mkv".to_owned())
+            .size(1_500_000_000)
+            .mtime(t)
+            .season_id(None)
+            .episode_number(None)
+            .album_id(None)
+            .track_number(None)
+            .created_at(t)
+            .updated_at(t)
+            .build()
+            .expect("valid NewMediaItem"),
     )
     .await
     .expect("insert media item");
@@ -73,18 +74,19 @@ async fn duplicate_library_id_path_is_rejected() {
     .await
     .expect("insert library");
 
-    let new_item = NewMediaItem {
-        library_id: lib.id,
-        path: "/music/track.flac".to_owned(),
-        size: 50_000_000,
-        mtime: t,
-        season_id: None,
-        episode_number: None,
-        album_id: None,
-        track_number: None,
-        created_at: t,
-        updated_at: t,
-    };
+    let new_item = NewMediaItem::builder()
+        .library_id(lib.id)
+        .path("/music/track.flac".to_owned())
+        .size(50_000_000)
+        .mtime(t)
+        .season_id(None)
+        .episode_number(None)
+        .album_id(None)
+        .track_number(None)
+        .created_at(t)
+        .updated_at(t)
+        .build()
+        .expect("valid NewMediaItem");
 
     insert(&pool, &new_item).await.expect("first insert");
 
@@ -106,18 +108,19 @@ async fn nonexistent_library_id_is_rejected() {
 
     let err = insert(
         &pool,
-        &NewMediaItem {
-            library_id: LibraryId(999),
-            path: "/some/path.mkv".to_owned(),
-            size: 100_000_000,
-            mtime: t,
-            season_id: None,
-            episode_number: None,
-            album_id: None,
-            track_number: None,
-            created_at: t,
-            updated_at: t,
-        },
+        &NewMediaItem::builder()
+            .library_id(LibraryId(999))
+            .path("/some/path.mkv".to_owned())
+            .size(100_000_000)
+            .mtime(t)
+            .season_id(None)
+            .episode_number(None)
+            .album_id(None)
+            .track_number(None)
+            .created_at(t)
+            .updated_at(t)
+            .build()
+            .expect("valid NewMediaItem"),
     )
     .await
     .expect_err("should fail FK constraint");
@@ -164,36 +167,38 @@ async fn same_path_different_libraries_dont_conflict() {
     // Same file path in both libraries.
     let item_a = insert(
         &pool,
-        &NewMediaItem {
-            library_id: lib_a.id,
-            path: "/movies/the_movie.mkv".to_owned(),
-            size: 1_000_000_000,
-            mtime: t,
-            season_id: None,
-            episode_number: None,
-            album_id: None,
-            track_number: None,
-            created_at: t,
-            updated_at: t,
-        },
+        &NewMediaItem::builder()
+            .library_id(lib_a.id)
+            .path("/movies/the_movie.mkv".to_owned())
+            .size(1_000_000_000)
+            .mtime(t)
+            .season_id(None)
+            .episode_number(None)
+            .album_id(None)
+            .track_number(None)
+            .created_at(t)
+            .updated_at(t)
+            .build()
+            .expect("valid NewMediaItem"),
     )
     .await
     .expect("insert in library A");
 
     let item_b = insert(
         &pool,
-        &NewMediaItem {
-            library_id: lib_b.id,
-            path: "/movies/the_movie.mkv".to_owned(),
-            size: 1_000_000_000,
-            mtime: t,
-            season_id: None,
-            episode_number: None,
-            album_id: None,
-            track_number: None,
-            created_at: t,
-            updated_at: t,
-        },
+        &NewMediaItem::builder()
+            .library_id(lib_b.id)
+            .path("/movies/the_movie.mkv".to_owned())
+            .size(1_000_000_000)
+            .mtime(t)
+            .season_id(None)
+            .episode_number(None)
+            .album_id(None)
+            .track_number(None)
+            .created_at(t)
+            .updated_at(t)
+            .build()
+            .expect("valid NewMediaItem"),
     )
     .await
     .expect("insert in library B");
@@ -263,18 +268,19 @@ async fn find_by_path_and_library_happy() {
 
     let item = insert(
         &pool,
-        &NewMediaItem {
-            library_id: lib.id,
-            path: "/movies/test.mkv".to_owned(),
-            size: 1_000_000_000,
-            mtime: t,
-            season_id: None,
-            episode_number: None,
-            album_id: None,
-            track_number: None,
-            created_at: t,
-            updated_at: t,
-        },
+        &NewMediaItem::builder()
+            .library_id(lib.id)
+            .path("/movies/test.mkv".to_owned())
+            .size(1_000_000_000)
+            .mtime(t)
+            .season_id(None)
+            .episode_number(None)
+            .album_id(None)
+            .track_number(None)
+            .created_at(t)
+            .updated_at(t)
+            .build()
+            .expect("valid NewMediaItem"),
     )
     .await
     .expect("insert media item");
@@ -326,36 +332,38 @@ async fn find_by_library_id_happy() {
     // Insert two items.
     insert(
         &pool,
-        &NewMediaItem {
-            library_id: lib.id,
-            path: "/music/a_track.flac".to_owned(),
-            size: 10_000_000,
-            mtime: t,
-            season_id: None,
-            episode_number: None,
-            album_id: None,
-            track_number: None,
-            created_at: t,
-            updated_at: t,
-        },
+        &NewMediaItem::builder()
+            .library_id(lib.id)
+            .path("/music/a_track.flac".to_owned())
+            .size(10_000_000)
+            .mtime(t)
+            .season_id(None)
+            .episode_number(None)
+            .album_id(None)
+            .track_number(None)
+            .created_at(t)
+            .updated_at(t)
+            .build()
+            .expect("valid NewMediaItem"),
     )
     .await
     .expect("insert first media item");
 
     insert(
         &pool,
-        &NewMediaItem {
-            library_id: lib.id,
-            path: "/music/b_track.flac".to_owned(),
-            size: 20_000_000,
-            mtime: t,
-            season_id: None,
-            episode_number: None,
-            album_id: None,
-            track_number: None,
-            created_at: t,
-            updated_at: t,
-        },
+        &NewMediaItem::builder()
+            .library_id(lib.id)
+            .path("/music/b_track.flac".to_owned())
+            .size(20_000_000)
+            .mtime(t)
+            .season_id(None)
+            .episode_number(None)
+            .album_id(None)
+            .track_number(None)
+            .created_at(t)
+            .updated_at(t)
+            .build()
+            .expect("valid NewMediaItem"),
     )
     .await
     .expect("insert second media item");
@@ -417,18 +425,19 @@ async fn update_happy() {
 
     let item = insert(
         &pool,
-        &NewMediaItem {
-            library_id: lib.id,
-            path: "/movies/update_test.mkv".to_owned(),
-            size: 500_000_000,
-            mtime: t,
-            season_id: None,
-            episode_number: None,
-            album_id: None,
-            track_number: None,
-            created_at: t,
-            updated_at: t,
-        },
+        &NewMediaItem::builder()
+            .library_id(lib.id)
+            .path("/movies/update_test.mkv".to_owned())
+            .size(500_000_000)
+            .mtime(t)
+            .season_id(None)
+            .episode_number(None)
+            .album_id(None)
+            .track_number(None)
+            .created_at(t)
+            .updated_at(t)
+            .build()
+            .expect("valid NewMediaItem"),
     )
     .await
     .expect("insert media item");
@@ -500,18 +509,19 @@ async fn delete_happy() {
 
     let item = insert(
         &pool,
-        &NewMediaItem {
-            library_id: lib.id,
-            path: "/movies/delete_me.mkv".to_owned(),
-            size: 300_000_000,
-            mtime: t,
-            season_id: None,
-            episode_number: None,
-            album_id: None,
-            track_number: None,
-            created_at: t,
-            updated_at: t,
-        },
+        &NewMediaItem::builder()
+            .library_id(lib.id)
+            .path("/movies/delete_me.mkv".to_owned())
+            .size(300_000_000)
+            .mtime(t)
+            .season_id(None)
+            .episode_number(None)
+            .album_id(None)
+            .track_number(None)
+            .created_at(t)
+            .updated_at(t)
+            .build()
+            .expect("valid NewMediaItem"),
     )
     .await
     .expect("insert media item");
@@ -562,39 +572,41 @@ async fn search_by_title_finds_substring_match() {
 
     let item = insert(
         &pool,
-        &NewMediaItem {
-            library_id: lib.id,
-            path: "/movies/found.mkv".to_owned(),
-            size: 1_000_000_000,
-            mtime: t,
-            season_id: None,
-            episode_number: None,
-            album_id: None,
-            track_number: None,
-            created_at: t,
-            updated_at: t,
-        },
+        &NewMediaItem::builder()
+            .library_id(lib.id)
+            .path("/movies/found.mkv".to_owned())
+            .size(1_000_000_000)
+            .mtime(t)
+            .season_id(None)
+            .episode_number(None)
+            .album_id(None)
+            .track_number(None)
+            .created_at(t)
+            .updated_at(t)
+            .build()
+            .expect("valid NewMediaItem"),
     )
     .await
     .expect("insert item");
 
     crate::models::media_metadata::insert(
         &pool,
-        &crate::models::NewMediaMetadata {
-            media_item_id: item.id,
-            title: "Inception".to_owned(),
-            year: Some(2010),
-            runtime: Some(148),
-            overview: None,
-            poster_url: None,
-            provider_id: None,
-            provider: None,
-            release_date: None,
-            vote_average: None,
-            vote_count: None,
-            created_at: t,
-            updated_at: t,
-        },
+        &crate::models::NewMediaMetadata::builder()
+            .media_item_id(item.id)
+            .title("Inception".to_owned())
+            .year(Some(2010))
+            .runtime(Some(148))
+            .overview(None)
+            .poster_url(None)
+            .provider_id(None)
+            .provider(None)
+            .release_date(None)
+            .vote_average(None)
+            .vote_count(None)
+            .created_at(t)
+            .updated_at(t)
+            .build()
+            .expect("valid NewMediaMetadata"),
     )
     .await
     .expect("insert metadata");
@@ -662,78 +674,82 @@ async fn search_by_title_respects_type_filter() {
 
     let movie_item = insert(
         &pool,
-        &NewMediaItem {
-            library_id: movie_lib.id,
-            path: "/movies/shared_title.mkv".to_owned(),
-            size: 1_000_000_000,
-            mtime: t,
-            season_id: None,
-            episode_number: None,
-            album_id: None,
-            track_number: None,
-            created_at: t,
-            updated_at: t,
-        },
+        &NewMediaItem::builder()
+            .library_id(movie_lib.id)
+            .path("/movies/shared_title.mkv".to_owned())
+            .size(1_000_000_000)
+            .mtime(t)
+            .season_id(None)
+            .episode_number(None)
+            .album_id(None)
+            .track_number(None)
+            .created_at(t)
+            .updated_at(t)
+            .build()
+            .expect("valid NewMediaItem"),
     )
     .await
     .expect("insert movie item");
 
     let tv_item = insert(
         &pool,
-        &NewMediaItem {
-            library_id: tv_lib.id,
-            path: "/tv/shared_title.mkv".to_owned(),
-            size: 500_000_000,
-            mtime: t,
-            season_id: None,
-            episode_number: None,
-            album_id: None,
-            track_number: None,
-            created_at: t,
-            updated_at: t,
-        },
+        &NewMediaItem::builder()
+            .library_id(tv_lib.id)
+            .path("/tv/shared_title.mkv".to_owned())
+            .size(500_000_000)
+            .mtime(t)
+            .season_id(None)
+            .episode_number(None)
+            .album_id(None)
+            .track_number(None)
+            .created_at(t)
+            .updated_at(t)
+            .build()
+            .expect("valid NewMediaItem"),
     )
     .await
     .expect("insert tv item");
 
     crate::models::media_metadata::insert(
         &pool,
-        &crate::models::NewMediaMetadata {
-            media_item_id: movie_item.id,
-            title: "Shared Title".to_owned(),
-            year: Some(2020),
-            runtime: Some(120),
-            overview: None,
-            poster_url: None,
-            provider_id: None,
-            provider: None,
-            release_date: None,
-            vote_average: None,
-            vote_count: None,
-            created_at: t,
-            updated_at: t,
-        },
+        &crate::models::NewMediaMetadata::builder()
+            .media_item_id(movie_item.id)
+            .title("Shared Title".to_owned())
+            .year(Some(2020))
+            .runtime(Some(120))
+            .overview(None)
+            .poster_url(None)
+            .provider_id(None)
+            .provider(None)
+            .release_date(None)
+            .vote_average(None)
+            .vote_count(None)
+            .created_at(t)
+            .updated_at(t)
+            .build()
+            .expect("valid NewMediaMetadata"),
     )
     .await
     .expect("insert movie metadata");
 
     crate::models::media_metadata::insert(
         &pool,
-        &crate::models::NewMediaMetadata {
-            media_item_id: tv_item.id,
-            title: "Shared Title".to_owned(),
-            year: Some(2021),
-            runtime: Some(45),
-            overview: None,
-            poster_url: None,
-            provider_id: None,
-            provider: None,
-            release_date: None,
-            vote_average: None,
-            vote_count: None,
-            created_at: t,
-            updated_at: t,
-        },
+        &crate::models::NewMediaMetadata::builder()
+            .media_item_id(tv_item.id)
+            .title("Shared Title".to_owned())
+            .year(Some(2021))
+            .runtime(Some(45))
+            .overview(None)
+            .poster_url(None)
+            .provider_id(None)
+            .provider(None)
+            .release_date(None)
+            .vote_average(None)
+            .vote_count(None)
+            .created_at(t)
+            .updated_at(t)
+            .build()
+            .expect("valid NewMediaMetadata"),
     )
     .await
     .expect("insert tv metadata");
@@ -804,39 +820,41 @@ async fn search_by_title_respects_pagination() {
     for (i, title) in ["Page One", "Page Two", "Page Three"].iter().enumerate() {
         let item = insert(
             &pool,
-            &NewMediaItem {
-                library_id: lib.id,
-                path: format!("/movies/page_{i}.mkv"),
-                size: 1_000_000_000,
-                mtime: t,
-                season_id: None,
-                episode_number: None,
-                album_id: None,
-                track_number: None,
-                created_at: t,
-                updated_at: t,
-            },
+            &NewMediaItem::builder()
+                .library_id(lib.id)
+                .path(format!("/movies/page_{i}.mkv"))
+                .size(1_000_000_000)
+                .mtime(t)
+                .season_id(None)
+                .episode_number(None)
+                .album_id(None)
+                .track_number(None)
+                .created_at(t)
+                .updated_at(t)
+                .build()
+                .expect("valid NewMediaItem"),
         )
         .await
         .expect("insert item");
 
         crate::models::media_metadata::insert(
             &pool,
-            &crate::models::NewMediaMetadata {
-                media_item_id: item.id,
-                title: title.to_string(),
-                year: Some(2020 + i as i64),
-                runtime: Some(120),
-                overview: None,
-                poster_url: None,
-                provider_id: None,
-                provider: None,
-                release_date: None,
-                vote_average: None,
-                vote_count: None,
-                created_at: t,
-                updated_at: t,
-            },
+            &crate::models::NewMediaMetadata::builder()
+                .media_item_id(item.id)
+                .title(title.to_string())
+                .year(Some(2020 + i as i64))
+                .runtime(Some(120))
+                .overview(None)
+                .poster_url(None)
+                .provider_id(None)
+                .provider(None)
+                .release_date(None)
+                .vote_average(None)
+                .vote_count(None)
+                .created_at(t)
+                .updated_at(t)
+                .build()
+                .expect("valid NewMediaMetadata"),
         )
         .await
         .expect("insert metadata");
@@ -892,39 +910,41 @@ async fn count_search_by_title_returns_correct_total() {
     for (i, title) in ["Count One", "Count Two"].iter().enumerate() {
         let item = insert(
             &pool,
-            &NewMediaItem {
-                library_id: lib.id,
-                path: format!("/movies/count_{i}.mkv"),
-                size: 1_000_000_000,
-                mtime: t,
-                season_id: None,
-                episode_number: None,
-                album_id: None,
-                track_number: None,
-                created_at: t,
-                updated_at: t,
-            },
+            &NewMediaItem::builder()
+                .library_id(lib.id)
+                .path(format!("/movies/count_{i}.mkv"))
+                .size(1_000_000_000)
+                .mtime(t)
+                .season_id(None)
+                .episode_number(None)
+                .album_id(None)
+                .track_number(None)
+                .created_at(t)
+                .updated_at(t)
+                .build()
+                .expect("valid NewMediaItem"),
         )
         .await
         .expect("insert item");
 
         crate::models::media_metadata::insert(
             &pool,
-            &crate::models::NewMediaMetadata {
-                media_item_id: item.id,
-                title: title.to_string(),
-                year: Some(2020),
-                runtime: Some(120),
-                overview: None,
-                poster_url: None,
-                provider_id: None,
-                provider: None,
-                release_date: None,
-                vote_average: None,
-                vote_count: None,
-                created_at: t,
-                updated_at: t,
-            },
+            &crate::models::NewMediaMetadata::builder()
+                .media_item_id(item.id)
+                .title(title.to_string())
+                .year(Some(2020))
+                .runtime(Some(120))
+                .overview(None)
+                .poster_url(None)
+                .provider_id(None)
+                .provider(None)
+                .release_date(None)
+                .vote_average(None)
+                .vote_count(None)
+                .created_at(t)
+                .updated_at(t)
+                .build()
+                .expect("valid NewMediaMetadata"),
         )
         .await
         .expect("insert metadata");
@@ -1010,18 +1030,19 @@ async fn link_to_season_sets_season_id_and_episode_number() {
 
     let item = insert(
         &pool,
-        &NewMediaItem {
-            library_id: ctx.library_id,
-            path: "/tv/test_show/s01e03.mkv".to_owned(),
-            size: 500_000_000,
-            mtime: ctx.t,
-            season_id: None,
-            episode_number: None,
-            album_id: None,
-            track_number: None,
-            created_at: ctx.t,
-            updated_at: ctx.t,
-        },
+        &NewMediaItem::builder()
+            .library_id(ctx.library_id)
+            .path("/tv/test_show/s01e03.mkv".to_owned())
+            .size(500_000_000)
+            .mtime(ctx.t)
+            .season_id(None)
+            .episode_number(None)
+            .album_id(None)
+            .track_number(None)
+            .created_at(ctx.t)
+            .updated_at(ctx.t)
+            .build()
+            .expect("valid NewMediaItem"),
     )
     .await
     .expect("insert media item");
@@ -1079,18 +1100,19 @@ async fn duplicate_season_episode_is_rejected() {
     // Insert two episode files.
     let episode_a = insert(
         &pool,
-        &NewMediaItem {
-            library_id: ctx.library_id,
-            path: "/tv/test_show/s01e05.mkv".to_owned(),
-            size: 500_000_000,
-            mtime: ctx.t,
-            season_id: Some(ctx.season_id),
-            episode_number: Some(5),
-            album_id: None,
-            track_number: None,
-            created_at: ctx.t,
-            updated_at: ctx.t,
-        },
+        &NewMediaItem::builder()
+            .library_id(ctx.library_id)
+            .path("/tv/test_show/s01e05.mkv".to_owned())
+            .size(500_000_000)
+            .mtime(ctx.t)
+            .season_id(Some(ctx.season_id))
+            .episode_number(Some(5))
+            .album_id(None)
+            .track_number(None)
+            .created_at(ctx.t)
+            .updated_at(ctx.t)
+            .build()
+            .expect("valid NewMediaItem"),
     )
     .await
     .expect("insert episode A");
@@ -1099,18 +1121,19 @@ async fn duplicate_season_episode_is_rejected() {
     // Should fail with a UNIQUE constraint violation on the partial index.
     let episode_b = insert(
         &pool,
-        &NewMediaItem {
-            library_id: ctx.library_id,
-            path: "/tv/test_show/s01e05_alt.mkv".to_owned(),
-            size: 600_000_000,
-            mtime: ctx.t,
-            season_id: None,
-            episode_number: None,
-            album_id: None,
-            track_number: None,
-            created_at: ctx.t,
-            updated_at: ctx.t,
-        },
+        &NewMediaItem::builder()
+            .library_id(ctx.library_id)
+            .path("/tv/test_show/s01e05_alt.mkv".to_owned())
+            .size(600_000_000)
+            .mtime(ctx.t)
+            .season_id(None)
+            .episode_number(None)
+            .album_id(None)
+            .track_number(None)
+            .created_at(ctx.t)
+            .updated_at(ctx.t)
+            .build()
+            .expect("valid NewMediaItem"),
     )
     .await
     .expect("insert episode B");
@@ -1158,18 +1181,19 @@ async fn movie_round_trips_with_null_season_id() {
 
     let item = insert(
         &pool,
-        &NewMediaItem {
-            library_id: lib.id,
-            path: "/movies/inception.mkv".to_owned(),
-            size: 2_000_000_000,
-            mtime: t,
-            season_id: None,
-            episode_number: None,
-            album_id: None,
-            track_number: None,
-            created_at: t,
-            updated_at: t,
-        },
+        &NewMediaItem::builder()
+            .library_id(lib.id)
+            .path("/movies/inception.mkv".to_owned())
+            .size(2_000_000_000)
+            .mtime(t)
+            .season_id(None)
+            .episode_number(None)
+            .album_id(None)
+            .track_number(None)
+            .created_at(t)
+            .updated_at(t)
+            .build()
+            .expect("valid NewMediaItem"),
     )
     .await
     .expect("insert movie");
@@ -1204,36 +1228,38 @@ async fn find_by_season_id_returns_episodes_ordered() {
     // Insert episode 2 first, then episode 1.
     let _e2 = insert(
         &pool,
-        &NewMediaItem {
-            library_id: ctx.library_id,
-            path: "/tv/test_show/s01e02.mkv".to_owned(),
-            size: 500_000_000,
-            mtime: ctx.t,
-            season_id: Some(ctx.season_id),
-            episode_number: Some(2),
-            album_id: None,
-            track_number: None,
-            created_at: ctx.t,
-            updated_at: ctx.t,
-        },
+        &NewMediaItem::builder()
+            .library_id(ctx.library_id)
+            .path("/tv/test_show/s01e02.mkv".to_owned())
+            .size(500_000_000)
+            .mtime(ctx.t)
+            .season_id(Some(ctx.season_id))
+            .episode_number(Some(2))
+            .album_id(None)
+            .track_number(None)
+            .created_at(ctx.t)
+            .updated_at(ctx.t)
+            .build()
+            .expect("valid NewMediaItem"),
     )
     .await
     .expect("insert episode 2");
 
     let _e1 = insert(
         &pool,
-        &NewMediaItem {
-            library_id: ctx.library_id,
-            path: "/tv/test_show/s01e01.mkv".to_owned(),
-            size: 500_000_000,
-            mtime: ctx.t,
-            season_id: Some(ctx.season_id),
-            episode_number: Some(1),
-            album_id: None,
-            track_number: None,
-            created_at: ctx.t,
-            updated_at: ctx.t,
-        },
+        &NewMediaItem::builder()
+            .library_id(ctx.library_id)
+            .path("/tv/test_show/s01e01.mkv".to_owned())
+            .size(500_000_000)
+            .mtime(ctx.t)
+            .season_id(Some(ctx.season_id))
+            .episode_number(Some(1))
+            .album_id(None)
+            .track_number(None)
+            .created_at(ctx.t)
+            .updated_at(ctx.t)
+            .build()
+            .expect("valid NewMediaItem"),
     )
     .await
     .expect("insert episode 1");
@@ -1268,18 +1294,19 @@ async fn find_by_show_id_returns_episodes_across_seasons() {
     // Link episode 5 to season 1.
     let _e_s1e5 = insert(
         &pool,
-        &NewMediaItem {
-            library_id: ctx.library_id,
-            path: "/tv/test_show/s01e05.mkv".to_owned(),
-            size: 500_000_000,
-            mtime: ctx.t,
-            season_id: Some(ctx.season_id),
-            episode_number: Some(5),
-            album_id: None,
-            track_number: None,
-            created_at: ctx.t,
-            updated_at: ctx.t,
-        },
+        &NewMediaItem::builder()
+            .library_id(ctx.library_id)
+            .path("/tv/test_show/s01e05.mkv".to_owned())
+            .size(500_000_000)
+            .mtime(ctx.t)
+            .season_id(Some(ctx.season_id))
+            .episode_number(Some(5))
+            .album_id(None)
+            .track_number(None)
+            .created_at(ctx.t)
+            .updated_at(ctx.t)
+            .build()
+            .expect("valid NewMediaItem"),
     )
     .await
     .expect("insert s01e05");
@@ -1287,18 +1314,19 @@ async fn find_by_show_id_returns_episodes_across_seasons() {
     // Link episode 1 to season 2.
     let _e_s2e1 = insert(
         &pool,
-        &NewMediaItem {
-            library_id: ctx.library_id,
-            path: "/tv/test_show/s02e01.mkv".to_owned(),
-            size: 500_000_000,
-            mtime: ctx.t,
-            season_id: Some(season2.id),
-            episode_number: Some(1),
-            album_id: None,
-            track_number: None,
-            created_at: ctx.t,
-            updated_at: ctx.t,
-        },
+        &NewMediaItem::builder()
+            .library_id(ctx.library_id)
+            .path("/tv/test_show/s02e01.mkv".to_owned())
+            .size(500_000_000)
+            .mtime(ctx.t)
+            .season_id(Some(season2.id))
+            .episode_number(Some(1))
+            .album_id(None)
+            .track_number(None)
+            .created_at(ctx.t)
+            .updated_at(ctx.t)
+            .build()
+            .expect("valid NewMediaItem"),
     )
     .await
     .expect("insert s02e01");
@@ -1387,18 +1415,19 @@ async fn insert_media_item_with_album_id_and_track_number_round_trips() {
     // Insert an item linked to the album.
     let item = insert(
         &pool,
-        &NewMediaItem {
-            library_id: lib.id,
-            path: "/music/daft_punk/discovery/01_one_more_time.flac".to_owned(),
-            size: 50_000_000,
-            mtime: t,
-            season_id: None,
-            episode_number: None,
-            album_id: Some(album.id),
-            track_number: Some(1),
-            created_at: t,
-            updated_at: t,
-        },
+        &NewMediaItem::builder()
+            .library_id(lib.id)
+            .path("/music/daft_punk/discovery/01_one_more_time.flac".to_owned())
+            .size(50_000_000)
+            .mtime(t)
+            .season_id(None)
+            .episode_number(None)
+            .album_id(Some(album.id))
+            .track_number(Some(1))
+            .created_at(t)
+            .updated_at(t)
+            .build()
+            .expect("valid NewMediaItem"),
     )
     .await
     .expect("insert media item");
@@ -1426,22 +1455,85 @@ async fn insert_media_item_with_album_id_and_track_number_round_trips() {
 
     let movie_item = insert(
         &pool,
-        &NewMediaItem {
-            library_id: movie_lib.id,
-            path: "/movies/inception.mkv".to_owned(),
-            size: 2_000_000_000,
-            mtime: t,
-            season_id: None,
-            episode_number: None,
-            album_id: None,
-            track_number: None,
-            created_at: t,
-            updated_at: t,
-        },
+        &NewMediaItem::builder()
+            .library_id(movie_lib.id)
+            .path("/movies/inception.mkv".to_owned())
+            .size(2_000_000_000)
+            .mtime(t)
+            .season_id(None)
+            .episode_number(None)
+            .album_id(None)
+            .track_number(None)
+            .created_at(t)
+            .updated_at(t)
+            .build()
+            .expect("valid NewMediaItem"),
     )
     .await
     .expect("insert movie item");
 
     assert_eq!(movie_item.album_id, None);
     assert_eq!(movie_item.track_number, None);
+}
+
+// ------------------------------------------------------------------
+// NewMediaItem::builder (ADR-026)
+// ------------------------------------------------------------------
+
+#[test]
+fn new_media_item_builder_builds_valid_item() {
+    let t = test_support::now_secs();
+    let item = NewMediaItem::builder()
+        .library_id(LibraryId(1))
+        .path("/movies/inception.mkv")
+        .size(1_000_000_000)
+        .mtime(t)
+        .season_id(Some(SeasonId(7)))
+        .episode_number(Some(3))
+        .album_id(Some(AlbumId(9)))
+        .track_number(Some(2))
+        .created_at(t)
+        .updated_at(t)
+        .build()
+        .expect("valid item");
+
+    assert_eq!(item.library_id(), LibraryId(1));
+    assert_eq!(item.path(), "/movies/inception.mkv");
+    assert_eq!(item.size(), 1_000_000_000);
+    assert_eq!(item.mtime(), t);
+    assert_eq!(item.season_id(), Some(SeasonId(7)));
+    assert_eq!(item.episode_number(), Some(3));
+    assert_eq!(item.album_id(), Some(AlbumId(9)));
+    assert_eq!(item.track_number(), Some(2));
+    assert_eq!(item.created_at(), t);
+    assert_eq!(item.updated_at(), t);
+}
+
+#[test]
+fn new_media_item_builder_rejects_empty_path() {
+    let t = test_support::now_secs();
+    let err = NewMediaItem::builder()
+        .library_id(LibraryId(1))
+        .path("")
+        .size(1)
+        .mtime(t)
+        .created_at(t)
+        .updated_at(t)
+        .build()
+        .expect_err("empty path must be rejected");
+    assert!(matches!(err, ModelError::InvalidModel(_)));
+}
+
+#[test]
+fn new_media_item_builder_requires_non_optional_fields() {
+    let t = test_support::now_secs();
+    let err = NewMediaItem::builder()
+        .path("/movies/x.mkv")
+        .size(1)
+        .mtime(t)
+        .created_at(t)
+        .updated_at(t)
+        .build()
+        .expect_err("missing library_id must be rejected");
+    assert!(matches!(err, ModelError::InvalidModel(_)));
 }

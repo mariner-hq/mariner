@@ -83,39 +83,41 @@ mod tests {
 
         let item = media_item::insert(
             &pool,
-            &NewMediaItem {
-                library_id: lib.id,
-                path: "/movies/inception.mkv".to_owned(),
-                size: 2_000_000_000,
-                mtime: t,
-                season_id: None,
-                episode_number: None,
-                album_id: None,
-                track_number: None,
-                created_at: t,
-                updated_at: t,
-            },
+            &NewMediaItem::builder()
+                .library_id(lib.id)
+                .path("/movies/inception.mkv".to_owned())
+                .size(2_000_000_000)
+                .mtime(t)
+                .season_id(None)
+                .episode_number(None)
+                .album_id(None)
+                .track_number(None)
+                .created_at(t)
+                .updated_at(t)
+                .build()
+                .expect("valid NewMediaItem"),
         )
         .await
         .expect("seed item");
 
         media_metadata::insert(
             &pool,
-            &NewMediaMetadata {
-                media_item_id: item.id,
-                title: "Inception".to_owned(),
-                year: Some(2010),
-                runtime: Some(148),
-                overview: Some("A thief who steals corporate secrets...".to_owned()),
-                poster_url: None,
-                provider_id: Some("tmdb-27205".to_owned()),
-                provider: Some("tmdb".to_owned()),
-                release_date: Some("2010-07-16".to_owned()),
-                vote_average: Some(8.369),
-                vote_count: Some(35678),
-                created_at: t,
-                updated_at: t,
-            },
+            &NewMediaMetadata::builder()
+                .media_item_id(item.id)
+                .title("Inception".to_owned())
+                .year(Some(2010))
+                .runtime(Some(148))
+                .overview(Some("A thief who steals corporate secrets...".to_owned()))
+                .poster_url(None)
+                .provider_id(Some("tmdb-27205".to_owned()))
+                .provider(Some("tmdb".to_owned()))
+                .release_date(Some("2010-07-16".to_owned()))
+                .vote_average(Some(8.369))
+                .vote_count(Some(35678))
+                .created_at(t)
+                .updated_at(t)
+                .build()
+                .expect("valid NewMediaMetadata"),
         )
         .await
         .expect("seed metadata");
@@ -197,18 +199,19 @@ mod tests {
 
         let item = media_item::insert(
             &pool,
-            &NewMediaItem {
-                library_id: lib.id,
-                path: "/movies/unknown.mkv".to_owned(),
-                size: 500_000_000,
-                mtime: t,
-                season_id: None,
-                episode_number: None,
-                album_id: None,
-                track_number: None,
-                created_at: t,
-                updated_at: t,
-            },
+            &NewMediaItem::builder()
+                .library_id(lib.id)
+                .path("/movies/unknown.mkv".to_owned())
+                .size(500_000_000)
+                .mtime(t)
+                .season_id(None)
+                .episode_number(None)
+                .album_id(None)
+                .track_number(None)
+                .created_at(t)
+                .updated_at(t)
+                .build()
+                .expect("valid NewMediaItem"),
         )
         .await
         .expect("seed item");

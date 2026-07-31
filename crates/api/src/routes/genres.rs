@@ -152,18 +152,19 @@ mod tests {
         let t = now_secs();
         let item = media_item::insert(
             pool,
-            &NewMediaItem {
-                library_id,
-                path: format!("/tmp/test_{}.mkv", t),
-                size: 1024,
-                mtime: t,
-                season_id: None,
-                episode_number: None,
-                album_id: None,
-                track_number: None,
-                created_at: t,
-                updated_at: t,
-            },
+            &NewMediaItem::builder()
+                .library_id(library_id)
+                .path(format!("/tmp/test_{}.mkv", t))
+                .size(1024)
+                .mtime(t)
+                .season_id(None)
+                .episode_number(None)
+                .album_id(None)
+                .track_number(None)
+                .created_at(t)
+                .updated_at(t)
+                .build()
+                .expect("valid NewMediaItem"),
         )
         .await
         .expect("seed item");
@@ -174,21 +175,22 @@ mod tests {
         let t = now_secs();
         media_metadata::insert(
             pool,
-            &NewMediaMetadata {
-                media_item_id,
-                title: title.to_owned(),
-                year: Some(2024),
-                runtime: None,
-                overview: None,
-                poster_url: None,
-                provider_id: Some("test".to_owned()),
-                provider: Some("stub".to_owned()),
-                release_date: None,
-                vote_average: None,
-                vote_count: None,
-                created_at: t,
-                updated_at: t,
-            },
+            &NewMediaMetadata::builder()
+                .media_item_id(media_item_id)
+                .title(title.to_owned())
+                .year(Some(2024))
+                .runtime(None)
+                .overview(None)
+                .poster_url(None)
+                .provider_id(Some("test".to_owned()))
+                .provider(Some("stub".to_owned()))
+                .release_date(None)
+                .vote_average(None)
+                .vote_count(None)
+                .created_at(t)
+                .updated_at(t)
+                .build()
+                .expect("valid NewMediaMetadata"),
         )
         .await
         .expect("seed metadata");
