@@ -1,0 +1,67 @@
+use super::model::{NewTvSeason, TvSeason};
+use crate::domain::{SeasonId, ShowId};
+use crate::models::error::ModelError;
+use sqlx::SqlitePool;
+
+// ---------------------------------------------------------------------------
+// TvSeason repository functions
+// ---------------------------------------------------------------------------
+
+/// Insert a new TV season and return the full row with its generated id.
+pub async fn insert(pool: &SqlitePool, new: &NewTvSeason) -> Result<TvSeason, ModelError> {
+    sqlx::query_as::<_, TvSeason>(
+        "INSERT INTO tv_seasons (show_id, season_number, provider_id, created_at, updated_at) \
+             VALUES (?1, ?2, ?3, ?4, ?5) \
+             RETURNING id, show_id, season_number, provider_id, created_at, updated_at",
+    )
+    .bind(new.show_id)
+    .bind(new.season_number)
+    .bind(&new.provider_id)
+    .bind(new.created_at)
+    .bind(new.updated_at)
+    .fetch_one(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
+/// Find a TV season by its id.
+pub async fn find_by_id(pool: &SqlitePool, id: SeasonId) -> Result<TvSeason, ModelError> {
+    sqlx::query_as::<_, TvSeason>(
+        "SELECT id, show_id, season_number, provider_id, created_at, updated_at \
+             FROM tv_seasons WHERE id = ?1",
+    )
+    .bind(id)
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))?
+    .ok_or_else(|| ModelError::TvSeasonNotFound(id.to_string()))
+}
+
+/// Find all seasons belonging to a show, ordered by season_number.
+pub async fn find_by_show_id(
+    pool: &SqlitePool,
+    show_id: ShowId,
+) -> Result<Vec<TvSeason>, ModelError> {
+    sqlx::query_as::<_, TvSeason>(
+        "SELECT id, show_id, season_number, provider_id, created_at, updated_at \
+             FROM tv_seasons WHERE show_id = ?1 ORDER BY season_number",
+    )
+    .bind(show_id)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
+/// Delete a TV season by its id.
+///
+/// Returns `DatabaseError` if a foreign key constraint is triggered
+/// (e.g. the season still has linked media_items — `ON DELETE RESTRICT`).
+pub async fn delete(pool: &SqlitePool, id: SeasonId) -> Result<(), ModelError> {
+    sqlx::query("DELETE FROM tv_seasons WHERE id = ?1")
+        .bind(id)
+        .execute(pool)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+
+    Ok(())
+}

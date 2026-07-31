@@ -1,0 +1,253 @@
+use super::model::{Collection, CollectionItem, NewCollection, NewCollectionItem};
+use crate::domain::{CollectionId, ItemId, UserId};
+use crate::models::error::ModelError;
+use sqlx::SqlitePool;
+
+// ---------------------------------------------------------------------------
+// Collection repository functions
+// ---------------------------------------------------------------------------
+
+/// Insert a new collection and return the full row with its generated id.
+pub async fn insert(pool: &SqlitePool, new: &NewCollection) -> Result<Collection, ModelError> {
+    let now = new.created_at;
+
+    sqlx::query_as::<_, Collection>(
+        "INSERT INTO collections (name, owner_user_id, created_at, updated_at) \
+         VALUES (?1, ?2, ?3, ?4) \
+         RETURNING id, name, owner_user_id, created_at, updated_at",
+    )
+    .bind(&new.name)
+    .bind(new.owner_user_id)
+    .bind(now)
+    .bind(now)
+    .fetch_one(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
+/// Find a collection by its id.
+pub async fn find_by_id(pool: &SqlitePool, id: CollectionId) -> Result<Collection, ModelError> {
+    sqlx::query_as::<_, Collection>(
+        "SELECT id, name, owner_user_id, created_at, updated_at FROM collections WHERE id = ?1",
+    )
+    .bind(id)
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))?
+    .ok_or_else(|| ModelError::CollectionNotFound(id.to_string()))
+}
+
+/// Find all collections owned by a given user, ordered by name.
+pub async fn find_by_owner_id(
+    pool: &SqlitePool,
+    owner_user_id: UserId,
+) -> Result<Vec<Collection>, ModelError> {
+    sqlx::query_as::<_, Collection>(
+        "SELECT id, name, owner_user_id, created_at, updated_at \
+         FROM collections WHERE owner_user_id = ?1 ORDER BY name",
+    )
+    .bind(owner_user_id)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
+/// Update a collection's name, returning the updated row.
+///
+/// Returns `CollectionNotFound` if no collection with the given id exists.
+pub async fn update_name(
+    pool: &SqlitePool,
+    id: CollectionId,
+    name: &str,
+) -> Result<Collection, ModelError> {
+    let now = crate::util::now_secs()?;
+
+    let rows = sqlx::query("UPDATE collections SET name = ?1, updated_at = ?2 WHERE id = ?3")
+        .bind(name)
+        .bind(now)
+        .bind(id)
+        .execute(pool)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?
+        .rows_affected();
+
+    if rows == 0 {
+        return Err(ModelError::CollectionNotFound(id.to_string()));
+    }
+
+    find_by_id(pool, id).await
+}
+
+/// Delete a collection by its id.
+///
+/// Succeeds even if the collection does not exist (idempotent).
+/// Collection membership rows are removed via `ON DELETE CASCADE`.
+pub async fn delete(pool: &SqlitePool, id: CollectionId) -> Result<(), ModelError> {
+    sqlx::query("DELETE FROM collections WHERE id = ?1")
+        .bind(id)
+        .execute(pool)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+
+    Ok(())
+}
+
+/// Return the number of collections owned by a given user.
+pub async fn count_by_owner_id(
+    pool: &SqlitePool,
+    owner_user_id: UserId,
+) -> Result<i64, ModelError> {
+    let row: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM collections WHERE owner_user_id = ?1")
+        .bind(owner_user_id)
+        .fetch_one(pool)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    Ok(row.0)
+}
+
+// ---------------------------------------------------------------------------
+// CollectionItem repository functions
+// ---------------------------------------------------------------------------
+
+/// Add a media item to a collection at the given position.
+///
+/// Returns `DatabaseError` if the item is already in the collection
+/// (UNIQUE constraint on `collection_id, media_item_id`).
+pub async fn add_item(
+    pool: &SqlitePool,
+    new: &NewCollectionItem,
+) -> Result<CollectionItem, ModelError> {
+    sqlx::query_as::<_, CollectionItem>(
+        "INSERT INTO collection_items (collection_id, media_item_id, position, created_at) \
+         VALUES (?1, ?2, ?3, ?4) \
+         RETURNING id, collection_id, media_item_id, position, created_at",
+    )
+    .bind(new.collection_id)
+    .bind(new.media_item_id)
+    .bind(new.position)
+    .bind(new.created_at)
+    .fetch_one(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
+/// Remove a media item from a collection by its id.
+///
+/// Idempotent — returns `Ok(())` even if the row does not exist.
+pub async fn remove_item(
+    pool: &SqlitePool,
+    collection_id: CollectionId,
+    media_item_id: ItemId,
+) -> Result<(), ModelError> {
+    sqlx::query("DELETE FROM collection_items WHERE collection_id = ?1 AND media_item_id = ?2")
+        .bind(collection_id)
+        .bind(media_item_id)
+        .execute(pool)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+
+    Ok(())
+}
+
+/// Parameters for updating an item's position in a collection.
+#[derive(Debug, Clone)]
+pub struct UpdateItemPosition {
+    pub collection_id: CollectionId,
+    pub media_item_id: ItemId,
+    pub position: i64,
+}
+
+/// Update the position of a media item within a collection.
+///
+/// Returns `Ok(())` even if the row does not exist (idempotent).
+pub async fn update_item_position(
+    pool: &SqlitePool,
+    params: &UpdateItemPosition,
+) -> Result<(), ModelError> {
+    sqlx::query(
+        "UPDATE collection_items SET position = ?1 \
+         WHERE collection_id = ?2 AND media_item_id = ?3",
+    )
+    .bind(params.position)
+    .bind(params.collection_id)
+    .bind(params.media_item_id)
+    .execute(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+
+    Ok(())
+}
+
+/// Find all items in a collection, ordered by position.
+pub async fn find_items_by_collection_id(
+    pool: &SqlitePool,
+    collection_id: CollectionId,
+) -> Result<Vec<CollectionItem>, ModelError> {
+    sqlx::query_as::<_, CollectionItem>(
+        "SELECT id, collection_id, media_item_id, position, created_at \
+         FROM collection_items WHERE collection_id = ?1 ORDER BY position",
+    )
+    .bind(collection_id)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
+/// Count the number of items in a collection.
+pub async fn count_items_by_collection_id(
+    pool: &SqlitePool,
+    collection_id: CollectionId,
+) -> Result<i64, ModelError> {
+    let row: (i64,) =
+        sqlx::query_as("SELECT COUNT(*) FROM collection_items WHERE collection_id = ?1")
+            .bind(collection_id)
+            .fetch_one(pool)
+            .await
+            .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    Ok(row.0)
+}
+
+/// Reorder items in a collection by replacing the position of each item.
+///
+/// Takes a slice of (media_item_id, new_position) pairs. Each pair is
+/// updated in a single transaction so that partial failure rolls back
+/// the entire reorder.
+///
+/// Does **not** verify that every `media_item_id` in `ordering` actually
+/// belongs to `collection_id`. An id from a different collection, or a
+/// nonexistent id, silently passes through — the UPDATE matches zero rows
+/// and the transaction commits successfully. This is intentional:
+/// caller-level validation belongs in the HTTP layer, not the repository.
+pub async fn reorder_items(
+    pool: &SqlitePool,
+    collection_id: CollectionId,
+    ordering: &[(ItemId, i64)],
+) -> Result<(), ModelError> {
+    if ordering.is_empty() {
+        return Ok(());
+    }
+
+    let mut tx = pool
+        .begin()
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+
+    for (media_item_id, position) in ordering {
+        sqlx::query(
+            "UPDATE collection_items SET position = ?1 \
+             WHERE collection_id = ?2 AND media_item_id = ?3",
+        )
+        .bind(position)
+        .bind(collection_id)
+        .bind(media_item_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    }
+
+    tx.commit()
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+
+    Ok(())
+}

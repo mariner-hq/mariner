@@ -55,6 +55,26 @@ anymore — ADR-022 satisfied. The old duplicated batch-enrichment loop and
 capability already; `ScannerService` conversion deferred to Phase 3).
 Core's tokio dependency gained the `macros` feature for `try_join!`.
 
+**Module encapsulation (ADR-023, 2026-07-31):** Every model is now a
+subdirectory with the plan's primary facade structure — `models/<name>/`
+with `mod.rs` (facade: `mod model; mod repo; pub use model::*;` + cfg'd
+repo re-export + the `#[cfg(test)] mod tests`), `model.rs` (data types
+only), and `repo.rs` (repository functions). The repo layer is
+crate-internal: `pub(crate) use repo::*` in production (API crate cannot
+import repos; services are the only path) and `pub use repo::*` when the
+`test-utils` feature is on (ADR-018 — the api/bench/mariner test builds
+re-open them; mariner and mariner-bench Cargo.tomls enable the feature
+accordingly). Types re-exported by `models/mod.rs` stay public in
+`model.rs`; private helpers (e.g. `validate_override_value`,
+`build_effective`, `GenreJoin`, `BATCH_CHUNK_SIZE`) live in `repo.rs`.
+The scanner became a directory too: `scanner/mod.rs` (facade re-exporting
+`ScannerService`/`ScanError`/`ScanReport`/`ScanIssue`), `scanner/service.rs`
+(`ScannerService` owns the pool — `scan_library(&self, library, root_path)`;
+`ScanLibraryParams` dropped, now 2 params per ADR-020), and
+`scanner/walker.rs` (private walk internals: `walk_directory`,
+`handle_entry`/`handle_file`, `ScannedFile`). Bench updated to
+`ScannerService::new(pool.clone()).scan_library(...)`.
+
 ## Schema design (MAR-003, MAR-005, MAR-006)
 
 **`migrations/20260725000001_initial_schema.sql`:**

@@ -4,10 +4,12 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
-mariner-core = { path = "../core" }
+# The benchmark harness is dev infrastructure (not shipped): it seeds and
+# queries repositories directly, so it opts into the test-only re-export of
+# the repository layer (ADR-018, ADR-023).
+mariner-core = { path = "../core", features = ["test-utils"] }
 sqlx = { workspace = true, features = ["migrate", "macros"] }
 tokio = { version = "1", features = ["rt", "macros", "fs", "time"] }
 
 [dev-dependencies]
-mariner-core = { path = "../core", features = ["test-utils"] }
 tempfile = "3"
