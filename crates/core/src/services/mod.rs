@@ -23,5 +23,5 @@ pub use error::ServiceError;
 pub use genre::{GenreService, GenreWithCount};
 pub use library::{LibraryService, LibraryWithCount};
 pub use person::{PersonService, PersonWithCount};
-pub use probe::{ProbeBatchReport, ProbeInput, ProbeService};
+pub use probe::{ProbeBatchReport, ProbeFailure, ProbeInput, ProbeService};
 pub use search::SearchService;

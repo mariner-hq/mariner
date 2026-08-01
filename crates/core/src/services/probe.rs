@@ -12,7 +12,8 @@
 //! without blocking the rest of the batch. Individual probe failures are
 //! counted but never propagated — probing is best-effort derived data.
 
-use crate::domain::ItemId;
+use crate::domain::{ItemId, LibraryId};
+use crate::events::{EventBus, ProbeBatchProgress};
 use crate::models;
 use crate::probe::{FfprobeRunner, ProbeRunner};
 use sqlx::SqlitePool;
@@ -29,6 +30,7 @@ use tokio::time::timeout;
 /// Input for a single probe task submitted to [`ProbeService`].
 #[derive(Debug, Clone)]
 pub struct ProbeInput {
+    pub library_id: LibraryId,
     pub item_id: ItemId,
     pub path: String,
     pub mtime: i64,
@@ -43,6 +45,20 @@ pub struct ProbeBatchReport {
     pub already_fresh: usize,
     /// Items whose probe or store failed.
     pub failed: usize,
+    /// Per-item failure details — which file failed and why, so operators can
+    /// find corrupt/unreadable files instead of seeing only a count.
+    pub failures: Vec<ProbeFailure>,
+}
+
+/// Details about a single probe failure.
+#[derive(Debug, Clone)]
+pub struct ProbeFailure {
+    /// The media item that failed to probe.
+    pub item_id: ItemId,
+    /// The item's filesystem path.
+    pub path: String,
+    /// Human-readable reason (ffprobe error, unreadable file, timeout, …).
+    pub reason: String,
 }
 
 // ---------------------------------------------------------------------------
@@ -66,6 +82,7 @@ pub struct ProbeService {
     runner: Arc<dyn ProbeRunner>,
     max_concurrent: usize,
     per_probe_timeout: Duration,
+    events: Option<EventBus>,
 }
 
 impl ProbeService {
@@ -81,6 +98,7 @@ impl ProbeService {
             runner: Arc::new(FfprobeRunner),
             max_concurrent,
             per_probe_timeout: Duration::from_secs(30),
+            events: None,
         }
     }
 
@@ -90,8 +108,18 @@ impl ProbeService {
         self
     }
 
+    /// Attach an event bus for [`ProbeBatchProgress`] reporting.
+    pub fn with_events(mut self, events: EventBus) -> Self {
+        self.events = Some(events);
+        self
+    }
+
     /// Probe a batch of items in parallel, skipping those whose stored probe
     /// data is newer than the file's mtime (probe-if-missing guard).
+    ///
+    /// All items in the batch must belong to the same library — the published
+    /// [`ProbeBatchProgress`] events report the batch's `library_id` (taken
+    /// from the first input). `enrich_library` satisfies this by construction.
     ///
     /// Returns a report aggregated across all tasks. Individual probe or store
     /// failures are counted but never propagated — probing is best-effort
@@ -100,6 +128,7 @@ impl ProbeService {
         if items.is_empty() {
             return ProbeBatchReport::default();
         }
+        let batch_library_id = items[0].library_id;
 
         let semaphore = Arc::new(Semaphore::new(self.max_concurrent));
         let mut handles = Vec::with_capacity(items.len());
@@ -118,11 +147,44 @@ impl ProbeService {
         }
 
         let mut report = ProbeBatchReport::default();
-        for handle in handles {
+
+        // Progress publishing interval: every completion for small batches,
+        // every 100 otherwise (matches the metadata phase's cadence).
+        let progress_interval = if items.len() <= 100 { 1 } else { 100 };
+        let mut done = 0usize;
+
+        for (input, handle) in items.iter().zip(handles) {
             match handle.await {
                 Ok(ProbeOutcome::Probed) => report.probed += 1,
                 Ok(ProbeOutcome::AlreadyFresh) => report.already_fresh += 1,
-                Ok(ProbeOutcome::Failed) | Err(_) => report.failed += 1,
+                Ok(ProbeOutcome::Failed(f)) => {
+                    report.failed += 1;
+                    report.failures.push(f);
+                }
+                Err(_) => {
+                    // Probe task panicked — report it with the input's identity.
+                    report.failed += 1;
+                    report.failures.push(ProbeFailure {
+                        item_id: input.item_id,
+                        path: input.path.clone(),
+                        reason: "probe task panicked".into(),
+                    });
+                }
+            }
+            done += 1;
+
+            if done.is_multiple_of(progress_interval) || done == items.len() {
+                if let Some(bus) = &self.events {
+                    bus.publish(&ProbeBatchProgress {
+                        library_id: batch_library_id,
+                        done: done as u64,
+                        total: items.len() as u64,
+                        probed: report.probed as u64,
+                        already_fresh: report.already_fresh as u64,
+                        failed: report.failed as u64,
+                    })
+                    .await;
+                }
             }
         }
         report
@@ -136,7 +198,7 @@ impl ProbeService {
 enum ProbeOutcome {
     Probed,
     AlreadyFresh,
-    Failed,
+    Failed(ProbeFailure),
 }
 
 /// Probe a single file, respecting the freshness check and per-probe timeout.
@@ -162,10 +224,23 @@ async fn probe_one(
         Ok(Ok(probed)) => {
             match models::technical_info::store_probe_result(pool, input.item_id, &probed).await {
                 Ok(_) => ProbeOutcome::Probed,
-                Err(_) => ProbeOutcome::Failed,
+                Err(e) => ProbeOutcome::Failed(ProbeFailure {
+                    item_id: input.item_id,
+                    path: input.path.clone(),
+                    reason: format!("store failed: {e}"),
+                }),
             }
         }
-        _ => ProbeOutcome::Failed,
+        Ok(Err(e)) => ProbeOutcome::Failed(ProbeFailure {
+            item_id: input.item_id,
+            path: input.path.clone(),
+            reason: e.to_string(),
+        }),
+        Err(_elapsed) => ProbeOutcome::Failed(ProbeFailure {
+            item_id: input.item_id,
+            path: input.path.clone(),
+            reason: "probe timed out after 30s".into(),
+        }),
     }
 }
 
@@ -238,7 +313,11 @@ mod tests {
 
     // ---- helpers ----
 
-    async fn setup_item(pool: &SqlitePool, dir: &TempDir, filename: &str) -> media_item::MediaItem {
+    async fn setup_item(
+        pool: &SqlitePool,
+        dir: &TempDir,
+        filename: &str,
+    ) -> (LibraryId, media_item::MediaItem) {
         let t = test_support::now_secs();
         let lib = library::insert(
             pool,
@@ -256,7 +335,7 @@ mod tests {
         std::fs::write(&file_path, b"test content").expect("write test file");
         let meta = std::fs::metadata(&file_path).expect("metadata");
 
-        media_item::insert(
+        let item = media_item::insert(
             pool,
             &models::NewMediaItem::builder()
                 .library_id(lib.id)
@@ -279,7 +358,9 @@ mod tests {
                 .unwrap(),
         )
         .await
-        .expect("insert media item")
+        .expect("insert media item");
+
+        (lib.id, item)
     }
 
     // ---- tests ----
@@ -298,13 +379,14 @@ mod tests {
     async fn single_item_probed_and_stored() {
         let pool = test_support::test_pool().await;
         let dir = TempDir::new().expect("temp dir");
-        let item = setup_item(&pool, &dir, "movie.mkv").await;
+        let (lib_id, item) = setup_item(&pool, &dir, "movie.mkv").await;
 
         let svc = ProbeService::new(pool.clone(), 1).with_runner(Arc::new(OkProbeRunner {
             calls: AtomicUsize::new(0),
         }));
         let report = svc
             .probe_batch(&[ProbeInput {
+                library_id: lib_id,
                 item_id: item.id,
                 path: item.path.clone(),
                 mtime: item.mtime,
@@ -325,7 +407,7 @@ mod tests {
     async fn fresh_item_is_skipped_on_rerun() {
         let pool = test_support::test_pool().await;
         let dir = TempDir::new().expect("temp dir");
-        let item = setup_item(&pool, &dir, "movie.mkv").await;
+        let (lib_id, item) = setup_item(&pool, &dir, "movie.mkv").await;
 
         let svc = ProbeService::new(pool.clone(), 1).with_runner(Arc::new(OkProbeRunner {
             calls: AtomicUsize::new(0),
@@ -334,6 +416,7 @@ mod tests {
         // First run: probe succeeds.
         let first = svc
             .probe_batch(&[ProbeInput {
+                library_id: lib_id,
                 item_id: item.id,
                 path: item.path.clone(),
                 mtime: item.mtime,
@@ -344,6 +427,7 @@ mod tests {
         // Second run: mtime unchanged — freshness guard skips.
         let second = svc
             .probe_batch(&[ProbeInput {
+                library_id: lib_id,
                 item_id: item.id,
                 path: item.path.clone(),
                 mtime: item.mtime,
@@ -355,10 +439,72 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn batch_publishes_probe_progress_events() {
+        use crate::events::{EventSubscriber, ProbeBatchProgress};
+        use std::sync::Mutex;
+
+        // Recording subscriber: captures the final ProbeBatchProgress.
+        #[derive(Clone)]
+        struct Capture {
+            last: Arc<Mutex<Option<ProbeBatchProgress>>>,
+        }
+
+        #[async_trait::async_trait]
+        impl EventSubscriber for Capture {
+            fn interested_in(&self, event: &dyn crate::events::DomainEvent) -> bool {
+                event.event_name() == ProbeBatchProgress::EVENT_NAME
+            }
+
+            async fn handle(&self, event: &dyn crate::events::DomainEvent) {
+                let progress = event
+                    .as_any()
+                    .downcast_ref::<ProbeBatchProgress>()
+                    .expect("downcast");
+                *self.last.lock().unwrap() = Some(progress.clone());
+            }
+        }
+
+        let pool = test_support::test_pool().await;
+        let dir = TempDir::new().expect("temp dir");
+        let (lib_id, item) = setup_item(&pool, &dir, "movie.mkv").await;
+
+        let mut bus = EventBus::new();
+        let capture = Capture {
+            last: Arc::new(Mutex::new(None)),
+        };
+        bus.subscribe(capture.clone());
+
+        let svc = ProbeService::new(pool.clone(), 1)
+            .with_runner(Arc::new(OkProbeRunner {
+                calls: AtomicUsize::new(0),
+            }))
+            .with_events(bus);
+
+        let report = svc
+            .probe_batch(&[ProbeInput {
+                library_id: lib_id,
+                item_id: item.id,
+                path: item.path.clone(),
+                mtime: item.mtime,
+            }])
+            .await;
+
+        assert_eq!(report.probed, 1);
+
+        let last = capture.last.lock().unwrap();
+        let progress = last.as_ref().expect("probe progress event published");
+        assert_eq!(progress.library_id, lib_id);
+        assert_eq!(progress.done, 1);
+        assert_eq!(progress.total, 1);
+        assert_eq!(progress.probed, 1);
+        assert_eq!(progress.failed, 0);
+    }
+
+    #[tokio::test]
     async fn stale_mtime_triggers_reprobe() {
         let pool = test_support::test_pool().await;
         let dir = TempDir::new().expect("temp dir");
-        let item = setup_item(&pool, &dir, "movie.mkv").await;
+        let (lib_id, item) = setup_item(&pool, &dir, "movie.mkv").await;
 
         let svc = ProbeService::new(pool.clone(), 1).with_runner(Arc::new(OkProbeRunner {
             calls: AtomicUsize::new(0),
@@ -366,6 +512,7 @@ mod tests {
 
         // First run: probe succeeds.
         svc.probe_batch(&[ProbeInput {
+            library_id: lib_id,
             item_id: item.id,
             path: item.path.clone(),
             mtime: item.mtime,
@@ -402,6 +549,7 @@ mod tests {
         // Second run: stale — ffprobe re-runs.
         let second = svc
             .probe_batch(&[ProbeInput {
+                library_id: lib_id,
                 item_id: item.id,
                 path: item.path,
                 mtime: new_mtime,
@@ -415,13 +563,14 @@ mod tests {
     async fn probe_failure_is_counted_not_propagated() {
         let pool = test_support::test_pool().await;
         let dir = TempDir::new().expect("temp dir");
-        let item = setup_item(&pool, &dir, "movie.mkv").await;
+        let (lib_id, item) = setup_item(&pool, &dir, "movie.mkv").await;
 
         let svc = ProbeService::new(pool.clone(), 1).with_runner(Arc::new(FailingProbeRunner));
         let report = svc
             .probe_batch(&[ProbeInput {
+                library_id: lib_id,
                 item_id: item.id,
-                path: item.path,
+                path: item.path.clone(),
                 mtime: item.mtime,
             }])
             .await;
@@ -429,6 +578,15 @@ mod tests {
         assert_eq!(report.probed, 0);
         assert_eq!(report.already_fresh, 0);
         assert_eq!(report.failed, 1);
+        assert_eq!(report.failures.len(), 1, "failure detail captured");
+        let failure = &report.failures[0];
+        assert_eq!(failure.item_id, item.id);
+        assert_eq!(failure.path, item.path);
+        assert!(
+            failure.reason.contains("ffprobe"),
+            "reason should name the failing probe, got: {}",
+            failure.reason
+        );
 
         let stored = models::technical_info::find_optional_by_media_item_id(&pool, item.id)
             .await
@@ -442,14 +600,15 @@ mod tests {
         let dir = TempDir::new().expect("temp dir");
 
         // Item A: will be probed (no prior data).
-        let item_a = setup_item(&pool, &dir, "a.mkv").await;
+        let (lib_a, item_a) = setup_item(&pool, &dir, "a.mkv").await;
 
         // Item B: probe it once so it's fresh, then include it.
-        let item_b = setup_item(&pool, &dir, "b.mkv").await;
+        let (lib_b, item_b) = setup_item(&pool, &dir, "b.mkv").await;
         let svc = ProbeService::new(pool.clone(), 2).with_runner(Arc::new(OkProbeRunner {
             calls: AtomicUsize::new(0),
         }));
         svc.probe_batch(&[ProbeInput {
+            library_id: lib_b,
             item_id: item_b.id,
             path: item_b.path.clone(),
             mtime: item_b.mtime,
@@ -457,7 +616,7 @@ mod tests {
         .await;
 
         // Item C: will fail (use FailingProbeRunner).
-        let item_c = setup_item(&pool, &dir, "c.mkv").await;
+        let (lib_c, item_c) = setup_item(&pool, &dir, "c.mkv").await;
         let failing_svc =
             ProbeService::new(pool.clone(), 1).with_runner(Arc::new(FailingProbeRunner));
 
@@ -465,11 +624,13 @@ mod tests {
         let report_ab = svc
             .probe_batch(&[
                 ProbeInput {
+                    library_id: lib_a,
                     item_id: item_a.id,
                     path: item_a.path.clone(),
                     mtime: item_a.mtime,
                 },
                 ProbeInput {
+                    library_id: lib_b,
                     item_id: item_b.id,
                     path: item_b.path,
                     mtime: item_b.mtime,
@@ -483,12 +644,16 @@ mod tests {
         // Probe C with the failing runner.
         let report_c = failing_svc
             .probe_batch(&[ProbeInput {
+                library_id: lib_c,
                 item_id: item_c.id,
-                path: item_c.path,
+                path: item_c.path.clone(),
                 mtime: item_c.mtime,
             }])
             .await;
         assert_eq!(report_c.failed, 1);
+        assert_eq!(report_c.failures.len(), 1, "failure detail captured");
+        assert_eq!(report_c.failures[0].item_id, item_c.id);
+        assert_eq!(report_c.failures[0].path, item_c.path);
     }
 
     #[tokio::test]
@@ -517,8 +682,9 @@ mod tests {
 
         let mut inputs = Vec::new();
         for i in 1..=4 {
-            let item = setup_item(&pool, &dir, &format!("slow{}.mkv", i)).await;
+            let (lib_id, item) = setup_item(&pool, &dir, &format!("slow{}.mkv", i)).await;
             inputs.push(ProbeInput {
+                library_id: lib_id,
                 item_id: item.id,
                 path: item.path,
                 mtime: item.mtime,

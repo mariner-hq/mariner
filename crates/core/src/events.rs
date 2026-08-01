@@ -166,6 +166,42 @@ impl DomainEvent for BulkEnrichmentProgress {
     }
 }
 
+/// Emitted periodically while [`ProbeService`](crate::services::ProbeService)
+/// probes a batch of files in parallel (MAR-024 follow-up).
+///
+/// Published from the batch collector as each probe task completes, so
+/// subscribers see live progress during the otherwise-silent probe phase.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProbeBatchProgress {
+    /// The library being probed.
+    pub library_id: LibraryId,
+    /// Probe tasks finished so far (including failures).
+    pub done: u64,
+    /// Total probe tasks in the batch.
+    pub total: u64,
+    /// Tasks that stored fresh probe data (newly probed).
+    pub probed: u64,
+    /// Tasks that were skipped (data already fresh — probe-if-missing).
+    pub already_fresh: u64,
+    /// Tasks whose probe or store failed.
+    pub failed: u64,
+}
+
+impl ProbeBatchProgress {
+    /// Stable event name for subscribers.
+    pub const EVENT_NAME: &'static str = "probe.batch_progress";
+}
+
+impl DomainEvent for ProbeBatchProgress {
+    fn event_name(&self) -> &'static str {
+        Self::EVENT_NAME
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
@@ -243,6 +279,7 @@ mod tests {
         assert_eq!(LibraryScanned::EVENT_NAME, "library.scanned");
         assert_eq!(ItemMetadataUpdated::EVENT_NAME, "item.metadata_updated");
         assert_eq!(BulkEnrichmentProgress::EVENT_NAME, "enrichment.progress");
+        assert_eq!(ProbeBatchProgress::EVENT_NAME, "probe.batch_progress");
         assert_eq!(scanned_event().event_name(), "library.scanned");
         assert_eq!(
             ItemMetadataUpdated {

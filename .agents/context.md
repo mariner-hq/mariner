@@ -72,8 +72,13 @@ Probe-if-missing: items with fresh probe data (stored `updated_at` ≥ file
 `mtime`) are skipped on re-runs, so bulk re-runs don't re-spawn ffprobe per
 item. The probe executable is injectable via the `ProbeRunner` trait (default
 `FfprobeRunner`) so tests don't need ffprobe on PATH. Probe outcomes are
-counted in `ProbeBatchReport` (`probed` / `already_fresh` / `failed`) and
-rolled into `EnrichmentReport` (`items_probed` / `probe_failed`).
+counted in `ProbeBatchReport` (`probed` / `already_fresh` / `failed` /
+per-file `failures: Vec<ProbeFailure>` with path + reason) and
+rolled into `EnrichmentReport` (`items_probed` / `probe_failed` /
+`probe_failures` / `probe_elapsed`). `ProbeBatchProgress` domain events
+(ADR-025) are published
+by `ProbeService` when an `EventBus` is attached, giving subscribers live
+probe-phase progress.
 
 **Module encapsulation (ADR-023, 2026-07-31):** Every model is now a
 subdirectory with the plan's primary facade structure — `models/<name>/`

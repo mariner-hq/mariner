@@ -199,6 +199,43 @@ soft ceiling) are respected.
 > with `not found: provider not configured`. MusicBrainz needs no key, so
 > music libraries still work.
 
+### Recorded run — 6 193 files, live mode without credentials (2026-08-01)
+
+Same 6 193-file library as the scan runs above. Every metadata lookup failed
+instantly (`provider not configured`), so **the enrichment elapsed time is
+~100% technical probing** — this measures first-run probe cost and the
+probe-if-missing re-run guard, not provider throughput.
+
+**Cold run (fresh DB, 8 concurrent probes):**
+
+| Library | Items | Enrichment | Probe phase | Probe rate | Probe failed |
+|---------|-------|------------|-------------|------------|--------------|
+| Movies | 1066 | 1.46 min | 1.46 min | 12 items/sec | 1 |
+| TV Shows | 5127 | 2.97 min | 2.97 min | 29 items/sec | 4 |
+| **Total** | **6193** | **4.43 min** | **266 s** | **23 items/sec** | **5** |
+
+Probe cost is **file-size dependent, not library-count dependent**: the
+main library (larger movie files, more streams) costs 82 ms/item for movies
+and 35 ms/item for TV episodes, vs 9–13 ms/item on the small Arabic test
+library (93/812 files). ffprobe header reads over the NAS at 8-way
+concurrency are the bottleneck — Mariner's orchestration is negligible.
+
+**Incremental run (same DB, unchanged files):**
+
+| Library | Items | Enrichment | Probe phase | Result |
+|---------|-------|------------|-------------|--------|
+| Movies | 1066 | 172 ms | 106 ms | 1065 fresh, 0 re-probed |
+| TV Shows | 5127 | 400 ms | 87 ms | 5123 fresh, 0 re-probed |
+| **Total** | **6193** | **572 ms** | **193 ms** | **6188 fresh, 5 failed** |
+
+The probe-if-missing guard works exactly as designed: the cold run spawned
+6 188 ffprobe processes; the incremental run spawned **zero** and marked all
+files covered in 193 ms. Daily re-run cost is effectively nothing.
+
+Probe failures (1 movie + 4 TV) repeat every run — a failed probe stores
+nothing, so the freshness guard correctly retries. The per-library summary
+now prints the failing file paths and reasons (`Probe failures:` block).
+
 ```
 $ ./mariner-bench --movies ./Movies/ -d ./test.db --enrich --live
 
@@ -244,6 +281,11 @@ $ ./mariner-bench --movies ./Movies/ -d ./test.db --enrich --live
   `ProbeService` (ADR-027) probes up to 8 files concurrently (semaphore-
   gated, 30s per-probe timeout) after the metadata phase, so first-run probe
   wall time over a large library is ~1/8th of the old sequential probing.
+  Live `PRB` progress lines print during the probe phase (throttled to ~5%,
+  same as `ENR` lines), and the per-library / grand summaries split the
+  elapsed time into metadata vs probe phases (`probe_elapsed`). Probe
+  failures include per-file detail (`Probe failures:` block with path and
+  reason) so corrupt/unreadable files are identifiable.
 - **Grand summary includes enrichment (2026-08-01):** with `--enrich`, the
   final summary gains an `ENRICHMENT TOTAL` block (per-library processed /
   enriched / failed / skipped / probed / probe-failed + duration + items/sec,
