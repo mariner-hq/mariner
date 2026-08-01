@@ -107,7 +107,7 @@ Open `http://127.0.0.1:7797/api/v1/docs` in a browser for a
 clickable API reference (powered by Scalar).
 
 > **Note:** All routes are under the `/api/v1/` prefix. Auth isn't wired yet
-> (see MAR-025), so the API is fully open during development — only run it on
+> (see MAR-033), so the API is fully open during development — only run it on
 > trusted networks.
 
 See `.agents/tasks.md` for what's built so far and what's next.

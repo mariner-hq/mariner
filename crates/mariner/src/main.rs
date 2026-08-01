@@ -26,6 +26,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     tracing::info!(path = %config.database.path.display(), "database ready");
 
+    // Ensure the single default owner account exists (MAR-025) — playback
+    // state attaches to this user until MAR-033/034 introduce real accounts.
+    // Idempotent; creates the row only on first run.
+    let playback = mariner_core::services::PlaybackService::new(pool.clone());
+    let owner = playback
+        .ensure_default_owner()
+        .await
+        .map_err(|e| format!("failed to ensure default owner account: {e}"))?;
+    tracing::info!(user = %owner.username, "default owner account ensured");
+
     // Build the API state and start the HTTP server.
     let addr = SocketAddr::new(config.server.bind_address, config.server.port);
     let mut state = api::AppState::new(pool.clone());

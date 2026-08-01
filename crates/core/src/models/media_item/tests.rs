@@ -1343,6 +1343,182 @@ async fn find_by_show_id_returns_episodes_across_seasons() {
     assert_eq!(episodes[1].episode_number, Some(1));
 }
 
+// ------------------------------------------------------------------
+// find_next_after_episode — MAR-025 "next up"
+// ------------------------------------------------------------------
+
+/// Helper: insert an episode linked directly to a season (episode_number
+/// set at insert time, like the enrichment pipeline leaves them).
+async fn insert_episode(
+    pool: &SqlitePool,
+    library_id: LibraryId,
+    season_id: SeasonId,
+    episode_number: i64,
+    t: i64,
+) -> crate::domain::ItemId {
+    insert(
+        pool,
+        &NewMediaItem::builder()
+            .library_id(library_id)
+            // season id in the path keeps rows unique across seasons
+            // (UNIQUE(library_id, path)).
+            .path(format!(
+                "/tv/test_show/s{}e{episode_number:02}.mkv",
+                season_id.as_i64()
+            ))
+            .size(500_000_000)
+            .mtime(t)
+            .season_id(Some(season_id))
+            .episode_number(Some(episode_number))
+            .album_id(None)
+            .track_number(None)
+            .created_at(t)
+            .updated_at(t)
+            .build()
+            .expect("valid NewMediaItem"),
+    )
+    .await
+    .expect("insert episode")
+    .id
+}
+
+#[tokio::test]
+async fn find_next_after_episode_returns_next_episode_in_same_season() {
+    let pool = test_support::test_pool().await;
+    let ctx = seed_tv_hierarchy(&pool).await;
+
+    // s01e01 and s01e02 in season 1.
+    insert_episode(&pool, ctx.library_id, ctx.season_id, 1, ctx.t).await;
+    let _e2 = insert_episode(&pool, ctx.library_id, ctx.season_id, 2, ctx.t).await;
+    insert_episode(&pool, ctx.library_id, ctx.season_id, 3, ctx.t).await;
+
+    // After s01e02: the next episode in the same season is s01e03.
+    let next = find_next_after_episode(
+        &pool,
+        &NextEpisodeParams {
+            show_id: ctx.show_id,
+            season_number: 1,
+            episode_number: 2,
+        },
+    )
+    .await
+    .expect("find_next_after_episode")
+    .expect("a next episode exists");
+
+    assert_eq!(next.season_id, Some(ctx.season_id));
+    assert_eq!(next.episode_number, Some(3));
+}
+
+#[tokio::test]
+async fn find_next_after_episode_falls_back_to_next_season() {
+    let pool = test_support::test_pool().await;
+    let ctx = seed_tv_hierarchy(&pool).await;
+
+    // Season 2 under the same show.
+    let season2 = tv_season::insert(
+        &pool,
+        &NewTvSeason {
+            show_id: ctx.show_id,
+            season_number: 2,
+            provider_id: None,
+            created_at: ctx.t,
+            updated_at: ctx.t,
+        },
+    )
+    .await
+    .expect("insert season 2");
+
+    // s01e01 is the only episode of season 1; season 2 has s02e01 and s02e02.
+    insert_episode(&pool, ctx.library_id, ctx.season_id, 1, ctx.t).await;
+    let _s2e1 = insert_episode(&pool, ctx.library_id, season2.id, 1, ctx.t).await;
+    insert_episode(&pool, ctx.library_id, season2.id, 2, ctx.t).await;
+
+    // After s01e01: season 1 has nothing left, so next is s02e01.
+    let next = find_next_after_episode(
+        &pool,
+        &NextEpisodeParams {
+            show_id: ctx.show_id,
+            season_number: 1,
+            episode_number: 1,
+        },
+    )
+    .await
+    .expect("find_next_after_episode")
+    .expect("a next episode exists");
+
+    assert_eq!(next.season_id, Some(season2.id));
+    assert_eq!(next.episode_number, Some(1));
+}
+
+#[tokio::test]
+async fn find_next_after_episode_returns_none_after_last_episode() {
+    let pool = test_support::test_pool().await;
+    let ctx = seed_tv_hierarchy(&pool).await;
+
+    insert_episode(&pool, ctx.library_id, ctx.season_id, 1, ctx.t).await;
+    insert_episode(&pool, ctx.library_id, ctx.season_id, 2, ctx.t).await;
+
+    // s01e02 is the last episode of the show — nothing follows.
+    let next = find_next_after_episode(
+        &pool,
+        &NextEpisodeParams {
+            show_id: ctx.show_id,
+            season_number: 1,
+            episode_number: 2,
+        },
+    )
+    .await
+    .expect("find_next_after_episode");
+    assert!(next.is_none(), "last episode has no next up");
+}
+
+#[tokio::test]
+async fn find_next_after_episode_ignores_other_shows() {
+    let pool = test_support::test_pool().await;
+    let ctx = seed_tv_hierarchy(&pool).await;
+
+    // A second, unrelated show with its own season 1 episode 1.
+    let other_show = tv_show::insert(
+        &pool,
+        &NewTvShow {
+            library_id: ctx.library_id,
+            title: "Other Show".to_owned(),
+            provider_id: None,
+            provider: None,
+            created_at: ctx.t,
+            updated_at: ctx.t,
+        },
+    )
+    .await
+    .expect("insert other show");
+    let other_season = tv_season::insert(
+        &pool,
+        &NewTvSeason {
+            show_id: other_show.id,
+            season_number: 1,
+            provider_id: None,
+            created_at: ctx.t,
+            updated_at: ctx.t,
+        },
+    )
+    .await
+    .expect("insert other season");
+    insert_episode(&pool, ctx.library_id, other_season.id, 1, ctx.t).await;
+
+    // The original show has no episodes — next-up must not leak across shows.
+    let next = find_next_after_episode(
+        &pool,
+        &NextEpisodeParams {
+            show_id: ctx.show_id,
+            season_number: 1,
+            episode_number: 1,
+        },
+    )
+    .await
+    .expect("find_next_after_episode");
+    assert!(next.is_none(), "other shows' episodes must not be returned");
+}
+
 // ── MAR-018: album / track_number ──────────────────────────────────
 
 #[tokio::test]

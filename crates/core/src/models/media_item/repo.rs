@@ -1,7 +1,7 @@
 use super::model::{
     FindByGenrePaginated, FindByPersonPaginated, FindPaginated, LinkToAlbumParams,
-    LinkToSeasonParams, MediaItem, MediaItemWithLibrary, NewMediaItem, ScanPreload, SearchByTitle,
-    UpdateMediaItem, UpdateSizeMtime,
+    LinkToSeasonParams, MediaItem, MediaItemWithLibrary, NewMediaItem, NextEpisodeParams,
+    ScanPreload, SearchByTitle, UpdateMediaItem, UpdateSizeMtime,
 };
 use crate::domain::{ItemId, LibraryId, SeasonId, ShowId};
 use crate::models::error::ModelError;
@@ -618,6 +618,42 @@ pub async fn find_by_show_id(
     )
     .bind(show_id)
     .fetch_all(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
+/// Find the next episode after the given (season_number, episode_number)
+/// point within a show — MAR-025 "next up".
+///
+/// Resolves within the same season first (the next higher episode number),
+/// falling back to the first episode of the next season (the lowest-numbered
+/// season with a higher season number). Returns `None` when the given
+/// episode is the last one of the show. Episodes with a NULL episode number
+/// are excluded by the comparison.
+///
+/// Pure sequence resolution — it does not consult `playback_state`; the
+/// caller (playback service) decides when an episode is "next up" (i.e. its
+/// predecessor was completed).
+pub async fn find_next_after_episode(
+    pool: &SqlitePool,
+    params: &NextEpisodeParams,
+) -> Result<Option<MediaItem>, ModelError> {
+    sqlx::query_as::<_, MediaItem>(
+        "SELECT mi.id, mi.library_id, mi.path, mi.size, mi.mtime, \
+                    mi.missing_since, mi.season_id, mi.episode_number, \
+                    mi.album_id, mi.track_number, \
+                    mi.created_at, mi.updated_at \
+         FROM media_items mi \
+         JOIN tv_seasons ts ON ts.id = mi.season_id \
+         WHERE ts.show_id = ?1 \
+           AND (ts.season_number > ?2 OR (ts.season_number = ?2 AND mi.episode_number > ?3)) \
+         ORDER BY ts.season_number, mi.episode_number \
+         LIMIT 1",
+    )
+    .bind(params.show_id)
+    .bind(params.season_number)
+    .bind(params.episode_number)
+    .fetch_optional(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }

@@ -1,0 +1,381 @@
+use crate::domain::{ItemId, UserId};
+use sqlx::SqlitePool;
+
+use super::*;
+use crate::test_support;
+
+// -----------------------------------------------------------------------
+// Helpers: test users and media items
+// -----------------------------------------------------------------------
+
+struct TestContext {
+    pool: SqlitePool,
+    user_id: UserId,
+    t: i64,
+}
+
+async fn insert_user(pool: &SqlitePool, username: &str, t: i64) -> UserId {
+    let user = crate::models::user::insert(
+        pool,
+        &crate::models::NewUser {
+            username: username.to_owned(),
+            password_hash: "$argon2id$v=19$m=65536,t=3,p=4$c29tZXNhbHQ$c29tZWhhc2g".to_owned(),
+            display_name: None,
+            is_admin: false,
+            created_at: t,
+            updated_at: t,
+        },
+    )
+    .await
+    .expect("insert test user");
+    user.id
+}
+
+async fn setup() -> TestContext {
+    let pool = test_support::test_pool().await;
+    let t = test_support::now_secs();
+    let user_id = insert_user(&pool, "testuser", t).await;
+
+    TestContext { pool, user_id, t }
+}
+
+/// Helper: insert a library and a media item, returning the media_item_id.
+async fn insert_test_media_item(pool: &SqlitePool, t: i64, suffix: &str) -> ItemId {
+    let lib = crate::models::library::insert(
+        pool,
+        &crate::models::NewLibrary {
+            name: format!("TestLib_{suffix}"),
+            r#type: crate::models::LibraryType::Movie,
+            created_at: t,
+            updated_at: t,
+        },
+    )
+    .await
+    .expect("insert test library");
+
+    let item = crate::models::media_item::insert(
+        pool,
+        &crate::models::NewMediaItem::builder()
+            .library_id(lib.id)
+            .path(format!("/test/movie_{suffix}.mkv"))
+            .size(1_000_000_000)
+            .mtime(t)
+            .season_id(None)
+            .episode_number(None)
+            .album_id(None)
+            .track_number(None)
+            .created_at(t)
+            .updated_at(t)
+            .build()
+            .expect("valid NewMediaItem"),
+    )
+    .await
+    .expect("insert test media item");
+
+    item.id
+}
+
+/// Helper: upsert a state row with an explicit timestamp (caller controls
+/// time so ordering tests are deterministic).
+async fn upsert_at(
+    pool: &SqlitePool,
+    user_id: UserId,
+    media_item_id: ItemId,
+    position: f64,
+    duration: f64,
+    completed: bool,
+    updated_at: i64,
+) -> PlaybackState {
+    upsert(
+        pool,
+        &UpsertPlaybackState {
+            user_id,
+            media_item_id,
+            position_seconds: position,
+            duration_seconds: duration,
+            completed,
+            updated_at,
+        },
+    )
+    .await
+    .expect("upsert playback state")
+}
+
+// -----------------------------------------------------------------------
+// Upsert semantics
+// -----------------------------------------------------------------------
+
+#[tokio::test]
+async fn upsert_inserts_new_row() {
+    let ctx = setup().await;
+    let item_id = insert_test_media_item(&ctx.pool, ctx.t, "insert").await;
+
+    let row = upsert_at(&ctx.pool, ctx.user_id, item_id, 120.5, 3600.0, false, ctx.t).await;
+
+    assert!(row.id > 0, "row should get a generated id");
+    assert_eq!(row.user_id, ctx.user_id);
+    assert_eq!(row.media_item_id, item_id);
+    assert_eq!(row.position_seconds, 120.5);
+    assert_eq!(row.duration_seconds, 3600.0);
+    assert!(!row.completed);
+    // A fresh insert binds the same timestamp for created_at and updated_at.
+    assert_eq!(row.created_at, ctx.t);
+    assert_eq!(row.updated_at, ctx.t);
+}
+
+#[tokio::test]
+async fn upsert_updates_existing_row_and_preserves_created_at() {
+    let ctx = setup().await;
+    let item_id = insert_test_media_item(&ctx.pool, ctx.t, "update").await;
+
+    let first = upsert_at(&ctx.pool, ctx.user_id, item_id, 100.0, 3600.0, false, ctx.t).await;
+    let later = upsert_at(
+        &ctx.pool,
+        ctx.user_id,
+        item_id,
+        200.0,
+        3600.0,
+        false,
+        ctx.t + 100,
+    )
+    .await;
+
+    // Same row id — the upsert replaced, not appended.
+    assert_eq!(later.id, first.id);
+    assert_eq!(later.position_seconds, 200.0);
+    assert_eq!(later.updated_at, ctx.t + 100);
+    assert_eq!(
+        later.created_at, first.created_at,
+        "created_at must be preserved across updates (original first-seen)"
+    );
+
+    // Still exactly one row per (user, item) pair.
+    let all = find_continue_watching(&ctx.pool, ctx.user_id, 0.05)
+        .await
+        .expect("find_continue_watching");
+    assert_eq!(all.len(), 1);
+}
+
+#[tokio::test]
+async fn find_by_user_and_item_returns_none_when_absent() {
+    let ctx = setup().await;
+    let item_id = insert_test_media_item(&ctx.pool, ctx.t, "absent").await;
+
+    let found = find_by_user_and_item(&ctx.pool, ctx.user_id, item_id)
+        .await
+        .expect("find_by_user_and_item");
+    assert!(found.is_none());
+}
+
+#[tokio::test]
+async fn find_by_user_and_item_returns_saved_row() {
+    let ctx = setup().await;
+    let item_id = insert_test_media_item(&ctx.pool, ctx.t, "saved").await;
+
+    upsert_at(&ctx.pool, ctx.user_id, item_id, 42.0, 3600.0, false, ctx.t).await;
+
+    let found = find_by_user_and_item(&ctx.pool, ctx.user_id, item_id)
+        .await
+        .expect("find_by_user_and_item")
+        .expect("row exists");
+    assert_eq!(found.position_seconds, 42.0);
+
+    // Other users do not see this user's row.
+    let other_user_id = insert_user(&ctx.pool, "otheruser", ctx.t).await;
+    let not_found = find_by_user_and_item(&ctx.pool, other_user_id, item_id)
+        .await
+        .expect("find_by_user_and_item");
+    assert!(not_found.is_none());
+}
+
+// -----------------------------------------------------------------------
+// Continue-watching query (MAR-025)
+// -----------------------------------------------------------------------
+
+#[tokio::test]
+async fn continue_watching_excludes_below_ignore_floor() {
+    let ctx = setup().await;
+    let item_id = insert_test_media_item(&ctx.pool, ctx.t, "floor").await;
+
+    // 4% of 1000s = 40s — below the 5% floor.
+    upsert_at(&ctx.pool, ctx.user_id, item_id, 40.0, 1000.0, false, ctx.t).await;
+
+    let rows = find_continue_watching(&ctx.pool, ctx.user_id, 0.05)
+        .await
+        .expect("find_continue_watching");
+    assert!(rows.is_empty(), "below-floor row must not appear");
+}
+
+#[tokio::test]
+async fn continue_watching_includes_row_at_ignore_floor() {
+    let ctx = setup().await;
+    let item_id = insert_test_media_item(&ctx.pool, ctx.t, "floor_edge").await;
+
+    // Exactly 5% of 1000s = 50s — at/above the floor IS included.
+    upsert_at(&ctx.pool, ctx.user_id, item_id, 50.0, 1000.0, false, ctx.t).await;
+
+    let rows = find_continue_watching(&ctx.pool, ctx.user_id, 0.05)
+        .await
+        .expect("find_continue_watching");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].media_item_id, item_id);
+}
+
+#[tokio::test]
+async fn continue_watching_excludes_completed_rows() {
+    let ctx = setup().await;
+    let item_id = insert_test_media_item(&ctx.pool, ctx.t, "completed").await;
+
+    upsert_at(&ctx.pool, ctx.user_id, item_id, 1000.0, 1000.0, true, ctx.t).await;
+
+    let rows = find_continue_watching(&ctx.pool, ctx.user_id, 0.05)
+        .await
+        .expect("find_continue_watching");
+    assert!(
+        rows.is_empty(),
+        "completed rows must drop out of continue-watching"
+    );
+}
+
+#[tokio::test]
+async fn continue_watching_orders_most_recently_updated_first() {
+    let ctx = setup().await;
+    let item_a = insert_test_media_item(&ctx.pool, ctx.t, "order_a").await;
+    let item_b = insert_test_media_item(&ctx.pool, ctx.t, "order_b").await;
+
+    // A updated first (t), B updated later (t+100) — explicit timestamps
+    // keep the ordering assertion deterministic.
+    upsert_at(&ctx.pool, ctx.user_id, item_a, 100.0, 1000.0, false, ctx.t).await;
+    upsert_at(
+        &ctx.pool,
+        ctx.user_id,
+        item_b,
+        100.0,
+        1000.0,
+        false,
+        ctx.t + 100,
+    )
+    .await;
+
+    let rows = find_continue_watching(&ctx.pool, ctx.user_id, 0.05)
+        .await
+        .expect("find_continue_watching");
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].media_item_id, item_b, "most recently updated first");
+    assert_eq!(rows[1].media_item_id, item_a);
+}
+
+// -----------------------------------------------------------------------
+// CASCADE behavioural tests (MAR-025 acceptance criteria)
+// -----------------------------------------------------------------------
+
+#[tokio::test]
+async fn deleting_media_item_cascades_playback_state_rows() {
+    let ctx = setup().await;
+    let item_id = insert_test_media_item(&ctx.pool, ctx.t, "item_cascade").await;
+
+    upsert_at(&ctx.pool, ctx.user_id, item_id, 500.0, 1000.0, false, ctx.t).await;
+
+    // Deleting the media item must remove the playback row without erroring
+    // (ON DELETE CASCADE — deliberately unlike collections' RESTRICT).
+    crate::models::media_item::delete(&ctx.pool, item_id)
+        .await
+        .expect("delete media item");
+
+    let found = find_by_user_and_item(&ctx.pool, ctx.user_id, item_id)
+        .await
+        .expect("find_by_user_and_item after cascade");
+    assert!(
+        found.is_none(),
+        "playback_state row must cascade away with its media item"
+    );
+
+    // The user is independent of the media item and survives.
+    let user = crate::models::user::find_by_id(&ctx.pool, ctx.user_id)
+        .await
+        .expect("user survives");
+    assert_eq!(user.id, ctx.user_id);
+}
+
+#[tokio::test]
+async fn deleting_user_cascades_playback_state_rows() {
+    let ctx = setup().await;
+    let item_id = insert_test_media_item(&ctx.pool, ctx.t, "user_cascade").await;
+
+    upsert_at(&ctx.pool, ctx.user_id, item_id, 500.0, 1000.0, false, ctx.t).await;
+
+    // Deleting the user must remove the playback row without erroring
+    // (ON DELETE CASCADE — deliberately unlike collections' RESTRICT).
+    crate::models::user::delete(&ctx.pool, ctx.user_id)
+        .await
+        .expect("delete user");
+
+    let found = find_by_user_and_item(&ctx.pool, ctx.user_id, item_id)
+        .await
+        .expect("find_by_user_and_item after cascade");
+    assert!(
+        found.is_none(),
+        "playback_state row must cascade away with its user"
+    );
+
+    // The media item is independent of the user and survives.
+    let item = crate::models::media_item::find_by_id(&ctx.pool, item_id)
+        .await
+        .expect("media item survives");
+    assert_eq!(item.id, item_id);
+}
+
+// -----------------------------------------------------------------------
+// FK enforcement — upsert must not swallow FOREIGN KEY violations
+// -----------------------------------------------------------------------
+
+#[tokio::test]
+async fn upsert_for_nonexistent_user_rejected() {
+    let ctx = setup().await;
+    let item_id = insert_test_media_item(&ctx.pool, ctx.t, "bad_user").await;
+
+    let err = upsert(
+        &ctx.pool,
+        &UpsertPlaybackState {
+            user_id: UserId(9999),
+            media_item_id: item_id,
+            position_seconds: 100.0,
+            duration_seconds: 1000.0,
+            completed: false,
+            updated_at: ctx.t,
+        },
+    )
+    .await
+    .expect_err("nonexistent user must be rejected");
+
+    let msg = err.to_string().to_lowercase();
+    assert!(
+        msg.contains("foreign") || msg.contains("constraint"),
+        "expected foreign key constraint error, got: {err}"
+    );
+}
+
+#[tokio::test]
+async fn upsert_for_nonexistent_item_rejected() {
+    let ctx = setup().await;
+
+    let err = upsert(
+        &ctx.pool,
+        &UpsertPlaybackState {
+            user_id: ctx.user_id,
+            media_item_id: ItemId(9999),
+            position_seconds: 100.0,
+            duration_seconds: 1000.0,
+            completed: false,
+            updated_at: ctx.t,
+        },
+    )
+    .await
+    .expect_err("nonexistent media item must be rejected");
+
+    let msg = err.to_string().to_lowercase();
+    assert!(
+        msg.contains("foreign") || msg.contains("constraint"),
+        "expected foreign key constraint error, got: {err}"
+    );
+}

@@ -17,8 +17,8 @@ pub use domain::{
 pub use services::{
     BrowseService, EnrichedItem, EnrichmentError, EnrichmentFailure, EnrichmentQueue,
     EnrichmentReport, EnrichmentService, GenreService, GenreWithCount, LibraryService,
-    LibraryWithCount, PaginatedItemsResult, PersonService, PersonWithCount, SearchService,
-    ServiceError,
+    LibraryWithCount, PaginatedItemsResult, PersonService, PersonWithCount, PlaybackService,
+    PositionUpdate, SearchService, ServiceError,
 };
 
 /// Shared test helpers — in-memory SQLite pool with migrations, `now_secs()`, etc.
