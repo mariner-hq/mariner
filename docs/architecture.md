@@ -465,6 +465,8 @@ graph TD
 
 **MAR-024 enrichment data:** `ProviderMetadata` was extended with `genres` (`Vec<ProviderGenre>`), `cast` (`Vec<ProviderCastMember>`), `crew` (`Vec<ProviderCrewMember>`), `seasons` (`Vec<ProviderSeason>`), and `artist_credits` (`Vec<ProviderArtistCredit>`). All providers populate these from their respective APIs (TMDb: `append_to_response=credits`; TVDb: extended records; MusicBrainz: `inc=tags`).
 
+**External provider research:** [`docs/metadata-provider.md`](metadata-provider.md) is the verified survey of the whole provider universe (free tiers, key requirements, rate limits, doc URLs, recommendations) — consult it before adding any new provider.
+
 **Enrichment pipeline (MAR-024):** `EnrichmentService` orchestrates the flow:
 filename parsing → NFO-first check → provider search (with precedence:
 Movie=TMDb, TV=TVDb→TMDb, Music=MusicBrainz) → metadata write → linked
@@ -723,4 +725,4 @@ write SQL themselves and never reach into another table's module.
 | Favorites/watchlist | MAR-022 | Schema + repository created, API endpoints deferred |
 | Content-rating normalization | MAR-034 | MAR-023 stores ratings verbatim (free text) — no cross-provider/region normalization |
 | Subtitle extraction | MAR-030/031 | Not yet scoped |
-| Idle RAM measurement | MAR-039 | Scanner throughput measured; RSS deferred |
+| Idle RAM measurement | MAR-057 | Scanner throughput measured; RSS deferred |
