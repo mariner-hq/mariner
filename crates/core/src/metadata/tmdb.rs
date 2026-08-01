@@ -20,11 +20,15 @@
 //! | Search TV | `GET /3/search/tv?query={query}` |
 //! | Movie details | `GET /3/movie/{movie_id}` |
 //! | TV details | `GET /3/tv/{series_id}` |
+//! | Movie content rating | `GET /3/movie/{movie_id}/release_dates` |
+//! | TV content rating | `GET /3/tv/{series_id}/content_ratings` |
 //!
 //! Source: <https://developer.themoviedb.org/reference/search-movie>
 //! Source: <https://developer.themoviedb.org/reference/search-tv>
 //! Source: <https://developer.themoviedb.org/reference/movie-details>
 //! Source: <https://developer.themoviedb.org/reference/tv-series-details>
+//! Source: <https://developer.themoviedb.org/reference/movie-release-dates>
+//! Source: <https://developer.themoviedb.org/reference/tv-series-content-ratings>
 
 use async_trait::async_trait;
 use reqwest::StatusCode;
@@ -131,6 +135,48 @@ struct TmdbTvDetail {
     vote_average: Option<f64>,
     #[serde(default)]
     vote_count: Option<i32>,
+}
+
+/// Response for `/3/movie/{movie_id}/release_dates`.
+///
+/// The US entry's `certification` (e.g. "PG-13") is used as the content rating.
+/// Source: <https://developer.themoviedb.org/reference/movie-release-dates>
+#[derive(Debug, Deserialize)]
+struct TmdbReleaseDatesResponse {
+    #[serde(default)]
+    results: Vec<TmdbReleaseDatesResult>,
+}
+
+#[derive(Debug, Deserialize)]
+struct TmdbReleaseDatesResult {
+    #[serde(rename = "iso_3166_1", default)]
+    iso_3166_1: Option<String>,
+    #[serde(default)]
+    release_dates: Vec<TmdbReleaseDateEntry>,
+}
+
+#[derive(Debug, Deserialize)]
+struct TmdbReleaseDateEntry {
+    #[serde(default)]
+    certification: Option<String>,
+}
+
+/// Response for `/3/tv/{series_id}/content_ratings`.
+///
+/// The US entry's `rating` (e.g. "TV-MA") is used as the content rating.
+/// Source: <https://developer.themoviedb.org/reference/tv-series-content-ratings>
+#[derive(Debug, Deserialize)]
+struct TmdbContentRatingsResponse {
+    #[serde(default)]
+    results: Vec<TmdbContentRatingEntry>,
+}
+
+#[derive(Debug, Deserialize)]
+struct TmdbContentRatingEntry {
+    #[serde(rename = "iso_3166_1", default)]
+    iso_3166_1: Option<String>,
+    #[serde(default)]
+    rating: Option<String>,
 }
 
 /// TMDb error response body.
@@ -249,6 +295,58 @@ impl TmdbProvider {
     /// Build a full poster URL from a relative poster path.
     fn poster_url(relative: Option<&str>) -> Option<String> {
         relative.map(|p| format!("{TMDB_IMAGE_BASE}{p}"))
+    }
+
+    /// Pick the certification to store from release-dates results: prefer the
+    /// US entry's certifications, but if it has none (rare TMDb data anomaly),
+    /// fall back to scanning every entry in order.
+    ///
+    /// US-first is a convention, not a rating-system normalization — MAR-023
+    /// stores whatever the provider returns verbatim.
+    fn pick_certification(results: &[TmdbReleaseDatesResult]) -> Option<String> {
+        let us_first = results
+            .iter()
+            .find(|r| r.iso_3166_1.as_deref() == Some("US"));
+
+        us_first
+            .into_iter()
+            .chain(results.iter())
+            .find_map(|r| r.release_dates.iter().find_map(|d| d.certification.clone()))
+            .filter(|s| !s.trim().is_empty())
+    }
+
+    /// Pick the TV content rating to store: prefer the US entry's rating, but
+    /// if it has none, fall back to every entry in order. Same convention as
+    /// [`Self::pick_certification`].
+    fn pick_tv_rating(results: &[TmdbContentRatingEntry]) -> Option<String> {
+        let us_first = results
+            .iter()
+            .find(|r| r.iso_3166_1.as_deref() == Some("US"));
+
+        us_first
+            .into_iter()
+            .chain(results.iter())
+            .find_map(|r| r.rating.clone())
+            .filter(|s| !s.trim().is_empty())
+    }
+
+    /// Fetch the movie's content rating from the release-dates endpoint.
+    ///
+    /// Lenient: any failure yields `None` — a missing/errored release-dates
+    /// response must not fail the whole details fetch.
+    async fn fetch_movie_content_rating(&self, release_dates_path: &str) -> Option<String> {
+        let body: TmdbReleaseDatesResponse = self.get_json(release_dates_path, &[]).await.ok()?;
+        Self::pick_certification(&body.results)
+    }
+
+    /// Fetch the series' content rating from the content-ratings endpoint.
+    ///
+    /// Lenient: any failure yields `None` — a missing/errored content-ratings
+    /// response must not fail the whole details fetch.
+    async fn fetch_tv_content_rating(&self, content_ratings_path: &str) -> Option<String> {
+        let body: TmdbContentRatingsResponse =
+            self.get_json(content_ratings_path, &[]).await.ok()?;
+        Self::pick_tv_rating(&body.results)
     }
 
     /// Send a GET request to TMDb, check for known error status codes, and
@@ -386,15 +484,22 @@ impl MetadataProvider for TmdbProvider {
 
         match media_type {
             ProviderMediaType::Movie => {
-                let detail: TmdbMovieDetail = self
-                    .get_json(&format!("movie/{tmdb_id}"), &[("language", "en-US")])
-                    .await
-                    .map_err(|e| match e {
-                        ProviderError::NotFound(_) => {
-                            ProviderError::NotFound(provider_id.to_string())
-                        }
-                        other => other,
-                    })?;
+                // Fire the details and release-dates requests concurrently — the
+                // rating call only needs the TMDb ID, not the details response.
+                let details_path = format!("movie/{tmdb_id}");
+                let rating_path = format!("movie/{tmdb_id}/release_dates");
+                let (detail, content_rating): (
+                    Result<TmdbMovieDetail, ProviderError>,
+                    Option<String>,
+                ) = tokio::join!(
+                    self.get_json(&details_path, &[("language", "en-US")]),
+                    self.fetch_movie_content_rating(&rating_path),
+                );
+
+                let detail = detail.map_err(|e| match e {
+                    ProviderError::NotFound(_) => ProviderError::NotFound(provider_id.to_string()),
+                    other => other,
+                })?;
 
                 let year = detail
                     .release_date
@@ -414,18 +519,26 @@ impl MetadataProvider for TmdbProvider {
                     release_date: detail.release_date,
                     vote_average: detail.vote_average,
                     vote_count: detail.vote_count.map(|c| c as i64),
+                    content_rating,
                 })
             }
             ProviderMediaType::Tv => {
-                let detail: TmdbTvDetail = self
-                    .get_json(&format!("tv/{tmdb_id}"), &[("language", "en-US")])
-                    .await
-                    .map_err(|e| match e {
-                        ProviderError::NotFound(_) => {
-                            ProviderError::NotFound(provider_id.to_string())
-                        }
-                        other => other,
-                    })?;
+                // Fire the details and content-ratings requests concurrently —
+                // same reasoning as the movie branch above.
+                let details_path = format!("tv/{tmdb_id}");
+                let rating_path = format!("tv/{tmdb_id}/content_ratings");
+                let (detail, content_rating): (
+                    Result<TmdbTvDetail, ProviderError>,
+                    Option<String>,
+                ) = tokio::join!(
+                    self.get_json(&details_path, &[("language", "en-US")]),
+                    self.fetch_tv_content_rating(&rating_path),
+                );
+
+                let detail = detail.map_err(|e| match e {
+                    ProviderError::NotFound(_) => ProviderError::NotFound(provider_id.to_string()),
+                    other => other,
+                })?;
 
                 let year = detail
                     .first_air_date
@@ -448,6 +561,7 @@ impl MetadataProvider for TmdbProvider {
                     release_date: detail.first_air_date,
                     vote_average: detail.vote_average,
                     vote_count: detail.vote_count.map(|c| c as i64),
+                    content_rating,
                 })
             }
             // Safety net — unreachable in practice (provider_id prefix parsing
@@ -574,6 +688,40 @@ mod tests {
             "results": [],
             "total_pages": 1,
             "total_results": 0
+        })
+    }
+
+    fn example_title_release_dates_body() -> serde_json::Value {
+        serde_json::json!({
+            "id": 27205,
+            "results": [
+                {
+                    "iso_3166_1": "US",
+                    "release_dates": [
+                        {
+                            "certification": "PG-13",
+                            "descriptors": [],
+                            "iso_639_1": "",
+                            "note": "",
+                            "release_date": "2010-07-16",
+                            "type": 3
+                        }
+                    ]
+                }
+            ]
+        })
+    }
+
+    fn example_title_content_ratings_body() -> serde_json::Value {
+        serde_json::json!({
+            "id": 1396,
+            "results": [
+                {
+                    "descriptors": [],
+                    "iso_3166_1": "US",
+                    "rating": "TV-MA"
+                }
+            ]
         })
     }
 
@@ -777,6 +925,13 @@ mod tests {
             .mount(&server)
             .await;
 
+        Mock::given(method("GET"))
+            .and(path("/3/movie/27205/release_dates"))
+            .and(header("Authorization", "Bearer test-token"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(example_title_release_dates_body()))
+            .mount(&server)
+            .await;
+
         let meta = provider
             .fetch_details("tmdb-movie-27205")
             .await
@@ -787,6 +942,7 @@ mod tests {
         assert_eq!(meta.year, Some(2010));
         assert_eq!(meta.media_type, ProviderMediaType::Movie);
         assert_eq!(meta.runtime, Some(148));
+        assert_eq!(meta.content_rating.as_deref(), Some("PG-13"));
         assert!(meta.overview.as_ref().unwrap().contains("infiltrating"));
         assert_eq!(meta.release_date.as_deref(), Some("2010-07-15"));
         assert!((meta.vote_average.unwrap() - 8.4).abs() < 0.01);
@@ -809,6 +965,15 @@ mod tests {
             .mount(&server)
             .await;
 
+        Mock::given(method("GET"))
+            .and(path("/3/tv/1396/content_ratings"))
+            .and(header("Authorization", "Bearer test-token"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(example_title_content_ratings_body()),
+            )
+            .mount(&server)
+            .await;
+
         let meta = provider
             .fetch_details("tmdb-tv-1396")
             .await
@@ -818,6 +983,7 @@ mod tests {
         assert_eq!(meta.title, "Example Title");
         assert_eq!(meta.year, Some(2008));
         assert_eq!(meta.media_type, ProviderMediaType::Tv);
+        assert_eq!(meta.content_rating.as_deref(), Some("TV-MA"));
         // First episode runtime from the array [47, 45, 50].
         assert_eq!(meta.runtime, Some(47));
         assert!(meta.overview.as_ref().unwrap().contains("chemistry"));
@@ -825,6 +991,156 @@ mod tests {
         assert!((meta.vote_average.unwrap() - 8.9).abs() < 0.01);
         assert_eq!(meta.vote_count, Some(11536));
         assert_eq!(meta.provider, "tmdb");
+    }
+
+    #[tokio::test]
+    async fn tmdb_fetch_details_movie_without_release_dates_has_no_content_rating() {
+        let (server, provider) = mock_setup().await;
+
+        Mock::given(method("GET"))
+            .and(path("/3/movie/27205"))
+            .and(header("Authorization", "Bearer test-token"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(example_movie_detail_body()))
+            .mount(&server)
+            .await;
+
+        // Release-dates endpoint returns an empty results list.
+        Mock::given(method("GET"))
+            .and(path("/3/movie/27205/release_dates"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(serde_json::json!({"id": 27205, "results": []})),
+            )
+            .mount(&server)
+            .await;
+
+        let meta = provider
+            .fetch_details("tmdb-movie-27205")
+            .await
+            .expect("fetch_details should succeed");
+
+        assert_eq!(meta.title, "Example Title");
+        assert_eq!(meta.content_rating, None, "no ratings should map to None");
+    }
+
+    #[tokio::test]
+    async fn tmdb_fetch_details_succeeds_when_release_dates_fails() {
+        let (server, provider) = mock_setup().await;
+
+        Mock::given(method("GET"))
+            .and(path("/3/movie/27205"))
+            .and(header("Authorization", "Bearer test-token"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(example_movie_detail_body()))
+            .mount(&server)
+            .await;
+
+        // Release-dates endpoint errors — the details fetch must still succeed.
+        Mock::given(method("GET"))
+            .and(path("/3/movie/27205/release_dates"))
+            .respond_with(ResponseTemplate::new(500))
+            .mount(&server)
+            .await;
+
+        let meta = provider
+            .fetch_details("tmdb-movie-27205")
+            .await
+            .expect("fetch_details should succeed despite release-dates failure");
+
+        assert_eq!(meta.title, "Example Title");
+        assert_eq!(
+            meta.content_rating, None,
+            "failed ratings call maps to None"
+        );
+    }
+
+    #[tokio::test]
+    async fn tmdb_fetch_details_tv_succeeds_when_content_ratings_fails() {
+        let (server, provider) = mock_setup().await;
+
+        Mock::given(method("GET"))
+            .and(path("/3/tv/1396"))
+            .and(header("Authorization", "Bearer test-token"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(example_tv_detail_body()))
+            .mount(&server)
+            .await;
+
+        // Content-ratings endpoint errors — the details fetch must still succeed.
+        Mock::given(method("GET"))
+            .and(path("/3/tv/1396/content_ratings"))
+            .respond_with(ResponseTemplate::new(500))
+            .mount(&server)
+            .await;
+
+        let meta = provider
+            .fetch_details("tmdb-tv-1396")
+            .await
+            .expect("fetch_details should succeed despite content-ratings failure");
+
+        assert_eq!(meta.title, "Example Title");
+        assert_eq!(
+            meta.content_rating, None,
+            "failed ratings call maps to None"
+        );
+    }
+
+    // -- content-rating selection unit tests ---------------------------------
+
+    #[test]
+    fn pick_certification_prefers_us_but_falls_back_when_us_has_none() {
+        let results = vec![
+            TmdbReleaseDatesResult {
+                // US entry present but carries no certifications.
+                iso_3166_1: Some("US".to_owned()),
+                release_dates: vec![],
+            },
+            TmdbReleaseDatesResult {
+                iso_3166_1: Some("GB".to_owned()),
+                release_dates: vec![TmdbReleaseDateEntry {
+                    certification: Some("PG".to_owned()),
+                }],
+            },
+        ];
+
+        assert_eq!(
+            TmdbProvider::pick_certification(&results).as_deref(),
+            Some("PG"),
+            "empty US entry must not block the fallback to other entries"
+        );
+    }
+
+    #[test]
+    fn pick_certification_returns_none_when_no_certifications_exist() {
+        assert_eq!(TmdbProvider::pick_certification(&[]), None);
+        assert_eq!(
+            TmdbProvider::pick_certification(&[TmdbReleaseDatesResult {
+                iso_3166_1: Some("US".to_owned()),
+                release_dates: vec![TmdbReleaseDateEntry {
+                    certification: None
+                }],
+            }]),
+            None,
+            "entries without certifications must map to None"
+        );
+    }
+
+    #[test]
+    fn pick_tv_rating_prefers_us_but_falls_back_when_us_has_none() {
+        let results = vec![
+            TmdbContentRatingEntry {
+                iso_3166_1: Some("US".to_owned()),
+                rating: None,
+            },
+            TmdbContentRatingEntry {
+                iso_3166_1: Some("GB".to_owned()),
+                rating: Some("15".to_owned()),
+            },
+        ];
+
+        assert_eq!(
+            TmdbProvider::pick_tv_rating(&results).as_deref(),
+            Some("15"),
+            "empty US entry must not block the fallback to other entries"
+        );
     }
 
     #[tokio::test]

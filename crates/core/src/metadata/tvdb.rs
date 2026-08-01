@@ -23,8 +23,12 @@
 //! |---|---|
 //! | Login (get token) | `POST /login` |
 //! | Search movies & series | `GET /search?query={query}&type={type}` |
-//! | Movie details | `GET /movies/{id}` |
-//! | Series details | `GET /series/{id}` |
+//! | Movie details | `GET /movies/{id}/extended` |
+//! | Series details | `GET /series/{id}/extended` |
+//!
+//! Content ratings (`contentRatings`) are only present on the **extended**
+//! movie/series records, so details fetches use those endpoints.
+//! Source: <https://github.com/thetvdb/v4-api/blob/main/docs/swagger.yml>
 
 use async_trait::async_trait;
 use reqwest::StatusCode;
@@ -108,7 +112,19 @@ struct TvdbSearchResult {
     overview: Option<String>,
 }
 
-/// Movie detail from `GET /movies/{id}` (base record).
+/// A content rating entry from the extended movie/series records.
+///
+/// TVDb returns one entry per country (`country` field); the country-code
+/// format is not verified, so v1 stores the first non-empty `name` verbatim
+/// with no region preference (MAR-023).
+/// Source: <https://github.com/thetvdb/v4-api/blob/main/docs/swagger.yml>
+#[derive(Debug, Deserialize)]
+struct TvdbContentRating {
+    #[serde(default)]
+    name: Option<String>,
+}
+
+/// Movie detail from `GET /movies/{id}/extended` (extended record).
 #[derive(Debug, Deserialize)]
 struct TvdbMovieDetail {
     #[serde(default)]
@@ -121,9 +137,11 @@ struct TvdbMovieDetail {
     image: Option<String>,
     #[serde(default)]
     score: Option<f64>,
+    #[serde(rename = "contentRatings", default)]
+    content_ratings: Vec<TvdbContentRating>,
 }
 
-/// Series detail from `GET /series/{id}` (base record).
+/// Series detail from `GET /series/{id}/extended` (extended record).
 #[derive(Debug, Deserialize)]
 struct TvdbSeriesDetail {
     #[serde(default)]
@@ -140,6 +158,8 @@ struct TvdbSeriesDetail {
     image: Option<String>,
     #[serde(default)]
     score: Option<f64>,
+    #[serde(rename = "contentRatings", default)]
+    content_ratings: Vec<TvdbContentRating>,
 }
 
 // ---------------------------------------------------------------------------
@@ -276,6 +296,18 @@ impl TvdbProvider {
             .unwrap_or_else(|e| e.into_inner())
             .clone()
             .unwrap_or_default()
+    }
+
+    /// Pick the first non-empty content rating name.
+    ///
+    /// TVDb ratings are per-country records; the country-code format is not
+    /// verified, so no region preference is applied — MAR-023 stores whatever
+    /// the provider returns verbatim.
+    fn pick_content_rating(ratings: &[TvdbContentRating]) -> Option<String> {
+        ratings
+            .iter()
+            .find_map(|r| r.name.clone())
+            .filter(|s| !s.trim().is_empty())
     }
 
     /// Ensure a token has been obtained (lazy login on first use).
@@ -487,7 +519,7 @@ impl MetadataProvider for TvdbProvider {
         match media_type {
             ProviderMediaType::Movie => {
                 let detail: TvdbMovieDetail = self
-                    .get_json(&format!("movies/{tvdb_id}"), &[])
+                    .get_json(&format!("movies/{tvdb_id}/extended"), &[])
                     .await
                     .map_err(|e| match e {
                         ProviderError::NotFound(_) => {
@@ -510,11 +542,12 @@ impl MetadataProvider for TvdbProvider {
                     release_date: None,
                     vote_average: detail.score,
                     vote_count: None,
+                    content_rating: Self::pick_content_rating(&detail.content_ratings),
                 })
             }
             ProviderMediaType::Tv => {
                 let detail: TvdbSeriesDetail = self
-                    .get_json(&format!("series/{tvdb_id}"), &[])
+                    .get_json(&format!("series/{tvdb_id}/extended"), &[])
                     .await
                     .map_err(|e| match e {
                         ProviderError::NotFound(_) => {
@@ -537,6 +570,7 @@ impl MetadataProvider for TvdbProvider {
                     release_date: detail.first_aired,
                     vote_average: detail.score,
                     vote_count: None,
+                    content_rating: Self::pick_content_rating(&detail.content_ratings),
                 })
             }
             // Safety net — unreachable in practice (provider_id prefix parsing
@@ -617,7 +651,10 @@ mod tests {
                 "year": "2010",
                 "runtime": 148,
                 "image": "https://artworks.thetvdb.com/poster.jpg",
-                "score": 8.4
+                "score": 8.4,
+                "contentRatings": [
+                    {"id": 245, "name": "PG-13", "country": "USA", "contentType": "movie"}
+                ]
             },
             "status": "success"
         })
@@ -631,7 +668,10 @@ mod tests {
                 "firstAired": "2008-01-20",
                 "averageRuntime": 47,
                 "image": "https://artworks.thetvdb.com/series-poster.jpg",
-                "score": 8.9
+                "score": 8.9,
+                "contentRatings": [
+                    {"id": 246, "name": "TV-MA", "country": "USA", "contentType": "series"}
+                ]
             },
             "status": "success"
         })
@@ -921,7 +961,7 @@ mod tests {
         let (server, provider) = mock_setup().await;
 
         Mock::given(method("GET"))
-            .and(path("/v4/movies/12345"))
+            .and(path("/v4/movies/12345/extended"))
             .and(header("Authorization", "Bearer test-bearer-token"))
             .respond_with(ResponseTemplate::new(200).set_body_json(movie_detail_body()))
             .mount(&server)
@@ -937,6 +977,7 @@ mod tests {
         assert_eq!(meta.year, Some(2010));
         assert_eq!(meta.media_type, ProviderMediaType::Movie);
         assert_eq!(meta.runtime, Some(148));
+        assert_eq!(meta.content_rating.as_deref(), Some("PG-13"));
         assert!((meta.vote_average.unwrap() - 8.4).abs() < 0.01);
         assert_eq!(meta.provider, "tvdb");
         // Poster URL should be present.
@@ -949,7 +990,7 @@ mod tests {
         let (server, provider) = mock_setup().await;
 
         Mock::given(method("GET"))
-            .and(path("/v4/series/67890"))
+            .and(path("/v4/series/67890/extended"))
             .and(header("Authorization", "Bearer test-bearer-token"))
             .respond_with(ResponseTemplate::new(200).set_body_json(series_detail_body()))
             .mount(&server)
@@ -965,6 +1006,7 @@ mod tests {
         assert_eq!(meta.year, Some(2008));
         assert_eq!(meta.media_type, ProviderMediaType::Tv);
         assert_eq!(meta.runtime, Some(47));
+        assert_eq!(meta.content_rating.as_deref(), Some("TV-MA"));
         assert_eq!(meta.release_date.as_deref(), Some("2008-01-20"));
         assert!((meta.vote_average.unwrap() - 8.9).abs() < 0.01);
         assert_eq!(meta.provider, "tvdb");
@@ -975,7 +1017,7 @@ mod tests {
         let (server, provider) = mock_setup().await;
 
         Mock::given(method("GET"))
-            .and(path("/v4/movies/99999999"))
+            .and(path("/v4/movies/99999999/extended"))
             .respond_with(ResponseTemplate::new(404))
             .mount(&server)
             .await;
@@ -1079,7 +1121,7 @@ mod tests {
         let (server, provider) = mock_setup().await;
 
         Mock::given(method("GET"))
-            .and(path("/v4/movies/12345"))
+            .and(path("/v4/movies/12345/extended"))
             .respond_with(ResponseTemplate::new(200).set_body_json(movie_detail_body()))
             .mount(&server)
             .await;
@@ -1093,5 +1135,6 @@ mod tests {
 
         assert_eq!(meta.title, "Example Title");
         assert_eq!(meta.year, Some(2010));
+        assert_eq!(meta.content_rating.as_deref(), Some("PG-13"));
     }
 }

@@ -220,6 +220,7 @@ mod tests {
                 .release_date(Some("2023-01-01".to_owned()))
                 .vote_average(Some(7.5))
                 .vote_count(Some(100))
+                .content_rating(Some("R".to_owned()))
                 .created_at(t)
                 .updated_at(t)
                 .build()
@@ -527,6 +528,7 @@ mod tests {
         assert_eq!(item["release_date"], "2023-01-01");
         assert!((item["vote_average"].as_f64().unwrap() - 7.5).abs() < 0.001);
         assert_eq!(item["vote_count"], 100);
+        assert_eq!(item["content_rating"], "R");
         assert!(item["genres"].is_array());
     }
 
@@ -555,6 +557,7 @@ mod tests {
             item["title"].is_null(),
             "title should be null when no metadata"
         );
+        assert!(item["content_rating"].is_null());
         assert!(!item["has_overrides"].as_bool().unwrap());
     }
 
