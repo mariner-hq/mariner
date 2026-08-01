@@ -450,8 +450,15 @@ fn validate_library_paths(targets: &[LibraryTarget]) -> bool {
 /// An [`EventSubscriber`] that prints enrichment progress to stderr in
 /// real time during benchmark runs. Registered on the event bus before
 /// calling `enrich_library`.
+///
+/// Throttles output to roughly one line per 5% of progress (the
+/// underlying service publishes every item for ≤100-item libraries),
+/// always printing the final line.
 struct BenchProgressSubscriber {
     lib_name: String,
+    /// Last printed progress percent (0–100), guarded by a mutex because
+    /// `handle` takes `&self` and events arrive sequentially on one task.
+    last_pct: std::sync::Mutex<u64>,
 }
 
 #[async_trait::async_trait]
@@ -465,11 +472,23 @@ impl EventSubscriber for BenchProgressSubscriber {
             .as_any()
             .downcast_ref::<BulkEnrichmentProgress>()
             .expect("BulkEnrichmentProgress downcast");
+
         let pct = if progress.total > 0 {
             (progress.done as f64 / progress.total as f64) * 100.0
         } else {
             0.0
         };
+        let pct_i64 = pct as u64;
+
+        // Throttle: skip intermediate lines unless >=5% advanced or final.
+        {
+            let mut last = self.last_pct.lock().unwrap();
+            if progress.done != progress.total && pct_i64.saturating_sub(*last) < 5 {
+                return;
+            }
+            *last = pct_i64;
+        }
+
         eprintln!(
             "  ENR   [{}] {}/{} ({:.0}%)  enriched={}  failed={}  skipped={}",
             self.lib_name,
@@ -488,6 +507,7 @@ fn enrichment_event_bus(lib_name: &str) -> EventBus {
     let mut bus = EventBus::new();
     bus.subscribe(BenchProgressSubscriber {
         lib_name: lib_name.to_string(),
+        last_pct: std::sync::Mutex::new(0),
     });
     bus
 }
@@ -512,7 +532,8 @@ fn build_stub_enrichment_service(pool: &SqlitePool, lib_name: &str) -> Enrichmen
 }
 
 /// Build an enrichment service with real providers from the config.
-/// Falls back to NotFoundProvider for any missing credentials.
+/// Falls back to NotFoundProvider for any missing credentials, printing a
+/// clear warning per provider so a no-key run is never silent.
 /// Registers a live-progress subscriber on the event bus.
 fn build_live_enrichment_service(
     pool: &SqlitePool,
@@ -524,22 +545,41 @@ fn build_live_enrichment_service(
     let tmdb: Arc<dyn MetadataProvider> = match &config.tmdb_access_token {
         Some(token) => match TmdbProvider::new(token.clone()) {
             Ok(p) => Arc::new(p),
-            Err(_) => Arc::new(NotFoundProvider::new()),
+            Err(e) => {
+                eprintln!(
+                    "  WARN  TMDb provider init failed ({e}) — movie/TV enrichment will fail"
+                );
+                Arc::new(NotFoundProvider::new())
+            }
         },
-        None => Arc::new(NotFoundProvider::new()),
+        None => {
+            eprintln!("  WARN  No tmdb_access_token in config — movie/TV enrichment will fail");
+            Arc::new(NotFoundProvider::new())
+        }
     };
 
     let tvdb: Arc<dyn MetadataProvider> = match &config.tvdb_api_key {
         Some(key) => match TvdbProvider::new(key.clone()) {
             Ok(p) => Arc::new(p),
-            Err(_) => Arc::new(NotFoundProvider::new()),
+            Err(e) => {
+                eprintln!("  WARN  TVDb provider init failed ({e}) — TV enrichment will fall back to TMDb");
+                Arc::new(NotFoundProvider::new())
+            }
         },
-        None => Arc::new(NotFoundProvider::new()),
+        None => {
+            eprintln!("  WARN  No tvdb_api_key in config — TV enrichment will fall back to TMDb");
+            Arc::new(NotFoundProvider::new())
+        }
     };
 
     let musicbrainz: Arc<dyn MetadataProvider> = match MusicBrainzProvider::new() {
         Ok(p) => Arc::new(p),
-        Err(_) => Arc::new(NotFoundProvider::new()),
+        Err(e) => {
+            eprintln!(
+                "  WARN  MusicBrainz provider init failed ({e}) — music enrichment will fail"
+            );
+            Arc::new(NotFoundProvider::new())
+        }
     };
 
     EnrichmentService::new(
@@ -680,7 +720,15 @@ async fn main() {
         eprintln!("  ── Running metadata enrichment ────────────────────────────────");
 
         if args.live {
-            eprintln!("  ENR   Using live providers from config");
+            // Pre-flight: if no provider credentials are configured, warn
+            // loudly before spending time on a run that cannot succeed.
+            if config.tmdb_access_token.is_none() && config.tvdb_api_key.is_none() {
+                eprintln!("  WARN  --live selected but NO provider credentials found in config.");
+                eprintln!("        Provide tmdb_access_token / tvdb_api_key in mariner.toml,");
+                eprintln!(
+                    "        or pass -c /path/to/mariner.toml. Movie/TV items will all fail."
+                );
+            }
         } else {
             eprintln!("  ENR   Using StubProvider (zero network — pipeline overhead only)");
         }

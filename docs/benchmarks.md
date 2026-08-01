@@ -189,16 +189,26 @@ $ ./mariner-bench --movies ./Movies/ --tv ./TV\ Shows/ -d ./test.db --enrich
 ### Live mode — real providers
 
 Live mode requires valid API keys in `mariner.toml` (`tmdb_access_token`,
-`tvdb_api_key`). Each item makes at least one HTTP call to a provider API.
-Provider rate limits (MusicBrainz 1 req/s, TMDb ~50 req/s) are respected.
+`tvdb_api_key`) or env vars. Each item makes at least one HTTP call to a
+provider API. Provider rate limits (MusicBrainz 1 req/s, TMDb ~50 req/s)
+are respected.
+
+> ⚠️ **Missing credentials:** If no provider credentials are found (e.g. no
+> `mariner.toml` in the working directory and no `MARINER_*` env vars), the
+> tool prints an explicit `WARN` per provider and every movie/TV item fails
+> with `not found: provider not configured`. MusicBrainz needs no key, so
+> music libraries still work.
 
 ```
 $ ./mariner-bench --movies ./Movies/ -d ./test.db --enrich --live
 
   ── Running metadata enrichment ────────────────────────────────
-  ENR   Using live providers from config
-  ENR   [Movies] 10/1066 (1%)  enriched=10  failed=0  skipped=0
-  ENR   [Movies] 20/1066 (2%)  enriched=20  failed=0  skipped=0
+  WARN  --live selected but NO provider credentials found in config.
+        Provide tmdb_access_token / tvdb_api_key in mariner.toml,
+        or pass -c /path/to/mariner.toml. Movie/TV items will all fail.
+  WARN  No tmdb_access_token in config — movie/TV enrichment will fail
+  WARN  No tvdb_api_key in config — TV enrichment will fall back to TMDb
+  ENR   [Movies] 100/1066 (9%)  enriched=0  failed=100  skipped=0
   ...
 
   [Movie] Movies
@@ -223,8 +233,8 @@ $ ./mariner-bench --movies ./Movies/ -d ./test.db --enrich --live
 - **Command:** `./mariner-bench --movies /path/to/Movies -d ./results.db --enrich`
 - Measures pipeline overhead: filename parsing, NFO checks, provider stubs,
   SQLite writes (genres, cast/crew, metadata). Zero network.
-- Progress events print live to stderr every N items (every 1 for ≤100 items,
-  every 100 for larger libraries).
+- Progress events print live to stderr, throttled to roughly one line per
+  5% of progress (always the final line) so small libraries don't spam.
 
 ### Enrichment (live mode)
 - **Command:** `./mariner-bench --movies /path/to/Movies -d ./results.db --enrich --live`
