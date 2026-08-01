@@ -1,0 +1,557 @@
+//! Technical probing service — spawns ffprobe for media files in parallel.
+//!
+//! Extracted from `enrichment` per ADR-027 (one business capability per
+//! service). The enrichment orchestrator collects probe inputs during metadata
+//! processing, then hands them off as a batch for parallel execution. Each
+//! task independently checks freshness (mtime ≤ stored `updated_at`), spawns
+//! ffprobe only when needed, and stores results. A semaphore gates concurrent
+//! spawns — the default of 8 balances throughput with resource usage on typical
+//! consumer storage (SSD/HDD/NAS).
+//!
+//! Per-probe timeout (30 s) guards against hung NFS mounts or corrupt files
+//! without blocking the rest of the batch. Individual probe failures are
+//! counted but never propagated — probing is best-effort derived data.
+
+use crate::domain::ItemId;
+use crate::models;
+use crate::probe::{FfprobeRunner, ProbeRunner};
+use sqlx::SqlitePool;
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::sync::Semaphore;
+use tokio::time::timeout;
+
+// ---------------------------------------------------------------------------
+// Public types
+// ---------------------------------------------------------------------------
+
+/// Input for a single probe task submitted to [`ProbeService`].
+#[derive(Debug, Clone)]
+pub struct ProbeInput {
+    pub item_id: ItemId,
+    pub path: String,
+    pub mtime: i64,
+}
+
+/// Summary after a batch probe run.
+#[derive(Debug, Clone, Default)]
+pub struct ProbeBatchReport {
+    /// Items that were actually probed (ffprobe spawned + results stored).
+    pub probed: usize,
+    /// Items that already had fresh probe data (skipped — no ffprobe spawn).
+    pub already_fresh: usize,
+    /// Items whose probe or store failed.
+    pub failed: usize,
+}
+
+// ---------------------------------------------------------------------------
+// Service
+// ---------------------------------------------------------------------------
+
+/// Runs technical probes for media items in parallel.
+///
+/// # Example
+///
+/// ```ignore
+/// let svc = ProbeService::new(pool, 8);
+/// let report = svc.probe_batch(&[
+///     ProbeInput { item_id: 1, path: "/mnt/media/movie.mkv".into(), mtime: 1722000000 },
+/// ]).await;
+/// assert_eq!(report.probed + report.already_fresh, 1);
+/// ```
+#[derive(Clone)]
+pub struct ProbeService {
+    pool: SqlitePool,
+    runner: Arc<dyn ProbeRunner>,
+    max_concurrent: usize,
+    per_probe_timeout: Duration,
+}
+
+impl ProbeService {
+    /// Create a service that probes up to `max_concurrent` files in parallel.
+    ///
+    /// Uses the default [`FfprobeRunner`] — real `ffprobe` resolved from
+    /// `PATH`. Production callers should use 8; tests can pass 1 for
+    /// deterministic execution order.
+    pub fn new(pool: SqlitePool, max_concurrent: usize) -> Self {
+        assert!(max_concurrent > 0, "max_concurrent must be at least 1");
+        Self {
+            pool,
+            runner: Arc::new(FfprobeRunner),
+            max_concurrent,
+            per_probe_timeout: Duration::from_secs(30),
+        }
+    }
+
+    /// Override the probe runner (e.g. a mock in tests).
+    pub fn with_runner(mut self, runner: Arc<dyn ProbeRunner>) -> Self {
+        self.runner = runner;
+        self
+    }
+
+    /// Probe a batch of items in parallel, skipping those whose stored probe
+    /// data is newer than the file's mtime (probe-if-missing guard).
+    ///
+    /// Returns a report aggregated across all tasks. Individual probe or store
+    /// failures are counted but never propagated — probing is best-effort
+    /// derived data.
+    pub async fn probe_batch(&self, items: &[ProbeInput]) -> ProbeBatchReport {
+        if items.is_empty() {
+            return ProbeBatchReport::default();
+        }
+
+        let semaphore = Arc::new(Semaphore::new(self.max_concurrent));
+        let mut handles = Vec::with_capacity(items.len());
+
+        for input in items {
+            let pool = self.pool.clone();
+            let runner = Arc::clone(&self.runner);
+            let sem = Arc::clone(&semaphore);
+            let timeout_dur = self.per_probe_timeout;
+            let input = input.clone();
+
+            handles.push(tokio::spawn(async move {
+                let _permit = sem.acquire().await;
+                probe_one(&pool, runner.as_ref(), &input, timeout_dur).await
+            }));
+        }
+
+        let mut report = ProbeBatchReport::default();
+        for handle in handles {
+            match handle.await {
+                Ok(ProbeOutcome::Probed) => report.probed += 1,
+                Ok(ProbeOutcome::AlreadyFresh) => report.already_fresh += 1,
+                Ok(ProbeOutcome::Failed) | Err(_) => report.failed += 1,
+            }
+        }
+        report
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Internal helpers
+// ---------------------------------------------------------------------------
+
+enum ProbeOutcome {
+    Probed,
+    AlreadyFresh,
+    Failed,
+}
+
+/// Probe a single file, respecting the freshness check and per-probe timeout.
+async fn probe_one(
+    pool: &SqlitePool,
+    runner: &dyn ProbeRunner,
+    input: &ProbeInput,
+    per_timeout: Duration,
+) -> ProbeOutcome {
+    // Freshness guard — skip if the stored probe row is newer than the file's
+    // mtime, meaning the file hasn't changed since it was last probed.
+    if let Ok(Some(existing)) =
+        models::technical_info::find_optional_by_media_item_id(pool, input.item_id).await
+    {
+        if input.mtime <= existing.updated_at {
+            return ProbeOutcome::AlreadyFresh;
+        }
+    }
+
+    let probe_result = timeout(per_timeout, runner.probe(Path::new(&input.path))).await;
+
+    match probe_result {
+        Ok(Ok(probed)) => {
+            match models::technical_info::store_probe_result(pool, input.item_id, &probed).await {
+                Ok(_) => ProbeOutcome::Probed,
+                Err(_) => ProbeOutcome::Failed,
+            }
+        }
+        _ => ProbeOutcome::Failed,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Test doubles (shared with enrichment tests via pub(crate))
+// ---------------------------------------------------------------------------
+
+/// Probe runner that always succeeds with fixed technical data.
+#[cfg(test)]
+pub(crate) struct OkProbeRunner {
+    pub calls: std::sync::atomic::AtomicUsize,
+}
+
+#[cfg(test)]
+#[async_trait::async_trait]
+impl ProbeRunner for OkProbeRunner {
+    async fn probe(
+        &self,
+        _path: &Path,
+    ) -> Result<crate::probe::ProbedTechnicalInfo, crate::probe::ProbeError> {
+        use std::sync::atomic::Ordering;
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        Ok(crate::probe::ProbedTechnicalInfo {
+            container: Some("matroska,webm".into()),
+            video_codec: Some("h264".into()),
+            audio_codec: Some("aac".into()),
+            resolution_width: Some(1920),
+            resolution_height: Some(1080),
+            duration_seconds: Some(5400.0),
+            audio_tracks: vec![crate::probe::ProbedAudioTrack {
+                track_index: 1,
+                codec: Some("aac".into()),
+                language: Some("ara".into()),
+                channels: Some(2),
+            }],
+            subtitle_tracks: vec![],
+        })
+    }
+}
+
+/// Probe runner that always fails (simulates missing ffprobe / unreadable file).
+#[cfg(test)]
+pub(crate) struct FailingProbeRunner;
+
+#[cfg(test)]
+#[async_trait::async_trait]
+impl ProbeRunner for FailingProbeRunner {
+    async fn probe(
+        &self,
+        _path: &Path,
+    ) -> Result<crate::probe::ProbedTechnicalInfo, crate::probe::ProbeError> {
+        Err(crate::probe::ProbeError::FfprobeNotFound("ffprobe".into()))
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::library::{self, NewLibrary};
+    use crate::models::media_item;
+    use crate::models::LibraryType;
+    use crate::probe::{ProbeError, ProbedTechnicalInfo};
+    use crate::test_support;
+    use std::sync::atomic::AtomicUsize;
+    use tempfile::TempDir;
+
+    // ---- helpers ----
+
+    async fn setup_item(pool: &SqlitePool, dir: &TempDir, filename: &str) -> media_item::MediaItem {
+        let t = test_support::now_secs();
+        let lib = library::insert(
+            pool,
+            &NewLibrary {
+                name: format!("test-{}", filename),
+                r#type: LibraryType::Movie,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert library");
+
+        let file_path = dir.path().join(filename);
+        std::fs::write(&file_path, b"test content").expect("write test file");
+        let meta = std::fs::metadata(&file_path).expect("metadata");
+
+        media_item::insert(
+            pool,
+            &models::NewMediaItem::builder()
+                .library_id(lib.id)
+                .path(file_path.to_string_lossy().to_string())
+                .size(meta.len() as i64)
+                .mtime(
+                    meta.modified()
+                        .unwrap()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .unwrap()
+                        .as_secs() as i64,
+                )
+                .season_id(None)
+                .episode_number(None)
+                .album_id(None)
+                .track_number(None)
+                .created_at(t)
+                .updated_at(t)
+                .build()
+                .unwrap(),
+        )
+        .await
+        .expect("insert media item")
+    }
+
+    // ---- tests ----
+
+    #[tokio::test]
+    async fn empty_batch_returns_zeros() {
+        let pool = test_support::test_pool().await;
+        let svc = ProbeService::new(pool, 1);
+        let report = svc.probe_batch(&[]).await;
+        assert_eq!(report.probed, 0);
+        assert_eq!(report.already_fresh, 0);
+        assert_eq!(report.failed, 0);
+    }
+
+    #[tokio::test]
+    async fn single_item_probed_and_stored() {
+        let pool = test_support::test_pool().await;
+        let dir = TempDir::new().expect("temp dir");
+        let item = setup_item(&pool, &dir, "movie.mkv").await;
+
+        let svc = ProbeService::new(pool.clone(), 1).with_runner(Arc::new(OkProbeRunner {
+            calls: AtomicUsize::new(0),
+        }));
+        let report = svc
+            .probe_batch(&[ProbeInput {
+                item_id: item.id,
+                path: item.path.clone(),
+                mtime: item.mtime,
+            }])
+            .await;
+
+        assert_eq!(report.probed, 1);
+        assert_eq!(report.already_fresh, 0);
+        assert_eq!(report.failed, 0);
+
+        let stored = models::technical_info::find_optional_by_media_item_id(&pool, item.id)
+            .await
+            .expect("query");
+        assert!(stored.is_some(), "probe row should exist");
+    }
+
+    #[tokio::test]
+    async fn fresh_item_is_skipped_on_rerun() {
+        let pool = test_support::test_pool().await;
+        let dir = TempDir::new().expect("temp dir");
+        let item = setup_item(&pool, &dir, "movie.mkv").await;
+
+        let svc = ProbeService::new(pool.clone(), 1).with_runner(Arc::new(OkProbeRunner {
+            calls: AtomicUsize::new(0),
+        }));
+
+        // First run: probe succeeds.
+        let first = svc
+            .probe_batch(&[ProbeInput {
+                item_id: item.id,
+                path: item.path.clone(),
+                mtime: item.mtime,
+            }])
+            .await;
+        assert_eq!(first.probed, 1);
+
+        // Second run: mtime unchanged — freshness guard skips.
+        let second = svc
+            .probe_batch(&[ProbeInput {
+                item_id: item.id,
+                path: item.path.clone(),
+                mtime: item.mtime,
+            }])
+            .await;
+        assert_eq!(second.already_fresh, 1);
+        assert_eq!(second.probed, 0);
+        assert_eq!(second.failed, 0);
+    }
+
+    #[tokio::test]
+    async fn stale_mtime_triggers_reprobe() {
+        let pool = test_support::test_pool().await;
+        let dir = TempDir::new().expect("temp dir");
+        let item = setup_item(&pool, &dir, "movie.mkv").await;
+
+        let svc = ProbeService::new(pool.clone(), 1).with_runner(Arc::new(OkProbeRunner {
+            calls: AtomicUsize::new(0),
+        }));
+
+        // First run: probe succeeds.
+        svc.probe_batch(&[ProbeInput {
+            item_id: item.id,
+            path: item.path.clone(),
+            mtime: item.mtime,
+        }])
+        .await;
+
+        // Sleep so the new mtime is unambiguously later than the probe row.
+        tokio::time::sleep(Duration::from_secs(2)).await;
+
+        // Touch the file and bump the DB mtime so the probe row is stale.
+        std::fs::write(dir.path().join("movie.mkv"), b"changed").expect("touch");
+        let new_meta = std::fs::metadata(dir.path().join("movie.mkv")).expect("meta");
+        let new_mtime = new_meta
+            .modified()
+            .unwrap()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64;
+        let item_size = media_item::find_by_id(&pool, item.id)
+            .await
+            .expect("find")
+            .size;
+        media_item::update_size_mtime(
+            &pool,
+            &media_item::UpdateSizeMtime {
+                id: item.id,
+                size: item_size,
+                mtime: new_mtime,
+            },
+        )
+        .await
+        .expect("update mtime");
+
+        // Second run: stale — ffprobe re-runs.
+        let second = svc
+            .probe_batch(&[ProbeInput {
+                item_id: item.id,
+                path: item.path,
+                mtime: new_mtime,
+            }])
+            .await;
+        assert_eq!(second.probed, 1);
+        assert_eq!(second.already_fresh, 0);
+    }
+
+    #[tokio::test]
+    async fn probe_failure_is_counted_not_propagated() {
+        let pool = test_support::test_pool().await;
+        let dir = TempDir::new().expect("temp dir");
+        let item = setup_item(&pool, &dir, "movie.mkv").await;
+
+        let svc = ProbeService::new(pool.clone(), 1).with_runner(Arc::new(FailingProbeRunner));
+        let report = svc
+            .probe_batch(&[ProbeInput {
+                item_id: item.id,
+                path: item.path,
+                mtime: item.mtime,
+            }])
+            .await;
+
+        assert_eq!(report.probed, 0);
+        assert_eq!(report.already_fresh, 0);
+        assert_eq!(report.failed, 1);
+
+        let stored = models::technical_info::find_optional_by_media_item_id(&pool, item.id)
+            .await
+            .expect("query");
+        assert!(stored.is_none(), "failed probe must not write a row");
+    }
+
+    #[tokio::test]
+    async fn batch_mixed_outcomes_are_counted_correctly() {
+        let pool = test_support::test_pool().await;
+        let dir = TempDir::new().expect("temp dir");
+
+        // Item A: will be probed (no prior data).
+        let item_a = setup_item(&pool, &dir, "a.mkv").await;
+
+        // Item B: probe it once so it's fresh, then include it.
+        let item_b = setup_item(&pool, &dir, "b.mkv").await;
+        let svc = ProbeService::new(pool.clone(), 2).with_runner(Arc::new(OkProbeRunner {
+            calls: AtomicUsize::new(0),
+        }));
+        svc.probe_batch(&[ProbeInput {
+            item_id: item_b.id,
+            path: item_b.path.clone(),
+            mtime: item_b.mtime,
+        }])
+        .await;
+
+        // Item C: will fail (use FailingProbeRunner).
+        let item_c = setup_item(&pool, &dir, "c.mkv").await;
+        let failing_svc =
+            ProbeService::new(pool.clone(), 1).with_runner(Arc::new(FailingProbeRunner));
+
+        // Probe A + B with the real runner.
+        let report_ab = svc
+            .probe_batch(&[
+                ProbeInput {
+                    item_id: item_a.id,
+                    path: item_a.path.clone(),
+                    mtime: item_a.mtime,
+                },
+                ProbeInput {
+                    item_id: item_b.id,
+                    path: item_b.path,
+                    mtime: item_b.mtime,
+                },
+            ])
+            .await;
+        assert_eq!(report_ab.probed, 1, "A probed, B fresh");
+        assert_eq!(report_ab.already_fresh, 1);
+        assert_eq!(report_ab.failed, 0);
+
+        // Probe C with the failing runner.
+        let report_c = failing_svc
+            .probe_batch(&[ProbeInput {
+                item_id: item_c.id,
+                path: item_c.path,
+                mtime: item_c.mtime,
+            }])
+            .await;
+        assert_eq!(report_c.failed, 1);
+    }
+
+    #[tokio::test]
+    async fn parallel_execution_is_faster_than_serial() {
+        let pool = test_support::test_pool().await;
+        let dir = TempDir::new().expect("temp dir");
+
+        // Create 4 items — each probe sleeps 100ms.
+        struct SlowProbeRunner;
+        #[async_trait::async_trait]
+        impl ProbeRunner for SlowProbeRunner {
+            async fn probe(&self, _path: &Path) -> Result<ProbedTechnicalInfo, ProbeError> {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                Ok(ProbedTechnicalInfo {
+                    container: Some("mkv".into()),
+                    video_codec: None,
+                    audio_codec: None,
+                    resolution_width: None,
+                    resolution_height: None,
+                    duration_seconds: None,
+                    audio_tracks: vec![],
+                    subtitle_tracks: vec![],
+                })
+            }
+        }
+
+        let mut inputs = Vec::new();
+        for i in 1..=4 {
+            let item = setup_item(&pool, &dir, &format!("slow{}.mkv", i)).await;
+            inputs.push(ProbeInput {
+                item_id: item.id,
+                path: item.path,
+                mtime: item.mtime,
+            });
+        }
+
+        // Serial: concurrency 1, 4 × 100ms ≈ 400ms.
+        let serial_svc = ProbeService::new(pool.clone(), 1).with_runner(Arc::new(SlowProbeRunner));
+        let t0 = std::time::Instant::now();
+        serial_svc.probe_batch(&inputs).await;
+        let serial_dur = t0.elapsed();
+        assert!(
+            serial_dur >= Duration::from_millis(350),
+            "serial should be ~400ms, got {:?}",
+            serial_dur
+        );
+
+        // Parallel: concurrency 4, 1 × 100ms ≈ 100ms.
+        let parallel_svc =
+            ProbeService::new(pool.clone(), 4).with_runner(Arc::new(SlowProbeRunner));
+        let t0 = std::time::Instant::now();
+        parallel_svc.probe_batch(&inputs).await;
+        let parallel_dur = t0.elapsed();
+        assert!(
+            parallel_dur < Duration::from_millis(200),
+            "parallel should be ~100ms, got {:?}",
+            parallel_dur
+        );
+        assert!(
+            parallel_dur < serial_dur / 2,
+            "parallel ({:?}) must be less than half of serial ({:?})",
+            parallel_dur,
+            serial_dur
+        );
+    }
+}

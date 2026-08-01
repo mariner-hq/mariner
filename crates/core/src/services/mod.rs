@@ -12,6 +12,7 @@ pub mod error;
 pub mod genre;
 pub mod library;
 pub mod person;
+pub mod probe;
 pub mod search;
 
 pub use browse::{BrowseService, EnrichedItem, PaginatedItemsResult};
@@ -22,4 +23,5 @@ pub use error::ServiceError;
 pub use genre::{GenreService, GenreWithCount};
 pub use library::{LibraryService, LibraryWithCount};
 pub use person::{PersonService, PersonWithCount};
+pub use probe::{ProbeBatchReport, ProbeInput, ProbeService};
 pub use search::SearchService;

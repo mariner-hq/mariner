@@ -63,14 +63,17 @@ metadata write, linked-table population, technical probing, event publishing).
 shell string interpolation) and parses its JSON into `ProbedTechnicalInfo`.
 `models/technical_info/` stores results via `store_probe_result` (summary
 upsert + track replacement, single transaction). **`ffprobe` is a required host
-dependency.** Probing runs as part of MAR-024's enrichment pipeline, decoupled
-from metadata success (2026-08-01: `enrich_library` probes every processed
-item; lenient — a failed probe does not block enrichment). Probe-if-missing:
-items with fresh probe data (stored `updated_at` ≥ file `mtime`) are skipped
-on re-runs, so bulk re-runs don't re-spawn ffprobe per item. The probe
-executable is injectable via the `ProbeRunner` trait (default `FfprobeRunner`)
-so tests don't need ffprobe on PATH. Repo functions are `pub(crate)`; the only
-caller is `EnrichmentService` (ADR-023).
+dependency.** Probing is orchestrated by a dedicated service,
+`crates/core/src/services/probe.rs` (`ProbeService`, ADR-027), which runs as
+Phase 2 of `enrich_library` — a parallel batch (semaphore of 8 concurrent
+spawns, 30s per-probe timeout) over every processed item, decoupled from
+metadata success (2026-08-01: a metadata miss does not skip the probe).
+Probe-if-missing: items with fresh probe data (stored `updated_at` ≥ file
+`mtime`) are skipped on re-runs, so bulk re-runs don't re-spawn ffprobe per
+item. The probe executable is injectable via the `ProbeRunner` trait (default
+`FfprobeRunner`) so tests don't need ffprobe on PATH. Probe outcomes are
+counted in `ProbeBatchReport` (`probed` / `already_fresh` / `failed`) and
+rolled into `EnrichmentReport` (`items_probed` / `probe_failed`).
 
 **Module encapsulation (ADR-023, 2026-07-31):** Every model is now a
 subdirectory with the plan's primary facade structure — `models/<name>/`
@@ -163,7 +166,7 @@ freshly-scanned media items into fully-populated ones. Key design points:
 - **`ItemMetadataUpdated` event** (defined in MAR-021's events.rs) is now
   published after each successful enrichment — subscribers receive it via the
   shared `EventBus`.
-- **Technical probing** runs as part of enrichment for **every processed item** (success or failure — decoupled from metadata outcome, 2026-08-01 follow-up); a failed probe does not block the flow and is counted in `EnrichmentReport.items_probed` / `probe_failed`. The probe runner is injectable via the `ProbeRunner` trait (default `FfprobeRunner`). Probe-if-missing: files whose stored probe `updated_at` ≥ `mtime` are not re-probed on re-runs.
+- **Technical probing** runs as a parallel batch (dedicated `ProbeService`, 8 concurrent spawns, 30s per-probe timeout) after metadata processing for **every processed item** (success or failure — decoupled from metadata outcome, 2026-08-01 follow-up); a failed probe does not block the flow and is counted in `EnrichmentReport.items_probed` / `probe_failed`. The probe runner is injectable via the `ProbeRunner` trait (default `FfprobeRunner`). Probe-if-missing: files whose stored probe `updated_at` ≥ `mtime` are not re-probed on re-runs.
 - **Linked tables populated:** genres (`media_item_genres`), cast
   (`media_item_cast`), crew (`media_item_crew`), TV shows/seasons
   (`tv_shows`, `tv_seasons`, plus `link_to_season` on `media_items`),

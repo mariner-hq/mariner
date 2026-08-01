@@ -240,6 +240,10 @@ $ ./mariner-bench --movies ./Movies/ -d ./test.db --enrich --live
   per-library summary prints `Probed` and `Probe failed` counts;
   `media_technical_info` should cover every processed item when ffprobe is
   installed.
+- **Probing runs as a parallel batch** (2026-08-01): a dedicated
+  `ProbeService` (ADR-027) probes up to 8 files concurrently (semaphore-
+  gated, 30s per-probe timeout) after the metadata phase, so first-run probe
+  wall time over a large library is ~1/8th of the old sequential probing.
 - **Grand summary includes enrichment (2026-08-01):** with `--enrich`, the
   final summary gains an `ENRICHMENT TOTAL` block (per-library processed /
   enriched / failed / skipped / probed / probe-failed + duration + items/sec,

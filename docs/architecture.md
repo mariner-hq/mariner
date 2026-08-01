@@ -495,6 +495,15 @@ Key architectural decisions:
   stored probe `updated_at` is ≥ their `mtime` are not re-probed on bulk
   re-runs. `EnrichmentReport` gains `items_probed` / `probe_failed`; the
   probe executable is injectable via the `ProbeRunner` trait for tests.
+- **ProbeService extraction (2026-08-01):** Probing is now a dedicated
+  service (`crates/core/src/services/probe.rs`, ADR-027) rather than a
+  private method of `EnrichmentService`. `enrich_library` collects probe
+  inputs during its metadata phase, then hands them to
+  `ProbeService::probe_batch` as a parallel batch — a `Semaphore(8)` gates
+  concurrent ffprobe spawns (8 is a production-safe balance for
+  SSD/HDD/NAS), with a 30s per-probe timeout against hung mounts. The
+  batch returns a `ProbeBatchReport` (`probed` / `already_fresh` /
+  `failed`) merged into `EnrichmentReport`.
 - **Batch write optimisation (2026-08-01):** Genre, cast, and crew write helpers
   use batch repository operations (`find_by_names`, `insert_batch`,
   `tag_items_batch`, `credit_as_cast_batch`, `credit_as_crew_batch`) via
