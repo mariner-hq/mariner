@@ -1,4 +1,4 @@
-use crate::domain::{AlbumId, GenreId, ItemId, LibraryId, PersonId, SeasonId};
+use crate::domain::{AlbumId, GenreId, ItemId, LibraryId, PersonId, SeasonId, ShowId};
 use crate::models::error::ModelError;
 
 /// An individual media file discovered during a scan.
@@ -261,6 +261,18 @@ pub struct UpdateMediaItem {
     pub path: String,
     pub size: i64,
     pub mtime: i64,
+}
+
+/// Parameters for resolving the next episode after a given (season,
+/// episode) point within a show — MAR-025 "next up".
+#[derive(Debug, Clone)]
+pub struct NextEpisodeParams {
+    /// The show whose episode sequence to walk.
+    pub show_id: ShowId,
+    /// Season number of the just-watched episode.
+    pub season_number: i64,
+    /// Episode number of the just-watched episode.
+    pub episode_number: i64,
 }
 
 /// Parameters for linking a media item to a TV season (MAR-017).

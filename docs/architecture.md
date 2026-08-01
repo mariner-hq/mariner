@@ -177,6 +177,21 @@ erDiagram
     USERS ||--o{ USER_FAVORITES : "ON DELETE CASCADE"
     MEDIA_ITEMS ||--o{ USER_FAVORITES : "ON DELETE CASCADE"
 
+    PLAYBACK_STATE {
+        INTEGER id PK
+        INTEGER user_id FK
+        INTEGER media_item_id FK
+        REAL position_seconds "fractional"
+        REAL duration_seconds "fractional"
+        INTEGER completed "≥95% of duration (MAR-025)"
+        INTEGER created_at "first-seen, preserved on upsert"
+        INTEGER updated_at
+        UNIQUE "(user_id, media_item_id)"
+    }
+
+    USERS ||--o{ PLAYBACK_STATE : "ON DELETE CASCADE"
+    MEDIA_ITEMS ||--o{ PLAYBACK_STATE : "ON DELETE CASCADE"
+
     LIBRARIES ||--o{ MEDIA_ITEMS : "ON DELETE RESTRICT"
     TV_SHOWS {
         INTEGER id PK
@@ -328,6 +343,7 @@ erDiagram
 - **Genres attach at the `media_item_id` level uniformly** (MAR-019), not at the show level for TV. The alternative (genre on `tv_shows.id` for TV + `media_item_id` for movies — a polymorphic join) was rejected because it branches every genre query on media type. The accepted trade-off is real redundancy (a show's genre duplicated across every episode row) for one uniform join path.
 - **CASCADE on join tables:** `collection_items` (MAR-016) and `media_item_genres` (MAR-019) use `ON DELETE CASCADE` — a deliberate exception to the RESTRICT-everywhere default. Losing a join-row when the parent or child is deleted is not meaningful data loss.
 - **Favorites/watchlist (MAR-022):** `user_favorites` is a pure (user, item) marker table backing the "+ Add to Watchlist" UI. Both FKs use `ON DELETE CASCADE` — deliberately different from `collections.owner_user_id`'s `RESTRICT` (MAR-016). A collection has its own identity worth preserving (a name, a curated order) even if its owner is deleted, which is why MAR-016 chose RESTRICT; a favorite is not an independent entity, so cascading it away when either side disappears loses nothing worth preserving. `UNIQUE(user_id, media_item_id)` prevents duplicate entries; `idx_user_favorites_media_item_id` covers reverse item→user lookups and the FK check scan on item deletion (the UNIQUE index has `user_id` as its leftmost column).
+- **Playback resume state (MAR-025):** `playback_state` holds one row per (user, media_item) pair — the "where did this user leave off" record that streaming tasks (MAR-027 onward) write to via periodic player updates (upsert, not an append log). Both FKs use `ON DELETE CASCADE` — the same deliberate exception to ADR-011 as MAR-022's favorites: a resume position has no identity of its own. `position_seconds`/`duration_seconds` are REAL (fractional, consistent with `media_technical_info`). Business thresholds live in `PlaybackService`: position updates below 5% of duration create no row (ignore floor — brief opens don't clutter continue-watching); updates at/above 95% flip `completed` (credits-skipping convention) and the row drops out of continue-watching (which is `completed = 0` + SQL-pushed floor, ordered `updated_at DESC`). "Next up" resolves the next episode after a completed one — same season, falling back to the next season. Single-owner default until MAR-033/034: `user_id` is the `owner` account created at first run. API endpoints deferred (same pattern as MAR-016/022).
 - **Known simplification:** No disc-number support in v1. Multi-disc albums with colliding track numbers (two discs each with "track 1") are unhandled. No `UNIQUE(album_id, track_number)` constraint — would incorrectly reject multi-disc albums.
 - `media_items` stays the single source of truth for files — music tracks reuse the same table with `album_id`/`track_number` populated (MAR-018). No separate `tracks` table.
 - Compilation/various-artists albums are unhandled in v1.
@@ -738,12 +754,13 @@ write SQL themselves and never reach into another table's module.
 
 | Gap | Deferred to | Why |
 |-----|-------------|-----|
-| Authentication on all endpoints | MAR-025 | API is fully open — acceptable for trusted-network dev |
+| Authentication on all endpoints | MAR-033 | API is fully open — acceptable for trusted-network dev |
 | Automatic scan-on-startup | Not yet assigned | Fresh instance has empty DB until scan triggered externally (bench binary, future trigger-scan endpoint) |
 | FTS5 full-text search | MAR-015 | v1 uses `LIKE '%query%'` substring matching |
 | Transcoding | MAR-028 | Phase 1 is direct-play only |
 | Collections/playlists | MAR-016 | Schema created, API endpoints deferred |
 | Favorites/watchlist | MAR-022 | Schema + repository created, API endpoints deferred |
+| Playback resume API | MAR-027 | Position-update / continue-watching / next-up endpoints deferred — schema + repository + `PlaybackService` built (MAR-025) |
 | Content-rating normalization | MAR-034 | MAR-023 stores ratings verbatim (free text) — no cross-provider/region normalization |
 | Subtitle extraction | MAR-030/031 | Not yet scoped |
 | Idle RAM measurement | MAR-048 | Scanner throughput measured; RSS deferred |

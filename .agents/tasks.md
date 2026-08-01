@@ -4,81 +4,6 @@
 
 ## Backlog
 
-## MAR-025: Playback resume state
-
-### Context
-
-Pulled forward from its original position (old MAR-024, "renamed to new
-MAR-025") because every streaming task from here on (MAR-027 onward)
-needs somewhere to record "where did this user leave off," and the
-player UI mockups already assume a continue-watching surface. Building
-it now, before streaming exists, means the streaming tasks can write to
-a table that's already designed instead of bolting state on after the
-fact.
-
-### Description
-
-1. New `playback_state` table: `user_id`, `media_item_id`,
-   `position_seconds`, `duration_seconds`, `updated_at`, `completed`
-   (bool). One row per (user, media_item) pair — upsert on every
-   position update, not an append-only log.
-2. Position-update endpoint intended to be called periodically by the
-   player (e.g. every 10s) and on pause/stop — not on every frame.
-3. "Continue watching" query: rows where `completed = false` and
-   `position_seconds` is above the ignore-floor (see below), ordered by
-   `updated_at desc`.
-4. "Next up" logic for TV: once an episode is marked `completed`, the
-   next episode in the same season (falling back to next season) becomes
-   eligible for a "next up" surface, distinct from continue-watching.
-5. Completion threshold logic (see design decisions) that converts a
-   position update into `completed = true` and clears it from
-   continue-watching.
-
-### Design decisions — stated explicitly
-
-- **Completion threshold: ≥95% of duration marks an item `completed`.**
-  Below that it stays "in progress." This mirrors the industry-standard
-  convention (credits-skipping) rather than requiring 100%.
-- **Ignore-floor: <5% of duration does not create a resume row at all.**
-  Prevents accidental brief opens from cluttering continue-watching.
-- **FK behavior: CASCADE on both `user_id` and `media_item_id`.**
-  Playback position has no independent identity worth preserving once
-  the user or the item is gone — same reasoning as MAR-022's favorites,
-  explicitly the opposite of collections' RESTRICT (MAR-016).
-- **Single-owner default until MAR-034.** Multi-user doesn't exist yet,
-  so `user_id` is populated with a single default "owner" account
-  created at first run; this table's schema doesn't change when
-  MAR-033/034 land, only the number of distinct `user_id` values does.
-
-### Out of scope
-
-- Per-device resume conflict resolution (e.g. resuming on a different
-  device than where you paused) — single position wins, no merge logic
-- Playback history / analytics beyond the current resume point
-
-### Acceptance criteria
-
-- [ ] Standard build/lint/fmt gate passes
-- [ ] Named tests: position update below the 5% floor creates no row,
-      a position at/above 95% flips `completed` and the item drops out
-      of a continue-watching query, "next up" correctly resolves across
-      a season boundary, deleting a `media_item` cascades its
-      `playback_state` rows, deleting a user cascades theirs
-- [ ] `.agents/context.md` updated with the completion/ignore thresholds
-      and the CASCADE decision
-
-### Key constraints from existing ADRs
-
-- ADR-003, ADR-006, ADR-011 (CASCADE here is a deliberate documented
-  exception, same pattern as MAR-022), ADR-013, ADR-014
-
-### Dependencies
-
-- MAR-017 (season/episode linkage, for "next up")
-- MAR-003 (users table)
-
----
-
 ## MAR-026: Smart playlists
 
 ### Context
@@ -943,16 +868,68 @@ keyless providers.
 
 ---
 
-- MAR-039: Web UI — library browsing
-- MAR-040: Web UI — playback
-- MAR-041: Web UI — admin/settings
-- MAR-042: Public API documentation for third-party clients
-- MAR-043: Chromecast casting support
-- MAR-044: Docker packaging
-- MAR-045: Single-binary build pipeline
-- MAR-046: Donation/support page setup
-- MAR-047: Contribution guidelines + open source licensing setup
-- MAR-048: Benchmark suite (scan speed, idle RAM) vs Jellyfin
+- MAR-039: Web UI
+- MAR-040: Public API documentation for third-party clients
+- MAR-041: Chromecast casting support
+- MAR-042: Docker packaging
+- MAR-043: Single-binary build pipeline
+- MAR-044: Donation/support page setup
+- MAR-045: Contribution guidelines + open source licensing setup
+- MAR-046: Benchmark suite (scan speed, idle RAM) vs Jellyfin
+- MAR-047: Trickplay scrubbing thumbnails
+- MAR-048: Skip intro/credits (chapter/marker-based)
+- MAR-049: Offline downloads / mobile sync
+- MAR-050: Cross-server watch-state sync
+- MAR-051: Webhooks / activity feed
+- MAR-052: Server-authoritative party mode (shared playback sessions, with watch-together ready-check start gate)
+- MAR-053: Metadata match confidence UI (surfacing needs_review)
+- MAR-054: Transcode-reason transparency (why this file is transcoding)
+- MAR-055: Live TV / DVR (tuner + EPG) — flagged v2, not v1
+- MAR-056: One-click setup wizard with auto-detected folders
+- MAR-057: Plain-language error messages
+- MAR-058: QR-code device pairing
+- MAR-059: "Request something" inbox for non-admin users
+- MAR-060: Automatic "what's new" weekly digest
+- MAR-061: Kid-safe simplified home screen mode
+- MAR-062: Zero-setup guest share landing page
+- MAR-063: Per-profile automatic subtitle language memory
+- MAR-064: Smart unconfigured home screen ordering
+- MAR-065: Gesture-based mobile remote control
+- MAR-066: Plain-English storage/health dashboard
+- MAR-067: Auto-generated movie night shuffle ("surprise me" queue)
+- MAR-068: Photo-based cast recognition browsing
+- MAR-069: One-tap "fix this" metadata re-match button
+- MAR-070: "On this day" home-video resurfacing
+- MAR-071: Multi-language UI with auto device-locale detection
+- MAR-072: Expiring-content calendar view
+- MAR-073: One-tap "send to TV" handoff
+- MAR-074: Grandparent mode (large-text, high-contrast, minimal UI)
+- MAR-075: Plain-language backup/restore wizard
+- MAR-076: Household activity presence (opt-in "who's watching where")
+- MAR-077: Auto-generated pre-resume recap (metadata-sourced, non-AI, spoiler-safe)
+- MAR-078: Smart duplicate-file detection with merge prompts
+- MAR-079: Import wizard from Plex/Jellyfin/Emby
+- MAR-080: Idle/energy shutdown scheduling for home server hardware
+- MAR-081: Family profile avatars with PIN-free quick-switch
+- MAR-082: "Add via URL/barcode" media request
+- MAR-083: Accessibility audio-description track support
+- MAR-084: Local network auto-discovery for mobile app
+- MAR-085: Simple parental screen-time limits (separate from content rating)
+- MAR-086: Guided first-scan progress with plain-language stages
+- MAR-087: One-button "share my server" invite flow
+- MAR-088: Plain-language roadmap/changelog screen
+- MAR-089: Per-library scan schedule (nightly/weekly, not just manual/on-demand)
+- MAR-090: Bulk metadata edit (apply a genre/rating/collection fix across many selected items at once)
+- MAR-091: Watch-time stats per user (simple "you watched X hours this month" summary)
+- MAR-092: Read-only public library page (share a browsable, non-playable catalog view with someone who has no account)
+- MAR-093: Custom home screen row builder (user arranges/pins their own rows — "My Anime," "Kids' Shows")
+- MAR-094: Media file health check (flags corrupt/truncated/unplayable files proactively, before a user hits it mid-stream)
+- MAR-095: Chapter marker browsing/jump-to-chapter UI (for content that already has embedded chapters)
+- MAR-096: Configurable default subtitle/audio track rules (e.g. "always default to English audio, off subtitles" per user, applied automatically on every play)
+- MAR-097: Storage location move/migrate helper (safely re-point a library when files move drives/paths without losing watch history or metadata)
+- MAR-098: Client device management screen (see and revoke active sessions/devices per user, plain-language "this device hasn't been used in 60 days")
+- MAR-099: Simple bandwidth cap setting for remote streams (cap max stream quality for outside-network playback to protect home upload bandwidth)
+- MAR-100: First-run guided tour / onboarding checklist (walks a brand-new admin through add library → invite users → done, with progress checkmarks)
 
 ## Done
 - MAR-001: Project scaffolding and repo structure
@@ -980,3 +957,4 @@ keyless providers.
 - MAR-022: Favorites / watchlist
 - MAR-023: Content rating field
 - MAR-024: Metadata enrichment pipeline
+- MAR-025: Playback resume state

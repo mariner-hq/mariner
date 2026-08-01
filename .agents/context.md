@@ -20,8 +20,8 @@ crates/mariner-bench/— bench harness, 127k files/sec throughput (6 193 files /
 references (AGENTS.md, README, migrations, scripts, nour-review skill) updated.
 
 **Full verification pass (2026-08-01):** fmt, `cargo check --all-targets`,
-clippy `-D warnings`, explicit `-D dead_code`, 463 tests (api 76 / mariner 6 /
-bench 3 / core 378), rustdoc with `-D warnings`. Fixed six broken intra-doc
+clippy `-D warnings`, explicit `-D dead_code`, 523 tests (api 76 / mariner 6 /
+bench 3 / core 438), rustdoc with `-D warnings`. Fixed six broken intra-doc
 links: qualified `ProviderError::ProviderFailure`, `EnrichmentService::enrich_item`,
 `ItemResponse::from_item`; plain code spans for private `walker` and api-crate
 `AppState`; escaped `[OPTIONS]` in mariner-bench usage docs.
@@ -52,7 +52,7 @@ the boundary via `as_i64()`. Deliberately NOT newtyped: join-row PKs
 
 **Service layer (ADR-021/022/027, 2026-08-01):** `crates/core/src/services/`
 — `BrowseService`, `LibraryService`, `GenreService`, `PersonService`,
-`SearchService`, and **`EnrichmentService`** (MAR-024 — metadata enrichment
+`SearchService`, **`PlaybackService`** (MAR-025 — position upserts, continue-watching, TV next-up; owns the `COMPLETION_THRESHOLD`=0.95 / `IGNORE_FLOOR`=0.05 business rules and the default owner account), and **`EnrichmentService`** (MAR-024 — metadata enrichment
 pipeline: NFO-first check, provider search/fetch with precedence rules,
 metadata write, linked-table population, technical probing, event publishing).
 `ServiceError` wraps `ModelError`, `ProviderError`, and `EnrichmentError`.
@@ -235,6 +235,8 @@ five new fields: `genres: Vec<ProviderGenre>`, `cast: Vec<ProviderCastMember>`,
 `FromRef`. `ServiceError` gained `Provider` and `Enrichment` variants;
 `ApiError` maps them to their respective HTTP status codes.
 
+**Playback resume state (MAR-025, 2026-08-01):** `crates/core/src/services/playback.rs` — `PlaybackService` (ADR-027, one capability: where a user left off). Thresholds: `COMPLETION_THRESHOLD = 0.95` (position ≥95% of duration flips `completed`) and `IGNORE_FLOOR = 0.05` (position <5% creates no row at all — accidental brief opens don't clutter continue-watching). One row per (user, media_item) pair, upserted per update (never an append log); `updated_at` is caller-supplied to the repo upsert so tests control time. Continue-watching query pushes the floor comparison into SQL (`position_seconds >= floor * duration_seconds`, `completed = 0`, ordered `updated_at DESC`). "Next up" (`PlaybackService::next_up`) is pure episode-sequence resolution via `media_item::find_next_after_episode` (same season → next season fallback; excludes other shows; `None` for movies/music and the show's last episode). **Single-owner default until MAR-033/034:** `ensure_default_owner()` creates a `owner` user (placeholder non-validating Argon2id PHC hash — real hashing lands with MAR-033) at first run in `main.rs`; the schema needs no change when multi-user lands. **API endpoints deferred** (position update / continue-watching / next-up) — same pattern as MAR-016/022: schema + repository + service first.
+
 ## Schema design (MAR-003, MAR-005, MAR-006)
 
 **`migrations/20260725000001_initial_schema.sql`:**
@@ -313,6 +315,14 @@ five new fields: `genres: Vec<ProviderGenre>`, `cast: Vec<ProviderCastMember>`,
 - `media_metadata` gains `needs_review INTEGER NOT NULL DEFAULT 0` — set when enrichment auto-selects the best-ranked result from ambiguous provider search results without human disambiguation
 - sqlx maps `INTEGER` to Rust `bool` — `false` = unambiguous or human-confirmed, `true` = auto-selected, needs human review
 
+**`migrations/20260801000003_playback_state.sql` (MAR-025):**
+- Table: `playback_state` (id, user_id → users CASCADE, media_item_id → media_items CASCADE, `position_seconds REAL`, `duration_seconds REAL`, `completed INTEGER NOT NULL DEFAULT 0`, created_at, updated_at, `UNIQUE(user_id, media_item_id)`)
+- **Both FKs CASCADE — deliberately different from `collections.owner_user_id`'s RESTRICT (MAR-016)**, same reasoning as MAR-022's favorites: a playback position has no independent identity worth preserving once the user or the item is gone
+- Positions/durations are REAL (fractional) — consistent with `media_technical_info.duration_seconds` (MAR-021); whole-second rounding would corrupt playback/seek math
+- `completed` flips via the 95% completion threshold (PlaybackService constant); completed rows drop out of continue-watching
+- Explicit index `idx_playback_state_media_item_id` on `(media_item_id)` — same reasoning as `idx_user_favorites_media_item_id` (MAR-022): the UNIQUE(user_id, media_item_id) implicit index doesn't cover media_item_id-only lookups (reverse queries + FK check scan on item delete)
+- Upsert preserves original `created_at` on conflict (same convention as `media_technical_info`); `ON CONFLICT(user_id, media_item_id) DO UPDATE`
+
 ## Metadata providers (`crates/core/src/metadata/`)
 
 **`MetadataProvider` trait** (async_trait, Send + Sync): `search(query, media_type) -> Vec<ProviderSearchResult>`, `fetch_details(provider_id) -> ProviderMetadata`. Provider ID format encodes media type: `tmdb-movie-{id}`, `tvdb-tv-{id}`, `mb-music-{mbid}`.
@@ -351,12 +361,13 @@ Functions changed to `impl Executor`:
 | Module | Key structs | Key functions |
 |--------|------------|---------------|
 | `library.rs` | `Library`, `LibraryType` (Movie/Tv/Music/Other) | `insert`, `find_by_id`, `find_by_name`, `count`, `delete` |
-| `media_item.rs` | `MediaItem` (missing_since: Option<i64>, season_id: Option<i64>, episode_number: Option<i64>, album_id: Option<i64>, track_number: Option<i64>), `MediaItemWithLibrary`, `ScanPreload`, `FindByGenrePaginated`, `FindByPersonPaginated` | `insert`, `find_by_id`, `find_with_library_by_id`, `find_by_library_id_paginated`, `count_by_library_id`, `counts_by_library_ids`, `update_size_mtime`, `mark_missing`, `clear_missing`, `link_to_season`, `link_to_album`, `find_by_season_id`, `find_by_show_id`, `find_by_genre_id_paginated`, `find_by_person_id_paginated`, batch variants, **`search_by_title`**, **`count_search_by_title`** |
+| `media_item.rs` | `MediaItem` (missing_since: Option<i64>, season_id: Option<i64>, episode_number: Option<i64>, album_id: Option<i64>, track_number: Option<i64>), `MediaItemWithLibrary`, `ScanPreload`, `FindByGenrePaginated`, `FindByPersonPaginated`, `NextEpisodeParams` (MAR-025) | `insert`, `find_by_id`, `find_with_library_by_id`, `find_by_library_id_paginated`, `count_by_library_id`, `counts_by_library_ids`, `update_size_mtime`, `mark_missing`, `clear_missing`, `link_to_season`, `link_to_album`, `find_by_season_id`, `find_by_show_id`, **`find_next_after_episode`** (MAR-025 — next episode in show after a (season, episode) point, same season → next season fallback), `find_by_genre_id_paginated`, `find_by_person_id_paginated`, batch variants, **`search_by_title`**, **`count_search_by_title`** |
 | `media_metadata.rs` | `MediaMetadata` (needs_review: bool — MAR-024), `NewMediaMetadata`, `UpdateMediaMetadata`, `UpsertMetadata` | `insert`, `find_by_media_item_id`, `find_optional_by_media_item_id`, `find_by_media_item_ids`, `upsert_from_provider`, `delete` |
 | `metadata_override.rs` | `MetadataOverride`, `EffectiveMetadata` (title + 4 overridable fields + all non-overridable + has_overrides flag) | `apply_override`, `clear_override`, `effective_metadata`, `effective_metadata_batch` |
 | `user.rs` | `User` (password_hash: PHC/Argon2id) | `insert`, `find_by_id`, `find_by_username`, `update`, `delete` |
 | `collection.rs` | `Collection`, `NewCollection`, `CollectionItem`, `NewCollectionItem` | `insert`, `find_by_id`, `find_by_owner_id`, `update_name`, `delete`, `count_by_owner_id`, `add_item`, `remove_item`, `update_item_position`, `find_items_by_collection_id`, `count_items_by_collection_id`, `reorder_items` |
 | `favorite.rs` | `UserFavorite` | `add` (idempotent — a duplicate (user, item) pair returns the existing row via INSERT OR IGNORE, no error), `remove` (idempotent), `list_for_user` (newest first), `is_favorited` |
+| `playback_state.rs` | `PlaybackState`, `UpsertPlaybackState` | `upsert` (one row per (user, item) pair — ON CONFLICT upsert, `updated_at` caller-supplied, original `created_at` preserved), `find_by_user_and_item`, `find_continue_watching` (completed=0 + SQL-pushed ignore-floor, `updated_at DESC`) |
 | `tv_show.rs` | `TvShow`, `NewTvShow` | `insert`, `find_by_id`, `find_by_library_id`, `find_by_title_and_library` (MAR-024), `delete` |
 | `tv_season.rs` | `TvSeason`, `NewTvSeason` | `insert`, `find_by_id`, `find_by_show_id`, `find_by_show_id_and_season_number` (MAR-024), `delete` |
 | `artist.rs` | `Artist`, `NewArtist` | `insert`, `find_by_id`, `find_by_name`, `find_by_name_case_insensitive` (MAR-024), `delete` |
