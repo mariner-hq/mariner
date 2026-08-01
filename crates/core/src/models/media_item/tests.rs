@@ -1052,7 +1052,7 @@ async fn link_to_season_sets_season_id_and_episode_number() {
     assert!(item.episode_number.is_none());
 
     // Link to the season.
-    let linked = link_to_season(
+    let linked = link_to_season_via_pool(
         &pool,
         &LinkToSeasonParams {
             id: item.id,
@@ -1076,7 +1076,7 @@ async fn link_to_season_nonexistent_item_returns_not_found() {
     let pool = test_support::test_pool().await;
     let ctx = seed_tv_hierarchy(&pool).await;
 
-    let err = link_to_season(
+    let err = link_to_season_via_pool(
         &pool,
         &LinkToSeasonParams {
             id: ItemId(99999),
@@ -1139,7 +1139,7 @@ async fn duplicate_season_episode_is_rejected() {
     .expect("insert episode B");
 
     // Use link_to_season (same as what the enrichment pipeline will use).
-    let err = link_to_season(
+    let err = link_to_season_via_pool(
         &pool,
         &LinkToSeasonParams {
             id: episode_b.id,
@@ -1349,7 +1349,7 @@ async fn find_by_show_id_returns_episodes_across_seasons() {
 async fn link_to_album_nonexistent_album_returns_album_not_found() {
     let pool = test_support::test_pool().await;
 
-    let err = link_to_album(
+    let err = link_to_album_via_pool(
         &pool,
         &LinkToAlbumParams {
             id: ItemId(1),
@@ -1386,7 +1386,7 @@ async fn insert_media_item_with_album_id_and_track_number_round_trips() {
     .await
     .expect("insert artist");
 
-    let album = crate::models::album::insert(
+    let album = crate::models::album::insert_via_pool(
         &pool,
         &crate::models::NewAlbum::builder()
             .artist_id(artist.id)

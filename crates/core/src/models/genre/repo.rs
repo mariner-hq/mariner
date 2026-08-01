@@ -13,7 +13,10 @@ use sqlx::SqlitePool;
 ///
 /// Returns `DatabaseError` if a genre with the same `name` already exists
 /// (violates the `UNIQUE(name)` constraint).
-pub async fn insert(pool: &SqlitePool, new: &NewGenre) -> Result<Genre, ModelError> {
+pub async fn insert(
+    executor: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
+    new: &NewGenre,
+) -> Result<Genre, ModelError> {
     sqlx::query_as::<_, Genre>(
         "INSERT INTO genres (name, created_at, updated_at) \
              VALUES (?1, ?2, ?3) \
@@ -22,7 +25,7 @@ pub async fn insert(pool: &SqlitePool, new: &NewGenre) -> Result<Genre, ModelErr
     .bind(&new.name)
     .bind(new.created_at)
     .bind(new.updated_at)
-    .fetch_one(pool)
+    .fetch_one(executor)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
@@ -60,6 +63,22 @@ pub async fn find_by_name(pool: &SqlitePool, name: &str) -> Result<Option<Genre>
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
+/// Find a genre by name (case-insensitive), returning `None` if no match.
+/// Used by the enrichment pipeline to avoid duplicates from providers with
+/// inconsistent casing.
+pub async fn find_by_name_case_insensitive(
+    executor: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
+    name: &str,
+) -> Result<Option<Genre>, ModelError> {
+    sqlx::query_as::<_, Genre>(
+        "SELECT id, name, created_at, updated_at FROM genres WHERE LOWER(name) = LOWER(?1)",
+    )
+    .bind(name)
+    .fetch_optional(executor)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
 /// Delete a genre by its id.
 ///
 /// Genre tags in `media_item_genres` are cascade-deleted automatically
@@ -86,7 +105,7 @@ pub async fn delete(pool: &SqlitePool, id: GenreId) -> Result<(), ModelError> {
 /// Returns `DatabaseError` if the same `(media_item_id, genre_id)` pair
 /// already exists (violates the `UNIQUE(media_item_id, genre_id)` constraint).
 pub async fn tag_item(
-    pool: &SqlitePool,
+    executor: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
     new: &NewMediaItemGenre,
 ) -> Result<MediaItemGenre, ModelError> {
     sqlx::query_as::<_, MediaItemGenre>(
@@ -97,7 +116,7 @@ pub async fn tag_item(
     .bind(new.media_item_id)
     .bind(new.genre_id)
     .bind(new.created_at)
-    .fetch_one(pool)
+    .fetch_one(executor)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
@@ -122,6 +141,20 @@ pub async fn untag_item(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
 
     Ok(result.rows_affected() > 0)
+}
+
+/// Clear all genre tags for a media item — used before re-enrichment to
+/// replace stale entries with fresh provider data (MAR-024).
+pub async fn clear_genres_for_item(
+    executor: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
+    media_item_id: ItemId,
+) -> Result<(), ModelError> {
+    sqlx::query("DELETE FROM media_item_genres WHERE media_item_id = ?1")
+        .bind(media_item_id)
+        .execute(executor)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    Ok(())
 }
 
 /// Find all genres tagged to a given media item.

@@ -140,6 +140,7 @@ erDiagram
         REAL vote_average
         INTEGER vote_count
         TEXT content_rating "free text, e.g. PG-13 / TV-MA"
+        INTEGER needs_review "MAR-024: auto-resolved ambiguous match flag"
         INTEGER created_at
         INTEGER updated_at
     }
@@ -380,10 +381,11 @@ sequenceDiagram
 ```
 
 **How metadata gets into the DB:** the scanner populates `media_items` only.
-`media_metadata` rows are inserted by a separate enrichment step (not yet
-automated — providers are implemented and tested but not triggered during
-scanning). `metadata_overrides` rows are inserted via the manual
-`apply_override` repository function (MAR-012).
+`media_metadata` rows are inserted by the **enrichment pipeline** (MAR-024 —
+`EnrichmentService`), which queries metadata providers, resolves ambiguous
+matches, and populates all related tables (genres, cast/crew, TV show/season
+linkage, artist/album linkage, technical probe data). `metadata_overrides`
+rows are inserted via the manual `apply_override` repository function (MAR-012).
 
 **The override layering rule:** effective values are computed as
 `override_value OR provider_value OR NULL`, field by field. Provider data
@@ -458,6 +460,33 @@ graph TD
 ```
 
 **Why NFO is not a `MetadataProvider`:** the provider trait's `search(query)` / `fetch_details(id)` shape assumes a remote service. NFO files are sidecar XML files that live next to the media file — the "read the file that's already there" use case doesn't fit the trait contract. NFO is instead a pair of free functions (`import`, `export`) + a path helper (`nfo_path_for`).
+
+**MAR-024 enrichment data:** `ProviderMetadata` was extended with `genres` (`Vec<ProviderGenre>`), `cast` (`Vec<ProviderCastMember>`), `crew` (`Vec<ProviderCrewMember>`), `seasons` (`Vec<ProviderSeason>`), and `artist_credits` (`Vec<ProviderArtistCredit>`). All providers populate these from their respective APIs (TMDb: `append_to_response=credits`; TVDb: extended records; MusicBrainz: `inc=tags`).
+
+**Enrichment pipeline (MAR-024):** `EnrichmentService` orchestrates the flow:
+filename parsing → NFO-first check → provider search (with precedence:
+Movie=TMDb, TV=TVDb→TMDb, Music=MusicBrainz) → metadata write → linked
+table population (genres, cast/crew, show/season, artist/album) → technical
+probing → event publish. Enrichment is a distinct operation from scanning —
+not auto-chained.
+
+Key architectural decisions:
+- **Transaction boundaries:** All DB writes inside `enrich_item` happen within
+  a single `BEGIN/COMMIT` — a crash mid-enrichment rolls back, leaving no
+  partial state.
+- **Clear-before-write:** Genre, cast, and crew write helpers `DELETE` existing
+  entries for the item before inserting new provider data. Combined with the
+  transaction, re-enrichment of `needs_review=true` items is idempotent.
+- **Rate-limit queue placement:** The `EnrichmentQueue` semaphore is acquired
+  inside `enrich_item` (around network I/O), not in `enrich_library`. Both
+  direct calls and bulk runs benefit from throttling.
+- **Bulk enrichment:** `enrich_library` finds enrichable items via
+  `find_enrichable_by_library_id` (LEFT JOIN SQL pushdown), processes each
+  with a 120s per-item timeout, `Arc<AtomicBool>` cancellation, and publishes
+  `BulkEnrichmentProgress` domain events per interval.
+- **Provider fallback correctness:** TVDb→TMDb fallback only activates on
+  `NotFound`/empty results, NOT on `ProviderFailure` (network errors).
+  Verified by `tv_fallback_does_not_trigger_on_provider_failure` test.
 
 **Provider ID format** (encodes media type in the prefix):
 | Provider | Movie prefix | TV prefix | Music prefix |
@@ -656,6 +685,16 @@ graph LR
 
 No raw `sqlx::query!` call lives outside `crates/core/src/models/`. Callers never
 write SQL themselves and never reach into another table's module.
+
+**MAR-024 additions:** New repository functions for the enrichment pipeline:
+- `tv_show::find_by_title_and_library(pool, title, library_id)` — upsert-or-insert pattern
+- `tv_season::find_by_show_id_and_season_number(pool, show_id, season_number)` — dedup check
+- `album::find_by_artist_id_and_title(pool, artist_id, title)` — upsert-or-insert
+- `genre::find_by_name_case_insensitive(pool, name)` — `LOWER(name) = LOWER(?)`
+- `artist::find_by_name_case_insensitive(pool, name)` — `LOWER(name) = LOWER(?)`
+- `person::find_by_name_case_insensitive(pool, name)` — `LOWER(name) = LOWER(?)`
+- `media_metadata::model` — `UpsertMetadata` gained `needs_review: bool`
+- `media_metadata::repo` — all queries include `needs_review` column
 
 ---
 

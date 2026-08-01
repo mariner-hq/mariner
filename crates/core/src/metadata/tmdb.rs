@@ -36,7 +36,8 @@ use serde::Deserialize;
 
 use super::http_client::{build_http_client, HttpClient};
 use crate::metadata::{
-    MetadataProvider, ProviderError, ProviderMediaType, ProviderMetadata, ProviderSearchResult,
+    MetadataProvider, ProviderCastMember, ProviderCrewMember, ProviderError, ProviderGenre,
+    ProviderMediaType, ProviderMetadata, ProviderSearchResult, ProviderSeason,
 };
 use crate::models::LibraryType;
 
@@ -113,6 +114,10 @@ struct TmdbMovieDetail {
     vote_average: Option<f64>,
     #[serde(default)]
     vote_count: Option<i32>,
+    #[serde(default)]
+    genres: Vec<TmdbGenre>,
+    #[serde(default)]
+    credits: Option<TmdbCredits>,
 }
 
 /// Response for `/3/tv/{series_id}`.
@@ -135,6 +140,12 @@ struct TmdbTvDetail {
     vote_average: Option<f64>,
     #[serde(default)]
     vote_count: Option<i32>,
+    #[serde(default)]
+    genres: Vec<TmdbGenre>,
+    #[serde(default)]
+    seasons: Vec<TmdbSeason>,
+    #[serde(default)]
+    credits: Option<TmdbCredits>,
 }
 
 /// Response for `/3/movie/{movie_id}/release_dates`.
@@ -179,6 +190,56 @@ struct TmdbContentRatingEntry {
     rating: Option<String>,
 }
 
+/// A genre from TMDb (e.g. id=28, name="Action").
+#[derive(Debug, Deserialize)]
+struct TmdbGenre {
+    id: i64,
+    name: String,
+}
+
+/// A cast member credit from `/3/{movie|tv}/{id}/credits`.
+#[derive(Debug, Deserialize)]
+struct TmdbCastMember {
+    id: i64,
+    name: String,
+    #[serde(default)]
+    character: Option<String>,
+    #[serde(default)]
+    order: Option<i64>,
+    #[serde(default)]
+    profile_path: Option<String>,
+}
+
+/// A crew member credit from `/3/{movie|tv}/{id}/credits`.
+#[derive(Debug, Deserialize)]
+struct TmdbCrewMember {
+    id: i64,
+    name: String,
+    job: String,
+    #[serde(default)]
+    profile_path: Option<String>,
+}
+
+/// Top-level response for `/3/{movie|tv}/{id}/credits` (nested via `append_to_response`).
+#[derive(Debug, Deserialize)]
+struct TmdbCredits {
+    #[serde(default)]
+    cast: Vec<TmdbCastMember>,
+    #[serde(default)]
+    crew: Vec<TmdbCrewMember>,
+}
+
+/// A TV season from `/3/tv/{id}` (seasons array in the series details response).
+#[derive(Debug, Deserialize)]
+struct TmdbSeason {
+    season_number: i64,
+    #[serde(default)]
+    episode_count: Option<i64>,
+    id: i64,
+    #[serde(default)]
+    name: Option<String>,
+}
+
 /// TMDb error response body.
 #[derive(Debug, Deserialize)]
 struct TmdbErrorResponse {
@@ -198,42 +259,34 @@ struct TmdbErrorResponse {
 ///
 /// ```rust,ignore
 /// use mariner_core::metadata::tmdb::TmdbProvider;
-/// use mariner_core::metadata::MetadataProvider;
 ///
-/// let provider = TmdbProvider::new("your-access-token".to_string())?;
-/// let results = provider.search("Inception", &LibraryType::Movie).await?;
+/// let provider = TmdbProvider::new("your_access_token".into());
 /// ```
 pub struct TmdbProvider {
-    /// The shared HTTP client used for all requests.
+    /// Reusable HTTP client with timeouts and connection pooling.
     client: HttpClient,
-    /// TMDb API Read Access Token (Bearer token).
+    /// TMDb API Read Access Token (Bearer token).  Not the v3 `api_key`.
     access_token: String,
-    /// Override API base URL — used in tests with a mock server.
-    #[cfg(test)]
-    base_url: Option<String>,
+    /// Base URL for API requests.  Defaults to `https://api.themoviedb.org/3`.
+    /// Overridable in tests via `with_mock_base`.
+    base_url: String,
 }
 
-/// Configuration for [`TmdbProvider::with_mock_base`].
+/// Configuration for constructing a [`TmdbProvider`] pointed at a mock server.
 ///
-/// Bundle the three required parameters into a single struct so the
-/// constructor stays at two parameters (ADR-020).
+/// Only available in test builds (ADR-018).
 #[cfg(test)]
 pub struct MockBaseConfig {
-    /// TMDb API Read Access Token (Bearer token).
     pub access_token: String,
-    /// HTTP client (typically pointed at a mock server).
     pub client: HttpClient,
-    /// Override API base URL (e.g. `mock_server.uri() + "/3"`).
     pub base_url: String,
 }
 
 impl TmdbProvider {
-    /// Create a new `TmdbProvider` with the given TMDb API Read Access Token.
+    /// Create a provider pointed at the live TMDb API.
     ///
-    /// The access token is sent as a `Bearer` token in the `Authorization`
-    /// header on every request (per TMDb's recommended default auth method).
-    ///
-    /// A default HTTP client is constructed via [`build_http_client`].
+    /// The `access_token` is a TMDb API Read Access Token (v4 auth), not a
+    /// legacy v3 `api_key`.
     ///
     /// # Errors
     ///
@@ -244,98 +297,128 @@ impl TmdbProvider {
         Ok(Self {
             client,
             access_token,
-            #[cfg(test)]
-            base_url: None,
+            base_url: TMDB_API_BASE.to_string(),
         })
     }
 
-    /// Create a `TmdbProvider` with a custom HTTP client (e.g. for tests).
+    /// Create a provider with a custom HTTP client.
+    ///
+    /// Useful when the caller manages its own client pool or wants custom
+    /// timeouts / TLS settings.
     pub fn with_client(access_token: String, client: HttpClient) -> Self {
         Self {
             client,
             access_token,
-            #[cfg(test)]
-            base_url: None,
+            base_url: TMDB_API_BASE.to_string(),
         }
     }
 
-    /// Create a `TmdbProvider` pointed at a mock server URL — test only.
+    /// Create a provider pointed at a mock server (test-only).
+    ///
+    /// The `base_url` should include the mock server's URI *plus* `/3` so that
+    /// `api_url(\"search/movie\")` produces e.g. `http://127.0.0.1:12345/3/search/movie`.
     #[cfg(test)]
     pub fn with_mock_base(config: MockBaseConfig) -> Self {
         Self {
             client: config.client,
             access_token: config.access_token,
-            base_url: Some(config.base_url),
+            base_url: config.base_url,
         }
     }
 
-    // -- internal helpers ---------------------------------------------------
-
-    /// Return the API base URL, honouring any test override.
+    /// Return the effective API base URL.
     fn api_base(&self) -> &str {
-        // cfg(test) is a compile-time constant, so the dead branch is
-        // eliminated by the optimiser in release builds.
-        #[cfg(test)]
-        if let Some(ref url) = self.base_url {
-            return url;
+        // During tests, a MockBaseConfig may have been used with an empty base_url;
+        // fall back to the real TMDb URL in that edge case.
+        if self.base_url.is_empty() {
+            TMDB_API_BASE
+        } else {
+            &self.base_url
         }
-        TMDB_API_BASE
     }
 
-    /// Build a full API URL for the given path (e.g. `"search/movie"`).
     fn api_url(&self, path: &str) -> String {
         format!("{}/{}", self.api_base(), path)
     }
 
-    /// Build the `Authorization` header value.
     fn auth_header(&self) -> String {
         format!("Bearer {}", self.access_token)
     }
 
-    /// Build a full poster URL from a relative poster path.
-    fn poster_url(relative: Option<&str>) -> Option<String> {
-        relative.map(|p| format!("{TMDB_IMAGE_BASE}{p}"))
-    }
-
-    /// Pick the certification to store from release-dates results: prefer the
-    /// US entry's certifications, but if it has none (rare TMDb data anomaly),
-    /// fall back to scanning every entry in order.
+    /// Build a full poster URL from a `poster_path`.
     ///
-    /// US-first is a convention, not a rating-system normalization — MAR-023
-    /// stores whatever the provider returns verbatim.
-    fn pick_certification(results: &[TmdbReleaseDatesResult]) -> Option<String> {
-        let us_first = results
-            .iter()
-            .find(|r| r.iso_3166_1.as_deref() == Some("US"));
-
-        us_first
-            .into_iter()
-            .chain(results.iter())
-            .find_map(|r| r.release_dates.iter().find_map(|d| d.certification.clone()))
-            .filter(|s| !s.trim().is_empty())
+    /// If the path is `None` or empty, returns `None`.  Otherwise prepends
+    /// `TMDB_IMAGE_BASE`.
+    fn poster_url(path: Option<&str>) -> Option<String> {
+        let p = path?;
+        if p.is_empty() {
+            None
+        } else {
+            Some(format!("{TMDB_IMAGE_BASE}{p}"))
+        }
     }
 
-    /// Pick the TV content rating to store: prefer the US entry's rating, but
-    /// if it has none, fall back to every entry in order. Same convention as
-    /// [`Self::pick_certification`].
-    fn pick_tv_rating(results: &[TmdbContentRatingEntry]) -> Option<String> {
-        let us_first = results
-            .iter()
-            .find(|r| r.iso_3166_1.as_deref() == Some("US"));
+    /// Pick the best content rating from a list of release-date results.
+    ///
+    /// Prefers the US certification; falls back to the first non-empty
+    /// certification from any country.
+    fn pick_certification(results: &[TmdbReleaseDatesResult]) -> Option<String> {
+        // First pass: look for a US entry with a non-empty certification.
+        for entry in results {
+            if entry.iso_3166_1.as_deref() == Some("US") {
+                for rd in &entry.release_dates {
+                    if let Some(ref cert) = rd.certification {
+                        if !cert.is_empty() {
+                            return Some(cert.clone());
+                        }
+                    }
+                }
+            }
+        }
+        // Fallback: any entry with a non-empty certification.
+        for entry in results {
+            for rd in &entry.release_dates {
+                if let Some(ref cert) = rd.certification {
+                    if !cert.is_empty() {
+                        return Some(cert.clone());
+                    }
+                }
+            }
+        }
+        None
+    }
 
-        us_first
-            .into_iter()
-            .chain(results.iter())
-            .find_map(|r| r.rating.clone())
-            .filter(|s| !s.trim().is_empty())
+    /// Pick the best TV content rating from a list of content-rating results.
+    ///
+    /// Same strategy as [`pick_certification`] — US preferred, fallback to any.
+    fn pick_tv_rating(results: &[TmdbContentRatingEntry]) -> Option<String> {
+        // First pass: look for a US entry with a non-empty rating.
+        for entry in results {
+            if entry.iso_3166_1.as_deref() == Some("US") {
+                if let Some(ref rating) = entry.rating {
+                    if !rating.is_empty() {
+                        return Some(rating.clone());
+                    }
+                }
+            }
+        }
+        // Fallback: any entry with a non-empty rating.
+        for entry in results {
+            if let Some(ref rating) = entry.rating {
+                if !rating.is_empty() {
+                    return Some(rating.clone());
+                }
+            }
+        }
+        None
     }
 
     /// Fetch the movie's content rating from the release-dates endpoint.
     ///
     /// Lenient: any failure yields `None` — a missing/errored release-dates
     /// response must not fail the whole details fetch.
-    async fn fetch_movie_content_rating(&self, release_dates_path: &str) -> Option<String> {
-        let body: TmdbReleaseDatesResponse = self.get_json(release_dates_path, &[]).await.ok()?;
+    async fn fetch_movie_content_rating(&self, rating_path: &str) -> Option<String> {
+        let body: TmdbReleaseDatesResponse = self.get_json(rating_path, &[]).await.ok()?;
         Self::pick_certification(&body.results)
     }
 
@@ -486,13 +569,17 @@ impl MetadataProvider for TmdbProvider {
             ProviderMediaType::Movie => {
                 // Fire the details and release-dates requests concurrently — the
                 // rating call only needs the TMDb ID, not the details response.
+                // `append_to_response=credits` nests cast + crew in the response.
                 let details_path = format!("movie/{tmdb_id}");
                 let rating_path = format!("movie/{tmdb_id}/release_dates");
                 let (detail, content_rating): (
                     Result<TmdbMovieDetail, ProviderError>,
                     Option<String>,
                 ) = tokio::join!(
-                    self.get_json(&details_path, &[("language", "en-US")]),
+                    self.get_json(
+                        &details_path,
+                        &[("language", "en-US"), ("append_to_response", "credits")]
+                    ),
                     self.fetch_movie_content_rating(&rating_path),
                 );
 
@@ -507,6 +594,42 @@ impl MetadataProvider for TmdbProvider {
                     .and_then(|d| d.split('-').next())
                     .and_then(|y| y.parse::<i64>().ok());
 
+                let genres: Vec<ProviderGenre> = detail
+                    .genres
+                    .into_iter()
+                    .map(|g| ProviderGenre {
+                        provider_id: Some(g.id.to_string()),
+                        name: g.name,
+                    })
+                    .collect();
+
+                let (cast, crew) = if let Some(credits) = detail.credits {
+                    let cast: Vec<ProviderCastMember> = credits
+                        .cast
+                        .into_iter()
+                        .map(|c| ProviderCastMember {
+                            provider_id: Some(c.id.to_string()),
+                            name: c.name,
+                            character: c.character,
+                            order: c.order,
+                            image_url: c.profile_path.map(|p| format!("{TMDB_IMAGE_BASE}{p}")),
+                        })
+                        .collect();
+                    let crew: Vec<ProviderCrewMember> = credits
+                        .crew
+                        .into_iter()
+                        .map(|c| ProviderCrewMember {
+                            provider_id: Some(c.id.to_string()),
+                            name: c.name,
+                            job: c.job,
+                            image_url: c.profile_path.map(|p| format!("{TMDB_IMAGE_BASE}{p}")),
+                        })
+                        .collect();
+                    (cast, crew)
+                } else {
+                    (vec![], vec![])
+                };
+
                 Ok(ProviderMetadata {
                     provider_id: provider_id.to_string(),
                     title: detail.title.unwrap_or_default(),
@@ -520,18 +643,27 @@ impl MetadataProvider for TmdbProvider {
                     vote_average: detail.vote_average,
                     vote_count: detail.vote_count.map(|c| c as i64),
                     content_rating,
+                    genres,
+                    cast,
+                    crew,
+                    seasons: vec![],
+                    artist_credits: vec![],
                 })
             }
             ProviderMediaType::Tv => {
                 // Fire the details and content-ratings requests concurrently —
                 // same reasoning as the movie branch above.
+                // `append_to_response=credits` nests cast + crew in the response.
                 let details_path = format!("tv/{tmdb_id}");
                 let rating_path = format!("tv/{tmdb_id}/content_ratings");
                 let (detail, content_rating): (
                     Result<TmdbTvDetail, ProviderError>,
                     Option<String>,
                 ) = tokio::join!(
-                    self.get_json(&details_path, &[("language", "en-US")]),
+                    self.get_json(
+                        &details_path,
+                        &[("language", "en-US"), ("append_to_response", "credits")]
+                    ),
                     self.fetch_tv_content_rating(&rating_path),
                 );
 
@@ -549,6 +681,53 @@ impl MetadataProvider for TmdbProvider {
                 // Use the first episode runtime if available.
                 let runtime = detail.episode_run_time.first().copied().map(|r| r as i64);
 
+                let genres: Vec<ProviderGenre> = detail
+                    .genres
+                    .into_iter()
+                    .map(|g| ProviderGenre {
+                        provider_id: Some(g.id.to_string()),
+                        name: g.name,
+                    })
+                    .collect();
+
+                let seasons: Vec<ProviderSeason> = detail
+                    .seasons
+                    .into_iter()
+                    .map(|s| ProviderSeason {
+                        season_number: s.season_number,
+                        episode_count: s.episode_count,
+                        provider_id: Some(s.id.to_string()),
+                        name: s.name,
+                    })
+                    .collect();
+
+                let (cast, crew) = if let Some(credits) = detail.credits {
+                    let cast: Vec<ProviderCastMember> = credits
+                        .cast
+                        .into_iter()
+                        .map(|c| ProviderCastMember {
+                            provider_id: Some(c.id.to_string()),
+                            name: c.name,
+                            character: c.character,
+                            order: c.order,
+                            image_url: c.profile_path.map(|p| format!("{TMDB_IMAGE_BASE}{p}")),
+                        })
+                        .collect();
+                    let crew: Vec<ProviderCrewMember> = credits
+                        .crew
+                        .into_iter()
+                        .map(|c| ProviderCrewMember {
+                            provider_id: Some(c.id.to_string()),
+                            name: c.name,
+                            job: c.job,
+                            image_url: c.profile_path.map(|p| format!("{TMDB_IMAGE_BASE}{p}")),
+                        })
+                        .collect();
+                    (cast, crew)
+                } else {
+                    (vec![], vec![])
+                };
+
                 Ok(ProviderMetadata {
                     provider_id: provider_id.to_string(),
                     title: detail.name.unwrap_or_default(),
@@ -562,6 +741,11 @@ impl MetadataProvider for TmdbProvider {
                     vote_average: detail.vote_average,
                     vote_count: detail.vote_count.map(|c| c as i64),
                     content_rating,
+                    genres,
+                    cast,
+                    crew,
+                    seasons,
+                    artist_credits: vec![],
                 })
             }
             // Safety net — unreachable in practice (provider_id prefix parsing

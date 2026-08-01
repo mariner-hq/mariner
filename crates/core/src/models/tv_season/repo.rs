@@ -8,7 +8,10 @@ use sqlx::SqlitePool;
 // ---------------------------------------------------------------------------
 
 /// Insert a new TV season and return the full row with its generated id.
-pub async fn insert(pool: &SqlitePool, new: &NewTvSeason) -> Result<TvSeason, ModelError> {
+pub async fn insert(
+    executor: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
+    new: &NewTvSeason,
+) -> Result<TvSeason, ModelError> {
     sqlx::query_as::<_, TvSeason>(
         "INSERT INTO tv_seasons (show_id, season_number, provider_id, created_at, updated_at) \
              VALUES (?1, ?2, ?3, ?4, ?5) \
@@ -19,19 +22,22 @@ pub async fn insert(pool: &SqlitePool, new: &NewTvSeason) -> Result<TvSeason, Mo
     .bind(&new.provider_id)
     .bind(new.created_at)
     .bind(new.updated_at)
-    .fetch_one(pool)
+    .fetch_one(executor)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
 /// Find a TV season by its id.
-pub async fn find_by_id(pool: &SqlitePool, id: SeasonId) -> Result<TvSeason, ModelError> {
+pub async fn find_by_id(
+    executor: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
+    id: SeasonId,
+) -> Result<TvSeason, ModelError> {
     sqlx::query_as::<_, TvSeason>(
         "SELECT id, show_id, season_number, provider_id, created_at, updated_at \
              FROM tv_seasons WHERE id = ?1",
     )
     .bind(id)
-    .fetch_optional(pool)
+    .fetch_optional(executor)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))?
     .ok_or_else(|| ModelError::TvSeasonNotFound(id.to_string()))
@@ -48,6 +54,23 @@ pub async fn find_by_show_id(
     )
     .bind(show_id)
     .fetch_all(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
+/// Find a TV season by show id and season number, returning `None` if no match.
+pub async fn find_by_show_id_and_season_number(
+    executor: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
+    show_id: ShowId,
+    season_number: i64,
+) -> Result<Option<TvSeason>, ModelError> {
+    sqlx::query_as::<_, TvSeason>(
+        "SELECT id, show_id, season_number, provider_id, created_at, updated_at \
+             FROM tv_seasons WHERE show_id = ?1 AND season_number = ?2",
+    )
+    .bind(show_id)
+    .bind(season_number)
+    .fetch_optional(executor)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }

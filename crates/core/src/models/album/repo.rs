@@ -9,12 +9,13 @@ use sqlx::SqlitePool;
 
 /// Insert a new album and return the full row with its generated id.
 ///
-/// Validates that the referenced artist exists before inserting, so callers
-/// get a typed `ArtistNotFound` instead of an opaque FK constraint error.
-pub async fn insert(pool: &SqlitePool, new: &NewAlbum) -> Result<Album, ModelError> {
-    // Pre-validate that the artist exists — produces ArtistNotFound,
-    // not a raw DatabaseError("FOREIGN KEY constraint failed").
-    crate::models::artist::find_by_id(pool, new.artist_id()).await?;
+/// Takes an explicit `&mut Transaction` because the pre-validation
+/// (artist FK check) requires a second executor call on the same connection.
+pub async fn insert(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    new: &NewAlbum,
+) -> Result<Album, ModelError> {
+    crate::models::artist::find_by_id(&mut **tx, new.artist_id()).await?;
 
     sqlx::query_as::<_, Album>(
         "INSERT INTO albums (artist_id, title, year, provider_id, created_at, updated_at) \
@@ -27,19 +28,22 @@ pub async fn insert(pool: &SqlitePool, new: &NewAlbum) -> Result<Album, ModelErr
     .bind(new.provider_id())
     .bind(new.created_at())
     .bind(new.updated_at())
-    .fetch_one(pool)
+    .fetch_one(&mut **tx)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
 /// Find an album by its id.
-pub async fn find_by_id(pool: &SqlitePool, id: AlbumId) -> Result<Album, ModelError> {
+pub async fn find_by_id(
+    executor: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
+    id: AlbumId,
+) -> Result<Album, ModelError> {
     sqlx::query_as::<_, Album>(
         "SELECT id, artist_id, title, year, provider_id, created_at, updated_at \
              FROM albums WHERE id = ?1",
     )
     .bind(id)
-    .fetch_optional(pool)
+    .fetch_optional(executor)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))?
     .ok_or_else(|| ModelError::AlbumNotFound(id.to_string()))
@@ -60,6 +64,23 @@ pub async fn find_by_artist_id(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
+/// Find an album by artist id and title, returning `None` if no match.
+pub async fn find_by_artist_id_and_title(
+    executor: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
+    artist_id: ArtistId,
+    title: &str,
+) -> Result<Option<Album>, ModelError> {
+    sqlx::query_as::<_, Album>(
+        "SELECT id, artist_id, title, year, provider_id, created_at, updated_at \
+             FROM albums WHERE artist_id = ?1 AND title = ?2",
+    )
+    .bind(artist_id)
+    .bind(title)
+    .fetch_optional(executor)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
 /// Delete an album by its id.
 ///
 /// Returns `DatabaseError` if a foreign key constraint is triggered
@@ -72,4 +93,20 @@ pub async fn delete(pool: &SqlitePool, id: AlbumId) -> Result<(), ModelError> {
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
 
     Ok(())
+}
+
+/// Convenience wrapper that calls [`insert`] inside a short-lived transaction.
+/// Use this when you have a `&SqlitePool` (e.g. in tests) rather than an
+/// existing transaction.
+#[cfg(any(test, feature = "test-utils"))]
+pub async fn insert_via_pool(pool: &SqlitePool, new: &NewAlbum) -> Result<Album, ModelError> {
+    let mut tx = pool
+        .begin()
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    let album = insert(&mut tx, new).await?;
+    tx.commit()
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    Ok(album)
 }

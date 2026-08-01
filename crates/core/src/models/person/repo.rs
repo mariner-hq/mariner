@@ -11,7 +11,10 @@ use sqlx::SqlitePool;
 // ---------------------------------------------------------------------------
 
 /// Insert a new person and return the full row with its generated id.
-pub async fn insert(pool: &SqlitePool, new: &NewPerson) -> Result<Person, ModelError> {
+pub async fn insert(
+    executor: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
+    new: &NewPerson,
+) -> Result<Person, ModelError> {
     sqlx::query_as::<_, Person>(
         "INSERT INTO people (name, provider_id, headshot_url, created_at, updated_at) \
              VALUES (?1, ?2, ?3, ?4, ?5) \
@@ -22,7 +25,7 @@ pub async fn insert(pool: &SqlitePool, new: &NewPerson) -> Result<Person, ModelE
     .bind(&new.headshot_url)
     .bind(new.created_at)
     .bind(new.updated_at)
-    .fetch_one(pool)
+    .fetch_one(executor)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
@@ -63,6 +66,23 @@ pub async fn find_by_name(pool: &SqlitePool, name: &str) -> Result<Option<Person
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
+/// Find a person by name (case-insensitive), returning `None` if no match.
+/// Used by the enrichment pipeline to avoid duplicates from providers with
+/// inconsistent casing.
+pub async fn find_by_name_case_insensitive(
+    executor: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
+    name: &str,
+) -> Result<Option<Person>, ModelError> {
+    sqlx::query_as::<_, Person>(
+        "SELECT id, name, provider_id, headshot_url, created_at, updated_at \
+             FROM people WHERE LOWER(name) = LOWER(?1)",
+    )
+    .bind(name)
+    .fetch_optional(executor)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
 /// Delete a person by their id.
 ///
 /// Cast and crew credits in `media_item_cast` and `media_item_crew` are
@@ -94,7 +114,7 @@ pub async fn delete(pool: &SqlitePool, id: PersonId) -> Result<(), ModelError> {
 /// Returns `DatabaseError` if the same `(media_item_id, person_id,
 /// character_name)` triple already exists (violates the UNIQUE constraint).
 pub async fn credit_as_cast(
-    pool: &SqlitePool,
+    executor: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
     new: &NewMediaItemCast,
 ) -> Result<MediaItemCast, ModelError> {
     // Reject negative billing_order — nonsensical for display ordering.
@@ -117,7 +137,7 @@ pub async fn credit_as_cast(
     .bind(&new.character_name)
     .bind(new.billing_order)
     .bind(new.created_at)
-    .fetch_one(pool)
+    .fetch_one(executor)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
@@ -152,6 +172,34 @@ pub async fn uncredit_cast(
     Ok(result.rows_affected() > 0)
 }
 
+/// Clear all cast credits for a media item — used before re-enrichment
+/// to replace stale entries with fresh provider data (MAR-024).
+pub async fn clear_cast_for_item(
+    executor: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
+    media_item_id: ItemId,
+) -> Result<(), ModelError> {
+    sqlx::query("DELETE FROM media_item_cast WHERE media_item_id = ?1")
+        .bind(media_item_id)
+        .execute(executor)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    Ok(())
+}
+
+/// Clear all crew credits for a media item — used before re-enrichment
+/// to replace stale entries with fresh provider data (MAR-024).
+pub async fn clear_crew_for_item(
+    executor: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
+    media_item_id: ItemId,
+) -> Result<(), ModelError> {
+    sqlx::query("DELETE FROM media_item_crew WHERE media_item_id = ?1")
+        .bind(media_item_id)
+        .execute(executor)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    Ok(())
+}
+
 /// Find all cast roles for a single media item, ordered by billing_order.
 pub async fn find_cast_for_item(
     pool: &SqlitePool,
@@ -182,7 +230,7 @@ pub async fn find_cast_for_item(
 /// Returns `DatabaseError` if the same `(media_item_id, person_id, job)`
 /// triple already exists (violates the UNIQUE constraint).
 pub async fn credit_as_crew(
-    pool: &SqlitePool,
+    executor: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
     new: &NewMediaItemCrew,
 ) -> Result<MediaItemCrew, ModelError> {
     sqlx::query_as::<_, MediaItemCrew>(
@@ -194,7 +242,7 @@ pub async fn credit_as_crew(
     .bind(new.person_id)
     .bind(&new.job)
     .bind(new.created_at)
-    .fetch_one(pool)
+    .fetch_one(executor)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }

@@ -60,14 +60,29 @@ pub enum ApiError {
     /// A generic internal server error that does not fit any other category.
     #[error("internal server error: {0}")]
     Internal(String),
+
+    /// A client error indicating the request was well-formed but semantically
+    /// invalid (e.g., unparseable filename).
+    #[error("{0}")]
+    UnprocessableEntity(String),
 }
 
 impl From<ServiceError> for ApiError {
     fn from(e: ServiceError) -> Self {
         match e {
-            // Decompose the service error so the existing ModelError
-            // mapping applies unchanged.
             ServiceError::Repository(inner) => ApiError::Model(inner),
+            ServiceError::Provider(inner) => ApiError::Provider(inner),
+            ServiceError::Enrichment(inner) => {
+                use mariner_core::services::EnrichmentError;
+                match inner {
+                    EnrichmentError::Repository(e) => ApiError::Model(e),
+                    EnrichmentError::Provider(e) => ApiError::Provider(e),
+                    EnrichmentError::UnparseableFilename(msg) => {
+                        ApiError::UnprocessableEntity(format!("cannot parse filename: {msg}"))
+                    }
+                    _ => ApiError::Internal(inner.to_string()),
+                }
+            }
         }
     }
 }
@@ -134,6 +149,11 @@ impl IntoResponse for ApiError {
 
             // ── Internal fallback ───────────────────────────────────────────
             ApiError::Internal(_) => (StatusCode::INTERNAL_SERVER_ERROR, "internal_server_error"),
+
+            // ── Client semantic errors ──────────────────────────────────────
+            ApiError::UnprocessableEntity(_) => {
+                (StatusCode::UNPROCESSABLE_ENTITY, "unprocessable_entity")
+            }
         };
 
         // Split message policy at the 5xx boundary:

@@ -135,6 +135,83 @@ pub struct ProviderMetadata {
     /// Content rating (e.g. "PG-13", "TV-MA") — free text, stored verbatim.
     /// No cross-provider/region normalization (MAR-023; filtering is MAR-034's job).
     pub content_rating: Option<String>,
+
+    // ---- MAR-024: enrichment data ----
+    /// Genre tags (empty vec when provider returns none).
+    pub genres: Vec<ProviderGenre>,
+    /// Cast credits (empty vec when provider returns none).
+    pub cast: Vec<ProviderCastMember>,
+    /// Crew credits (empty vec when provider returns none).
+    pub crew: Vec<ProviderCrewMember>,
+    /// TV seasons (empty vec for movies/music).
+    pub seasons: Vec<ProviderSeason>,
+    /// Music artist credits (empty vec for movies/TV).
+    pub artist_credits: Vec<ProviderArtistCredit>,
+}
+
+// ---------------------------------------------------------------------------
+// MAR-024: enrichment-specific result types
+// ---------------------------------------------------------------------------
+
+/// A genre tag returned by a provider (e.g. "Action", "Science Fiction").
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProviderGenre {
+    /// Provider's internal genre ID (e.g. TMDb genre ID 28 = "Action").
+    pub provider_id: Option<String>,
+    /// Human-readable genre name.
+    pub name: String,
+}
+
+/// A cast member credit returned by a provider.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProviderCastMember {
+    /// Provider's internal person ID.
+    pub provider_id: Option<String>,
+    /// Actor/actress name.
+    pub name: String,
+    /// Character name played (None for self/non-character roles).
+    pub character: Option<String>,
+    /// Order in credits (0 = top billing). None if not reported.
+    pub order: Option<i64>,
+    /// Headshot/profile image URL.
+    pub image_url: Option<String>,
+}
+
+/// A crew member credit returned by a provider.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProviderCrewMember {
+    /// Provider's internal person ID.
+    pub provider_id: Option<String>,
+    /// Person's name.
+    pub name: String,
+    /// Job/role (e.g. "Director", "Writer", "Producer").
+    pub job: String,
+    /// Headshot/profile image URL.
+    pub image_url: Option<String>,
+}
+
+/// A TV season returned by a provider's series details.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProviderSeason {
+    /// Season number (1-based).
+    pub season_number: i64,
+    /// Number of episodes in the season.
+    pub episode_count: Option<i64>,
+    /// Provider's internal season ID.
+    pub provider_id: Option<String>,
+    /// Season name, if the provider supplies one (e.g. "The Final Season").
+    pub name: Option<String>,
+}
+
+/// A music artist credit from a provider (e.g. MusicBrainz artist-credits).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProviderArtistCredit {
+    /// Provider's internal artist ID (MusicBrainz MBID).
+    pub provider_id: Option<String>,
+    /// Artist name.
+    pub name: String,
+    /// Sort name (for alphabetic ordering).
+    pub sort_name: Option<String>,
 }
 
 // ---------------------------------------------------------------------------
@@ -201,5 +278,95 @@ mod tests {
     fn parse_provider_media_type_from_str_unknown_falls_to_other() {
         let result: ProviderMediaType = "podcast".parse().unwrap();
         assert_eq!(result, ProviderMediaType::Other("podcast".into()));
+    }
+
+    // ---- MAR-024: new enrichment types ----
+
+    #[test]
+    fn provider_genre_equality() {
+        let a = ProviderGenre {
+            provider_id: Some("28".into()),
+            name: "Action".into(),
+        };
+        let b = ProviderGenre {
+            provider_id: Some("28".into()),
+            name: "Action".into(),
+        };
+        assert_eq!(a, b);
+    }
+
+    #[test]
+    fn provider_cast_member_equality() {
+        let a = ProviderCastMember {
+            provider_id: Some("101".into()),
+            name: "Jane Doe".into(),
+            character: Some("Hero".into()),
+            order: Some(0),
+            image_url: None,
+        };
+        let b = a.clone();
+        assert_eq!(a, b);
+    }
+
+    #[test]
+    fn provider_crew_member_equality() {
+        let a = ProviderCrewMember {
+            provider_id: Some("201".into()),
+            name: "Director Name".into(),
+            job: "Director".into(),
+            image_url: None,
+        };
+        let b = a.clone();
+        assert_eq!(a, b);
+    }
+
+    #[test]
+    fn provider_season_defaults() {
+        let s = ProviderSeason {
+            season_number: 1,
+            episode_count: None,
+            provider_id: None,
+            name: None,
+        };
+        assert_eq!(s.season_number, 1);
+        assert_eq!(s.episode_count, None);
+    }
+
+    #[test]
+    fn provider_artist_credit_defaults() {
+        let a = ProviderArtistCredit {
+            provider_id: None,
+            name: "Artist".into(),
+            sort_name: None,
+        };
+        assert_eq!(a.name, "Artist");
+    }
+
+    #[test]
+    fn provider_metadata_new_fields_default_to_empty() {
+        let meta = ProviderMetadata {
+            provider_id: "test".into(),
+            title: "Test".into(),
+            year: None,
+            media_type: ProviderMediaType::Movie,
+            runtime: None,
+            overview: None,
+            poster_url: None,
+            provider: "test".into(),
+            release_date: None,
+            vote_average: None,
+            vote_count: None,
+            content_rating: None,
+            genres: vec![],
+            cast: vec![],
+            crew: vec![],
+            seasons: vec![],
+            artist_credits: vec![],
+        };
+        assert!(meta.genres.is_empty());
+        assert!(meta.cast.is_empty());
+        assert!(meta.crew.is_empty());
+        assert!(meta.seasons.is_empty());
+        assert!(meta.artist_credits.is_empty());
     }
 }

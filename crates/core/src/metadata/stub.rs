@@ -50,6 +50,11 @@ impl StubProvider {
                     vote_count: Some(2500000),
                     content_rating: Some("PG-13".into()),
                     provider: "stub".into(),
+                    genres: vec![],
+                    cast: vec![],
+                    crew: vec![],
+                    seasons: vec![],
+                    artist_credits: vec![],
                 },
                 ProviderMetadata {
                     provider_id: "stub-movie-matrix".into(),
@@ -68,6 +73,11 @@ impl StubProvider {
                     vote_count: Some(2000000),
                     content_rating: Some("R".into()),
                     provider: "stub".into(),
+                    genres: vec![],
+                    cast: vec![],
+                    crew: vec![],
+                    seasons: vec![],
+                    artist_credits: vec![],
                 },
                 ProviderMetadata {
                     provider_id: "stub-tv-matrix".into(),
@@ -84,9 +94,89 @@ impl StubProvider {
                     release_date: Some("2003-06-03".into()),
                     vote_average: Some(7.2),
                     vote_count: Some(85000),
-                    // Deliberately no rating — exercises the None path.
                     content_rating: None,
                     provider: "stub".into(),
+                    genres: vec![],
+                    cast: vec![],
+                    crew: vec![],
+                    seasons: vec![],
+                    artist_credits: vec![],
+                },
+                // Full enrichment record for testing the enrichment pipeline.
+                ProviderMetadata {
+                    provider_id: "stub-movie-full".into(),
+                    title: "Full Test Movie".into(),
+                    year: Some(2020),
+                    media_type: ProviderMediaType::Movie,
+                    runtime: Some(120),
+                    overview: Some("A test movie with full enrichment data.".into()),
+                    poster_url: Some("https://example.com/posters/full.jpg".into()),
+                    release_date: Some("2020-01-15".into()),
+                    vote_average: Some(9.0),
+                    vote_count: Some(1000),
+                    content_rating: Some("PG".into()),
+                    provider: "stub".into(),
+                    genres: vec![
+                        crate::metadata::ProviderGenre {
+                            provider_id: Some("28".into()),
+                            name: "Action".into(),
+                        },
+                        crate::metadata::ProviderGenre {
+                            provider_id: Some("12".into()),
+                            name: "Adventure".into(),
+                        },
+                    ],
+                    cast: vec![crate::metadata::ProviderCastMember {
+                        provider_id: Some("101".into()),
+                        name: "Jane Doe".into(),
+                        character: Some("Hero".into()),
+                        order: Some(0),
+                        image_url: None,
+                    }],
+                    crew: vec![crate::metadata::ProviderCrewMember {
+                        provider_id: Some("201".into()),
+                        name: "John Director".into(),
+                        job: "Director".into(),
+                        image_url: None,
+                    }],
+                    seasons: vec![],
+                    artist_credits: vec![],
+                },
+                // Full TV enrichment record.
+                ProviderMetadata {
+                    provider_id: "stub-tv-full".into(),
+                    title: "Full Test Show".into(),
+                    year: Some(2021),
+                    media_type: ProviderMediaType::Tv,
+                    runtime: Some(45),
+                    overview: Some("A test TV show with full enrichment data.".into()),
+                    poster_url: Some("https://example.com/posters/tv-full.jpg".into()),
+                    release_date: Some("2021-05-10".into()),
+                    vote_average: Some(8.5),
+                    vote_count: Some(5000),
+                    content_rating: Some("TV-14".into()),
+                    provider: "stub".into(),
+                    genres: vec![crate::metadata::ProviderGenre {
+                        provider_id: Some("18".into()),
+                        name: "Drama".into(),
+                    }],
+                    cast: vec![],
+                    crew: vec![],
+                    seasons: vec![
+                        crate::metadata::ProviderSeason {
+                            season_number: 1,
+                            episode_count: Some(10),
+                            provider_id: Some("stub-season-1".into()),
+                            name: Some("Season 1".into()),
+                        },
+                        crate::metadata::ProviderSeason {
+                            season_number: 2,
+                            episode_count: Some(8),
+                            provider_id: Some("stub-season-2".into()),
+                            name: None,
+                        },
+                    ],
+                    artist_credits: vec![],
                 },
             ],
         }
@@ -117,9 +207,12 @@ impl StubProvider {
         self.details
             .iter()
             .find(|m| m.provider_id == provider_id)
-            // Clone: `m` is a shared reference; `cloned()` converts &ProviderMetadata
-            // to an owned ProviderMetadata by cloning the inner Strings and scalars.
             .cloned()
+    }
+
+    /// Create a `StubProvider` with a custom data set for testing.
+    pub fn with_custom_data(details: Vec<ProviderMetadata>) -> Self {
+        Self { details }
     }
 }
 
@@ -288,5 +381,63 @@ mod tests {
 
         assert_eq!(meta.title, "The Matrix");
         assert_eq!(meta.year, Some(1999));
+    }
+
+    // ---- MAR-024: extended data tests ----
+
+    #[tokio::test]
+    async fn stub_fetch_details_returns_genres() {
+        let provider = stub();
+        let meta = provider
+            .fetch_details("stub-movie-full")
+            .await
+            .expect("fetch_details should succeed");
+        assert_eq!(meta.genres.len(), 2, "should have two genres");
+        assert_eq!(meta.genres[0].name, "Action");
+        assert_eq!(meta.genres[1].name, "Adventure");
+    }
+
+    #[tokio::test]
+    async fn stub_fetch_details_returns_empty_genres_for_basic_record() {
+        let provider = stub();
+        let meta = provider
+            .fetch_details("stub-movie-inception")
+            .await
+            .expect("fetch_details should succeed");
+        assert!(
+            meta.genres.is_empty(),
+            "basic record should have empty genres"
+        );
+        assert!(meta.cast.is_empty());
+        assert!(meta.crew.is_empty());
+        assert!(meta.seasons.is_empty());
+    }
+
+    #[tokio::test]
+    async fn stub_fetch_details_returns_seasons_for_tv() {
+        let provider = stub();
+        let meta = provider
+            .fetch_details("stub-tv-full")
+            .await
+            .expect("fetch_details should succeed");
+        assert_eq!(meta.seasons.len(), 2, "should have two seasons");
+        assert_eq!(meta.seasons[0].season_number, 1);
+        assert_eq!(meta.seasons[0].name.as_deref(), Some("Season 1"));
+        assert_eq!(meta.seasons[1].season_number, 2);
+    }
+
+    #[tokio::test]
+    async fn stub_fetch_details_returns_cast_and_crew() {
+        let provider = stub();
+        let meta = provider
+            .fetch_details("stub-movie-full")
+            .await
+            .expect("fetch_details should succeed");
+        assert!(!meta.cast.is_empty(), "should have cast");
+        assert_eq!(meta.cast[0].name, "Jane Doe");
+        assert_eq!(meta.cast[0].character.as_deref(), Some("Hero"));
+        assert!(!meta.crew.is_empty(), "should have crew");
+        assert_eq!(meta.crew[0].name, "John Director");
+        assert_eq!(meta.crew[0].job, "Director");
     }
 }

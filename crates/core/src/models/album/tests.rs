@@ -33,7 +33,7 @@ async fn insert_and_query_album() {
     let t = now();
     let artist_id = seed_artist(&pool).await;
 
-    let album = insert(
+    let album = insert_via_pool(
         &pool,
         &NewAlbum::builder()
             .artist_id(artist_id)
@@ -77,7 +77,7 @@ async fn find_by_artist_id_returns_albums_ordered() {
     let t = now();
     let artist_id = seed_artist(&pool).await;
 
-    insert(
+    insert_via_pool(
         &pool,
         &NewAlbum::builder()
             .artist_id(artist_id)
@@ -92,7 +92,7 @@ async fn find_by_artist_id_returns_albums_ordered() {
     .await
     .expect("album 2007");
 
-    insert(
+    insert_via_pool(
         &pool,
         &NewAlbum::builder()
             .artist_id(artist_id)
@@ -132,7 +132,7 @@ async fn delete_album_succeeds_when_no_media_items() {
     let t = now();
     let artist_id = seed_artist(&pool).await;
 
-    let album = insert(
+    let album = insert_via_pool(
         &pool,
         &NewAlbum::builder()
             .artist_id(artist_id)
@@ -184,7 +184,7 @@ async fn delete_album_with_linked_media_items_fails() {
     .await
     .expect("seed library");
 
-    let album = insert(
+    let album = insert_via_pool(
         &pool,
         &NewAlbum::builder()
             .artist_id(artist_id)

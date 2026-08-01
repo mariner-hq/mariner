@@ -2,8 +2,6 @@
 
 ## Active
 
-**Nothing**
-
 ## Backlog
 
 ## MAR-024: Metadata enrichment pipeline
@@ -975,3 +973,4 @@ someone who doesn't get a real account.
 - MAR-021: Probed technical/stream metadata (ffprobe)
 - MAR-022: Favorites / watchlist
 - MAR-023: Content rating field
+- MAR-024: Metadata enrichment pipeline

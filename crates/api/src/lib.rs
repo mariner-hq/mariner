@@ -27,7 +27,7 @@ use crate::events::LoggingSubscriber;
 use axum::Router;
 use mariner_core::events::EventBus;
 use mariner_core::services::{
-    BrowseService, GenreService, LibraryService, PersonService, SearchService,
+    BrowseService, EnrichmentService, GenreService, LibraryService, PersonService, SearchService,
 };
 use sqlx::SqlitePool;
 use std::net::SocketAddr;
@@ -106,6 +106,8 @@ pub struct AppState {
     pub person_service: PersonService,
     /// Title search.
     pub search_service: SearchService,
+    /// Metadata enrichment (MAR-024). Optional — set via [`AppState::with_enrichment`].
+    pub enrichment_service: Option<EnrichmentService>,
     /// In-process domain-event bus. Subscribers are registered in
     /// [`AppState::new`] — today that is the logging subscriber; future
     /// subscribers (search index, websockets, …) register here too.
@@ -125,8 +127,16 @@ impl AppState {
             library_service: LibraryService::new(pool.clone()),
             person_service: PersonService::new(pool.clone()),
             search_service: SearchService::new(pool.clone()),
+            enrichment_service: None,
             events,
         }
+    }
+
+    /// Attach an enrichment service (MAR-024) — called from `main.rs` after
+    /// providers are constructed from config.
+    pub fn with_enrichment(mut self, service: EnrichmentService) -> Self {
+        self.enrichment_service = Some(service);
+        self
     }
 }
 

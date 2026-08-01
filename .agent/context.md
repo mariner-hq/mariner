@@ -39,39 +39,22 @@ the boundary via `as_i64()`. Deliberately NOT newtyped: join-row PKs
 `MediaItemCrew.id`) and table PKs without domain meaning (`MediaMetadata.id`,
 `MetadataOverride.id`).
 
-**Service layer (ADR-021/022/027, 2026-07-31):** New `crates/core/src/services/`
-module — application services between HTTP handlers and repositories:
-`BrowseService` (paginated item listing by library/genre/person + single-item
-detail, with batch metadata/genre/cast/crew enrichment; returns
-`PaginatedItemsResult`/`EnrichedItem`), `LibraryService`, `GenreService`,
-`PersonService` (each with a `*WithCount` result), `SearchService` (empty-query
-short-circuit moved out of the handler), and `ServiceError` (transparently
-wraps `ModelError`). `AppState` now holds one service per capability
-(`AppState::new(pool)`); handlers extract the single service they need via
-`FromRef` and map results to DTOs (`ItemResponse::from_enriched`,
-`PaginatedItemsResponse::from_result`). No handler coordinates repositories
-anymore — ADR-022 satisfied. The old duplicated batch-enrichment loop and
-`item_with_metadata` helper are gone. Scanner lives in its own `scanner/`
-directory (separate from `services/` — it is a single capability that predates
-the service layer pattern; its service struct is named `ScannerService`
-for ADR-023 consistency).
-Core's tokio dependency gained the `macros` feature for `try_join!`.
+**Service layer (ADR-021/022/027, 2026-08-01):** `crates/core/src/services/`
+— `BrowseService`, `LibraryService`, `GenreService`, `PersonService`,
+`SearchService`, and **`EnrichmentService`** (MAR-024 — metadata enrichment
+pipeline: NFO-first check, provider search/fetch with precedence rules,
+metadata write, linked-table population, technical probing, event publishing).
+`ServiceError` wraps `ModelError`, `ProviderError`, and `EnrichmentError`.
+`AppState` holds one service per capability; handlers extract via `FromRef`.
 
-**Technical probing (MAR-021, 2026-07-31):** New `crates/core/src/probe.rs` —
+**Technical probing (MAR-021, 2026-08-01):** `crates/core/src/probe.rs` —
 `probe_file(path)` shells out to `ffprobe` with explicit argument vectors (no
-shell string interpolation — same command-construction rule MAR-028's ffmpeg
-pipeline commits to) and parses its `-show_format -show_streams` JSON into
-`ProbedTechnicalInfo` (container, primary video/audio codec + resolution,
-fractional duration, per-track audio/subtitle lists). The executable path is
-injectable via `probe_file_with_ffprobe` so tests stub the binary — a real one
-isn't practical in CI. `models/technical_info/` (ADR-023 facade) stores the
-result across `media_technical_info` + `media_audio_tracks` +
-`media_subtitle_tracks` via `store_probe_result` (summary upsert + track
-replacement, single transaction). **`ffprobe` becomes a required host
-dependency from this task on**, and probing deliberately does NOT run inline
-during scans (see the MAR-021 design decision) — it runs as a batched step of
-MAR-024's enrichment pipeline. No service/API consumer yet: the repo
-functions are `pub(crate)` until MAR-024 calls them (ADR-023).
+shell string interpolation) and parses its JSON into `ProbedTechnicalInfo`.
+`models/technical_info/` stores results via `store_probe_result` (summary
+upsert + track replacement, single transaction). **`ffprobe` is a required host
+dependency.** Probing runs as part of MAR-024's enrichment pipeline (lenient —
+a failed probe does not block enrichment). Repo functions are `pub(crate)`;
+the only caller is `EnrichmentService` (ADR-023).
 
 **Module encapsulation (ADR-023, 2026-07-31):** Every model is now a
 subdirectory with the plan's primary facade structure — `models/<name>/`
@@ -107,23 +90,112 @@ builder chains. `collection::insert` now binds its own `updated_at` (was
 reusing `created_at`). No builders for join-row inputs (`NewCollectionItem`,
 `NewMediaItemGenre/Cast/Crew`) or `UpdateMediaMetadata`/`*Params` plumbing.
 
-**Domain events (ADR-025, 2026-07-31):** `crates/core/src/events.rs`
+**Domain events (ADR-025, 2026-08-01):** `crates/core/src/events.rs`
 (`mariner_core::events`) — `DomainEvent` trait (`Any + Debug + Send + Sync`,
 `event_name()` + `as_any()`), `EventSubscriber` trait (`#[async_trait]`,
 `interested_in`/`handle`), and `EventBus` (subscribers as `Arc<dyn …>` so the
 bus is Clone; `subscribe(impl EventSubscriber)`, `async publish`,
-`subscriber_count`). First events: `LibraryScanned` (wired) and
-`ItemMetadataUpdated` (defined for MAR-024, nothing publishes it yet).
-`ScannerService` owns an `EventBus` (`new(pool)` = empty; `with_event_bus` for
-sharing) and publishes `LibraryScanned` after a successful scan — call sites
-unchanged. `AppState` gained `events: EventBus`; `AppState::new` registers
-`api::events::LoggingSubscriber` (logs every event via tracing; first
-consumer proving the plumbing). api crate gained `async-trait` dependency.
+`subscriber_count`). Events: `LibraryScanned` (published by `ScannerService`
+after each scan) and `ItemMetadataUpdated` (published by `EnrichmentService`
+after each successful enrichment — MAR-024). `AppState` holds a shared
+`EventBus` and registers `api::events::LoggingSubscriber` at construction.
 
 **Review skill (2026-07-31):** `.agents/skills/nour-review/SKILL.md` gained a
 sixth, binary criterion — ADR Compliance (Yes/No). Reviews verify changes
 against every ADR in `.agent/decisions.md` (Phase 4 step 5); a No verdict is a
 blocking Must Fix and is a gate, not part of the weighted score.
+
+**Metadata enrichment (MAR-024, 2026-08-01):** `EnrichmentService` in
+`crates/core/src/services/enrichment.rs` — the central use case that turns
+freshly-scanned media items into fully-populated ones. Key design points:
+
+- **NFO-first:** Before any network call, checks for a co-located `.nfo` file
+  via `crate::metadata::nfo_path_for` and imports it if present — zero network
+  cost, respects pre-curated metadata.
+- **Provider precedence by library type:**
+  | Library | Primary | Fallback |
+  |---|---|---|
+  | Movie | TMDb only | — |
+  | TV | TVDb first | TMDb if TVDb has no match |
+  | Music | MusicBrainz only | — |
+- **Ambiguous match handling:** When `search()` returns multiple results, v1
+  auto-selects the best-ranked (first) result. Year-based disambiguation is
+  attempted when the filename parser extracts a year. The selection is recorded
+  via the `needs_review` flag on `media_metadata` (additive column, migration
+  `20260801000002_needs_review.sql`).
+- **Rate-limit queue:** `EnrichmentQueue` wraps a `tokio::sync::Semaphore`
+  (default concurrency=1) that serialises enrichment calls. The semaphore is
+  acquired inside `enrich_item` around network I/O (`resolve_metadata_by_path`)
+  so both direct calls and `enrich_library` benefit from throttling. Each
+  provider's own internal pacing (MusicBrainz's 1 req/s) runs inside the slot.
+- **Transaction boundaries:** All DB writes inside `enrich_item` happen within
+  a single `BEGIN/COMMIT` — a crash mid-enrichment rolls back, leaving no
+  partial state (metadata written but no cast, etc.).
+- **Clear-before-write re-enrichment:** Genre, cast, and crew write helpers
+  issue `DELETE FROM media_item_genres/cast/crew WHERE media_item_id = ?`
+  before inserting new data. Combined with the transaction, re-enrichment
+  of `needs_review=true` items is fully idempotent — stale provider results
+  are replaced atomically.
+- **Bulk enrichment (`enrich_library`):** Finds enrichable items via
+  `find_enrichable_by_library_id` (LEFT JOIN SQL pushdown — no in-memory
+  materialisation for large libraries), then processes each through
+  `enrich_item` with a 120s per-item timeout and `Arc<AtomicBool>`
+  cancellation support. Publishes `BulkEnrichmentProgress` domain events
+  every N items for observability.
+- **Enrichment is distinct from scanning:** Not auto-chained. Callers invoke
+  `enrich_item(item_id)` or `enrich_library(library_id, cancel)` explicitly.
+- **`ItemMetadataUpdated` event** (defined in MAR-021's events.rs) is now
+  published after each successful enrichment — subscribers receive it via the
+  shared `EventBus`.
+- **Technical probing** runs as part of enrichment (lenient — a failed probe
+  does not block the rest of the flow).
+- **Linked tables populated:** genres (`media_item_genres`), cast
+  (`media_item_cast`), crew (`media_item_crew`), TV shows/seasons
+  (`tv_shows`, `tv_seasons`, plus `link_to_season` on `media_items`),
+  artists/albums (`artists`, `albums`, plus `link_to_album` on `media_items`).
+- **Case-insensitive name matching:** Genre, artist, and person lookups use
+  `LOWER(name) = LOWER(?)` via new `find_by_name_case_insensitive` repo
+  functions. Names are stored in lowercase for consistency across providers.
+- **Known deferred:** N+1 write queries in genre/cast/crew helpers (blocked on
+  `impl Executor` ownership for batch lookups — `sqlx::QueryBuilder` approach
+  documented in plan Section 16). No `movie_no_extension_returns_none` test
+  (trivial — `file_stem()` returns `None`).
+
+**Filename parser (MAR-024, 2026-08-01):** `crates/core/src/filename_parser.rs` —
+`parse_filename(path, library_type)` extracts a searchable query from media
+file paths. Supported conventions:
+
+- **Movie:** Title + optional year. Handles `(2010)` parenthesized years,
+  standalone years, scene-release naming (`Movie.Name.2010.1080p.BluRay.x264-GROUP`),
+  `[Group]` tags, quality/encoding tokens (1080p, BluRay, x264, DTS, etc.),
+  and dot/underscore separators.
+- **TV:** Show name + season/episode. Handles `S01E02`, `s02e05` (case-insensitive),
+  `1x02` format, multi-episode files (`S01E02E03`), and season-from-parent-dir
+  (`Show Name/Season 2/s02e05.mkv`).
+- **Music:** Track number, album/artist hints from directory structure
+  (`Artist/Album/01 Track.mp3` or `Artist - Album/01 Title.flac`).
+  Disc-track format (`1-01`) extracts the track number correctly.
+
+Returns `None` for unparseable paths (purely numeric stems, no extension).
+
+**Provider data extension (MAR-024, 2026-08-01):** `ProviderMetadata` gained
+five new fields: `genres: Vec<ProviderGenre>`, `cast: Vec<ProviderCastMember>`,
+`crew: Vec<ProviderCrewMember>`, `seasons: Vec<ProviderSeason>`,
+`artist_credits: Vec<ProviderArtistCredit>`. New types in `metadata/provider.rs`.
+
+- **TMDb:** Uses `append_to_response=credits` (one API call) to fetch genres,
+  cast, crew, and seasons alongside the existing details.
+- **TVDb:** Extended records (`/movies/{id}/extended`, `/series/{id}/extended`)
+  provide `genres`, `characters` (cast), and `seasons`. No crew data available
+  from TVDb extended records.
+- **MusicBrainz:** `inc=artist-credits+ratings+tags` on the release-group detail
+  fetch provides artist credits and freeform user tags (stored as genres).
+
+**AppState update (MAR-024, 2026-08-01):** `api::AppState` gained an optional
+`enrichment_service: Option<EnrichmentService>` field, set via the
+`with_enrichment()` builder method. When present, handlers can extract it via
+`FromRef`. `ServiceError` gained `Provider` and `Enrichment` variants;
+`ApiError` maps them to their respective HTTP status codes.
 
 ## Schema design (MAR-003, MAR-005, MAR-006)
 
@@ -199,17 +271,23 @@ blocking Must Fix and is a gate, not part of the weighted score.
 - Content rating is now a **first-class citizen**: `ProviderMetadata.content_rating` (providers populate it), `NewMediaMetadata`/`UpdateMediaMetadata` + builders, `insert`/`update`/`upsert_from_provider` SQL (upsert writes whatever the provider returns, same replace-convention as `vote_average`), `EffectiveMetadata.content_rating` (non-overridable pass-through, like `release_date`), and the API `ItemResponse.content_rating` DTO field. Manual overrides in `metadata_overrides` are untouched — content_rating is deliberately NOT one of `OVERRIDE_FIELDS`
 - Provider conventions: **TMDb** — US-first (`iso_3166_1 == "US"`), else first entry; movie certification from `release_dates`, TV rating from `content_ratings` (both lenient — failure yields None, never fails the details fetch). **TVDb** — extended endpoints (`/movies/{id}/extended`, `/series/{id}/extended`) carry `contentRatings`; first non-empty `name` (country-code format unverified, no region preference). **NFO** — Kodi `<mpaa>` element. **MusicBrainz** — no content ratings exist; always `None`
 
+**`migrations/20260801000002_needs_review.sql` (MAR-024):**
+- `media_metadata` gains `needs_review INTEGER NOT NULL DEFAULT 0` — set when enrichment auto-selects the best-ranked result from ambiguous provider search results without human disambiguation
+- sqlx maps `INTEGER` to Rust `bool` — `false` = unambiguous or human-confirmed, `true` = auto-selected, needs human review
+
 ## Metadata providers (`crates/core/src/metadata/`)
 
 **`MetadataProvider` trait** (async_trait, Send + Sync): `search(query, media_type) -> Vec<ProviderSearchResult>`, `fetch_details(provider_id) -> ProviderMetadata`. Provider ID format encodes media type: `tmdb-movie-{id}`, `tvdb-tv-{id}`, `mb-music-{mbid}`.
 
-**StubProvider** — in-memory canned data for testing. Implements `Default`. (7 tests)
+**MAR-024 enrichment types:** `ProviderMetadata` gained `genres` (`Vec<ProviderGenre>`), `cast` (`Vec<ProviderCastMember>`), `crew` (`Vec<ProviderCrewMember>`), `seasons` (`Vec<ProviderSeason>`), and `artist_credits` (`Vec<ProviderArtistCredit>`). All providers populate these (empty vecs where the source doesn't have the data).
 
-**TmdbProvider** (MAR-007) — Bearer token auth via `tmdb_access_token` config field. Shared HTTP client from `http_client.rs` (reqwest, 30s timeout, rustls). Error mapping: 401→ProviderFailure, 404→NotFound, 429→ProviderFailure. `fetch_details` also calls `movie/{id}/release_dates` (movies) or `tv/{id}/content_ratings` (TV) for the content rating — fired concurrently with the details call via `tokio::join!` (the rating call only needs the TMDb ID), both lenient (failure → None). (19 tests, wiremock)
+**StubProvider** — in-memory canned data for testing. Implements `Default`. Also exposes `with_custom_data(Vec<ProviderMetadata>)` for test injection. Includes `stub-movie-full` and `stub-tv-full` records with full enrichment data. (7 tests)
 
-**TvdbProvider** (MAR-008) — Lazy login: POST `/login` with API key, JWT token valid 1 month. Auto-refresh on 401 via `Mutex<Option<String>>`. Config: `tvdb_api_key`. Details fetches use the **extended** endpoints (`/movies/{id}/extended`, `/series/{id}/extended`) — content ratings (`contentRatings`) only exist there. (19 tests, wiremock)
+**TmdbProvider** (MAR-007/MAR-024) — Bearer token auth via `tmdb_access_token` config. Uses `append_to_response=credits` on detail fetches (single API call for genres, cast, crew, and seasons alongside existing fields). (19 tests, wiremock)
 
-**MusicBrainzProvider** (MAR-009) — No API key required. Strict 1 req/s rate limit (HTTP 503). Custom User-Agent with contact URL per their policy. Albums only (release-groups). No config needed. (13 tests, wiremock)
+**TvdbProvider** (MAR-008/MAR-024) — Lazy login, JWT token. Extended endpoints (`/movies/{id}/extended`, `/series/{id}/extended`) now also capture `genres`, `characters` (cast), and `seasons` (TV only). No crew data available from TVDb. (19 tests, wiremock)
+
+**MusicBrainzProvider** (MAR-009/MAR-024) — No API key, 1 req/s rate limit. Detail fetch now includes `inc=artist-credits+ratings+tags` — tags stored as genres, artist credits mapped to `ProviderArtistCredit`. (13 tests, wiremock)
 
 **Shared HTTP client** (`http_client.rs`): `reqwest::Client` with 30s timeout, rustls TLS, `Mariner/0.1.0` UA. All providers reuse this factory.
 
@@ -219,21 +297,32 @@ blocking Must Fix and is a gate, not part of the weighted score.
 
 Per **ADR-014**: each module owns its struct definition + all typed async functions for that table. No raw SQL outside these files.
 
+**MAR-024 executor parameter change:** Several repo functions now accept `impl sqlx::Executor<'_, Database = sqlx::Sqlite>` instead of `&SqlitePool` for transaction support in the enrichment pipeline. `SqlitePool` implements `Executor`, so existing callers passing `&pool` remain compatible. **Exceptions** (`link_to_season`, `link_to_album`, `album::insert`) remain at `&SqlitePool` because they make multiple DB calls (validate + mutate + read-back) and `impl Executor` is not `Copy` — passing a `&mut Transaction` would be consumed on first use. These need restructuring (e.g., UPDATE...RETURNING) before they can accept a generic executor.
+
+Functions changed to `impl Executor`:
+- `media_metadata::upsert_from_provider`
+- `genre::insert`, `genre::find_by_name_case_insensitive`, `genre::tag_item`
+- `person::insert`, `person::find_by_name_case_insensitive`, `person::credit_as_cast`, `person::credit_as_crew`
+- `tv_show::insert`, `tv_show::find_by_title_and_library`
+- `tv_season::insert`, `tv_season::find_by_show_id_and_season_number`
+- `artist::insert`, `artist::find_by_name_case_insensitive`
+- `album::find_by_artist_id_and_title`
+
 | Module | Key structs | Key functions |
 |--------|------------|---------------|
 | `library.rs` | `Library`, `LibraryType` (Movie/Tv/Music/Other) | `insert`, `find_by_id`, `find_by_name`, `count`, `delete` |
 | `media_item.rs` | `MediaItem` (missing_since: Option<i64>, season_id: Option<i64>, episode_number: Option<i64>, album_id: Option<i64>, track_number: Option<i64>), `MediaItemWithLibrary`, `ScanPreload`, `FindByGenrePaginated`, `FindByPersonPaginated` | `insert`, `find_by_id`, `find_with_library_by_id`, `find_by_library_id_paginated`, `count_by_library_id`, `counts_by_library_ids`, `update_size_mtime`, `mark_missing`, `clear_missing`, `link_to_season`, `link_to_album`, `find_by_season_id`, `find_by_show_id`, `find_by_genre_id_paginated`, `find_by_person_id_paginated`, batch variants, **`search_by_title`**, **`count_search_by_title`** |
-| `media_metadata.rs` | `MediaMetadata`, `UpdateMediaMetadata` | `insert`, `find_by_media_item_id`, `find_optional_by_media_item_id`, `find_by_media_item_ids`, `upsert_from_provider`, `delete` |
+| `media_metadata.rs` | `MediaMetadata` (needs_review: bool — MAR-024), `NewMediaMetadata`, `UpdateMediaMetadata`, `UpsertMetadata` | `insert`, `find_by_media_item_id`, `find_optional_by_media_item_id`, `find_by_media_item_ids`, `upsert_from_provider`, `delete` |
 | `metadata_override.rs` | `MetadataOverride`, `EffectiveMetadata` (title + 4 overridable fields + all non-overridable + has_overrides flag) | `apply_override`, `clear_override`, `effective_metadata`, `effective_metadata_batch` |
 | `user.rs` | `User` (password_hash: PHC/Argon2id) | `insert`, `find_by_id`, `find_by_username`, `update`, `delete` |
 | `collection.rs` | `Collection`, `NewCollection`, `CollectionItem`, `NewCollectionItem` | `insert`, `find_by_id`, `find_by_owner_id`, `update_name`, `delete`, `count_by_owner_id`, `add_item`, `remove_item`, `update_item_position`, `find_items_by_collection_id`, `count_items_by_collection_id`, `reorder_items` |
 | `favorite.rs` | `UserFavorite` | `add` (idempotent — a duplicate (user, item) pair returns the existing row via INSERT OR IGNORE, no error), `remove` (idempotent), `list_for_user` (newest first), `is_favorited` |
-| `tv_show.rs` | `TvShow`, `NewTvShow` | `insert`, `find_by_id`, `find_by_library_id`, `delete` |
-| `tv_season.rs` | `TvSeason`, `NewTvSeason` | `insert`, `find_by_id`, `find_by_show_id`, `delete` |
-| `artist.rs` | `Artist`, `NewArtist` | `insert`, `find_by_id`, `find_by_name`, `delete` |
-| `album.rs` | `Album`, `NewAlbum` | `insert`, `find_by_id`, `find_by_artist_id`, `delete` |
-| `genre.rs` | `Genre`, `NewGenre`, `MediaItemGenre` | `insert`, `find_by_id`, `find_by_name`, `delete`, `tag_item`, `untag_item`, `find_genres_for_item`, `find_item_ids_by_genre`, `count_items_by_genre` |
-| `person.rs` | `Person`, `NewPerson`, `MediaItemCast`, `NewMediaItemCast`, `MediaItemCrew`, `NewMediaItemCrew`, `CastWithPerson`, `CrewWithPerson` | `insert`, `find_by_id`, `find_all`, `find_by_name`, `delete`, `credit_as_cast`, `uncredit_cast`, `credit_as_crew`, `uncredit_crew`, `find_cast_for_item`, `find_crew_for_item`, `find_cast_for_items_batch`, `find_crew_for_items_batch`, `count_credits_by_person`, `count_credits_by_people_batch`, `count_items_by_person` |
+| `tv_show.rs` | `TvShow`, `NewTvShow` | `insert`, `find_by_id`, `find_by_library_id`, `find_by_title_and_library` (MAR-024), `delete` |
+| `tv_season.rs` | `TvSeason`, `NewTvSeason` | `insert`, `find_by_id`, `find_by_show_id`, `find_by_show_id_and_season_number` (MAR-024), `delete` |
+| `artist.rs` | `Artist`, `NewArtist` | `insert`, `find_by_id`, `find_by_name`, `find_by_name_case_insensitive` (MAR-024), `delete` |
+| `album.rs` | `Album`, `NewAlbum` | `insert`, `find_by_id`, `find_by_artist_id`, `find_by_artist_id_and_title` (MAR-024), `delete` |
+| `genre.rs` | `Genre`, `NewGenre`, `MediaItemGenre` | `insert`, `find_by_id`, `find_by_name`, `find_by_name_case_insensitive` (MAR-024), `delete`, `tag_item`, `untag_item`, `find_genres_for_item`, `find_item_ids_by_genre`, `count_items_by_genre` |
+| `person.rs` | `Person`, `NewPerson`, `MediaItemCast`, `NewMediaItemCast`, `MediaItemCrew`, `NewMediaItemCrew`, `CastWithPerson`, `CrewWithPerson` | `insert`, `find_by_id`, `find_all`, `find_by_name`, `find_by_name_case_insensitive` (MAR-024), `delete`, `credit_as_cast`, `uncredit_cast`, `credit_as_crew`, `uncredit_crew`, `find_cast_for_item`, `find_crew_for_item`, `find_cast_for_items_batch`, `find_crew_for_items_batch`, `count_credits_by_person`, `count_credits_by_people_batch`, `count_items_by_person` |
 | `technical_info.rs` | `MediaTechnicalInfo`, `MediaAudioTrack`, `MediaSubtitleTrack` | `store_probe_result`, `find_optional_by_media_item_id`, `find_audio_tracks_by_media_item_id`, `find_subtitle_tracks_by_media_item_id` |
 
 **Override layering rule:** effective = override_value OR provider_value OR NULL, field by field. Provider data is never mutated — verified by `metadata_override_does_not_destroy_provider_values` integration test.

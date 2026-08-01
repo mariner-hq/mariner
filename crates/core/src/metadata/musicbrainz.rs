@@ -42,7 +42,8 @@ use tokio::sync::Mutex;
 
 use super::http_client::{build_http_client, HttpClient};
 use crate::metadata::{
-    MetadataProvider, ProviderError, ProviderMediaType, ProviderMetadata, ProviderSearchResult,
+    MetadataProvider, ProviderArtistCredit, ProviderError, ProviderGenre, ProviderMediaType,
+    ProviderMetadata, ProviderSearchResult,
 };
 use crate::models::LibraryType;
 
@@ -130,6 +131,9 @@ struct MbReleaseGroupDetail {
     /// User ratings (if any).
     #[serde(default)]
     rating: Option<MbRating>,
+    /// User-contributed tags (freeform genre labels).
+    #[serde(default)]
+    tags: Vec<MbTag>,
 }
 
 /// Rating information from a release-group detail.
@@ -141,6 +145,14 @@ struct MbRating {
     /// Number of votes the rating is based on.
     #[serde(rename = "votes-count", default)]
     votes_count: Option<i32>,
+}
+
+/// A tag on a MusicBrainz entity (user-contributed freeform labels).
+#[derive(Debug, Deserialize)]
+struct MbTag {
+    /// Tag display name (e.g. "rock", "electronic").
+    #[serde(default)]
+    name: Option<String>,
 }
 
 // ---------------------------------------------------------------------------
@@ -381,7 +393,7 @@ impl MetadataProvider for MusicBrainzProvider {
         let detail: MbReleaseGroupDetail = self
             .get_json(
                 &format!("release-group/{mbid}"),
-                &[("inc", "artist-credits+ratings")],
+                &[("inc", "artist-credits+ratings+tags")],
             )
             .await
             .map_err(|e| match e {
@@ -400,6 +412,29 @@ impl MetadataProvider for MusicBrainzProvider {
             None => (None, None),
         };
 
+        let artist_credits: Vec<ProviderArtistCredit> = detail
+            .artist_credit
+            .iter()
+            .filter_map(|a| {
+                a.name.as_ref().map(|name| ProviderArtistCredit {
+                    provider_id: None,
+                    name: name.clone(),
+                    sort_name: None,
+                })
+            })
+            .collect();
+
+        let genres: Vec<ProviderGenre> = detail
+            .tags
+            .into_iter()
+            .filter_map(|t| {
+                t.name.map(|name| ProviderGenre {
+                    provider_id: None,
+                    name,
+                })
+            })
+            .collect();
+
         Ok(ProviderMetadata {
             provider_id: provider_id.to_string(),
             title,
@@ -412,9 +447,12 @@ impl MetadataProvider for MusicBrainzProvider {
             release_date: detail.first_release_date,
             vote_average,
             vote_count,
-            // MusicBrainz has no content-rating field (only user vote ratings,
-            // which map to vote_average/vote_count above).
             content_rating: None,
+            genres,
+            cast: vec![],
+            crew: vec![],
+            seasons: vec![],
+            artist_credits,
         })
     }
 }

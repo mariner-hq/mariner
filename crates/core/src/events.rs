@@ -131,6 +131,41 @@ impl DomainEvent for ItemMetadataUpdated {
     }
 }
 
+/// Emitted periodically during a bulk enrichment run (MAR-024).
+///
+/// Subscribers (logging, metrics, UI) receive progress updates without
+/// polling. Published every N items (N=1 for small libraries, N=100 for large).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BulkEnrichmentProgress {
+    /// The library being enriched.
+    pub library_id: LibraryId,
+    /// Items processed so far.
+    pub done: u64,
+    /// Total items to process.
+    pub total: u64,
+    /// Items successfully enriched in this run.
+    pub enriched: u64,
+    /// Items skipped (already had metadata with needs_review=false).
+    pub skipped: u64,
+    /// Items that failed enrichment.
+    pub failed: u64,
+}
+
+impl BulkEnrichmentProgress {
+    /// Stable event name for subscribers.
+    pub const EVENT_NAME: &'static str = "enrichment.progress";
+}
+
+impl DomainEvent for BulkEnrichmentProgress {
+    fn event_name(&self) -> &'static str {
+        Self::EVENT_NAME
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
@@ -207,6 +242,7 @@ mod tests {
     fn event_names_are_stable() {
         assert_eq!(LibraryScanned::EVENT_NAME, "library.scanned");
         assert_eq!(ItemMetadataUpdated::EVENT_NAME, "item.metadata_updated");
+        assert_eq!(BulkEnrichmentProgress::EVENT_NAME, "enrichment.progress");
         assert_eq!(scanned_event().event_name(), "library.scanned");
         assert_eq!(
             ItemMetadataUpdated {

@@ -7,6 +7,7 @@
 //! represents exactly one business capability (ADR-027).
 
 pub mod browse;
+pub mod enrichment;
 pub mod error;
 pub mod genre;
 pub mod library;
@@ -14,6 +15,9 @@ pub mod person;
 pub mod search;
 
 pub use browse::{BrowseService, EnrichedItem, PaginatedItemsResult};
+pub use enrichment::{
+    EnrichmentError, EnrichmentFailure, EnrichmentQueue, EnrichmentReport, EnrichmentService,
+};
 pub use error::ServiceError;
 pub use genre::{GenreService, GenreWithCount};
 pub use library::{LibraryService, LibraryWithCount};
