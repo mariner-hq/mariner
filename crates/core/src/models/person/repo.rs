@@ -83,6 +83,110 @@ pub async fn find_by_name_case_insensitive(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
+/// Find persons by exact names (case-sensitive, used after normalize_name).
+/// Returns only the persons that exist — missing names are silently omitted.
+pub async fn find_by_names(
+    executor: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
+    names: &[String],
+) -> Result<Vec<Person>, ModelError> {
+    if names.is_empty() {
+        return Ok(vec![]);
+    }
+    use sqlx::QueryBuilder;
+    let mut qb = QueryBuilder::<sqlx::Sqlite>::new(
+        "SELECT id, name, provider_id, headshot_url, created_at, updated_at FROM people WHERE name IN ("
+    );
+    let mut separated = qb.separated(",");
+    for name in names {
+        separated.push_bind(name);
+    }
+    separated.push_unseparated(")");
+    qb.build_query_as::<Person>()
+        .fetch_all(executor)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
+/// Insert multiple persons in a single query. Returns all inserted rows with
+/// their generated IDs. Caller must ensure no name conflicts (SQLite has no
+/// UNIQUE on people.name, but duplicate names are undesirable).
+pub async fn insert_batch(
+    executor: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
+    persons: &[NewPerson],
+) -> Result<Vec<Person>, ModelError> {
+    if persons.is_empty() {
+        return Ok(vec![]);
+    }
+    use sqlx::QueryBuilder;
+    let mut qb = QueryBuilder::<sqlx::Sqlite>::new(
+        "INSERT INTO people (name, provider_id, headshot_url, created_at, updated_at) ",
+    );
+    qb.push_values(persons.iter(), |mut b, p| {
+        b.push_bind(&p.name);
+        b.push_bind(&p.provider_id);
+        b.push_bind(&p.headshot_url);
+        b.push_bind(p.created_at);
+        b.push_bind(p.updated_at);
+    });
+    qb.push(" RETURNING id, name, provider_id, headshot_url, created_at, updated_at");
+    qb.build_query_as::<Person>()
+        .fetch_all(executor)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
+/// Credit multiple persons as cast in a single query.
+/// Validation (non-negative billing_order) is assumed done by caller.
+pub async fn credit_as_cast_batch(
+    executor: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
+    credits: &[NewMediaItemCast],
+) -> Result<(), ModelError> {
+    if credits.is_empty() {
+        return Ok(());
+    }
+    use sqlx::QueryBuilder;
+    let mut qb = QueryBuilder::<sqlx::Sqlite>::new(
+        "INSERT INTO media_item_cast (media_item_id, person_id, character_name, billing_order, created_at) "
+    );
+    qb.push_values(credits.iter(), |mut b, c| {
+        b.push_bind(c.media_item_id);
+        b.push_bind(c.person_id);
+        b.push_bind(&c.character_name);
+        b.push_bind(c.billing_order);
+        b.push_bind(c.created_at);
+    });
+    qb.build()
+        .execute(executor)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    Ok(())
+}
+
+/// Credit multiple persons as crew in a single query.
+pub async fn credit_as_crew_batch(
+    executor: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
+    credits: &[NewMediaItemCrew],
+) -> Result<(), ModelError> {
+    if credits.is_empty() {
+        return Ok(());
+    }
+    use sqlx::QueryBuilder;
+    let mut qb = QueryBuilder::<sqlx::Sqlite>::new(
+        "INSERT INTO media_item_crew (media_item_id, person_id, job, created_at) ",
+    );
+    qb.push_values(credits.iter(), |mut b, c| {
+        b.push_bind(c.media_item_id);
+        b.push_bind(c.person_id);
+        b.push_bind(&c.job);
+        b.push_bind(c.created_at);
+    });
+    qb.build()
+        .execute(executor)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    Ok(())
+}
+
 /// Delete a person by their id.
 ///
 /// Cast and crew credits in `media_item_cast` and `media_item_crew` are

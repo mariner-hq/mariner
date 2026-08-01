@@ -1,6 +1,6 @@
 # Mariner — Architecture
 
-Last updated: 2026-07-31
+Last updated: 2026-08-01
 
 ---
 
@@ -67,7 +67,7 @@ graph TD
     end
 
     subgraph "crates/mariner-bench — benchmarks"
-        BENCH[Scan throughput tool]
+        BENCH[Scan + enrichment<br/>throughput tool]
     end
 
     MAIN --> CONFIG
@@ -88,6 +88,8 @@ graph TD
     PROVIDERS --> MODELS
     BENCH --> SCANNER
     BENCH --> MODELS
+    BENCH --> SERVICES
+    BENCH --> PROVIDERS
 
     style MAIN fill:#4a90d9,color:#fff
     style DB fill:#4a90d9,color:#fff
@@ -484,6 +486,17 @@ Key architectural decisions:
   `find_enrichable_by_library_id` (LEFT JOIN SQL pushdown), processes each
   with a 120s per-item timeout, `Arc<AtomicBool>` cancellation, and publishes
   `BulkEnrichmentProgress` domain events per interval.
+- **Batch write optimisation (2026-08-01):** Genre, cast, and crew write helpers
+  use batch repository operations (`find_by_names`, `insert_batch`,
+  `tag_items_batch`, `credit_as_cast_batch`, `credit_as_crew_batch`) via
+  `sqlx::QueryBuilder`. Each helper reduces to 4 queries regardless of entity
+  count: DELETE clear + SELECT lookup + INSERT batch (new entities) + INSERT
+  batch (junction rows). For a typical TMDb response (15 cast + 5 crew + 3
+  genres), this replaces ~50 sequential queries with 4.
+- **Benchmark integration (2026-08-01):** `crates/mariner-bench` now supports
+  `--enrich` (stub mode for pipeline overhead) and `--enrich --live` (real
+  providers) with live progress via `BulkEnrichmentProgress` subscriber.
+  See `docs/benchmarks.md` for recorded runs and methodology.
 - **Provider fallback correctness:** TVDb→TMDb fallback only activates on
   `NotFound`/empty results, NOT on `ProviderFailure` (network errors).
   Verified by `tv_fallback_does_not_trigger_on_provider_failure` test.

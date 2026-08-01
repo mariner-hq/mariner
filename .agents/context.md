@@ -167,10 +167,23 @@ freshly-scanned media items into fully-populated ones. Key design points:
 - **Case-insensitive name matching:** Genre, artist, and person lookups use
   `LOWER(name) = LOWER(?)` via new `find_by_name_case_insensitive` repo
   functions. Names are stored in lowercase for consistency across providers.
-- **Known deferred:** N+1 write queries in genre/cast/crew helpers (blocked on
-  `impl Executor` ownership for batch lookups — `sqlx::QueryBuilder` approach
-  documented in plan Section 16). No `movie_no_extension_returns_none` test
-  (trivial — `file_stem()` returns `None`).
+- **Batch write helpers (2026-08-01):** `write_genres_in_tx`, `write_cast_in_tx`,
+  and `write_crew_in_tx` use batch repository operations (`find_by_names`,
+  `insert_batch`, `tag_items_batch`, `credit_as_cast_batch`,
+  `credit_as_crew_batch`) to reduce N writes to 4 queries: 1 DELETE clear +
+  1 SELECT lookup + 1 INSERT batch (new entities) + 1 INSERT batch (junction
+  rows). Empty inputs short-circuit to a no-op.
+- **Provider routing fix (2026-08-01):** TV fallback no longer inspects
+  `provider_id` strings to decide which provider to call for details; the
+  search path (primary vs. fallback) tracks the correct provider reference
+  directly.
+- **NotFoundProvider (2026-08-01):** Extracted from `crates/mariner/src/main.rs`
+  into `crates/core/src/metadata/not_found.rs` as a reusable public type,
+  available to both the binary crate and the benchmark harness.
+- **Benchmark enrichment (2026-08-01):** `crates/mariner-bench/` gained
+  `--enrich` (run enrichment after scanning) and `--live` (use real
+  providers instead of StubProvider) flags. Default mode uses StubProvider
+  with zero network cost for pipeline-overhead measurement.
 
 **Filename parser (MAR-024, 2026-08-01):** `crates/core/src/filename_parser.rs` —
 `parse_filename(path, library_type)` extracts a searchable query from media
@@ -333,7 +346,7 @@ Functions changed to `impl Executor`:
 | `artist.rs` | `Artist`, `NewArtist` | `insert`, `find_by_id`, `find_by_name`, `find_by_name_case_insensitive` (MAR-024), `delete` |
 | `album.rs` | `Album`, `NewAlbum` | `insert`, `find_by_id`, `find_by_artist_id`, `find_by_artist_id_and_title` (MAR-024), `delete` |
 | `genre.rs` | `Genre`, `NewGenre`, `MediaItemGenre` | `insert`, `find_by_id`, `find_by_name`, `find_by_name_case_insensitive` (MAR-024), `delete`, `tag_item`, `untag_item`, `find_genres_for_item`, `find_item_ids_by_genre`, `count_items_by_genre` |
-| `person.rs` | `Person`, `NewPerson`, `MediaItemCast`, `NewMediaItemCast`, `MediaItemCrew`, `NewMediaItemCrew`, `CastWithPerson`, `CrewWithPerson` | `insert`, `find_by_id`, `find_all`, `find_by_name`, `find_by_name_case_insensitive` (MAR-024), `delete`, `credit_as_cast`, `uncredit_cast`, `credit_as_crew`, `uncredit_crew`, `find_cast_for_item`, `find_crew_for_item`, `find_cast_for_items_batch`, `find_crew_for_items_batch`, `count_credits_by_person`, `count_credits_by_people_batch`, `count_items_by_person` |
+| `person.rs` | `Person`, `NewPerson`, `MediaItemCast`, `NewMediaItemCast`, `MediaItemCrew`, `NewMediaItemCrew`, `CastWithPerson`, `CrewWithPerson` | `insert`, `find_by_id`, `find_all`, `find_by_name`, `find_by_name_case_insensitive` (MAR-024), `find_by_names`, `insert_batch`, `delete`, `credit_as_cast`, `credit_as_cast_batch`, `uncredit_cast`, `credit_as_crew`, `credit_as_crew_batch`, `uncredit_crew`, `find_cast_for_item`, `find_crew_for_item`, `find_cast_for_items_batch`, `find_crew_for_items_batch`, `count_credits_by_person`, `count_credits_by_people_batch`, `count_items_by_person` |
 | `technical_info.rs` | `MediaTechnicalInfo`, `MediaAudioTrack`, `MediaSubtitleTrack` | `store_probe_result`, `find_optional_by_media_item_id`, `find_audio_tracks_by_media_item_id`, `find_subtitle_tracks_by_media_item_id` |
 
 **Override layering rule:** effective = override_value OR provider_value OR NULL, field by field. Provider data is never mutated — verified by `metadata_override_does_not_destroy_provider_values` integration test.

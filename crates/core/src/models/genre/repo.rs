@@ -79,6 +79,79 @@ pub async fn find_by_name_case_insensitive(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
+/// Find genres by exact names (case-sensitive, used after normalize_name).
+/// Returns only the genres that exist — missing names are silently omitted.
+pub async fn find_by_names(
+    executor: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
+    names: &[String],
+) -> Result<Vec<Genre>, ModelError> {
+    if names.is_empty() {
+        return Ok(vec![]);
+    }
+    use sqlx::QueryBuilder;
+    let mut qb = QueryBuilder::<sqlx::Sqlite>::new(
+        "SELECT id, name, created_at, updated_at FROM genres WHERE name IN (",
+    );
+    let mut separated = qb.separated(",");
+    for name in names {
+        separated.push_bind(name);
+    }
+    separated.push_unseparated(")");
+    qb.build_query_as::<Genre>()
+        .fetch_all(executor)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
+/// Insert multiple genres in a single query. Returns all inserted rows with
+/// their generated IDs. Caller must ensure names are unique (no UNIQUE violations).
+pub async fn insert_batch(
+    executor: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
+    genres: &[NewGenre],
+) -> Result<Vec<Genre>, ModelError> {
+    if genres.is_empty() {
+        return Ok(vec![]);
+    }
+    use sqlx::QueryBuilder;
+    let mut qb =
+        QueryBuilder::<sqlx::Sqlite>::new("INSERT INTO genres (name, created_at, updated_at) ");
+    qb.push_values(genres.iter(), |mut b, g| {
+        b.push_bind(&g.name);
+        b.push_bind(g.created_at);
+        b.push_bind(g.updated_at);
+    });
+    qb.push(" RETURNING id, name, created_at, updated_at");
+    qb.build_query_as::<Genre>()
+        .fetch_all(executor)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
+/// Tag multiple media items with genres in a single query. Caller must
+/// ensure no duplicate (media_item_id, genre_id) pairs.
+pub async fn tag_items_batch(
+    executor: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
+    tags: &[NewMediaItemGenre],
+) -> Result<(), ModelError> {
+    if tags.is_empty() {
+        return Ok(());
+    }
+    use sqlx::QueryBuilder;
+    let mut qb = QueryBuilder::<sqlx::Sqlite>::new(
+        "INSERT INTO media_item_genres (media_item_id, genre_id, created_at) ",
+    );
+    qb.push_values(tags.iter(), |mut b, t| {
+        b.push_bind(t.media_item_id);
+        b.push_bind(t.genre_id);
+        b.push_bind(t.created_at);
+    });
+    qb.build()
+        .execute(executor)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    Ok(())
+}
+
 /// Delete a genre by its id.
 ///
 /// Genre tags in `media_item_genres` are cascade-deleted automatically

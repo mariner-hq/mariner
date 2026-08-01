@@ -5,7 +5,7 @@
 //! This is the central use case of MAR-024, wired as a distinct operation
 //! (not auto-chained to scanning per the task's design decision).
 
-use crate::domain::{ItemId, LibraryId};
+use crate::domain::{GenreId, ItemId, LibraryId, PersonId};
 use crate::events::{BulkEnrichmentProgress, EventBus, ItemMetadataUpdated};
 use crate::filename_parser::{self, ParsedFilename};
 use crate::metadata::{
@@ -18,6 +18,7 @@ use crate::models::person::{self, NewMediaItemCast, NewMediaItemCrew, NewPerson}
 use crate::models::{self, album, artist, tv_season, tv_show, LibraryType, ModelError};
 use crate::probe::{self, ProbeError};
 use sqlx::SqlitePool;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -463,33 +464,31 @@ impl EnrichmentService {
             }
             LibraryType::Tv => {
                 // TVDb first, fallback to TMDb on NotFound.
-                let result = match self
+                // Track which provider produced the result so fetch_details
+                // routes to the correct one without parsing provider_id strings.
+                let (result, detail_provider): (_, &Arc<dyn MetadataProvider>) = match self
                     .tv_primary_provider
                     .search(&parsed.title, library_type)
                     .await
                 {
-                    Ok(results) if !results.is_empty() => self.select_best(results, parsed)?,
+                    Ok(results) if !results.is_empty() => (
+                        self.select_best(results, parsed)?,
+                        &self.tv_primary_provider,
+                    ),
                     Ok(_) | Err(ProviderError::NotFound(_)) => {
                         // Fallback to TMDb.
                         let fallback_results = self
                             .tv_fallback_provider
                             .search(&parsed.title, library_type)
                             .await?;
-
-                        self.select_best(fallback_results, parsed)?
+                        (
+                            self.select_best(fallback_results, parsed)?,
+                            &self.tv_fallback_provider,
+                        )
                     }
                     Err(e) => return Err(EnrichmentError::Provider(e)),
                 };
-                // Determine which provider to use for details based on result's provider_id prefix.
-                let meta = if result.provider_id.starts_with("tvdb-") {
-                    self.tv_primary_provider
-                        .fetch_details(&result.provider_id)
-                        .await?
-                } else {
-                    self.tv_fallback_provider
-                        .fetch_details(&result.provider_id)
-                        .await?
-                };
+                let meta = detail_provider.fetch_details(&result.provider_id).await?;
                 Ok((meta, result.needs_review))
             }
             LibraryType::Music => {
@@ -728,34 +727,59 @@ impl EnrichmentService {
         // entries from accumulating across re-enrichment runs.
         genre::clear_genres_for_item(&mut **tx, item_id).await?;
 
-        let now = crate::util::now_secs()?;
-        for genre in genres {
-            let name = normalize_name(&genre.name);
-            let genre_record = match genre::find_by_name_case_insensitive(&mut **tx, &name).await? {
-                Some(g) => g,
-                None => {
-                    genre::insert(
-                        &mut **tx,
-                        &NewGenre {
-                            name,
-                            created_at: now,
-                            updated_at: now,
-                        },
-                    )
-                    .await?
-                }
-            };
-
-            genre::tag_item(
-                &mut **tx,
-                &NewMediaItemGenre {
-                    media_item_id: item_id,
-                    genre_id: genre_record.id,
-                    created_at: now,
-                },
-            )
-            .await?;
+        if genres.is_empty() {
+            return Ok(());
         }
+
+        let now = crate::util::now_secs()?;
+
+        // Normalize and deduplicate names.
+        let names: Vec<String> = genres
+            .iter()
+            .map(|g| normalize_name(&g.name))
+            .collect::<HashSet<_>>()
+            .into_iter()
+            .collect();
+
+        // 1. Batch-lookup existing genres by exact (lowercase) name.
+        let existing = genre::find_by_names(&mut **tx, &names).await?;
+        let existing_map: HashMap<&str, GenreId> =
+            existing.iter().map(|g| (g.name.as_str(), g.id)).collect();
+
+        // 2. Determine which are new and batch-insert them.
+        let new_names: Vec<&String> = names
+            .iter()
+            .filter(|n| !existing_map.contains_key(n.as_str()))
+            .collect();
+
+        let mut all_genre_ids: Vec<GenreId> = existing.iter().map(|g| g.id).collect();
+
+        if !new_names.is_empty() {
+            let new_genres: Vec<NewGenre> = new_names
+                .iter()
+                .map(|name| NewGenre {
+                    name: (*name).clone(),
+                    created_at: now,
+                    updated_at: now,
+                })
+                .collect();
+            let inserted = genre::insert_batch(&mut **tx, &new_genres).await?;
+            all_genre_ids.extend(inserted.iter().map(|g| g.id));
+        }
+
+        // 3. Batch-tag the item with all genre IDs in one query.
+        if !all_genre_ids.is_empty() {
+            let tags: Vec<NewMediaItemGenre> = all_genre_ids
+                .iter()
+                .map(|genre_id| NewMediaItemGenre {
+                    media_item_id: item_id,
+                    genre_id: *genre_id,
+                    created_at: now,
+                })
+                .collect();
+            genre::tag_items_batch(&mut **tx, &tags).await?;
+        }
+
         Ok(())
     }
 
@@ -768,38 +792,76 @@ impl EnrichmentService {
         // Clear old cast credits before writing new ones.
         person::clear_cast_for_item(&mut **tx, item_id).await?;
 
-        let now = crate::util::now_secs()?;
-        for member in cast {
-            let name = normalize_name(&member.name);
-            let person = match person::find_by_name_case_insensitive(&mut **tx, &name).await? {
-                Some(p) => p,
-                None => {
-                    person::insert(
-                        &mut **tx,
-                        &NewPerson {
-                            name,
-                            provider_id: member.provider_id.clone(),
-                            headshot_url: member.image_url.clone(),
-                            created_at: now,
-                            updated_at: now,
-                        },
-                    )
-                    .await?
-                }
-            };
+        if cast.is_empty() {
+            return Ok(());
+        }
 
-            person::credit_as_cast(
-                &mut **tx,
-                &NewMediaItemCast {
+        let now = crate::util::now_secs()?;
+
+        // Normalize and deduplicate person names.
+        let names: Vec<String> = cast
+            .iter()
+            .map(|m| normalize_name(&m.name))
+            .collect::<HashSet<_>>()
+            .into_iter()
+            .collect();
+
+        // 1. Batch-lookup existing persons.
+        let existing = person::find_by_names(&mut **tx, &names).await?;
+        let existing_map: HashMap<&str, PersonId> =
+            existing.iter().map(|p| (p.name.as_str(), p.id)).collect();
+
+        // 2. Determine which are new and batch-insert them.
+        let new_names: Vec<&String> = names
+            .iter()
+            .filter(|n| !existing_map.contains_key(n.as_str()))
+            .collect();
+
+        let mut all_person_ids: HashMap<String, PersonId> =
+            existing.iter().map(|p| (p.name.clone(), p.id)).collect();
+
+        if !new_names.is_empty() {
+            let new_persons: Vec<NewPerson> = new_names
+                .iter()
+                .map(|name| NewPerson {
+                    name: (*name).clone(),
+                    provider_id: cast
+                        .iter()
+                        .find(|m| normalize_name(&m.name) == **name)
+                        .and_then(|m| m.provider_id.clone()),
+                    headshot_url: cast
+                        .iter()
+                        .find(|m| normalize_name(&m.name) == **name)
+                        .and_then(|m| m.image_url.clone()),
+                    created_at: now,
+                    updated_at: now,
+                })
+                .collect();
+            let inserted = person::insert_batch(&mut **tx, &new_persons).await?;
+            for p in inserted {
+                all_person_ids.insert(p.name.clone(), p.id);
+            }
+        }
+
+        // 3. Batch-credit all cast members in one query.
+        let credits: Vec<NewMediaItemCast> = cast
+            .iter()
+            .filter_map(|member| {
+                let name = normalize_name(&member.name);
+                all_person_ids.get(&name).map(|person_id| NewMediaItemCast {
                     media_item_id: item_id,
-                    person_id: person.id,
+                    person_id: *person_id,
                     character_name: member.character.clone(),
                     billing_order: member.order,
                     created_at: now,
-                },
-            )
-            .await?;
+                })
+            })
+            .collect();
+
+        if !credits.is_empty() {
+            person::credit_as_cast_batch(&mut **tx, &credits).await?;
         }
+
         Ok(())
     }
 
@@ -812,37 +874,75 @@ impl EnrichmentService {
         // Clear old crew credits before writing new ones.
         person::clear_crew_for_item(&mut **tx, item_id).await?;
 
-        let now = crate::util::now_secs()?;
-        for member in crew {
-            let name = normalize_name(&member.name);
-            let person = match person::find_by_name_case_insensitive(&mut **tx, &name).await? {
-                Some(p) => p,
-                None => {
-                    person::insert(
-                        &mut **tx,
-                        &NewPerson {
-                            name,
-                            provider_id: member.provider_id.clone(),
-                            headshot_url: member.image_url.clone(),
-                            created_at: now,
-                            updated_at: now,
-                        },
-                    )
-                    .await?
-                }
-            };
+        if crew.is_empty() {
+            return Ok(());
+        }
 
-            person::credit_as_crew(
-                &mut **tx,
-                &NewMediaItemCrew {
+        let now = crate::util::now_secs()?;
+
+        // Normalize and deduplicate person names.
+        let names: Vec<String> = crew
+            .iter()
+            .map(|m| normalize_name(&m.name))
+            .collect::<HashSet<_>>()
+            .into_iter()
+            .collect();
+
+        // 1. Batch-lookup existing persons.
+        let existing = person::find_by_names(&mut **tx, &names).await?;
+        let existing_map: HashMap<&str, PersonId> =
+            existing.iter().map(|p| (p.name.as_str(), p.id)).collect();
+
+        // 2. Determine which are new and batch-insert them.
+        let new_names: Vec<&String> = names
+            .iter()
+            .filter(|n| !existing_map.contains_key(n.as_str()))
+            .collect();
+
+        let mut all_person_ids: HashMap<String, PersonId> =
+            existing.iter().map(|p| (p.name.clone(), p.id)).collect();
+
+        if !new_names.is_empty() {
+            let new_persons: Vec<NewPerson> = new_names
+                .iter()
+                .map(|name| NewPerson {
+                    name: (*name).clone(),
+                    provider_id: crew
+                        .iter()
+                        .find(|m| normalize_name(&m.name) == **name)
+                        .and_then(|m| m.provider_id.clone()),
+                    headshot_url: crew
+                        .iter()
+                        .find(|m| normalize_name(&m.name) == **name)
+                        .and_then(|m| m.image_url.clone()),
+                    created_at: now,
+                    updated_at: now,
+                })
+                .collect();
+            let inserted = person::insert_batch(&mut **tx, &new_persons).await?;
+            for p in inserted {
+                all_person_ids.insert(p.name.clone(), p.id);
+            }
+        }
+
+        // 3. Batch-credit all crew members in one query.
+        let credits: Vec<NewMediaItemCrew> = crew
+            .iter()
+            .filter_map(|member| {
+                let name = normalize_name(&member.name);
+                all_person_ids.get(&name).map(|person_id| NewMediaItemCrew {
                     media_item_id: item_id,
-                    person_id: person.id,
+                    person_id: *person_id,
                     job: member.job.clone(),
                     created_at: now,
-                },
-            )
-            .await?;
+                })
+            })
+            .collect();
+
+        if !credits.is_empty() {
+            person::credit_as_crew_batch(&mut **tx, &credits).await?;
         }
+
         Ok(())
     }
 

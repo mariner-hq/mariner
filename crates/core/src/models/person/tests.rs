@@ -1299,3 +1299,170 @@ async fn count_items_by_person_deduplicates_cast_and_crew() {
         .expect("count");
     assert_eq!(count, 1);
 }
+
+// ---------------------------------------------------------------------------
+// Batch operations (MAR-024 post-task efficiency)
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn find_by_names_returns_existing_persons() {
+    let pool = test_pool().await;
+    let t = now();
+
+    let _p1 = insert(
+        &pool,
+        &NewPerson {
+            name: "alice".into(),
+            provider_id: None,
+            headshot_url: None,
+            created_at: t,
+            updated_at: t,
+        },
+    )
+    .await
+    .expect("insert alice");
+
+    let _p2 = insert(
+        &pool,
+        &NewPerson {
+            name: "bob".into(),
+            provider_id: Some("bob-1".into()),
+            headshot_url: Some("bob.jpg".into()),
+            created_at: t,
+            updated_at: t,
+        },
+    )
+    .await
+    .expect("insert bob");
+
+    let names: Vec<String> = vec!["alice".into(), "charlie".into(), "bob".into()];
+    let found = find_by_names(&pool, &names).await.expect("batch lookup");
+
+    assert_eq!(found.len(), 2);
+    let found_names: Vec<&str> = found.iter().map(|p| p.name.as_str()).collect();
+    assert!(found_names.contains(&"alice"));
+    assert!(found_names.contains(&"bob"));
+    assert!(!found_names.contains(&"charlie"));
+
+    // Verify bob's optional fields round-trip.
+    let bob = found.iter().find(|p| p.name == "bob").unwrap();
+    assert_eq!(bob.provider_id.as_deref(), Some("bob-1"));
+    assert_eq!(bob.headshot_url.as_deref(), Some("bob.jpg"));
+}
+
+#[tokio::test]
+async fn find_by_names_empty_input_returns_empty() {
+    let pool = test_pool().await;
+    let found = find_by_names(&pool, &[]).await.expect("empty lookup");
+    assert!(found.is_empty());
+}
+
+#[tokio::test]
+async fn insert_batch_creates_multiple_persons() {
+    let pool = test_pool().await;
+    let t = now();
+
+    let persons = vec![
+        NewPerson {
+            name: "dave".into(),
+            provider_id: None,
+            headshot_url: None,
+            created_at: t,
+            updated_at: t,
+        },
+        NewPerson {
+            name: "eve".into(),
+            provider_id: Some("eve-1".into()),
+            headshot_url: None,
+            created_at: t,
+            updated_at: t,
+        },
+    ];
+
+    let inserted = insert_batch(&pool, &persons).await.expect("batch insert");
+    assert_eq!(inserted.len(), 2);
+
+    let found = find_by_names(&pool, &["dave".into(), "eve".into()])
+        .await
+        .expect("verify");
+    assert_eq!(found.len(), 2);
+}
+
+#[tokio::test]
+async fn insert_batch_empty_input_returns_empty() {
+    let pool = test_pool().await;
+    let inserted = insert_batch(&pool, &[]).await.expect("empty batch");
+    assert!(inserted.is_empty());
+}
+
+#[tokio::test]
+async fn cast_and_crew_batch_credits_work() {
+    let pool = test_pool().await;
+    let t = now();
+
+    let lib = insert_test_library(&pool).await;
+    let item = insert_test_item(&pool, lib.id, "/test/batch_credit.mkv").await;
+
+    // Insert persons first.
+    let person = insert(
+        &pool,
+        &NewPerson {
+            name: "actor1".into(),
+            provider_id: None,
+            headshot_url: None,
+            created_at: t,
+            updated_at: t,
+        },
+    )
+    .await
+    .expect("insert person");
+
+    // Batch cast credit.
+    let cast_credits = vec![NewMediaItemCast {
+        media_item_id: item.id,
+        person_id: person.id,
+        character_name: Some("Hero".into()),
+        billing_order: Some(0),
+        created_at: t,
+    }];
+    credit_as_cast_batch(&pool, &cast_credits)
+        .await
+        .expect("batch cast");
+
+    // Batch crew credit.
+    let crew_credits = vec![NewMediaItemCrew {
+        media_item_id: item.id,
+        person_id: person.id,
+        job: "Director".into(),
+        created_at: t,
+    }];
+    credit_as_crew_batch(&pool, &crew_credits)
+        .await
+        .expect("batch crew");
+
+    // Verify cast.
+    let cast = find_cast_for_item(&pool, item.id).await.expect("find cast");
+    assert_eq!(cast.len(), 1);
+    assert_eq!(cast[0].character_name.as_deref(), Some("Hero"));
+
+    // Verify crew.
+    let crew = find_crew_for_item(&pool, item.id).await.expect("find crew");
+    assert_eq!(crew.len(), 1);
+    assert_eq!(crew[0].job, "Director");
+}
+
+#[tokio::test]
+async fn cast_batch_empty_input_is_noop() {
+    let pool = test_pool().await;
+    credit_as_cast_batch(&pool, &[])
+        .await
+        .expect("empty cast batch");
+}
+
+#[tokio::test]
+async fn crew_batch_empty_input_is_noop() {
+    let pool = test_pool().await;
+    credit_as_crew_batch(&pool, &[])
+        .await
+        .expect("empty crew batch");
+}

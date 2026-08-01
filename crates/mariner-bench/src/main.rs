@@ -9,17 +9,26 @@
 //!   -t, --tv PATH        TV library root path (repeatable, overrides config)
 //!   -u, --music PATH     Music library root path (repeatable, overrides config)
 //!   -d, --db PATH        Database file path (overrides config)
+//!   -e, --enrich         Run metadata enrichment after scanning (uses StubProvider
+//!                         by default; add --live for real providers)
+//!   -l, --live           Use real metadata providers (TMDb, TVDb, MusicBrainz)
+//!                         instead of the stub. Requires valid config/API keys.
 //!
 //! If no --movies/--tv/--music flags are given, the tool falls back to
 //! `config.libraries` (plain paths, treated as Movie type).
 
 use mariner_core::config::Config;
 use mariner_core::domain::LibraryId;
+use mariner_core::events::{BulkEnrichmentProgress, DomainEvent, EventBus, EventSubscriber};
+use mariner_core::metadata::{MetadataProvider, NotFoundProvider, StubProvider};
 use mariner_core::models::{self, library, media_item, Library, LibraryType, NewLibrary};
 use mariner_core::scanner::{ScanError, ScanReport, ScannerService};
+use mariner_core::services::EnrichmentService;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use sqlx::SqlitePool;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
 use std::time::Instant;
 
 // ---------------------------------------------------------------------------
@@ -33,6 +42,8 @@ struct Args {
     tv: Vec<PathBuf>,
     music: Vec<PathBuf>,
     db_path: Option<PathBuf>,
+    enrich: bool,
+    live: bool,
 }
 
 fn parse_args() -> Args {
@@ -42,6 +53,8 @@ fn parse_args() -> Args {
     let mut tv = Vec::new();
     let mut music = Vec::new();
     let mut db_path = None;
+    let mut enrich = false;
+    let mut live = false;
 
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -66,6 +79,12 @@ fn parse_args() -> Args {
             "-d" | "--db" => {
                 db_path = args.next().map(PathBuf::from);
             }
+            "-e" | "--enrich" => {
+                enrich = true;
+            }
+            "-l" | "--live" => {
+                live = true;
+            }
             other => {
                 eprintln!("  WARN  Unknown flag: {other}");
             }
@@ -78,6 +97,8 @@ fn parse_args() -> Args {
         tv,
         music,
         db_path,
+        enrich,
+        live,
     }
 }
 
@@ -423,6 +444,115 @@ fn validate_library_paths(targets: &[LibraryTarget]) -> bool {
 }
 
 // ---------------------------------------------------------------------------
+// Enrichment progress subscriber (live output during benchmark)
+// ---------------------------------------------------------------------------
+
+/// An [`EventSubscriber`] that prints enrichment progress to stderr in
+/// real time during benchmark runs. Registered on the event bus before
+/// calling `enrich_library`.
+struct BenchProgressSubscriber {
+    lib_name: String,
+}
+
+#[async_trait::async_trait]
+impl EventSubscriber for BenchProgressSubscriber {
+    fn interested_in(&self, event: &dyn DomainEvent) -> bool {
+        event.event_name() == BulkEnrichmentProgress::EVENT_NAME
+    }
+
+    async fn handle(&self, event: &dyn DomainEvent) {
+        let progress = event
+            .as_any()
+            .downcast_ref::<BulkEnrichmentProgress>()
+            .expect("BulkEnrichmentProgress downcast");
+        let pct = if progress.total > 0 {
+            (progress.done as f64 / progress.total as f64) * 100.0
+        } else {
+            0.0
+        };
+        eprintln!(
+            "  ENR   [{}] {}/{} ({:.0}%)  enriched={}  failed={}  skipped={}",
+            self.lib_name,
+            progress.done,
+            progress.total,
+            pct,
+            progress.enriched,
+            progress.failed,
+            progress.skipped,
+        );
+    }
+}
+
+/// Create an EventBus with the progress subscriber attached.
+fn enrichment_event_bus(lib_name: &str) -> EventBus {
+    let mut bus = EventBus::new();
+    bus.subscribe(BenchProgressSubscriber {
+        lib_name: lib_name.to_string(),
+    });
+    bus
+}
+
+// ---------------------------------------------------------------------------
+// Enrichment service builders
+// ---------------------------------------------------------------------------
+
+/// Build an enrichment service backed only by the StubProvider — zero
+/// network cost, useful for measuring pipeline overhead.
+/// Registers a live-progress subscriber on the event bus.
+fn build_stub_enrichment_service(pool: &SqlitePool, lib_name: &str) -> EnrichmentService {
+    let stub = Arc::new(StubProvider::new());
+    EnrichmentService::new(
+        pool.clone(),
+        stub.clone(),
+        stub.clone(),
+        stub.clone(),
+        stub.clone(),
+        enrichment_event_bus(lib_name),
+    )
+}
+
+/// Build an enrichment service with real providers from the config.
+/// Falls back to NotFoundProvider for any missing credentials.
+/// Registers a live-progress subscriber on the event bus.
+fn build_live_enrichment_service(
+    pool: &SqlitePool,
+    config: &Config,
+    lib_name: &str,
+) -> EnrichmentService {
+    use mariner_core::metadata::{MusicBrainzProvider, TmdbProvider, TvdbProvider};
+
+    let tmdb: Arc<dyn MetadataProvider> = match &config.tmdb_access_token {
+        Some(token) => match TmdbProvider::new(token.clone()) {
+            Ok(p) => Arc::new(p),
+            Err(_) => Arc::new(NotFoundProvider::new()),
+        },
+        None => Arc::new(NotFoundProvider::new()),
+    };
+
+    let tvdb: Arc<dyn MetadataProvider> = match &config.tvdb_api_key {
+        Some(key) => match TvdbProvider::new(key.clone()) {
+            Ok(p) => Arc::new(p),
+            Err(_) => Arc::new(NotFoundProvider::new()),
+        },
+        None => Arc::new(NotFoundProvider::new()),
+    };
+
+    let musicbrainz: Arc<dyn MetadataProvider> = match MusicBrainzProvider::new() {
+        Ok(p) => Arc::new(p),
+        Err(_) => Arc::new(NotFoundProvider::new()),
+    };
+
+    EnrichmentService::new(
+        pool.clone(),
+        tmdb.clone(), // movie
+        tvdb,         // TV primary
+        tmdb,         // TV fallback
+        musicbrainz,  // music
+        enrichment_event_bus(lib_name),
+    )
+}
+
+// ---------------------------------------------------------------------------
 // Entry point
 // ---------------------------------------------------------------------------
 
@@ -544,10 +674,63 @@ async fn main() {
         }
     }
 
-    // 8. Grand summary.
+    // 8. Run enrichment if requested.
+    if args.enrich {
+        eprintln!();
+        eprintln!("  ── Running metadata enrichment ────────────────────────────────");
+
+        if args.live {
+            eprintln!("  ENR   Using live providers from config");
+        } else {
+            eprintln!("  ENR   Using StubProvider (zero network — pipeline overhead only)");
+        }
+
+        for (target, lib, _) in &library_map {
+            let enrichment_service = if args.live {
+                build_live_enrichment_service(&pool, &config, &target.name)
+            } else {
+                build_stub_enrichment_service(&pool, &target.name)
+            };
+            let start = Instant::now();
+            let result = enrichment_service
+                .enrich_library(lib.id, Arc::new(AtomicBool::new(false)))
+                .await;
+            let elapsed = start.elapsed();
+
+            match result {
+                Ok(report) => {
+                    let items_per_sec =
+                        report.items_processed as f64 / elapsed.as_secs_f64().max(0.001);
+                    eprintln!();
+                    eprintln!("  [{:?}] {}", lib.r#type, lib.name);
+                    eprintln!("       Duration:     {:>15}", fmt_duration(elapsed));
+                    eprintln!("       Throughput:   {:>15.0} items/sec", items_per_sec);
+                    eprintln!("       Processed:    {:>15}", report.items_processed);
+                    eprintln!("       Enriched:     {:>15}", report.items_enriched);
+                    eprintln!("       Failed:       {:>15}", report.items_failed);
+                    eprintln!("       Skipped:      {:>15}", report.items_skipped);
+                    if !report.failures.is_empty() {
+                        eprintln!("       Failures:");
+                        let max_show = report.failures.len().min(5);
+                        for f in report.failures.iter().take(max_show) {
+                            eprintln!("         - {}: {}", f.path, f.reason);
+                        }
+                        if report.failures.len() > max_show {
+                            eprintln!("         ... and {} more", report.failures.len() - max_show);
+                        }
+                    }
+                }
+                Err(e) => {
+                    eprintln!("  ERROR Enrichment failed for '{}': {e}", target.name);
+                }
+            }
+        }
+    }
+
+    // 9. Grand summary.
     print_grand_summary(&summary);
 
-    // 9. Readability hints.
+    // 10. Readability hints.
     eprintln!("  ── Post-scan info ───────────────────────────────────────────");
     eprintln!("  To query the DB directly:");
     eprintln!(

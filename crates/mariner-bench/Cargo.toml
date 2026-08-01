@@ -8,6 +8,7 @@ edition = "2021"
 # queries repositories directly, so it opts into the test-only re-export of
 # the repository layer (ADR-018, ADR-023).
 mariner-core = { path = "../core", features = ["test-utils"] }
+async-trait = "0.1"
 sqlx = { workspace = true, features = ["migrate", "macros"] }
 tokio = { version = "1", features = ["rt", "macros", "fs", "time"] }
 
