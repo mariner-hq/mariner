@@ -15,6 +15,7 @@ pub mod person;
 pub mod playback;
 pub mod probe;
 pub mod search;
+pub mod smart_playlist;
 
 pub use browse::{BrowseService, EnrichedItem, PaginatedItemsResult};
 pub use enrichment::{
@@ -27,3 +28,4 @@ pub use person::{PersonService, PersonWithCount};
 pub use playback::{PlaybackService, PositionUpdate};
 pub use probe::{ProbeBatchReport, ProbeFailure, ProbeInput, ProbeService};
 pub use search::SearchService;
+pub use smart_playlist::SmartPlaylistService;

@@ -4,72 +4,6 @@
 
 ## Backlog
 
-## MAR-026: Smart playlists
-
-### Context
-
-MAR-016 shipped manual playlists (explicit item lists). This task adds
-rule-based playlists that auto-populate from criteria — "Unwatched
-movies added in the last 30 days," "All Action genre, sorted by rating."
-Distinct data model and evaluation strategy from MAR-016, not an
-extension of it.
-
-### Description
-
-1. New `smart_playlists` table: `id`, `user_id`, `name`, `rules` (stored
-   as JSON), `sort_order`.
-2. Rule schema: a flat list of `{field, operator, value}` clauses,
-   evaluated with implicit AND (see design decision below). Fields draw
-   from columns already available post-MAR-024: genre, year, rating,
-   added-date, watched/unwatched (via MAR-025), library type.
-3. Evaluation happens at read-time against the current DB state — a
-   smart playlist is a saved query, not a snapshot.
-4. Reuses the LIKE-based query infrastructure from MAR-015; no new
-   search backend introduced here.
-
-### Design decisions — stated explicitly
-
-- **Dynamic evaluation, not materialized.** A smart playlist always
-  reflects current library state on every read. Accepted tradeoff:
-  potentially slower reads on large libraries vs. staying in sync
-  automatically. Materialization/caching is deferred, not ruled out
-  forever.
-- **AND-only rule combination for v1.** No OR, no nested groups. If a
-  user wants "Action OR Comedy," that's two rules with an
-  array-contains-style `value` on the same `field`, not a boolean tree.
-  Flagged explicitly so it doesn't read as a missed feature.
-- **No dependency on FTS5.** Same deferral as MAR-015 — smart playlist
-  filtering uses the existing LIKE-based approach.
-
-### Out of scope
-
-- Nested/boolean rule groups (AND/OR trees)
-- Materialized/cached playlist contents
-- Sharing a smart playlist's rule definition between users
-
-### Acceptance criteria
-
-- [ ] Standard build/lint/fmt gate passes
-- [ ] Named tests: a playlist with multiple rules applies them as AND,
-      a playlist referencing watched-state reflects a MAR-025 update on
-      the very next read (proving it isn't materialized), an
-      empty-result playlist (no matches) returns cleanly rather than
-      erroring, rule JSON with an unknown field is rejected at
-      create-time rather than silently ignored at read-time
-- [ ] `.agents/context.md` updated with the supported rule fields/
-      operators and the AND-only decision
-
-### Key constraints from existing ADRs
-
-- ADR-003, ADR-006, ADR-011, ADR-013, ADR-014
-
-### Dependencies
-
-- MAR-015 (search/query infrastructure)
-- MAR-019 (genre), MAR-025 (watched state)
-
----
-
 ## MAR-027: Direct play streaming
 
 ### Context
@@ -958,3 +892,4 @@ keyless providers.
 - MAR-023: Content rating field
 - MAR-024: Metadata enrichment pipeline
 - MAR-025: Playback resume state
+- MAR-026: Smart playlists (rules + read-time evaluation + full CRUD and evaluation endpoints)

@@ -55,6 +55,10 @@ pub enum ModelError {
     #[error("user favorite not found: {0}")]
     UserFavoriteNotFound(String),
 
+    /// A smart playlist with the given identifier was not found.
+    #[error("smart playlist not found: {0}")]
+    SmartPlaylistNotFound(String),
+
     /// The provided library type string is invalid.
     #[error("invalid library type: {0}")]
     InvalidLibraryType(String),

@@ -86,6 +86,7 @@ id_type!(ShowId, "A TV show's unique identifier.");
 id_type!(SeasonId, "A TV season's unique identifier.");
 id_type!(ArtistId, "A music artist's unique identifier.");
 id_type!(AlbumId, "A music album's unique identifier.");
+id_type!(SmartPlaylistId, "A smart playlist's unique identifier.");
 
 #[cfg(test)]
 mod tests {

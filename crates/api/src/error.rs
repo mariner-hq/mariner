@@ -104,7 +104,8 @@ impl IntoResponse for ApiError {
                 | ModelError::GenreNotFound(_)
                 | ModelError::PersonNotFound(_)
                 | ModelError::UserNotFound(_)
-                | ModelError::UserFavoriteNotFound(_) => (StatusCode::NOT_FOUND, "not_found"),
+                | ModelError::UserFavoriteNotFound(_)
+                | ModelError::SmartPlaylistNotFound(_) => (StatusCode::NOT_FOUND, "not_found"),
                 ModelError::InvalidLibraryType(_)
                 | ModelError::InvalidFieldName(_)
                 | ModelError::InvalidFieldValue { .. } => {
