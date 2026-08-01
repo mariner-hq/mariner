@@ -9,10 +9,11 @@
 
 use crate::error::ApiError;
 use crate::routes::dto::{PaginatedItemsResponse, SmartPlaylistResponse};
-use crate::routes::libraries::{clamp_pagination, PaginationParams};
+use crate::routes::pagination::{clamp_pagination, PaginationParams};
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
-use axum::Json;
+use axum::routing::get;
+use axum::{Json, Router};
 use mariner_core::domain::SmartPlaylistId;
 use mariner_core::models::{SmartPlaylistRule, SmartPlaylistSort};
 use mariner_core::services::SmartPlaylistService;
@@ -20,6 +21,22 @@ use mariner_core::services::SmartPlaylistService;
 // Used in #[utoipa::path] — not referenced in non-macro Rust code.
 #[allow(unused_imports)]
 use crate::error::ErrorBody;
+
+/// Routes for the smart-playlists resource.
+pub fn router() -> Router<crate::AppState> {
+    Router::new()
+        .route(
+            "/api/v1/smart-playlists",
+            get(list_playlists).post(create_playlist),
+        )
+        .route(
+            "/api/v1/smart-playlists/:id",
+            get(get_playlist)
+                .put(update_playlist)
+                .delete(delete_playlist),
+        )
+        .route("/api/v1/smart-playlists/:id/items", get(get_playlist_items))
+}
 
 /// Request body for creating (POST) or fully replacing (PUT) a playlist.
 #[derive(Debug, serde::Deserialize, utoipa::ToSchema)]

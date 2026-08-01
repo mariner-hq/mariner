@@ -893,3 +893,5 @@ keyless providers.
 - MAR-024: Metadata enrichment pipeline
 - MAR-025: Playback resume state
 - MAR-026: Smart playlists (rules + read-time evaluation + full CRUD and evaluation endpoints)
+- 2026-08-02 (un-numbered follow-up): API exposure pass — shipped 33 endpoints closing the deferred
+  API gaps from MAR-012/016/017/018/021/022/024/025; see `docs/api-endpoint-roadmap.md`

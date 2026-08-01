@@ -7,25 +7,35 @@
 //! represents exactly one business capability (ADR-027).
 
 pub mod browse;
+pub mod collection;
 pub mod enrichment;
 pub mod error;
+pub mod favorite;
 pub mod genre;
 pub mod library;
+pub mod music;
+pub mod overrides;
 pub mod person;
 pub mod playback;
 pub mod probe;
 pub mod search;
+pub mod show;
 pub mod smart_playlist;
 
-pub use browse::{BrowseService, EnrichedItem, PaginatedItemsResult};
+pub use browse::{BrowseService, EnrichedItem, PaginatedItemsResult, TechnicalInfoDetail};
+pub use collection::{CollectionService, CollectionWithCount};
 pub use enrichment::{
     EnrichmentError, EnrichmentFailure, EnrichmentQueue, EnrichmentReport, EnrichmentService,
 };
 pub use error::ServiceError;
+pub use favorite::FavoriteService;
 pub use genre::{GenreService, GenreWithCount};
 pub use library::{LibraryService, LibraryWithCount};
+pub use music::MusicService;
+pub use overrides::{OverrideDetail, OverrideService};
 pub use person::{PersonService, PersonWithCount};
 pub use playback::{PlaybackService, PositionUpdate};
 pub use probe::{ProbeBatchReport, ProbeFailure, ProbeInput, ProbeService};
 pub use search::SearchService;
+pub use show::{ShowDetail, ShowService, ShowWithCount};
 pub use smart_playlist::SmartPlaylistService;

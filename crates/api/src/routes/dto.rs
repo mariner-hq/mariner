@@ -3,14 +3,22 @@
 //! These are distinct from internal domain structs so that future schema
 //! changes to the database or domain model don't become API-breaking changes.
 
+use mariner_core::models::album::Album;
+use mariner_core::models::artist::Artist;
+use mariner_core::models::collection::Collection;
 use mariner_core::models::library::Library;
-use mariner_core::models::metadata_override::EffectiveMetadata;
+use mariner_core::models::media_metadata::MediaMetadata;
+use mariner_core::models::metadata_override::{EffectiveMetadata, MetadataOverride};
 use mariner_core::models::person::{CastWithPerson, CrewWithPerson};
+use mariner_core::models::playback_state::PlaybackState;
+use mariner_core::models::technical_info::{MediaAudioTrack, MediaSubtitleTrack};
+use mariner_core::models::tv_season::TvSeason;
+use mariner_core::models::tv_show::TvShow;
 use mariner_core::models::Genre;
 use mariner_core::models::MediaItem;
 use mariner_core::models::Person;
 use mariner_core::models::SmartPlaylist;
-use mariner_core::services::{EnrichedItem, PaginatedItemsResult};
+use mariner_core::services::{EnrichedItem, PaginatedItemsResult, TechnicalInfoDetail};
 use serde::Serialize;
 use utoipa::ToSchema;
 
@@ -138,6 +146,8 @@ pub struct ItemResponse {
     /// Crew (directors, writers, etc.) credited on this item, ordered by job.
     #[schema(required)]
     pub crew: Vec<CrewSummary>,
+    /// Whether the default owner has favorited this item (MAR-022).
+    pub favorited: bool,
 }
 
 /// Paginated wrapper for item lists.
@@ -312,6 +322,7 @@ impl ItemResponse {
             genres: Vec::new(),
             cast: Vec::new(),
             crew: Vec::new(),
+            favorited: false,
         }
     }
 
@@ -333,6 +344,12 @@ impl ItemResponse {
     /// Attach crew summaries to an item response.
     pub fn with_crew(mut self, crew: Vec<CrewSummary>) -> Self {
         self.crew = crew;
+        self
+    }
+
+    /// Attach the default owner's favorite state to an item response.
+    pub fn with_favorited(mut self, favorited: bool) -> Self {
+        self.favorited = favorited;
         self
     }
 
@@ -363,6 +380,7 @@ impl ItemResponse {
                     .map(CrewSummary::from_crew_with_person)
                     .collect(),
             )
+            .with_favorited(enriched.favorited)
     }
 }
 
@@ -378,6 +396,473 @@ impl PaginatedItemsResponse {
             total: result.total,
             offset: result.offset,
             limit: result.limit,
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Collections (MAR-016)
+// ---------------------------------------------------------------------------
+
+/// A user-owned collection as exposed over the API — includes item count for
+/// UI badges.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct CollectionResponse {
+    pub id: i64,
+    pub name: String,
+    pub item_count: i64,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+impl CollectionResponse {
+    /// Build a `CollectionResponse` from a domain collection and its item count.
+    pub fn from_collection(collection: &Collection, item_count: i64) -> Self {
+        CollectionResponse {
+            id: collection.id.as_i64(),
+            name: collection.name.clone(),
+            item_count,
+            created_at: collection.created_at,
+            updated_at: collection.updated_at,
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// TV shows & seasons (MAR-017)
+// ---------------------------------------------------------------------------
+
+/// A TV show as exposed over the API — includes episode count for UI badges.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ShowResponse {
+    pub id: i64,
+    pub library_id: i64,
+    pub title: String,
+    pub provider_id: Option<String>,
+    pub provider: Option<String>,
+    pub episode_count: i64,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+/// A TV season as exposed over the API.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SeasonResponse {
+    pub id: i64,
+    pub show_id: i64,
+    pub season_number: i64,
+    pub provider_id: Option<String>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+/// A show with its seasons attached — the show-detail response.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ShowDetailResponse {
+    pub show: ShowResponse,
+    #[schema(required)]
+    pub seasons: Vec<SeasonResponse>,
+}
+
+/// Lightweight show reference for embedding in season detail.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ShowSummary {
+    pub id: i64,
+    pub title: String,
+}
+
+/// A season with its parent show attached — the season-detail response.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SeasonDetailResponse {
+    pub season: SeasonResponse,
+    pub show: ShowSummary,
+}
+
+impl ShowResponse {
+    /// Build a `ShowResponse` from a domain show and its episode count.
+    pub fn from_show(show: &TvShow, episode_count: i64) -> Self {
+        ShowResponse {
+            id: show.id.as_i64(),
+            library_id: show.library_id.as_i64(),
+            title: show.title.clone(),
+            provider_id: show.provider_id.clone(),
+            provider: show.provider.clone(),
+            episode_count,
+            created_at: show.created_at,
+            updated_at: show.updated_at,
+        }
+    }
+}
+
+impl SeasonResponse {
+    /// Build a `SeasonResponse` from a domain season.
+    pub fn from_season(season: &TvSeason) -> Self {
+        SeasonResponse {
+            id: season.id.as_i64(),
+            show_id: season.show_id.as_i64(),
+            season_number: season.season_number,
+            provider_id: season.provider_id.clone(),
+            created_at: season.created_at,
+            updated_at: season.updated_at,
+        }
+    }
+}
+
+impl ShowDetailResponse {
+    /// Build a `ShowDetailResponse` from a domain show and its seasons.
+    pub fn from_show_and_seasons(show: &TvShow, episode_count: i64, seasons: &[TvSeason]) -> Self {
+        ShowDetailResponse {
+            show: ShowResponse::from_show(show, episode_count),
+            seasons: seasons.iter().map(SeasonResponse::from_season).collect(),
+        }
+    }
+
+    /// Build a `ShowDetailResponse` from a service-level show detail.
+    pub fn from_detail(detail: &mariner_core::services::ShowDetail) -> Self {
+        ShowDetailResponse::from_show_and_seasons(
+            &detail.show,
+            detail.episode_count,
+            &detail.seasons,
+        )
+    }
+}
+
+impl SeasonDetailResponse {
+    /// Build a `SeasonDetailResponse` from a domain season and its parent show.
+    pub fn from_season_and_show(season: &TvSeason, show: &TvShow) -> Self {
+        SeasonDetailResponse {
+            season: SeasonResponse::from_season(season),
+            show: ShowSummary {
+                id: show.id.as_i64(),
+                title: show.title.clone(),
+            },
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Artists & albums (MAR-018)
+// ---------------------------------------------------------------------------
+
+/// A music artist as exposed over the API — includes album count for UI badges.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ArtistResponse {
+    pub id: i64,
+    pub name: String,
+    pub provider_id: Option<String>,
+    pub provider: Option<String>,
+    pub album_count: i64,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+/// A music album as exposed over the API.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct AlbumResponse {
+    pub id: i64,
+    pub artist_id: i64,
+    pub title: String,
+    pub year: Option<i64>,
+    pub provider_id: Option<String>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+/// Lightweight artist reference for embedding in album detail.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ArtistSummary {
+    pub id: i64,
+    pub name: String,
+}
+
+/// An artist with their albums attached — the artist-detail response.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ArtistDetailResponse {
+    pub artist: ArtistResponse,
+    #[schema(required)]
+    pub albums: Vec<AlbumResponse>,
+}
+
+/// An album with its artist attached — the album-detail response.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct AlbumDetailResponse {
+    pub album: AlbumResponse,
+    pub artist: ArtistSummary,
+}
+
+impl ArtistResponse {
+    /// Build an `ArtistResponse` from a domain artist and its album count.
+    pub fn from_artist(artist: &Artist, album_count: i64) -> Self {
+        ArtistResponse {
+            id: artist.id.as_i64(),
+            name: artist.name.clone(),
+            provider_id: artist.provider_id.clone(),
+            provider: artist.provider.clone(),
+            album_count,
+            created_at: artist.created_at,
+            updated_at: artist.updated_at,
+        }
+    }
+}
+
+impl AlbumResponse {
+    /// Build an `AlbumResponse` from a domain album.
+    pub fn from_album(album: &Album) -> Self {
+        AlbumResponse {
+            id: album.id.as_i64(),
+            artist_id: album.artist_id.as_i64(),
+            title: album.title.clone(),
+            year: album.year,
+            provider_id: album.provider_id.clone(),
+            created_at: album.created_at,
+            updated_at: album.updated_at,
+        }
+    }
+}
+
+impl ArtistDetailResponse {
+    /// Build an `ArtistDetailResponse` from a domain artist and their albums.
+    pub fn from_artist_and_albums(artist: &Artist, album_count: i64, albums: &[Album]) -> Self {
+        ArtistDetailResponse {
+            artist: ArtistResponse::from_artist(artist, album_count),
+            albums: albums.iter().map(AlbumResponse::from_album).collect(),
+        }
+    }
+}
+
+impl AlbumDetailResponse {
+    /// Build an `AlbumDetailResponse` from a domain album and its artist.
+    pub fn from_album_and_artist(album: &Album, artist: &Artist) -> Self {
+        AlbumDetailResponse {
+            album: AlbumResponse::from_album(album),
+            artist: ArtistSummary {
+                id: artist.id.as_i64(),
+                name: artist.name.clone(),
+            },
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Technical info (MAR-021)
+// ---------------------------------------------------------------------------
+
+/// One probed audio stream as exposed over the API.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct AudioTrackResponse {
+    pub track_index: i64,
+    pub codec: Option<String>,
+    pub language: Option<String>,
+    pub channels: Option<i64>,
+}
+
+/// One probed subtitle stream as exposed over the API.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SubtitleTrackResponse {
+    pub track_index: i64,
+    pub codec: Option<String>,
+    pub language: Option<String>,
+}
+
+/// A media item's probed technical summary (MAR-021).
+///
+/// All fields are nullable because a music file has no video stream, a video
+/// may have no audio stream, and ffprobe can omit fields.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct TechnicalSummaryResponse {
+    pub container: Option<String>,
+    pub video_codec: Option<String>,
+    pub audio_codec: Option<String>,
+    pub resolution_width: Option<i64>,
+    pub resolution_height: Option<i64>,
+    pub duration_seconds: Option<f64>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+/// A media item's probed technical data (MAR-021): the summary row plus
+/// audio and subtitle tracks.
+///
+/// `summary` is `null` when the item has not been probed yet — absence is a
+/// normal state (the track lists are empty in that case too).
+#[derive(Debug, Serialize, ToSchema)]
+pub struct TechnicalInfoResponse {
+    /// The probed summary row; `null` when the item has not been probed.
+    pub summary: Option<TechnicalSummaryResponse>,
+    #[schema(required)]
+    pub audio_tracks: Vec<AudioTrackResponse>,
+    #[schema(required)]
+    pub subtitle_tracks: Vec<SubtitleTrackResponse>,
+}
+
+impl TechnicalInfoResponse {
+    /// Build a `TechnicalInfoResponse` from a service-level detail.
+    pub fn from_detail(detail: &TechnicalInfoDetail) -> Self {
+        TechnicalInfoResponse {
+            summary: Some(TechnicalSummaryResponse {
+                container: detail.summary.container.clone(),
+                video_codec: detail.summary.video_codec.clone(),
+                audio_codec: detail.summary.audio_codec.clone(),
+                resolution_width: detail.summary.resolution_width,
+                resolution_height: detail.summary.resolution_height,
+                duration_seconds: detail.summary.duration_seconds,
+                created_at: detail.summary.created_at,
+                updated_at: detail.summary.updated_at,
+            }),
+            audio_tracks: detail
+                .audio_tracks
+                .iter()
+                .map(AudioTrackResponse::from_track)
+                .collect(),
+            subtitle_tracks: detail
+                .subtitle_tracks
+                .iter()
+                .map(SubtitleTrackResponse::from_track)
+                .collect(),
+        }
+    }
+}
+
+impl AudioTrackResponse {
+    /// Build an `AudioTrackResponse` from a domain track row.
+    pub fn from_track(track: &MediaAudioTrack) -> Self {
+        AudioTrackResponse {
+            track_index: track.track_index,
+            codec: track.codec.clone(),
+            language: track.language.clone(),
+            channels: track.channels,
+        }
+    }
+}
+
+impl SubtitleTrackResponse {
+    /// Build a `SubtitleTrackResponse` from a domain track row.
+    pub fn from_track(track: &MediaSubtitleTrack) -> Self {
+        SubtitleTrackResponse {
+            track_index: track.track_index,
+            codec: track.codec.clone(),
+            language: track.language.clone(),
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Playback state (MAR-025)
+// ---------------------------------------------------------------------------
+
+/// A playback resume state as exposed over the API.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct PlaybackStateResponse {
+    pub media_item_id: i64,
+    pub position_seconds: f64,
+    pub duration_seconds: f64,
+    pub completed: bool,
+    pub updated_at: i64,
+}
+
+impl PlaybackStateResponse {
+    /// Build a `PlaybackStateResponse` from a domain playback state row.
+    pub fn from_state(state: &PlaybackState) -> Self {
+        PlaybackStateResponse {
+            media_item_id: state.media_item_id.as_i64(),
+            position_seconds: state.position_seconds,
+            duration_seconds: state.duration_seconds,
+            completed: state.completed,
+            updated_at: state.updated_at,
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Metadata overrides (MAR-012)
+// ---------------------------------------------------------------------------
+
+/// One manual metadata override as exposed over the API.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct OverrideResponse {
+    pub field_name: String,
+    pub override_value: String,
+    pub updated_at: i64,
+}
+
+/// The raw provider metadata row as exposed over the API.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ProviderMetadataResponse {
+    pub id: i64,
+    pub media_item_id: i64,
+    pub title: String,
+    pub year: Option<i64>,
+    pub runtime: Option<i64>,
+    pub overview: Option<String>,
+    pub poster_url: Option<String>,
+    pub provider_id: Option<String>,
+    pub provider: Option<String>,
+    pub release_date: Option<String>,
+    pub vote_average: Option<f64>,
+    pub vote_count: Option<i64>,
+    pub content_rating: Option<String>,
+    pub needs_review: bool,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+/// The metadata-override view of one item: raw provider row + override rows.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct MetadataDetailResponse {
+    /// The raw provider row (`null` when the item has not been enriched).
+    pub provider: Option<ProviderMetadataResponse>,
+    #[schema(required)]
+    pub overrides: Vec<OverrideResponse>,
+}
+
+impl OverrideResponse {
+    /// Build an `OverrideResponse` from a domain override row.
+    pub fn from_override(override_row: &MetadataOverride) -> Self {
+        OverrideResponse {
+            field_name: override_row.field_name.clone(),
+            override_value: override_row.override_value.clone(),
+            updated_at: override_row.updated_at,
+        }
+    }
+}
+
+impl ProviderMetadataResponse {
+    /// Build a `ProviderMetadataResponse` from a domain metadata row.
+    pub fn from_metadata(metadata: &MediaMetadata) -> Self {
+        ProviderMetadataResponse {
+            id: metadata.id,
+            media_item_id: metadata.media_item_id.as_i64(),
+            title: metadata.title.clone(),
+            year: metadata.year,
+            runtime: metadata.runtime,
+            overview: metadata.overview.clone(),
+            poster_url: metadata.poster_url.clone(),
+            provider_id: metadata.provider_id.clone(),
+            provider: metadata.provider.clone(),
+            release_date: metadata.release_date.clone(),
+            vote_average: metadata.vote_average,
+            vote_count: metadata.vote_count,
+            content_rating: metadata.content_rating.clone(),
+            needs_review: metadata.needs_review,
+            created_at: metadata.created_at,
+            updated_at: metadata.updated_at,
+        }
+    }
+}
+
+impl MetadataDetailResponse {
+    /// Build a `MetadataDetailResponse` from a service-level override detail.
+    pub fn from_detail(detail: &mariner_core::services::OverrideDetail) -> Self {
+        MetadataDetailResponse {
+            provider: detail
+                .provider
+                .as_ref()
+                .map(ProviderMetadataResponse::from_metadata),
+            overrides: detail
+                .overrides
+                .iter()
+                .map(OverrideResponse::from_override)
+                .collect(),
         }
     }
 }

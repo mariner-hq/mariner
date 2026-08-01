@@ -59,6 +59,10 @@ pub enum ModelError {
     #[error("smart playlist not found: {0}")]
     SmartPlaylistNotFound(String),
 
+    /// A playback resume state for the given (user, item) pair was not found.
+    #[error("playback state not found: {0}")]
+    PlaybackStateNotFound(String),
+
     /// The provided library type string is invalid.
     #[error("invalid library type: {0}")]
     InvalidLibraryType(String),

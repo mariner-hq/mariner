@@ -1,0 +1,80 @@
+//! Favorite service — the user's watchlist (MAR-022, ADR-022/027).
+//!
+//! One business capability: the set of media items a user has marked as a
+//! favorite. Add/remove are idempotent toggles; listing is paginated and
+//! fully enriched (same batch path as every item-returning surface).
+
+use crate::domain::ItemId;
+use crate::models::favorite;
+use crate::models::media_item;
+use crate::services::browse::{default_owner_id, enrich_items, PaginatedItemsResult};
+use crate::services::ServiceError;
+use sqlx::SqlitePool;
+use std::collections::HashMap;
+
+/// Watchlist capability: add/remove/list favorites for the default owner
+/// (ADR-027). Replaced by the authenticated user at MAR-033/034.
+#[derive(Clone)]
+pub struct FavoriteService {
+    pool: SqlitePool,
+}
+
+impl FavoriteService {
+    /// Create a favorite service backed by the given pool.
+    pub fn new(pool: SqlitePool) -> Self {
+        Self { pool }
+    }
+
+    /// List the owner's favorites, most recently added first, paginated and
+    /// fully enriched.
+    ///
+    /// Pagination happens in SQL (`LIMIT/OFFSET` on the `list_for_user_paginated`
+    /// query) rather than loading every favorite and slicing in memory.
+    pub async fn list(
+        &self,
+        offset: i64,
+        limit: i64,
+    ) -> Result<PaginatedItemsResult, ServiceError> {
+        let owner = default_owner_id(&self.pool).await?;
+        let total = favorite::count_by_user_id(&self.pool, owner).await?;
+        let page = favorite::list_for_user_paginated(&self.pool, owner, offset, limit).await?;
+
+        let item_ids: Vec<ItemId> = page.iter().map(|f| f.media_item_id).collect();
+
+        // Batch-load the page's items, then reorder to favorite recency
+        // (`find_by_ids` returns rows in no particular order).
+        let items = media_item::find_by_ids(&self.pool, &item_ids).await?;
+        let mut by_id: HashMap<ItemId, media_item::MediaItem> =
+            items.into_iter().map(|i| (i.id, i)).collect();
+        let ordered: Vec<media_item::MediaItem> = page
+            .iter()
+            .filter_map(|f| by_id.remove(&f.media_item_id))
+            .collect();
+
+        let items = enrich_items(&self.pool, ordered).await?;
+        Ok(PaginatedItemsResult {
+            items,
+            total,
+            offset,
+            limit,
+        })
+    }
+
+    /// Add a media item to the watchlist. Idempotent — a duplicate add
+    /// returns the existing row unchanged (the toggle-button no-op).
+    ///
+    /// Returns `ModelError::MediaItemNotFound` for a nonexistent item.
+    pub async fn add(&self, media_item_id: ItemId) -> Result<(), ServiceError> {
+        media_item::find_by_id(&self.pool, media_item_id).await?;
+        let owner = default_owner_id(&self.pool).await?;
+        favorite::add(&self.pool, owner, media_item_id).await?;
+        Ok(())
+    }
+
+    /// Remove a media item from the watchlist. Idempotent — removing a
+    /// never-favorited item succeeds.
+    pub async fn remove(&self, media_item_id: ItemId) -> Result<(), ServiceError> {
+        let owner = default_owner_id(&self.pool).await?;
+        Ok(favorite::remove(&self.pool, owner, media_item_id).await?)
+    }
+}

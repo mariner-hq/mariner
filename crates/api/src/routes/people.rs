@@ -5,8 +5,10 @@
 
 use crate::error::ApiError;
 use crate::routes::dto::{PaginatedItemsResponse, PersonResponse};
+use crate::routes::pagination::{clamp_pagination, PaginationParams};
 use axum::extract::{Path, Query, State};
-use axum::Json;
+use axum::routing::get;
+use axum::{Json, Router};
 use mariner_core::domain::PersonId;
 use mariner_core::services::{BrowseService, PersonService};
 
@@ -14,8 +16,13 @@ use mariner_core::services::{BrowseService, PersonService};
 #[allow(unused_imports)]
 use crate::error::ErrorBody;
 
-use super::libraries::clamp_pagination;
-use super::libraries::PaginationParams;
+/// Routes for the people resource.
+pub fn router() -> Router<crate::AppState> {
+    Router::new()
+        .route("/api/v1/people", get(list_people))
+        .route("/api/v1/people/:id", get(get_person))
+        .route("/api/v1/people/:id/credits", get(get_person_credits))
+}
 
 // ---------------------------------------------------------------------------
 // Endpoints

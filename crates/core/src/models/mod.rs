@@ -30,8 +30,9 @@ pub use favorite::UserFavorite;
 pub use genre::{FindItemsByGenreParams, Genre, MediaItemGenre, NewGenre, NewMediaItemGenre};
 pub use library::{Library, LibraryType, NewLibrary};
 pub use media_item::{
-    FindByGenrePaginated, FindByPersonPaginated, LinkToAlbumParams, LinkToSeasonParams, MediaItem,
-    MediaItemWithLibrary, NewMediaItem, ScanPreload,
+    FindByAlbumIdPaginated, FindByArtistIdPaginated, FindByGenrePaginated, FindByPersonPaginated,
+    FindBySeasonIdPaginated, FindByShowIdPaginated, LinkToAlbumParams, LinkToSeasonParams,
+    MediaItem, MediaItemWithLibrary, NewMediaItem, ScanPreload,
 };
 pub use media_metadata::{MediaMetadata, NewMediaMetadata, UpdateMediaMetadata};
 pub use metadata_override::{

@@ -1,0 +1,240 @@
+//! Technical-info endpoint (MAR-021) — an item's probed container/codec data
+//! plus audio and subtitle tracks.
+//!
+//! Populated by the enrichment pipeline's probe phase; absent (not yet
+//! probed) is a normal state, not an error.
+
+use crate::error::ApiError;
+use crate::routes::dto::TechnicalInfoResponse;
+use axum::extract::{Path, State};
+use axum::routing::get;
+use axum::{Json, Router};
+use mariner_core::domain::ItemId;
+use mariner_core::services::BrowseService;
+
+// Used in #[utoipa::path] — not referenced in non-macro Rust code.
+#[allow(unused_imports)]
+use crate::error::ErrorBody;
+
+/// Routes for the item technical-info resource.
+pub fn router() -> Router<crate::AppState> {
+    Router::new().route("/api/v1/items/:id/technical-info", get(get_technical_info))
+}
+
+/// Get an item's probed technical data (container, codecs, resolution,
+/// duration, audio/subtitle tracks).
+///
+/// Returns 200 with a `null`-ish body shape when the item has not been
+/// probed yet: the summary fields are all `null` and track lists are empty.
+#[utoipa::path(
+    get,
+    path = "/api/v1/items/{id}/technical-info",
+    params(("id" = i64, Path, description = "Media item id")),
+    responses(
+        (status = 200, description = "Probed technical data", body = TechnicalInfoResponse),
+        (status = 404, description = "Item not found", body = ErrorBody),
+        (status = 500, description = "Internal server error", body = ErrorBody),
+    ),
+    tag = "items"
+)]
+pub async fn get_technical_info(
+    State(service): State<BrowseService>,
+    Path(id): Path<i64>,
+) -> Result<Json<TechnicalInfoResponse>, ApiError> {
+    let detail = service.get_technical_info(ItemId(id)).await?;
+    match detail {
+        Some(detail) => Ok(Json(TechnicalInfoResponse::from_detail(&detail))),
+        // Item exists but was never probed — null summary, empty tracks.
+        None => Ok(Json(TechnicalInfoResponse {
+            summary: None,
+            audio_tracks: Vec::new(),
+            subtitle_tracks: Vec::new(),
+        })),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::body::Body;
+    use axum::http::{Request, StatusCode};
+    use axum::Router;
+    use http_body_util::BodyExt;
+    use mariner_core::models::library::{insert, LibraryType, NewLibrary};
+    use mariner_core::models::media_item::{self, NewMediaItem};
+    use mariner_core::models::technical_info;
+    use mariner_core::probe::{ProbedAudioTrack, ProbedSubtitleTrack, ProbedTechnicalInfo};
+    use mariner_core::test_support::{now_secs, test_pool};
+    use sqlx::SqlitePool;
+    use tower::util::ServiceExt;
+
+    fn test_router(pool: SqlitePool) -> Router {
+        router().with_state(crate::AppState::new(pool))
+    }
+
+    async fn body_json(response: axum::response::Response) -> serde_json::Value {
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        serde_json::from_slice(&bytes).unwrap()
+    }
+
+    #[tokio::test]
+    async fn returns_probed_technical_info() {
+        let pool = test_pool().await;
+        let app = test_router(pool.clone());
+
+        let t = now_secs();
+        let lib = insert(
+            &pool,
+            &NewLibrary {
+                name: "Movies".to_owned(),
+                r#type: LibraryType::Movie,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("seed library");
+        let item = media_item::insert(
+            &pool,
+            &NewMediaItem::builder()
+                .library_id(lib.id)
+                .path("/movies/inception.mkv".to_owned())
+                .size(1_000)
+                .mtime(t)
+                .season_id(None)
+                .episode_number(None)
+                .album_id(None)
+                .track_number(None)
+                .created_at(t)
+                .updated_at(t)
+                .build()
+                .expect("valid NewMediaItem"),
+        )
+        .await
+        .expect("seed item");
+
+        technical_info::store_probe_result(
+            &pool,
+            item.id,
+            &ProbedTechnicalInfo {
+                container: Some("matroska".to_owned()),
+                video_codec: Some("h264".to_owned()),
+                audio_codec: Some("aac".to_owned()),
+                resolution_width: Some(1920),
+                resolution_height: Some(1080),
+                duration_seconds: Some(8888.0),
+                audio_tracks: vec![
+                    ProbedAudioTrack {
+                        track_index: 1,
+                        codec: Some("aac".to_owned()),
+                        language: Some("eng".to_owned()),
+                        channels: Some(6),
+                    },
+                    ProbedAudioTrack {
+                        track_index: 2,
+                        codec: Some("aac".to_owned()),
+                        language: Some("fra".to_owned()),
+                        channels: Some(2),
+                    },
+                ],
+                subtitle_tracks: vec![ProbedSubtitleTrack {
+                    track_index: 1,
+                    codec: Some("subrip".to_owned()),
+                    language: Some("eng".to_owned()),
+                }],
+            },
+        )
+        .await
+        .expect("store probe result");
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/v1/items/{}/technical-info", item.id.as_i64()))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        assert_eq!(body["summary"]["container"], "matroska");
+        assert_eq!(body["summary"]["video_codec"], "h264");
+        assert_eq!(body["summary"]["resolution_width"], 1920);
+        assert_eq!(body["audio_tracks"].as_array().unwrap().len(), 2);
+        assert_eq!(body["audio_tracks"][0]["language"], "eng");
+        assert_eq!(body["subtitle_tracks"].as_array().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn returns_null_summary_when_not_probed() {
+        let pool = test_pool().await;
+        let app = test_router(pool.clone());
+
+        let t = now_secs();
+        let lib = insert(
+            &pool,
+            &NewLibrary {
+                name: "Movies 2".to_owned(),
+                r#type: LibraryType::Movie,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("seed library");
+        let item = media_item::insert(
+            &pool,
+            &NewMediaItem::builder()
+                .library_id(lib.id)
+                .path("/movies/unprobed.mkv".to_owned())
+                .size(1_000)
+                .mtime(t)
+                .season_id(None)
+                .episode_number(None)
+                .album_id(None)
+                .track_number(None)
+                .created_at(t)
+                .updated_at(t)
+                .build()
+                .expect("valid NewMediaItem"),
+        )
+        .await
+        .expect("seed item");
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/v1/items/{}/technical-info", item.id.as_i64()))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        assert!(body["summary"].is_null());
+        assert!(body["audio_tracks"].as_array().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn returns_404_for_nonexistent_item() {
+        let pool = test_pool().await;
+        let app = test_router(pool);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/items/9999/technical-info")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::NOT_FOUND);
+    }
+}

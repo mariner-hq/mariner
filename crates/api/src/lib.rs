@@ -27,8 +27,9 @@ use crate::events::LoggingSubscriber;
 use axum::Router;
 use mariner_core::events::EventBus;
 use mariner_core::services::{
-    BrowseService, EnrichmentService, GenreService, LibraryService, PersonService, SearchService,
-    SmartPlaylistService,
+    BrowseService, CollectionService, EnrichmentService, FavoriteService, GenreService,
+    LibraryService, MusicService, OverrideService, PersonService, PlaybackService, SearchService,
+    ShowService, SmartPlaylistService,
 };
 use sqlx::SqlitePool;
 use std::net::SocketAddr;
@@ -66,6 +67,39 @@ use utoipa_scalar::{Scalar, Servable};
         routes::smart_playlists::update_playlist,
         routes::smart_playlists::delete_playlist,
         routes::smart_playlists::get_playlist_items,
+        routes::collections::list_collections,
+        routes::collections::create_collection,
+        routes::collections::get_collection,
+        routes::collections::update_collection,
+        routes::collections::delete_collection,
+        routes::collections::get_collection_items,
+        routes::collections::add_collection_item,
+        routes::collections::remove_collection_item,
+        routes::collections::reorder_collection_items,
+        routes::favorites::list_favorites,
+        routes::favorites::add_favorite,
+        routes::favorites::remove_favorite,
+        routes::overrides::get_metadata,
+        routes::overrides::apply_override,
+        routes::overrides::clear_override,
+        routes::technical_info::get_technical_info,
+        routes::shows::list_shows,
+        routes::shows::get_show,
+        routes::shows::get_show_seasons,
+        routes::shows::get_show_items,
+        routes::shows::get_season,
+        routes::shows::get_season_items,
+        routes::music::list_artists,
+        routes::music::get_artist,
+        routes::music::get_artist_albums,
+        routes::music::get_artist_items,
+        routes::music::get_album,
+        routes::music::get_album_items,
+        routes::playback::update_playback_state,
+        routes::playback::get_playback_state,
+        routes::playback::get_continue_watching,
+        routes::playback::get_next_up,
+        routes::enrichment::enrich_item,
     ),
     components(
         schemas(
@@ -79,7 +113,33 @@ use utoipa_scalar::{Scalar, Servable};
             routes::dto::ItemResponse,
             routes::dto::PaginatedItemsResponse,
             routes::dto::SmartPlaylistResponse,
+            routes::dto::CollectionResponse,
+            routes::dto::ShowResponse,
+            routes::dto::SeasonResponse,
+            routes::dto::ShowDetailResponse,
+            routes::dto::ShowSummary,
+            routes::dto::SeasonDetailResponse,
+            routes::dto::ArtistResponse,
+            routes::dto::AlbumResponse,
+            routes::dto::ArtistSummary,
+            routes::dto::ArtistDetailResponse,
+            routes::dto::AlbumDetailResponse,
+            routes::dto::TechnicalSummaryResponse,
+            routes::dto::TechnicalInfoResponse,
+            routes::dto::AudioTrackResponse,
+            routes::dto::SubtitleTrackResponse,
+            routes::dto::PlaybackStateResponse,
+            routes::dto::OverrideResponse,
+            routes::dto::ProviderMetadataResponse,
+            routes::dto::MetadataDetailResponse,
             routes::smart_playlists::SmartPlaylistRequest,
+            routes::collections::CollectionRequest,
+            routes::collections::AddCollectionItemRequest,
+            routes::collections::ReorderEntry,
+            routes::collections::ReorderRequest,
+            routes::overrides::ApplyOverrideRequest,
+            routes::overrides::ClearOverrideRequest,
+            routes::playback::PlaybackUpdateRequest,
             ErrorBody
         )
     ),
@@ -91,6 +151,13 @@ use utoipa_scalar::{Scalar, Servable};
         (name = "items", description = "Media item detail — single item with merged metadata"),
         (name = "search", description = "Local library search — title substring matching against scanned metadata"),
         (name = "smart-playlists", description = "Smart playlists — rule-based saved queries evaluated at read time"),
+        (name = "collections", description = "Collections — curated, ordered item groups (MAR-016)"),
+        (name = "favorites", description = "Favorites/watchlist — the default owner's marked items (MAR-022)"),
+        (name = "metadata", description = "Manual metadata overrides on top of provider values (MAR-012)"),
+        (name = "shows", description = "TV show/season browsing — shows, seasons, and episodes (MAR-017)"),
+        (name = "music", description = "Music browsing — artists, albums, and tracks (MAR-018)"),
+        (name = "playback", description = "Playback resume state — positions, continue-watching, next-up (MAR-025)"),
+        (name = "enrichment", description = "Metadata enrichment — trigger single-item enrichment (MAR-024)"),
     )
 )]
 pub struct ApiDoc;
@@ -118,6 +185,18 @@ pub struct AppState {
     pub search_service: SearchService,
     /// Smart playlists (MAR-026): rule-based saved queries evaluated at read time.
     pub smart_playlist_service: SmartPlaylistService,
+    /// User-owned collections (MAR-016): curated, ordered item groups.
+    pub collection_service: CollectionService,
+    /// Watchlist (MAR-022): the default owner's marked items.
+    pub favorite_service: FavoriteService,
+    /// Manual metadata overrides (MAR-012).
+    pub override_service: OverrideService,
+    /// TV show/season browsing (MAR-017).
+    pub show_service: ShowService,
+    /// Music artist/album browsing (MAR-018).
+    pub music_service: MusicService,
+    /// Playback resume state (MAR-025): positions, continue-watching, next-up.
+    pub playback_service: PlaybackService,
     /// Metadata enrichment (MAR-024). Optional — set via [`AppState::with_enrichment`].
     pub enrichment_service: Option<EnrichmentService>,
     /// In-process domain-event bus. Subscribers are registered in
@@ -140,6 +219,12 @@ impl AppState {
             person_service: PersonService::new(pool.clone()),
             search_service: SearchService::new(pool.clone()),
             smart_playlist_service: SmartPlaylistService::new(pool.clone()),
+            collection_service: CollectionService::new(pool.clone()),
+            favorite_service: FavoriteService::new(pool.clone()),
+            override_service: OverrideService::new(pool.clone()),
+            show_service: ShowService::new(pool.clone()),
+            music_service: MusicService::new(pool.clone()),
+            playback_service: PlaybackService::new(pool.clone()),
             enrichment_service: None,
             events,
         }
@@ -190,6 +275,48 @@ impl axum::extract::FromRef<AppState> for SmartPlaylistService {
     }
 }
 
+impl axum::extract::FromRef<AppState> for CollectionService {
+    fn from_ref(state: &AppState) -> Self {
+        state.collection_service.clone()
+    }
+}
+
+impl axum::extract::FromRef<AppState> for FavoriteService {
+    fn from_ref(state: &AppState) -> Self {
+        state.favorite_service.clone()
+    }
+}
+
+impl axum::extract::FromRef<AppState> for OverrideService {
+    fn from_ref(state: &AppState) -> Self {
+        state.override_service.clone()
+    }
+}
+
+impl axum::extract::FromRef<AppState> for ShowService {
+    fn from_ref(state: &AppState) -> Self {
+        state.show_service.clone()
+    }
+}
+
+impl axum::extract::FromRef<AppState> for MusicService {
+    fn from_ref(state: &AppState) -> Self {
+        state.music_service.clone()
+    }
+}
+
+impl axum::extract::FromRef<AppState> for PlaybackService {
+    fn from_ref(state: &AppState) -> Self {
+        state.playback_service.clone()
+    }
+}
+
+impl axum::extract::FromRef<AppState> for Option<EnrichmentService> {
+    fn from_ref(state: &AppState) -> Self {
+        state.enrichment_service.clone()
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Router construction
 // ---------------------------------------------------------------------------
@@ -206,8 +333,11 @@ pub fn create_router(state: AppState) -> Router {
         // Scalar UI — embeds the spec in the HTML page using the
         // embedded `ApiDoc::openapi()` constant. No state needed.
         .merge(Scalar::with_url("/api/v1/docs", ApiDoc::openapi()))
-        // Versioned API routes
-        .nest("/api/v1", routes::router())
+        // Versioned API routes. Every resource sub-router registers its own
+        // full `/api/v1/...` paths (identical to its `#[utoipa::path]`
+        // annotations), so routes merge rather than nest — nesting would
+        // double the prefix.
+        .merge(routes::router())
         // --- Global middleware (applied bottom-up) ---
         .layer(TraceLayer::new_for_http())
         .layer(CorsLayer::permissive())

@@ -3,13 +3,19 @@
 use crate::error::ApiError;
 use crate::routes::dto::ItemResponse;
 use axum::extract::{Path, State};
-use axum::Json;
+use axum::routing::get;
+use axum::{Json, Router};
 use mariner_core::domain::ItemId;
 use mariner_core::services::BrowseService;
 
 // Used in #[utoipa::path] — not referenced in non-macro Rust code.
 #[allow(unused_imports)]
 use crate::error::ErrorBody;
+
+/// Routes for the items resource.
+pub fn router() -> Router<crate::AppState> {
+    Router::new().route("/api/v1/items/:id", get(get_item))
+}
 
 /// Get a single media item with its effective metadata.
 ///

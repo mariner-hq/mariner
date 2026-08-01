@@ -1,0 +1,91 @@
+//! Override service — manual metadata overrides for a single media item
+//! (MAR-012, ADR-022/027).
+//!
+//! One business capability: reading, applying, and clearing the manual
+//! per-field overrides that layer on top of provider metadata. Field-name and
+//! value-shape validation lives in the repository (`apply_override` /
+//! `clear_override`); this service adds the item-existence check so a bad id
+//! is a 404 rather than a database error.
+
+use crate::domain::ItemId;
+use crate::models::media_item;
+use crate::models::media_metadata::MediaMetadata;
+use crate::models::metadata_override::{self, ApplyOverride, MetadataOverride};
+use crate::services::ServiceError;
+use sqlx::SqlitePool;
+
+/// The full override view of one item: the raw provider row plus every manual
+/// override row, ready for DTO mapping.
+#[derive(Debug, Clone)]
+pub struct OverrideDetail {
+    /// The raw provider metadata row (`None` when the item has not been
+    /// enriched yet).
+    pub provider: Option<MediaMetadata>,
+    /// Every manual override row for the item.
+    pub overrides: Vec<MetadataOverride>,
+}
+
+/// Override capability: manual metadata editing on top of provider values
+/// (ADR-027).
+#[derive(Clone)]
+pub struct OverrideService {
+    pool: SqlitePool,
+}
+
+impl OverrideService {
+    /// Create an override service backed by the given pool.
+    pub fn new(pool: SqlitePool) -> Self {
+        Self { pool }
+    }
+
+    /// Read the provider row and all override rows for an item.
+    ///
+    /// Returns `ModelError::MediaItemNotFound` for a nonexistent item.
+    pub async fn get(&self, item_id: ItemId) -> Result<OverrideDetail, ServiceError> {
+        media_item::find_by_id(&self.pool, item_id).await?;
+
+        let (provider, overrides) = tokio::try_join!(
+            crate::models::media_metadata::find_optional_by_media_item_id(&self.pool, item_id),
+            metadata_override::find_by_media_item_id(&self.pool, item_id),
+        )?;
+
+        Ok(OverrideDetail {
+            provider,
+            overrides,
+        })
+    }
+
+    /// Apply (create or update) a manual override for one field.
+    ///
+    /// Returns `ModelError::MediaItemNotFound` for a nonexistent item, and
+    /// `InvalidFieldName` / `InvalidFieldValue` (422) for an unsupported
+    /// field or a malformed value.
+    pub async fn apply(
+        &self,
+        item_id: ItemId,
+        field_name: &str,
+        value: &str,
+    ) -> Result<MetadataOverride, ServiceError> {
+        media_item::find_by_id(&self.pool, item_id).await?;
+
+        Ok(metadata_override::apply_override(
+            &self.pool,
+            &ApplyOverride {
+                media_item_id: item_id,
+                field_name: field_name.to_owned(),
+                override_value: value.to_owned(),
+            },
+        )
+        .await?)
+    }
+
+    /// Clear (revert) a manual override for one field, falling back to the
+    /// provider value. Idempotent.
+    ///
+    /// Returns `ModelError::MediaItemNotFound` for a nonexistent item, and
+    /// `InvalidFieldName` (422) for an unsupported field.
+    pub async fn clear(&self, item_id: ItemId, field_name: &str) -> Result<(), ServiceError> {
+        media_item::find_by_id(&self.pool, item_id).await?;
+        Ok(metadata_override::clear_override(&self.pool, item_id, field_name).await?)
+    }
+}

@@ -28,6 +28,17 @@ pub async fn insert(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
+/// Find all TV shows across every library, ordered by title.
+pub async fn find_all(pool: &SqlitePool) -> Result<Vec<TvShow>, ModelError> {
+    sqlx::query_as::<_, TvShow>(
+        "SELECT id, library_id, title, provider_id, provider, created_at, updated_at \
+             FROM tv_shows ORDER BY title",
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
 /// Find a TV show by its id.
 pub async fn find_by_id(pool: &SqlitePool, id: ShowId) -> Result<TvShow, ModelError> {
     sqlx::query_as::<_, TvShow>(

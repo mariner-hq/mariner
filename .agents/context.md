@@ -37,6 +37,25 @@ whitespace from title values (consistent with genre and library-type
 normalization). Added two service-level tests:
 `title_rule_trims_whitespace` and `title_rule_rejects_empty_after_trim`.
 
+**API exposure pass (2026-08-02):** Shipped 33 endpoints closing the deferred
+API gaps from MAR-012/016/017/018/021/022/024/025 — collections CRUD +
+membership, favorites + `ItemResponse.favorited` on every listing, metadata
+override endpoints, technical-info reads, shows/seasons and artists/albums
+browse paths, playback-state/continue-watching/next-up, and a single-item
+enrichment trigger. Verification: fmt, clippy `-D warnings`, `cargo test
+--workspace` — **580 tests** (api 109 / mariner 6 / bench 3 / core 459 +
+3 doc), `bash scripts/verify.sh` all green. **Sub-router convention adopted**
+(recorded in `docs/api-endpoint-roadmap.md` §6): every route module exposes
+`pub fn router() -> Router<AppState>` registering full `/api/v1/...` paths;
+`routes/mod.rs` composes via `merge`; `create_router` merges (no double
+prefix). Shared pagination moved to `routes/pagination.rs`. New services:
+`CollectionService`, `FavoriteService`, `OverrideService` (`services/overrides.rs`),
+`ShowService`, `MusicService`; `PlaybackService` + `Option<EnrichmentService>`
+now in `AppState` with `FromRef`. `ApiError` gained `ServiceUnavailable` (503)
+and `ModelError::PlaybackStateNotFound` → 404. The library-wide enrichment
+endpoint and the scan-trigger remain deferred (bulk job/progress channel and
+library↔path model respectively — roadmap §3).
+
 **ADR-020 enforcement state (2026-07-31):** Param structs exist only for
 functions genuinely beyond the ADR's 3-param guideline (e.g. `ScanLibraryParams`,
 `SearchByTitle`, `FindPaginated`, scanner internals). The over-strict conversions
@@ -66,8 +85,18 @@ the boundary via `as_i64()`. Deliberately NOT newtyped: join-row PKs
 `SearchService`, **`SmartPlaylistService`** (MAR-026 — playlist CRUD + read-time evaluation; owns rule validation/normalization and the stored-rules→typed parse; reuses `PlaybackService::ensure_default_owner` for owner attribution), **`PlaybackService`** (MAR-025 — position upserts, continue-watching, TV next-up; owns the `COMPLETION_THRESHOLD`=0.95 / `IGNORE_FLOOR`=0.05 business rules and the default owner account), and **`EnrichmentService`** (MAR-024 — metadata enrichment
 pipeline: NFO-first check, provider search/fetch with precedence rules,
 metadata write, linked-table population, technical probing, event publishing).
+**Added 2026-08-02:** `CollectionService` (collections CRUD + membership,
+idempotent duplicate adds), `FavoriteService` (watchlist, idempotent toggles),
+`OverrideService` in `services/overrides.rs` (manual metadata overrides),
+`ShowService` (shows → seasons → episodes), `MusicService` (artists → albums →
+tracks). `BrowseService` gained `get_technical_info` and `get_items_in_order`;
+the shared `enrich_items` helper now batch-stamps `favorited` on every listing
+via `favorite::find_favorited_item_ids` (one bounded `IN` query per page for
+the default owner).
 `ServiceError` wraps `ModelError`, `ProviderError`, and `EnrichmentError`.
-`AppState` holds one service per capability; handlers extract via `FromRef`.
+`AppState` holds one service per capability; handlers extract via `FromRef`
+(including `PlaybackService` and `Option<EnrichmentService>` — the latter is
+`None` until `with_enrichment` is called).
 
 **Technical probing (MAR-021, 2026-08-01):** `crates/core/src/probe.rs` —
 `probe_file(path)` shells out to `ffprobe` with explicit argument vectors (no
@@ -246,7 +275,7 @@ five new fields: `genres: Vec<ProviderGenre>`, `cast: Vec<ProviderCastMember>`,
 `FromRef`. `ServiceError` gained `Provider` and `Enrichment` variants;
 `ApiError` maps them to their respective HTTP status codes.
 
-**Playback resume state (MAR-025, 2026-08-01):** `crates/core/src/services/playback.rs` — `PlaybackService` (ADR-027, one capability: where a user left off). Thresholds: `COMPLETION_THRESHOLD = 0.95` (position ≥95% of duration flips `completed`) and `IGNORE_FLOOR = 0.05` (position <5% creates no row at all — accidental brief opens don't clutter continue-watching). One row per (user, media_item) pair, upserted per update (never an append log); `updated_at` is caller-supplied to the repo upsert so tests control time. Continue-watching query pushes the floor comparison into SQL (`position_seconds >= floor * duration_seconds`, `completed = 0`, ordered `updated_at DESC`). "Next up" (`PlaybackService::next_up`) is pure episode-sequence resolution via `media_item::find_next_after_episode` (same season → next season fallback; excludes other shows; `None` for movies/music and the show's last episode). **Single-owner default until MAR-033/034:** `ensure_default_owner()` creates a `owner` user (placeholder non-validating Argon2id PHC hash — real hashing lands with MAR-033) at first run in `main.rs`; the schema needs no change when multi-user lands. **API endpoints deferred** (position update / continue-watching / next-up) — same pattern as MAR-016/022: schema + repository + service first.
+**Playback resume state (MAR-025, 2026-08-01):** `crates/core/src/services/playback.rs` — `PlaybackService` (ADR-027, one capability: where a user left off). Thresholds: `COMPLETION_THRESHOLD = 0.95` (position ≥95% of duration flips `completed`) and `IGNORE_FLOOR = 0.05` (position <5% creates no row at all — accidental brief opens don't clutter continue-watching). One row per (user, media_item) pair, upserted per update (never an append log); `updated_at` is caller-supplied to the repo upsert so tests control time. Continue-watching query pushes the floor comparison into SQL (`position_seconds >= floor * duration_seconds`, `completed = 0`, ordered `updated_at DESC`). "Next up" (`PlaybackService::next_up`) is pure episode-sequence resolution via `media_item::find_next_after_episode` (same season → next season fallback; excludes other shows; `None` for movies/music and the show's last episode). **Single-owner default until MAR-033/034:** `ensure_default_owner()` creates a `owner` user (placeholder non-validating Argon2id PHC hash — real hashing lands with MAR-033) at first run in `main.rs`; the schema needs no change when multi-user lands. **API endpoints shipped 2026-08-02** (position update / continue-watching / next-up) — `PUT/GET /items/{id}/playback-state`, `GET /continue-watching`, `GET /items/{id}/next-up`; see the router table below.
 
 **Smart playlists (MAR-026, 2026-08-01):** `migrations/20260801000004_smart_playlists.sql` + `models/smart_playlist/` (ADR-023: model/repo/tests) + `services/smart_playlist.rs` (`SmartPlaylistService`, ADR-027) + **full API surface** (schema + repo + service + endpoints in one task — no deferral). A smart playlist is a saved query, not a snapshot: `rules` (JSON array of `{field, operator, value}` clauses, implicit **AND**, `CHECK (json_valid(rules))` at the schema level) is re-parsed and re-evaluated against the current DB state on every read. `owner_user_id → users ON DELETE RESTRICT` (same rationale as MAR-016 collections — a playlist has identity worth preserving; deliberate contrast to favorites/playback CASCADE). `sort_order` is **result-level** ordering stored as a bare enum string: `added_desc` (default), `added_asc`, `rating_desc`, `rating_asc`, `year_desc`, `year_asc`, `title_asc`. Supported rule fields/operators (the AND-only decision is deliberate v1 scope; OR is expressed as array values on one field):
 
@@ -458,12 +487,46 @@ Three-layer precedence: (1) hardcoded defaults → (2) optional `mariner.toml` �
 | `/api/v1` | `/smart-playlists/{id}` | PUT | `routes::smart_playlists::update_playlist` | `smart-playlists` |
 | `/api/v1` | `/smart-playlists/{id}` | DELETE | `routes::smart_playlists::delete_playlist` | `smart-playlists` |
 | `/api/v1` | `/smart-playlists/{id}/items` | GET | `routes::smart_playlists::get_playlist_items` | `smart-playlists` |
+| `/api/v1` | `/collections` | GET / POST | `routes::collections::list/create_collection` | `collections` |
+| `/api/v1` | `/collections/{id}` | GET / PUT / DELETE | `routes::collections::get/update/delete_collection` | `collections` |
+| `/api/v1` | `/collections/{id}/items` | GET / POST | `routes::collections::get/add_collection_items` | `collections` |
+| `/api/v1` | `/collections/{id}/items/order` | PUT | `routes::collections::reorder_collection_items` | `collections` |
+| `/api/v1` | `/collections/{id}/items/{itemId}` | DELETE | `routes::collections::remove_collection_item` | `collections` |
+| `/api/v1` | `/favorites` | GET | `routes::favorites::list_favorites` | `favorites` |
+| `/api/v1` | `/favorites/{itemId}` | PUT / DELETE | `routes::favorites::add/remove_favorite` | `favorites` |
+| `/api/v1` | `/items/{id}/metadata` | GET / PUT / DELETE | `routes::overrides::get/apply/clear_override` | `metadata` |
+| `/api/v1` | `/items/{id}/technical-info` | GET | `routes::technical_info::get_technical_info` | `items` |
+| `/api/v1` | `/shows` | GET | `routes::shows::list_shows` | `shows` |
+| `/api/v1` | `/shows/{id}` | GET | `routes::shows::get_show` | `shows` |
+| `/api/v1` | `/shows/{id}/seasons` | GET | `routes::shows::get_show_seasons` | `shows` |
+| `/api/v1` | `/shows/{id}/items` | GET | `routes::shows::get_show_items` | `shows` |
+| `/api/v1` | `/seasons/{id}` | GET | `routes::shows::get_season` | `shows` |
+| `/api/v1` | `/seasons/{id}/items` | GET | `routes::shows::get_season_items` | `shows` |
+| `/api/v1` | `/artists` | GET | `routes::music::list_artists` | `music` |
+| `/api/v1` | `/artists/{id}` | GET | `routes::music::get_artist` | `music` |
+| `/api/v1` | `/artists/{id}/albums` | GET | `routes::music::get_artist_albums` | `music` |
+| `/api/v1` | `/artists/{id}/items` | GET | `routes::music::get_artist_items` | `music` |
+| `/api/v1` | `/albums/{id}` | GET | `routes::music::get_album` | `music` |
+| `/api/v1` | `/albums/{id}/items` | GET | `routes::music::get_album_items` | `music` |
+| `/api/v1` | `/items/{id}/playback-state` | GET / PUT | `routes::playback::get/update_playback_state` | `playback` |
+| `/api/v1` | `/continue-watching` | GET | `routes::playback::get_continue_watching` | `playback` |
+| `/api/v1` | `/items/{id}/next-up` | GET | `routes::playback::get_next_up` | `playback` |
+| `/api/v1` | `/items/{id}/enrich` | POST | `routes::enrichment::enrich_item` | `enrichment` |
+
+**Routing convention (2026-08-02):** every resource module exposes its own
+`pub fn router()` registering full `/api/v1/...` paths; `routes/mod.rs`
+composes via `Router::merge`; `create_router` merges (no double prefix). See
+`docs/api-endpoint-roadmap.md` §6.
 
 **Middleware:** CORS (permissive) → TraceLayer → routes.
 
-**Shared state:** `AppState { db: SqlitePool }`. `FromRef<AppState> for SqlitePool` allows direct `State(db): State<SqlitePool>` extraction.
+**Shared state:** `AppState` holds one service per capability (Browse,
+Library, Genre, Person, Search, SmartPlaylist, Collection, Favorite,
+Override, Show, Music, Playback, optional Enrichment) + the `EventBus`.
+`FromRef` is implemented for every service and for `Option<EnrichmentService>`
+(`None` until `with_enrichment`).
 
-**DTOs** (in `routes/dto.rs`, per ADR-017/019): `HealthResponse`, `LibraryResponse::from_library()`, `GenreResponse::from_genre()`, `GenreSummary` (`{id, name}` — lightweight genre reference for item embedding), `CastSummary` (`{id, person_id, name, character_name, headshot_url, billing_order}`), `CrewSummary` (`{id, person_id, name, job, headshot_url}`), `PersonResponse::from_person()`, `ItemResponse::from_item()` + `with_genres()` + `with_cast()` + `with_crew()`, `PaginatedItemsResponse::from_items()`. Handlers call constructors — never hand-roll struct literals.
+**DTOs** (in `routes/dto.rs`, per ADR-017/019): `HealthResponse`, `LibraryResponse::from_library()`, `GenreResponse::from_genre()`, `GenreSummary` (`{id, name}` — lightweight genre reference for item embedding), `CastSummary` (`{id, person_id, name, character_name, headshot_url, billing_order}`), `CrewSummary` (`{id, person_id, name, job, headshot_url}`), `PersonResponse::from_person()`, `ItemResponse::from_item()` + `with_genres()` + `with_cast()` + `with_crew()` + `with_favorited()` (MAR-022 — `favorited` batch-stamped on every listing), `PaginatedItemsResponse::from_items()`, `CollectionResponse`, `ShowResponse`/`SeasonResponse`/`ShowDetailResponse`/`SeasonDetailResponse` (+ `ShowSummary`), `ArtistResponse`/`AlbumResponse`/`ArtistDetailResponse`/`AlbumDetailResponse` (+ `ArtistSummary`), `TechnicalSummaryResponse`/`TechnicalInfoResponse`/`AudioTrackResponse`/`SubtitleTrackResponse`, `PlaybackStateResponse`, `OverrideResponse`/`ProviderMetadataResponse`/`MetadataDetailResponse`. Handlers call constructors — never hand-roll struct literals.
 
 **Genre embedding in items:** `ItemResponse.genres` is populated via `find_genres_for_items_batch` (one JOIN query per request, no N+1), then mapped to `GenreSummary` during the item loop. The same pattern applies to all item-returning endpoints (libraries, search, genre browse, item detail).
 
@@ -486,6 +549,7 @@ Every handler returns `Result<Json<T>, ApiError>`. `ApiError` has `From` impls f
 | `ProviderFailure` | 502 | `bad_gateway` |
 | `RateLimited` | 429 | `too_many_requests` |
 | `DatabaseError`, `FsError`, `Internal` | 500 | `internal_server_error` |
+| `ServiceUnavailable` (2026-08-02 — e.g. enrichment with no providers configured) | 503 | `service_unavailable` |
 
 ### Dependencies
 
