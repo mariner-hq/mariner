@@ -1007,6 +1007,7 @@ dependencies = [
 name = "mariner-bench"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "mariner-core",
  "sqlx",
  "tempfile",

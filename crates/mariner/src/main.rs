@@ -56,7 +56,7 @@ fn build_enrichment_service(
     events: &EventBus,
 ) -> Option<EnrichmentService> {
     use mariner_core::metadata::{
-        MetadataProvider, MusicBrainzProvider, TmdbProvider, TvdbProvider,
+        MetadataProvider, MusicBrainzProvider, NotFoundProvider, TmdbProvider, TvdbProvider,
     };
 
     // TMDb provider (movies + TV fallback).
@@ -115,34 +115,4 @@ fn build_enrichment_service(
         musicbrainz,  // music
         events.clone(),
     ))
-}
-
-/// A metadata provider that always returns NotFound — used as a placeholder
-/// when a provider is not configured.
-struct NotFoundProvider;
-
-#[async_trait::async_trait]
-impl mariner_core::metadata::MetadataProvider for NotFoundProvider {
-    async fn search(
-        &self,
-        _query: &str,
-        _media_type: &mariner_core::models::LibraryType,
-    ) -> Result<
-        Vec<mariner_core::metadata::ProviderSearchResult>,
-        mariner_core::metadata::ProviderError,
-    > {
-        Err(mariner_core::metadata::ProviderError::NotFound(
-            "provider not configured".into(),
-        ))
-    }
-
-    async fn fetch_details(
-        &self,
-        _provider_id: &str,
-    ) -> Result<mariner_core::metadata::ProviderMetadata, mariner_core::metadata::ProviderError>
-    {
-        Err(mariner_core::metadata::ProviderError::NotFound(
-            "provider not configured".into(),
-        ))
-    }
 }

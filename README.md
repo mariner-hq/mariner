@@ -112,51 +112,32 @@ clickable API reference (powered by Scalar).
 
 See `.agents/tasks.md` for what's built so far and what's next.
 
-## Benchmarking the scanner
+## Benchmarking
 
-Before metadata providers are wired in, you can stress-test Mariner's
-filesystem scanner against your actual library. A dedicated benchmark
-binary is included for this.
-
-### Build (on your local machine)
+Mariner includes a dedicated benchmark harness for both the filesystem
+scanner and the metadata enrichment pipeline (MAR-024). It measures
+real-world throughput without mocking — point it at your actual library.
 
 ```bash
-bash scripts/build-bench.sh
-```
+# Build
+cargo build --release --bin mariner-bench
 
-Produces a statically linked release binary at
-`target/release/mariner-bench` (~5.5 MB). No Rust runtime required on the
-machine you test from.
-
-### Copy to your remote machine
-
-```bash
-scp target/release/mariner-bench user@host:/path/to/tools/mariner-bench
-```
-
-### Run
-
-```bash
+# Scanner only (cold start)
 ./mariner-bench --movies /path/to/Movies --tv /path/to/TV_Shows -d ./results.db
+
+# Scanner + enrichment (stub mode — pipeline overhead, zero network)
+./mariner-bench --movies /path/to/Movies -d ./results.db --enrich
+
+# Scanner + enrichment (live — real TMDb/TVDb/MusicBrainz, needs config)
+./mariner-bench --movies /path/to/Movies -d ./results.db --enrich --live
 ```
 
-The tool prints per-library timing, file counts (found / inserted /
-skipped / updated / missing / reappeared), throughput in files/sec, and
-a grand summary. Run it twice to confirm change detection works — the
-second run should skip nearly everything.
+Run it twice to confirm change detection works — the second run should
+skip nearly everything. Enrichment mode prints live progress during the
+run via domain events.
 
-### Flags
-
-| Flag | Description |
-|---|---|
-| `-c`, `--config PATH` | Path to `mariner.toml` config file |
-| `-m`, `--movies PATH` | Movie library path (repeatable) |
-| `-t`, `--tv PATH` | TV library path (repeatable) |
-| `-u`, `--music PATH` | Music library path (repeatable) |
-| `-d`, `--db PATH` | SQLite database path (overrides config) |
-
-If no `--movies`/`--tv`/`--music` flags are given, the tool falls back
-to paths specified in `config.libraries`.
+Full documentation, flags reference, recorded runs, and methodology:
+→ **[docs/benchmarks.md](docs/benchmarks.md)**
 
 ## Support the project
 

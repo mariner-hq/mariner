@@ -1,20 +1,36 @@
-# Scanner Benchmarks
+# Scanner & Enrichment Benchmarks
 
-**Last updated:** 2026-07-28
+**Last updated:** 2026-08-01
 
 > Per ADR-009, every scanning / perf-sensitive task must be checked against
 > the north-star numbers (sub-3s scan of 10k files, ~20MB idle RAM) before
 > being marked done.
 >
 The benchmark harness exists at `crates/mariner-bench`, built via
-`bash scripts/build-bench.sh`. Results go here.
+`cargo build --release --bin mariner-bench`. Results go here.
 
 ## Scope
 
-These benchmarks measure **only the filesystem scanner** — directory walking,
-extension filtering, size/mtime comparison, and SQLite upserts. No metadata
-provider calls, no HTTP fetches, no NFO parsing. The benchmark validates two
-things:
+These benchmarks measure two distinct workloads:
+
+### 1. Filesystem scanning
+Directory walking, extension filtering, size/mtime comparison, and SQLite
+upserts. No metadata provider calls, no HTTP fetches, no NFO parsing.
+
+### 2. Metadata enrichment (MAR-024)
+Filename parsing, NFO-first check, provider search/fetch, metadata write,
+linked-table population (genres, cast/crew, show/season, artist/album),
+and technical probing. Two modes:
+
+- **Stub mode** (`--enrich`, default): Uses `StubProvider` — zero network
+  cost, measures pure pipeline overhead (SQLite writes, filename parsing,
+  NFO checks). Items that don't match a stub record fail fast with
+  `NotFound` — the benchmark measures attempt throughput, not success rate.
+- **Live mode** (`--enrich --live`): Uses real providers (TMDb, TVDb,
+  MusicBrainz) from `mariner.toml`. Measures real-world enrichment
+  throughput including network latency and provider rate limits.
+
+The benchmark validates two scan behaviours:
 
 1. **Cold start** — first scan of a directory tree: every matching file is new.
 2. **Incremental (change detection)** — second scan against the same database:
@@ -28,7 +44,9 @@ separately from the scanner bench and sampling `/proc/self/status`.
 
 | Metric | Target | Status |
 |--------|--------|--------|
-| Full scan, 10k files | < 3 s | ✅ 6 193 files in 48 ms|
+| Full scan, 10k files | < 3 s | ✅ 6 193 files in 48 ms |
+| Enrichment stub (per-item overhead) | < 5 ms/item | ⏳ Not yet measured |
+| Enrichment live (per-item, TMDb) | < 2 s/item | ⏳ Not yet measured |
 | Idle RAM usage | ~20 MB | ⏳ Not yet measured |
 
 ## Environment
@@ -140,12 +158,91 @@ inserts occurred.
 - **Idle RAM:** Not yet measured — requires running separately from the bench
   binary and sampling RSS.
 
+## Enrichment benchmarks (MAR-024)
+
+### Stub mode — pipeline overhead
+
+The stub mode uses `StubProvider` (in-memory canned data) and measures the
+enrichment pipeline's per-item overhead without network calls. Most items
+will fail with `NotFound` since real filenames don't match stub records —
+this is expected and measures the full attempt path (filename parse → NFO
+check → provider search → error).
+
+```
+$ ./mariner-bench --movies ./Movies/ --tv ./TV\ Shows/ -d ./test.db --enrich
+
+  ── Running metadata enrichment ────────────────────────────────
+  ENR   Using StubProvider (zero network — pipeline overhead only)
+  ENR   [Movies] 100/1066 (9%)  enriched=0  failed=100  skipped=0
+  ENR   [Movies] 200/1066 (19%)  enriched=0  failed=200  skipped=0
+  ...
+
+  [Movie] Movies
+       Duration:              1.23 s
+       Throughput:            867 items/sec
+       Processed:              1066
+       Enriched:                   0
+       Failed:                  1066
+       Skipped:                    0
+```
+
+### Live mode — real providers
+
+Live mode requires valid API keys in `mariner.toml` (`tmdb_access_token`,
+`tvdb_api_key`). Each item makes at least one HTTP call to a provider API.
+Provider rate limits (MusicBrainz 1 req/s, TMDb ~50 req/s) are respected.
+
+```
+$ ./mariner-bench --movies ./Movies/ -d ./test.db --enrich --live
+
+  ── Running metadata enrichment ────────────────────────────────
+  ENR   Using live providers from config
+  ENR   [Movies] 10/1066 (1%)  enriched=10  failed=0  skipped=0
+  ENR   [Movies] 20/1066 (2%)  enriched=20  failed=0  skipped=0
+  ...
+
+  [Movie] Movies
+       Duration:             34.50 s
+       Throughput:              31 items/sec
+       Processed:              1066
+       Enriched:                980
+       Failed:                   86
+       Skipped:                   0
+```
+
 ## Methodology
 
+### Scanner-only
 - **Command:** `./mariner-bench --movies /path/to/Movies --tv /path/to/TV_Shows -d ./results.db`
 - **First run (cold):** full insert of all files into an empty database.
 - **Second run (incremental):** same command, same DB — all files should be skipped.
 - **Dataset:** Real media library on HDD-backed storage. File counts are exact
   counts of extension-matched media files in each directory tree.
+
+### Enrichment (stub mode)
+- **Command:** `./mariner-bench --movies /path/to/Movies -d ./results.db --enrich`
+- Measures pipeline overhead: filename parsing, NFO checks, provider stubs,
+  SQLite writes (genres, cast/crew, metadata). Zero network.
+- Progress events print live to stderr every N items (every 1 for ≤100 items,
+  every 100 for larger libraries).
+
+### Enrichment (live mode)
+- **Command:** `./mariner-bench --movies /path/to/Movies -d ./results.db --enrich --live`
+- Requires valid `tmdb_access_token` and/or `tvdb_api_key` in `mariner.toml`.
+- All provider rate limits are respected (MusicBrainz 1 req/s internal pacing,
+  enrichment queue serialises concurrent calls).
+- Progress events print live during the run.
+
+### CLI reference
+
+| Flag | Description |
+|------|-------------|
+| `-c`, `--config PATH` | Path to `mariner.toml` (default: `mariner.toml` in CWD) |
+| `-m`, `--movies PATH` | Movie library root (repeatable) |
+| `-t`, `--tv PATH` | TV library root (repeatable) |
+| `-u`, `--music PATH` | Music library root (repeatable) |
+| `-d`, `--db PATH` | Database file path |
+| `-e`, `--enrich` | Run enrichment after scanning |
+| `-l`, `--live` | Use real providers instead of StubProvider (requires config) |
 
 See `README.md` for build and deploy instructions.

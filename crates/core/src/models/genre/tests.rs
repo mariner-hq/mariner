@@ -732,3 +732,224 @@ async fn deleting_genre_cascades_its_tags() {
         .expect("media item still exists");
     assert_eq!(item.id, item_id, "deleting a genre must not delete items");
 }
+
+// ---------------------------------------------------------------------------
+// Batch operations (MAR-024 post-task efficiency)
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn find_by_names_returns_existing_genres() {
+    let pool = test_support::test_pool().await;
+    let t = now();
+
+    let _g1 = insert(
+        &pool,
+        &NewGenre {
+            name: "action".into(),
+            created_at: t,
+            updated_at: t,
+        },
+    )
+    .await
+    .expect("insert action");
+
+    let _g2 = insert(
+        &pool,
+        &NewGenre {
+            name: "drama".into(),
+            created_at: t,
+            updated_at: t,
+        },
+    )
+    .await
+    .expect("insert drama");
+
+    let names: Vec<String> = vec!["action".into(), "comedy".into(), "drama".into()];
+    let found = find_by_names(&pool, &names).await.expect("batch lookup");
+
+    // Only "action" and "drama" exist; "comedy" is silently omitted.
+    assert_eq!(found.len(), 2);
+    let found_names: Vec<&str> = found.iter().map(|g| g.name.as_str()).collect();
+    assert!(found_names.contains(&"action"));
+    assert!(found_names.contains(&"drama"));
+    assert!(!found_names.contains(&"comedy"));
+}
+
+#[tokio::test]
+async fn find_by_names_empty_input_returns_empty() {
+    let pool = test_support::test_pool().await;
+    let found = find_by_names(&pool, &[]).await.expect("empty lookup");
+    assert!(found.is_empty());
+}
+
+#[tokio::test]
+async fn insert_batch_creates_multiple_genres() {
+    let pool = test_support::test_pool().await;
+    let t = now();
+
+    let genres = vec![
+        NewGenre {
+            name: "sci-fi".into(),
+            created_at: t,
+            updated_at: t,
+        },
+        NewGenre {
+            name: "horror".into(),
+            created_at: t,
+            updated_at: t,
+        },
+    ];
+
+    let inserted = insert_batch(&pool, &genres).await.expect("batch insert");
+    assert_eq!(inserted.len(), 2);
+
+    // Verify both exist in DB.
+    let found = find_by_names(&pool, &["sci-fi".into(), "horror".into()])
+        .await
+        .expect("verify");
+    assert_eq!(found.len(), 2);
+}
+
+#[tokio::test]
+async fn insert_batch_empty_input_returns_empty() {
+    let pool = test_support::test_pool().await;
+    let inserted = insert_batch(&pool, &[]).await.expect("empty batch");
+    assert!(inserted.is_empty());
+}
+
+#[tokio::test]
+async fn tag_items_batch_tags_multiple_genres() {
+    let pool = test_support::test_pool().await;
+    let t = now();
+
+    let _lib = library::insert(
+        &pool,
+        &NewLibrary {
+            name: "test-tag-batch".into(),
+            r#type: LibraryType::Movie,
+            created_at: t,
+            updated_at: t,
+        },
+    )
+    .await
+    .expect("insert library");
+
+    let item_id = insert_test_media_item(&pool, t).await;
+
+    // Insert genres first.
+    let g1 = insert(
+        &pool,
+        &NewGenre {
+            name: "tag-a".into(),
+            created_at: t,
+            updated_at: t,
+        },
+    )
+    .await
+    .expect("insert genre a");
+    let g2 = insert(
+        &pool,
+        &NewGenre {
+            name: "tag-b".into(),
+            created_at: t,
+            updated_at: t,
+        },
+    )
+    .await
+    .expect("insert genre b");
+
+    let tags = vec![
+        NewMediaItemGenre {
+            media_item_id: item_id,
+            genre_id: g1.id,
+            created_at: t,
+        },
+        NewMediaItemGenre {
+            media_item_id: item_id,
+            genre_id: g2.id,
+            created_at: t,
+        },
+    ];
+
+    tag_items_batch(&pool, &tags).await.expect("batch tag");
+
+    let item_genres = find_genres_for_item(&pool, item_id)
+        .await
+        .expect("find genres");
+    assert_eq!(item_genres.len(), 2);
+}
+
+#[tokio::test]
+async fn tag_items_batch_empty_input_is_noop() {
+    let pool = test_support::test_pool().await;
+    tag_items_batch(&pool, &[]).await.expect("empty batch tag");
+}
+
+#[tokio::test]
+async fn full_batch_write_cycle_clear_insert_tag() {
+    // Simulate what write_genres_in_tx does: clear -> batch lookup ->
+    // batch insert new -> batch tag. Proves the whole cycle is coherent.
+    let pool = test_support::test_pool().await;
+    let t = now();
+
+    let item_id = insert_test_media_item(&pool, t).await;
+
+    // Pre-populate a stale genre tag.
+    let stale = insert(
+        &pool,
+        &NewGenre {
+            name: "stale".into(),
+            created_at: t,
+            updated_at: t,
+        },
+    )
+    .await
+    .expect("insert stale");
+    tag_item(
+        &pool,
+        &NewMediaItemGenre {
+            media_item_id: item_id,
+            genre_id: stale.id,
+            created_at: t,
+        },
+    )
+    .await
+    .expect("tag stale");
+
+    // Now run the batch cycle with new names.
+    clear_genres_for_item(&pool, item_id).await.expect("clear");
+
+    let names = vec!["fresh-a".to_string(), "fresh-b".to_string()];
+    let existing = find_by_names(&pool, &names).await.expect("find");
+    assert!(existing.is_empty(), "no genres should exist yet");
+
+    let new_genres: Vec<NewGenre> = names
+        .iter()
+        .map(|n| NewGenre {
+            name: n.clone(),
+            created_at: t,
+            updated_at: t,
+        })
+        .collect();
+    let inserted = insert_batch(&pool, &new_genres)
+        .await
+        .expect("batch insert");
+    assert_eq!(inserted.len(), 2);
+
+    let tags: Vec<NewMediaItemGenre> = inserted
+        .iter()
+        .map(|g| NewMediaItemGenre {
+            media_item_id: item_id,
+            genre_id: g.id,
+            created_at: t,
+        })
+        .collect();
+    tag_items_batch(&pool, &tags).await.expect("batch tag");
+
+    let item_genres = find_genres_for_item(&pool, item_id).await.expect("find");
+    let result_names: Vec<&str> = item_genres.iter().map(|g| g.name.as_str()).collect();
+    assert_eq!(result_names.len(), 2);
+    assert!(result_names.contains(&"fresh-a"));
+    assert!(result_names.contains(&"fresh-b"));
+    assert!(!result_names.contains(&"stale"));
+}
