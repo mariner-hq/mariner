@@ -28,6 +28,7 @@ use axum::Router;
 use mariner_core::events::EventBus;
 use mariner_core::services::{
     BrowseService, EnrichmentService, GenreService, LibraryService, PersonService, SearchService,
+    SmartPlaylistService,
 };
 use sqlx::SqlitePool;
 use std::net::SocketAddr;
@@ -59,6 +60,12 @@ use utoipa_scalar::{Scalar, Servable};
         routes::people::get_person_credits,
         routes::items::get_item,
         routes::search::global_search,
+        routes::smart_playlists::create_playlist,
+        routes::smart_playlists::list_playlists,
+        routes::smart_playlists::get_playlist,
+        routes::smart_playlists::update_playlist,
+        routes::smart_playlists::delete_playlist,
+        routes::smart_playlists::get_playlist_items,
     ),
     components(
         schemas(
@@ -71,6 +78,8 @@ use utoipa_scalar::{Scalar, Servable};
             routes::dto::PersonResponse,
             routes::dto::ItemResponse,
             routes::dto::PaginatedItemsResponse,
+            routes::dto::SmartPlaylistResponse,
+            routes::smart_playlists::SmartPlaylistRequest,
             ErrorBody
         )
     ),
@@ -81,6 +90,7 @@ use utoipa_scalar::{Scalar, Servable};
         (name = "people", description = "People browsing — list, detail, and paginated credits by person"),
         (name = "items", description = "Media item detail — single item with merged metadata"),
         (name = "search", description = "Local library search — title substring matching against scanned metadata"),
+        (name = "smart-playlists", description = "Smart playlists — rule-based saved queries evaluated at read time"),
     )
 )]
 pub struct ApiDoc;
@@ -106,6 +116,8 @@ pub struct AppState {
     pub person_service: PersonService,
     /// Title search.
     pub search_service: SearchService,
+    /// Smart playlists (MAR-026): rule-based saved queries evaluated at read time.
+    pub smart_playlist_service: SmartPlaylistService,
     /// Metadata enrichment (MAR-024). Optional — set via [`AppState::with_enrichment`].
     pub enrichment_service: Option<EnrichmentService>,
     /// In-process domain-event bus. Subscribers are registered in
@@ -127,6 +139,7 @@ impl AppState {
             library_service: LibraryService::new(pool.clone()),
             person_service: PersonService::new(pool.clone()),
             search_service: SearchService::new(pool.clone()),
+            smart_playlist_service: SmartPlaylistService::new(pool.clone()),
             enrichment_service: None,
             events,
         }
@@ -168,6 +181,12 @@ impl axum::extract::FromRef<AppState> for PersonService {
 impl axum::extract::FromRef<AppState> for SearchService {
     fn from_ref(state: &AppState) -> Self {
         state.search_service.clone()
+    }
+}
+
+impl axum::extract::FromRef<AppState> for SmartPlaylistService {
+    fn from_ref(state: &AppState) -> Self {
+        state.smart_playlist_service.clone()
     }
 }
 

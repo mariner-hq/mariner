@@ -16,6 +16,7 @@ pub mod media_metadata;
 pub mod metadata_override;
 pub mod person;
 pub mod playback_state;
+pub mod smart_playlist;
 pub mod technical_info;
 pub mod tv_season;
 pub mod tv_show;
@@ -41,6 +42,10 @@ pub use person::{
     NewMediaItemCrew, NewPerson, Person, UncreditCastParams, UncreditCrewParams,
 };
 pub use playback_state::{PlaybackState, UpsertPlaybackState};
+pub use smart_playlist::{
+    ComparisonOperator, EqualityOperator, GenreOperator, SmartPlaylist, SmartPlaylistRule,
+    SmartPlaylistSort,
+};
 pub use technical_info::{MediaAudioTrack, MediaSubtitleTrack, MediaTechnicalInfo};
 pub use tv_season::{NewTvSeason, TvSeason};
 pub use tv_show::{NewTvShow, TvShow};

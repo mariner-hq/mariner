@@ -26,6 +26,17 @@ links: qualified `ProviderError::ProviderFailure`, `EnrichmentService::enrich_it
 `ItemResponse::from_item`; plain code spans for private `walker` and api-crate
 `AppState`; escaped `[OPTIONS]` in mariner-bench usage docs.
 
+**MAR-026 verification (2026-08-01):** fmt, `cargo check --workspace`,
+`cargo clippy --workspace --all-targets -- -D warnings` — all clean;
+`cargo test --workspace` — **556 tests** (api 85 / mariner 6 / bench 3 /
+core 459), all passing.
+
+**MAR-026 review follow-up (2026-08-01):** Fixed title rule trimming
+inconsistency — `validate_and_normalize` now trims leading/trailing
+whitespace from title values (consistent with genre and library-type
+normalization). Added two service-level tests:
+`title_rule_trims_whitespace` and `title_rule_rejects_empty_after_trim`.
+
 **ADR-020 enforcement state (2026-07-31):** Param structs exist only for
 functions genuinely beyond the ADR's 3-param guideline (e.g. `ScanLibraryParams`,
 `SearchByTitle`, `FindPaginated`, scanner internals). The over-strict conversions
@@ -52,7 +63,7 @@ the boundary via `as_i64()`. Deliberately NOT newtyped: join-row PKs
 
 **Service layer (ADR-021/022/027, 2026-08-01):** `crates/core/src/services/`
 — `BrowseService`, `LibraryService`, `GenreService`, `PersonService`,
-`SearchService`, **`PlaybackService`** (MAR-025 — position upserts, continue-watching, TV next-up; owns the `COMPLETION_THRESHOLD`=0.95 / `IGNORE_FLOOR`=0.05 business rules and the default owner account), and **`EnrichmentService`** (MAR-024 — metadata enrichment
+`SearchService`, **`SmartPlaylistService`** (MAR-026 — playlist CRUD + read-time evaluation; owns rule validation/normalization and the stored-rules→typed parse; reuses `PlaybackService::ensure_default_owner` for owner attribution), **`PlaybackService`** (MAR-025 — position upserts, continue-watching, TV next-up; owns the `COMPLETION_THRESHOLD`=0.95 / `IGNORE_FLOOR`=0.05 business rules and the default owner account), and **`EnrichmentService`** (MAR-024 — metadata enrichment
 pipeline: NFO-first check, provider search/fetch with precedence rules,
 metadata write, linked-table population, technical probing, event publishing).
 `ServiceError` wraps `ModelError`, `ProviderError`, and `EnrichmentError`.
@@ -237,6 +248,20 @@ five new fields: `genres: Vec<ProviderGenre>`, `cast: Vec<ProviderCastMember>`,
 
 **Playback resume state (MAR-025, 2026-08-01):** `crates/core/src/services/playback.rs` — `PlaybackService` (ADR-027, one capability: where a user left off). Thresholds: `COMPLETION_THRESHOLD = 0.95` (position ≥95% of duration flips `completed`) and `IGNORE_FLOOR = 0.05` (position <5% creates no row at all — accidental brief opens don't clutter continue-watching). One row per (user, media_item) pair, upserted per update (never an append log); `updated_at` is caller-supplied to the repo upsert so tests control time. Continue-watching query pushes the floor comparison into SQL (`position_seconds >= floor * duration_seconds`, `completed = 0`, ordered `updated_at DESC`). "Next up" (`PlaybackService::next_up`) is pure episode-sequence resolution via `media_item::find_next_after_episode` (same season → next season fallback; excludes other shows; `None` for movies/music and the show's last episode). **Single-owner default until MAR-033/034:** `ensure_default_owner()` creates a `owner` user (placeholder non-validating Argon2id PHC hash — real hashing lands with MAR-033) at first run in `main.rs`; the schema needs no change when multi-user lands. **API endpoints deferred** (position update / continue-watching / next-up) — same pattern as MAR-016/022: schema + repository + service first.
 
+**Smart playlists (MAR-026, 2026-08-01):** `migrations/20260801000004_smart_playlists.sql` + `models/smart_playlist/` (ADR-023: model/repo/tests) + `services/smart_playlist.rs` (`SmartPlaylistService`, ADR-027) + **full API surface** (schema + repo + service + endpoints in one task — no deferral). A smart playlist is a saved query, not a snapshot: `rules` (JSON array of `{field, operator, value}` clauses, implicit **AND**, `CHECK (json_valid(rules))` at the schema level) is re-parsed and re-evaluated against the current DB state on every read. `owner_user_id → users ON DELETE RESTRICT` (same rationale as MAR-016 collections — a playlist has identity worth preserving; deliberate contrast to favorites/playback CASCADE). `sort_order` is **result-level** ordering stored as a bare enum string: `added_desc` (default), `added_asc`, `rating_desc`, `rating_asc`, `year_desc`, `year_asc`, `title_asc`. Supported rule fields/operators (the AND-only decision is deliberate v1 scope; OR is expressed as array values on one field):
+
+| Field | Operators | Value | SQL |
+|---|---|---|---|
+| `genre` | `in` / `not_in` | `Vec<String>` (lowercased at create) | `EXISTS` subquery on `media_item_genres` — never a JOIN, so an item with two matching genres appears once |
+| `year` | `eq`/`gt`/`gte`/`lt`/`lte` | `i64` | `mm.year <op> ?` — NULL year never matches |
+| `rating` | `eq`/`gt`/`gte`/`lt`/`lte` | `f64` | `mm.vote_average <op> ?` — NULL rating never matches |
+| `added_within_days` | — | `i64` days | sliding window `mi.created_at >= now - days*86400` (now caller-supplied to the repo so tests control time) |
+| `watched` | — | `bool` | owner-scoped `EXISTS/NOT EXISTS` on `playback_state.completed = 1` (MAR-025); partial progress counts as unwatched |
+| `library_type` | `eq` / `not_eq` | string (`movie`/`tv`/`music`/`other`, validated at create) | `l.type <op> ?` |
+| `title` | — | string | `mm.title LIKE '%' || ? || '%'` — the MAR-015 reuse, no FTS5 |
+
+Unknown rule fields/operators are rejected **at create-time** (serde internal-tagged enum + `validate_and_normalize` in the service — 422), so invalid rules never reach the DB; read-time parse failure means manual tampering (422, never a panic). Evaluation: `SmartPlaylistService::evaluate` → `models/smart_playlist/repo.rs` `find_matching_items` + `count_matching_items` (one parameterized `QueryBuilder` query, `NULLS FIRST/LAST` ORDER BY) → `enrich_items` (same enrichment as every listing). Empty rules = match-everything; no-match evaluation returns an empty page, not an error. `rules` stored via `sqlx::types::Json<serde_json::Value>` (core gained the `json` feature) so the DTO boundary is infallible. `SmartPlaylistId` newtype added (ADR-024). No config fields — `mariner.toml.example` unchanged.
+
 ## Schema design (MAR-003, MAR-005, MAR-006)
 
 **`migrations/20260725000001_initial_schema.sql`:**
@@ -368,6 +393,7 @@ Functions changed to `impl Executor`:
 | `collection.rs` | `Collection`, `NewCollection`, `CollectionItem`, `NewCollectionItem` | `insert`, `find_by_id`, `find_by_owner_id`, `update_name`, `delete`, `count_by_owner_id`, `add_item`, `remove_item`, `update_item_position`, `find_items_by_collection_id`, `count_items_by_collection_id`, `reorder_items` |
 | `favorite.rs` | `UserFavorite` | `add` (idempotent — a duplicate (user, item) pair returns the existing row via INSERT OR IGNORE, no error), `remove` (idempotent), `list_for_user` (newest first), `is_favorited` |
 | `playback_state.rs` | `PlaybackState`, `UpsertPlaybackState` | `upsert` (one row per (user, item) pair — ON CONFLICT upsert, `updated_at` caller-supplied, original `created_at` preserved), `find_by_user_and_item`, `find_continue_watching` (completed=0 + SQL-pushed ignore-floor, `updated_at DESC`) |
+| `smart_playlist.rs` | `SmartPlaylist` (rules: `Json<serde_json::Value>`), `NewSmartPlaylist`, `SmartPlaylistRule` (serde `tag = "field"` — genre/year/rating/added_within_days/watched/library_type/title), `GenreOperator`, `ComparisonOperator`, `EqualityOperator`, `SmartPlaylistSort` (7 orders) | `insert`, `find_by_id`, `find_by_owner_id`, `update` (full replace), `delete`, **`find_matching_items` + `count_matching_items`** (dynamic `QueryBuilder` SQL: AND-combined rules, EXISTS for genre/watched, sliding added window, `NULLS FIRST/LAST` sort) |
 | `tv_show.rs` | `TvShow`, `NewTvShow` | `insert`, `find_by_id`, `find_by_library_id`, `find_by_title_and_library` (MAR-024), `delete` |
 | `tv_season.rs` | `TvSeason`, `NewTvSeason` | `insert`, `find_by_id`, `find_by_show_id`, `find_by_show_id_and_season_number` (MAR-024), `delete` |
 | `artist.rs` | `Artist`, `NewArtist` | `insert`, `find_by_id`, `find_by_name`, `find_by_name_case_insensitive` (MAR-024), `delete` |
@@ -426,6 +452,12 @@ Three-layer precedence: (1) hardcoded defaults → (2) optional `mariner.toml` �
 | `/api/v1` | `/people/{id}/credits` | GET | `routes::people::get_person_credits` | `people` |
 | `/api/v1` | `/items/{id}` | GET | `routes::items::get_item` | `items` |
 | `/api/v1` | `/search` | GET | `routes::search::global_search` | `search` |
+| `/api/v1` | `/smart-playlists` | POST | `routes::smart_playlists::create_playlist` | `smart-playlists` |
+| `/api/v1` | `/smart-playlists` | GET | `routes::smart_playlists::list_playlists` | `smart-playlists` |
+| `/api/v1` | `/smart-playlists/{id}` | GET | `routes::smart_playlists::get_playlist` | `smart-playlists` |
+| `/api/v1` | `/smart-playlists/{id}` | PUT | `routes::smart_playlists::update_playlist` | `smart-playlists` |
+| `/api/v1` | `/smart-playlists/{id}` | DELETE | `routes::smart_playlists::delete_playlist` | `smart-playlists` |
+| `/api/v1` | `/smart-playlists/{id}/items` | GET | `routes::smart_playlists::get_playlist_items` | `smart-playlists` |
 
 **Middleware:** CORS (permissive) → TraceLayer → routes.
 

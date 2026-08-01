@@ -9,6 +9,7 @@ use mariner_core::models::person::{CastWithPerson, CrewWithPerson};
 use mariner_core::models::Genre;
 use mariner_core::models::MediaItem;
 use mariner_core::models::Person;
+use mariner_core::models::SmartPlaylist;
 use mariner_core::services::{EnrichedItem, PaginatedItemsResult};
 use serde::Serialize;
 use utoipa::ToSchema;
@@ -148,6 +149,22 @@ pub struct PaginatedItemsResponse {
     pub limit: i64,
 }
 
+/// A smart playlist as exposed over the API (MAR-026).
+///
+/// `rules` is the stored JSON verbatim — the same `[{field, operator, value}]`
+/// shape sent in the request — so the API is a faithful pass-through of the
+/// saved-query contract.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SmartPlaylistResponse {
+    pub id: i64,
+    pub name: String,
+    pub rules: serde_json::Value,
+    /// Result-level ordering; `null` means the default (`added_desc`).
+    pub sort_order: Option<String>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
 /// A genre as exposed over the API — includes item count for UI badges.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct GenreResponse {
@@ -180,6 +197,23 @@ pub struct HealthResponse {
 // ---------------------------------------------------------------------------
 // Constructors
 // ---------------------------------------------------------------------------
+
+impl SmartPlaylistResponse {
+    /// Build a `SmartPlaylistResponse` from a domain smart playlist.
+    pub fn from_playlist(playlist: &SmartPlaylist) -> Self {
+        SmartPlaylistResponse {
+            id: playlist.id.as_i64(),
+            name: playlist.name.clone(),
+            // Stored rules are guaranteed valid JSON (create-time validation
+            // plus the schema's json_valid CHECK), so decoding them to a
+            // Value is infallible at this boundary.
+            rules: playlist.rules.0.clone(),
+            sort_order: playlist.sort_order.clone(),
+            created_at: playlist.created_at,
+            updated_at: playlist.updated_at,
+        }
+    }
+}
 
 impl GenreResponse {
     /// Build a `GenreResponse` from a domain genre and its tagged-item count.

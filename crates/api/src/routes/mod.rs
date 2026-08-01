@@ -10,8 +10,10 @@ pub mod libraries;
 pub mod openapi;
 pub mod people;
 pub mod search;
+pub mod smart_playlists;
 
-use axum::{routing::get, Router};
+use axum::routing::get;
+use axum::Router;
 
 /// Build the versioned API sub-router (`/api/v1/...`).
 pub fn router() -> Router<crate::AppState> {
@@ -29,4 +31,18 @@ pub fn router() -> Router<crate::AppState> {
         .route("/people/:id/credits", get(people::get_person_credits))
         .route("/items/:id", get(items::get_item))
         .route("/search", get(search::global_search))
+        .route(
+            "/smart-playlists",
+            get(smart_playlists::list_playlists).post(smart_playlists::create_playlist),
+        )
+        .route(
+            "/smart-playlists/:id",
+            get(smart_playlists::get_playlist)
+                .put(smart_playlists::update_playlist)
+                .delete(smart_playlists::delete_playlist),
+        )
+        .route(
+            "/smart-playlists/:id/items",
+            get(smart_playlists::get_playlist_items),
+        )
 }
