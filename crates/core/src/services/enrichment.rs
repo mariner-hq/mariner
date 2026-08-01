@@ -237,7 +237,7 @@ impl EnrichmentService {
 
     /// Enrich all items in a library that lack metadata (or are flagged `needs_review`).
     ///
-    /// Each item is enriched via [`enrich_item`], which handles its own
+    /// Each item is enriched via [`EnrichmentService::enrich_item`], which handles its own
     /// rate-limiting queue acquisition. Progress events are published every
     /// N items. If `cancel` is set to `true` by the caller (e.g. on server
     /// shutdown), the loop returns early with a partial report.

@@ -25,7 +25,7 @@ if [ -z "$DIFF" ]; then
 fi
 
 AGENTS_CONTENT=$(cat AGENTS.md)
-DECISIONS_CONTENT=$(cat .agent/decisions.md)
+DECISIONS_CONTENT=$(cat .agents/decisions.md)
 
 PROMPT=$(cat <<EOF
 You are a strict, terse code reviewer for the Mariner project.

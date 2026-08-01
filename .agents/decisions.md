@@ -37,7 +37,7 @@ inside a task.
 ## ADR-004: Direct-play-first scope
 Phase 1 ships headless scanning + direct play only. No transcoding, no
 hardware acceleration, no Live TV/DVR. Do not scope-creep a task into
-Phase 2 territory without updating `.agent/tasks.md` first.
+Phase 2 territory without updating `.agents/tasks.md` first.
 
 ## ADR-005: Metadata providers as a pluggable interface
 Every metadata source implements one common provider trait in `core`.
@@ -72,7 +72,7 @@ a uniform JSON body:
   exhaustiveness error in `ApiError::into_response`, catching missing
   mappings before runtime. Trust this — do not add a wildcard arm.
 
-See `.agent/context.md` for the full HTTP-status-to-error-code mapping
+See `.agents/context.md` for the full HTTP-status-to-error-code mapping
 table. The table must be kept in sync with the enum match arms.
 
 ## ADR-007: Licensing — dual MIT / Apache-2.0

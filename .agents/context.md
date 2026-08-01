@@ -15,6 +15,17 @@ crates/mariner/    — binary crate, opens SQLite DB, applies migrations on star
 crates/mariner-bench/— bench harness, 127k files/sec throughput (6 193 files / 48ms)
 ```
 
+**Agent harness location (2026-08-01):** `.agent/` merged into `.agents/` —
+`context.md`, `decisions.md`, `tasks.md` now sit alongside `skills/`; all
+references (AGENTS.md, README, migrations, scripts, nour-review skill) updated.
+
+**Full verification pass (2026-08-01):** fmt, `cargo check --all-targets`,
+clippy `-D warnings`, explicit `-D dead_code`, 463 tests (api 76 / mariner 6 /
+bench 3 / core 378), rustdoc with `-D warnings`. Fixed six broken intra-doc
+links: qualified `ProviderError::ProviderFailure`, `EnrichmentService::enrich_item`,
+`ItemResponse::from_item`; plain code spans for private `walker` and api-crate
+`AppState`; escaped `[OPTIONS]` in mariner-bench usage docs.
+
 **ADR-020 enforcement state (2026-07-31):** Param structs exist only for
 functions genuinely beyond the ADR's 3-param guideline (e.g. `ScanLibraryParams`,
 `SearchByTitle`, `FindPaginated`, scanner internals). The over-strict conversions
@@ -102,7 +113,7 @@ after each successful enrichment — MAR-024). `AppState` holds a shared
 
 **Review skill (2026-07-31):** `.agents/skills/nour-review/SKILL.md` gained a
 sixth, binary criterion — ADR Compliance (Yes/No). Reviews verify changes
-against every ADR in `.agent/decisions.md` (Phase 4 step 5); a No verdict is a
+against every ADR in `.agents/decisions.md` (Phase 4 step 5); a No verdict is a
 blocking Must Fix and is a gate, not part of the weighted score.
 
 **Metadata enrichment (MAR-024, 2026-08-01):** `EnrichmentService` in

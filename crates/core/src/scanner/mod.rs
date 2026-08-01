@@ -8,7 +8,7 @@
 //!
 //! External modules import only [`ScannerService`] (plus the result/error
 //! types it returns). The filesystem-walk implementation lives in the
-//! private [`walker`] module and is not part of this crate's public API.
+//! private `walker` module and is not part of this crate's public API.
 //!
 //! # Async safety
 //!

@@ -283,7 +283,7 @@ impl ItemResponse {
 
     /// Attach genre summaries to an item response.
     ///
-    /// Call after [`from_item`] when genre data is available. Items without
+    /// Call after [`ItemResponse::from_item`] when genre data is available. Items without
     /// genres get an empty vec — callers don't need to conditionally call this.
     pub fn with_genres(mut self, genres: Vec<GenreSummary>) -> Self {
         self.genres = genres;

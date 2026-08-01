@@ -4,6 +4,66 @@
 
 ## Backlog
 
+## MAR-025: Playback resume state
+
+### Context
+
+Pulled forward from its original position (old MAR-024, "renamed to new
+MAR-025") because every streaming task from here on (MAR-027 onward)
+needs somewhere to record "where did this user leave off," and the
+player UI mockups already assume a continue-watching surface. Building
+it now, before streaming exists, means the streaming tasks can write to
+a table that's already designed instead of bolting state on after the
+fact.
+
+### Description
+
+1. New `playback_state` table: `user_id`, `media_item_id`,
+   `position_seconds`, `duration_seconds`, `updated_at`, `completed`
+   (bool). One row per (user, media_item) pair — upsert on every
+   position update, not an append-only log.
+2. Position-update endpoint intended to be called periodically by the
+   player (e.g. every 10s) and on pause/stop — not on every frame.
+3. "Continue watching" query: rows where `completed = false` and
+   `position_seconds` is above the ignore-floor (see below), ordered by
+   `updated_at desc`.
+4. "Next up" logic for TV: once an episode is marked `completed`, the
+   next episode in the same season (falling back to next season) becomes
+   eligible for a "next up" surface, distinct from continue-watching.
+5. Completion threshold logic (see design decisions) that converts a
+   position update into `completed = true` and clears it from
+   continue-watching.
+
+### Design decisions — stated explicitly
+
+- **Completion threshold: ≥95% of duration marks an item `completed`.**
+  Below that it stays "in progress." This mirrors the industry-standard
+  convention (credits-skipping) rather than requiring 100%.
+- **Ignore-floor: <5% of duration does not create a resume row at all.**
+  Prevents accidental brief opens from cluttering continue-watching.
+- **FK behavior: CASCADE on both `user_id` and `media_item_id`.**
+  Playback position has no independent identity worth preserving once
+  the user or the item is gone — same reasoning as MAR-022's favorites,
+  explicitly the opposite of collections' RESTRICT (MAR-016).
+- **Single-owner default until MAR-034.** Multi-user doesn't exist yet,
+  so `user_id` is populated with a single default "owner" account
+  created at first run; this table's schema doesn't change when
+  MAR-033/034 land, only the number of distinct `user_id` values does.
+
+### Out of scope
+
+- Per-device resume conflict resolution (e.g. resuming on a different
+  device than where you paused) — single position wins, no merge logic
+- Playback history / analytics beyond the current resume point
+
+### Acceptance criteria
+
+- [ ] Standard build/lint/fmt gate passes
+- [ ] Named tests: position update below the 5% floor creates no row,
+      a position at/above 95% flips `completed` and the item drops out
+      of a continue-watching query, "next up" correctly resolves across
+      a season boundary, deleting a `media_item` cascades its
+      `playback_state` rows
 ## MAR-024: Metadata enrichment pipeline
 
 ### Context
@@ -97,7 +157,7 @@ deferred.
       match populates every related table (metadata, genre, cast,
       show/season or artist/album linkage, technical probe) in one
       coherent flow
-- [ ] `.agent/context.md` updated with the parser's supported filename
+- [ ] `.agents/context.md` updated with the parser's supported filename
       conventions, the provider precedence table above, and the
       `needs_review` flagging mechanism
 
@@ -118,69 +178,8 @@ deferred.
 
 # Mariner Roadmap — MAR-025 through MAR-037
 
----
-
-## MAR-025: Playback resume state
-
-### Context
-
-Pulled forward from its original position (old MAR-024, "renamed to new
-MAR-025") because every streaming task from here on (MAR-027 onward)
-needs somewhere to record "where did this user leave off," and the
-player UI mockups already assume a continue-watching surface. Building
-it now, before streaming exists, means the streaming tasks can write to
-a table that's already designed instead of bolting state on after the
-fact.
-
-### Description
-
-1. New `playback_state` table: `user_id`, `media_item_id`,
-   `position_seconds`, `duration_seconds`, `updated_at`, `completed`
-   (bool). One row per (user, media_item) pair — upsert on every
-   position update, not an append-only log.
-2. Position-update endpoint intended to be called periodically by the
-   player (e.g. every 10s) and on pause/stop — not on every frame.
-3. "Continue watching" query: rows where `completed = false` and
-   `position_seconds` is above the ignore-floor (see below), ordered by
-   `updated_at desc`.
-4. "Next up" logic for TV: once an episode is marked `completed`, the
-   next episode in the same season (falling back to next season) becomes
-   eligible for a "next up" surface, distinct from continue-watching.
-5. Completion threshold logic (see design decisions) that converts a
-   position update into `completed = true` and clears it from
-   continue-watching.
-
-### Design decisions — stated explicitly
-
-- **Completion threshold: ≥95% of duration marks an item `completed`.**
-  Below that it stays "in progress." This mirrors the industry-standard
-  convention (credits-skipping) rather than requiring 100%.
-- **Ignore-floor: <5% of duration does not create a resume row at all.**
-  Prevents accidental brief opens from cluttering continue-watching.
-- **FK behavior: CASCADE on both `user_id` and `media_item_id`.**
-  Playback position has no independent identity worth preserving once
-  the user or the item is gone — same reasoning as MAR-022's favorites,
-  explicitly the opposite of collections' RESTRICT (MAR-016).
-- **Single-owner default until MAR-034.** Multi-user doesn't exist yet,
-  so `user_id` is populated with a single default "owner" account
-  created at first run; this table's schema doesn't change when
-  MAR-033/034 land, only the number of distinct `user_id` values does.
-
-### Out of scope
-
-- Per-device resume conflict resolution (e.g. resuming on a different
-  device than where you paused) — single position wins, no merge logic
-- Playback history / analytics beyond the current resume point
-
-### Acceptance criteria
-
-- [ ] Standard build/lint/fmt gate passes
-- [ ] Named tests: position update below the 5% floor creates no row,
-      a position at/above 95% flips `completed` and the item drops out
-      of a continue-watching query, "next up" correctly resolves across
-      a season boundary, deleting a `media_item` cascades its
-      `playback_state` rows, deleting a user cascades theirs
-- [ ] `.agent/context.md` updated with the completion/ignore thresholds
+---, deleting a user cascades theirs
+- [ ] `.agents/context.md` updated with the completion/ignore thresholds
       and the CASCADE decision
 
 ### Key constraints from existing ADRs
@@ -247,7 +246,7 @@ extension of it.
       empty-result playlist (no matches) returns cleanly rather than
       erroring, rule JSON with an unknown field is rejected at
       create-time rather than silently ignored at read-time
-- [ ] `.agent/context.md` updated with the supported rule fields/
+- [ ] `.agents/context.md` updated with the supported rule fields/
       operators and the AND-only decision
 
 ### Key constraints from existing ADRs
@@ -309,7 +308,7 @@ cases where direct play isn't viable.
       request creates/updates a playback session usable by MAR-025,
       content-type resolution falls back correctly when MAR-021 probe
       data is absent
-- [ ] `.agent/context.md` updated noting direct-play-only scope and
+- [ ] `.agents/context.md` updated noting direct-play-only scope and
       where the capability-negotiation seam will live for MAR-028
 
 ### Key constraints from existing ADRs
@@ -379,7 +378,7 @@ that MAR-027 deferred.
       terminates the ffmpeg process (no orphan), ffmpeg failure (bad
       input, missing codec) surfaces as a mapped API error rather than
       a hung request
-- [ ] `.agent/context.md` updated with the capability-profile schema and
+- [ ] `.agents/context.md` updated with the capability-profile schema and
       the direct-play-vs-transcode decision logic
 
 ### Key constraints from existing ADRs
@@ -442,7 +441,7 @@ NVENC a practical option worth building for.
       routes to MAR-028's software path automatically, a simulated
       runtime hardware-path failure falls back to software rather than
       erroring the request
-- [ ] `.agent/context.md` updated noting NVENC-only scope and the
+- [ ] `.agents/context.md` updated noting NVENC-only scope and the
       fallback-to-software behavior
 
 ### Key constraints from existing ADRs
@@ -504,7 +503,7 @@ conversion is MAR-031's job.
       is skipped on a second request for an already-extracted track
       (cache hit verified via a mock that asserts ffmpeg wasn't
       invoked twice)
-- [ ] `.agent/context.md` updated with supported sidecar naming
+- [ ] `.agents/context.md` updated with supported sidecar naming
       conventions and the on-demand-extraction decision
 
 ### Key constraints from existing ADRs
@@ -557,7 +556,7 @@ WebVTT on demand for web playback.
       and not re-converted on a second request, an ASS source with
       styling converts without erroring (content correctness, not
       styling fidelity, is what's asserted)
-- [ ] `.agent/context.md` updated noting the ASS-styling limitation
+- [ ] `.agents/context.md` updated noting the ASS-styling limitation
 
 ### Key constraints from existing ADRs
 
@@ -620,7 +619,7 @@ stream.
       segments are cleaned up per the stated TTL policy (verified by
       asserting file removal, not just that a cleanup function was
       called)
-- [ ] `.agent/context.md` updated with the fixed rendition ladder
+- [ ] `.agents/context.md` updated with the fixed rendition ladder
       values and the segment cleanup policy
 
 ### Key constraints from existing ADRs
@@ -685,7 +684,7 @@ authentication as the foundation MAR-034 (multi-user) builds on.
       rejected without leaking whether the username exists, an expired
       session is rejected by the auth middleware, passwords are never
       retrievable in plaintext from storage
-- [ ] `.agent/context.md` updated with the session-vs-JWT decision and
+- [ ] `.agents/context.md` updated with the session-vs-JWT decision and
       the first-run registration behavior
 
 ### Key constraints from existing ADRs
@@ -743,7 +742,7 @@ MAR-025's `playback_state` (and everything since) was built against.
       granted access, MAR-025 playback state and MAR-026 smart
       playlists remain correctly isolated per user once a second real
       account exists
-- [ ] `.agent/context.md` updated with the two-role model and the
+- [ ] `.agents/context.md` updated with the two-role model and the
       default-deny library access decision
 
 ### Key constraints from existing ADRs
@@ -804,7 +803,7 @@ MAR-034 provides real per-user accounts to attach a restriction to.
       PIN entry lifts the restriction for the session, an incorrect PIN
       does not lift it, the restriction returns on a new session after
       PIN-override expiry
-- [ ] `.agent/context.md` updated with the query-layer enforcement
+- [ ] `.agents/context.md` updated with the query-layer enforcement
       decision and PIN-override scoping
 
 ### Key constraints from existing ADRs
@@ -862,7 +861,7 @@ service.
       with a certificate, forwarded-header handling correctly resolves
       client IP/scheme when behind a documented reverse-proxy config
       (tested via simulated forwarded headers)
-- [ ] `.agent/context.md` updated with the explicit non-goal (no
+- [ ] `.agents/context.md` updated with the explicit non-goal (no
       built-in relay) and links to the documented reverse-proxy configs
 - [ ] Reverse-proxy example configs (nginx, Caddy) committed alongside
       the docs, not just described in prose
@@ -924,7 +923,7 @@ someone who doesn't get a real account.
       revoked-but-not-yet-expired token is rejected immediately after
       revocation, a token scoped to a single item cannot be used to
       browse the containing library
-- [ ] `.agent/context.md` updated with the token scope model and the
+- [ ] `.agents/context.md` updated with the token scope model and the
       revocation-vs-expiry distinction
 
 ### Key constraints from existing ADRs

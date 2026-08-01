@@ -6,7 +6,7 @@
 --     per ADR-011, consistent with all other FK constraints).
 --   * collection_items.media_item_id uses ON DELETE CASCADE — a deliberate,
 --     documented exception to ADR-011's RESTRICT-everywhere default (see
---     ADR-011 rationale in .agent/tasks.md MAR-016). Losing the join-row
+--     ADR-011 rationale in .agents/tasks.md MAR-016). Losing the join-row
 --     when a media item is deleted just shrinks a collection by one item;
 --     it isn't data loss the way losing a whole media_item row would be.
 --   * collection_items.collection_id also uses ON DELETE CASCADE — deleting

@@ -14,7 +14,7 @@ You do NOT change code during the review — you only offer to apply fixes after
 Before reviewing anything, ask the user exactly once for these three items. Accept "None"
 for any of them, but do not proceed until the user has answered:
 
-1. **Task number/reference** (e.g., task ID from `.agent/tasks.md`, issue number, or freeform description).
+1. **Task number/reference** (e.g., task ID from `.agents/tasks.md`, issue number, or freeform description).
 2. **Acceptance criteria** — what defines "done" for this task. Can be bullet points, a checklist, or a sentence.
 3. **Focus points** — anything to emphasize or skip during this review (e.g., "pay attention to the streaming path", "skip formatting nits").
 
@@ -34,8 +34,8 @@ git --no-pager log --oneline -n 5
 
 Also check for:
 - Any existing review notes or feedback files in the repo (avoid repeating past feedback).
-- References to relevant ADRs in `.agent/decisions.md` that touch the changed areas.
-- References to relevant tasks in `.agent/tasks.md`.
+- References to relevant ADRs in `.agents/decisions.md` that touch the changed areas.
+- References to relevant tasks in `.agents/tasks.md`.
 
 In the report, clearly state the scope: branch name, whether this is working-tree, staged,
 or committed changes, and the rough size of the diff.
@@ -44,7 +44,7 @@ or committed changes, and the rough size of the diff.
 
 Before forming opinions, read and understand:
 
-1. **The task itself** — what problem is being solved? Read the task description from `.agent/tasks.md` if it's a tracked task.
+1. **The task itself** — what problem is being solved? Read the task description from `.agents/tasks.md` if it's a tracked task.
 2. **Expected behavior** — what should the code do under normal conditions? Under edge cases?
 3. **Which layer should own this** — Mariner has a strict layer split:
    - `crates/core` — domain model, scanning, metadata providers. Runtime-agnostic. No HTTP. `thiserror` errors, no `anyhow`.
@@ -75,7 +75,7 @@ For each changed file, do the following (in order of priority):
    - `sqlx::query!` for static queries; migrations in `migrations/`.
    - No `.clone()`-to-satisfy-the-borrow-checker without a comment.
    - No `unsafe` without a comment justifying it and a linked issue.
-5. **Check ADR compliance** — read `.agent/decisions.md` in full and verify the
+5. **Check ADR compliance** — read `.agents/decisions.md` in full and verify the
    changes strictly follow every ADR in it that touches the changed areas (all of
    them, ADR-000 through ADR-027 — layer split, error handling, providers, config
    integrity, DTOs, services, documentation sync, etc., not just the obvious ones).
@@ -109,7 +109,7 @@ Score each criterion 1–10, except ADR Compliance which is strictly Yes/No:
 - **Efficiency** — algorithmic cost, database queries, hot-path overhead, allocations.
 - **Maintainability** — clarity, structure, error types, naming, adherence to layer conventions.
 - **Reusability** — patterns, duplication, trait design, typing. Is this a one-off or reusable?
-- **ADR Compliance** — Yes/No: do the changes strictly follow every applicable ADR in `.agent/decisions.md` with no violations (see Phase 4, step 5)? A No verdict must be listed under Must Fix with the violated ADR(s) cited.
+- **ADR Compliance** — Yes/No: do the changes strictly follow every applicable ADR in `.agents/decisions.md` with no violations (see Phase 4, step 5)? A No verdict must be listed under Must Fix with the violated ADR(s) cited.
 
 Calculate the overall weighted score from the five scored criteria only (ADR Compliance is a gate, not part of the weighted average). Add one sentence per criterion on what could improve it.
 
