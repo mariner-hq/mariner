@@ -1,0 +1,395 @@
+//! Show & season endpoints (MAR-017) — the show-centric TV browse path:
+//! shows → seasons → episodes.
+//!
+//! Episodes are ordinary `media_items` with `season_id` set; listings are
+//! paginated and fully enriched through the shared batch path.
+
+use crate::error::ApiError;
+use crate::routes::dto::{
+    PaginatedItemsResponse, SeasonDetailResponse, SeasonResponse, ShowDetailResponse, ShowResponse,
+};
+use crate::routes::pagination::{clamp_pagination, PaginationParams};
+use axum::extract::{Path, Query, State};
+use axum::routing::get;
+use axum::{Json, Router};
+use mariner_core::domain::{LibraryId, SeasonId, ShowId};
+use mariner_core::services::ShowService;
+use serde::Deserialize;
+
+// Used in #[utoipa::path] — not referenced in non-macro Rust code.
+#[allow(unused_imports)]
+use crate::error::ErrorBody;
+
+/// Query parameters for the shows listing.
+#[derive(Debug, Deserialize)]
+pub struct ShowsQuery {
+    /// Restrict to shows belonging to this library.
+    pub library_id: Option<i64>,
+}
+
+/// Routes for the shows and seasons resources.
+pub fn router() -> Router<crate::AppState> {
+    Router::new()
+        .route("/api/v1/shows", get(list_shows))
+        .route("/api/v1/shows/:id", get(get_show))
+        .route("/api/v1/shows/:id/seasons", get(get_show_seasons))
+        .route("/api/v1/shows/:id/items", get(get_show_items))
+        .route("/api/v1/seasons/:id", get(get_season))
+        .route("/api/v1/seasons/:id/items", get(get_season_items))
+}
+
+/// List shows — optionally filtered to one library — ordered by title, each
+/// with its episode count.
+#[utoipa::path(
+    get,
+    path = "/api/v1/shows",
+    params(("library_id" = Option<i64>, Query, description = "Restrict to shows in this library")),
+    responses(
+        (status = 200, description = "List of shows with episode counts", body = Vec<ShowResponse>),
+        (status = 500, description = "Internal server error", body = ErrorBody),
+    ),
+    tag = "shows"
+)]
+pub async fn list_shows(
+    State(service): State<ShowService>,
+    Query(query): Query<ShowsQuery>,
+) -> Result<Json<Vec<ShowResponse>>, ApiError> {
+    let library_id = query.library_id.map(LibraryId);
+    let shows = service.list_shows(library_id).await?;
+    let result = shows
+        .iter()
+        .map(|s| ShowResponse::from_show(&s.show, s.episode_count))
+        .collect();
+    Ok(Json(result))
+}
+
+/// Get a show with its seasons and episode count.
+#[utoipa::path(
+    get,
+    path = "/api/v1/shows/{id}",
+    params(("id" = i64, Path, description = "Show id")),
+    responses(
+        (status = 200, description = "Show details with seasons", body = ShowDetailResponse),
+        (status = 404, description = "Show not found", body = ErrorBody),
+        (status = 500, description = "Internal server error", body = ErrorBody),
+    ),
+    tag = "shows"
+)]
+pub async fn get_show(
+    State(service): State<ShowService>,
+    Path(id): Path<i64>,
+) -> Result<Json<ShowDetailResponse>, ApiError> {
+    let detail = service.get_show(ShowId(id)).await?;
+    Ok(Json(ShowDetailResponse::from_detail(&detail)))
+}
+
+/// List a show's seasons, ordered by season number.
+#[utoipa::path(
+    get,
+    path = "/api/v1/shows/{id}/seasons",
+    params(("id" = i64, Path, description = "Show id")),
+    responses(
+        (status = 200, description = "List of seasons", body = Vec<SeasonResponse>),
+        (status = 404, description = "Show not found", body = ErrorBody),
+        (status = 500, description = "Internal server error", body = ErrorBody),
+    ),
+    tag = "shows"
+)]
+pub async fn get_show_seasons(
+    State(service): State<ShowService>,
+    Path(id): Path<i64>,
+) -> Result<Json<Vec<SeasonResponse>>, ApiError> {
+    let detail = service.get_show(ShowId(id)).await?;
+    let result = detail
+        .seasons
+        .iter()
+        .map(SeasonResponse::from_season)
+        .collect();
+    Ok(Json(result))
+}
+
+/// List every episode of a show (across all seasons), paginated and fully
+/// enriched, ordered by season number then episode number.
+#[utoipa::path(
+    get,
+    path = "/api/v1/shows/{id}/items",
+    params(
+        ("id" = i64, Path, description = "Show id"),
+        ("offset" = Option<i64>, Query, description = "Number of items to skip (default: 0)"),
+        ("limit" = Option<i64>, Query, description = "Maximum items to return (default: 20, max: 100)"),
+    ),
+    responses(
+        (status = 200, description = "Paginated episodes with effective metadata", body = PaginatedItemsResponse),
+        (status = 404, description = "Show not found", body = ErrorBody),
+        (status = 500, description = "Internal server error", body = ErrorBody),
+    ),
+    tag = "shows"
+)]
+pub async fn get_show_items(
+    State(service): State<ShowService>,
+    Path(id): Path<i64>,
+    Query(params): Query<PaginationParams>,
+) -> Result<Json<PaginatedItemsResponse>, ApiError> {
+    let (offset, limit) = clamp_pagination(params);
+    let result = service.list_show_items(ShowId(id), offset, limit).await?;
+    Ok(Json(PaginatedItemsResponse::from_result(result)))
+}
+
+/// Get a season with its parent show.
+#[utoipa::path(
+    get,
+    path = "/api/v1/seasons/{id}",
+    params(("id" = i64, Path, description = "Season id")),
+    responses(
+        (status = 200, description = "Season details with parent show", body = SeasonDetailResponse),
+        (status = 404, description = "Season not found", body = ErrorBody),
+        (status = 500, description = "Internal server error", body = ErrorBody),
+    ),
+    tag = "shows"
+)]
+pub async fn get_season(
+    State(service): State<ShowService>,
+    Path(id): Path<i64>,
+) -> Result<Json<SeasonDetailResponse>, ApiError> {
+    let (season, show) = service.get_season(SeasonId(id)).await?;
+    Ok(Json(SeasonDetailResponse::from_season_and_show(
+        &season, &show,
+    )))
+}
+
+/// List a season's episodes, paginated and fully enriched, ordered by episode
+/// number.
+#[utoipa::path(
+    get,
+    path = "/api/v1/seasons/{id}/items",
+    params(
+        ("id" = i64, Path, description = "Season id"),
+        ("offset" = Option<i64>, Query, description = "Number of items to skip (default: 0)"),
+        ("limit" = Option<i64>, Query, description = "Maximum items to return (default: 20, max: 100)"),
+    ),
+    responses(
+        (status = 200, description = "Paginated episodes with effective metadata", body = PaginatedItemsResponse),
+        (status = 404, description = "Season not found", body = ErrorBody),
+        (status = 500, description = "Internal server error", body = ErrorBody),
+    ),
+    tag = "shows"
+)]
+pub async fn get_season_items(
+    State(service): State<ShowService>,
+    Path(id): Path<i64>,
+    Query(params): Query<PaginationParams>,
+) -> Result<Json<PaginatedItemsResponse>, ApiError> {
+    let (offset, limit) = clamp_pagination(params);
+    let result = service
+        .list_season_items(SeasonId(id), offset, limit)
+        .await?;
+    Ok(Json(PaginatedItemsResponse::from_result(result)))
+}
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::body::Body;
+    use axum::http::{Request, StatusCode};
+    use axum::Router;
+    use http_body_util::BodyExt;
+    use mariner_core::domain::ItemId;
+    use mariner_core::models::library::{insert, LibraryType, NewLibrary};
+    use mariner_core::models::media_item::{self, NewMediaItem};
+    use mariner_core::models::tv_season::{self, NewTvSeason};
+    use mariner_core::models::tv_show::{self, NewTvShow};
+    use mariner_core::test_support::{now_secs, test_pool};
+    use sqlx::SqlitePool;
+    use tower::util::ServiceExt;
+
+    fn test_router(pool: SqlitePool) -> Router {
+        router().with_state(crate::AppState::new(pool))
+    }
+
+    async fn body_json(response: axum::response::Response) -> serde_json::Value {
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        serde_json::from_slice(&bytes).unwrap()
+    }
+
+    async fn seed_show(pool: &SqlitePool) -> (i64, i64, ItemId) {
+        let t = now_secs();
+        let lib = insert(
+            pool,
+            &NewLibrary {
+                name: "TV".to_owned(),
+                r#type: LibraryType::Tv,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("seed library");
+        let show = tv_show::insert(
+            pool,
+            &NewTvShow {
+                library_id: lib.id,
+                title: "The Show".to_owned(),
+                provider_id: Some("tvdb-1".to_owned()),
+                provider: Some("tvdb".to_owned()),
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("seed show");
+        let season = tv_season::insert(
+            pool,
+            &NewTvSeason {
+                show_id: show.id,
+                season_number: 1,
+                provider_id: Some("tvdb-s1".to_owned()),
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("seed season");
+        let episode = media_item::insert(
+            pool,
+            &NewMediaItem::builder()
+                .library_id(lib.id)
+                .path("/tv/the-show/s01e01.mkv".to_owned())
+                .size(1_000)
+                .mtime(t)
+                .season_id(Some(season.id))
+                .episode_number(Some(1))
+                .album_id(None)
+                .track_number(None)
+                .created_at(t)
+                .updated_at(t)
+                .build()
+                .expect("valid NewMediaItem"),
+        )
+        .await
+        .expect("seed episode");
+        (show.id.as_i64(), season.id.as_i64(), episode.id)
+    }
+
+    #[tokio::test]
+    async fn show_list_detail_and_episodes() {
+        let pool = test_pool().await;
+        let app = test_router(pool.clone());
+        let (show_id, season_id, episode_id) = seed_show(&pool).await;
+
+        // List shows.
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/shows")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        assert_eq!(body.as_array().unwrap().len(), 1);
+        assert_eq!(body[0]["title"], "The Show");
+        assert_eq!(body[0]["episode_count"], 1);
+
+        // Show detail with seasons.
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/v1/shows/{show_id}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let body = body_json(res).await;
+        assert_eq!(body["show"]["id"], show_id);
+        assert_eq!(body["seasons"].as_array().unwrap().len(), 1);
+        assert_eq!(body["seasons"][0]["season_number"], 1);
+
+        // Show seasons listing.
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/v1/shows/{show_id}/seasons"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let body = body_json(res).await;
+        assert_eq!(body.as_array().unwrap().len(), 1);
+
+        // Show items (episodes) — enriched.
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/v1/shows/{show_id}/items"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let body = body_json(res).await;
+        assert_eq!(body["total"], 1);
+        assert_eq!(body["items"][0]["episode_number"], 1);
+
+        // Season detail with parent show.
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/v1/seasons/{season_id}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let body = body_json(res).await;
+        assert_eq!(body["season"]["season_number"], 1);
+        assert_eq!(body["show"]["title"], "The Show");
+
+        // Season items.
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/v1/seasons/{season_id}/items"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let body = body_json(res).await;
+        assert_eq!(body["total"], 1);
+        assert_eq!(body["items"][0]["id"], episode_id.as_i64());
+    }
+
+    #[tokio::test]
+    async fn show_endpoints_return_404_for_nonexistent_ids() {
+        let pool = test_pool().await;
+        let app = test_router(pool);
+
+        for path in [
+            "/api/v1/shows/9999",
+            "/api/v1/shows/9999/seasons",
+            "/api/v1/shows/9999/items",
+            "/api/v1/seasons/9999",
+            "/api/v1/seasons/9999/items",
+        ] {
+            let res = app
+                .clone()
+                .oneshot(Request::builder().uri(path).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::NOT_FOUND, "path {path}");
+        }
+    }
+}

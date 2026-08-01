@@ -64,6 +64,35 @@ pub async fn find_by_artist_id(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
+/// Batch-count albums per artist — one query instead of N.
+///
+/// Returns a map from artist_id → count. Artists with zero albums are
+/// omitted from the result.
+pub async fn counts_by_artist_ids(
+    pool: &SqlitePool,
+    artist_ids: &[ArtistId],
+) -> Result<std::collections::HashMap<ArtistId, i64>, ModelError> {
+    if artist_ids.is_empty() {
+        return Ok(std::collections::HashMap::new());
+    }
+
+    let mut builder =
+        sqlx::QueryBuilder::new("SELECT artist_id, COUNT(*) FROM albums WHERE artist_id IN (");
+    let mut separated = builder.separated(", ");
+    for id in artist_ids {
+        separated.push_bind(*id);
+    }
+    separated.push_unseparated(") GROUP BY artist_id");
+
+    let rows: Vec<(ArtistId, i64)> = builder
+        .build_query_as()
+        .fetch_all(pool)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+
+    Ok(rows.into_iter().collect())
+}
+
 /// Find an album by artist id and title, returning `None` if no match.
 pub async fn find_by_artist_id_and_title(
     executor: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,

@@ -116,3 +116,67 @@ pub async fn is_favorited(
         .await
         .map(|favorite| favorite.is_some())
 }
+
+/// Count the number of favorites a user has.
+pub async fn count_by_user_id(pool: &SqlitePool, user_id: UserId) -> Result<i64, ModelError> {
+    let row: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM user_favorites WHERE user_id = ?1")
+        .bind(user_id)
+        .fetch_one(pool)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    Ok(row.0)
+}
+
+/// List a user's favorites, most recently added first, with offset/limit
+/// pagination — used when the watchlist may be large.
+pub async fn list_for_user_paginated(
+    pool: &SqlitePool,
+    user_id: UserId,
+    offset: i64,
+    limit: i64,
+) -> Result<Vec<UserFavorite>, ModelError> {
+    sqlx::query_as::<_, UserFavorite>(
+        "SELECT id, user_id, media_item_id, created_at \
+         FROM user_favorites WHERE user_id = ?1 \
+         ORDER BY created_at DESC, id DESC LIMIT ?2 OFFSET ?3",
+    )
+    .bind(user_id)
+    .bind(limit)
+    .bind(offset)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
+/// Return the subset of `item_ids` that the user has favorited.
+///
+/// One bounded `IN` query instead of loading the user's entire watchlist per
+/// item listing — the batch companion to [`is_favorited`] used by the shared
+/// item-enrichment path to stamp `ItemResponse.favorited`.
+pub async fn find_favorited_item_ids(
+    pool: &SqlitePool,
+    user_id: UserId,
+    item_ids: &[ItemId],
+) -> Result<std::collections::HashSet<ItemId>, ModelError> {
+    if item_ids.is_empty() {
+        return Ok(std::collections::HashSet::new());
+    }
+
+    let mut builder =
+        sqlx::QueryBuilder::new("SELECT media_item_id FROM user_favorites WHERE user_id = ");
+    builder.push_bind(user_id);
+    builder.push(" AND media_item_id IN (");
+    let mut separated = builder.separated(", ");
+    for id in item_ids {
+        separated.push_bind(*id);
+    }
+    separated.push_unseparated(")");
+
+    let rows: Vec<(ItemId,)> = builder
+        .build_query_as()
+        .fetch_all(pool)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+
+    Ok(rows.into_iter().map(|r| r.0).collect())
+}

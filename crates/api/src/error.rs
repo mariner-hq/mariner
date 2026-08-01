@@ -65,6 +65,11 @@ pub enum ApiError {
     /// invalid (e.g., unparseable filename).
     #[error("{0}")]
     UnprocessableEntity(String),
+
+    /// The server cannot fulfil the request right now because a capability it
+    /// depends on is not configured (e.g. no metadata providers).
+    #[error("{0}")]
+    ServiceUnavailable(String),
 }
 
 impl From<ServiceError> for ApiError {
@@ -105,7 +110,8 @@ impl IntoResponse for ApiError {
                 | ModelError::PersonNotFound(_)
                 | ModelError::UserNotFound(_)
                 | ModelError::UserFavoriteNotFound(_)
-                | ModelError::SmartPlaylistNotFound(_) => (StatusCode::NOT_FOUND, "not_found"),
+                | ModelError::SmartPlaylistNotFound(_)
+                | ModelError::PlaybackStateNotFound(_) => (StatusCode::NOT_FOUND, "not_found"),
                 ModelError::InvalidLibraryType(_)
                 | ModelError::InvalidFieldName(_)
                 | ModelError::InvalidFieldValue { .. } => {
@@ -154,6 +160,11 @@ impl IntoResponse for ApiError {
             // ── Client semantic errors ──────────────────────────────────────
             ApiError::UnprocessableEntity(_) => {
                 (StatusCode::UNPROCESSABLE_ENTITY, "unprocessable_entity")
+            }
+
+            // ── Service unavailable (missing capability) ────────────────────
+            ApiError::ServiceUnavailable(_) => {
+                (StatusCode::SERVICE_UNAVAILABLE, "service_unavailable")
             }
         };
 
@@ -477,6 +488,32 @@ mod tests {
             body["message"], "internal server error",
             "5xx must not leak raw error detail"
         );
+    }
+
+    // ── Playback state mapping ──────────────────────────────────────────────
+
+    #[tokio::test]
+    async fn playback_state_not_found_returns_404() {
+        let err = ApiError::Model(ModelError::PlaybackStateNotFound("user 1, item 42".into()));
+        let (status, body) = response_for(err).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(body["code"], "not_found");
+        assert!(body["message"]
+            .as_str()
+            .unwrap()
+            .contains("user 1, item 42"));
+    }
+
+    // ── Service unavailable mapping ─────────────────────────────────────────
+
+    #[tokio::test]
+    async fn service_unavailable_returns_503() {
+        let err = ApiError::ServiceUnavailable("no metadata providers configured".into());
+        let (status, body) = response_for(err).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(body["code"], "service_unavailable");
+        // 503 is a 5xx: the 5xx policy hides raw detail behind a generic message.
+        assert_eq!(body["message"], "internal server error");
     }
 
     // ── spawn_blocking test: concurrent requests ───────────────────────────

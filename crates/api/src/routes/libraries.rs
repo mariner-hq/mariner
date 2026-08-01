@@ -5,8 +5,10 @@
 
 use crate::error::ApiError;
 use crate::routes::dto::{LibraryResponse, PaginatedItemsResponse};
+use crate::routes::pagination::clamp_pagination;
 use axum::extract::{Path, Query, State};
-use axum::Json;
+use axum::routing::get;
+use axum::{Json, Router};
 use mariner_core::domain::LibraryId;
 use mariner_core::services::{BrowseService, LibraryService};
 
@@ -14,32 +16,17 @@ use mariner_core::services::{BrowseService, LibraryService};
 #[allow(unused_imports)]
 use crate::error::ErrorBody;
 
-/// Query parameters for paginated item listing.
-#[derive(Debug, serde::Deserialize)]
-pub struct PaginationParams {
-    /// Number of items to skip (default: 0).
-    pub offset: Option<i64>,
-    /// Maximum items to return (default: 20, max: 100).
-    pub limit: Option<i64>,
-}
+// Re-exported for modules that imported pagination from here before the
+// shared `pagination` module existed (e.g. smart_playlists). New consumers
+// should import from `super::pagination` directly.
+pub use crate::routes::pagination::PaginationParams;
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
-/// Default number of items per page.
-const DEFAULT_PAGE_LIMIT: i64 = 20;
-
-/// Maximum number of items per page.
-const MAX_PAGE_LIMIT: i64 = 100;
-
-pub(crate) fn clamp_pagination(params: PaginationParams) -> (i64, i64) {
-    let offset = params.offset.unwrap_or(0).max(0);
-    let limit = params
-        .limit
-        .unwrap_or(DEFAULT_PAGE_LIMIT)
-        .clamp(1, MAX_PAGE_LIMIT);
-    (offset, limit)
+/// Routes for the libraries resource.
+pub fn router() -> Router<crate::AppState> {
+    Router::new()
+        .route("/api/v1/libraries", get(list_libraries))
+        .route("/api/v1/libraries/:id", get(get_library))
+        .route("/api/v1/libraries/:id/items", get(get_library_items))
 }
 
 // ---------------------------------------------------------------------------
@@ -136,6 +123,7 @@ pub async fn get_library_items(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::routes::pagination::{DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT};
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
     use axum::routing::get;

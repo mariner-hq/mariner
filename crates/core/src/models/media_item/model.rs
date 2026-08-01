@@ -1,4 +1,4 @@
-use crate::domain::{AlbumId, GenreId, ItemId, LibraryId, PersonId, SeasonId, ShowId};
+use crate::domain::{AlbumId, ArtistId, GenreId, ItemId, LibraryId, PersonId, SeasonId, ShowId};
 use crate::models::error::ModelError;
 
 /// An individual media file discovered during a scan.
@@ -233,6 +233,34 @@ pub struct FindByGenrePaginated {
 #[derive(Debug, Clone)]
 pub struct FindByPersonPaginated {
     pub person_id: PersonId,
+    pub offset: i64,
+    pub limit: i64,
+}
+
+/// Pagination parameters for the episodes of a single TV season (MAR-017).
+pub struct FindBySeasonIdPaginated {
+    pub season_id: SeasonId,
+    pub offset: i64,
+    pub limit: i64,
+}
+
+/// Pagination parameters for all episodes of a TV show (MAR-017).
+pub struct FindByShowIdPaginated {
+    pub show_id: ShowId,
+    pub offset: i64,
+    pub limit: i64,
+}
+
+/// Pagination parameters for the tracks of a single album (MAR-018).
+pub struct FindByAlbumIdPaginated {
+    pub album_id: AlbumId,
+    pub offset: i64,
+    pub limit: i64,
+}
+
+/// Pagination parameters for all tracks of an artist, across albums (MAR-018).
+pub struct FindByArtistIdPaginated {
+    pub artist_id: ArtistId,
     pub offset: i64,
     pub limit: i64,
 }

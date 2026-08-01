@@ -1,11 +1,17 @@
 //! Health-check endpoint — proves the HTTP server is wired and responding.
 
 use crate::routes::dto::HealthResponse;
-use axum::Json;
+use axum::routing::get;
+use axum::{Json, Router};
 
 // Used in #[utoipa::path] — not referenced in non-macro Rust code.
 #[allow(unused_imports)]
 use crate::error::ErrorBody;
+
+/// Routes for the system resource.
+pub fn router() -> Router<crate::AppState> {
+    Router::new().route("/api/v1/health", get(health_check))
+}
 
 /// Returns a simple health-check response.
 ///

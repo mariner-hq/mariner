@@ -4,15 +4,21 @@
 //! (effective metadata, genres, cast, crew) that previously lived, duplicated,
 //! in every item-returning HTTP handler.
 
-use crate::domain::{GenreId, ItemId, LibraryId, PersonId};
+use crate::domain::{GenreId, ItemId, LibraryId, PersonId, UserId};
+use crate::models::favorite;
 use crate::models::genre;
 use crate::models::library;
 use crate::models::media_item;
 use crate::models::metadata_override;
 use crate::models::person;
+use crate::models::technical_info::{
+    self, MediaAudioTrack, MediaSubtitleTrack, MediaTechnicalInfo,
+};
 use crate::models::{Genre, MediaItem};
+use crate::services::playback::PlaybackService;
 use crate::services::ServiceError;
 use sqlx::SqlitePool;
+use std::collections::HashSet;
 
 /// A media item with all enrichment data attached, ready for DTO mapping.
 #[derive(Debug, Clone)]
@@ -27,6 +33,10 @@ pub struct EnrichedItem {
     pub cast: Vec<person::CastWithPerson>,
     /// Crew credited on the item, ordered by job.
     pub crew: Vec<person::CrewWithPerson>,
+    /// Whether the default owner has favorited this item (MAR-022). Under the
+    /// single-owner model this is a boolean per item; MAR-033/034 replaces the
+    /// owner lookup with the authenticated user.
+    pub favorited: bool,
 }
 
 /// A paginated page of enriched items plus pagination metadata.
@@ -148,11 +158,75 @@ impl BrowseService {
         Ok(enriched.remove(0))
     }
 
-    /// Attach effective metadata, genres, cast, and crew to a page of items
-    /// in parallel batch round-trips (no N+1 per-item queries).
+    /// Load and enrich media items by id, preserving the given id order.
+    ///
+    /// Used by the playback surface (continue-watching) where the ordering
+    /// comes from another table (position recency) rather than a media_item
+    /// column. Ids that no longer resolve to a row are skipped.
+    pub async fn get_items_in_order(
+        &self,
+        item_ids: Vec<ItemId>,
+    ) -> Result<Vec<EnrichedItem>, ServiceError> {
+        let items = media_item::find_by_ids(&self.pool, &item_ids).await?;
+        let mut by_id: std::collections::HashMap<ItemId, MediaItem> =
+            items.into_iter().map(|i| (i.id, i)).collect();
+        let ordered: Vec<MediaItem> = item_ids.iter().filter_map(|id| by_id.remove(id)).collect();
+        enrich_items(&self.pool, ordered).await
+    }
+
+    /// Get an item's probed technical data (MAR-021): the summary row plus
+    /// audio and subtitle tracks.
+    ///
+    /// Returns `None` when the item exists but has not been probed yet —
+    /// absence is a normal state, not an error. A nonexistent item id yields
+    /// `ModelError::MediaItemNotFound` (404).
+    pub async fn get_technical_info(
+        &self,
+        item_id: ItemId,
+    ) -> Result<Option<TechnicalInfoDetail>, ServiceError> {
+        media_item::find_by_id(&self.pool, item_id).await?;
+
+        let (summary, audio_tracks, subtitle_tracks) = tokio::try_join!(
+            technical_info::find_optional_by_media_item_id(&self.pool, item_id),
+            technical_info::find_audio_tracks_by_media_item_id(&self.pool, item_id),
+            technical_info::find_subtitle_tracks_by_media_item_id(&self.pool, item_id),
+        )?;
+
+        Ok(summary.map(|summary| TechnicalInfoDetail {
+            summary,
+            audio_tracks,
+            subtitle_tracks,
+        }))
+    }
+
+    /// Attach effective metadata, genres, cast, crew, and favorites to a page
+    /// of items in parallel batch round-trips (no N+1 per-item queries).
     async fn enrich_batch(&self, items: Vec<MediaItem>) -> Result<Vec<EnrichedItem>, ServiceError> {
         enrich_items(&self.pool, items).await
     }
+}
+
+/// An item's probed technical data, ready for DTO mapping (MAR-021).
+#[derive(Debug, Clone)]
+pub struct TechnicalInfoDetail {
+    /// The summary `media_technical_info` row.
+    pub summary: MediaTechnicalInfo,
+    /// Probed audio streams, ordered by track index.
+    pub audio_tracks: Vec<MediaAudioTrack>,
+    /// Probed subtitle streams, ordered by track index.
+    pub subtitle_tracks: Vec<MediaSubtitleTrack>,
+}
+
+/// Resolve the single default owner's id (MAR-025).
+///
+/// Reuses [`PlaybackService::ensure_default_owner`] so the owner row is
+/// created exactly once and every user-scoped capability shares the same
+/// helper. MAR-033/034 replaces this with the authenticated user.
+pub(crate) async fn default_owner_id(pool: &SqlitePool) -> Result<UserId, ServiceError> {
+    Ok(PlaybackService::new(pool.clone())
+        .ensure_default_owner()
+        .await?
+        .id)
 }
 
 /// Shared enrichment helper used by other services (e.g. search) that need
@@ -169,6 +243,13 @@ pub(crate) async fn enrich_items(
         person::find_crew_for_items_batch(pool, &item_ids),
     )?;
 
+    // Favorites (MAR-022): one bounded IN query per page for the default
+    // owner, so every item-returning surface can stamp `favorited` without an
+    // N+1. Under multi-user this becomes the authenticated user's id.
+    let owner_id = default_owner_id(pool).await?;
+    let favorited: HashSet<ItemId> =
+        favorite::find_favorited_item_ids(pool, owner_id, &item_ids).await?;
+
     Ok(items
         .into_iter()
         .map(|item| EnrichedItem {
@@ -176,6 +257,7 @@ pub(crate) async fn enrich_items(
             genres: genre_map.get(&item.id).cloned().unwrap_or_default(),
             cast: cast_map.get(&item.id).cloned().unwrap_or_default(),
             crew: crew_map.get(&item.id).cloned().unwrap_or_default(),
+            favorited: favorited.contains(&item.id),
             item,
         })
         .collect())

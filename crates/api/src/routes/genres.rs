@@ -5,8 +5,10 @@
 
 use crate::error::ApiError;
 use crate::routes::dto::{GenreResponse, PaginatedItemsResponse};
+use crate::routes::pagination::{clamp_pagination, PaginationParams};
 use axum::extract::{Path, Query, State};
-use axum::Json;
+use axum::routing::get;
+use axum::{Json, Router};
 use mariner_core::domain::GenreId;
 use mariner_core::services::{BrowseService, GenreService};
 
@@ -14,9 +16,13 @@ use mariner_core::services::{BrowseService, GenreService};
 #[allow(unused_imports)]
 use crate::error::ErrorBody;
 
-// Reuse PaginationParams from libraries — shared query params for offset/limit.
-use super::libraries::clamp_pagination;
-use super::libraries::PaginationParams;
+/// Routes for the genres resource.
+pub fn router() -> Router<crate::AppState> {
+    Router::new()
+        .route("/api/v1/genres", get(list_genres))
+        .route("/api/v1/genres/:id", get(get_genre))
+        .route("/api/v1/genres/:id/items", get(get_genre_items))
+}
 
 // ---------------------------------------------------------------------------
 // Endpoints

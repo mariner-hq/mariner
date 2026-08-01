@@ -4,11 +4,17 @@
 //! embedded via [`crate::ApiDoc`]. This endpoint exposes it as raw JSON
 //! for programmatic consumption by API clients and code generators.
 
-use axum::Json;
+use axum::routing::get;
+use axum::{Json, Router};
 use serde_json::Value;
 use utoipa::OpenApi;
 
 use crate::ApiDoc;
+
+/// Routes for the raw-spec resource.
+pub fn router() -> Router<crate::AppState> {
+    Router::new().route("/api/v1/openapi.json", get(serve_spec))
+}
 
 /// Returns the full OpenAPI 3.1.0 spec as a JSON document.
 pub async fn serve_spec() -> Json<Value> {

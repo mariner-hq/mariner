@@ -1,9 +1,10 @@
 use super::model::{
-    FindByGenrePaginated, FindByPersonPaginated, FindPaginated, LinkToAlbumParams,
+    FindByAlbumIdPaginated, FindByArtistIdPaginated, FindByGenrePaginated, FindByPersonPaginated,
+    FindBySeasonIdPaginated, FindByShowIdPaginated, FindPaginated, LinkToAlbumParams,
     LinkToSeasonParams, MediaItem, MediaItemWithLibrary, NewMediaItem, NextEpisodeParams,
     ScanPreload, SearchByTitle, UpdateMediaItem, UpdateSizeMtime,
 };
-use crate::domain::{ItemId, LibraryId, SeasonId, ShowId};
+use crate::domain::{AlbumId, ArtistId, ItemId, LibraryId, SeasonId, ShowId};
 use crate::models::error::ModelError;
 use crate::models::tv_season;
 use sqlx::QueryBuilder;
@@ -656,6 +657,201 @@ pub async fn find_next_after_episode(
     .fetch_optional(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
+/// Find all media items (episodes) belonging to a season, paginated and
+/// ordered by episode number — the TV-browsing variant of
+/// [`find_by_season_id`] (MAR-017).
+pub async fn find_by_season_id_paginated(
+    pool: &SqlitePool,
+    params: &FindBySeasonIdPaginated,
+) -> Result<Vec<MediaItem>, ModelError> {
+    sqlx::query_as::<_, MediaItem>(
+        "SELECT id, library_id, path, size, mtime, missing_since, season_id, \
+                    episode_number, album_id, track_number, created_at, updated_at \
+             FROM media_items WHERE season_id = ?1 \
+             ORDER BY episode_number LIMIT ?2 OFFSET ?3",
+    )
+    .bind(params.season_id)
+    .bind(params.limit)
+    .bind(params.offset)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
+/// Count episodes linked to a season.
+pub async fn count_by_season_id(pool: &SqlitePool, season_id: SeasonId) -> Result<i64, ModelError> {
+    let row: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM media_items WHERE season_id = ?1")
+        .bind(season_id)
+        .fetch_one(pool)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    Ok(row.0)
+}
+
+/// Find all episodes across every season of a show, paginated and ordered by
+/// season number then episode number — the TV-browsing variant of
+/// [`find_by_show_id`] (MAR-017).
+pub async fn find_by_show_id_paginated(
+    pool: &SqlitePool,
+    params: &FindByShowIdPaginated,
+) -> Result<Vec<MediaItem>, ModelError> {
+    sqlx::query_as::<_, MediaItem>(
+        "SELECT mi.id, mi.library_id, mi.path, mi.size, mi.mtime, \
+                    mi.missing_since, mi.season_id, mi.episode_number, \
+                    mi.album_id, mi.track_number, \
+                    mi.created_at, mi.updated_at \
+             FROM media_items mi \
+             JOIN tv_seasons ts ON ts.id = mi.season_id \
+             WHERE ts.show_id = ?1 \
+             ORDER BY ts.season_number, mi.episode_number LIMIT ?2 OFFSET ?3",
+    )
+    .bind(params.show_id)
+    .bind(params.limit)
+    .bind(params.offset)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
+/// Count episodes across every season of a show.
+pub async fn count_by_show_id(pool: &SqlitePool, show_id: ShowId) -> Result<i64, ModelError> {
+    let row: (i64,) = sqlx::query_as(
+        "SELECT COUNT(*) FROM media_items mi \
+         JOIN tv_seasons ts ON ts.id = mi.season_id WHERE ts.show_id = ?1",
+    )
+    .bind(show_id)
+    .fetch_one(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    Ok(row.0)
+}
+
+/// Batch-count episodes per show — one query instead of N.
+///
+/// Returns a map from show_id → count. Shows with zero episodes are omitted
+/// from the result.
+pub async fn counts_by_show_ids(
+    pool: &SqlitePool,
+    show_ids: &[ShowId],
+) -> Result<std::collections::HashMap<ShowId, i64>, ModelError> {
+    if show_ids.is_empty() {
+        return Ok(std::collections::HashMap::new());
+    }
+
+    let mut builder = QueryBuilder::new(
+        "SELECT ts.show_id, COUNT(*) FROM media_items mi \
+         JOIN tv_seasons ts ON ts.id = mi.season_id WHERE ts.show_id IN (",
+    );
+    let mut separated = builder.separated(", ");
+    for id in show_ids {
+        separated.push_bind(*id);
+    }
+    separated.push_unseparated(") GROUP BY ts.show_id");
+
+    let rows: Vec<(ShowId, i64)> = builder
+        .build_query_as()
+        .fetch_all(pool)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+
+    Ok(rows.into_iter().collect())
+}
+
+/// Find all tracks of an album, paginated and ordered by track number — the
+/// music-browsing surface for MAR-018.
+pub async fn find_by_album_id_paginated(
+    pool: &SqlitePool,
+    params: &FindByAlbumIdPaginated,
+) -> Result<Vec<MediaItem>, ModelError> {
+    sqlx::query_as::<_, MediaItem>(
+        "SELECT id, library_id, path, size, mtime, missing_since, season_id, \
+                    episode_number, album_id, track_number, created_at, updated_at \
+             FROM media_items WHERE album_id = ?1 \
+             ORDER BY track_number LIMIT ?2 OFFSET ?3",
+    )
+    .bind(params.album_id)
+    .bind(params.limit)
+    .bind(params.offset)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
+/// Count tracks in an album.
+pub async fn count_by_album_id(pool: &SqlitePool, album_id: AlbumId) -> Result<i64, ModelError> {
+    let row: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM media_items WHERE album_id = ?1")
+        .bind(album_id)
+        .fetch_one(pool)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    Ok(row.0)
+}
+
+/// Find all tracks by an artist (across albums), paginated and ordered by
+/// album then track number — the music-browsing surface for MAR-018.
+pub async fn find_by_artist_id_paginated(
+    pool: &SqlitePool,
+    params: &FindByArtistIdPaginated,
+) -> Result<Vec<MediaItem>, ModelError> {
+    sqlx::query_as::<_, MediaItem>(
+        "SELECT mi.id, mi.library_id, mi.path, mi.size, mi.mtime, \
+                    mi.missing_since, mi.season_id, mi.episode_number, \
+                    mi.album_id, mi.track_number, \
+                    mi.created_at, mi.updated_at \
+             FROM media_items mi \
+             JOIN albums a ON a.id = mi.album_id \
+             WHERE a.artist_id = ?1 \
+             ORDER BY a.title, mi.track_number LIMIT ?2 OFFSET ?3",
+    )
+    .bind(params.artist_id)
+    .bind(params.limit)
+    .bind(params.offset)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
+/// Count all tracks by an artist (across albums).
+pub async fn count_by_artist_id(pool: &SqlitePool, artist_id: ArtistId) -> Result<i64, ModelError> {
+    let row: (i64,) = sqlx::query_as(
+        "SELECT COUNT(*) FROM media_items mi \
+         JOIN albums a ON a.id = mi.album_id WHERE a.artist_id = ?1",
+    )
+    .bind(artist_id)
+    .fetch_one(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    Ok(row.0)
+}
+
+/// Load media items by their ids, preserving no particular order.
+///
+/// Returns an empty `Vec` when `ids` is empty — no query is executed. Used by
+/// the favorites listing to batch-load items after ordering the id list by
+/// favorite recency.
+pub async fn find_by_ids(pool: &SqlitePool, ids: &[ItemId]) -> Result<Vec<MediaItem>, ModelError> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let mut builder = QueryBuilder::new(
+        "SELECT id, library_id, path, size, mtime, missing_since, season_id, \
+                    episode_number, album_id, track_number, created_at, updated_at \
+             FROM media_items WHERE id IN (",
+    );
+    let mut separated = builder.separated(", ");
+    for id in ids {
+        separated.push_bind(*id);
+    }
+    separated.push_unseparated(")");
+
+    builder
+        .build_query_as::<MediaItem>()
+        .fetch_all(pool)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
 // ---------------------------------------------------------------------------

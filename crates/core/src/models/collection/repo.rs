@@ -191,6 +191,50 @@ pub async fn find_items_by_collection_id(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
+/// Find items in a collection with offset/limit pagination, ordered by
+/// position — the collection-browsing variant of
+/// [`find_items_by_collection_id`] (MAR-016).
+pub async fn find_items_by_collection_id_paginated(
+    pool: &SqlitePool,
+    collection_id: CollectionId,
+    offset: i64,
+    limit: i64,
+) -> Result<Vec<CollectionItem>, ModelError> {
+    sqlx::query_as::<_, CollectionItem>(
+        "SELECT id, collection_id, media_item_id, position, created_at \
+         FROM collection_items WHERE collection_id = ?1 \
+         ORDER BY position LIMIT ?2 OFFSET ?3",
+    )
+    .bind(collection_id)
+    .bind(limit)
+    .bind(offset)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
+/// Whether a media item is already a member of a collection.
+///
+/// One indexed lookup (the `UNIQUE(collection_id, media_item_id)` implicit
+/// index). The service uses this to make duplicate adds a no-op instead of
+/// surfacing the repo's UNIQUE-constraint `DatabaseError` as a 500.
+pub async fn is_item_in_collection(
+    pool: &SqlitePool,
+    collection_id: CollectionId,
+    media_item_id: ItemId,
+) -> Result<bool, ModelError> {
+    let row: (i64,) = sqlx::query_as(
+        "SELECT COUNT(*) FROM collection_items \
+         WHERE collection_id = ?1 AND media_item_id = ?2",
+    )
+    .bind(collection_id)
+    .bind(media_item_id)
+    .fetch_one(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    Ok(row.0 > 0)
+}
+
 /// Count the number of items in a collection.
 pub async fn count_items_by_collection_id(
     pool: &SqlitePool,
@@ -203,6 +247,36 @@ pub async fn count_items_by_collection_id(
             .await
             .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
     Ok(row.0)
+}
+
+/// Batch-count items per collection — one query instead of N.
+///
+/// Returns a map from collection_id → count. Collections with zero items are
+/// omitted from the result.
+pub async fn count_items_by_collection_ids(
+    pool: &SqlitePool,
+    collection_ids: &[CollectionId],
+) -> Result<std::collections::HashMap<CollectionId, i64>, ModelError> {
+    if collection_ids.is_empty() {
+        return Ok(std::collections::HashMap::new());
+    }
+
+    let mut builder = sqlx::QueryBuilder::new(
+        "SELECT collection_id, COUNT(*) FROM collection_items WHERE collection_id IN (",
+    );
+    let mut separated = builder.separated(", ");
+    for id in collection_ids {
+        separated.push_bind(*id);
+    }
+    separated.push_unseparated(") GROUP BY collection_id");
+
+    let rows: Vec<(CollectionId, i64)> = builder
+        .build_query_as()
+        .fetch_all(pool)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+
+    Ok(rows.into_iter().collect())
 }
 
 /// Reorder items in a collection by replacing the position of each item.

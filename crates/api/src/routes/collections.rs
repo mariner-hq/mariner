@@ -1,0 +1,698 @@
+//! Collection endpoints (MAR-016) — CRUD for user-owned collections plus
+//! item membership management.
+//!
+//! All collections attach to the single default owner (MAR-025) until
+//! MAR-033/034 introduce real accounts; the service resolves ownership.
+
+use crate::error::ApiError;
+use crate::routes::dto::{CollectionResponse, PaginatedItemsResponse};
+use crate::routes::pagination::{clamp_pagination, PaginationParams};
+use axum::extract::{Path, Query, State};
+use axum::http::StatusCode;
+use axum::routing::{delete, get, put};
+use axum::{Json, Router};
+use mariner_core::domain::{CollectionId, ItemId};
+use mariner_core::services::CollectionService;
+use serde::Deserialize;
+
+// Used in #[utoipa::path] — not referenced in non-macro Rust code.
+#[allow(unused_imports)]
+use crate::error::ErrorBody;
+
+/// Request body for creating (POST) or renaming (PUT) a collection.
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub struct CollectionRequest {
+    /// Collection name (must not be empty).
+    pub name: String,
+}
+
+/// Request body for adding an item to a collection (POST .../items).
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub struct AddCollectionItemRequest {
+    /// Media item to add.
+    pub media_item_id: i64,
+    /// Optional explicit position; defaults to appending at the end.
+    pub position: Option<i64>,
+}
+
+/// One entry of a reorder request: the item and its new position.
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub struct ReorderEntry {
+    pub media_item_id: i64,
+    pub position: i64,
+}
+
+/// Request body for reordering a collection (PUT .../items/order).
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub struct ReorderRequest {
+    /// New positions for every item being moved; applied in one transaction.
+    pub order: Vec<ReorderEntry>,
+}
+
+// ---------------------------------------------------------------------------
+// Router (sub-router per resource — see routes/mod.rs)
+// ---------------------------------------------------------------------------
+
+/// Routes for the collections resource.
+pub fn router() -> Router<crate::AppState> {
+    Router::new()
+        .route(
+            "/api/v1/collections",
+            get(list_collections).post(create_collection),
+        )
+        .route(
+            "/api/v1/collections/:id",
+            get(get_collection)
+                .put(update_collection)
+                .delete(delete_collection),
+        )
+        .route(
+            "/api/v1/collections/:id/items",
+            get(get_collection_items).post(add_collection_item),
+        )
+        .route(
+            "/api/v1/collections/:id/items/order",
+            put(reorder_collection_items),
+        )
+        .route(
+            "/api/v1/collections/:id/items/:itemId",
+            delete(remove_collection_item),
+        )
+}
+
+// ---------------------------------------------------------------------------
+// Endpoints
+// ---------------------------------------------------------------------------
+
+/// List the default owner's collections, each with its item count.
+#[utoipa::path(
+    get,
+    path = "/api/v1/collections",
+    responses(
+        (status = 200, description = "List of collections with item counts", body = Vec<CollectionResponse>),
+        (status = 500, description = "Internal server error", body = ErrorBody),
+    ),
+    tag = "collections"
+)]
+pub async fn list_collections(
+    State(service): State<CollectionService>,
+) -> Result<Json<Vec<CollectionResponse>>, ApiError> {
+    let collections = service.list().await?;
+    let result = collections
+        .iter()
+        .map(|c| CollectionResponse::from_collection(&c.collection, c.item_count))
+        .collect();
+    Ok(Json(result))
+}
+
+/// Create a collection for the default owner.
+#[utoipa::path(
+    post,
+    path = "/api/v1/collections",
+    request_body = CollectionRequest,
+    responses(
+        (status = 201, description = "Collection created", body = CollectionResponse),
+        (status = 422, description = "Empty name", body = ErrorBody),
+        (status = 500, description = "Internal server error", body = ErrorBody),
+    ),
+    tag = "collections"
+)]
+pub async fn create_collection(
+    State(service): State<CollectionService>,
+    Json(body): Json<CollectionRequest>,
+) -> Result<(StatusCode, Json<CollectionResponse>), ApiError> {
+    let collection = service.create(&body.name).await?;
+    let item_count = 0;
+    Ok((
+        StatusCode::CREATED,
+        Json(CollectionResponse::from_collection(&collection, item_count)),
+    ))
+}
+
+/// Get a single collection with its item count.
+#[utoipa::path(
+    get,
+    path = "/api/v1/collections/{id}",
+    params(("id" = i64, Path, description = "Collection id")),
+    responses(
+        (status = 200, description = "Collection details", body = CollectionResponse),
+        (status = 404, description = "Collection not found", body = ErrorBody),
+        (status = 500, description = "Internal server error", body = ErrorBody),
+    ),
+    tag = "collections"
+)]
+pub async fn get_collection(
+    State(service): State<CollectionService>,
+    Path(id): Path<i64>,
+) -> Result<Json<CollectionResponse>, ApiError> {
+    let collection = service.get(CollectionId(id)).await?;
+    Ok(Json(CollectionResponse::from_collection(
+        &collection.collection,
+        collection.item_count,
+    )))
+}
+
+/// Rename a collection.
+#[utoipa::path(
+    put,
+    path = "/api/v1/collections/{id}",
+    params(("id" = i64, Path, description = "Collection id")),
+    request_body = CollectionRequest,
+    responses(
+        (status = 200, description = "Collection renamed", body = CollectionResponse),
+        (status = 404, description = "Collection not found", body = ErrorBody),
+        (status = 422, description = "Empty name", body = ErrorBody),
+        (status = 500, description = "Internal server error", body = ErrorBody),
+    ),
+    tag = "collections"
+)]
+pub async fn update_collection(
+    State(service): State<CollectionService>,
+    Path(id): Path<i64>,
+    Json(body): Json<CollectionRequest>,
+) -> Result<Json<CollectionResponse>, ApiError> {
+    let collection = service.update_name(CollectionId(id), &body.name).await?;
+    Ok(Json(CollectionResponse::from_collection(
+        &collection.collection,
+        collection.item_count,
+    )))
+}
+
+/// Delete a collection. Idempotent.
+#[utoipa::path(
+    delete,
+    path = "/api/v1/collections/{id}",
+    params(("id" = i64, Path, description = "Collection id")),
+    responses(
+        (status = 204, description = "Collection deleted"),
+        (status = 500, description = "Internal server error", body = ErrorBody),
+    ),
+    tag = "collections"
+)]
+pub async fn delete_collection(
+    State(service): State<CollectionService>,
+    Path(id): Path<i64>,
+) -> Result<StatusCode, ApiError> {
+    service.delete(CollectionId(id)).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// List a collection's items, paginated and fully enriched, in position order.
+#[utoipa::path(
+    get,
+    path = "/api/v1/collections/{id}/items",
+    params(
+        ("id" = i64, Path, description = "Collection id"),
+        ("offset" = Option<i64>, Query, description = "Number of items to skip (default: 0)"),
+        ("limit" = Option<i64>, Query, description = "Maximum items to return (default: 20, max: 100)"),
+    ),
+    responses(
+        (status = 200, description = "Paginated items in the collection", body = PaginatedItemsResponse),
+        (status = 404, description = "Collection not found", body = ErrorBody),
+        (status = 500, description = "Internal server error", body = ErrorBody),
+    ),
+    tag = "collections"
+)]
+pub async fn get_collection_items(
+    State(service): State<CollectionService>,
+    Path(id): Path<i64>,
+    Query(params): Query<PaginationParams>,
+) -> Result<Json<PaginatedItemsResponse>, ApiError> {
+    let (offset, limit) = clamp_pagination(params);
+    let result = service.list_items(CollectionId(id), offset, limit).await?;
+    Ok(Json(PaginatedItemsResponse::from_result(result)))
+}
+
+/// Add a media item to a collection. Duplicate adds are a no-op success.
+#[utoipa::path(
+    post,
+    path = "/api/v1/collections/{id}/items",
+    params(("id" = i64, Path, description = "Collection id")),
+    request_body = AddCollectionItemRequest,
+    responses(
+        (status = 204, description = "Item added (or already present)"),
+        (status = 404, description = "Collection or media item not found", body = ErrorBody),
+        (status = 422, description = "Negative position", body = ErrorBody),
+        (status = 500, description = "Internal server error", body = ErrorBody),
+    ),
+    tag = "collections"
+)]
+pub async fn add_collection_item(
+    State(service): State<CollectionService>,
+    Path(id): Path<i64>,
+    Json(body): Json<AddCollectionItemRequest>,
+) -> Result<StatusCode, ApiError> {
+    service
+        .add_item(CollectionId(id), ItemId(body.media_item_id), body.position)
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Remove a media item from a collection. Idempotent.
+#[utoipa::path(
+    delete,
+    path = "/api/v1/collections/{id}/items/{itemId}",
+    params(
+        ("id" = i64, Path, description = "Collection id"),
+        ("itemId" = i64, Path, description = "Media item id"),
+    ),
+    responses(
+        (status = 204, description = "Item removed"),
+        (status = 404, description = "Collection not found", body = ErrorBody),
+        (status = 500, description = "Internal server error", body = ErrorBody),
+    ),
+    tag = "collections"
+)]
+pub async fn remove_collection_item(
+    State(service): State<CollectionService>,
+    Path((id, item_id)): Path<(i64, i64)>,
+) -> Result<StatusCode, ApiError> {
+    service
+        .remove_item(CollectionId(id), ItemId(item_id))
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Reorder a collection's items by replacing each item's position.
+#[utoipa::path(
+    put,
+    path = "/api/v1/collections/{id}/items/order",
+    params(("id" = i64, Path, description = "Collection id")),
+    request_body = ReorderRequest,
+    responses(
+        (status = 204, description = "Collection reordered"),
+        (status = 404, description = "Collection not found", body = ErrorBody),
+        (status = 422, description = "Negative position", body = ErrorBody),
+        (status = 500, description = "Internal server error", body = ErrorBody),
+    ),
+    tag = "collections"
+)]
+pub async fn reorder_collection_items(
+    State(service): State<CollectionService>,
+    Path(id): Path<i64>,
+    Json(body): Json<ReorderRequest>,
+) -> Result<StatusCode, ApiError> {
+    let ordering: Vec<(ItemId, i64)> = body
+        .order
+        .iter()
+        .map(|e| (ItemId(e.media_item_id), e.position))
+        .collect();
+    service.reorder(CollectionId(id), &ordering).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::body::Body;
+    use axum::http::{Request, StatusCode};
+    use axum::Router;
+    use http_body_util::BodyExt;
+    use mariner_core::models::library::{insert, LibraryType, NewLibrary};
+    use mariner_core::models::media_item::{self, NewMediaItem};
+    use mariner_core::test_support::{now_secs, test_pool};
+    use sqlx::SqlitePool;
+    use tower::util::ServiceExt;
+
+    fn test_router(pool: SqlitePool) -> Router {
+        router().with_state(crate::AppState::new(pool))
+    }
+
+    async fn body_json(response: axum::response::Response) -> serde_json::Value {
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        serde_json::from_slice(&bytes).unwrap()
+    }
+
+    async fn seed_item(pool: &SqlitePool, name: &str) -> ItemId {
+        let t = now_secs();
+        let lib = insert(
+            pool,
+            &NewLibrary {
+                name: format!("test_lib_{name}"),
+                r#type: LibraryType::Movie,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("seed library");
+        let item = media_item::insert(
+            pool,
+            &NewMediaItem::builder()
+                .library_id(lib.id)
+                .path(format!("/movies/{name}.mkv"))
+                .size(1_000)
+                .mtime(t)
+                .season_id(None)
+                .episode_number(None)
+                .album_id(None)
+                .track_number(None)
+                .created_at(t)
+                .updated_at(t)
+                .build()
+                .expect("valid NewMediaItem"),
+        )
+        .await
+        .expect("seed item");
+        item.id
+    }
+
+    #[tokio::test]
+    async fn create_and_list_collection() {
+        let pool = test_pool().await;
+        let app = test_router(pool.clone());
+
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/collections")
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"name":"Favorites 2026"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::CREATED);
+        let body = body_json(res).await;
+        assert_eq!(body["name"], "Favorites 2026");
+        assert_eq!(body["item_count"], 0);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/collections")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        assert_eq!(body.as_array().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn create_collection_rejects_empty_name() {
+        let pool = test_pool().await;
+        let app = test_router(pool);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/collections")
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"name":"  "}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    }
+
+    #[tokio::test]
+    async fn get_collection_returns_404_for_nonexistent_id() {
+        let pool = test_pool().await;
+        let app = test_router(pool);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/collections/9999")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn add_item_then_list_items() {
+        let pool = test_pool().await;
+        let app = test_router(pool.clone());
+
+        let item_id = seed_item(&pool, "example_title").await;
+
+        // Create a collection.
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/collections")
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"name":"Marathon"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let collection = body_json(res).await;
+        let collection_id = collection["id"].as_i64().unwrap();
+
+        // Add the item.
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/api/v1/collections/{collection_id}/items"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(format!(
+                        r#"{{"media_item_id":{}}}"#,
+                        item_id.as_i64()
+                    )))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::NO_CONTENT);
+
+        // Duplicate add is a no-op (200-range success, no error).
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/api/v1/collections/{collection_id}/items"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(format!(
+                        r#"{{"media_item_id":{}}}"#,
+                        item_id.as_i64()
+                    )))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::NO_CONTENT);
+
+        // Listing shows one enriched item.
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/v1/collections/{collection_id}/items"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        assert_eq!(body["total"], 1);
+        assert_eq!(body["items"][0]["path"], "/movies/example_title.mkv");
+
+        // Rename.
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("PUT")
+                    .uri(format!("/api/v1/collections/{collection_id}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"name":"Renamed"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        assert_eq!(body["name"], "Renamed");
+
+        // Remove the item.
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("DELETE")
+                    .uri(format!(
+                        "/api/v1/collections/{collection_id}/items/{}",
+                        item_id.as_i64()
+                    ))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::NO_CONTENT);
+
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/v1/collections/{collection_id}/items"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let body = body_json(res).await;
+        assert_eq!(body["total"], 0);
+
+        // Delete the collection.
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("DELETE")
+                    .uri(format!("/api/v1/collections/{collection_id}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::NO_CONTENT);
+    }
+
+    #[tokio::test]
+    async fn add_item_returns_404_for_nonexistent_item() {
+        let pool = test_pool().await;
+        let app = test_router(pool.clone());
+
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/collections")
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"name":"Empty"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let collection_id = body_json(res).await["id"].as_i64().unwrap();
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/api/v1/collections/{collection_id}/items"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"media_item_id":9999}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn reorder_items_changes_positions() {
+        let pool = test_pool().await;
+        let app = test_router(pool.clone());
+
+        let item_a = seed_item(&pool, "first").await;
+        let item_b = seed_item(&pool, "second").await;
+
+        // Create a collection.
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/collections")
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"name":"ReorderTest"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let collection_id = body_json(res).await["id"].as_i64().unwrap();
+
+        // Add both items with explicit positions (a=0, b=1).
+        for (item, pos) in [(item_a, 0), (item_b, 1)] {
+            let res = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method("POST")
+                        .uri(format!("/api/v1/collections/{collection_id}/items"))
+                        .header("content-type", "application/json")
+                        .body(Body::from(format!(
+                            r#"{{"media_item_id":{},"position":{}}}"#,
+                            item.as_i64(),
+                            pos
+                        )))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::NO_CONTENT);
+        }
+
+        // Verify initial order: a (pos 0), b (pos 1).
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/v1/collections/{collection_id}/items"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let body = body_json(res).await;
+        assert_eq!(body["items"][0]["id"], item_a.as_i64());
+        assert_eq!(body["items"][1]["id"], item_b.as_i64());
+
+        // Reorder: swap a and b.
+        let reorder_body = format!(
+            r#"{{"order":[{{"media_item_id":{},"position":1}},{{"media_item_id":{},"position":0}}]}}"#,
+            item_a.as_i64(),
+            item_b.as_i64(),
+        );
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("PUT")
+                    .uri(format!("/api/v1/collections/{collection_id}/items/order"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(reorder_body))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::NO_CONTENT);
+
+        // Verify new order: b (pos 0), a (pos 1).
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/v1/collections/{collection_id}/items"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let body = body_json(res).await;
+        assert_eq!(body["items"][0]["id"], item_b.as_i64());
+        assert_eq!(body["items"][1]["id"], item_a.as_i64());
+    }
+}

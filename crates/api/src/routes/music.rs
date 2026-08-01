@@ -1,0 +1,387 @@
+//! Artist & album endpoints (MAR-018) — the music browse path:
+//! artists → albums → tracks.
+//!
+//! Tracks are ordinary `media_items` with `album_id` set; listings are
+//! paginated and fully enriched through the shared batch path.
+
+use crate::error::ApiError;
+use crate::routes::dto::{
+    AlbumDetailResponse, AlbumResponse, ArtistDetailResponse, ArtistResponse,
+    PaginatedItemsResponse,
+};
+use crate::routes::pagination::{clamp_pagination, PaginationParams};
+use axum::extract::{Path, Query, State};
+use axum::routing::get;
+use axum::{Json, Router};
+use mariner_core::domain::{AlbumId, ArtistId};
+use mariner_core::services::MusicService;
+
+// Used in #[utoipa::path] — not referenced in non-macro Rust code.
+#[allow(unused_imports)]
+use crate::error::ErrorBody;
+
+/// Routes for the artists and albums resources.
+pub fn router() -> Router<crate::AppState> {
+    Router::new()
+        .route("/api/v1/artists", get(list_artists))
+        .route("/api/v1/artists/:id", get(get_artist))
+        .route("/api/v1/artists/:id/albums", get(get_artist_albums))
+        .route("/api/v1/artists/:id/items", get(get_artist_items))
+        .route("/api/v1/albums/:id", get(get_album))
+        .route("/api/v1/albums/:id/items", get(get_album_items))
+}
+
+/// List all artists, ordered by name, each with its album count.
+#[utoipa::path(
+    get,
+    path = "/api/v1/artists",
+    responses(
+        (status = 200, description = "List of artists with album counts", body = Vec<ArtistResponse>),
+        (status = 500, description = "Internal server error", body = ErrorBody),
+    ),
+    tag = "music"
+)]
+pub async fn list_artists(
+    State(service): State<MusicService>,
+) -> Result<Json<Vec<ArtistResponse>>, ApiError> {
+    let artists = service.list_artists().await?;
+    let result = artists
+        .iter()
+        .map(|a| ArtistResponse::from_artist(&a.artist, a.album_count))
+        .collect();
+    Ok(Json(result))
+}
+
+/// Get an artist with their albums.
+#[utoipa::path(
+    get,
+    path = "/api/v1/artists/{id}",
+    params(("id" = i64, Path, description = "Artist id")),
+    responses(
+        (status = 200, description = "Artist details with albums", body = ArtistDetailResponse),
+        (status = 404, description = "Artist not found", body = ErrorBody),
+        (status = 500, description = "Internal server error", body = ErrorBody),
+    ),
+    tag = "music"
+)]
+pub async fn get_artist(
+    State(service): State<MusicService>,
+    Path(id): Path<i64>,
+) -> Result<Json<ArtistDetailResponse>, ApiError> {
+    let (artist, albums) = service.get_artist(ArtistId(id)).await?;
+    Ok(Json(ArtistDetailResponse::from_artist_and_albums(
+        &artist,
+        albums.len() as i64,
+        &albums,
+    )))
+}
+
+/// List an artist's albums, ordered by year then title.
+#[utoipa::path(
+    get,
+    path = "/api/v1/artists/{id}/albums",
+    params(("id" = i64, Path, description = "Artist id")),
+    responses(
+        (status = 200, description = "List of albums", body = Vec<AlbumResponse>),
+        (status = 404, description = "Artist not found", body = ErrorBody),
+        (status = 500, description = "Internal server error", body = ErrorBody),
+    ),
+    tag = "music"
+)]
+pub async fn get_artist_albums(
+    State(service): State<MusicService>,
+    Path(id): Path<i64>,
+) -> Result<Json<Vec<AlbumResponse>>, ApiError> {
+    let (_, albums) = service.get_artist(ArtistId(id)).await?;
+    let result = albums.iter().map(AlbumResponse::from_album).collect();
+    Ok(Json(result))
+}
+
+/// List every track by an artist (across albums), paginated and fully
+/// enriched, ordered by album title then track number.
+#[utoipa::path(
+    get,
+    path = "/api/v1/artists/{id}/items",
+    params(
+        ("id" = i64, Path, description = "Artist id"),
+        ("offset" = Option<i64>, Query, description = "Number of items to skip (default: 0)"),
+        ("limit" = Option<i64>, Query, description = "Maximum items to return (default: 20, max: 100)"),
+    ),
+    responses(
+        (status = 200, description = "Paginated tracks with effective metadata", body = PaginatedItemsResponse),
+        (status = 404, description = "Artist not found", body = ErrorBody),
+        (status = 500, description = "Internal server error", body = ErrorBody),
+    ),
+    tag = "music"
+)]
+pub async fn get_artist_items(
+    State(service): State<MusicService>,
+    Path(id): Path<i64>,
+    Query(params): Query<PaginationParams>,
+) -> Result<Json<PaginatedItemsResponse>, ApiError> {
+    let (offset, limit) = clamp_pagination(params);
+    let result = service
+        .list_artist_items(ArtistId(id), offset, limit)
+        .await?;
+    Ok(Json(PaginatedItemsResponse::from_result(result)))
+}
+
+/// Get an album with its artist.
+#[utoipa::path(
+    get,
+    path = "/api/v1/albums/{id}",
+    params(("id" = i64, Path, description = "Album id")),
+    responses(
+        (status = 200, description = "Album details with artist", body = AlbumDetailResponse),
+        (status = 404, description = "Album not found", body = ErrorBody),
+        (status = 500, description = "Internal server error", body = ErrorBody),
+    ),
+    tag = "music"
+)]
+pub async fn get_album(
+    State(service): State<MusicService>,
+    Path(id): Path<i64>,
+) -> Result<Json<AlbumDetailResponse>, ApiError> {
+    let (album, artist) = service.get_album(AlbumId(id)).await?;
+    Ok(Json(AlbumDetailResponse::from_album_and_artist(
+        &album, &artist,
+    )))
+}
+
+/// List an album's tracks, paginated and fully enriched, ordered by track
+/// number.
+#[utoipa::path(
+    get,
+    path = "/api/v1/albums/{id}/items",
+    params(
+        ("id" = i64, Path, description = "Album id"),
+        ("offset" = Option<i64>, Query, description = "Number of items to skip (default: 0)"),
+        ("limit" = Option<i64>, Query, description = "Maximum items to return (default: 20, max: 100)"),
+    ),
+    responses(
+        (status = 200, description = "Paginated tracks with effective metadata", body = PaginatedItemsResponse),
+        (status = 404, description = "Album not found", body = ErrorBody),
+        (status = 500, description = "Internal server error", body = ErrorBody),
+    ),
+    tag = "music"
+)]
+pub async fn get_album_items(
+    State(service): State<MusicService>,
+    Path(id): Path<i64>,
+    Query(params): Query<PaginationParams>,
+) -> Result<Json<PaginatedItemsResponse>, ApiError> {
+    let (offset, limit) = clamp_pagination(params);
+    let result = service.list_album_items(AlbumId(id), offset, limit).await?;
+    Ok(Json(PaginatedItemsResponse::from_result(result)))
+}
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::body::Body;
+    use axum::http::{Request, StatusCode};
+    use axum::Router;
+    use http_body_util::BodyExt;
+    use mariner_core::domain::ItemId;
+    use mariner_core::models::album::{self, NewAlbum};
+    use mariner_core::models::artist::{self, NewArtist};
+    use mariner_core::models::library::{insert, LibraryType, NewLibrary};
+    use mariner_core::models::media_item::{self, NewMediaItem};
+    use mariner_core::test_support::{now_secs, test_pool};
+    use sqlx::SqlitePool;
+    use tower::util::ServiceExt;
+
+    fn test_router(pool: SqlitePool) -> Router {
+        router().with_state(crate::AppState::new(pool))
+    }
+
+    async fn body_json(response: axum::response::Response) -> serde_json::Value {
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        serde_json::from_slice(&bytes).unwrap()
+    }
+
+    async fn seed_artist(pool: &SqlitePool) -> (i64, i64, ItemId) {
+        let t = now_secs();
+        let artist = artist::insert(
+            pool,
+            &NewArtist::builder()
+                .name("Beethoven".to_owned())
+                .provider_id(Some("mb-1".to_owned()))
+                .provider(Some("musicbrainz".to_owned()))
+                .created_at(t)
+                .updated_at(t)
+                .build()
+                .expect("valid NewArtist"),
+        )
+        .await
+        .expect("seed artist");
+        let album = album::insert_via_pool(
+            pool,
+            &NewAlbum::builder()
+                .artist_id(artist.id)
+                .title("Symphony No. 9".to_owned())
+                .year(Some(1824))
+                .provider_id(Some("mb-a1".to_owned()))
+                .created_at(t)
+                .updated_at(t)
+                .build()
+                .expect("valid NewAlbum"),
+        )
+        .await
+        .expect("seed album");
+        let lib = insert(
+            pool,
+            &NewLibrary {
+                name: "Music".to_owned(),
+                r#type: LibraryType::Music,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("seed library");
+        let track = media_item::insert(
+            pool,
+            &NewMediaItem::builder()
+                .library_id(lib.id)
+                .path("/music/beethoven/symphony9/01-ode-to-joy.flac".to_owned())
+                .size(1_000)
+                .mtime(t)
+                .season_id(None)
+                .episode_number(None)
+                .album_id(Some(album.id))
+                .track_number(Some(1))
+                .created_at(t)
+                .updated_at(t)
+                .build()
+                .expect("valid NewMediaItem"),
+        )
+        .await
+        .expect("seed track");
+        (artist.id.as_i64(), album.id.as_i64(), track.id)
+    }
+
+    #[tokio::test]
+    async fn artist_and_album_browsing() {
+        let pool = test_pool().await;
+        let app = test_router(pool.clone());
+        let (artist_id, album_id, track_id) = seed_artist(&pool).await;
+
+        // List artists.
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/artists")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        assert_eq!(body.as_array().unwrap().len(), 1);
+        assert_eq!(body[0]["name"], "Beethoven");
+        assert_eq!(body[0]["album_count"], 1);
+
+        // Artist detail with albums.
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/v1/artists/{artist_id}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let body = body_json(res).await;
+        assert_eq!(body["artist"]["name"], "Beethoven");
+        assert_eq!(body["albums"].as_array().unwrap().len(), 1);
+        assert_eq!(body["albums"][0]["title"], "Symphony No. 9");
+
+        // Artist albums listing.
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/v1/artists/{artist_id}/albums"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let body = body_json(res).await;
+        assert_eq!(body.as_array().unwrap().len(), 1);
+
+        // Artist items (tracks).
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/v1/artists/{artist_id}/items"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let body = body_json(res).await;
+        assert_eq!(body["total"], 1);
+        assert_eq!(body["items"][0]["track_number"], 1);
+
+        // Album detail with artist.
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/v1/albums/{album_id}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let body = body_json(res).await;
+        assert_eq!(body["album"]["title"], "Symphony No. 9");
+        assert_eq!(body["album"]["year"], 1824);
+        assert_eq!(body["artist"]["name"], "Beethoven");
+
+        // Album items (tracks).
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/v1/albums/{album_id}/items"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let body = body_json(res).await;
+        assert_eq!(body["total"], 1);
+        assert_eq!(body["items"][0]["id"], track_id.as_i64());
+    }
+
+    #[tokio::test]
+    async fn music_endpoints_return_404_for_nonexistent_ids() {
+        let pool = test_pool().await;
+        let app = test_router(pool);
+
+        for path in [
+            "/api/v1/artists/9999",
+            "/api/v1/artists/9999/albums",
+            "/api/v1/artists/9999/items",
+            "/api/v1/albums/9999",
+            "/api/v1/albums/9999/items",
+        ] {
+            let res = app
+                .clone()
+                .oneshot(Request::builder().uri(path).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::NOT_FOUND, "path {path}");
+        }
+    }
+}

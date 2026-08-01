@@ -6,14 +6,21 @@
 
 use crate::error::ApiError;
 use crate::routes::dto::PaginatedItemsResponse;
+use crate::routes::pagination::{clamp_pagination, PaginationParams};
 use axum::extract::{Query, State};
-use axum::Json;
+use axum::routing::get;
+use axum::{Json, Router};
 use mariner_core::services::SearchService;
 use serde::Deserialize;
 
 // Used in #[utoipa::path] — not referenced in non-macro Rust code.
 #[allow(unused_imports)]
 use crate::error::ErrorBody;
+
+/// Routes for the search resource.
+pub fn router() -> Router<crate::AppState> {
+    Router::new().route("/api/v1/search", get(global_search))
+}
 
 /// Query parameters for the search endpoint.
 #[derive(Debug, Deserialize)]
@@ -27,21 +34,6 @@ pub struct SearchParams {
     pub offset: Option<i64>,
     /// Maximum items to return (default: 20, max: 100).
     pub limit: Option<i64>,
-}
-
-/// Default number of search results per page.
-const DEFAULT_PAGE_LIMIT: i64 = 20;
-
-/// Maximum number of search results per page.
-const MAX_PAGE_LIMIT: i64 = 100;
-
-fn clamp_pagination(params: &SearchParams) -> (i64, i64) {
-    let offset = params.offset.unwrap_or(0).max(0);
-    let limit = params
-        .limit
-        .unwrap_or(DEFAULT_PAGE_LIMIT)
-        .clamp(1, MAX_PAGE_LIMIT);
-    (offset, limit)
 }
 
 /// Search media items by title substring.
@@ -70,7 +62,10 @@ pub async fn global_search(
     State(service): State<SearchService>,
     Query(params): Query<SearchParams>,
 ) -> Result<Json<PaginatedItemsResponse>, ApiError> {
-    let (offset, limit) = clamp_pagination(&params);
+    let (offset, limit) = clamp_pagination(PaginationParams {
+        offset: params.offset,
+        limit: params.limit,
+    });
     let media_type = params.r#type.as_deref();
 
     let result = service.search(&params.q, media_type, offset, limit).await?;

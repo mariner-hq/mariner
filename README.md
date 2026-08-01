@@ -96,6 +96,21 @@ Once the server is running, you can reach these endpoints:
 | `GET /api/v1/openapi.json` | OpenAPI 3.1.0 spec (auto-generated from route annotations) |
 | `GET /api/v1/docs` | Interactive API browser (Scalar UI) |
 
+Resource families (full route list in the OpenAPI spec):
+
+- **libraries / items** — library listing, paginated items, item detail
+- **genres / people** — genre and cast/crew browsing with item counts
+- **search** — title substring search across all libraries
+- **collections** — curated, ordered item groups (full CRUD + membership)
+- **favorites** — the default owner's watchlist (add/remove/list)
+- **smart-playlists** — rule-based saved queries evaluated at read time
+- **shows / seasons** — TV browse: shows → seasons → episodes
+- **artists / albums** — music browse: artists → albums → tracks
+- **metadata** — manual metadata overrides on top of provider values
+- **technical-info** — probed container/codec/track data per item
+- **playback** — resume positions, continue-watching, next-up
+- **enrichment** — trigger single-item metadata enrichment
+
 Quick smoke test:
 
 ```bash

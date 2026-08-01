@@ -27,6 +27,17 @@ pub async fn insert(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
+/// Find all artists across every library, ordered by name.
+pub async fn find_all(pool: &SqlitePool) -> Result<Vec<Artist>, ModelError> {
+    sqlx::query_as::<_, Artist>(
+        "SELECT id, name, provider_id, provider, created_at, updated_at \
+             FROM artists ORDER BY name",
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
 /// Find an artist by its id.
 pub async fn find_by_id(
     executor: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
