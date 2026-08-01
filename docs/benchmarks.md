@@ -190,8 +190,8 @@ $ ./mariner-bench --movies ./Movies/ --tv ./TV\ Shows/ -d ./test.db --enrich
 
 Live mode requires valid API keys in `mariner.toml` (`tmdb_access_token`,
 `tvdb_api_key`) or env vars. Each item makes at least one HTTP call to a
-provider API. Provider rate limits (MusicBrainz 1 req/s, TMDb ~50 req/s)
-are respected.
+provider API. Provider rate limits (MusicBrainz 1 req/s, TMDb ~40 req/s
+soft ceiling) are respected.
 
 > ⚠️ **Missing credentials:** If no provider credentials are found (e.g. no
 > `mariner.toml` in the working directory and no `MARINER_*` env vars), the
