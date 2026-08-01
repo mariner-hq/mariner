@@ -63,9 +63,14 @@ metadata write, linked-table population, technical probing, event publishing).
 shell string interpolation) and parses its JSON into `ProbedTechnicalInfo`.
 `models/technical_info/` stores results via `store_probe_result` (summary
 upsert + track replacement, single transaction). **`ffprobe` is a required host
-dependency.** Probing runs as part of MAR-024's enrichment pipeline (lenient —
-a failed probe does not block enrichment). Repo functions are `pub(crate)`;
-the only caller is `EnrichmentService` (ADR-023).
+dependency.** Probing runs as part of MAR-024's enrichment pipeline, decoupled
+from metadata success (2026-08-01: `enrich_library` probes every processed
+item; lenient — a failed probe does not block enrichment). Probe-if-missing:
+items with fresh probe data (stored `updated_at` ≥ file `mtime`) are skipped
+on re-runs, so bulk re-runs don't re-spawn ffprobe per item. The probe
+executable is injectable via the `ProbeRunner` trait (default `FfprobeRunner`)
+so tests don't need ffprobe on PATH. Repo functions are `pub(crate)`; the only
+caller is `EnrichmentService` (ADR-023).
 
 **Module encapsulation (ADR-023, 2026-07-31):** Every model is now a
 subdirectory with the plan's primary facade structure — `models/<name>/`
@@ -158,8 +163,7 @@ freshly-scanned media items into fully-populated ones. Key design points:
 - **`ItemMetadataUpdated` event** (defined in MAR-021's events.rs) is now
   published after each successful enrichment — subscribers receive it via the
   shared `EventBus`.
-- **Technical probing** runs as part of enrichment (lenient — a failed probe
-  does not block the rest of the flow).
+- **Technical probing** runs as part of enrichment for **every processed item** (success or failure — decoupled from metadata outcome, 2026-08-01 follow-up); a failed probe does not block the flow and is counted in `EnrichmentReport.items_probed` / `probe_failed`. The probe runner is injectable via the `ProbeRunner` trait (default `FfprobeRunner`). Probe-if-missing: files whose stored probe `updated_at` ≥ `mtime` are not re-probed on re-runs.
 - **Linked tables populated:** genres (`media_item_genres`), cast
   (`media_item_cast`), crew (`media_item_crew`), TV shows/seasons
   (`tv_shows`, `tv_seasons`, plus `link_to_season` on `media_items`),
@@ -183,7 +187,9 @@ freshly-scanned media items into fully-populated ones. Key design points:
 - **Benchmark enrichment (2026-08-01):** `crates/mariner-bench/` gained
   `--enrich` (run enrichment after scanning) and `--live` (use real
   providers instead of StubProvider) flags. Default mode uses StubProvider
-  with zero network cost for pipeline-overhead measurement.
+  with zero network cost for pipeline-overhead measurement. Grand summary
+  includes an `ENRICHMENT TOTAL` block and true wall-clock (scan +
+  enrichment) when `--enrich` is used.
 
 **Filename parser (MAR-024, 2026-08-01):** `crates/core/src/filename_parser.rs` —
 `parse_filename(path, library_type)` extracts a searchable query from media

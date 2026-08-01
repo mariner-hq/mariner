@@ -16,7 +16,7 @@ use crate::models::media_item::{self, LinkToAlbumParams, LinkToSeasonParams, Med
 use crate::models::media_metadata::{self, UpsertMetadata};
 use crate::models::person::{self, NewMediaItemCast, NewMediaItemCrew, NewPerson};
 use crate::models::{self, album, artist, tv_season, tv_show, LibraryType, ModelError};
-use crate::probe::{self, ProbeError};
+use crate::probe::{FfprobeRunner, ProbeError, ProbeRunner};
 use sqlx::SqlitePool;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -71,6 +71,12 @@ pub struct EnrichmentReport {
     pub items_skipped: usize,
     /// Items that failed enrichment.
     pub items_failed: usize,
+    /// Items that have fresh technical probe data after this run (stored
+    /// now, or already present and newer than the file's mtime — see
+    /// [`EnrichmentService::probe_item`]). Independent of metadata outcome.
+    pub items_probed: usize,
+    /// Items whose technical probe failed (ffprobe missing, unreadable file).
+    pub probe_failed: usize,
     /// Per-item failure details.
     pub failures: Vec<EnrichmentFailure>,
 }
@@ -143,6 +149,7 @@ pub struct EnrichmentService {
 
     queue: Arc<EnrichmentQueue>,
     events: EventBus,
+    probe_runner: Arc<dyn ProbeRunner>,
 }
 
 impl EnrichmentService {
@@ -164,10 +171,22 @@ impl EnrichmentService {
             music_provider,
             queue: Arc::new(EnrichmentQueue::new(1)),
             events,
+            probe_runner: Arc::new(FfprobeRunner),
         }
     }
 
+    /// Override the probe runner (e.g. a mock in tests). Defaults to
+    /// [`FfprobeRunner`] — real `ffprobe` resolved from `PATH`.
+    pub fn with_probe_runner(mut self, runner: Arc<dyn ProbeRunner>) -> Self {
+        self.probe_runner = runner;
+        self
+    }
+
     /// Enrich a single media item by its ID.
+    ///
+    /// Metadata only — technical probing is orchestrated by
+    /// [`EnrichmentService::enrich_library`] (probe-if-missing), so direct
+    /// callers that want probe data must invoke it separately.
     ///
     /// Network I/O (provider search + fetch) is gated through the
     /// rate-limiting queue so concurrent callers don't hammer providers.
@@ -229,8 +248,15 @@ impl EnrichmentService {
             .await
             .map_err(|e| EnrichmentError::Repository(ModelError::DatabaseError(e.to_string())))?;
 
-        // 8. Technical probe and event publishing — outside transaction (lenient).
-        self.probe_and_publish(item_id, &item.path, &provider_metadata.provider)
+        // 8. Publish the enrichment fact. Technical probing is NOT part of
+        //    enrich_item — `enrich_library` probes every processed item
+        //    (success or failure). Probing is local (ffprobe) and must not
+        //    depend on metadata fetching succeeding.
+        self.events
+            .publish(&ItemMetadataUpdated {
+                item_id,
+                provider: provider_metadata.provider.clone(),
+            })
             .await;
 
         Ok(())
@@ -261,6 +287,8 @@ impl EnrichmentService {
             items_enriched: 0,
             items_skipped: 0,
             items_failed: 0,
+            items_probed: 0,
+            probe_failed: 0,
             failures: Vec::new(),
         };
 
@@ -279,6 +307,8 @@ impl EnrichmentService {
                 media_metadata::find_optional_by_media_item_id(&self.pool, item.id).await
             {
                 if !existing.needs_review {
+                    // Safe to skip the probe — this item was already enriched
+                    // (and probed) in a prior or concurrent run.
                     report.items_skipped += 1;
                     continue;
                 }
@@ -294,6 +324,20 @@ impl EnrichmentService {
                 self.enrich_item(item_id),
             )
             .await;
+
+            // Technical probe — runs for every processed item regardless of
+            // metadata outcome, with a probe-if-missing guard: items whose
+            // stored probe data is newer than the file's mtime are skipped
+            // (re-running ffprobe per bulk run would waste a subprocess spawn
+            // per item for identical results). ffprobe is local and
+            // independent of provider success — a metadata miss must not
+            // leave an item unprobed. Runs outside the timeout so a hung
+            // provider can't starve it.
+            if self.probe_item(item_id, &item_path, item.mtime).await {
+                report.items_probed += 1;
+            } else {
+                report.probe_failed += 1;
+            }
 
             match result {
                 Ok(Ok(())) => report.items_enriched += 1,
@@ -946,21 +990,32 @@ impl EnrichmentService {
         Ok(())
     }
 
-    /// Probe technical details and publish the enrichment event.
-    async fn probe_and_publish(&self, item_id: ItemId, path: &str, provider: &str) {
-        // Probe — lenient: a single failed probe doesn't block enrichment.
-        // Store errors are also lenient — probing is best-effort derived data.
-        if let Ok(probed) = probe::probe_file(Path::new(path)).await {
-            let _ = models::technical_info::store_probe_result(&self.pool, item_id, &probed).await;
+    /// Probe technical details for an item and store them. Lenient by design:
+    /// a failed probe never fails enrichment. Returns `true` when the item
+    /// has fresh probe data after the call — stored now, or already present
+    /// and newer than the file's mtime.
+    ///
+    /// Probe-if-missing guard: a bulk re-run over unchanged files must not
+    /// re-spawn ffprobe per item. The freshness check uses the file's mtime
+    /// vs the probe row's `updated_at` — a file touched after probing is
+    /// re-probed.
+    async fn probe_item(&self, item_id: ItemId, path: &str, mtime: i64) -> bool {
+        if let Ok(Some(existing)) =
+            models::technical_info::find_optional_by_media_item_id(&self.pool, item_id).await
+        {
+            if mtime <= existing.updated_at {
+                // Probe data is fresh — the file hasn't changed since it was
+                // probed. Nothing to do.
+                return true;
+            }
         }
 
-        // Publish the enrichment fact.
-        self.events
-            .publish(&ItemMetadataUpdated {
-                item_id,
-                provider: provider.to_string(),
-            })
-            .await;
+        match self.probe_runner.probe(Path::new(path)).await {
+            Ok(probed) => models::technical_info::store_probe_result(&self.pool, item_id, &probed)
+                .await
+                .is_ok(),
+            Err(_) => false,
+        }
     }
 }
 
@@ -1795,5 +1850,307 @@ mod tests {
             "no items should be enriched when cancelled"
         );
         assert_eq!(report.items_failed, 0, "cancellation is not a failure");
+    }
+
+    // ---- probe decoupling (MAR-024 follow-up) ----
+
+    /// Probe runner that always succeeds with fixed technical data.
+    struct OkProbeRunner {
+        calls: AtomicUsize,
+    }
+
+    #[async_trait::async_trait]
+    impl ProbeRunner for OkProbeRunner {
+        async fn probe(
+            &self,
+            _path: &Path,
+        ) -> Result<crate::probe::ProbedTechnicalInfo, ProbeError> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            Ok(crate::probe::ProbedTechnicalInfo {
+                container: Some("matroska,webm".into()),
+                video_codec: Some("h264".into()),
+                audio_codec: Some("aac".into()),
+                resolution_width: Some(1920),
+                resolution_height: Some(1080),
+                duration_seconds: Some(5400.0),
+                audio_tracks: vec![crate::probe::ProbedAudioTrack {
+                    track_index: 1,
+                    codec: Some("aac".into()),
+                    language: Some("ara".into()),
+                    channels: Some(2),
+                }],
+                subtitle_tracks: vec![],
+            })
+        }
+    }
+
+    /// Probe runner that always fails (simulates missing ffprobe / unreadable file).
+    struct FailingProbeRunner;
+
+    #[async_trait::async_trait]
+    impl ProbeRunner for FailingProbeRunner {
+        async fn probe(
+            &self,
+            _path: &Path,
+        ) -> Result<crate::probe::ProbedTechnicalInfo, ProbeError> {
+            Err(ProbeError::FfprobeNotFound("ffprobe".into()))
+        }
+    }
+
+    #[tokio::test]
+    async fn failed_metadata_still_stores_technical_probe() {
+        let pool = test_support::test_pool().await;
+        let dir = TempDir::new().expect("temp dir");
+
+        // Two movies whose titles do NOT match any stub record — metadata fails.
+        let (lib, item1) =
+            setup_library_with_item(&pool, LibraryType::Movie, &dir, "Unknown Movie (2015).mkv")
+                .await;
+        // Second item goes into the same library (library name is UNIQUE).
+        let file_path = dir.path().join("Another Unknown.mkv");
+        std::fs::write(&file_path, b"test content").expect("write test file");
+        let meta = std::fs::metadata(&file_path).expect("metadata");
+        let t = test_support::now_secs();
+        let item2 = media_item::insert(
+            &pool,
+            &models::NewMediaItem::builder()
+                .library_id(lib.id)
+                .path(file_path.to_string_lossy().to_string())
+                .size(meta.len() as i64)
+                .mtime(
+                    meta.modified()
+                        .unwrap()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .unwrap()
+                        .as_secs() as i64,
+                )
+                .season_id(None)
+                .episode_number(None)
+                .album_id(None)
+                .track_number(None)
+                .created_at(t)
+                .updated_at(t)
+                .build()
+                .unwrap(),
+        )
+        .await
+        .expect("insert second item");
+
+        let not_found: Arc<dyn MetadataProvider> =
+            Arc::new(crate::metadata::NotFoundProvider::new());
+        let runner = Arc::new(OkProbeRunner {
+            calls: AtomicUsize::new(0),
+        });
+
+        let service = EnrichmentService::new(
+            pool.clone(),
+            not_found.clone(),
+            not_found.clone(),
+            not_found.clone(),
+            not_found,
+            EventBus::new(),
+        )
+        .with_probe_runner(runner.clone());
+
+        let report = service
+            .enrich_library(lib.id, Arc::new(AtomicBool::new(false)))
+            .await
+            .expect("enrich_library should complete");
+
+        // Metadata failed for both items…
+        assert_eq!(report.items_failed, 2);
+        assert_eq!(report.items_enriched, 0);
+        // …but the probe still ran and was stored for both.
+        assert_eq!(
+            runner.calls.load(Ordering::SeqCst),
+            2,
+            "probe must run even for failed items"
+        );
+        assert_eq!(report.items_probed, 2);
+        assert_eq!(report.probe_failed, 0);
+
+        // And the rows actually landed in the DB.
+        for item in [item1, item2] {
+            let stored = models::technical_info::find_optional_by_media_item_id(&pool, item.id)
+                .await
+                .expect("query probe result");
+            assert!(
+                stored.is_some(),
+                "item {} should have a probe row despite failed metadata",
+                item.id
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn probe_failure_is_recorded_without_failing_enrichment() {
+        let pool = test_support::test_pool().await;
+        let dir = TempDir::new().expect("temp dir");
+
+        // "Full Test Movie" matches the stub's full enrichment record.
+        let (lib, item) = setup_library_with_item(
+            &pool,
+            LibraryType::Movie,
+            &dir,
+            "Full Test Movie (2020).mkv",
+        )
+        .await;
+
+        let service =
+            enrichment_service(pool.clone()).with_probe_runner(Arc::new(FailingProbeRunner));
+
+        let report = service
+            .enrich_library(lib.id, Arc::new(AtomicBool::new(false)))
+            .await
+            .expect("enrich_library should complete");
+
+        assert_eq!(report.items_enriched, 1, "metadata must succeed");
+        assert_eq!(report.items_failed, 0);
+        assert_eq!(report.items_probed, 0, "probe failed, so nothing stored");
+        assert_eq!(report.probe_failed, 1);
+
+        // Metadata is present despite the failed probe.
+        let meta = media_metadata::find_by_media_item_id(&pool, item.id)
+            .await
+            .expect("metadata should exist");
+        assert_eq!(meta.title, "Full Test Movie");
+
+        // No probe row.
+        let stored = models::technical_info::find_optional_by_media_item_id(&pool, item.id)
+            .await
+            .expect("query probe result");
+        assert!(stored.is_none(), "probe failed so no technical_info row");
+    }
+
+    #[tokio::test]
+    async fn already_probed_item_is_not_reprobed_on_rerun() {
+        let pool = test_support::test_pool().await;
+        let dir = TempDir::new().expect("temp dir");
+
+        // Metadata will fail (title not in the stub) — the item stays
+        // enrichable across runs, so it exercises the probe guard directly.
+        let (lib, _item) =
+            setup_library_with_item(&pool, LibraryType::Movie, &dir, "Unknown Movie (2015).mkv")
+                .await;
+
+        let not_found: Arc<dyn MetadataProvider> =
+            Arc::new(crate::metadata::NotFoundProvider::new());
+        let runner = Arc::new(OkProbeRunner {
+            calls: AtomicUsize::new(0),
+        });
+
+        let service = EnrichmentService::new(
+            pool.clone(),
+            not_found.clone(),
+            not_found.clone(),
+            not_found.clone(),
+            not_found,
+            EventBus::new(),
+        )
+        .with_probe_runner(runner.clone());
+
+        // First run: metadata fails, probe runs once and stores a row.
+        let first = service
+            .enrich_library(lib.id, Arc::new(AtomicBool::new(false)))
+            .await
+            .expect("first run");
+        assert_eq!(first.items_failed, 1);
+        assert_eq!(first.items_probed, 1);
+        assert_eq!(runner.calls.load(Ordering::SeqCst), 1, "probe ran once");
+
+        // Second run: the item is still enrichable (no metadata), but the
+        // probe row is fresh — ffprobe must NOT be re-spawned.
+        let second = service
+            .enrich_library(lib.id, Arc::new(AtomicBool::new(false)))
+            .await
+            .expect("second run");
+        assert_eq!(second.items_probed, 1, "probe coverage still reported");
+        assert_eq!(
+            runner.calls.load(Ordering::SeqCst),
+            1,
+            "unchanged file must not be re-probed"
+        );
+    }
+
+    #[tokio::test]
+    async fn file_with_newer_mtime_is_reprobed() {
+        let pool = test_support::test_pool().await;
+        let dir = TempDir::new().expect("temp dir");
+
+        // Metadata will fail (title not in the stub) — the item stays
+        // enrichable across runs.
+        let (lib, item) =
+            setup_library_with_item(&pool, LibraryType::Movie, &dir, "Unknown Movie (2015).mkv")
+                .await;
+
+        let not_found: Arc<dyn MetadataProvider> =
+            Arc::new(crate::metadata::NotFoundProvider::new());
+        let runner = Arc::new(OkProbeRunner {
+            calls: AtomicUsize::new(0),
+        });
+
+        let service = EnrichmentService::new(
+            pool.clone(),
+            not_found.clone(),
+            not_found.clone(),
+            not_found.clone(),
+            not_found,
+            EventBus::new(),
+        )
+        .with_probe_runner(runner.clone());
+
+        // First run: metadata fails, probe runs once and stores a row.
+        let first = service
+            .enrich_library(lib.id, Arc::new(AtomicBool::new(false)))
+            .await
+            .expect("first run");
+        assert_eq!(first.items_probed, 1);
+        assert_eq!(runner.calls.load(Ordering::SeqCst), 1);
+
+        // Sleep so the filesystem mtime (+ DB mtime written below) are
+        // guaranteed to be later than the probe row's `updated_at`
+        // (both are second-precision).
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+
+        // Touch the file and bump the DB mtime so the probe row is now stale.
+        std::fs::write(
+            dir.path().join("Unknown Movie (2015).mkv"),
+            b"changed content",
+        )
+        .expect("touch file");
+        let new_meta = std::fs::metadata(dir.path().join("Unknown Movie (2015).mkv"))
+            .expect("metadata after touch");
+        let new_mtime = new_meta
+            .modified()
+            .unwrap()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64;
+        let item_size = media_item::find_by_id(&pool, item.id)
+            .await
+            .expect("find item")
+            .size;
+        media_item::update_size_mtime(
+            &pool,
+            &media_item::UpdateSizeMtime {
+                id: item.id,
+                size: item_size,
+                mtime: new_mtime,
+            },
+        )
+        .await
+        .expect("update mtime");
+
+        // Second run: mtime > stored probe updated_at, so ffprobe must re-run.
+        let second = service
+            .enrich_library(lib.id, Arc::new(AtomicBool::new(false)))
+            .await
+            .expect("second run");
+        assert_eq!(second.items_probed, 1, "probe coverage still reported");
+        assert_eq!(
+            runner.calls.load(Ordering::SeqCst),
+            2,
+            "changed file must be re-probed"
+        );
     }
 }

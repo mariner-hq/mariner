@@ -36,7 +36,7 @@ The benchmark validates two scan behaviours:
 2. **Incremental (change detection)** — second scan against the same database:
    every file should be skipped (MAR-005), proving no unnecessary DB writes.
 
-RAM measurements are not yet recorded — deferred to MAR-057 (benchmark suite task).
+RAM measurements are not yet recorded — deferred to MAR-048 (benchmark suite task).
 The bench binary exists and is functional; measuring idle RSS requires running
 separately from the scanner bench and sampling `/proc/self/status`.
 
@@ -233,6 +233,19 @@ $ ./mariner-bench --movies ./Movies/ -d ./test.db --enrich --live
 - **Command:** `./mariner-bench --movies /path/to/Movies -d ./results.db --enrich`
 - Measures pipeline overhead: filename parsing, NFO checks, provider stubs,
   SQLite writes (genres, cast/crew, metadata). Zero network.
+- **Technical probes run for every processed item regardless of metadata
+  outcome** (2026-08-01 follow-up) — ffprobe is local, so a metadata miss
+  doesn't skip the probe. Probe-if-missing: items with fresh probe data
+  (stored `updated_at` ≥ file `mtime`) are not re-probed on re-runs. The
+  per-library summary prints `Probed` and `Probe failed` counts;
+  `media_technical_info` should cover every processed item when ffprobe is
+  installed.
+- **Grand summary includes enrichment (2026-08-01):** with `--enrich`, the
+  final summary gains an `ENRICHMENT TOTAL` block (per-library processed /
+  enriched / failed / skipped / probed / probe-failed + duration + items/sec,
+  and an aggregate block with items/sec and probe throughput).
+  `Total benchmark wall-clock` is the true run time
+  — scan + enrichment — instead of the scan-only number.
 - Progress events print live to stderr, throttled to roughly one line per
   5% of progress (always the final line) so small libraries don't spam.
 

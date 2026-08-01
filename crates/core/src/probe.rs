@@ -25,11 +25,38 @@
 
 use std::path::Path;
 
+use async_trait::async_trait;
 use serde::Deserialize;
 use thiserror::Error;
 
 /// The ffprobe binary name resolved from `PATH` by default.
 pub const FFPROBE: &str = "ffprobe";
+
+// ---------------------------------------------------------------------------
+// Probe runner abstraction
+// ---------------------------------------------------------------------------
+
+/// Runs a technical probe for one file.
+///
+/// Abstracted so the enrichment service (which owns probing) can be tested
+/// without a real `ffprobe` on `PATH` — the same injection style as metadata
+/// providers. The default implementation is [`FfprobeRunner`].
+#[async_trait]
+pub trait ProbeRunner: Send + Sync {
+    /// Probe `path` and return the parsed technical info.
+    async fn probe(&self, path: &Path) -> Result<ProbedTechnicalInfo, ProbeError>;
+}
+
+/// Default [`ProbeRunner`]: resolves `ffprobe` from `PATH`.
+#[derive(Debug, Clone, Default)]
+pub struct FfprobeRunner;
+
+#[async_trait]
+impl ProbeRunner for FfprobeRunner {
+    async fn probe(&self, path: &Path) -> Result<ProbedTechnicalInfo, ProbeError> {
+        probe_file(path).await
+    }
+}
 
 // ---------------------------------------------------------------------------
 // Probing result types
