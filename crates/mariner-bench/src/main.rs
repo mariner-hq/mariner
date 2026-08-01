@@ -23,7 +23,7 @@ use mariner_core::events::{BulkEnrichmentProgress, DomainEvent, EventBus, EventS
 use mariner_core::metadata::{MetadataProvider, NotFoundProvider, StubProvider};
 use mariner_core::models::{self, library, media_item, Library, LibraryType, NewLibrary};
 use mariner_core::scanner::{ScanError, ScanReport, ScannerService};
-use mariner_core::services::EnrichmentService;
+use mariner_core::services::{EnrichmentReport, EnrichmentService};
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use sqlx::SqlitePool;
 use std::path::{Path, PathBuf};
@@ -342,6 +342,8 @@ async fn benchmark_library(
 #[derive(Default)]
 struct BenchSummary {
     libraries: Vec<(String, LibraryType, ScanReport, std::time::Duration)>,
+    /// Per-library enrichment results — only populated when `--enrich` is used.
+    enrichment: Vec<(String, LibraryType, EnrichmentReport, std::time::Duration)>,
     db_path: PathBuf,
 }
 
@@ -393,7 +395,7 @@ fn print_grand_summary(summary: &BenchSummary) {
     eprintln!();
     eprintln!("  ─────────────────────────────────────────────────────────────");
     eprintln!();
-    eprintln!("  TOTAL");
+    eprintln!("  SCAN TOTAL");
     eprintln!("    Elapsed:           {:>15}", fmt_duration(total_elapsed));
     eprintln!("    Throughput:        {:>15.0} files/sec", overall_fps);
     eprintln!("    Files found:       {:>15}", total_found);
@@ -403,11 +405,83 @@ fn print_grand_summary(summary: &BenchSummary) {
     eprintln!("    Files marked miss: {:>15}", total_missing);
     eprintln!("    Files reappeared:  {:>15}", total_reappeared);
     eprintln!("    Issues:            {:>15}", total_issues);
+
+    // ── Enrichment section — only when `--enrich` was used ──────────────────
+    let mut enrich_total = std::time::Duration::new(0, 0);
+    if !summary.enrichment.is_empty() {
+        let mut total_processed = 0usize;
+        let mut total_enriched = 0usize;
+        let mut total_failed = 0usize;
+        let mut total_skipped = 0usize;
+        let mut total_probed = 0usize;
+        let mut total_probe_failed = 0usize;
+
+        eprintln!();
+        eprintln!("  ─────────────────────────────────────────────────────────────");
+        eprintln!();
+        eprintln!("  ENRICHMENT TOTAL");
+
+        for (name, lib_type, report, elapsed) in &summary.enrichment {
+            enrich_total += *elapsed;
+            total_processed += report.items_processed;
+            total_enriched += report.items_enriched;
+            total_failed += report.items_failed;
+            total_skipped += report.items_skipped;
+            total_probed += report.items_probed;
+            total_probe_failed += report.probe_failed;
+
+            let items_per_sec = report.items_processed as f64 / elapsed.as_secs_f64().max(0.001);
+            eprintln!(
+                "  {:<20}  {:>6} proc  {:>6} enr  {:>6} fail  {:>6} skip  {:>6} probed  {:>6} probe-fail  {}  ({:.0} items/sec)",
+                format!("[{:?}] {}", lib_type, name),
+                report.items_processed,
+                report.items_enriched,
+                report.items_failed,
+                report.items_skipped,
+                report.items_probed,
+                report.probe_failed,
+                fmt_duration(*elapsed),
+                items_per_sec,
+            );
+        }
+
+        let overall_items_per_sec = total_processed as f64 / enrich_total.as_secs_f64().max(0.001);
+        eprintln!();
+        eprintln!(
+            "    Enrichment elapsed:  {:>15}",
+            fmt_duration(enrich_total)
+        );
+        eprintln!("    Items processed:     {:>15}", total_processed);
+        eprintln!("    Items enriched:      {:>15}", total_enriched);
+        eprintln!("    Items failed:        {:>15}", total_failed);
+        eprintln!("    Items skipped:       {:>15}", total_skipped);
+        eprintln!("    Items probed:        {:>15}", total_probed);
+        eprintln!("    Probe failed:        {:>15}", total_probe_failed);
+        eprintln!(
+            "    Throughput:          {:>15.0} items/sec",
+            overall_items_per_sec
+        );
+        let probe_rate = total_probed as f64 / enrich_total.as_secs_f64().max(0.001);
+        eprintln!("    Probe throughput:    {:>15.0} probes/sec", probe_rate);
+    }
+
+    // The true wall-clock includes enrichment when it ran — the scan-only
+    // number alone was misleading for `--enrich` runs.
+    let total_wall_clock = total_elapsed + enrich_total;
     eprintln!();
-    eprintln!(
-        "  Total benchmark wall-clock: {}",
-        fmt_duration(total_elapsed)
-    );
+    if summary.enrichment.is_empty() {
+        eprintln!(
+            "  Total benchmark wall-clock: {}",
+            fmt_duration(total_wall_clock)
+        );
+    } else {
+        eprintln!(
+            "  Total benchmark wall-clock: {} (scan {} + enrichment {})",
+            fmt_duration(total_wall_clock),
+            fmt_duration(total_elapsed),
+            fmt_duration(enrich_total)
+        );
+    }
     eprintln!();
 }
 
@@ -747,6 +821,8 @@ async fn main() {
 
             match result {
                 Ok(report) => {
+                    // Per-library summary (printed now, before the report
+                    // is moved into the grand-summary accumulator).
                     let items_per_sec =
                         report.items_processed as f64 / elapsed.as_secs_f64().max(0.001);
                     eprintln!();
@@ -757,6 +833,8 @@ async fn main() {
                     eprintln!("       Enriched:     {:>15}", report.items_enriched);
                     eprintln!("       Failed:       {:>15}", report.items_failed);
                     eprintln!("       Skipped:      {:>15}", report.items_skipped);
+                    eprintln!("       Probed:       {:>15}", report.items_probed);
+                    eprintln!("       Probe failed: {:>15}", report.probe_failed);
                     if !report.failures.is_empty() {
                         eprintln!("       Failures:");
                         let max_show = report.failures.len().min(5);
@@ -767,6 +845,11 @@ async fn main() {
                             eprintln!("         ... and {} more", report.failures.len() - max_show);
                         }
                     }
+
+                    // Collect for the grand summary (printed after all libraries).
+                    summary
+                        .enrichment
+                        .push((lib.name.clone(), lib.r#type, report, elapsed));
                 }
                 Err(e) => {
                     eprintln!("  ERROR Enrichment failed for '{}': {e}", target.name);

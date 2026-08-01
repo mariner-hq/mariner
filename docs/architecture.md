@@ -333,7 +333,7 @@ erDiagram
 - Compilation/various-artists albums are unhandled in v1.
 - **Index discipline (2026-07-30):** No explicit single-column index is created when that column is already the leftmost column of a UNIQUE constraint (SQLite's implicit UNIQUE index covers the lookup). Redundant indexes removed: `idx_media_items_library_id`, `idx_media_metadata_media_item_id`, `idx_metadata_overrides_media_item_id`, `idx_collection_items_collection_id`, `idx_tv_seasons_show_id`. Missing indexes added: `idx_media_items_missing_since` (present-vs-missing filtering), `idx_media_items_album_id` (music browsing FK lookups), and `idx_media_item_genres_genre_id` (reverse genre→item lookups).
 - **Cast & crew (MAR-020):** `people`, `media_item_cast`, and `media_item_crew` tables. CASCADE on both FK sides in join tables — same deliberate exception pattern as MAR-016/MAR-019. No UNIQUE on `people.name` — different actors can share names (dedup via provider_id). Same person can play multiple characters (different character_name rows) and hold multiple crew roles (different job rows) on the same item. Cast/crew attach at the `media_item_id` level uniformly, same convention as genres.
-- **Technical probing (MAR-021):** `media_technical_info` (1:1 with `media_items`) plus `media_audio_tracks`/`media_subtitle_tracks` hold ffprobe probe results — file-level summary fields (container, primary video/audio codec, resolution, fractional duration) and one row per audio/subtitle stream, stored relationally so track queries don't require JSON deserialization. CASCADE on all three FKs — probe data is derived from the file and meaningless without it (same exception pattern as MAR-016/019/020). Re-probing upserts the summary row and replaces track rows — never duplicates. Summary/track columns are nullable (music has no video stream; ffprobe may omit fields). **Probing is not inline with scanning** — it runs as a batched step of MAR-024's enrichment pipeline, keeping the fast local scan (MAR-004/005) untouched.
+- **Technical probing (MAR-021):** `media_technical_info` (1:1 with `media_items`) plus `media_audio_tracks`/`media_subtitle_tracks` hold ffprobe probe results — file-level summary fields (container, primary video/audio codec, resolution, fractional duration) and one row per audio/subtitle stream, stored relationally so track queries don't require JSON deserialization. CASCADE on all three FKs — probe data is derived from the file and meaningless without it (same exception pattern as MAR-016/019/020). Re-probing upserts the summary row and replaces track rows — never duplicates. Summary/track columns are nullable (music has no video stream; ffprobe may omit fields). **Probing is not inline with scanning** — it runs as a step of MAR-024's enrichment pipeline, keeping the fast local scan (MAR-004/005) untouched. **Probing is decoupled from metadata success (2026-08-01):** `enrich_library` probes every processed item regardless of whether provider metadata succeeded — ffprobe is local and a metadata miss must not leave an item unprobed. The probe runner is injectable (`ProbeRunner` trait, default `FfprobeRunner`); probe outcomes are counted in `EnrichmentReport` (`items_probed` / `probe_failed`). A probe-if-missing guard skips unchanged files (stored probe `updated_at` ≥ file `mtime`), so bulk re-runs do not re-spawn ffprobe per item.
 
 ---
 
@@ -488,6 +488,13 @@ Key architectural decisions:
   `find_enrichable_by_library_id` (LEFT JOIN SQL pushdown), processes each
   with a 120s per-item timeout, `Arc<AtomicBool>` cancellation, and publishes
   `BulkEnrichmentProgress` domain events per interval.
+- **Probe decoupling (2026-08-01):** Technical probing moved out of
+  `enrich_item`'s success path into `enrich_library`, running for every
+  processed item (success, failure, or timeout) outside the per-item timeout.
+  A metadata miss no longer skips the probe. Probe-if-missing: files whose
+  stored probe `updated_at` is ≥ their `mtime` are not re-probed on bulk
+  re-runs. `EnrichmentReport` gains `items_probed` / `probe_failed`; the
+  probe executable is injectable via the `ProbeRunner` trait for tests.
 - **Batch write optimisation (2026-08-01):** Genre, cast, and crew write helpers
   use batch repository operations (`find_by_names`, `insert_batch`,
   `tag_items_batch`, `credit_as_cast_batch`, `credit_as_crew_batch`) via
@@ -725,4 +732,4 @@ write SQL themselves and never reach into another table's module.
 | Favorites/watchlist | MAR-022 | Schema + repository created, API endpoints deferred |
 | Content-rating normalization | MAR-034 | MAR-023 stores ratings verbatim (free text) — no cross-provider/region normalization |
 | Subtitle extraction | MAR-030/031 | Not yet scoped |
-| Idle RAM measurement | MAR-057 | Scanner throughput measured; RSS deferred |
+| Idle RAM measurement | MAR-048 | Scanner throughput measured; RSS deferred |
