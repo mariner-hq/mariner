@@ -19,7 +19,9 @@
 
 use mariner_core::config::Config;
 use mariner_core::domain::LibraryId;
-use mariner_core::events::{BulkEnrichmentProgress, DomainEvent, EventBus, EventSubscriber};
+use mariner_core::events::{
+    BulkEnrichmentProgress, DomainEvent, EventBus, EventSubscriber, ProbeBatchProgress,
+};
 use mariner_core::metadata::{MetadataProvider, NotFoundProvider, StubProvider};
 use mariner_core::models::{self, library, media_item, Library, LibraryType, NewLibrary};
 use mariner_core::scanner::{ScanError, ScanReport, ScannerService};
@@ -415,6 +417,7 @@ fn print_grand_summary(summary: &BenchSummary) {
         let mut total_skipped = 0usize;
         let mut total_probed = 0usize;
         let mut total_probe_failed = 0usize;
+        let mut total_probe_elapsed = std::time::Duration::ZERO;
 
         eprintln!();
         eprintln!("  ─────────────────────────────────────────────────────────────");
@@ -429,10 +432,13 @@ fn print_grand_summary(summary: &BenchSummary) {
             total_skipped += report.items_skipped;
             total_probed += report.items_probed;
             total_probe_failed += report.probe_failed;
+            total_probe_elapsed += report.probe_elapsed;
 
             let items_per_sec = report.items_processed as f64 / elapsed.as_secs_f64().max(0.001);
+            let probe_elapsed = report.probe_elapsed;
+            let meta_elapsed = elapsed.saturating_sub(probe_elapsed);
             eprintln!(
-                "  {:<20}  {:>6} proc  {:>6} enr  {:>6} fail  {:>6} skip  {:>6} probed  {:>6} probe-fail  {}  ({:.0} items/sec)",
+                "  {:<20}  {:>6} proc  {:>6} enr  {:>6} fail  {:>6} skip  {:>6} probed  {:>6} probe-fail  {}  (meta {} + probe {})  ({:.0} items/sec)",
                 format!("[{:?}] {}", lib_type, name),
                 report.items_processed,
                 report.items_enriched,
@@ -441,6 +447,8 @@ fn print_grand_summary(summary: &BenchSummary) {
                 report.items_probed,
                 report.probe_failed,
                 fmt_duration(*elapsed),
+                fmt_duration(meta_elapsed),
+                fmt_duration(probe_elapsed),
                 items_per_sec,
             );
         }
@@ -461,7 +469,7 @@ fn print_grand_summary(summary: &BenchSummary) {
             "    Throughput:          {:>15.0} items/sec",
             overall_items_per_sec
         );
-        let probe_rate = total_probed as f64 / enrich_total.as_secs_f64().max(0.001);
+        let probe_rate = total_probed as f64 / total_probe_elapsed.as_secs_f64().max(0.001);
         eprintln!("    Probe throughput:    {:>15.0} probes/sec", probe_rate);
     }
 
@@ -530,23 +538,46 @@ fn validate_library_paths(targets: &[LibraryTarget]) -> bool {
 /// always printing the final line.
 struct BenchProgressSubscriber {
     lib_name: String,
-    /// Last printed progress percent (0–100), guarded by a mutex because
+    /// Last printed metadata-progress percent (0–100), guarded by a mutex because
     /// `handle` takes `&self` and events arrive sequentially on one task.
     last_pct: std::sync::Mutex<u64>,
+    /// Last printed probe-progress percent (0–100) — separate throttle so the
+    /// probe phase (Phase 2) doesn't inherit the metadata phase's 100%.
+    last_probe_pct: std::sync::Mutex<u64>,
 }
 
 #[async_trait::async_trait]
 impl EventSubscriber for BenchProgressSubscriber {
     fn interested_in(&self, event: &dyn DomainEvent) -> bool {
-        event.event_name() == BulkEnrichmentProgress::EVENT_NAME
+        matches!(
+            event.event_name(),
+            BulkEnrichmentProgress::EVENT_NAME | ProbeBatchProgress::EVENT_NAME
+        )
     }
 
     async fn handle(&self, event: &dyn DomainEvent) {
-        let progress = event
-            .as_any()
-            .downcast_ref::<BulkEnrichmentProgress>()
-            .expect("BulkEnrichmentProgress downcast");
+        match event.event_name() {
+            BulkEnrichmentProgress::EVENT_NAME => {
+                let progress = event
+                    .as_any()
+                    .downcast_ref::<BulkEnrichmentProgress>()
+                    .expect("BulkEnrichmentProgress downcast");
+                self.print_enrichment(progress).await;
+            }
+            ProbeBatchProgress::EVENT_NAME => {
+                let progress = event
+                    .as_any()
+                    .downcast_ref::<ProbeBatchProgress>()
+                    .expect("ProbeBatchProgress downcast");
+                self.print_probe(progress).await;
+            }
+            _ => {}
+        }
+    }
+}
 
+impl BenchProgressSubscriber {
+    async fn print_enrichment(&self, progress: &BulkEnrichmentProgress) {
         let pct = if progress.total > 0 {
             (progress.done as f64 / progress.total as f64) * 100.0
         } else {
@@ -574,6 +605,35 @@ impl EventSubscriber for BenchProgressSubscriber {
             progress.skipped,
         );
     }
+
+    async fn print_probe(&self, progress: &ProbeBatchProgress) {
+        let pct = if progress.total > 0 {
+            (progress.done as f64 / progress.total as f64) * 100.0
+        } else {
+            0.0
+        };
+        let pct_i64 = pct as u64;
+
+        // Throttle: skip intermediate lines unless >=5% advanced or final.
+        {
+            let mut last = self.last_probe_pct.lock().unwrap();
+            if progress.done != progress.total && pct_i64.saturating_sub(*last) < 5 {
+                return;
+            }
+            *last = pct_i64;
+        }
+
+        eprintln!(
+            "  PRB   [{}] {}/{} ({:.0}%)  probed={}  fresh={}  failed={}",
+            self.lib_name,
+            progress.done,
+            progress.total,
+            pct,
+            progress.probed,
+            progress.already_fresh,
+            progress.failed,
+        );
+    }
 }
 
 /// Create an EventBus with the progress subscriber attached.
@@ -582,6 +642,7 @@ fn enrichment_event_bus(lib_name: &str) -> EventBus {
     bus.subscribe(BenchProgressSubscriber {
         lib_name: lib_name.to_string(),
         last_pct: std::sync::Mutex::new(0),
+        last_probe_pct: std::sync::Mutex::new(0),
     });
     bus
 }
@@ -828,6 +889,10 @@ async fn main() {
                     eprintln!();
                     eprintln!("  [{:?}] {}", lib.r#type, lib.name);
                     eprintln!("       Duration:     {:>15}", fmt_duration(elapsed));
+                    eprintln!(
+                        "       Probe phase:  {:>15}",
+                        fmt_duration(report.probe_elapsed)
+                    );
                     eprintln!("       Throughput:   {:>15.0} items/sec", items_per_sec);
                     eprintln!("       Processed:    {:>15}", report.items_processed);
                     eprintln!("       Enriched:     {:>15}", report.items_enriched);
@@ -843,6 +908,19 @@ async fn main() {
                         }
                         if report.failures.len() > max_show {
                             eprintln!("         ... and {} more", report.failures.len() - max_show);
+                        }
+                    }
+                    if !report.probe_failures.is_empty() {
+                        eprintln!("       Probe failures:");
+                        let max_show = report.probe_failures.len().min(5);
+                        for f in report.probe_failures.iter().take(max_show) {
+                            eprintln!("         - {}: {}", f.path, f.reason);
+                        }
+                        if report.probe_failures.len() > max_show {
+                            eprintln!(
+                                "         ... and {} more",
+                                report.probe_failures.len() - max_show
+                            );
                         }
                     }
 

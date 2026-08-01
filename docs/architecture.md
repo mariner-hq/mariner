@@ -503,7 +503,12 @@ Key architectural decisions:
   concurrent ffprobe spawns (8 is a production-safe balance for
   SSD/HDD/NAS), with a 30s per-probe timeout against hung mounts. The
   batch returns a `ProbeBatchReport` (`probed` / `already_fresh` /
-  `failed`) merged into `EnrichmentReport`.
+  `failed`, plus per-file `failures: Vec<ProbeFailure>` with path and
+  reason) merged into `EnrichmentReport` (`items_probed` /
+  `probe_failed`, `probe_failures`, plus `probe_elapsed` wall time so the
+  metadata and probe phases can be measured separately). `ProbeBatchProgress`
+  domain events (ADR-025) give subscribers live visibility into the
+  otherwise-silent probe phase.
 - **Batch write optimisation (2026-08-01):** Genre, cast, and crew write helpers
   use batch repository operations (`find_by_names`, `insert_batch`,
   `tag_items_batch`, `credit_as_cast_batch`, `credit_as_crew_batch`) via

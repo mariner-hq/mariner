@@ -26,7 +26,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use thiserror::Error;
 
-use super::probe::{ProbeInput, ProbeService};
+use super::probe::{ProbeFailure, ProbeInput, ProbeService};
 
 // ---------------------------------------------------------------------------
 // Error type
@@ -77,6 +77,10 @@ pub struct EnrichmentReport {
     pub items_probed: usize,
     /// Items whose technical probe failed (ffprobe missing, unreadable file).
     pub probe_failed: usize,
+    /// Per-item probe failure details (which file and why).
+    pub probe_failures: Vec<ProbeFailure>,
+    /// Wall-clock time spent in the parallel batch-probe phase.
+    pub probe_elapsed: std::time::Duration,
     /// Per-item failure details.
     pub failures: Vec<EnrichmentFailure>,
 }
@@ -166,7 +170,7 @@ impl EnrichmentService {
         music_provider: Arc<dyn MetadataProvider>,
         events: EventBus,
     ) -> Self {
-        let probe_service = ProbeService::new(pool.clone(), 8);
+        let probe_service = ProbeService::new(pool.clone(), 8).with_events(events.clone());
         Self {
             pool,
             movie_provider,
@@ -293,6 +297,8 @@ impl EnrichmentService {
             items_failed: 0,
             items_probed: 0,
             probe_failed: 0,
+            probe_failures: Vec::new(),
+            probe_elapsed: std::time::Duration::ZERO,
             failures: Vec::new(),
         };
 
@@ -318,6 +324,7 @@ impl EnrichmentService {
             // Collect for batch probe — includes items we skip for metadata
             // (raced enrichment). The freshness guard handles those correctly.
             probe_inputs.push(ProbeInput {
+                library_id,
                 item_id: item.id,
                 path: item.path.clone(),
                 mtime: item.mtime,
@@ -387,9 +394,12 @@ impl EnrichmentService {
         // the loop (including metadata-failed and pre-check-skipped items).
         // The ProbeService's internal freshness guard skips unchanged files,
         // so bulk re-runs avoid re-spawning ffprobe per item.
+        let probe_start = std::time::Instant::now();
         let probe_report = self.probe_service.probe_batch(&probe_inputs).await;
+        report.probe_elapsed = probe_start.elapsed();
         report.items_probed = probe_report.probed + probe_report.already_fresh;
         report.probe_failed = probe_report.failed;
+        report.probe_failures = probe_report.failures;
 
         Ok(report)
     }
@@ -1914,6 +1924,10 @@ mod tests {
         // …but the probe still ran and was stored for both.
         assert_eq!(report.items_probed, 2);
         assert_eq!(report.probe_failed, 0);
+        assert!(
+            report.probe_elapsed >= std::time::Duration::ZERO,
+            "probe_elapsed must be populated after the batch probe phase"
+        );
 
         // And the rows actually landed in the DB.
         for item in [item1, item2] {
@@ -1956,6 +1970,18 @@ mod tests {
         assert_eq!(report.items_failed, 0);
         assert_eq!(report.items_probed, 0, "probe failed, so nothing stored");
         assert_eq!(report.probe_failed, 1);
+        assert_eq!(
+            report.probe_failures.len(),
+            1,
+            "probe failure detail captured"
+        );
+        assert_eq!(report.probe_failures[0].item_id, item.id);
+        assert_eq!(report.probe_failures[0].path, item.path);
+        assert!(
+            report.probe_failures[0].reason.contains("ffprobe"),
+            "reason should name the failing probe, got: {}",
+            report.probe_failures[0].reason
+        );
 
         // Metadata is present despite the failed probe.
         let meta = media_metadata::find_by_media_item_id(&pool, item.id)
