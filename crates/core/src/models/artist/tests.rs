@@ -140,7 +140,7 @@ async fn delete_artist_with_albums_fails() {
     .expect("insert artist");
 
     // Insert an album under the artist.
-    let _album = crate::models::album::insert(
+    let _album = crate::models::album::insert_via_pool(
         &pool,
         &crate::models::NewAlbum::builder()
             .artist_id(artist.id)

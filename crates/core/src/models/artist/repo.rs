@@ -8,7 +8,10 @@ use sqlx::SqlitePool;
 // ---------------------------------------------------------------------------
 
 /// Insert a new artist and return the full row with its generated id.
-pub async fn insert(pool: &SqlitePool, new: &NewArtist) -> Result<Artist, ModelError> {
+pub async fn insert(
+    executor: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
+    new: &NewArtist,
+) -> Result<Artist, ModelError> {
     sqlx::query_as::<_, Artist>(
         "INSERT INTO artists (name, provider_id, provider, created_at, updated_at) \
              VALUES (?1, ?2, ?3, ?4, ?5) \
@@ -19,19 +22,22 @@ pub async fn insert(pool: &SqlitePool, new: &NewArtist) -> Result<Artist, ModelE
     .bind(new.provider())
     .bind(new.created_at())
     .bind(new.updated_at())
-    .fetch_one(pool)
+    .fetch_one(executor)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
 /// Find an artist by its id.
-pub async fn find_by_id(pool: &SqlitePool, id: ArtistId) -> Result<Artist, ModelError> {
+pub async fn find_by_id(
+    executor: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
+    id: ArtistId,
+) -> Result<Artist, ModelError> {
     sqlx::query_as::<_, Artist>(
         "SELECT id, name, provider_id, provider, created_at, updated_at \
              FROM artists WHERE id = ?1",
     )
     .bind(id)
-    .fetch_optional(pool)
+    .fetch_optional(executor)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))?
     .ok_or_else(|| ModelError::ArtistNotFound(id.to_string()))
@@ -45,6 +51,23 @@ pub async fn find_by_name(pool: &SqlitePool, name: &str) -> Result<Option<Artist
     )
     .bind(name)
     .fetch_optional(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
+/// Find an artist by name (case-insensitive), returning `None` if no match.
+/// Used by the enrichment pipeline to avoid duplicates from providers with
+/// inconsistent casing.
+pub async fn find_by_name_case_insensitive(
+    executor: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
+    name: &str,
+) -> Result<Option<Artist>, ModelError> {
+    sqlx::query_as::<_, Artist>(
+        "SELECT id, name, provider_id, provider, created_at, updated_at \
+             FROM artists WHERE LOWER(name) = LOWER(?1)",
+    )
+    .bind(name)
+    .fetch_optional(executor)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }

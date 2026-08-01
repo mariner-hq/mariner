@@ -24,8 +24,9 @@ pub use http_client::{build_http_client, HttpClient};
 pub use musicbrainz::MusicBrainzProvider;
 pub use nfo::{export, import, nfo_path_for, NfoError};
 pub use provider::{
-    MetadataProvider, ParseProviderMediaTypeError, ProviderError, ProviderMediaType,
-    ProviderMetadata, ProviderSearchResult,
+    MetadataProvider, ParseProviderMediaTypeError, ProviderArtistCredit, ProviderCastMember,
+    ProviderCrewMember, ProviderError, ProviderGenre, ProviderMediaType, ProviderMetadata,
+    ProviderSearchResult, ProviderSeason,
 };
 pub use stub::StubProvider;
 pub use tmdb::TmdbProvider;

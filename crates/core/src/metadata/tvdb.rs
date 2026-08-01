@@ -37,7 +37,8 @@ use std::sync::Mutex;
 
 use super::http_client::{build_http_client, HttpClient};
 use crate::metadata::{
-    MetadataProvider, ProviderError, ProviderMediaType, ProviderMetadata, ProviderSearchResult,
+    MetadataProvider, ProviderCastMember, ProviderError, ProviderGenre, ProviderMediaType,
+    ProviderMetadata, ProviderSearchResult, ProviderSeason,
 };
 use crate::models::LibraryType;
 
@@ -124,9 +125,52 @@ struct TvdbContentRating {
     name: Option<String>,
 }
 
+/// A genre entry from the extended movie/series records.
+///
+/// TVDb returns `GenreBaseRecord`: `{ id: i64, name: String, slug: String }`.
+/// Source: <https://github.com/thetvdb/v4-api/blob/main/docs/swagger.yml>
+#[derive(Debug, Deserialize)]
+struct TvdbGenre {
+    id: i64,
+    name: String,
+    #[serde(default)]
+    #[allow(dead_code)]
+    slug: Option<String>,
+}
+
+/// A character/cast entry from the extended movie/series records.
+///
+/// TVDb returns `Character`: `{ peopleId, personName, name, sort, image, peopleType }`.
+/// Source: <https://github.com/thetvdb/v4-api/blob/main/docs/swagger.yml>
+#[derive(Debug, Deserialize)]
+struct TvdbCharacter {
+    #[serde(rename = "peopleId", default)]
+    people_id: Option<i64>,
+    #[serde(rename = "personName", default)]
+    person_name: Option<String>,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    sort: Option<i64>,
+    #[serde(default)]
+    image: Option<String>,
+}
+
+/// A season entry from the extended series record.
+///
+/// TVDb returns `SeasonBaseRecord`: `{ id, name, number, image, seriesId, type, year }`.
+/// Source: <https://github.com/thetvdb/v4-api/blob/main/docs/swagger.yml>
+#[derive(Debug, Deserialize)]
+struct TvdbSeason {
+    id: i64,
+    #[serde(default)]
+    name: Option<String>,
+    number: i64,
+}
+
 /// Movie detail from `GET /movies/{id}/extended` (extended record).
 #[derive(Debug, Deserialize)]
-struct TvdbMovieDetail {
+struct TvdbMovieExtendedDetail {
     #[serde(default)]
     name: Option<String>,
     #[serde(default)]
@@ -139,11 +183,15 @@ struct TvdbMovieDetail {
     score: Option<f64>,
     #[serde(rename = "contentRatings", default)]
     content_ratings: Vec<TvdbContentRating>,
+    #[serde(default)]
+    genres: Vec<TvdbGenre>,
+    #[serde(default)]
+    characters: Vec<TvdbCharacter>,
 }
 
 /// Series detail from `GET /series/{id}/extended` (extended record).
 #[derive(Debug, Deserialize)]
-struct TvdbSeriesDetail {
+struct TvdbSeriesExtendedDetail {
     #[serde(default)]
     name: Option<String>,
     #[serde(default)]
@@ -160,6 +208,12 @@ struct TvdbSeriesDetail {
     score: Option<f64>,
     #[serde(rename = "contentRatings", default)]
     content_ratings: Vec<TvdbContentRating>,
+    #[serde(default)]
+    genres: Vec<TvdbGenre>,
+    #[serde(default)]
+    characters: Vec<TvdbCharacter>,
+    #[serde(default)]
+    seasons: Vec<TvdbSeason>,
 }
 
 // ---------------------------------------------------------------------------
@@ -518,7 +572,7 @@ impl MetadataProvider for TvdbProvider {
 
         match media_type {
             ProviderMediaType::Movie => {
-                let detail: TvdbMovieDetail = self
+                let detail: TvdbMovieExtendedDetail = self
                     .get_json(&format!("movies/{tvdb_id}/extended"), &[])
                     .await
                     .map_err(|e| match e {
@@ -529,6 +583,27 @@ impl MetadataProvider for TvdbProvider {
                     })?;
 
                 let year = detail.year.as_ref().and_then(|y| y.parse::<i64>().ok());
+
+                let genres: Vec<ProviderGenre> = detail
+                    .genres
+                    .into_iter()
+                    .map(|g| ProviderGenre {
+                        provider_id: Some(g.id.to_string()),
+                        name: g.name,
+                    })
+                    .collect();
+
+                let cast: Vec<ProviderCastMember> = detail
+                    .characters
+                    .into_iter()
+                    .map(|c| ProviderCastMember {
+                        provider_id: c.people_id.map(|id| id.to_string()),
+                        name: c.person_name.unwrap_or_default(),
+                        character: c.name,
+                        order: c.sort,
+                        image_url: c.image,
+                    })
+                    .collect();
 
                 Ok(ProviderMetadata {
                     provider_id: provider_id.to_string(),
@@ -543,10 +618,15 @@ impl MetadataProvider for TvdbProvider {
                     vote_average: detail.score,
                     vote_count: None,
                     content_rating: Self::pick_content_rating(&detail.content_ratings),
+                    genres,
+                    cast,
+                    crew: vec![],
+                    seasons: vec![],
+                    artist_credits: vec![],
                 })
             }
             ProviderMediaType::Tv => {
-                let detail: TvdbSeriesDetail = self
+                let detail: TvdbSeriesExtendedDetail = self
                     .get_json(&format!("series/{tvdb_id}/extended"), &[])
                     .await
                     .map_err(|e| match e {
@@ -557,6 +637,38 @@ impl MetadataProvider for TvdbProvider {
                     })?;
 
                 let year = detail.year.as_ref().and_then(|y| y.parse::<i64>().ok());
+
+                let genres: Vec<ProviderGenre> = detail
+                    .genres
+                    .into_iter()
+                    .map(|g| ProviderGenre {
+                        provider_id: Some(g.id.to_string()),
+                        name: g.name,
+                    })
+                    .collect();
+
+                let cast: Vec<ProviderCastMember> = detail
+                    .characters
+                    .into_iter()
+                    .map(|c| ProviderCastMember {
+                        provider_id: c.people_id.map(|id| id.to_string()),
+                        name: c.person_name.unwrap_or_default(),
+                        character: c.name,
+                        order: c.sort,
+                        image_url: c.image,
+                    })
+                    .collect();
+
+                let seasons: Vec<ProviderSeason> = detail
+                    .seasons
+                    .into_iter()
+                    .map(|s| ProviderSeason {
+                        season_number: s.number,
+                        episode_count: None,
+                        provider_id: Some(s.id.to_string()),
+                        name: s.name,
+                    })
+                    .collect();
 
                 Ok(ProviderMetadata {
                     provider_id: provider_id.to_string(),
@@ -571,6 +683,11 @@ impl MetadataProvider for TvdbProvider {
                     vote_average: detail.score,
                     vote_count: None,
                     content_rating: Self::pick_content_rating(&detail.content_ratings),
+                    genres,
+                    cast,
+                    crew: vec![],
+                    seasons,
+                    artist_credits: vec![],
                 })
             }
             // Safety net — unreachable in practice (provider_id prefix parsing

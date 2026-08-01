@@ -226,6 +226,7 @@ async fn update_changes_title_and_year_and_bumps_updated_at() {
             vote_average: Some(8.0),
             vote_count: Some(3000),
             content_rating: original.content_rating,
+            needs_review: false,
         },
     )
     .await
@@ -297,6 +298,7 @@ async fn update_partial_fields_preserve_unchanged_values() {
             vote_average: original.vote_average,
             vote_count: original.vote_count,
             content_rating: original.content_rating.clone(),
+            needs_review: false,
         },
     )
     .await
@@ -361,6 +363,7 @@ async fn update_nonexistent_returns_not_found() {
             vote_average: None,
             vote_count: None,
             content_rating: None,
+            needs_review: false,
         },
     )
     .await
@@ -460,6 +463,7 @@ async fn update_carries_content_rating() {
             vote_average: original.vote_average,
             vote_count: original.vote_count,
             content_rating: Some("TV-MA".to_owned()),
+            needs_review: false,
         },
     )
     .await
@@ -531,11 +535,17 @@ async fn upsert_creates_new_row() {
         vote_average: Some(8.4),
         vote_count: Some(35000),
         content_rating: Some("PG-13".to_owned()),
+        genres: vec![],
+        cast: vec![],
+        crew: vec![],
+        seasons: vec![],
+        artist_credits: vec![],
     };
 
     let result = upsert_from_provider(
         &pool,
         UpsertMetadata {
+            needs_review: false,
             media_item_id: item_id,
             metadata: &metadata,
         },
@@ -578,6 +588,7 @@ async fn upsert_replaces_existing_provider_row() {
     let first = upsert_from_provider(
         &pool,
         UpsertMetadata {
+            needs_review: false,
             media_item_id: item_id,
             metadata: &ProviderMetadata {
                 provider_id: "tmdb-550".to_owned(),
@@ -592,6 +603,11 @@ async fn upsert_replaces_existing_provider_row() {
                 vote_average: Some(8.4),
                 vote_count: Some(35000),
                 content_rating: Some("PG-13".to_owned()),
+                genres: vec![],
+                cast: vec![],
+                crew: vec![],
+                seasons: vec![],
+                artist_credits: vec![],
             },
         },
     )
@@ -609,6 +625,7 @@ async fn upsert_replaces_existing_provider_row() {
     let second = upsert_from_provider(
         &pool,
         UpsertMetadata {
+            needs_review: false,
             media_item_id: item_id,
             metadata: &ProviderMetadata {
                 provider_id: "tvdb-999".to_owned(),
@@ -623,6 +640,11 @@ async fn upsert_replaces_existing_provider_row() {
                 vote_average: Some(7.9),
                 vote_count: Some(12000),
                 content_rating: Some("R".to_owned()),
+                genres: vec![],
+                cast: vec![],
+                crew: vec![],
+                seasons: vec![],
+                artist_credits: vec![],
             },
         },
     )
@@ -666,6 +688,7 @@ async fn upsert_writes_and_replaces_content_rating() {
     let first = upsert_from_provider(
         &pool,
         UpsertMetadata {
+            needs_review: false,
             media_item_id: item_id,
             metadata: &ProviderMetadata {
                 provider_id: "tmdb-550".to_owned(),
@@ -680,6 +703,11 @@ async fn upsert_writes_and_replaces_content_rating() {
                 vote_average: Some(8.4),
                 vote_count: Some(35000),
                 content_rating: Some("PG-13".to_owned()),
+                genres: vec![],
+                cast: vec![],
+                crew: vec![],
+                seasons: vec![],
+                artist_credits: vec![],
             },
         },
     )
@@ -692,6 +720,7 @@ async fn upsert_writes_and_replaces_content_rating() {
     let second = upsert_from_provider(
         &pool,
         UpsertMetadata {
+            needs_review: false,
             media_item_id: item_id,
             metadata: &ProviderMetadata {
                 provider_id: "tmdb-550".to_owned(),
@@ -706,6 +735,11 @@ async fn upsert_writes_and_replaces_content_rating() {
                 vote_average: Some(8.4),
                 vote_count: Some(35000),
                 content_rating: Some("R".to_owned()),
+                genres: vec![],
+                cast: vec![],
+                crew: vec![],
+                seasons: vec![],
+                artist_credits: vec![],
             },
         },
     )
@@ -719,6 +753,7 @@ async fn upsert_writes_and_replaces_content_rating() {
     let third = upsert_from_provider(
         &pool,
         UpsertMetadata {
+            needs_review: false,
             media_item_id: item_id,
             metadata: &ProviderMetadata {
                 provider_id: "tmdb-550".to_owned(),
@@ -733,6 +768,11 @@ async fn upsert_writes_and_replaces_content_rating() {
                 vote_average: Some(8.4),
                 vote_count: Some(35000),
                 content_rating: None,
+                genres: vec![],
+                cast: vec![],
+                crew: vec![],
+                seasons: vec![],
+                artist_credits: vec![],
             },
         },
     )
@@ -754,6 +794,7 @@ async fn upsert_does_not_touch_existing_overrides() {
     upsert_from_provider(
         &pool,
         UpsertMetadata {
+            needs_review: false,
             media_item_id: item_id,
             metadata: &ProviderMetadata {
                 provider_id: "tmdb-550".to_owned(),
@@ -768,6 +809,11 @@ async fn upsert_does_not_touch_existing_overrides() {
                 vote_average: Some(8.4),
                 vote_count: Some(35000),
                 content_rating: Some("PG-13".to_owned()),
+                genres: vec![],
+                cast: vec![],
+                crew: vec![],
+                seasons: vec![],
+                artist_credits: vec![],
             },
         },
     )
@@ -795,6 +841,7 @@ async fn upsert_does_not_touch_existing_overrides() {
     upsert_from_provider(
         &pool,
         UpsertMetadata {
+            needs_review: false,
             media_item_id: item_id,
             metadata: &ProviderMetadata {
                 provider_id: "tvdb-999".to_owned(),
@@ -809,6 +856,11 @@ async fn upsert_does_not_touch_existing_overrides() {
                 vote_average: Some(7.9),
                 vote_count: Some(12000),
                 content_rating: Some("R".to_owned()),
+                genres: vec![],
+                cast: vec![],
+                crew: vec![],
+                seasons: vec![],
+                artist_credits: vec![],
             },
         },
     )

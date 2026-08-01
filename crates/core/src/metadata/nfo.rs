@@ -250,6 +250,11 @@ pub fn import(nfo_path: &Path) -> Result<ProviderMetadata, NfoError> {
 ///     vote_average: None,
 ///     vote_count: None,
 ///     content_rating: None,
+///     genres: vec![],
+///     cast: vec![],
+///     crew: vec![],
+///     seasons: vec![],
+///     artist_credits: vec![],
 /// };
 /// let nfo_path = nfo_path_for(Path::new("/media/movies/Example Title (2010).mkv"));
 /// export(&nfo_path, &metadata).unwrap();
@@ -287,6 +292,11 @@ fn movie_nfo_to_provider_metadata(movie: &MovieNfo) -> ProviderMetadata {
         vote_average: movie.rating,
         vote_count: movie.votes.map(|v| v as i64),
         content_rating: movie.mpaa.clone(),
+        genres: vec![],
+        cast: vec![],
+        crew: vec![],
+        seasons: vec![],
+        artist_credits: vec![],
     }
 }
 
@@ -533,6 +543,11 @@ mod tests {
             vote_average: Some(8.7),
             vote_count: Some(1950000),
             content_rating: Some("R".to_string()),
+            genres: vec![],
+            cast: vec![],
+            crew: vec![],
+            seasons: vec![],
+            artist_credits: vec![],
         };
 
         export(&nfo_path, &original).expect("export should succeed");
@@ -569,6 +584,11 @@ mod tests {
             vote_average: None,
             vote_count: None,
             content_rating: None,
+            genres: vec![],
+            cast: vec![],
+            crew: vec![],
+            seasons: vec![],
+            artist_credits: vec![],
         };
 
         export(&nfo_path, &meta).expect("export should succeed");
@@ -616,6 +636,11 @@ mod tests {
             vote_average: None,
             vote_count: None,
             content_rating: None,
+            genres: vec![],
+            cast: vec![],
+            crew: vec![],
+            seasons: vec![],
+            artist_credits: vec![],
         };
 
         export(&nfo_path, &meta).expect("export should succeed");

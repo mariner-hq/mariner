@@ -8,7 +8,10 @@ use sqlx::SqlitePool;
 // ---------------------------------------------------------------------------
 
 /// Insert a new TV show and return the full row with its generated id.
-pub async fn insert(pool: &SqlitePool, new: &NewTvShow) -> Result<TvShow, ModelError> {
+pub async fn insert(
+    executor: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
+    new: &NewTvShow,
+) -> Result<TvShow, ModelError> {
     sqlx::query_as::<_, TvShow>(
         "INSERT INTO tv_shows (library_id, title, provider_id, provider, created_at, updated_at) \
              VALUES (?1, ?2, ?3, ?4, ?5, ?6) \
@@ -20,7 +23,7 @@ pub async fn insert(pool: &SqlitePool, new: &NewTvShow) -> Result<TvShow, ModelE
     .bind(&new.provider)
     .bind(new.created_at)
     .bind(new.updated_at)
-    .fetch_one(pool)
+    .fetch_one(executor)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
@@ -49,6 +52,23 @@ pub async fn find_by_library_id(
     )
     .bind(library_id)
     .fetch_all(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
+/// Find a TV show by title and library, returning `None` if no match.
+pub async fn find_by_title_and_library(
+    executor: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
+    title: &str,
+    library_id: LibraryId,
+) -> Result<Option<TvShow>, ModelError> {
+    sqlx::query_as::<_, TvShow>(
+        "SELECT id, library_id, title, provider_id, provider, created_at, updated_at \
+             FROM tv_shows WHERE title = ?1 AND library_id = ?2",
+    )
+    .bind(title)
+    .bind(library_id)
+    .fetch_optional(executor)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }

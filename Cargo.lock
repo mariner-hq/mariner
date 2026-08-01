@@ -993,6 +993,7 @@ name = "mariner"
 version = "0.1.0"
 dependencies = [
  "api",
+ "async-trait",
  "mariner-core",
  "sqlx",
  "tempfile",

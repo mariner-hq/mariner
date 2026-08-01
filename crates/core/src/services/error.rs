@@ -6,6 +6,7 @@
 //! any single repository so the mapping to HTTP responses stays centralized
 //! in the API crate.
 
+use crate::metadata::ProviderError;
 use crate::models::ModelError;
 use thiserror::Error;
 
@@ -15,4 +16,12 @@ pub enum ServiceError {
     /// A repository/domain-model error surfaced by the underlying query.
     #[error(transparent)]
     Repository(#[from] ModelError),
+
+    /// A provider-level error surfaced by a metadata provider call.
+    #[error(transparent)]
+    Provider(#[from] ProviderError),
+
+    /// An enrichment pipeline error.
+    #[error(transparent)]
+    Enrichment(#[from] crate::services::enrichment::EnrichmentError),
 }
