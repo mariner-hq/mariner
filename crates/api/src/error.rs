@@ -88,7 +88,8 @@ impl IntoResponse for ApiError {
                 | ModelError::AlbumNotFound(_)
                 | ModelError::GenreNotFound(_)
                 | ModelError::PersonNotFound(_)
-                | ModelError::UserNotFound(_) => (StatusCode::NOT_FOUND, "not_found"),
+                | ModelError::UserNotFound(_)
+                | ModelError::UserFavoriteNotFound(_) => (StatusCode::NOT_FOUND, "not_found"),
                 ModelError::InvalidLibraryType(_)
                 | ModelError::InvalidFieldName(_)
                 | ModelError::InvalidFieldValue { .. } => {
@@ -237,6 +238,18 @@ mod tests {
         let (status, body) = response_for(err).await;
         assert_eq!(status, StatusCode::NOT_FOUND);
         assert_eq!(body["code"], "not_found");
+    }
+
+    #[tokio::test]
+    async fn user_favorite_not_found_returns_404() {
+        let err = ApiError::Model(ModelError::UserFavoriteNotFound("user 1, item 42".into()));
+        let (status, body) = response_for(err).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(body["code"], "not_found");
+        assert!(body["message"]
+            .as_str()
+            .unwrap()
+            .contains("user 1, item 42"));
     }
 
     #[tokio::test]
