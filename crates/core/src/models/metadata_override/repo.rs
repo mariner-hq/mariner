@@ -66,6 +66,7 @@ fn build_effective(
             .release_date(provider.release_date)
             .vote_average(provider.vote_average)
             .vote_count(provider.vote_count)
+            .content_rating(provider.content_rating)
             .has_overrides(false)
             .build();
     }
@@ -113,6 +114,7 @@ fn build_effective(
         .release_date(provider.release_date)
         .vote_average(provider.vote_average)
         .vote_count(provider.vote_count)
+        .content_rating(provider.content_rating)
         .has_overrides(true)
         .build()
 }

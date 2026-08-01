@@ -90,6 +90,10 @@ struct MovieNfo {
     votes: Option<i32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     poster: Option<String>,
+    /// Content rating (Kodi `<mpaa>` element, e.g. "PG-13").
+    /// Source: <https://kodi.wiki/view/NFO_files/Movies>
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    mpaa: Option<String>,
 }
 
 impl MovieNfo {
@@ -245,6 +249,7 @@ pub fn import(nfo_path: &Path) -> Result<ProviderMetadata, NfoError> {
 ///     release_date: None,
 ///     vote_average: None,
 ///     vote_count: None,
+///     content_rating: None,
 /// };
 /// let nfo_path = nfo_path_for(Path::new("/media/movies/Inception (2010).mkv"));
 /// export(&nfo_path, &metadata).unwrap();
@@ -281,6 +286,7 @@ fn movie_nfo_to_provider_metadata(movie: &MovieNfo) -> ProviderMetadata {
         release_date: movie.premiered.clone(),
         vote_average: movie.rating,
         vote_count: movie.votes.map(|v| v as i64),
+        content_rating: movie.mpaa.clone(),
     }
 }
 
@@ -294,6 +300,7 @@ fn provider_metadata_to_movie_nfo(meta: &ProviderMetadata) -> MovieNfo {
         rating: meta.vote_average,
         votes: meta.vote_count.map(|v| v as i32),
         poster: meta.poster_url.clone(),
+        mpaa: meta.content_rating.clone(),
     }
 }
 
@@ -319,6 +326,7 @@ mod tests {
     <rating>8.8</rating>
     <votes>2433000</votes>
     <poster>https://example.com/inception_poster.jpg</poster>
+    <mpaa>PG-13</mpaa>
 </movie>
 "#;
 
@@ -399,6 +407,7 @@ mod tests {
         assert_eq!(meta.release_date.as_deref(), Some("2010-07-16"));
         assert_eq!(meta.vote_average, Some(8.8));
         assert_eq!(meta.vote_count, Some(2433000));
+        assert_eq!(meta.content_rating.as_deref(), Some("PG-13"));
         assert_eq!(
             meta.poster_url.as_deref(),
             Some("https://example.com/inception_poster.jpg")
@@ -523,6 +532,7 @@ mod tests {
             release_date: Some("1999-03-31".to_string()),
             vote_average: Some(8.7),
             vote_count: Some(1950000),
+            content_rating: Some("R".to_string()),
         };
 
         export(&nfo_path, &original).expect("export should succeed");
@@ -537,6 +547,7 @@ mod tests {
         assert_eq!(imported.release_date, original.release_date);
         assert_eq!(imported.vote_average, original.vote_average);
         assert_eq!(imported.vote_count, original.vote_count);
+        assert_eq!(imported.content_rating, original.content_rating);
         assert_eq!(imported.media_type, ProviderMediaType::Movie);
     }
 
@@ -557,6 +568,7 @@ mod tests {
             release_date: None,
             vote_average: None,
             vote_count: None,
+            content_rating: None,
         };
 
         export(&nfo_path, &meta).expect("export should succeed");
@@ -603,6 +615,7 @@ mod tests {
             release_date: None,
             vote_average: None,
             vote_count: None,
+            content_rating: None,
         };
 
         export(&nfo_path, &meta).expect("export should succeed");

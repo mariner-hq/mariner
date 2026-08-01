@@ -76,6 +76,8 @@ pub struct EffectiveMetadata {
     pub vote_average: Option<f64>,
     /// Non-overridable: vote count from provider.
     pub vote_count: Option<i64>,
+    /// Non-overridable: content rating from provider (e.g. "PG-13").
+    pub content_rating: Option<String>,
     /// Whether any manual overrides were applied (true) or the result is pure
     /// provider data (false).
     pub has_overrides: bool,
@@ -105,6 +107,7 @@ pub struct EffectiveMetadataBuilder {
     release_date: Option<String>,
     vote_average: Option<f64>,
     vote_count: Option<i64>,
+    content_rating: Option<String>,
     has_overrides: bool,
 }
 
@@ -153,6 +156,10 @@ impl EffectiveMetadataBuilder {
         self.vote_count = value;
         self
     }
+    pub fn content_rating(mut self, value: Option<String>) -> Self {
+        self.content_rating = value;
+        self
+    }
     pub fn has_overrides(mut self, value: bool) -> Self {
         self.has_overrides = value;
         self
@@ -181,6 +188,7 @@ impl EffectiveMetadataBuilder {
             release_date: self.release_date,
             vote_average: self.vote_average,
             vote_count: self.vote_count,
+            content_rating: self.content_rating,
             has_overrides: self.has_overrides,
         })
     }

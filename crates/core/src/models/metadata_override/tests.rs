@@ -306,6 +306,7 @@ async fn seed_media_item_with_metadata(
             .release_date(Some("2020-06-15".to_owned()))
             .vote_average(Some(7.5))
             .vote_count(Some(1000))
+            .content_rating(Some("PG-13".to_owned()))
             .created_at(t)
             .updated_at(t)
             .build()
@@ -564,6 +565,10 @@ async fn effective_metadata_with_no_overrides_equals_provider_data() {
         effective.vote_count, meta.vote_count,
         "vote_count should pass through"
     );
+    assert_eq!(
+        effective.content_rating, meta.content_rating,
+        "content_rating should pass through"
+    );
     assert!(
         !effective.has_overrides,
         "should report has_overrides = false"
@@ -676,6 +681,10 @@ async fn effective_metadata_layers_only_specified_fields() {
     assert_eq!(
         effective.overview, meta.overview,
         "overview should come from provider"
+    );
+    assert_eq!(
+        effective.content_rating, meta.content_rating,
+        "content_rating should come from provider (not overridable)"
     );
     assert!(
         effective.has_overrides,

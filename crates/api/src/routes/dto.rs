@@ -117,6 +117,8 @@ pub struct ItemResponse {
     pub release_date: Option<String>,
     pub vote_average: Option<f64>,
     pub vote_count: Option<i64>,
+    /// Content rating (e.g. "PG-13", "TV-MA"); NULL when unknown (MAR-023).
+    pub content_rating: Option<String>,
     /// TV season this episode belongs to (MAR-017); NULL for movies/music.
     pub season_id: Option<i64>,
     /// Episode number within its season (MAR-017); NULL for movies/music.
@@ -271,6 +273,7 @@ impl ItemResponse {
             release_date: meta.and_then(|m| m.release_date.clone()),
             vote_average: meta.and_then(|m| m.vote_average),
             vote_count: meta.and_then(|m| m.vote_count),
+            content_rating: meta.and_then(|m| m.content_rating.clone()),
             has_overrides: meta.map(|m| m.has_overrides).unwrap_or(false),
             genres: Vec::new(),
             cast: Vec::new(),

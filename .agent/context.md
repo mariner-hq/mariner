@@ -193,21 +193,27 @@ blocking Must Fix and is a gate, not part of the weighted score.
 - **Both FKs CASCADE — deliberately different from `collections.owner_user_id`'s RESTRICT (MAR-016).** A collection has its own identity worth preserving (a name, a curated order) even if its owner is deleted, which is why MAR-016 chose RESTRICT. A favorite is not an independent entity — it's purely a marker with no identity of its own beyond the (user, item) pair — so cascading it away when either side disappears loses nothing worth preserving. Stated explicitly so the difference from collections' FK choice reads as deliberate, not inconsistent.
 - Explicit index `idx_user_favorites_media_item_id` on `(media_item_id)` — same reasoning as `idx_collection_items_media_item_id` (MAR-016): the UNIQUE(user_id, media_item_id) implicit index has user_id as its leftmost column, so it doesn't cover media_item_id-only lookups (reverse item→user queries, and the FK check scan when a media_item is deleted).
 
+**`migrations/20260801000001_content_rating.sql` (MAR-023):**
+- `media_metadata` gains one nullable column: `content_rating TEXT` (e.g. "PG-13", "TV-MA", "NC-17") — free text, not an enum, since rating systems vary by provider/region
+- Values are stored verbatim; cross-provider/region normalization is deliberately unhandled (MAR-034's concern — this task only makes the data storable)
+- Content rating is now a **first-class citizen**: `ProviderMetadata.content_rating` (providers populate it), `NewMediaMetadata`/`UpdateMediaMetadata` + builders, `insert`/`update`/`upsert_from_provider` SQL (upsert writes whatever the provider returns, same replace-convention as `vote_average`), `EffectiveMetadata.content_rating` (non-overridable pass-through, like `release_date`), and the API `ItemResponse.content_rating` DTO field. Manual overrides in `metadata_overrides` are untouched — content_rating is deliberately NOT one of `OVERRIDE_FIELDS`
+- Provider conventions: **TMDb** — US-first (`iso_3166_1 == "US"`), else first entry; movie certification from `release_dates`, TV rating from `content_ratings` (both lenient — failure yields None, never fails the details fetch). **TVDb** — extended endpoints (`/movies/{id}/extended`, `/series/{id}/extended`) carry `contentRatings`; first non-empty `name` (country-code format unverified, no region preference). **NFO** — Kodi `<mpaa>` element. **MusicBrainz** — no content ratings exist; always `None`
+
 ## Metadata providers (`crates/core/src/metadata/`)
 
 **`MetadataProvider` trait** (async_trait, Send + Sync): `search(query, media_type) -> Vec<ProviderSearchResult>`, `fetch_details(provider_id) -> ProviderMetadata`. Provider ID format encodes media type: `tmdb-movie-{id}`, `tvdb-tv-{id}`, `mb-music-{mbid}`.
 
 **StubProvider** — in-memory canned data for testing. Implements `Default`. (7 tests)
 
-**TmdbProvider** (MAR-007) — Bearer token auth via `tmdb_access_token` config field. Shared HTTP client from `http_client.rs` (reqwest, 30s timeout, rustls). Error mapping: 401→ProviderFailure, 404→NotFound, 429→ProviderFailure. (18 tests, wiremock)
+**TmdbProvider** (MAR-007) — Bearer token auth via `tmdb_access_token` config field. Shared HTTP client from `http_client.rs` (reqwest, 30s timeout, rustls). Error mapping: 401→ProviderFailure, 404→NotFound, 429→ProviderFailure. `fetch_details` also calls `movie/{id}/release_dates` (movies) or `tv/{id}/content_ratings` (TV) for the content rating — fired concurrently with the details call via `tokio::join!` (the rating call only needs the TMDb ID), both lenient (failure → None). (19 tests, wiremock)
 
-**TvdbProvider** (MAR-008) — Lazy login: POST `/login` with API key, JWT token valid 1 month. Auto-refresh on 401 via `Mutex<Option<String>>`. Config: `tvdb_api_key`. (17 tests, wiremock)
+**TvdbProvider** (MAR-008) — Lazy login: POST `/login` with API key, JWT token valid 1 month. Auto-refresh on 401 via `Mutex<Option<String>>`. Config: `tvdb_api_key`. Details fetches use the **extended** endpoints (`/movies/{id}/extended`, `/series/{id}/extended`) — content ratings (`contentRatings`) only exist there. (19 tests, wiremock)
 
 **MusicBrainzProvider** (MAR-009) — No API key required. Strict 1 req/s rate limit (HTTP 503). Custom User-Agent with contact URL per their policy. Albums only (release-groups). No config needed. (13 tests, wiremock)
 
 **Shared HTTP client** (`http_client.rs`): `reqwest::Client` with 30s timeout, rustls TLS, `Mariner/0.1.0` UA. All providers reuse this factory.
 
-**NFO import/export** (`nfo.rs` — MAR-010) — Standalone module, NOT a `MetadataProvider` impl (trait shape doesn't fit sidecar files). Movie NFO only (`<movie>` root). TV episodes deferred. Uses `quick-xml`. Export is standalone — never wired to scanner automatically (ADR-011). (11 tests)
+**NFO import/export** (`nfo.rs` — MAR-010) — Standalone module, NOT a `MetadataProvider` impl (trait shape doesn't fit sidecar files). Movie NFO only (`<movie>` root). TV episodes deferred. Uses `quick-xml`. Export is standalone — never wired to scanner automatically (ADR-011). Content rating maps to the Kodi `<mpaa>` element. (11 tests)
 
 ## Domain models — repository pattern (`crates/core/src/models/`)
 

@@ -22,6 +22,8 @@ pub struct MediaMetadata {
     pub release_date: Option<String>,
     pub vote_average: Option<f64>,
     pub vote_count: Option<i64>,
+    /// Free-text content rating (e.g. "PG-13", "TV-MA") — stored verbatim.
+    pub content_rating: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -52,6 +54,7 @@ pub struct MediaMetadataBuilder {
     release_date: Option<String>,
     vote_average: Option<f64>,
     vote_count: Option<i64>,
+    content_rating: Option<String>,
     created_at: Option<i64>,
     updated_at: Option<i64>,
 }
@@ -105,6 +108,10 @@ impl MediaMetadataBuilder {
         self.vote_count = value;
         self
     }
+    pub fn content_rating(mut self, value: Option<String>) -> Self {
+        self.content_rating = value;
+        self
+    }
     pub fn created_at(mut self, value: i64) -> Self {
         self.created_at = Some(value);
         self
@@ -139,6 +146,7 @@ impl MediaMetadataBuilder {
             release_date: self.release_date,
             vote_average: self.vote_average,
             vote_count: self.vote_count,
+            content_rating: self.content_rating,
             created_at: self.created_at.ok_or(ModelError::InvalidModel(
                 "missing required field: created_at",
             ))?,
@@ -168,6 +176,7 @@ pub struct NewMediaMetadata {
     release_date: Option<String>,
     vote_average: Option<f64>,
     vote_count: Option<i64>,
+    content_rating: Option<String>,
     created_at: i64,
     updated_at: i64,
 }
@@ -212,6 +221,9 @@ impl NewMediaMetadata {
     pub(crate) fn vote_count(&self) -> Option<i64> {
         self.vote_count
     }
+    pub(crate) fn content_rating(&self) -> Option<&str> {
+        self.content_rating.as_deref()
+    }
     pub(crate) fn created_at(&self) -> i64 {
         self.created_at
     }
@@ -238,6 +250,7 @@ pub struct NewMediaMetadataBuilder {
     release_date: Option<String>,
     vote_average: Option<f64>,
     vote_count: Option<i64>,
+    content_rating: Option<String>,
     created_at: Option<i64>,
     updated_at: Option<i64>,
 }
@@ -287,6 +300,10 @@ impl NewMediaMetadataBuilder {
         self.vote_count = value;
         self
     }
+    pub fn content_rating(mut self, value: Option<String>) -> Self {
+        self.content_rating = value;
+        self
+    }
     pub fn created_at(mut self, value: i64) -> Self {
         self.created_at = Some(value);
         self
@@ -319,6 +336,7 @@ impl NewMediaMetadataBuilder {
             release_date: self.release_date,
             vote_average: self.vote_average,
             vote_count: self.vote_count,
+            content_rating: self.content_rating,
             created_at: self.created_at.ok_or(ModelError::InvalidModel(
                 "missing required field: created_at",
             ))?,
@@ -343,6 +361,8 @@ pub struct UpdateMediaMetadata {
     pub release_date: Option<String>,
     pub vote_average: Option<f64>,
     pub vote_count: Option<i64>,
+    /// Free-text content rating (e.g. "PG-13", "TV-MA") — stored verbatim.
+    pub content_rating: Option<String>,
 }
 
 /// Parameters for upserting provider-sourced metadata.

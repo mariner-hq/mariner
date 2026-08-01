@@ -132,6 +132,9 @@ pub struct ProviderMetadata {
     pub vote_average: Option<f64>,
     /// Number of votes the rating is based on.
     pub vote_count: Option<i64>,
+    /// Content rating (e.g. "PG-13", "TV-MA") — free text, stored verbatim.
+    /// No cross-provider/region normalization (MAR-023; filtering is MAR-034's job).
+    pub content_rating: Option<String>,
 }
 
 // ---------------------------------------------------------------------------

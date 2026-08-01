@@ -114,6 +114,7 @@ mod tests {
                 .release_date(Some("2010-07-16".to_owned()))
                 .vote_average(Some(8.369))
                 .vote_count(Some(35678))
+                .content_rating(Some("PG-13".to_owned()))
                 .created_at(t)
                 .updated_at(t)
                 .build()
@@ -152,6 +153,7 @@ mod tests {
         assert_eq!(body["release_date"], "2010-07-16");
         assert!((body["vote_average"].as_f64().unwrap() - 8.369).abs() < 0.001);
         assert_eq!(body["vote_count"], 35678);
+        assert_eq!(body["content_rating"], "PG-13");
         assert!(!body["has_overrides"].as_bool().unwrap());
         assert!(body["genres"].is_array());
         assert!(body["cast"].is_array());

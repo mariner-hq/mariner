@@ -16,11 +16,11 @@ pub async fn insert(
         "INSERT INTO media_metadata \
              (media_item_id, title, year, runtime, overview, poster_url, \
               provider_id, provider, release_date, vote_average, vote_count, \
-              created_at, updated_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13) \
+              content_rating, created_at, updated_at) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14) \
              RETURNING id, media_item_id, title, year, runtime, overview, poster_url, \
                        provider_id, provider, release_date, vote_average, vote_count, \
-                       created_at, updated_at",
+                       content_rating, created_at, updated_at",
     )
     .bind(new.media_item_id())
     .bind(new.title())
@@ -33,6 +33,7 @@ pub async fn insert(
     .bind(new.release_date())
     .bind(new.vote_average())
     .bind(new.vote_count())
+    .bind(new.content_rating())
     .bind(new.created_at())
     .bind(new.updated_at())
     .fetch_one(pool)
@@ -48,7 +49,7 @@ pub async fn find_by_media_item_id(
     sqlx::query_as::<_, MediaMetadata>(
         "SELECT id, media_item_id, title, year, runtime, overview, poster_url, \
                     provider_id, provider, release_date, vote_average, vote_count, \
-                    created_at, updated_at \
+                    content_rating, created_at, updated_at \
              FROM media_metadata WHERE media_item_id = ?1",
     )
     .bind(media_item_id)
@@ -70,8 +71,8 @@ pub async fn update(
         "UPDATE media_metadata SET \
              title = ?1, year = ?2, runtime = ?3, overview = ?4, poster_url = ?5, \
              provider_id = ?6, provider = ?7, release_date = ?8, vote_average = ?9, \
-             vote_count = ?10, updated_at = ?11 \
-             WHERE media_item_id = ?12",
+             vote_count = ?10, content_rating = ?11, updated_at = ?12 \
+             WHERE media_item_id = ?13",
     )
     .bind(&fields.title)
     .bind(fields.year)
@@ -83,6 +84,7 @@ pub async fn update(
     .bind(&fields.release_date)
     .bind(fields.vote_average)
     .bind(fields.vote_count)
+    .bind(&fields.content_rating)
     .bind(now)
     .bind(fields.media_item_id)
     .execute(pool)
@@ -105,6 +107,11 @@ pub async fn update(
 /// Never touches `metadata_overrides` — manual overrides always survive
 /// a re-fetch (verified by `upsert_does_not_touch_existing_overrides`).
 ///
+/// `content_rating` follows the same convention as every other provider
+/// field: the upsert writes whatever the provider returned (verbatim), so a
+/// re-fetch that returns no rating clears a stale one. Manual overrides live
+/// in `metadata_overrides` and are untouched.
+///
 /// The `excluded` pseudo-table in the `ON CONFLICT` clause refers to the
 /// values proposed for insertion, so the UPDATE branch sets every
 /// provider-sourced column to the new values while leaving `created_at`
@@ -119,8 +126,8 @@ pub async fn upsert_from_provider(
         "INSERT INTO media_metadata \
              (media_item_id, title, year, runtime, overview, poster_url, \
               provider_id, provider, release_date, vote_average, vote_count, \
-              created_at, updated_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13) \
+              content_rating, created_at, updated_at) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14) \
              ON CONFLICT(media_item_id) DO UPDATE SET \
              title = excluded.title, \
              year = excluded.year, \
@@ -132,10 +139,11 @@ pub async fn upsert_from_provider(
              release_date = excluded.release_date, \
              vote_average = excluded.vote_average, \
              vote_count = excluded.vote_count, \
+             content_rating = excluded.content_rating, \
              updated_at = excluded.updated_at \
              RETURNING id, media_item_id, title, year, runtime, overview, poster_url, \
                        provider_id, provider, release_date, vote_average, vote_count, \
-                       created_at, updated_at",
+                       content_rating, created_at, updated_at",
     )
     .bind(params.media_item_id)
     .bind(&params.metadata.title)
@@ -148,6 +156,7 @@ pub async fn upsert_from_provider(
     .bind(&params.metadata.release_date)
     .bind(params.metadata.vote_average)
     .bind(params.metadata.vote_count)
+    .bind(params.metadata.content_rating.as_deref())
     .bind(now)
     .bind(now)
     .fetch_one(pool)
@@ -166,7 +175,7 @@ pub async fn find_optional_by_media_item_id(
     sqlx::query_as::<_, MediaMetadata>(
         "SELECT id, media_item_id, title, year, runtime, overview, poster_url, \
                     provider_id, provider, release_date, vote_average, vote_count, \
-                    created_at, updated_at \
+                    content_rating, created_at, updated_at \
              FROM media_metadata WHERE media_item_id = ?1",
     )
     .bind(media_item_id)
@@ -189,7 +198,7 @@ pub async fn find_by_media_item_ids(
     let mut builder = sqlx::QueryBuilder::new(
         "SELECT id, media_item_id, title, year, runtime, overview, poster_url, \
              provider_id, provider, release_date, vote_average, vote_count, \
-             created_at, updated_at FROM media_metadata WHERE media_item_id IN (",
+             content_rating, created_at, updated_at FROM media_metadata WHERE media_item_id IN (",
     );
     let mut separated = builder.separated(", ");
     for id in ids {

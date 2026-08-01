@@ -48,6 +48,7 @@ impl StubProvider {
                     release_date: Some("2010-07-16".into()),
                     vote_average: Some(8.8),
                     vote_count: Some(2500000),
+                    content_rating: Some("PG-13".into()),
                     provider: "stub".into(),
                 },
                 ProviderMetadata {
@@ -65,6 +66,7 @@ impl StubProvider {
                     release_date: Some("1999-03-31".into()),
                     vote_average: Some(8.7),
                     vote_count: Some(2000000),
+                    content_rating: Some("R".into()),
                     provider: "stub".into(),
                 },
                 ProviderMetadata {
@@ -82,6 +84,8 @@ impl StubProvider {
                     release_date: Some("2003-06-03".into()),
                     vote_average: Some(7.2),
                     vote_count: Some(85000),
+                    // Deliberately no rating — exercises the None path.
+                    content_rating: None,
                     provider: "stub".into(),
                 },
             ],
@@ -242,6 +246,7 @@ mod tests {
         assert_eq!(meta.release_date.as_deref(), Some("2010-07-16"));
         assert!((meta.vote_average.unwrap() - 8.8).abs() < 0.01);
         assert_eq!(meta.vote_count, Some(2500000));
+        assert_eq!(meta.content_rating.as_deref(), Some("PG-13"));
         assert_eq!(meta.provider, "stub");
     }
 

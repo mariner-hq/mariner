@@ -139,6 +139,7 @@ erDiagram
         TEXT release_date
         REAL vote_average
         INTEGER vote_count
+        TEXT content_rating "free text, e.g. PG-13 / TV-MA"
         INTEGER created_at
         INTEGER updated_at
     }
@@ -668,5 +669,6 @@ write SQL themselves and never reach into another table's module.
 | Transcoding | MAR-028 | Phase 1 is direct-play only |
 | Collections/playlists | MAR-016 | Schema created, API endpoints deferred |
 | Favorites/watchlist | MAR-022 | Schema + repository created, API endpoints deferred |
+| Content-rating normalization | MAR-034 | MAR-023 stores ratings verbatim (free text) — no cross-provider/region normalization |
 | Subtitle extraction | MAR-030/031 | Not yet scoped |
 | Idle RAM measurement | MAR-039 | Scanner throughput measured; RSS deferred |

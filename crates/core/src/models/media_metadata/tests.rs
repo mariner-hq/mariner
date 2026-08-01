@@ -225,6 +225,7 @@ async fn update_changes_title_and_year_and_bumps_updated_at() {
             release_date: Some("2022-05-20".to_owned()),
             vote_average: Some(8.0),
             vote_count: Some(3000),
+            content_rating: original.content_rating,
         },
     )
     .await
@@ -295,6 +296,7 @@ async fn update_partial_fields_preserve_unchanged_values() {
             release_date: original.release_date.clone(),
             vote_average: original.vote_average,
             vote_count: original.vote_count,
+            content_rating: original.content_rating.clone(),
         },
     )
     .await
@@ -334,6 +336,10 @@ async fn update_partial_fields_preserve_unchanged_values() {
         updated.vote_count, original.vote_count,
         "vote_count should be preserved"
     );
+    assert_eq!(
+        updated.content_rating, original.content_rating,
+        "content_rating should be preserved"
+    );
 }
 
 #[tokio::test]
@@ -354,12 +360,117 @@ async fn update_nonexistent_returns_not_found() {
             release_date: None,
             vote_average: None,
             vote_count: None,
+            content_rating: None,
         },
     )
     .await
     .expect_err("should return error for nonexistent media_item_id");
 
     assert!(matches!(err, ModelError::MediaMetadataNotFound(_)));
+}
+
+// ── content_rating (MAR-023) ──────────────────────────────────────────
+
+#[tokio::test]
+async fn insert_with_content_rating_round_trips() {
+    let pool = test_support::test_pool().await;
+    let (item_id, t) = seed_media_item(&pool).await;
+
+    let meta = insert(
+        &pool,
+        &NewMediaMetadata::builder()
+            .media_item_id(item_id)
+            .title("Rated Movie".to_owned())
+            .content_rating(Some("PG-13".to_owned()))
+            .created_at(t)
+            .updated_at(t)
+            .build()
+            .expect("valid NewMediaMetadata"),
+    )
+    .await
+    .expect("insert metadata");
+
+    assert_eq!(meta.content_rating.as_deref(), Some("PG-13"));
+
+    let found = find_by_media_item_id(&pool, item_id)
+        .await
+        .expect("find metadata");
+    assert_eq!(found.content_rating.as_deref(), Some("PG-13"));
+}
+
+#[tokio::test]
+async fn insert_without_content_rating_stores_null() {
+    let pool = test_support::test_pool().await;
+    let (item_id, t) = seed_media_item(&pool).await;
+
+    let meta = insert(
+        &pool,
+        &NewMediaMetadata::builder()
+            .media_item_id(item_id)
+            .title("Unrated Movie".to_owned())
+            .created_at(t)
+            .updated_at(t)
+            .build()
+            .expect("valid NewMediaMetadata"),
+    )
+    .await
+    .expect("insert metadata");
+
+    assert_eq!(
+        meta.content_rating, None,
+        "unset rating must round-trip as NULL"
+    );
+
+    let found = find_by_media_item_id(&pool, item_id)
+        .await
+        .expect("find metadata");
+    assert_eq!(found.content_rating, None, "re-read row must still be NULL");
+}
+
+#[tokio::test]
+async fn update_carries_content_rating() {
+    let pool = test_support::test_pool().await;
+    let (item_id, t) = seed_media_item(&pool).await;
+
+    let original = insert(
+        &pool,
+        &NewMediaMetadata::builder()
+            .media_item_id(item_id)
+            .title("Before".to_owned())
+            .created_at(t)
+            .updated_at(t)
+            .build()
+            .expect("valid NewMediaMetadata"),
+    )
+    .await
+    .expect("insert metadata");
+
+    let updated = update(
+        &pool,
+        &UpdateMediaMetadata {
+            media_item_id: item_id,
+            title: original.title.clone(),
+            year: original.year,
+            runtime: original.runtime,
+            overview: original.overview.clone(),
+            poster_url: original.poster_url.clone(),
+            provider_id: original.provider_id.clone(),
+            provider: original.provider.clone(),
+            release_date: original.release_date.clone(),
+            vote_average: original.vote_average,
+            vote_count: original.vote_count,
+            content_rating: Some("TV-MA".to_owned()),
+        },
+    )
+    .await
+    .expect("update metadata");
+
+    assert_eq!(updated.content_rating.as_deref(), Some("TV-MA"));
+
+    let found = find_by_media_item_id(&pool, item_id)
+        .await
+        .expect("find metadata");
+    assert_eq!(found.content_rating.as_deref(), Some("TV-MA"));
 }
 
 // ── delete ──────────────────────────────────────────────────────────────
@@ -419,6 +530,7 @@ async fn upsert_creates_new_row() {
         release_date: Some("2010-07-16".to_owned()),
         vote_average: Some(8.4),
         vote_count: Some(35000),
+        content_rating: Some("PG-13".to_owned()),
     };
 
     let result = upsert_from_provider(
@@ -448,6 +560,7 @@ async fn upsert_creates_new_row() {
     assert_eq!(result.release_date.as_deref(), Some("2010-07-16"));
     assert!((result.vote_average.unwrap() - 8.4).abs() < 0.01);
     assert_eq!(result.vote_count, Some(35000));
+    assert_eq!(result.content_rating.as_deref(), Some("PG-13"));
 
     // Verify the row is actually persisted.
     let found = find_by_media_item_id(&pool, item_id)
@@ -478,6 +591,7 @@ async fn upsert_replaces_existing_provider_row() {
                 release_date: Some("2010-07-16".to_owned()),
                 vote_average: Some(8.4),
                 vote_count: Some(35000),
+                content_rating: Some("PG-13".to_owned()),
             },
         },
     )
@@ -508,6 +622,7 @@ async fn upsert_replaces_existing_provider_row() {
                 release_date: Some("2011-08-01".to_owned()),
                 vote_average: Some(7.9),
                 vote_count: Some(12000),
+                content_rating: Some("R".to_owned()),
             },
         },
     )
@@ -539,6 +654,95 @@ async fn upsert_replaces_existing_provider_row() {
     assert_eq!(second.release_date.as_deref(), Some("2011-08-01"));
     assert!((second.vote_average.unwrap() - 7.9).abs() < 0.01);
     assert_eq!(second.vote_count, Some(12000));
+    assert_eq!(second.content_rating.as_deref(), Some("R"));
+}
+
+#[tokio::test]
+async fn upsert_writes_and_replaces_content_rating() {
+    let pool = test_support::test_pool().await;
+    let (item_id, _t) = seed_media_item(&pool).await;
+
+    // Insert with a rating via the provider path.
+    let first = upsert_from_provider(
+        &pool,
+        UpsertMetadata {
+            media_item_id: item_id,
+            metadata: &ProviderMetadata {
+                provider_id: "tmdb-550".to_owned(),
+                title: "Inception".to_owned(),
+                year: Some(2010),
+                media_type: ProviderMediaType::Movie,
+                runtime: Some(148),
+                overview: Some("Original overview".to_owned()),
+                poster_url: Some("https://example.com/poster.jpg".to_owned()),
+                provider: "tmdb".to_owned(),
+                release_date: Some("2010-07-16".to_owned()),
+                vote_average: Some(8.4),
+                vote_count: Some(35000),
+                content_rating: Some("PG-13".to_owned()),
+            },
+        },
+    )
+    .await
+    .expect("first upsert should create row");
+
+    assert_eq!(first.content_rating.as_deref(), Some("PG-13"));
+
+    // Re-upsert with a different rating — the stored value is replaced.
+    let second = upsert_from_provider(
+        &pool,
+        UpsertMetadata {
+            media_item_id: item_id,
+            metadata: &ProviderMetadata {
+                provider_id: "tmdb-550".to_owned(),
+                title: "Inception".to_owned(),
+                year: Some(2010),
+                media_type: ProviderMediaType::Movie,
+                runtime: Some(148),
+                overview: Some("Original overview".to_owned()),
+                poster_url: Some("https://example.com/poster.jpg".to_owned()),
+                provider: "tmdb".to_owned(),
+                release_date: Some("2010-07-16".to_owned()),
+                vote_average: Some(8.4),
+                vote_count: Some(35000),
+                content_rating: Some("R".to_owned()),
+            },
+        },
+    )
+    .await
+    .expect("second upsert should replace row");
+
+    assert_eq!(second.content_rating.as_deref(), Some("R"));
+
+    // A provider that returns no rating clears the stored value — same
+    // convention as vote_average/vote_count (provider values are authoritative).
+    let third = upsert_from_provider(
+        &pool,
+        UpsertMetadata {
+            media_item_id: item_id,
+            metadata: &ProviderMetadata {
+                provider_id: "tmdb-550".to_owned(),
+                title: "Inception".to_owned(),
+                year: Some(2010),
+                media_type: ProviderMediaType::Movie,
+                runtime: Some(148),
+                overview: Some("Original overview".to_owned()),
+                poster_url: Some("https://example.com/poster.jpg".to_owned()),
+                provider: "tmdb".to_owned(),
+                release_date: Some("2010-07-16".to_owned()),
+                vote_average: Some(8.4),
+                vote_count: Some(35000),
+                content_rating: None,
+            },
+        },
+    )
+    .await
+    .expect("third upsert should replace row");
+
+    assert_eq!(
+        third.content_rating, None,
+        "no rating in provider clears the column"
+    );
 }
 
 #[tokio::test]
@@ -563,6 +767,7 @@ async fn upsert_does_not_touch_existing_overrides() {
                 release_date: Some("2010-07-16".to_owned()),
                 vote_average: Some(8.4),
                 vote_count: Some(35000),
+                content_rating: Some("PG-13".to_owned()),
             },
         },
     )
@@ -603,6 +808,7 @@ async fn upsert_does_not_touch_existing_overrides() {
                 release_date: Some("2011-08-01".to_owned()),
                 vote_average: Some(7.9),
                 vote_count: Some(12000),
+                content_rating: Some("R".to_owned()),
             },
         },
     )

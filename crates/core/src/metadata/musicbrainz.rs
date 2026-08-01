@@ -412,6 +412,9 @@ impl MetadataProvider for MusicBrainzProvider {
             release_date: detail.first_release_date,
             vote_average,
             vote_count,
+            // MusicBrainz has no content-rating field (only user vote ratings,
+            // which map to vote_average/vote_count above).
+            content_rating: None,
         })
     }
 }
