@@ -63,122 +63,7 @@ fact.
       a position at/above 95% flips `completed` and the item drops out
       of a continue-watching query, "next up" correctly resolves across
       a season boundary, deleting a `media_item` cascades its
-      `playback_state` rows
-## MAR-024: Metadata enrichment pipeline
-
-### Context
-
-This is the task that was missing entirely from the original plan — the
-thing that actually uses the scanner (MAR-004/005) and the four metadata
-providers (MAR-006-010) to turn a freshly-scanned, metadata-less
-`media_item` into a fully populated one. Without it, everything built in
-MAR-006 through MAR-023 has no caller. This is also where several open
-design questions from earlier in the project — provider precedence,
-ambiguous-match handling — finally need real answers instead of being
-deferred.
-
-### Description
-
-1. **Filename/title parser.** Given a `media_item`'s path, extract a
-   searchable query: for movies, a title + optional year (handling
-   common conventions like `Movie.Name.2010.1080p.BluRay.x264-GROUP.mkv`
-   as well as cleaner names like `Movie Name (2010).mkv`); for TV, a show
-   name + season/episode numbers (`Show.Name.S01E02.mkv` and similar);
-   for music, artist/album/track hints from path structure where
-   available. This is real, nontrivial logic — budget for it accordingly,
-   don't treat it as a one-line regex.
-2. **NFO-first check.** Before any network call, check for a co-located
-   `.nfo` file (MAR-010) and use `import()` if present — zero network
-   cost, and respects metadata a user or another tool already curated.
-3. **Provider search & match**, using the precedence decided below.
-4. **Cache write** via MAR-011's upsert, plus population of every
-   related table this task now has available: `tv_shows`/`tv_seasons`
-   linkage (MAR-017) or `artists`/`albums` linkage (MAR-018) depending on
-   library type, `genres` (MAR-019), cast/crew (MAR-020), and triggering
-   MAR-021's technical probe.
-5. **Rate-limit-aware orchestration** across a bulk run of potentially
-   thousands of items — reuses each provider's own internal pacing
-   (MusicBrainz's 1 req/sec in particular), plus an overall queue so a
-   full-library enrichment run doesn't hammer TMDb/TVDb concurrently
-   either.
-
-### Design decisions — stated explicitly, per request
-
-- **Provider precedence, by library type:**
-  - **Movie libraries:** TMDb only for v1. TMDb's movie data is
-    authoritative and complete enough that a fallback isn't needed for
-    the common case; TVDb also covers movies but isn't necessary here.
-  - **TV libraries:** **TVDb first, falling back to TMDb if TVDb has no
-    match.** TVDb is TV-specialized with better episode-level
-    granularity (it's built around the show/season/episode hierarchy
-    MAR-017 now mirrors); TMDb's TV data is real but secondary. This is
-    the reverse of what might seem obvious (TMDb was built first, MAR-007
-    before MAR-008) — stated explicitly so it doesn't read as an
-    oversight.
-  - **Music libraries:** MusicBrainz only — it's the only music provider
-    that exists, so there's no precedence to decide.
-- **Ambiguous matches don't block enrichment.** When a provider's
-  `search()` returns multiple plausible results (or raises
-  `AmbiguousMatch`), v1 auto-selects the best-ranked result rather than
-  stopping — there's no UI yet for a human to disambiguate interactively.
-  The selection is recorded with a `needs_review` flag (an additive
-  column on `media_metadata` or a small separate table — pick one and
-  document it) so a future UI task can surface "confirm this match" to a
-  user, rather than silently trusting every auto-pick forever.
-- **Enrichment is a distinct operation from scanning, not automatically
-  chained to it.** A scan (MAR-004/005) stays fast and local; enrichment
-  is network-bound and slow by comparison. This task exposes enrichment
-  as its own callable entry point — whether it runs automatically after
-  every scan, on a schedule, or only on explicit request is a product/UX
-  decision left to whichever future task adds the API trigger for it.
-  Don't wire it to auto-run here.
-
-### Out of scope
-
-- Any HTTP endpoint triggering enrichment — a future task decides when/how
-- Interactive match disambiguation UI — future, this task only flags for it
-- Re-enrichment / refresh-on-schedule policy — explicit re-run only for now
-
-### Acceptance criteria
-
-- [ ] Standard build/lint/fmt gate passes
-- [ ] Named tests: filename parser correctly extracts title+year across
-      several representative real-world naming conventions (list them
-      explicitly in the test names, don't just test one clean case), a
-      show filename correctly extracts show name + season + episode, an
-      NFO-present item skips the network path entirely (verify via a
-      mock provider that asserts it was never called), provider
-      precedence is respected for both movie and TV libraries (a test
-      forcing a TVDb miss and confirming TMDb gets tried as fallback for
-      TV), an ambiguous match is auto-resolved and flagged
-      `needs_review` rather than blocking, a full run against a
-      MusicBrainz-backed library respects the 1 req/sec pacing (reusing
-      the concurrency test pattern from MAR-009's fix), a successful
-      match populates every related table (metadata, genre, cast,
-      show/season or artist/album linkage, technical probe) in one
-      coherent flow
-- [ ] `.agents/context.md` updated with the parser's supported filename
-      conventions, the provider precedence table above, and the
-      `needs_review` flagging mechanism
-
-### Key constraints from existing ADRs
-
-- ADR-005: uses the pluggable provider trait as designed, doesn't
-  special-case any one provider's shape into the orchestration logic
-- ADR-006, ADR-011, ADR-013, ADR-014
-
-### Dependencies
-
-- MAR-006, MAR-007, MAR-008, MAR-009 (all four providers)
-- MAR-010 (NFO-first check)
-- MAR-011 (cache write)
-- MAR-017, MAR-018 (show/season and artist/album linkage)
-- MAR-019, MAR-020 (genre, cast/crew)
-- MAR-021 (technical probing)
-
-# Mariner Roadmap — MAR-025 through MAR-038
-
----, deleting a user cascades theirs
+      `playback_state` rows, deleting a user cascades theirs
 - [ ] `.agents/context.md` updated with the completion/ignore thresholds
       and the CASCADE decision
 
@@ -1058,16 +943,16 @@ keyless providers.
 
 ---
 
-- MAR-048: Web UI — library browsing
-- MAR-049: Web UI — playback
-- MAR-050: Web UI — admin/settings
-- MAR-051: Public API documentation for third-party clients
-- MAR-052: Chromecast casting support
-- MAR-053: Docker packaging
-- MAR-054: Single-binary build pipeline
-- MAR-055: Donation/support page setup
-- MAR-056: Contribution guidelines + open source licensing setup
-- MAR-057: Benchmark suite (scan speed, idle RAM) vs Jellyfin
+- MAR-039: Web UI — library browsing
+- MAR-040: Web UI — playback
+- MAR-041: Web UI — admin/settings
+- MAR-042: Public API documentation for third-party clients
+- MAR-043: Chromecast casting support
+- MAR-044: Docker packaging
+- MAR-045: Single-binary build pipeline
+- MAR-046: Donation/support page setup
+- MAR-047: Contribution guidelines + open source licensing setup
+- MAR-048: Benchmark suite (scan speed, idle RAM) vs Jellyfin
 
 ## Done
 - MAR-001: Project scaffolding and repo structure
