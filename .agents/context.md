@@ -315,6 +315,8 @@ five new fields: `genres: Vec<ProviderGenre>`, `cast: Vec<ProviderCastMember>`,
 
 **Shared HTTP client** (`http_client.rs`): `reqwest::Client` with 30s timeout, rustls TLS, `Mariner/0.1.0` UA. All providers reuse this factory.
 
+**Provider research (2026-08-01):** `docs/metadata-provider.md` is the canonical, verified record of the external provider universe — every provider surveyed (movie/TV companions, music, anime, books/comics/games/subtitles, artwork), with free-tier status, key requirements, verified rate limits, doc URLs, and a recommendation matrix for future provider tasks. The NOT VERIFIED list (Fanart.tv, OpenSubtitles, AniDB, MAL, Douban, OMDb quota, Deezer/Genius/Last.fm/Google Books/Kitsu limits) marks everything that needs human confirmation before integration.
+
 **NFO import/export** (`nfo.rs` — MAR-010) — Standalone module, NOT a `MetadataProvider` impl (trait shape doesn't fit sidecar files). Movie NFO only (`<movie>` root). TV episodes deferred. Uses `quick-xml`. Export is standalone — never wired to scanner automatically (ADR-011). Content rating maps to the Kodi `<mpaa>` element. (11 tests)
 
 ## Domain models — repository pattern (`crates/core/src/models/`)

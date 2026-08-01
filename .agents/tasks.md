@@ -176,7 +176,7 @@ deferred.
 - MAR-019, MAR-020 (genre, cast/crew)
 - MAR-021 (technical probing)
 
-# Mariner Roadmap — MAR-025 through MAR-037
+# Mariner Roadmap — MAR-025 through MAR-038
 
 ---, deleting a user cascades theirs
 - [ ] `.agents/context.md` updated with the completion/ignore thresholds
@@ -936,16 +936,138 @@ someone who doesn't get a real account.
 
 ---
 
-- MAR-038: Web UI — library browsing
-- MAR-039: Web UI — playback
-- MAR-040: Web UI — admin/settings
-- MAR-041: Public API documentation for third-party clients
-- MAR-042: Chromecast casting support
-- MAR-043: Docker packaging
-- MAR-044: Single-binary build pipeline
-- MAR-045: Donation/support page setup
-- MAR-046: Contribution guidelines + open source licensing setup
-- MAR-047: Benchmark suite (scan speed, idle RAM) vs Jellyfin
+## MAR-038: Metadata provider gateway
+
+### Context
+
+MAR-024 hardcoded provider precedence into
+`EnrichmentService::search_and_fetch` (Movie=TMDb, TV=TVDb→TMDb fallback on
+NotFound only, Music=MusicBrainz). The provider research
+(`docs/metadata-provider.md`, Decisions 2026-08-01 — approved by the
+maintainer) concluded that every future provider takes one of three shapes
+(match / field-enricher / artwork), that keyless providers should ship by
+default for a Jellyfin-like "just works" experience, and that bundled/shared
+API keys are rejected on legal grounds. This task replaces the hardcoded
+precedence with a configurable, per-library-type gateway and ships the first
+keyless providers.
+
+### Description
+
+1. **Gateway replaces hardcoded precedence.** Add a configurable ordered
+   provider list per library type; enrichment walks the list until a match
+   provider succeeds, then runs field-enrichers and (future) artwork
+   fetchers. Defaults reproduce MAR-024's behavior exactly, so existing
+   installs see no regression.
+2. **Three provider kinds, never one flat queue** (research doc §1):
+   - **Match providers** (`search` → id → `fetch_details`): first successful
+     match wins; fall through to the next provider on `NotFound`/empty only
+     — never on `ProviderFailure`/`RateLimited` (preserve MAR-024's tested
+     semantics).
+   - **Field-enrichers** (given a matched item, add fields like overview,
+     ratings, tags): always run, merge — must not clobber match-provider
+     fields. Likely a sibling trait to `MetadataProvider`, whose
+     search/fetch shape does not fit this concept.
+   - **Artwork fetchers** (images for a known item): separate future path.
+     Design the seam now; do not force into `MetadataProvider`.
+3. **Config.** Per-library-type provider order and optional per-provider
+   user keys, through the existing layering (env var → file → default).
+   Follow the `AGENTS.md` config-field checklist (TOML placement,
+   `MARINER_ENV_VARS`, `test_example_toml_structure`, `mariner.toml.example`
+   sync).
+4. **First keyless providers** (research doc §2, recommendation matrix):
+   - **iTunes Search API** — music (album/artist/track + artwork); no key,
+     no registration, no documented rate limit.
+   - **Wikipedia / Wikidata** — multilingual overview fallback for titles
+     TMDb/TVDb miss (e.g. Arabic libraries); no key; mandatory descriptive
+     User-Agent; WDQS 60 s query deadline / max 5 parallel queries per IP.
+5. **Rate-limit pacing per provider.** Extend the MusicBrainz `pace_request`
+   pattern (1 req/s hard) to TMDb (~40 req/s soft ceiling) and TVDb, and add
+   pacing per each new provider's verified limits (see `docs/benchmarks.md`
+   note: the recorded live run exceeded TMDb's ceiling).
+6. **Docs sync** (ADR-012): `docs/architecture.md` (precedence paragraph
+   replaced by the gateway), `docs/metadata-provider.md` (mark shipped
+   providers), `.agents/context.md`, and `docs/benchmarks.md` if the bench
+   wiring changes.
+
+### Design decisions — stated explicitly
+
+- **Per-library-type order is config, not code.** Default order matches
+  MAR-024 today (Movie=[tmdb], TV=[tvdb, tmdb], Music=[musicbrainz, itunes]);
+  users can reorder or add providers without a code change.
+- **Fall-through on `NotFound`/empty only.** `ProviderFailure`/
+  `RateLimited` abort the item (recorded as failed), never silently try the
+  next provider — prevents double-counting transient failures as "misses"
+  and preserves the tested MAR-024 behavior.
+- **Field-enrichers merge, they don't replace.** A Wikipedia overview fills
+  `overview` only when the match provider returned none; it never overwrites
+  title/year/cast/crew from the match provider.
+- **Keyless-first, no bundled keys** (research doc §3–§4). Keys are
+  per-developer by contract; one shared key is a shared rate-limit pool and
+  a single point of failure. TMDb bundled-fallback is explicitly out of
+  scope pending legal review.
+- **Artwork fetchers get their own seam now** — fitting them into
+  `MetadataProvider` would break ADR-005's trait shape (research doc,
+  Artwork section).
+- **Pacing lives in the provider, serialization in the queue** — same split
+  as MAR-024: providers pace their own requests; `EnrichmentQueue` keeps the
+  global concurrency cap.
+
+### Out of scope
+
+- Bundled/shared keys of any kind, including TMDb bundled-fallback (needs
+  legal review first — research doc §4)
+- Implementing artwork fetchers — only the trait/path separation
+- New library types (anime, books, games) and their providers
+- Interactive match-disambiguation UI (deferred by MAR-024)
+- Re-enrichment scheduling / auto-trigger (still a distinct future task)
+
+### Acceptance criteria
+
+- [ ] Standard build/lint/fmt gate passes
+- [ ] Named tests: per-library-type precedence follows the configured order
+      (a custom order is respected), fall-through happens on `NotFound`/
+      empty only — not on `ProviderFailure`/`RateLimited` (MAR-024's test
+      preserved), a field-enricher adds `overview` without clobbering
+      match-provider fields, user-key override precedence (env > file >
+      default), iTunes search/fetch happy path via wiremock, Wikipedia
+      overview fallback fills a gap TMDb leaves empty, each new provider's
+      pacing is respected (concurrency test pattern from MAR-009's fix)
+- [ ] Config: `test_example_toml_structure` covers the new fields;
+      `MARINER_ENV_VARS` includes every new env var; `mariner.toml.example`
+      reflects every field (AGENTS.md config-field checklist)
+- [ ] Existing installs without the new config keys behave exactly as before
+      (gateway falls back to MAR-024 defaults)
+- [ ] `.agents/context.md` updated; `docs/architecture.md` precedence
+      paragraph replaced by the gateway; `docs/metadata-provider.md`
+      recommendation matrix updated to "shipped"
+
+### Key constraints from existing ADRs
+
+- ADR-005 (pluggable provider trait — gateway must stay additive; propose an
+  ADR amendment codifying the three-kind split)
+- ADR-006, ADR-013, ADR-014, ADR-016
+- ADR-012 (doc sync — each config/architecture change above has a doc
+  checklist item)
+
+### Dependencies
+
+- MAR-024 (enrichment pipeline + the precedence semantics being replaced)
+- MAR-002 (config layering: env var → file → default)
+- `docs/metadata-provider.md` (verified provider facts, limits, doc URLs)
+- MAR-007/008/009 wiremock test pattern for provider tests
+
+---
+
+- MAR-048: Web UI — library browsing
+- MAR-049: Web UI — playback
+- MAR-050: Web UI — admin/settings
+- MAR-051: Public API documentation for third-party clients
+- MAR-052: Chromecast casting support
+- MAR-053: Docker packaging
+- MAR-054: Single-binary build pipeline
+- MAR-055: Donation/support page setup
+- MAR-056: Contribution guidelines + open source licensing setup
+- MAR-057: Benchmark suite (scan speed, idle RAM) vs Jellyfin
 
 ## Done
 - MAR-001: Project scaffolding and repo structure
