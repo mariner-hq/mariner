@@ -1,6 +1,6 @@
 -- Initial schema: libraries, media_items, media_metadata, metadata_overrides, users
 --
--- Design notes (see .agent/decisions.md for full rationale):
+-- Design notes (see .agents/decisions.md for full rationale):
 --   * Foreign keys use ON DELETE RESTRICT — no silent cascading (ADR-011).
 --   * Manual edits are stored in metadata_overrides, not by overwriting provider
 --     values (no silent data loss).

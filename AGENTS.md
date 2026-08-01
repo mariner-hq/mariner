@@ -11,10 +11,11 @@ crates/
 migrations/     — sqlx migrations (SQLite schema)
 docs/
   benchmarks.md — scan-speed / idle-RAM results vs Jellyfin, updated per ADR-009
-.agent/
+.agents/
   context.md    — living codebase state, updated after every task
   decisions.md  — architecture decisions (ADRs), read before every task
   tasks.md      — task queue, the only file you update day-to-day
+  skills/       — reusable agent skills (e.g. quality-review)
 scripts/
   run.sh        — pre-flight automation + hands off to the agent
   verify.sh     — post-task verification gate
@@ -38,9 +39,9 @@ tricky (streaming protocol design, the transcoding pipeline, subtitle sync
 logic). This is configurable — see ADR-010.
 
 ## Before writing any code
-1. Read `.agent/context.md` — current codebase state
-2. Read `.agent/decisions.md` — architecture decisions, follow without exception
-3. Read `.agent/tasks.md` — identify the first pending task under `## Active`
+1. Read `.agents/context.md` — current codebase state
+2. Read `.agents/decisions.md` — architecture decisions, follow without exception
+3. Read `.agents/tasks.md` — identify the first pending task under `## Active`
 4. For any API/streaming/metadata task, check `docs/` for existing notes
    before inventing a protocol or provider shape
 5. Read `docs/architecture.md` if your task touches schema, scanning,
@@ -90,8 +91,8 @@ Run `bash scripts/verify.sh` after every change. Do not mark a task done
 until it passes.
 
 ## After completing a task
-- Update `.agent/context.md` with current state (terse, no bloat)
-- Mark the task done in `.agent/tasks.md`
+- Update `.agents/context.md` with current state (terse, no bloat)
+- Mark the task done in `.agents/tasks.md`
 - Sync all related documentation: `mariner.toml.example` for any new config
   fields, `docs/architecture.md` for any architecture-affecting change
   (see ADR-012 for the full checklist), `docs/benchmarks.md` for new

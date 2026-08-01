@@ -22,13 +22,13 @@ echo "OK - clean starting state"
 echo ""
 echo "Current active task:"
 echo "---"
-sed -n '/## Active/,/^## Backlog/p' .agent/tasks.md | head -40
+sed -n '/## Active/,/^## Backlog/p' .agents/tasks.md | head -40
 echo "---"
 echo ""
 
 echo "NOTE: The agent should be pointed at DeepSeek with model"
 echo  "'deepseek-v4-flash' (routine) or 'deepseek-v4-pro' (architectural)"
-echo "— see .agent/decisions.md ADR-010. Paste the active task above"
+echo "— see .agents/decisions.md ADR-010. Paste the active task above"
 echo "into the agent panel and drive it there."
 echo ""
 echo "When the agent finishes:"

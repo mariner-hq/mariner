@@ -110,7 +110,7 @@ clickable API reference (powered by Scalar).
 > (see MAR-025), so the API is fully open during development — only run it on
 > trusted networks.
 
-See `.agent/tasks.md` for what's built so far and what's next.
+See `.agents/tasks.md` for what's built so far and what's next.
 
 ## Benchmarking the scanner
 

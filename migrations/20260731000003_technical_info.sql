@@ -30,7 +30,7 @@
 --     its leftmost column (index discipline, 2026-07-30).
 --   * Probing is never inline during scanning (MAR-004/005) — it runs as a
 --     batched step of MAR-024's enrichment pipeline. See the MAR-021 design
---     decision in .agent/tasks.md.
+--     decision in .agents/tasks.md.
 
 CREATE TABLE IF NOT EXISTS media_technical_info (
     id                 INTEGER PRIMARY KEY AUTOINCREMENT,

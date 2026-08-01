@@ -139,7 +139,7 @@ impl ScannerService {
     /// This is the right constructor for benchmarks and one-shot CLI
     /// scans where no subscribers exist. For the HTTP server, use
     /// [`with_event_bus`](Self::with_event_bus) to share the bus
-    /// registered in [`AppState`].
+    /// registered in `AppState`.
     pub fn new(pool: SqlitePool) -> Self {
         Self {
             pool,
