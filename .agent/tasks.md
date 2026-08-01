@@ -6,60 +6,6 @@
 
 ## Backlog
 
-## MAR-022: Favorites / watchlist
-
-### Context
-
-The "+ Add to Watchlist" button on the Home Dashboard hero and the Movie
-Detail page — already designed, already prompted into Stitch — has no
-backing data.
-
-### Design decision
-
-**`user_favorites` uses `ON DELETE CASCADE` on both FKs, unlike
-`collections.owner_user_id`'s `RESTRICT`.** The reasoning is different
-from collections: a collection has its own identity worth preserving
-(a name, curated order) even if its owner is deleted, which is why
-MAR-016 chose RESTRICT. A favorite is not an independent entity — it's
-purely a marker with no identity of its own beyond the (user, item)
-pair — so cascading it away when either side disappears loses nothing
-worth preserving. Stated explicitly so the difference from collections'
-FK choice reads as deliberate, not inconsistent.
-
-### Description
-
-1. Additive migration: `user_favorites` (`user_id` FK `ON DELETE
-   CASCADE`, `media_item_id` FK `ON DELETE CASCADE`, `created_at`,
-   `UNIQUE(user_id, media_item_id)`).
-2. Repository module: `models/favorite.rs` — `add`, `remove` (idempotent),
-   `list_for_user`, `is_favorited`.
-
-### Out of scope
-
-- Any HTTP endpoint — future task
-
-### Acceptance criteria
-
-- [ ] Standard build/lint/fmt gate passes
-- [ ] Named tests: add a favorite, duplicate add is rejected (or is a
-      no-op — pick one and test it), remove is idempotent, list returns
-      only the given user's favorites, deleting the user or the media
-      item removes the favorite row without erroring (proving CASCADE)
-- [ ] `.agent/context.md` updated with the CASCADE-vs-collections'-RESTRICT
-      rationale above
-
-### Key constraints from existing ADRs
-
-- ADR-011: the CASCADE choice is deliberate and documented, contrasted
-  explicitly with MAR-016's RESTRICT
-- ADR-014, ADR-013
-
-### Dependencies
-
-- MAR-003
-
----
-
 ## MAR-023: Content rating field
 
 ### Context
@@ -264,3 +210,4 @@ deferred.
 - MAR-019: Genre taxonomy data model
 - MAR-020: Cast & crew data model
 - MAR-021: Probed technical/stream metadata (ffprobe)
+- MAR-022: Favorites / watchlist

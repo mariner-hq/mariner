@@ -1,6 +1,6 @@
 # Codebase Context
 
-Last updated: 2026-07-31
+Last updated: 2026-08-01
 
 ## Current state
 
@@ -188,6 +188,11 @@ blocking Must Fix and is a gate, not part of the weighted score.
 - No explicit per-table `media_item_id` index — the `UNIQUE(media_item_id, track_index)` indexes already have it as leftmost column (index discipline, 2026-07-30)
 - Probing runs as a batched step of MAR-024's enrichment pipeline — never inline during scanning (MAR-021 design decision; ffprobe is now a required host dependency)
 
+**`migrations/20260731000004_user_favorites.sql` (MAR-022):**
+- Table: `user_favorites` (id, user_id → users CASCADE, media_item_id → media_items CASCADE, created_at, UNIQUE(user_id, media_item_id))
+- **Both FKs CASCADE — deliberately different from `collections.owner_user_id`'s RESTRICT (MAR-016).** A collection has its own identity worth preserving (a name, a curated order) even if its owner is deleted, which is why MAR-016 chose RESTRICT. A favorite is not an independent entity — it's purely a marker with no identity of its own beyond the (user, item) pair — so cascading it away when either side disappears loses nothing worth preserving. Stated explicitly so the difference from collections' FK choice reads as deliberate, not inconsistent.
+- Explicit index `idx_user_favorites_media_item_id` on `(media_item_id)` — same reasoning as `idx_collection_items_media_item_id` (MAR-016): the UNIQUE(user_id, media_item_id) implicit index has user_id as its leftmost column, so it doesn't cover media_item_id-only lookups (reverse item→user queries, and the FK check scan when a media_item is deleted).
+
 ## Metadata providers (`crates/core/src/metadata/`)
 
 **`MetadataProvider` trait** (async_trait, Send + Sync): `search(query, media_type) -> Vec<ProviderSearchResult>`, `fetch_details(provider_id) -> ProviderMetadata`. Provider ID format encodes media type: `tmdb-movie-{id}`, `tvdb-tv-{id}`, `mb-music-{mbid}`.
@@ -216,6 +221,7 @@ Per **ADR-014**: each module owns its struct definition + all typed async functi
 | `metadata_override.rs` | `MetadataOverride`, `EffectiveMetadata` (title + 4 overridable fields + all non-overridable + has_overrides flag) | `apply_override`, `clear_override`, `effective_metadata`, `effective_metadata_batch` |
 | `user.rs` | `User` (password_hash: PHC/Argon2id) | `insert`, `find_by_id`, `find_by_username`, `update`, `delete` |
 | `collection.rs` | `Collection`, `NewCollection`, `CollectionItem`, `NewCollectionItem` | `insert`, `find_by_id`, `find_by_owner_id`, `update_name`, `delete`, `count_by_owner_id`, `add_item`, `remove_item`, `update_item_position`, `find_items_by_collection_id`, `count_items_by_collection_id`, `reorder_items` |
+| `favorite.rs` | `UserFavorite` | `add` (idempotent — a duplicate (user, item) pair returns the existing row via INSERT OR IGNORE, no error), `remove` (idempotent), `list_for_user` (newest first), `is_favorited` |
 | `tv_show.rs` | `TvShow`, `NewTvShow` | `insert`, `find_by_id`, `find_by_library_id`, `delete` |
 | `tv_season.rs` | `TvSeason`, `NewTvSeason` | `insert`, `find_by_id`, `find_by_show_id`, `delete` |
 | `artist.rs` | `Artist`, `NewArtist` | `insert`, `find_by_id`, `find_by_name`, `delete` |

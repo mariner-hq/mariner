@@ -8,6 +8,7 @@ pub mod album;
 pub mod artist;
 pub mod collection;
 pub mod error;
+pub mod favorite;
 pub mod genre;
 pub mod library;
 pub mod media_item;
@@ -23,6 +24,7 @@ pub use album::{Album, NewAlbum};
 pub use artist::{Artist, NewArtist};
 pub use collection::{Collection, CollectionItem, NewCollection, NewCollectionItem};
 pub use error::ModelError;
+pub use favorite::UserFavorite;
 pub use genre::{FindItemsByGenreParams, Genre, MediaItemGenre, NewGenre, NewMediaItemGenre};
 pub use library::{Library, LibraryType, NewLibrary};
 pub use media_item::{

@@ -162,6 +162,17 @@ erDiagram
         INTEGER updated_at
     }
 
+    USER_FAVORITES {
+        INTEGER id PK
+        INTEGER user_id FK
+        INTEGER media_item_id FK
+        INTEGER created_at
+        UNIQUE "(user_id, media_item_id)"
+    }
+
+    USERS ||--o{ USER_FAVORITES : "ON DELETE CASCADE"
+    MEDIA_ITEMS ||--o{ USER_FAVORITES : "ON DELETE CASCADE"
+
     LIBRARIES ||--o{ MEDIA_ITEMS : "ON DELETE RESTRICT"
     TV_SHOWS {
         INTEGER id PK
@@ -312,6 +323,7 @@ erDiagram
 - `ARTISTS` and `ALBUMS` are logical groupings populated by the enrichment pipeline (MAR-024), not by the scanner.
 - **Genres attach at the `media_item_id` level uniformly** (MAR-019), not at the show level for TV. The alternative (genre on `tv_shows.id` for TV + `media_item_id` for movies — a polymorphic join) was rejected because it branches every genre query on media type. The accepted trade-off is real redundancy (a show's genre duplicated across every episode row) for one uniform join path.
 - **CASCADE on join tables:** `collection_items` (MAR-016) and `media_item_genres` (MAR-019) use `ON DELETE CASCADE` — a deliberate exception to the RESTRICT-everywhere default. Losing a join-row when the parent or child is deleted is not meaningful data loss.
+- **Favorites/watchlist (MAR-022):** `user_favorites` is a pure (user, item) marker table backing the "+ Add to Watchlist" UI. Both FKs use `ON DELETE CASCADE` — deliberately different from `collections.owner_user_id`'s `RESTRICT` (MAR-016). A collection has its own identity worth preserving (a name, a curated order) even if its owner is deleted, which is why MAR-016 chose RESTRICT; a favorite is not an independent entity, so cascading it away when either side disappears loses nothing worth preserving. `UNIQUE(user_id, media_item_id)` prevents duplicate entries; `idx_user_favorites_media_item_id` covers reverse item→user lookups and the FK check scan on item deletion (the UNIQUE index has `user_id` as its leftmost column).
 - **Known simplification:** No disc-number support in v1. Multi-disc albums with colliding track numbers (two discs each with "track 1") are unhandled. No `UNIQUE(album_id, track_number)` constraint — would incorrectly reject multi-disc albums.
 - `media_items` stays the single source of truth for files — music tracks reuse the same table with `album_id`/`track_number` populated (MAR-018). No separate `tracks` table.
 - Compilation/various-artists albums are unhandled in v1.
@@ -598,7 +610,7 @@ crates/core/src/models/<name>/
 
 ```mermaid
 graph LR
-    subgraph "crates/core/src/models/ — 13 entity modules"
+    subgraph "crates/core/src/models/ — 14 entity modules"
         L[library/<br/>model.rs + repo.rs]
         MI[media_item/<br/>model.rs + repo.rs]
         MM[media_metadata/<br/>model.rs + repo.rs]
@@ -606,6 +618,7 @@ graph LR
         G[genre/<br/>model.rs + repo.rs]
         P[person/<br/>model.rs + repo.rs]
         C[collection/<br/>model.rs + repo.rs]
+        F[user_favorite/<br/>model.rs + repo.rs]
         TS[tv_show/<br/>model.rs + repo.rs]
         TSN[tv_season/<br/>model.rs + repo.rs]
         U[user/<br/>model.rs + repo.rs]
@@ -654,5 +667,6 @@ write SQL themselves and never reach into another table's module.
 | FTS5 full-text search | MAR-015 | v1 uses `LIKE '%query%'` substring matching |
 | Transcoding | MAR-028 | Phase 1 is direct-play only |
 | Collections/playlists | MAR-016 | Schema created, API endpoints deferred |
+| Favorites/watchlist | MAR-022 | Schema + repository created, API endpoints deferred |
 | Subtitle extraction | MAR-030/031 | Not yet scoped |
 | Idle RAM measurement | MAR-039 | Scanner throughput measured; RSS deferred |

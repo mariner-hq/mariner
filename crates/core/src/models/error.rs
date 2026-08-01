@@ -51,6 +51,10 @@ pub enum ModelError {
     #[error("user not found: {0}")]
     UserNotFound(String),
 
+    /// A user favorite (watchlist) entry for the given (user, item) pair was not found.
+    #[error("user favorite not found: {0}")]
+    UserFavoriteNotFound(String),
+
     /// The provided library type string is invalid.
     #[error("invalid library type: {0}")]
     InvalidLibraryType(String),
