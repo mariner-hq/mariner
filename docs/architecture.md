@@ -772,7 +772,7 @@ write SQL themselves and never reach into another table's module.
 | Authentication on all endpoints | MAR-033 | API is fully open — acceptable for trusted-network dev |
 | Automatic scan-on-startup | Not yet assigned | Fresh instance has empty DB until scan triggered externally (bench binary, future trigger-scan endpoint — blocked on the library↔path model, see `docs/api-endpoint-roadmap.md` §3) |
 | FTS5 full-text search | MAR-015 | v1 uses `LIKE '%query%'` substring matching |
-| Transcoding | MAR-028 | Direct-play (MAR-027) is the baseline; transcoding builds on it as a new feature, not a gap closure |
+| Transcoding | MAR-028 (shipped) | Software transcoding (ffmpeg) with capability-decision layer — direct play when compatible, transcode when not |
 | Content-rating normalization | MAR-034 | MAR-023 stores ratings verbatim (free text) — no cross-provider/region normalization |
 | Subtitle extraction | MAR-030/031 | Not yet scoped |
 | Idle RAM measurement | MAR-048 | Scanner throughput measured; RSS deferred |

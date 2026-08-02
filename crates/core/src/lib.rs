@@ -9,6 +9,7 @@ pub mod models;
 pub mod probe;
 pub mod scanner;
 pub mod services;
+pub mod transcode;
 pub mod util;
 
 pub use domain::{
@@ -19,7 +20,7 @@ pub use services::{
     EnrichmentReport, EnrichmentService, GenreService, GenreWithCount, LibraryService,
     LibraryWithCount, PaginatedItemsResult, ParseRangeResult, PersonService, PersonWithCount,
     PlaybackService, PositionUpdate, SearchService, ServiceError, StreamError, StreamMetadata,
-    StreamService,
+    StreamService, TranscodeProfile, TranscodeService,
 };
 
 /// Shared test helpers — in-memory SQLite pool with migrations, `now_secs()`, etc.

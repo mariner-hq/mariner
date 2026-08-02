@@ -30,6 +30,8 @@ dependencies = [
  "anyhow",
  "async-trait",
  "axum",
+ "bytes",
+ "futures",
  "http-body-util",
  "mariner-core",
  "serde",

@@ -12,7 +12,9 @@ use mariner_core::config::ConfigError;
 use mariner_core::metadata::ProviderError;
 use mariner_core::models::ModelError;
 use mariner_core::scanner::ScanError;
+use mariner_core::services::transcode::TranscodeServiceError;
 use mariner_core::services::{ServiceError, StreamError};
+use mariner_core::transcode::TranscodeError;
 use serde::Serialize;
 use thiserror::Error;
 use utoipa::ToSchema;
@@ -99,6 +101,22 @@ impl From<StreamError> for ApiError {
                 ApiError::Model(ModelError::MediaItemNotFound(e.to_string()))
             }
             StreamError::DatabaseError(_) => ApiError::Internal(e.to_string()),
+        }
+    }
+}
+
+impl From<TranscodeServiceError> for ApiError {
+    fn from(e: TranscodeServiceError) -> Self {
+        match e {
+            TranscodeServiceError::Runner(inner) => match inner {
+                TranscodeError::TranscoderNotFound(_) | TranscodeError::SpawnError(_) => {
+                    ApiError::Internal(inner.to_string())
+                }
+                TranscodeError::TranscodeFailed { .. } => ApiError::Internal(inner.to_string()),
+            },
+            TranscodeServiceError::UnsupportedTarget(msg) => {
+                ApiError::UnprocessableEntity(format!("unsupported transcode target: {msg}"))
+            }
         }
     }
 }

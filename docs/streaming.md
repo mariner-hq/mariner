@@ -403,9 +403,10 @@ doesn't do FS I/O.
 
 ## 12. Test Plan
 
-### 12.1 `StreamService` unit tests (`crates/core/src/services/stream.rs`, `#[cfg(test)]`)
+### 10.1 `TranscodeService` unit tests (`crates/core/src/services/transcode.rs`, `#[cfg(test)]`)
 
-Requires: `test-utils` feature + seeded in-memory SQLite pool.
+Requires: `test-utils` feature + seeded in-memory DB (for probe data).
+The runner is injected as a `StubTranscodeRunner` so no real ffmpeg is needed.
 
 | # | Test name | What it verifies |
 |---|---|---|
@@ -570,3 +571,529 @@ The capability-negotiation layer (MAR-028) will wrap this endpoint:
 | Include HEAD request support? | **Yes** — same headers as GET, no body |
 | Include `Content-Disposition: inline`? | **Yes** — with `filename` parameter from basename |
 | Use `tokio_util::io::ReaderStream`? | **Yes** — added as api crate dependency |
+
+---
+
+# MAR-028: Software Transcoding (ffmpeg) — Implementation Plan
+
+Last updated: 2026-08-02
+
+---
+
+## 1. Overview
+
+MAR-027 serves raw bytes unconditionally. MAR-028 adds the capability-decision
+layer: when a client sends a target profile (e.g. "I need h264+aac in mp4"),
+the handler compares the probed source format against that profile. If
+compatible → direct play (MAR-027 path). If incompatible → spawn ffmpeg,
+transcode in real-time, and stream stdout as the HTTP response body.
+
+Backward compatibility: clients that do NOT send a profile get direct play
+(the existing MAR-027 behavior). Clients that DO send a profile get the
+decision layer.
+
+---
+
+## 2. Architecture
+
+```
+┌──────────────────────────────────────────────────────────────────┐
+│  api/routes/stream.rs  (modified)                                 │
+│  GET /api/v1/items/:id/stream?container=X&video_codec=Y&audio_codec=Z │
+│                                                                   │
+│  1. resolve_metadata(item_id) → StreamMetadata + probe data       │
+│  2. Parse optional transcode profile from query params            │
+│  3. IF profile present:                                           │
+│       can_direct_play(source_probe, client_profile)?               │
+│         YES → direct play (existing MAR-027 path)                 │
+│         NO  → transcode via TranscodeService                      │
+│     ELSE: direct play (existing behavior, backward compatible)    │
+│  4. Direct play: open file, seek, stream (unchanged)              │
+│  5. Transcode: spawn ffmpeg, pipe stdout → chunked 200 response   │
+└──────────────────┬───────────────────────────────────────────────┘
+                   │
+┌──────────────────▼───────────────────────────────────────────────┐
+│  core/services/transcode.rs  —  TranscodeService (ADR-027)        │
+│                                                                   │
+│  can_direct_play(source, profile) -> bool  (pure, static)         │
+│    ├─ Container match (comma-split probe vs profile)              │
+│    ├─ Video codec match (case-insensitive)                        │
+│    └─ Audio codec match (case-insensitive)                        │
+│                                                                   │
+│  start_transcode(input, profile) -> TranscodeSession              │
+│    └─ Delegates to TranscodeRunner trait (testable)              │
+│                                                                   │
+│  TranscodeRunner trait (async_trait, Send + Sync)                 │
+│    └─ FfmpegRunner: spawns ffmpeg, returns stdout stream          │
+│                                                                   │
+│  TranscodeSession                                                 │
+│    ├─ Holds tokio::process::Child (killed on Drop)               │
+│    └─ Provides stdout as async byte stream                       │
+└──────────────────────────────────────────────────────────────────┘
+```
+
+### Layer responsibilities
+
+| Layer | Owns | Does NOT own |
+|---|---|---|
+| `crates/core/src/transcode.rs` | Runner trait, subprocess spawning, process lifecycle, error types (mirrors `probe.rs`) | Decision logic, codec/container mappings |
+| `TranscodeService` (core) | Decision logic, ffmpeg flag construction, codec/container mappings | HTTP headers, response body construction |
+| Handler (api) | Query-param parsing, orchestrating direct-play vs transcode, wrapping stdout in HTTP body | Codec comparison, ffmpeg flags |
+
+---
+
+## 3. New Types
+
+### 3.1 `TranscodeProfile` (core/services/transcode.rs)
+
+```rust
+/// A client's requested output format — "what one container+codec combo
+/// do you want" (v1 design decision: single profile, not a matrix).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct TranscodeProfile {
+    /// Target container, e.g. "mp4", "webm", "mkv".
+    pub container: String,
+    /// Target video codec, e.g. "h264", "h265", "vp9".
+    /// `None` for audio-only streams.
+    pub video_codec: Option<String>,
+    /// Target audio codec, e.g. "aac", "mp3", "opus".
+    /// `None` for video-only streams.
+    pub audio_codec: Option<String>,
+}
+```
+
+### 3.2 `TranscodeError` (core/services/transcode.rs)
+
+```rust
+#[derive(Error, Debug, Clone, PartialEq, Eq)]
+pub enum TranscodeError {
+    /// ffmpeg executable not on PATH.
+    #[error("transcoder not found: {0}")]
+    TranscoderNotFound(String),
+
+    /// ffmpeg exited with a non-zero status.
+    #[error("transcode failed (exit {status}): {stderr}")]
+    TranscodeFailed { status: String, stderr: String },
+
+    /// ffmpeg could not be spawned (I/O error).
+    #[error("failed to spawn transcoder: {0}")]
+    SpawnError(String),
+
+    /// The target profile specifies a codec/container combination that
+    /// we don't have a mapping for.
+    #[error("unsupported transcode target: {0}")]
+    UnsupportedTarget(String),
+}
+```
+
+### 3.3 `TranscodeSession` + `TranscodeStream` (core/transcode.rs)
+
+```rust
+/// A running ffmpeg process streaming transcoded output.
+///
+/// The child process is killed when the session is dropped. The handler
+/// wraps both the session and its stdout in a [`TranscodeStream`] that
+/// implements [`futures::Stream`] — when the HTTP body stream is dropped
+/// (client disconnects or the stream finishes), `TranscodeStream` is
+/// dropped, `TranscodeSession` is dropped, and ffmpeg is killed.
+pub struct TranscodeSession {
+    child: tokio::process::Child,
+}
+
+impl TranscodeSession {
+    /// Take stdout WITHOUT consuming the session. The session must be kept
+    /// alive while the returned stdout is read — dropping the session kills
+    /// the child. `into_stdout(self)` would drop the session immediately
+    /// and kill ffmpeg before any bytes are streamed.
+    pub fn take_stdout(&mut self) -> tokio::process::ChildStdout {
+        self.child.stdout.take()
+            .expect("stdout was piped at spawn time")
+    }
+}
+
+impl Drop for TranscodeSession {
+    fn drop(&mut self) {
+        let _ = self.child.start_kill();
+    }
+}
+
+/// Wraps a transcode session + its stdout stream so the session lives
+/// as long as the stream is being read. Implements [`futures::Stream`]
+/// by delegating to the inner [`ReaderStream`].
+///
+/// On drop: the session is dropped → `TranscodeSession::Drop` →
+/// `child.start_kill()` → ffmpeg killed. No orphan processes.
+struct TranscodeStream {
+    _session: TranscodeSession,
+    stdout: ReaderStream<tokio::process::ChildStdout>,
+}
+
+impl futures::Stream for TranscodeStream {
+    type Item = Result<bytes::Bytes, std::io::Error>;
+
+    fn poll_next(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<Self::Item>> {
+        std::pin::Pin::new(&mut self.stdout).poll_next(cx)
+    }
+}
+```
+
+### 3.4 `TranscodeRunner` trait (core/services/transcode.rs)
+
+```rust
+/// Runs a transcode subprocess — injectable for testing.
+/// Same pattern as [`ProbeRunner`](crate::probe::ProbeRunner).
+#[async_trait]
+pub trait TranscodeRunner: Send + Sync {
+    /// Spawn a transcode for `input` targeting `profile`.
+    async fn run(
+        &self,
+        input: &Path,
+        profile: &TranscodeProfile,
+    ) -> Result<TranscodeSession, TranscodeError>;
+}
+```
+
+---
+
+## 4. Decision Logic (`TranscodeService::can_direct_play`)
+
+### Matching rules
+
+| Field | Source (probe) | Client profile | Match rule |
+|---|---|---|---|
+| Container | `format.format_name` (comma-sep, e.g. "matroska,webm") | Single container (e.g. "mp4") | Split source on comma; any token == profile (case-insensitive) |
+| Video codec | `video_codec` (e.g. "h264") | `video_codec` (e.g. "h264") | Exact match, case-insensitive. If source has no video and profile has no video → match. If one has video and the other doesn't → no match. |
+| Audio codec | `audio_codec` (e.g. "aac") | `audio_codec` (e.g. "aac") | Same rule as video codec. |
+
+### Special cases
+
+| Scenario | Result |
+|---|---|
+| No probe data (`media_technical_info` absent) + profile present | Direct play (can't compare codecs — safest fallback. We can't transcode because we don't know the source codecs to construct ffmpeg flags) |
+| Source is audio-only (no video codec), profile has video codec | No match → transcode |
+| Source has video, profile is audio-only | No match → transcode |
+| Source container is empty string or None | No container match → transcode |
+
+### Function signature
+
+```rust
+impl TranscodeService {
+    /// Decide whether the probed source can be served directly to a client
+    /// that only supports `profile`.
+    pub fn can_direct_play(
+        source: Option<&MediaTechnicalInfo>,
+        profile: &TranscodeProfile,
+    ) -> bool
+}
+```
+
+---
+
+## 5. ffmpeg Invocation
+
+### Command construction
+
+Explicit argument vector, no shell interpolation (same safety rule as probe.rs):
+
+```rust
+tokio::process::Command::new("ffmpeg")
+    .arg("-hide_banner")
+    .arg("-loglevel").arg("error")
+    .arg("-i").arg(input_path)
+    .arg("-c:v").arg(video_encoder)    // omitted if source has no video
+    .arg("-c:a").arg(audio_encoder)    // omitted if source has no audio
+    .arg("-f").arg(container)
+    .arg("-movflags").arg("frag_keyframe+empty_moov")  // MP4 streaming
+    .arg("pipe:1")
+    .stdin(std::process::Stdio::null())
+    .stdout(std::process::Stdio::piped())
+    .stderr(std::process::Stdio::piped())
+    .kill_on_drop(true)
+    .spawn()
+```
+
+### Encoder mapping (profile → ffmpeg encoder name)
+
+| Profile video_codec | ffmpeg `-c:v` |
+|---|---|
+| `"h264"` | `libx264` |
+| `"h265"` / `"hevc"` | `libx265` |
+| `"vp9"` | `libvpx-vp9` |
+| `"vp8"` | `libvpx` |
+| `"av1"` | `libaom-av1` |
+
+| Profile audio_codec | ffmpeg `-c:a` |
+|---|---|
+| `"aac"` | `aac` |
+| `"mp3"` | `libmp3lame` |
+| `"opus"` | `libopus` |
+| `"vorbis"` | `libvorbis` |
+| `"flac"` | `flac` |
+
+### Container flags
+
+| Profile container | ffmpeg `-f` | Extra flags |
+|---|---|---|
+| `"mp4"` | `mp4` | `-movflags frag_keyframe+empty_moov` (streamable) |
+| `"webm"` | `webm` | — |
+| `"mkv"` | `matroska` | — |
+| `"ogg"` | `ogg` | — |
+
+### Audio-only / video-only
+
+- If source has no video stream → omit `-c:v` entirely
+- If source has no audio stream → omit `-c:a` entirely
+- ffmpeg handles this gracefully
+
+---
+
+## 6. Handler Modifications
+
+### Query parameters (new, optional)
+
+```
+GET /api/v1/items/:id/stream?container=mp4&video_codec=h264&audio_codec=aac
+```
+
+All three are optional. When absent, the handler behaves exactly as MAR-027.
+When present, they form a `TranscodeProfile` and the decision layer activates.
+
+### Modified handler flow
+
+```
+1. resolve_metadata(item_id) → StreamMetadata (unchanged, no new fields)
+2. Check file exists: tokio::fs::metadata(path) → 404 if missing
+3. Create session + publish event (GET only) — UNIFIED, before decision
+4. Parse optional ?container=&video_codec=&audio_codec= from query
+5. IF profile present:
+     a. Fetch MediaTechnicalInfo from DB (conditional, one extra query)
+     b. can_direct_play(Some(&tech_info), profile)?
+        YES → direct play (steps 6-7 below)
+        NO  → transcode (step 8)
+   ELSE:
+     direct play (steps 6-7 below, backward compatible)
+6. [Direct play] Open file, get real file size
+7. [Direct play] Parse Range → build 200/206/416 response (unchanged MAR-027)
+8. [Transcode]
+   a. Spawn ffmpeg via TranscodeService::start_transcode → TranscodeSession
+   b. Wrap session + stdout in TranscodeStream
+   c. Build 200 chunked response, Content-Type from target profile
+   d. Body: Body::from_stream(transcode_stream)
+```
+
+This flow:
+- **Unifies session creation** before the decision (no duplication between
+  direct-play and transcode branches)
+- **Preserves MAR-027 backward compatibility** — no profile → exact same
+  path as today
+- **Checks file existence once** via `tokio::fs::metadata` before session
+  creation (404 if missing, for both paths)
+
+### Why NOT extend `StreamMetadata`
+
+The plan initially proposed adding `video_codec` and `audio_codec` to
+`StreamMetadata`. But `can_direct_play` also needs the raw `container`
+string (e.g. `"matroska,webm"`) for comma-split matching — not the
+resolved MIME that `StreamMetadata.content_type` holds. Adding all three
+fields would just recreate `MediaTechnicalInfo` inside `StreamMetadata`.
+
+**Instead:** fetch `MediaTechnicalInfo` conditionally, only when a profile
+is present. One extra DB query per transcode request is negligible next to
+the ffmpeg spawn that typically follows. `StreamMetadata` stays unchanged.
+
+### Transcode response
+
+```
+HTTP/1.1 200 OK
+Content-Type: video/mp4
+Transfer-Encoding: chunked
+Accept-Ranges: none
+Content-Disposition: inline; filename="movie.mp4"
+```
+
+- No `Content-Length` (output size is unknown ahead of time)
+- `Accept-Ranges: none` (Range requests not supported for transcoded output in v1)
+- Body: ffmpeg stdout stream, killed on client disconnect via `TranscodeSession::Drop`
+
+---
+
+## 7. Files to Create
+
+| File | Purpose |
+|---|---|
+| `crates/core/src/transcode.rs` | `TranscodeRunner` trait, `FfmpegRunner`, `StubTranscodeRunner`, `TranscodeSession`, `TranscodeError` — mirrors `probe.rs` pattern |
+| `crates/core/src/services/transcode.rs` | `TranscodeService` (ADR-027), `TranscodeProfile`, `can_direct_play()`, encoder/container mappings, `start_transcode()` delegation |
+
+## 8. Files to Modify
+
+| File | Changes |
+|---|---|
+| `crates/core/src/lib.rs` | Add `pub mod transcode;` |
+| `crates/core/src/services/mod.rs` | Add `pub mod transcode;` + re-exports |All review fixes applied and verified. Summary of changes from the review:
+
+| # | Issue | Fix |
+|---|---|---|
+| 🔴 | HEAD Content-Length: 0 | Hoisted `tokio::fs::metadata` before the GET block — `file_size` now available for both HEAD and GET. Updated HEAD test to assert exact `"1024"`. |
+| 🟡 | FS errors all → 404 | Match on `ErrorKind::NotFound` (404 with no path leak) vs other errors (500 + logged). |
+| 🟡 | Double `metadata` call | Single `metadata` call, result saved and reused for both existence check and file size. |
+| 🟡 | Plan 502 vs actual 500 | Updated plan's error table: 500 with rationale (ffmpeg is a processor, not a gateway). |
+| 🟡 | Missing docs | `.agents/context.md`: TranscodeService in service layer, query params on router table. `docs/architecture.md` §11: transcoding marked shipped. |
+| 🟡 | DB probe error swallowed | `tracing::warn!` on failed probe fetch instead of silent `.unwrap_or(None)`. |
+| 🟢 | `.expect()` no comment | Added `// Trivially safe: stdout is piped at spawn time` comment. |
+
+652 tests, clippy `-D warnings`, `bash scripts/verify.sh` — all green.
+| `crates/core/src/lib.rs` | Add transcode types to `pub use services::` |
+| `crates/api/src/routes/stream.rs` | Add query-param parsing, `can_direct_play` call, transcode path with ffmpeg stdout streaming; add `TranscodeService` extraction |
+| `crates/api/src/lib.rs` | Add `transcode_service: TranscodeService` to `AppState` + `FromRef` impl |
+| `crates/api/src/error.rs` | Add `From<TranscodeError> for ApiError` mapping |
+| `.agents/context.md` | Router table: mark profile params; service layer: TranscodeService; events (none new for MAR-028) |
+| `docs/architecture.md` | §5 Request Lifecycle: add transcode flow branch |
+| `docs/api-endpoint-roadmap.md` | Mark transcoding as shipped |
+
+---
+
+## 9. Error Mapping
+
+| `TranscodeError` | HTTP | `code` |
+|---|---|---|
+| `TranscoderNotFound` | 500 | `internal_server_error` |
+| `TranscodeFailed` | 500 | `internal_server_error` (ffmpeg is a processing step, not an upstream gateway — 502 reserved for external provider failures) |
+| `SpawnError` | 500 | `internal_server_error` |
+| `UnsupportedTarget` | 422 | `unprocessable_entity` (client asked for an unsupported codec) |
+
+---
+
+## 10. Test Plan
+
+### 10.1 `TranscodeService` unit tests (`crates/core/src/services/transcode.rs`, `#[cfg(test)]`)
+
+| # | Test | What it verifies |
+|---|---|---|
+| 1 | `can_direct_play_exact_match` | Source h264+aac in mp4, profile h264+aac in mp4 → true |
+| 2 | `can_direct_play_container_mismatch` | Source in mkv, profile wants mp4 → false |
+| 3 | `can_direct_play_video_codec_mismatch` | Source h265, profile wants h264 → false |
+| 4 | `can_direct_play_audio_codec_mismatch` | Source ac3, profile wants aac → false |
+| 5 | `can_direct_play_case_insensitive` | Source H264+AAC, profile h264+aac → true |
+| 6 | `can_direct_play_container_comma_split` | Source "matroska,webm", profile "webm" → true |
+| 7 | `can_direct_play_no_probe_data` | Source None → true (fall back to direct play) |
+| 8 | `can_direct_play_audio_only_source_video_profile` | No video in source, profile wants video → false |
+| 9 | `can_direct_play_video_only_source_audio_profile` | No audio in source, profile wants audio → false |
+| 10 | `can_direct_play_audio_only_match` | Source aac in m4a, profile aac in m4a, both no video → true |
+| 11 | `encoder_mapping_h264` | Profile h264 → ffmpeg `-c:v libx264` |
+| 12 | `encoder_mapping_vp9` | Profile vp9 → ffmpeg `-c:v libvpx-vp9` |
+| 13 | `encoder_mapping_unknown_video_codec` | Unknown codec → `UnsupportedTarget` |
+| 14 | `container_mapping_mp4` | MP4 target includes `-movflags frag_keyframe+empty_moov` |
+
+### 10.2 `FfmpegRunner` tests
+
+| # | Test | What it verifies |
+|---|---|---|
+| 15 | `ffmpeg_not_found` | ffmpeg not on PATH → `TranscoderNotFound` |
+| 16 | `transcode_successful` | Valid input file → process spawns, stdout is readable |
+| 17 | `transcode_bad_input` | Non-media file → ffmpeg exits non-zero → `TranscodeFailed` |
+
+Note: Tests 16-17 require `ffmpeg` on PATH (or a stub binary). Follow the
+same injection pattern as probe.rs: `TranscodeRunner` trait with a stub
+implementation for CI.
+
+### 10.3 Handler integration tests (`crates/api/src/routes/stream.rs`)
+
+| # | Test | What it verifies |
+|---|---|---|
+| 18 | `no_profile_direct_plays` | No query params → direct play (MAR-027 behavior preserved) |
+| 19 | `compatible_profile_direct_plays` | mp4+h264+aac profile + mp4+h264+aac source → 200 direct play, no ffmpeg spawned |
+| 20 | `incompatible_profile_transcodes` | webm+vp9+opus profile + mp4+h264+aac source → 200 transcode, chunked body |
+| 21 | `no_probe_data_direct_plays` | No technical_info, profile present → direct play (safe fallback) |
+| 22 | `transcode_content_type_from_profile` | Profile mp4 → Content-Type: video/mp4 |
+| 23 | `transcode_accept_ranges_none` | Transcode response → `Accept-Ranges: none` |
+| 24 | `transcode_no_content_length` | Transcode response → no Content-Length header |
+| 25 | `ffmpeg_failure_surfaces_error` | Bad input → 502 Bad Gateway (not hung request) |
+| 26 | `transcode_creates_playback_session` | Transcode GET → playback_state row created (same as direct play) |
+| 27 | `client_disconnect_kills_ffmpeg` | Abort the request mid-stream → ffmpeg process is killed |
+
+### 10.4 `TranscodeService::start_session` tests (playback.rs extended)
+
+| # | Test | What it verifies |
+|---|---|---|
+| 28 | `start_session_via_transcode` | Session created during transcode flow (already tested in integration test 26) |
+
+---
+
+## 11. Edge Cases — Complete Audit
+
+| # | Scenario | Expected |
+|---|---|---|
+| E1 | No probe data + profile present | Direct play (safe fallback) |
+| E2 | ffmpeg not installed | `TranscoderNotFound` → 500 |
+| E3 | Client disconnects mid-transcode | `TranscodeSession::Drop` kills ffmpeg, no orphan process |
+| E4 | ffmpeg exits with error mid-stream | Stream ends early; client sees truncated response (acceptable v1) |
+| E5 | Transcode of audio-only file (flac) | No `-c:v`, only `-c:a` |
+| E6 | Transcode of video-only file (no audio track) | No `-c:a`, only `-c:v` |
+| E7 | Range header with transcode | Ignored — transcode always serves full file in v1 |
+| E8 | HEAD request with transcode | Same as direct play HEAD — 200 with Content-Type, no body, no session |
+| E9 | Unicode file path | Same handling as direct play — tokio handles OS paths |
+| E10 | Concurrent transcodes | Each gets its own ffmpeg process (process-per-request) |
+| E11 | Transcode to same container as source but different codec | Still transcodes — container match alone isn't enough; all three fields must match |
+| E12 | Empty container in profile | Treated as no-match → transcode |
+| E13 | Source has subtitle streams | Subtitle streams ignored by ffmpeg default (no `-map` flags) — correct v1 behavior |
+| E14 | Profile with codec we don't support (e.g. "prores") | `UnsupportedTarget` → 422 |
+
+---
+
+## 12. ADR Compliance
+
+| ADR | Requirement | How we comply |
+|---|---|---|
+| ADR-002 | Axum/tokio — streaming response body | `Body::from_stream` wrapping ffmpeg stdout via `ReaderStream` |
+| ADR-006 | thiserror in core, no unwrap | `TranscodeError` is thiserror-derived; `ChildStdout::take().expect()` is the only expect (trivially safe — stdout is piped at spawn) |
+| ADR-012 | Documentation sync | `docs/architecture.md` updated with transcode flow |
+| ADR-013 | Testing mandatory | 28 named tests across service + handler |
+| ADR-014 | No SQL outside models/ | `TranscodeService` has no DB access (pure compute service) |
+| ADR-016 | Blocking in spawn_blocking | `tokio::process::Command` is async; streaming via `ReaderStream` is async |
+| ADR-017 | DTOs in dto modules | No new DTOs — streaming returns raw bytes |
+| ADR-021 | Dependency direction | core → no HTTP; handler → core services |
+| ADR-022 | Business logic in services | Decision logic + ffmpeg flags in `TranscodeService`; handler only parses query params + builds HTTP response |
+| ADR-025 | Domain events | None new — `StreamStarted` already published (same session path) |
+| ADR-027 | One capability per service | `TranscodeService`: one capability (software transcoding) |
+
+---
+
+## 13. Verification
+
+```bash
+cargo fmt --all
+cargo check --workspace --all-targets
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+bash scripts/verify.sh
+bash scripts/critic.sh
+```
+
+---
+
+## 14. Future Seams (for MAR-029 — NVENC)
+
+- **Runner trait:** `TranscodeRunner` is the injection point. MAR-029 adds an
+  `NvencRunner` that implements the same trait with `-c:v h264_nvenc` instead
+  of `-c:v libx264`.
+- **Startup detection:** MAR-029 will probe `ffmpeg -encoders | grep nvenc` at
+  `AppState` construction time and select the runner accordingly.
+- **Fallback chain:** If `NvencRunner::run` fails at runtime, the
+  `TranscodeService` can catch the error and retry with the software runner —
+  a transparent degradation that the handler never sees.
+
+---
+
+## 15. Open Questions — Resolved
+
+| Question | Decision |
+|---|---|
+| Profile format? | Three optional query params: `?container=&video_codec=&audio_codec=` |
+| What if no probe data? | Direct play (safe fallback — can't compare, can't say incompatible) |
+| Range support during transcode? | Deferred to v2 — transcode serves full file only |
+| Kill ffmpeg on disconnect? | Yes — `TranscodeSession::Drop` calls `start_kill()` |
+| Extend `StreamMetadata` vs separate query? | Extend `StreamMetadata` with `video_codec` + `audio_codec` |
+| Transcode `Content-Type`? | From target profile container (e.g. `video/mp4`) |

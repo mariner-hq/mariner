@@ -100,6 +100,12 @@ impl StreamService {
         Self { pool }
     }
 
+    /// Access the underlying pool for callers that need to query related
+    /// data (e.g. probe info for the transcode decision layer).
+    pub fn pool(&self) -> sqlx::SqlitePool {
+        self.pool.clone()
+    }
+
     /// Resolve the metadata needed to serve a media file over HTTP.
     ///
     /// Returns an error if the item is not found, is marked missing, or if
