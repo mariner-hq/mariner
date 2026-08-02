@@ -4,66 +4,6 @@
 
 ## Backlog
 
-## MAR-029: Hardware transcoding (NVENC)
-
-### Context
-
-GPU-accelerated transcoding as an upgrade path over MAR-028's
-CPU-based ffmpeg transcoding, motivated by the user's RTX 5090 making
-NVENC a practical option worth building for.
-
-### Description
-
-1. Runtime detection of NVENC availability via ffmpeg's own
-   encoder-listing at server startup (not per-request probing).
-2. Alternate ffmpeg invocation path using `-c:v h264_nvenc` (or
-   equivalent) in place of the software encoder, reusing the same
-   subprocess-lifecycle and streaming-response plumbing built in
-   MAR-028.
-3. Fallback behavior: if NVENC is unavailable at startup, or a
-   hardware-path transcode fails at runtime, falls back to MAR-028's
-   software path rather than failing the request outright.
-
-### Design decisions — stated explicitly
-
-- **Startup-time detection, not per-request.** Whether hardware
-  transcoding is available is treated as a server capability, checked
-  once and cached, not re-probed on every stream request.
-- **Software transcoding remains the default/fallback**, not replaced.
-  Hardware is an opt-in-by-availability upgrade; if it's unavailable or
-  errors, the system degrades to MAR-028 rather than surfacing an error
-  to the user.
-- **NVENC only in v1 — no AMD (AMF) or Intel (QuickSync) support.**
-  Explicitly flagged as a scope limitation rather than something
-  silently unhandled, given the reference hardware is an NVIDIA GPU.
-
-### Out of scope
-
-- AMD/Intel hardware encoders
-- Hardware-accelerated decoding (only encode path covered here)
-- Per-request hardware-vs-software preference override by the client
-
-### Acceptance criteria
-
-- [ ] Standard build/lint/fmt gate passes
-- [ ] Named tests: NVENC-available startup state routes transcode
-      requests to the hardware path, NVENC-unavailable startup state
-      routes to MAR-028's software path automatically, a simulated
-      runtime hardware-path failure falls back to software rather than
-      erroring the request
-- [ ] `.agents/context.md` updated noting NVENC-only scope and the
-      fallback-to-software behavior
-
-### Key constraints from existing ADRs
-
-- ADR-002, ADR-006, ADR-012, ADR-013, ADR-014
-
-### Dependencies
-
-- MAR-028 (subprocess plumbing and fallback target)
-
----
-
 ## MAR-030: Subtitle extraction
 
 ### Context
@@ -761,3 +701,4 @@ keyless providers.
 - MAR-026: Smart playlists (rules + read-time evaluation + full CRUD and evaluation endpoints)
 - MAR-027: Direct play streaming
 - MAR-028: Software transcoding (ffmpeg)
+- MAR-029: Hardware transcoding (NVENC)
