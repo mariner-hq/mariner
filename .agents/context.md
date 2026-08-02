@@ -91,15 +91,20 @@ idempotent duplicate adds), `FavoriteService` (watchlist, idempotent toggles),
 `ShowService` (shows → seasons → episodes), `MusicService` (artists → albums →
 tracks), **`StreamService`** (MAR-027 — direct-play streaming: item lookup,
 missing-file guard, content-type resolution via extension-then-probe-then-octet
-fallback, RFC 7233 Range-header parsing; file I/O stays in the API handler).
+fallback, RFC 7233 Range-header parsing; file I/O stays in the API handler),
+and **`TranscodeService`** (MAR-028 — software transcoding: capability-decision
+layer comparing probed source codecs against a client's target profile;
+ffmpeg subprocess orchestration via injectable `TranscodeRunner` trait;
+real-time stdout streaming with kill-on-disconnect via `TranscodeSession::Drop`).
 `BrowseService` gained `get_technical_info` and `get_items_in_order`;
 the shared `enrich_items` helper now batch-stamps `favorited` on every listing
 via `favorite::find_favorited_item_ids` (one bounded `IN` query per page for
 the default owner).
 `ServiceError` wraps `ModelError`, `ProviderError`, and `EnrichmentError`.
 `AppState` holds one service per capability; handlers extract via `FromRef`
-(including `PlaybackService`, `StreamService`, and `Option<EnrichmentService>` —
-the latter is `None` until `with_enrichment` is called).
+(including `PlaybackService`, `StreamService`, `TranscodeService`, and
+`Option<EnrichmentService>` — the latter is `None` until `with_enrichment` is
+called).
 
 **Technical probing (MAR-021, 2026-08-01):** `crates/core/src/probe.rs` —
 `probe_file(path)` shells out to `ffprobe` with explicit argument vectors (no
@@ -515,7 +520,7 @@ Three-layer precedence: (1) hardcoded defaults → (2) optional `mariner.toml` �
 | `/api/v1` | `/continue-watching` | GET | `routes::playback::get_continue_watching` | `playback` |
 | `/api/v1` | `/items/{id}/next-up` | GET | `routes::playback::get_next_up` | `playback` |
 | `/api/v1` | `/items/{id}/enrich` | POST | `routes::enrichment::enrich_item` | `enrichment` |
-| `/api/v1` | `/items/{id}/stream` | GET / HEAD | `routes::stream::stream_item` | `streaming` |
+| `/api/v1` | `/items/{id}/stream` | GET / HEAD | `routes::stream::stream_item` | `streaming` (optional `?container=&video_codec=&audio_codec=` for MAR-028 decision layer) |
 
 **Routing convention (2026-08-02):** every resource module exposes its own
 `pub fn router()` registering full `/api/v1/...` paths; `routes/mod.rs`

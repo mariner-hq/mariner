@@ -29,7 +29,7 @@ use mariner_core::events::EventBus;
 use mariner_core::services::{
     BrowseService, CollectionService, EnrichmentService, FavoriteService, GenreService,
     LibraryService, MusicService, OverrideService, PersonService, PlaybackService, SearchService,
-    ShowService, SmartPlaylistService, StreamService,
+    ShowService, SmartPlaylistService, StreamService, TranscodeService,
 };
 use sqlx::SqlitePool;
 use std::net::SocketAddr;
@@ -199,6 +199,8 @@ pub struct AppState {
     pub playback_service: PlaybackService,
     /// Direct-play streaming (MAR-027): item lookup, content-type, range parsing.
     pub stream_service: StreamService,
+    /// Software transcoding (MAR-028): capability decision, ffmpeg orchestration.
+    pub transcode_service: TranscodeService,
     /// Metadata enrichment (MAR-024). Optional — set via [`AppState::with_enrichment`].
     pub enrichment_service: Option<EnrichmentService>,
     /// In-process domain-event bus. Subscribers are registered in
@@ -228,6 +230,7 @@ impl AppState {
             music_service: MusicService::new(pool.clone()),
             playback_service: PlaybackService::new(pool.clone()),
             stream_service: StreamService::new(pool.clone()),
+            transcode_service: TranscodeService::with_default_runner(),
             enrichment_service: None,
             events,
         }
@@ -323,6 +326,12 @@ impl axum::extract::FromRef<AppState> for StreamService {
 impl axum::extract::FromRef<AppState> for Option<EnrichmentService> {
     fn from_ref(state: &AppState) -> Self {
         state.enrichment_service.clone()
+    }
+}
+
+impl axum::extract::FromRef<AppState> for TranscodeService {
+    fn from_ref(state: &AppState) -> Self {
+        state.transcode_service.clone()
     }
 }
 
