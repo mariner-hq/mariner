@@ -26,6 +26,10 @@ pub mod stream;
 pub mod subtitle;
 pub mod transcode;
 
+pub mod auth;
+pub mod user;
+
+pub use auth::AuthService;
 pub use browse::{BrowseService, EnrichedItem, PaginatedItemsResult, TechnicalInfoDetail};
 pub use collection::{CollectionService, CollectionWithCount};
 pub use enrichment::{
@@ -47,3 +51,4 @@ pub use smart_playlist::SmartPlaylistService;
 pub use stream::{ByteRange, ParseRangeResult, StreamError, StreamMetadata, StreamService};
 pub use subtitle::{ServedSubtitle, SubtitleService, SubtitleServiceError};
 pub use transcode::{TranscodeProfile, TranscodeService};
+pub use user::UserService;

@@ -1,0 +1,572 @@
+//! User management service — account CRUD, password hashing, credential
+//! verification (MAR-032 + MAR-033).
+//!
+//! One business capability (ADR-027): user lifecycle management. Session
+//! management is delegated to [`super::auth::AuthService`].
+
+use crate::domain::{LibraryId, UserId};
+use crate::models::error::ModelError;
+use crate::models::user::{self, NewUser, User};
+use crate::models::user_library;
+use crate::services::ServiceError;
+use crate::util;
+use argon2::{
+    password_hash::{rand_core::OsRng, PasswordHash, PasswordHasher, PasswordVerifier, SaltString},
+    Argon2,
+};
+use sqlx::SqlitePool;
+
+/// Manages user accounts — creation, credential verification, and library
+/// access grants (MAR-033).
+#[derive(Debug, Clone)]
+pub struct UserService {
+    pool: SqlitePool,
+}
+
+/// Minimum password length enforced by [`UserService`] (MAR-032 review).
+pub const MIN_PASSWORD_LENGTH: usize = 8;
+
+impl UserService {
+    /// Create a user service backed by the given pool.
+    pub fn new(pool: SqlitePool) -> Self {
+        Self { pool }
+    }
+
+    // ------------------------------------------------------------------
+    // Password hashing helpers (private — callers go through create/verify)
+    // ------------------------------------------------------------------
+
+    /// Hash a plaintext password with Argon2id, returning a PHC-format string.
+    fn hash_password(password: &str) -> Result<String, ServiceError> {
+        let salt = SaltString::generate(&mut OsRng);
+        let argon2 = Argon2::default();
+        let hash = argon2
+            .hash_password(password.as_bytes(), &salt)
+            .map_err(|e| {
+                ServiceError::Repository(ModelError::DatabaseError(format!(
+                    "password hashing failed: {e}"
+                )))
+            })?;
+        Ok(hash.to_string())
+    }
+
+    /// Verify a plaintext password against a PHC-format Argon2id hash.
+    fn verify_password(password: &str, hash: &str) -> Result<bool, ServiceError> {
+        let parsed = PasswordHash::new(hash).map_err(|e| {
+            ServiceError::Repository(ModelError::DatabaseError(format!(
+                "invalid password hash: {e}"
+            )))
+        })?;
+        Ok(Argon2::default()
+            .verify_password(password.as_bytes(), &parsed)
+            .is_ok())
+    }
+
+    /// Reject passwords shorter than [`MIN_PASSWORD_LENGTH`].
+    fn validate_password(password: &str) -> Result<(), ServiceError> {
+        if password.len() < MIN_PASSWORD_LENGTH {
+            return Err(ServiceError::Repository(ModelError::InvalidFieldValue {
+                field_name: "password".into(),
+                message: format!(
+                    "password must be at least {} characters",
+                    MIN_PASSWORD_LENGTH
+                ),
+            }));
+        }
+        Ok(())
+    }
+
+    // ------------------------------------------------------------------
+    // First-run registration (MAR-032)
+    // ------------------------------------------------------------------
+
+    /// Register the first admin account. Only succeeds when no users exist
+    /// in the database (first-run check). After this, further registrations
+    /// must go through [`Self::create_user`] (admin-invite flow, MAR-033).
+    pub async fn register_first_admin(
+        &self,
+        username: &str,
+        password: &str,
+        display_name: Option<&str>,
+    ) -> Result<User, ServiceError> {
+        let count = user::count(&self.pool).await?;
+        if count > 0 {
+            return Err(ServiceError::Repository(ModelError::RegistrationClosed));
+        }
+
+        Self::validate_password(password)?;
+
+        let now = util::now_secs()?;
+        let password_hash = Self::hash_password(password)?;
+
+        let user = user::insert(
+            &self.pool,
+            &NewUser {
+                username: username.to_owned(),
+                password_hash,
+                display_name: display_name.map(|s| s.to_owned()),
+                is_admin: true,
+                created_at: now,
+                updated_at: now,
+            },
+        )
+        .await?;
+
+        tracing::info!(
+            user_id = %user.id,
+            username = %user.username,
+            "first admin account created"
+        );
+
+        Ok(user)
+    }
+
+    // ------------------------------------------------------------------
+    // Credential verification (login)
+    // ------------------------------------------------------------------
+
+    /// Verify username and password. Returns the authenticated user on
+    /// success. Deliberately returns the same error for "no such user" and
+    /// "wrong password" to prevent username enumeration (MAR-032).
+    ///
+    /// For timing-side-channel resistance: when the username does not exist,
+    /// Argon2id verification still runs against a dummy PHC hash so both
+    /// paths (no-such-user and wrong-password) take the same wall-clock time.
+    pub async fn verify_credentials(
+        &self,
+        username: &str,
+        password: &str,
+    ) -> Result<User, ServiceError> {
+        // A well-formed Argon2id PHC hash with a fixed salt — never matches
+        // any real password but takes the same time to verify as a real hash.
+        const DUMMY_HASH: &str =
+            "$argon2id$v=19$m=65536,t=3,p=4$MDAwMDAwMDAwMDAwMDAwMA$MDAwMDAwMDAwMDAwMDAwMA";
+
+        let (user_found, user) = match user::find_by_username(&self.pool, username).await {
+            Ok(u) => (true, Some(u)),
+            Err(ModelError::UserNotFound(_)) => (false, None),
+            Err(e) => return Err(e.into()),
+        };
+
+        // Always run Argon2id verification — against the real hash if the
+        // user was found, or against a dummy hash if not. Both paths take
+        // the same wall-clock time, closing the timing side-channel.
+        let hash = if user_found {
+            user.as_ref().unwrap().password_hash.as_str()
+        } else {
+            DUMMY_HASH
+        };
+
+        let valid = Self::verify_password(password, hash)?;
+        if !valid || !user_found {
+            return Err(ServiceError::Repository(ModelError::InvalidCredentials));
+        }
+
+        Ok(user.unwrap())
+    }
+
+    // ------------------------------------------------------------------
+    // Admin-invite user creation (MAR-033)
+    // ------------------------------------------------------------------
+
+    /// Create a new user account. The caller must be an admin (verified by
+    /// the handler before calling this).
+    pub async fn create_user(
+        &self,
+        username: &str,
+        password: &str,
+        display_name: Option<&str>,
+        is_admin: bool,
+    ) -> Result<User, ServiceError> {
+        Self::validate_password(password)?;
+
+        let now = util::now_secs()?;
+        let password_hash = Self::hash_password(password)?;
+
+        let user = user::insert(
+            &self.pool,
+            &NewUser {
+                username: username.to_owned(),
+                password_hash,
+                display_name: display_name.map(|s| s.to_owned()),
+                is_admin,
+                created_at: now,
+                updated_at: now,
+            },
+        )
+        .await?;
+
+        tracing::info!(
+            user_id = %user.id,
+            username = %user.username,
+            is_admin = is_admin,
+            "user account created"
+        );
+
+        Ok(user)
+    }
+
+    // ------------------------------------------------------------------
+    // User queries (MAR-033)
+    // ------------------------------------------------------------------
+
+    /// Find a user by id.
+    pub async fn find_by_id(&self, id: UserId) -> Result<User, ServiceError> {
+        Ok(user::find_by_id(&self.pool, id).await?)
+    }
+
+    /// Find a user by username.
+    pub async fn find_by_username(&self, username: &str) -> Result<User, ServiceError> {
+        Ok(user::find_by_username(&self.pool, username).await?)
+    }
+
+    /// List all users.
+    pub async fn list_users(&self) -> Result<Vec<User>, ServiceError> {
+        Ok(user::find_all(&self.pool).await?)
+    }
+
+    /// Delete a user account and all associated data (sessions, library
+    /// grants). The caller must be an admin.
+    pub async fn delete_user(&self, id: UserId) -> Result<(), ServiceError> {
+        // Verify the user exists before deleting (UserNotFound is a better
+        // error than a FK constraint failure).
+        user::find_by_id(&self.pool, id).await?;
+        user::delete(&self.pool, id).await?;
+
+        tracing::info!(user_id = %id, "user account deleted");
+        Ok(())
+    }
+
+    // ------------------------------------------------------------------
+    // Library access grants (MAR-033)
+    // ------------------------------------------------------------------
+
+    /// Grant a user access to a library. The caller must be an admin.
+    pub async fn grant_library(
+        &self,
+        user_id: UserId,
+        library_id: LibraryId,
+    ) -> Result<(), ServiceError> {
+        // Verify the user exists.
+        user::find_by_id(&self.pool, user_id).await?;
+        Ok(user_library::grant(&self.pool, user_id, library_id).await?)
+    }
+
+    /// Revoke a user's access to a library.
+    pub async fn revoke_library(
+        &self,
+        user_id: UserId,
+        library_id: LibraryId,
+    ) -> Result<(), ServiceError> {
+        Ok(user_library::revoke(&self.pool, user_id, library_id).await?)
+    }
+
+    /// Replace a user's entire library access list.
+    pub async fn set_libraries(
+        &self,
+        user_id: UserId,
+        library_ids: &[LibraryId],
+    ) -> Result<(), ServiceError> {
+        user::find_by_id(&self.pool, user_id).await?;
+        Ok(user_library::set_libraries(&self.pool, user_id, library_ids).await?)
+    }
+
+    /// Return the library IDs a user is explicitly granted access to.
+    /// Does NOT include admin visibility (admins see all libraries — the
+    /// caller should not query this for admins).
+    pub async fn user_libraries(&self, user_id: UserId) -> Result<Vec<LibraryId>, ServiceError> {
+        Ok(user_library::find_for_user(&self.pool, user_id).await?)
+    }
+
+    /// Delete all library grants for a user. Called via FK ON DELETE CASCADE
+    /// in the schema; this method is kept as an explicit service-level cleanup
+    /// for potential future use.
+    #[allow(dead_code)]
+    pub(crate) async fn delete_user_libraries(&self, user_id: UserId) -> Result<(), ServiceError> {
+        Ok(user_library::delete_by_user(&self.pool, user_id).await?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::library::{self, LibraryType, NewLibrary};
+    use crate::test_support;
+
+    // ------------------------------------------------------------------
+    // First-run registration
+    // ------------------------------------------------------------------
+
+    #[tokio::test]
+    async fn password_too_short_rejected() {
+        let pool = test_support::test_pool().await;
+        let svc = UserService::new(pool);
+
+        let err = svc
+            .register_first_admin("admin", "short", None)
+            .await
+            .expect_err("short password should be rejected");
+        assert!(
+            matches!(&err, ServiceError::Repository(ModelError::InvalidFieldValue { field_name, .. }) if field_name == "password"),
+            "expected InvalidFieldValue for password, got {err:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn password_minimum_length_accepted() {
+        let pool = test_support::test_pool().await;
+        let svc = UserService::new(pool);
+
+        let user = svc
+            .register_first_admin("admin", "12345678", None)
+            .await
+            .expect("8-char password should be accepted");
+        assert!(user.is_admin);
+    }
+
+    #[tokio::test]
+    async fn first_run_registration_succeeds_when_no_users_exist() {
+        let pool = test_support::test_pool().await;
+        let svc = UserService::new(pool);
+
+        let user = svc
+            .register_first_admin("admin", "secret123", Some("Admin User"))
+            .await
+            .expect("first admin registration");
+
+        assert_eq!(user.username, "admin");
+        assert_eq!(user.display_name, Some("Admin User".to_owned()));
+        assert!(user.is_admin, "first user must be an admin");
+        // Password hash should be a real PHC-format string, not a placeholder.
+        assert!(
+            user.password_hash.starts_with("$argon2id$"),
+            "password should be hashed with Argon2id"
+        );
+    }
+
+    #[tokio::test]
+    async fn first_run_registration_rejected_after_first_admin_exists() {
+        let pool = test_support::test_pool().await;
+        let svc = UserService::new(pool);
+
+        svc.register_first_admin("admin", "secret123", None)
+            .await
+            .expect("first admin");
+
+        let err = svc
+            .register_first_admin("admin2", "secret456", None)
+            .await
+            .expect_err("second registration should be rejected");
+
+        assert!(
+            matches!(
+                err,
+                ServiceError::Repository(ModelError::RegistrationClosed)
+            ),
+            "expected RegistrationClosed, got {err:?}"
+        );
+    }
+
+    // ------------------------------------------------------------------
+    // Credential verification
+    // ------------------------------------------------------------------
+
+    #[tokio::test]
+    async fn correct_credentials_verify_successfully() {
+        let pool = test_support::test_pool().await;
+        let svc = UserService::new(pool);
+
+        let created = svc
+            .register_first_admin("admin", "hunter22", None)
+            .await
+            .expect("register");
+
+        let verified = svc
+            .verify_credentials("admin", "hunter22")
+            .await
+            .expect("verify credentials");
+        assert_eq!(verified.id, created.id);
+    }
+
+    #[tokio::test]
+    async fn incorrect_password_returns_invalid_credentials() {
+        let pool = test_support::test_pool().await;
+        let svc = UserService::new(pool);
+
+        svc.register_first_admin("admin", "correct1", None)
+            .await
+            .expect("register");
+
+        let err = svc
+            .verify_credentials("admin", "wrong")
+            .await
+            .expect_err("wrong password should fail");
+        assert!(
+            matches!(
+                err,
+                ServiceError::Repository(ModelError::InvalidCredentials)
+            ),
+            "expected InvalidCredentials, got {err:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn nonexistent_username_returns_same_error_as_wrong_password() {
+        let pool = test_support::test_pool().await;
+        let svc = UserService::new(pool);
+
+        svc.register_first_admin("admin", "correct1", None)
+            .await
+            .expect("register");
+
+        let err = svc
+            .verify_credentials("nobody", "any")
+            .await
+            .expect_err("nonexistent user should fail");
+        // Must be the same error as wrong password — no username enumeration.
+        assert!(
+            matches!(
+                err,
+                ServiceError::Repository(ModelError::InvalidCredentials)
+            ),
+            "nonexistent username should return InvalidCredentials, got {err:?}"
+        );
+    }
+
+    // ------------------------------------------------------------------
+    // Admin-invite user creation
+    // ------------------------------------------------------------------
+
+    #[tokio::test]
+    async fn create_standard_user_succeeds() {
+        let pool = test_support::test_pool().await;
+        let svc = UserService::new(pool);
+
+        // Need a first admin to satisfy the count check (even though create_user
+        // doesn't call count — the handler checks admin role).
+        svc.register_first_admin("admin", "password", None)
+            .await
+            .expect("register admin");
+
+        let user = svc
+            .create_user("bob", "bobpass1", Some("Bob"), false)
+            .await
+            .expect("create user");
+
+        assert_eq!(user.username, "bob");
+        assert!(!user.is_admin, "standard user should not be admin");
+    }
+
+    #[tokio::test]
+    async fn duplicate_username_rejected() {
+        let pool = test_support::test_pool().await;
+        let svc = UserService::new(pool);
+
+        svc.register_first_admin("admin", "password", None)
+            .await
+            .expect("register");
+
+        svc.create_user("dup", "pass1234", None, false)
+            .await
+            .expect("first create");
+
+        let err = svc
+            .create_user("dup", "pass5678", None, false)
+            .await
+            .expect_err("duplicate username should fail");
+        assert!(
+            matches!(&err, ServiceError::Repository(ModelError::DatabaseError(msg)) if msg.contains("UNIQUE")),
+            "expected DatabaseError with UNIQUE, got {err:?}"
+        );
+    }
+
+    // ------------------------------------------------------------------
+    // Library access
+    // ------------------------------------------------------------------
+
+    #[tokio::test]
+    async fn grant_and_list_libraries() {
+        let pool = test_support::test_pool().await;
+        let svc = UserService::new(pool.clone());
+        let t = test_support::now_secs();
+
+        let user = svc
+            .register_first_admin("admin", "password", None)
+            .await
+            .expect("register");
+
+        let lib = library::insert(
+            &pool,
+            &NewLibrary {
+                name: "Movies".to_owned(),
+                r#type: LibraryType::Movie,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert library");
+
+        svc.grant_library(user.id, lib.id)
+            .await
+            .expect("grant library");
+
+        let libs = svc.user_libraries(user.id).await.expect("list libraries");
+        assert_eq!(libs, vec![lib.id]);
+    }
+
+    #[tokio::test]
+    async fn revoke_library_removes_access() {
+        let pool = test_support::test_pool().await;
+        let svc = UserService::new(pool.clone());
+        let t = test_support::now_secs();
+
+        let user = svc
+            .register_first_admin("admin", "password", None)
+            .await
+            .expect("register");
+
+        let lib = library::insert(
+            &pool,
+            &NewLibrary {
+                name: "TV".to_owned(),
+                r#type: LibraryType::Tv,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert library");
+
+        svc.grant_library(user.id, lib.id).await.expect("grant");
+
+        svc.revoke_library(user.id, lib.id).await.expect("revoke");
+
+        let libs = svc.user_libraries(user.id).await.expect("list");
+        assert!(libs.is_empty(), "library access should be revoked");
+    }
+
+    #[tokio::test]
+    async fn delete_user_cascades_cleanly() {
+        let pool = test_support::test_pool().await;
+        let svc = UserService::new(pool);
+
+        // create_user does not check admin status — that's the handler's job.
+        // Here we call it directly to test the service-level delete flow.
+        let user = svc
+            .create_user("temp", "password", None, false)
+            .await
+            .expect("create user");
+
+        svc.delete_user(user.id).await.expect("delete user");
+
+        let err = svc
+            .find_by_id(user.id)
+            .await
+            .expect_err("user should be gone");
+        assert!(matches!(
+            err,
+            ServiceError::Repository(ModelError::UserNotFound(_))
+        ));
+    }
+}

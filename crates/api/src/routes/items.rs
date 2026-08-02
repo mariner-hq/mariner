@@ -1,6 +1,7 @@
 //! Item detail endpoint — single media item with merged effective metadata.
 
 use crate::error::ApiError;
+use crate::middleware::AuthUser;
 use crate::routes::dto::ItemResponse;
 use axum::extract::{Path, State};
 use axum::routing::get;
@@ -33,6 +34,7 @@ pub fn router() -> Router<crate::AppState> {
 )]
 pub async fn get_item(
     State(service): State<BrowseService>,
+    _auth: AuthUser,
     Path(id): Path<i64>,
 ) -> Result<Json<ItemResponse>, ApiError> {
     let enriched = service.get_item(ItemId(id)).await?;
@@ -48,21 +50,12 @@ mod tests {
     use super::*;
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
-    use axum::routing::get;
-    use axum::Router;
     use http_body_util::BodyExt;
     use mariner_core::models::library::{insert, LibraryType, NewLibrary};
     use mariner_core::models::media_item::{self, NewMediaItem};
     use mariner_core::models::media_metadata::{self, NewMediaMetadata};
     use mariner_core::test_support::{now_secs, test_pool};
-    use sqlx::SqlitePool;
     use tower::util::ServiceExt;
-
-    fn test_router(pool: SqlitePool) -> Router {
-        Router::new()
-            .route("/items/:id", get(get_item))
-            .with_state(crate::AppState::new(pool))
-    }
 
     async fn body_json(response: axum::response::Response) -> serde_json::Value {
         let bytes = response.into_body().collect().await.unwrap().to_bytes();
@@ -72,7 +65,6 @@ mod tests {
     #[tokio::test]
     async fn get_item_returns_item_with_metadata() {
         let pool = test_pool().await;
-        let app = test_router(pool.clone());
 
         let t = now_secs();
         let lib = insert(
@@ -129,10 +121,24 @@ mod tests {
         .await
         .expect("seed metadata");
 
+        let state = crate::AppState::new(pool, None);
+        let user = state
+            .user_service
+            .register_first_admin("admin", "password", None)
+            .await
+            .expect("register admin");
+        let token = state
+            .auth_service
+            .create_session(user.id)
+            .await
+            .expect("create session");
+        let app = router().with_state(state);
+
         let res = app
             .oneshot(
                 Request::builder()
-                    .uri(format!("/items/{}", item.id))
+                    .uri(format!("/api/v1/items/{}", item.id))
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -168,13 +174,14 @@ mod tests {
 
     #[tokio::test]
     async fn get_item_returns_404_for_nonexistent_id() {
-        let pool = test_pool().await;
-        let app = test_router(pool);
+        let (state, token) = crate::test_helpers::authenticated_test_state().await;
+        let app = router().with_state(state);
 
         let res = app
             .oneshot(
                 Request::builder()
-                    .uri("/items/9999")
+                    .uri("/api/v1/items/9999")
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -190,7 +197,6 @@ mod tests {
     #[tokio::test]
     async fn get_item_returns_null_metadata_when_no_metadata_row() {
         let pool = test_pool().await;
-        let app = test_router(pool.clone());
 
         let t = now_secs();
         let lib = insert(
@@ -224,10 +230,24 @@ mod tests {
         .await
         .expect("seed item");
 
+        let state = crate::AppState::new(pool, None);
+        let user = state
+            .user_service
+            .register_first_admin("admin", "password", None)
+            .await
+            .expect("register admin");
+        let token = state
+            .auth_service
+            .create_session(user.id)
+            .await
+            .expect("create session");
+        let app = router().with_state(state);
+
         let res = app
             .oneshot(
                 Request::builder()
-                    .uri(format!("/items/{}", item.id))
+                    .uri(format!("/api/v1/items/{}", item.id))
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )

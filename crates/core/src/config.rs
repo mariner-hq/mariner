@@ -324,6 +324,28 @@ const fn default_hls_segment_ttl() -> u64 {
 ///    use a double underscore (`__`) separator. See the [module-level
 ///    documentation](self) for the full table.
 ///
+/// Authentication session configuration (MAR-032).
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct AuthConfig {
+    /// Session lifetime in hours. Sessions expire this long after creation
+    /// (there's no sliding expiration in v1). Default: 72 (3 days).
+    /// Environment variable: MARINER_AUTH__SESSION_EXPIRY_HOURS
+    #[serde(default = "default_session_expiry_hours")]
+    pub session_expiry_hours: u64,
+}
+
+impl Default for AuthConfig {
+    fn default() -> Self {
+        AuthConfig {
+            session_expiry_hours: default_session_expiry_hours(),
+        }
+    }
+}
+
+const fn default_session_expiry_hours() -> u64 {
+    72
+}
+
 /// Call [`Config::load`] to resolve all three layers and produce a final
 /// [`Config`].
 #[derive(Debug, Default, Clone, Deserialize, Serialize)]
@@ -358,6 +380,10 @@ pub struct Config {
     /// HLS adaptive-bitrate streaming configuration (MAR-031).
     #[serde(default)]
     pub hls: HlsConfig,
+
+    /// Authentication configuration (MAR-032): session policy.
+    #[serde(default)]
+    pub auth: AuthConfig,
 
     /// TMDb API Read Access Token (Bearer token).
     ///
@@ -559,6 +585,16 @@ impl Config {
             self.hls.segment_ttl_seconds = ttl;
         }
 
+        // auth
+        if let Ok(val) = std::env::var("MARINER_AUTH__SESSION_EXPIRY_HOURS") {
+            let hours: u64 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_AUTH__SESSION_EXPIRY_HOURS".into(),
+                value: val,
+                detail: "expected a non-negative integer (hours)".into(),
+            })?;
+            self.auth.session_expiry_hours = hours;
+        }
+
         Ok(())
     }
 }
@@ -598,6 +634,7 @@ mod tests {
         "MARINER_TVDB__API_KEY",
         "MARINER_HLS__CACHE_DIR",
         "MARINER_HLS__SEGMENT_TTL_SECONDS",
+        "MARINER_AUTH__SESSION_EXPIRY_HOURS",
     ];
 
     /// Create a temporary directory for test artifacts.
@@ -1022,6 +1059,9 @@ cache_dir = "./data/subtitles"
 [hls]
 cache_dir = "./data/hls"
 segment_ttl_seconds = 7200
+
+[auth]
+session_expiry_hours = 168
 "#;
             let path = write_config(&dir, "example.toml", toml);
 
@@ -1088,6 +1128,12 @@ segment_ttl_seconds = 7200
             assert_eq!(
                 config.hls.segment_ttl_seconds, 7200,
                 "hls.segment_ttl_seconds should come from the [hls] section"
+            );
+
+            // [auth] fields.
+            assert_eq!(
+                config.auth.session_expiry_hours, 168,
+                "auth.session_expiry_hours should come from the [auth] section"
             );
         });
     }

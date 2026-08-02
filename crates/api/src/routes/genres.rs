@@ -4,6 +4,7 @@
 //! future schema changes don't become API-breaking changes.
 
 use crate::error::ApiError;
+use crate::middleware::AuthUser;
 use crate::routes::dto::{GenreResponse, PaginatedItemsResponse};
 use crate::routes::pagination::{clamp_pagination, PaginationParams};
 use axum::extract::{Path, Query, State};
@@ -43,6 +44,7 @@ pub fn router() -> Router<crate::AppState> {
 )]
 pub async fn list_genres(
     State(service): State<GenreService>,
+    _auth: AuthUser,
 ) -> Result<Json<Vec<GenreResponse>>, ApiError> {
     let genres = service.list_all().await?;
 
@@ -69,6 +71,7 @@ pub async fn list_genres(
 )]
 pub async fn get_genre(
     State(service): State<GenreService>,
+    _auth: AuthUser,
     Path(id): Path<i64>,
 ) -> Result<Json<GenreResponse>, ApiError> {
     let g = service.get_by_id(GenreId(id)).await?;
@@ -97,6 +100,7 @@ pub async fn get_genre(
 )]
 pub async fn get_genre_items(
     State(service): State<BrowseService>,
+    _auth: AuthUser,
     Path(genre_id): Path<i64>,
     Query(params): Query<PaginationParams>,
 ) -> Result<Json<PaginatedItemsResponse>, ApiError> {
@@ -115,10 +119,9 @@ pub async fn get_genre_items(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_helpers::authenticated_test_state;
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
-    use axum::routing::get;
-    use axum::Router;
     use http_body_util::BodyExt;
     use mariner_core::domain::{ItemId, LibraryId};
     use mariner_core::models::genre::{self as genre_repo, NewGenre, NewMediaItemGenre};
@@ -130,14 +133,6 @@ mod tests {
     use serde_json::Value;
     use sqlx::SqlitePool;
     use tower::util::ServiceExt;
-
-    fn test_router(pool: SqlitePool) -> Router {
-        Router::new()
-            .route("/genres", get(list_genres))
-            .route("/genres/:id", get(get_genre))
-            .route("/genres/:id/items", get(get_genre_items))
-            .with_state(crate::AppState::new(pool))
-    }
 
     async fn seed_library(pool: &SqlitePool) -> Library {
         let t = now_secs();
@@ -227,13 +222,14 @@ mod tests {
 
     #[tokio::test]
     async fn list_genres_returns_empty_array_when_none() {
-        let pool = test_pool().await;
-        let app = test_router(pool);
+        let (state, token) = authenticated_test_state().await;
+        let app = router().with_state(state);
 
         let res = app
             .oneshot(
                 Request::builder()
-                    .uri("/genres")
+                    .uri("/api/v1/genres")
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -277,12 +273,24 @@ mod tests {
         .await
         .expect("tag comedy");
 
-        let app = test_router(pool);
+        let state = crate::AppState::new(pool, None);
+        let user = state
+            .user_service
+            .register_first_admin("admin", "password", None)
+            .await
+            .expect("register admin");
+        let token = state
+            .auth_service
+            .create_session(user.id)
+            .await
+            .expect("create session");
+        let app = router().with_state(state);
 
         let res = app
             .oneshot(
                 Request::builder()
-                    .uri("/genres")
+                    .uri("/api/v1/genres")
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -324,12 +332,24 @@ mod tests {
         .await
         .expect("tag");
 
-        let app = test_router(pool);
+        let state = crate::AppState::new(pool, None);
+        let user = state
+            .user_service
+            .register_first_admin("admin", "password", None)
+            .await
+            .expect("register admin");
+        let token = state
+            .auth_service
+            .create_session(user.id)
+            .await
+            .expect("create session");
+        let app = router().with_state(state);
 
         let res = app
             .oneshot(
                 Request::builder()
-                    .uri(format!("/genres/{}", genre.id))
+                    .uri(format!("/api/v1/genres/{}", genre.id))
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -345,13 +365,14 @@ mod tests {
 
     #[tokio::test]
     async fn get_genre_returns_404_for_nonexistent_id() {
-        let pool = test_pool().await;
-        let app = test_router(pool);
+        let (state, token) = authenticated_test_state().await;
+        let app = router().with_state(state);
 
         let res = app
             .oneshot(
                 Request::builder()
-                    .uri("/genres/9999")
+                    .uri("/api/v1/genres/9999")
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -387,12 +408,24 @@ mod tests {
         .await
         .expect("tag");
 
-        let app = test_router(pool);
+        let state = crate::AppState::new(pool, None);
+        let user = state
+            .user_service
+            .register_first_admin("admin", "password", None)
+            .await
+            .expect("register admin");
+        let token = state
+            .auth_service
+            .create_session(user.id)
+            .await
+            .expect("create session");
+        let app = router().with_state(state);
 
         let res = app
             .oneshot(
                 Request::builder()
-                    .uri(format!("/genres/{}/items", genre.id))
+                    .uri(format!("/api/v1/genres/{}/items", genre.id))
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -411,13 +444,14 @@ mod tests {
 
     #[tokio::test]
     async fn genre_items_returns_404_for_nonexistent_genre() {
-        let pool = test_pool().await;
-        let app = test_router(pool);
+        let (state, token) = authenticated_test_state().await;
+        let app = router().with_state(state);
 
         let res = app
             .oneshot(
                 Request::builder()
-                    .uri("/genres/9999/items")
+                    .uri("/api/v1/genres/9999/items")
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -434,12 +468,24 @@ mod tests {
         let pool = test_pool().await;
         let genre = seed_genre(&pool, "EmptyGenre").await;
 
-        let app = test_router(pool);
+        let state = crate::AppState::new(pool, None);
+        let user = state
+            .user_service
+            .register_first_admin("admin", "password", None)
+            .await
+            .expect("register admin");
+        let token = state
+            .auth_service
+            .create_session(user.id)
+            .await
+            .expect("create session");
+        let app = router().with_state(state);
 
         let res = app
             .oneshot(
                 Request::builder()
-                    .uri(format!("/genres/{}/items", genre.id))
+                    .uri(format!("/api/v1/genres/{}/items", genre.id))
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )

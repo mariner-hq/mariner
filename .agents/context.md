@@ -4,6 +4,52 @@ Last updated: 2026-08-02
 
 ## Current state
 
+**MAR-032/033 (2026-08-02): Authentication and multi-user system.**
+Server-side session-based auth (not JWT — MAR-032 design decision):
+login/logout endpoints, session tokens stored in a `sessions` SQLite table,
+validated per-request via an Axum `AuthUser` extractor middleware.
+Password hashing via Argon2id (PHC-format strings), min 8 chars.
+First-run admin registration (`POST /api/v1/auth/register`) closes after
+the first account is created. Login/logout at `POST /api/v1/auth/login`
+and `/logout`; `GET /api/v1/auth/me` returns the authenticated user.
+Session cookies (`mariner_session`, HttpOnly; Secure; SameSite=Lax) are
+set automatically on login/register. Logout destroys only the current
+session (session token stored in `AuthUser`).
+
+Multi-user (MAR-033): two-role model — admin and standard user. Admin
+endpoints: `GET/POST /api/v1/users` (list+create), `GET/DELETE
+/api/v1/users/{id}` (read+delete), `GET/PUT /api/v1/users/{id}/libraries`
+(library access grants). Standard users cannot create accounts or manage
+libraries (403). New standard users default to zero libraries (default-deny).
+Library access is stored in a `user_libraries` link table.
+
+Config: `[auth] session_expiry_hours` (default 72h, env var
+`MARINER_AUTH__SESSION_EXPIRY_HOURS`). Wired through to `AuthService` via
+`with_expiry(pool, seconds)` constructor. Background cleanup task removes
+expired sessions hourly.
+
+**Review follow-up (2026-08-02):** All content routes now require
+`AuthUser` — every endpoint in libraries, items, genres, people, search,
+smart_playlists, stream (direct-play + transcode + HLS), subtitles,
+collections, favorites, overrides, technical-info, shows, music, playback
+state, and enrichment is protected. Streaming routes (`stream.rs`, `hls.rs`)
+now use the authenticated user ID instead of `ensure_default_owner()` for
+playback sessions. `AuthUser` stores the session token for targeted logout.
+Passwords enforced at 8+ chars via `validate_password()`. Cookie includes
+`Secure` flag.
+
+New crates/deps: `argon2` (password hashing), `password-hash` + `rand_core`
+(pub deps). New services: `AuthService` (session lifecycle, cleanup,
+configurable expiry), `UserService` (account CRUD, password hash/verify/policy,
+library grants). New middleware: `AuthUser` / `OptionalAuthUser` Axum
+extractors (cookie-based). New API routes: `auth` (login/logout/register/me),
+`users` (CRUD + libraries). New DB tables: `sessions` (token PK, user_id FK,
+expires_at), `user_libraries` (user_id, library_id PK). New `ModelError`
+variants: `InvalidCredentials` (401, no username enumeration),
+`RegistrationClosed` (403), `InsufficientPermissions` (403).
+Verify: fmt, clippy `-D warnings`, `bash scripts/verify.sh` — **621 tests**
+all green.
+
 Cargo workspace, four member crates:
 
 ```

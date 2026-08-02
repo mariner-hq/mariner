@@ -35,6 +35,7 @@ use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio_util::io::ReaderStream;
 
 use crate::error::ApiError;
+use crate::middleware::AuthUser;
 
 /// Register the streaming routes under `/api/v1`.
 pub fn router() -> Router<crate::AppState> {
@@ -73,6 +74,7 @@ pub async fn stream_item(
     State(transcode): State<TranscodeService>,
     State(playback): State<PlaybackService>,
     State(events): State<EventBus>,
+    auth: AuthUser,
     Path(id): Path<i64>,
     method: Method,
     headers: HeaderMap,
@@ -101,14 +103,13 @@ pub async fn stream_item(
 
     // 3. Create playback session + publish event (GET only — HEAD is a probe).
     if method == Method::GET {
-        let owner = playback.ensure_default_owner().await?;
         let _session = playback
-            .start_session(owner.id, item_id, meta.duration_seconds)
+            .start_session(auth.id(), item_id, meta.duration_seconds)
             .await?;
 
         let _ = events
             .publish(&StreamStarted {
-                user_id: owner.id,
+                user_id: auth.id(),
                 item_id,
                 position_seconds: 0.0,
             })
@@ -352,7 +353,7 @@ mod tests {
     use mariner_core::test_support;
     use tower::ServiceExt;
 
-    async fn test_app() -> (axum::Router, ItemId, tempfile::TempDir) {
+    async fn test_app() -> (axum::Router, ItemId, String, tempfile::TempDir) {
         let pool = test_support::test_pool().await;
         let dir = tempfile::tempdir().expect("tempdir");
 
@@ -386,10 +387,20 @@ mod tests {
             .await
             .expect("insert item");
 
-        let state = crate::AppState::new(pool);
+        let state = crate::AppState::new(pool, None);
+        let user = state
+            .user_service
+            .register_first_admin("admin", "password", None)
+            .await
+            .expect("register admin");
+        let token = state
+            .auth_service
+            .create_session(user.id)
+            .await
+            .expect("create session");
         let app = crate::create_router(state);
 
-        (app, item.id, dir)
+        (app, item.id, token, dir)
     }
 
     // ----------------------------------------------------------------
@@ -398,11 +409,12 @@ mod tests {
 
     #[tokio::test]
     async fn full_file_200_with_content_length() {
-        let (app, item_id, _dir) = test_app().await;
+        let (app, item_id, token, _dir) = test_app().await;
         let response = app
             .oneshot(
                 Request::builder()
                     .uri(format!("/api/v1/items/{item_id}/stream"))
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -417,12 +429,13 @@ mod tests {
 
     #[tokio::test]
     async fn range_206_with_content_range() {
-        let (app, item_id, _dir) = test_app().await;
+        let (app, item_id, token, _dir) = test_app().await;
         let response = app
             .oneshot(
                 Request::builder()
                     .uri(format!("/api/v1/items/{item_id}/stream"))
                     .header(RANGE, "bytes=0-511")
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -433,12 +446,13 @@ mod tests {
 
     #[tokio::test]
     async fn out_of_bounds_range_416() {
-        let (app, item_id, _dir) = test_app().await;
+        let (app, item_id, token, _dir) = test_app().await;
         let response = app
             .oneshot(
                 Request::builder()
                     .uri(format!("/api/v1/items/{item_id}/stream"))
                     .header(RANGE, "bytes=2000-")
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -449,12 +463,13 @@ mod tests {
 
     #[tokio::test]
     async fn head_request_returns_headers_no_body() {
-        let (app, item_id, _dir) = test_app().await;
+        let (app, item_id, token, _dir) = test_app().await;
         let response = app
             .oneshot(
                 Request::builder()
                     .method("HEAD")
                     .uri(format!("/api/v1/items/{item_id}/stream"))
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -470,12 +485,23 @@ mod tests {
     #[tokio::test]
     async fn missing_item_404() {
         let pool = test_support::test_pool().await;
-        let state = crate::AppState::new(pool);
+        let state = crate::AppState::new(pool, None);
+        let user = state
+            .user_service
+            .register_first_admin("admin", "password", None)
+            .await
+            .expect("register admin");
+        let token = state
+            .auth_service
+            .create_session(user.id)
+            .await
+            .expect("create session");
         let app = crate::create_router(state);
         let response = app
             .oneshot(
                 Request::builder()
                     .uri("/api/v1/items/99999/stream")
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -486,12 +512,13 @@ mod tests {
 
     #[tokio::test]
     async fn open_ended_range_206() {
-        let (app, item_id, _dir) = test_app().await;
+        let (app, item_id, token, _dir) = test_app().await;
         let response = app
             .oneshot(
                 Request::builder()
                     .uri(format!("/api/v1/items/{item_id}/stream"))
                     .header(RANGE, "bytes=512-")
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -502,12 +529,13 @@ mod tests {
 
     #[tokio::test]
     async fn suffix_range_206() {
-        let (app, item_id, _dir) = test_app().await;
+        let (app, item_id, token, _dir) = test_app().await;
         let response = app
             .oneshot(
                 Request::builder()
                     .uri(format!("/api/v1/items/{item_id}/stream"))
                     .header(RANGE, "bytes=-256")
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -522,11 +550,12 @@ mod tests {
 
     #[tokio::test]
     async fn no_profile_direct_plays() {
-        let (app, item_id, _dir) = test_app().await;
+        let (app, item_id, token, _dir) = test_app().await;
         let response = app
             .oneshot(
                 Request::builder()
                     .uri(format!("/api/v1/items/{item_id}/stream"))
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -539,7 +568,7 @@ mod tests {
 
     #[tokio::test]
     async fn compatible_profile_direct_plays() {
-        let (app, item_id, _dir) = test_app().await;
+        let (app, item_id, token, _dir) = test_app().await;
         // Source is .mp4 with h264+aac (probe data not seeded, so this tests
         // the "no probe data → direct play" fallback).
         let response = app
@@ -548,6 +577,7 @@ mod tests {
                     .uri(format!(
                         "/api/v1/items/{item_id}/stream?container=mp4&video_codec=h264&audio_codec=aac"
                     ))
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -607,7 +637,17 @@ mod tests {
             .await
             .expect("store probe");
 
-        let state = crate::AppState::new(pool);
+        let state = crate::AppState::new(pool, None);
+        let user = state
+            .user_service
+            .register_first_admin("admin", "password", None)
+            .await
+            .expect("register admin");
+        let token = state
+            .auth_service
+            .create_session(user.id)
+            .await
+            .expect("create session");
         let app = crate::create_router(state);
 
         // Profile wants webm+vp9+opus — incompatible with mkv+h264+aac source.
@@ -618,6 +658,7 @@ mod tests {
                         "/api/v1/items/{}/stream?container=webm&video_codec=vp9&audio_codec=opus",
                         item.id.as_i64()
                     ))
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -686,7 +727,17 @@ mod tests {
             .await
             .expect("store probe");
 
-        let state = crate::AppState::new(pool.clone());
+        let state = crate::AppState::new(pool.clone(), None);
+        let user = state
+            .user_service
+            .register_first_admin("admin", "password", None)
+            .await
+            .expect("register admin");
+        let token = state
+            .auth_service
+            .create_session(user.id)
+            .await
+            .expect("create session");
         let app = crate::create_router(state);
 
         let response = app
@@ -696,6 +747,7 @@ mod tests {
                         "/api/v1/items/{}/stream?container=webm&video_codec=vp9&audio_codec=opus",
                         item.id.as_i64()
                     ))
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -704,13 +756,8 @@ mod tests {
 
         assert_eq!(response.status(), StatusCode::OK);
 
-        let owner = mariner_core::services::PlaybackService::new(pool.clone())
-            .ensure_default_owner()
-            .await
-            .expect("ensure owner");
-
         let state_row =
-            mariner_core::models::playback_state::find_by_user_and_item(&pool, owner.id, item.id)
+            mariner_core::models::playback_state::find_by_user_and_item(&pool, user.id, item.id)
                 .await
                 .expect("find playback state")
                 .expect("playback state should exist");
@@ -766,7 +813,17 @@ mod tests {
             .await
             .expect("store probe");
 
-        let state = crate::AppState::new(pool);
+        let state = crate::AppState::new(pool, None);
+        let user = state
+            .user_service
+            .register_first_admin("admin", "password", None)
+            .await
+            .expect("register admin");
+        let token = state
+            .auth_service
+            .create_session(user.id)
+            .await
+            .expect("create session");
         let app = crate::create_router(state);
 
         let response = app
@@ -777,6 +834,7 @@ mod tests {
                         "/api/v1/items/{}/stream?container=webm&video_codec=vp9&audio_codec=opus",
                         item.id.as_i64()
                     ))
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )

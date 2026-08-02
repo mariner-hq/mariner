@@ -4,6 +4,7 @@
 //! future schema changes don't become API-breaking changes.
 
 use crate::error::ApiError;
+use crate::middleware::AuthUser;
 use crate::routes::dto::{PaginatedItemsResponse, PersonResponse};
 use crate::routes::pagination::{clamp_pagination, PaginationParams};
 use axum::extract::{Path, Query, State};
@@ -43,6 +44,7 @@ pub fn router() -> Router<crate::AppState> {
 )]
 pub async fn list_people(
     State(service): State<PersonService>,
+    _auth: AuthUser,
 ) -> Result<Json<Vec<PersonResponse>>, ApiError> {
     let people = service.list_all().await?;
 
@@ -70,6 +72,7 @@ pub async fn list_people(
 )]
 pub async fn get_person(
     State(service): State<PersonService>,
+    _auth: AuthUser,
     Path(id): Path<i64>,
 ) -> Result<Json<PersonResponse>, ApiError> {
     let p = service.get_by_id(PersonId(id)).await?;
@@ -98,6 +101,7 @@ pub async fn get_person(
 )]
 pub async fn get_person_credits(
     State(service): State<BrowseService>,
+    _auth: AuthUser,
     Path(person_id): Path<i64>,
     Query(params): Query<PaginationParams>,
 ) -> Result<Json<PaginatedItemsResponse>, ApiError> {
@@ -116,10 +120,9 @@ pub async fn get_person_credits(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_helpers::authenticated_test_state;
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
-    use axum::routing::get;
-    use axum::Router;
     use http_body_util::BodyExt;
     use mariner_core::domain::{ItemId, LibraryId};
     use mariner_core::models::library::{insert, Library, LibraryType, NewLibrary};
@@ -132,14 +135,6 @@ mod tests {
     use serde_json::Value;
     use sqlx::SqlitePool;
     use tower::util::ServiceExt;
-
-    fn test_router(pool: SqlitePool) -> Router {
-        Router::new()
-            .route("/people", get(list_people))
-            .route("/people/:id", get(get_person))
-            .route("/people/:id/credits", get(get_person_credits))
-            .with_state(crate::AppState::new(pool))
-    }
 
     async fn seed_library(pool: &SqlitePool) -> Library {
         let t = now_secs();
@@ -231,13 +226,14 @@ mod tests {
 
     #[tokio::test]
     async fn list_people_returns_empty_array_when_none() {
-        let pool = test_pool().await;
-        let app = test_router(pool);
+        let (state, token) = authenticated_test_state().await;
+        let app = router().with_state(state);
 
         let res = app
             .oneshot(
                 Request::builder()
-                    .uri("/people")
+                    .uri("/api/v1/people")
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -286,12 +282,24 @@ mod tests {
         .await
         .expect("credit nolan");
 
-        let app = test_router(pool);
+        let state = crate::AppState::new(pool, None);
+        let user = state
+            .user_service
+            .register_first_admin("admin", "password", None)
+            .await
+            .expect("register admin");
+        let token = state
+            .auth_service
+            .create_session(user.id)
+            .await
+            .expect("create session");
+        let app = router().with_state(state);
 
         let res = app
             .oneshot(
                 Request::builder()
-                    .uri("/people")
+                    .uri("/api/v1/people")
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -335,12 +343,24 @@ mod tests {
         .await
         .expect("credit");
 
-        let app = test_router(pool);
+        let state = crate::AppState::new(pool, None);
+        let user = state
+            .user_service
+            .register_first_admin("admin", "password", None)
+            .await
+            .expect("register admin");
+        let token = state
+            .auth_service
+            .create_session(user.id)
+            .await
+            .expect("create session");
+        let app = router().with_state(state);
 
         let res = app
             .oneshot(
                 Request::builder()
-                    .uri(format!("/people/{}", person.id))
+                    .uri(format!("/api/v1/people/{}", person.id))
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -356,13 +376,14 @@ mod tests {
 
     #[tokio::test]
     async fn get_person_returns_404_for_nonexistent_id() {
-        let pool = test_pool().await;
-        let app = test_router(pool);
+        let (state, token) = authenticated_test_state().await;
+        let app = router().with_state(state);
 
         let res = app
             .oneshot(
                 Request::builder()
-                    .uri("/people/9999")
+                    .uri("/api/v1/people/9999")
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -400,12 +421,24 @@ mod tests {
         .await
         .expect("credit");
 
-        let app = test_router(pool);
+        let state = crate::AppState::new(pool, None);
+        let user = state
+            .user_service
+            .register_first_admin("admin", "password", None)
+            .await
+            .expect("register admin");
+        let token = state
+            .auth_service
+            .create_session(user.id)
+            .await
+            .expect("create session");
+        let app = router().with_state(state);
 
         let res = app
             .oneshot(
                 Request::builder()
-                    .uri(format!("/people/{}/credits", keanu.id))
+                    .uri(format!("/api/v1/people/{}/credits", keanu.id))
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -424,13 +457,14 @@ mod tests {
 
     #[tokio::test]
     async fn person_credits_returns_404_for_nonexistent_person() {
-        let pool = test_pool().await;
-        let app = test_router(pool);
+        let (state, token) = authenticated_test_state().await;
+        let app = router().with_state(state);
 
         let res = app
             .oneshot(
                 Request::builder()
-                    .uri("/people/9999/credits")
+                    .uri("/api/v1/people/9999/credits")
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -447,12 +481,24 @@ mod tests {
         let pool = test_pool().await;
         let person = seed_person(&pool, "Unknown Person").await;
 
-        let app = test_router(pool);
+        let state = crate::AppState::new(pool, None);
+        let user = state
+            .user_service
+            .register_first_admin("admin", "password", None)
+            .await
+            .expect("register admin");
+        let token = state
+            .auth_service
+            .create_session(user.id)
+            .await
+            .expect("create session");
+        let app = router().with_state(state);
 
         let res = app
             .oneshot(
                 Request::builder()
-                    .uri(format!("/people/{}/credits", person.id))
+                    .uri(format!("/api/v1/people/{}/credits", person.id))
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -486,12 +532,24 @@ mod tests {
         .await
         .expect("credit");
 
-        let app = test_router(pool);
+        let state = crate::AppState::new(pool, None);
+        let user = state
+            .user_service
+            .register_first_admin("admin", "password", None)
+            .await
+            .expect("register admin");
+        let token = state
+            .auth_service
+            .create_session(user.id)
+            .await
+            .expect("create session");
+        let app = router().with_state(state);
 
         let res = app
             .oneshot(
                 Request::builder()
-                    .uri(format!("/people/{}/credits", nolan.id))
+                    .uri(format!("/api/v1/people/{}/credits", nolan.id))
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -548,12 +606,24 @@ mod tests {
         .await
         .expect("crew");
 
-        let app = test_router(pool);
+        let state = crate::AppState::new(pool, None);
+        let user = state
+            .user_service
+            .register_first_admin("admin", "password", None)
+            .await
+            .expect("register admin");
+        let token = state
+            .auth_service
+            .create_session(user.id)
+            .await
+            .expect("create session");
+        let app = router().with_state(state);
 
         let res = app
             .oneshot(
                 Request::builder()
-                    .uri(format!("/people/{}/credits", keanu.id))
+                    .uri(format!("/api/v1/people/{}/credits", keanu.id))
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )

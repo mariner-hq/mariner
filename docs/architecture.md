@@ -1,6 +1,6 @@
 # Mariner — Architecture
 
-Last updated: 2026-08-01
+Last updated: 2026-08-02
 
 ---
 
@@ -19,7 +19,7 @@ graph TD
     PROVIDERS[Metadata Providers<br/>TMDb, TVDb, MusicBrainz]
     DB[(SQLite<br/>migrations embedded)]
     API[API Layer<br/>Router, Error Mapping, DTOs]
-    MW[Middleware<br/>CORS, Tracing, Scalar UI]
+    MW[Middleware<br/>CORS, Tracing, Auth, Scalar UI]
     HTTP((HTTP :7797))
 
     CONFIG --> CORE
@@ -706,6 +706,8 @@ graph TD
 | `DatabaseError`, `FsError`, `Internal` | 500 | `internal_server_error` |
 | `FileNotFound` (config) | 404 | `not_found` |
 | `ParseError`, `InvalidEnvVar` | 422 | `unprocessable_entity` |
+| `RegistrationClosed` | 403 | `forbidden` |
+| `InsufficientPermissions` | 403 | `forbidden` |
 
 ---
 
@@ -723,7 +725,7 @@ crates/core/src/models/<name>/
 
 ```mermaid
 graph LR
-    subgraph "crates/core/src/models/ — 16 entity modules"
+    subgraph "crates/core/src/models/ — 18 entity modules"
         L[library/<br/>model.rs + repo.rs]
         MI[media_item/<br/>model.rs + repo.rs]
         MM[media_metadata/<br/>model.rs + repo.rs]
@@ -740,6 +742,8 @@ graph LR
         TI[technical_info/<br/>model.rs + repo.rs]
         SP[smart_playlist/<br/>model.rs + repo.rs]
         SUB[subtitle/<br/>model.rs + repo.rs]
+        SES[session/<br/>model.rs + repo.rs]
+        UL[user_library/<br/>model.rs + repo.rs]
     end
 
     SCANNER[Scanner] --> MI
@@ -761,6 +765,8 @@ graph LR
     style TI fill:#1565c0,color:#fff
     style SP fill:#1565c0,color:#fff
     style SUB fill:#1565c0,color:#fff
+    style SES fill:#1565c0,color:#fff
+    style UL fill:#1565c0,color:#fff
 ```
 
 **Visibility rules (ADR-023):**
@@ -789,7 +795,6 @@ write SQL themselves and never reach into another table's module.
 
 | Gap | Deferred to | Why |
 |-----|-------------|-----|
-| Authentication on all endpoints | MAR-033 | API is fully open — acceptable for trusted-network dev |
 | Automatic scan-on-startup | Not yet assigned | Fresh instance has empty DB until scan triggered externally (bench binary, future trigger-scan endpoint — blocked on the library↔path model, see `docs/api-endpoint-roadmap.md` §3) |
 | FTS5 full-text search | MAR-015 | v1 uses `LIKE '%query%'` substring matching |
 | Transcoding | MAR-028 (shipped) | Software transcoding (ffmpeg) with capability-decision layer — direct play when compatible, transcode when not |

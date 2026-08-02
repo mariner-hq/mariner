@@ -33,6 +33,9 @@ pub mod stream;
 pub mod subtitles;
 pub mod technical_info;
 
+pub mod auth;
+pub mod users;
+
 use axum::Router;
 
 /// Build the versioned API sub-router (`/api/v1/...`).
@@ -57,4 +60,6 @@ pub fn router() -> Router<crate::AppState> {
         .merge(playback::router())
         .merge(enrichment::router())
         .merge(hls::router())
+        .merge(auth::router())
+        .merge(users::router())
 }

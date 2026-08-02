@@ -5,6 +5,7 @@
 //! paginated and fully enriched through the shared batch path.
 
 use crate::error::ApiError;
+use crate::middleware::AuthUser;
 use crate::routes::dto::{
     AlbumDetailResponse, AlbumResponse, ArtistDetailResponse, ArtistResponse,
     PaginatedItemsResponse,
@@ -43,6 +44,7 @@ pub fn router() -> Router<crate::AppState> {
 )]
 pub async fn list_artists(
     State(service): State<MusicService>,
+    _auth: AuthUser,
 ) -> Result<Json<Vec<ArtistResponse>>, ApiError> {
     let artists = service.list_artists().await?;
     let result = artists
@@ -66,6 +68,7 @@ pub async fn list_artists(
 )]
 pub async fn get_artist(
     State(service): State<MusicService>,
+    _auth: AuthUser,
     Path(id): Path<i64>,
 ) -> Result<Json<ArtistDetailResponse>, ApiError> {
     let (artist, albums) = service.get_artist(ArtistId(id)).await?;
@@ -90,6 +93,7 @@ pub async fn get_artist(
 )]
 pub async fn get_artist_albums(
     State(service): State<MusicService>,
+    _auth: AuthUser,
     Path(id): Path<i64>,
 ) -> Result<Json<Vec<AlbumResponse>>, ApiError> {
     let (_, albums) = service.get_artist(ArtistId(id)).await?;
@@ -116,6 +120,7 @@ pub async fn get_artist_albums(
 )]
 pub async fn get_artist_items(
     State(service): State<MusicService>,
+    _auth: AuthUser,
     Path(id): Path<i64>,
     Query(params): Query<PaginationParams>,
 ) -> Result<Json<PaginatedItemsResponse>, ApiError> {
@@ -140,6 +145,7 @@ pub async fn get_artist_items(
 )]
 pub async fn get_album(
     State(service): State<MusicService>,
+    _auth: AuthUser,
     Path(id): Path<i64>,
 ) -> Result<Json<AlbumDetailResponse>, ApiError> {
     let (album, artist) = service.get_album(AlbumId(id)).await?;
@@ -167,6 +173,7 @@ pub async fn get_album(
 )]
 pub async fn get_album_items(
     State(service): State<MusicService>,
+    _auth: AuthUser,
     Path(id): Path<i64>,
     Query(params): Query<PaginationParams>,
 ) -> Result<Json<PaginatedItemsResponse>, ApiError> {
@@ -182,9 +189,9 @@ pub async fn get_album_items(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_helpers::authenticated_test_state;
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
-    use axum::Router;
     use http_body_util::BodyExt;
     use mariner_core::domain::ItemId;
     use mariner_core::models::album::{self, NewAlbum};
@@ -194,10 +201,6 @@ mod tests {
     use mariner_core::test_support::{now_secs, test_pool};
     use sqlx::SqlitePool;
     use tower::util::ServiceExt;
-
-    fn test_router(pool: SqlitePool) -> Router {
-        router().with_state(crate::AppState::new(pool))
-    }
 
     async fn body_json(response: axum::response::Response) -> serde_json::Value {
         let bytes = response.into_body().collect().await.unwrap().to_bytes();
@@ -268,8 +271,20 @@ mod tests {
     #[tokio::test]
     async fn artist_and_album_browsing() {
         let pool = test_pool().await;
-        let app = test_router(pool.clone());
         let (artist_id, album_id, track_id) = seed_artist(&pool).await;
+
+        let state = crate::AppState::new(pool, None);
+        let user = state
+            .user_service
+            .register_first_admin("admin", "password", None)
+            .await
+            .expect("register admin");
+        let token = state
+            .auth_service
+            .create_session(user.id)
+            .await
+            .expect("create session");
+        let app = router().with_state(state);
 
         // List artists.
         let res = app
@@ -277,6 +292,7 @@ mod tests {
             .oneshot(
                 Request::builder()
                     .uri("/api/v1/artists")
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -294,6 +310,7 @@ mod tests {
             .oneshot(
                 Request::builder()
                     .uri(format!("/api/v1/artists/{artist_id}"))
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -310,6 +327,7 @@ mod tests {
             .oneshot(
                 Request::builder()
                     .uri(format!("/api/v1/artists/{artist_id}/albums"))
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -324,6 +342,7 @@ mod tests {
             .oneshot(
                 Request::builder()
                     .uri(format!("/api/v1/artists/{artist_id}/items"))
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -339,6 +358,7 @@ mod tests {
             .oneshot(
                 Request::builder()
                     .uri(format!("/api/v1/albums/{album_id}"))
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -354,6 +374,7 @@ mod tests {
             .oneshot(
                 Request::builder()
                     .uri(format!("/api/v1/albums/{album_id}/items"))
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -366,8 +387,8 @@ mod tests {
 
     #[tokio::test]
     async fn music_endpoints_return_404_for_nonexistent_ids() {
-        let pool = test_pool().await;
-        let app = test_router(pool);
+        let (state, token) = authenticated_test_state().await;
+        let app = router().with_state(state);
 
         for path in [
             "/api/v1/artists/9999",
@@ -378,7 +399,13 @@ mod tests {
         ] {
             let res = app
                 .clone()
-                .oneshot(Request::builder().uri(path).body(Body::empty()).unwrap())
+                .oneshot(
+                    Request::builder()
+                        .uri(path)
+                        .header("cookie", format!("mariner_session={token}"))
+                        .body(Body::empty())
+                        .unwrap(),
+                )
                 .await
                 .unwrap();
             assert_eq!(res.status(), StatusCode::NOT_FOUND, "path {path}");

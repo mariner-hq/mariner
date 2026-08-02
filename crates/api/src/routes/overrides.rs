@@ -6,6 +6,7 @@
 //! 422 via `InvalidFieldName` / `InvalidFieldValue`.
 
 use crate::error::ApiError;
+use crate::middleware::AuthUser;
 use crate::routes::dto::{MetadataDetailResponse, OverrideResponse};
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
@@ -60,6 +61,7 @@ pub fn router() -> Router<crate::AppState> {
 )]
 pub async fn get_metadata(
     State(service): State<OverrideService>,
+    _auth: AuthUser,
     Path(id): Path<i64>,
 ) -> Result<Json<MetadataDetailResponse>, ApiError> {
     let detail = service.get(ItemId(id)).await?;
@@ -82,6 +84,7 @@ pub async fn get_metadata(
 )]
 pub async fn apply_override(
     State(service): State<OverrideService>,
+    _auth: AuthUser,
     Path(id): Path<i64>,
     Json(body): Json<ApplyOverrideRequest>,
 ) -> Result<Json<OverrideResponse>, ApiError> {
@@ -108,6 +111,7 @@ pub async fn apply_override(
 )]
 pub async fn clear_override(
     State(service): State<OverrideService>,
+    _auth: AuthUser,
     Path(id): Path<i64>,
     Json(body): Json<ClearOverrideRequest>,
 ) -> Result<StatusCode, ApiError> {
@@ -122,9 +126,9 @@ pub async fn clear_override(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_helpers::authenticated_test_state;
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
-    use axum::Router;
     use http_body_util::BodyExt;
     use mariner_core::models::library::{insert, LibraryType, NewLibrary};
     use mariner_core::models::media_item::{self, NewMediaItem};
@@ -132,10 +136,6 @@ mod tests {
     use mariner_core::test_support::{now_secs, test_pool};
     use sqlx::SqlitePool;
     use tower::util::ServiceExt;
-
-    fn test_router(pool: SqlitePool) -> Router {
-        router().with_state(crate::AppState::new(pool))
-    }
 
     async fn body_json(response: axum::response::Response) -> serde_json::Value {
         let bytes = response.into_body().collect().await.unwrap().to_bytes();
@@ -201,8 +201,20 @@ mod tests {
     #[tokio::test]
     async fn apply_override_and_read_metadata() {
         let pool = test_pool().await;
-        let app = test_router(pool.clone());
         let (_, item_id) = seed_item_with_metadata(&pool).await;
+
+        let state = crate::AppState::new(pool, None);
+        let user = state
+            .user_service
+            .register_first_admin("admin", "password", None)
+            .await
+            .expect("register admin");
+        let token = state
+            .auth_service
+            .create_session(user.id)
+            .await
+            .expect("create session");
+        let app = router().with_state(state);
 
         // Apply an override.
         let res = app
@@ -212,6 +224,7 @@ mod tests {
                     .method("PUT")
                     .uri(format!("/api/v1/items/{item_id}/metadata"))
                     .header("content-type", "application/json")
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::from(
                         r#"{"field_name":"title","value":"Inception (Director's Cut)"}"#,
                     ))
@@ -230,6 +243,7 @@ mod tests {
             .oneshot(
                 Request::builder()
                     .uri(format!("/api/v1/items/{item_id}/metadata"))
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -248,6 +262,7 @@ mod tests {
                     .method("DELETE")
                     .uri(format!("/api/v1/items/{item_id}/metadata"))
                     .header("content-type", "application/json")
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::from(r#"{"field_name":"title"}"#))
                     .unwrap(),
             )
@@ -259,8 +274,20 @@ mod tests {
     #[tokio::test]
     async fn apply_override_rejects_invalid_field_and_value() {
         let pool = test_pool().await;
-        let app = test_router(pool.clone());
         let (_, item_id) = seed_item_with_metadata(&pool).await;
+
+        let state = crate::AppState::new(pool, None);
+        let user = state
+            .user_service
+            .register_first_admin("admin", "password", None)
+            .await
+            .expect("register admin");
+        let token = state
+            .auth_service
+            .create_session(user.id)
+            .await
+            .expect("create session");
+        let app = router().with_state(state);
 
         // Unknown field → 422.
         let res = app
@@ -270,6 +297,7 @@ mod tests {
                     .method("PUT")
                     .uri(format!("/api/v1/items/{item_id}/metadata"))
                     .header("content-type", "application/json")
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::from(r#"{"field_name":"bogus","value":"x"}"#))
                     .unwrap(),
             )
@@ -284,6 +312,7 @@ mod tests {
                     .method("PUT")
                     .uri(format!("/api/v1/items/{item_id}/metadata"))
                     .header("content-type", "application/json")
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::from(r#"{"field_name":"year","value":"not-a-year"}"#))
                     .unwrap(),
             )
@@ -294,13 +323,14 @@ mod tests {
 
     #[tokio::test]
     async fn metadata_endpoints_return_404_for_nonexistent_item() {
-        let pool = test_pool().await;
-        let app = test_router(pool);
+        let (state, token) = authenticated_test_state().await;
+        let app = router().with_state(state);
 
         let res = app
             .oneshot(
                 Request::builder()
                     .uri("/api/v1/items/9999/metadata")
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )

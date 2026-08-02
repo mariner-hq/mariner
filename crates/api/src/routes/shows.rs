@@ -5,6 +5,7 @@
 //! paginated and fully enriched through the shared batch path.
 
 use crate::error::ApiError;
+use crate::middleware::AuthUser;
 use crate::routes::dto::{
     PaginatedItemsResponse, SeasonDetailResponse, SeasonResponse, ShowDetailResponse, ShowResponse,
 };
@@ -52,6 +53,7 @@ pub fn router() -> Router<crate::AppState> {
 )]
 pub async fn list_shows(
     State(service): State<ShowService>,
+    _auth: AuthUser,
     Query(query): Query<ShowsQuery>,
 ) -> Result<Json<Vec<ShowResponse>>, ApiError> {
     let library_id = query.library_id.map(LibraryId);
@@ -77,6 +79,7 @@ pub async fn list_shows(
 )]
 pub async fn get_show(
     State(service): State<ShowService>,
+    _auth: AuthUser,
     Path(id): Path<i64>,
 ) -> Result<Json<ShowDetailResponse>, ApiError> {
     let detail = service.get_show(ShowId(id)).await?;
@@ -97,6 +100,7 @@ pub async fn get_show(
 )]
 pub async fn get_show_seasons(
     State(service): State<ShowService>,
+    _auth: AuthUser,
     Path(id): Path<i64>,
 ) -> Result<Json<Vec<SeasonResponse>>, ApiError> {
     let detail = service.get_show(ShowId(id)).await?;
@@ -127,6 +131,7 @@ pub async fn get_show_seasons(
 )]
 pub async fn get_show_items(
     State(service): State<ShowService>,
+    _auth: AuthUser,
     Path(id): Path<i64>,
     Query(params): Query<PaginationParams>,
 ) -> Result<Json<PaginatedItemsResponse>, ApiError> {
@@ -149,6 +154,7 @@ pub async fn get_show_items(
 )]
 pub async fn get_season(
     State(service): State<ShowService>,
+    _auth: AuthUser,
     Path(id): Path<i64>,
 ) -> Result<Json<SeasonDetailResponse>, ApiError> {
     let (season, show) = service.get_season(SeasonId(id)).await?;
@@ -176,6 +182,7 @@ pub async fn get_season(
 )]
 pub async fn get_season_items(
     State(service): State<ShowService>,
+    _auth: AuthUser,
     Path(id): Path<i64>,
     Query(params): Query<PaginationParams>,
 ) -> Result<Json<PaginatedItemsResponse>, ApiError> {
@@ -193,9 +200,9 @@ pub async fn get_season_items(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_helpers::authenticated_test_state;
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
-    use axum::Router;
     use http_body_util::BodyExt;
     use mariner_core::domain::ItemId;
     use mariner_core::models::library::{insert, LibraryType, NewLibrary};
@@ -205,10 +212,6 @@ mod tests {
     use mariner_core::test_support::{now_secs, test_pool};
     use sqlx::SqlitePool;
     use tower::util::ServiceExt;
-
-    fn test_router(pool: SqlitePool) -> Router {
-        router().with_state(crate::AppState::new(pool))
-    }
 
     async fn body_json(response: axum::response::Response) -> serde_json::Value {
         let bytes = response.into_body().collect().await.unwrap().to_bytes();
@@ -277,8 +280,20 @@ mod tests {
     #[tokio::test]
     async fn show_list_detail_and_episodes() {
         let pool = test_pool().await;
-        let app = test_router(pool.clone());
         let (show_id, season_id, episode_id) = seed_show(&pool).await;
+
+        let state = crate::AppState::new(pool, None);
+        let user = state
+            .user_service
+            .register_first_admin("admin", "password", None)
+            .await
+            .expect("register admin");
+        let token = state
+            .auth_service
+            .create_session(user.id)
+            .await
+            .expect("create session");
+        let app = router().with_state(state);
 
         // List shows.
         let res = app
@@ -286,6 +301,7 @@ mod tests {
             .oneshot(
                 Request::builder()
                     .uri("/api/v1/shows")
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -303,6 +319,7 @@ mod tests {
             .oneshot(
                 Request::builder()
                     .uri(format!("/api/v1/shows/{show_id}"))
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -319,6 +336,7 @@ mod tests {
             .oneshot(
                 Request::builder()
                     .uri(format!("/api/v1/shows/{show_id}/seasons"))
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -333,6 +351,7 @@ mod tests {
             .oneshot(
                 Request::builder()
                     .uri(format!("/api/v1/shows/{show_id}/items"))
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -348,6 +367,7 @@ mod tests {
             .oneshot(
                 Request::builder()
                     .uri(format!("/api/v1/seasons/{season_id}"))
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -362,6 +382,7 @@ mod tests {
             .oneshot(
                 Request::builder()
                     .uri(format!("/api/v1/seasons/{season_id}/items"))
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -374,8 +395,8 @@ mod tests {
 
     #[tokio::test]
     async fn show_endpoints_return_404_for_nonexistent_ids() {
-        let pool = test_pool().await;
-        let app = test_router(pool);
+        let (state, token) = authenticated_test_state().await;
+        let app = router().with_state(state);
 
         for path in [
             "/api/v1/shows/9999",
@@ -386,7 +407,13 @@ mod tests {
         ] {
             let res = app
                 .clone()
-                .oneshot(Request::builder().uri(path).body(Body::empty()).unwrap())
+                .oneshot(
+                    Request::builder()
+                        .uri(path)
+                        .header("cookie", format!("mariner_session={token}"))
+                        .body(Body::empty())
+                        .unwrap(),
+                )
                 .await
                 .unwrap();
             assert_eq!(res.status(), StatusCode::NOT_FOUND, "path {path}");

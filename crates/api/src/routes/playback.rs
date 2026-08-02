@@ -1,11 +1,11 @@
 //! Playback endpoints (MAR-025) — resume positions, continue-watching, and
 //! TV "next up".
 //!
-//! All state attaches to the single default owner until MAR-033/034; the
-//! handler resolves the owner through the same `ensure_default_owner` helper
-//! the services use.
+//! All state attaches to the authenticated user (via the [`AuthUser`] extractor,
+//! MAR-032).
 
 use crate::error::ApiError;
+use crate::middleware::AuthUser;
 use crate::routes::dto::{ItemResponse, PlaybackStateResponse};
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
@@ -60,13 +60,13 @@ pub fn router() -> Router<crate::AppState> {
 )]
 pub async fn update_playback_state(
     State(playback): State<PlaybackService>,
+    auth: AuthUser,
     Path(id): Path<i64>,
     Json(body): Json<PlaybackUpdateRequest>,
 ) -> Result<impl axum::response::IntoResponse, ApiError> {
-    let owner = playback.ensure_default_owner().await?;
     match playback
         .update_position(
-            owner.id,
+            auth.id(),
             ItemId(id),
             body.position_seconds,
             body.duration_seconds,
@@ -94,16 +94,16 @@ pub async fn update_playback_state(
 )]
 pub async fn get_playback_state(
     State(playback): State<PlaybackService>,
+    auth: AuthUser,
     Path(id): Path<i64>,
 ) -> Result<Json<PlaybackStateResponse>, ApiError> {
-    let owner = playback.ensure_default_owner().await?;
     let state = playback
-        .get_state(owner.id, ItemId(id))
+        .get_state(auth.id(), ItemId(id))
         .await?
         .ok_or_else(|| {
             mariner_core::models::ModelError::PlaybackStateNotFound(format!(
                 "user {}, item {id}",
-                owner.id.as_i64()
+                auth.id().as_i64()
             ))
         })?;
     Ok(Json(PlaybackStateResponse::from_state(&state)))
@@ -123,9 +123,9 @@ pub async fn get_playback_state(
 pub async fn get_continue_watching(
     State(playback): State<PlaybackService>,
     State(browse): State<BrowseService>,
+    auth: AuthUser,
 ) -> Result<Json<Vec<ItemResponse>>, ApiError> {
-    let owner = playback.ensure_default_owner().await?;
-    let states = playback.continue_watching(owner.id).await?;
+    let states = playback.continue_watching(auth.id()).await?;
     let item_ids: Vec<ItemId> = states.iter().map(|s| s.media_item_id).collect();
     let items = browse.get_items_in_order(item_ids).await?;
     let result: Vec<ItemResponse> = items.iter().map(ItemResponse::from_enriched).collect();
@@ -150,6 +150,7 @@ pub async fn get_continue_watching(
 pub async fn get_next_up(
     State(playback): State<PlaybackService>,
     State(browse): State<BrowseService>,
+    _auth: AuthUser,
     Path(id): Path<i64>,
 ) -> Result<impl axum::response::IntoResponse, ApiError> {
     match playback.next_up(ItemId(id)).await? {
@@ -170,7 +171,6 @@ mod tests {
     use super::*;
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
-    use axum::Router;
     use http_body_util::BodyExt;
     use mariner_core::domain::ItemId;
     use mariner_core::models::library::{insert, LibraryType, NewLibrary};
@@ -180,10 +180,6 @@ mod tests {
     use mariner_core::test_support::{now_secs, test_pool};
     use sqlx::SqlitePool;
     use tower::util::ServiceExt;
-
-    fn test_router(pool: SqlitePool) -> Router {
-        router().with_state(crate::AppState::new(pool))
-    }
 
     async fn body_json(response: axum::response::Response) -> serde_json::Value {
         let bytes = response.into_body().collect().await.unwrap().to_bytes();
@@ -227,9 +223,21 @@ mod tests {
     #[tokio::test]
     async fn update_position_then_get_state_and_continue_watching() {
         let pool = test_pool().await;
-        let app = test_router(pool.clone());
         let item = seed_item(&pool, "movie_a").await;
         let item_id = item.as_i64();
+
+        let state = crate::AppState::new(pool, None);
+        let user = state
+            .user_service
+            .register_first_admin("admin", "password", None)
+            .await
+            .expect("register admin");
+        let token = state
+            .auth_service
+            .create_session(user.id)
+            .await
+            .expect("create session");
+        let app = router().with_state(state);
 
         // Save a position at 50% of a 100s duration.
         let res = app
@@ -239,6 +247,7 @@ mod tests {
                     .method("PUT")
                     .uri(format!("/api/v1/items/{item_id}/playback-state"))
                     .header("content-type", "application/json")
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::from(
                         r#"{"position_seconds":50.0,"duration_seconds":100.0}"#,
                     ))
@@ -257,6 +266,7 @@ mod tests {
             .oneshot(
                 Request::builder()
                     .uri(format!("/api/v1/items/{item_id}/playback-state"))
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -272,6 +282,7 @@ mod tests {
             .oneshot(
                 Request::builder()
                     .uri("/api/v1/continue-watching")
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -286,9 +297,21 @@ mod tests {
     #[tokio::test]
     async fn position_below_ignore_floor_is_noop() {
         let pool = test_pool().await;
-        let app = test_router(pool.clone());
         let item = seed_item(&pool, "movie_b").await;
         let item_id = item.as_i64();
+
+        let state = crate::AppState::new(pool, None);
+        let user = state
+            .user_service
+            .register_first_admin("admin", "password", None)
+            .await
+            .expect("register admin");
+        let token = state
+            .auth_service
+            .create_session(user.id)
+            .await
+            .expect("create session");
+        let app = router().with_state(state);
 
         // 2% of 100s — below the 5% floor.
         let res = app
@@ -298,6 +321,7 @@ mod tests {
                     .method("PUT")
                     .uri(format!("/api/v1/items/{item_id}/playback-state"))
                     .header("content-type", "application/json")
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::from(
                         r#"{"position_seconds":2.0,"duration_seconds":100.0}"#,
                     ))
@@ -312,6 +336,7 @@ mod tests {
             .oneshot(
                 Request::builder()
                     .uri(format!("/api/v1/items/{item_id}/playback-state"))
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -323,9 +348,21 @@ mod tests {
     #[tokio::test]
     async fn completion_threshold_flips_completed_and_drops_from_continue_watching() {
         let pool = test_pool().await;
-        let app = test_router(pool.clone());
         let item = seed_item(&pool, "movie_c").await;
         let item_id = item.as_i64();
+
+        let state = crate::AppState::new(pool, None);
+        let user = state
+            .user_service
+            .register_first_admin("admin", "password", None)
+            .await
+            .expect("register admin");
+        let token = state
+            .auth_service
+            .create_session(user.id)
+            .await
+            .expect("create session");
+        let app = router().with_state(state);
 
         // 99% — at/above the 95% completion threshold.
         let res = app
@@ -335,6 +372,7 @@ mod tests {
                     .method("PUT")
                     .uri(format!("/api/v1/items/{item_id}/playback-state"))
                     .header("content-type", "application/json")
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::from(
                         r#"{"position_seconds":99.0,"duration_seconds":100.0}"#,
                     ))
@@ -351,6 +389,7 @@ mod tests {
             .oneshot(
                 Request::builder()
                     .uri("/api/v1/continue-watching")
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -363,7 +402,6 @@ mod tests {
     #[tokio::test]
     async fn next_up_returns_episode_then_204_at_end() {
         let pool = test_pool().await;
-        let app = test_router(pool.clone());
 
         let t = now_secs();
         let lib = insert(
@@ -440,12 +478,26 @@ mod tests {
         .await
         .expect("seed ep2");
 
+        let state = crate::AppState::new(pool, None);
+        let user = state
+            .user_service
+            .register_first_admin("admin", "password", None)
+            .await
+            .expect("register admin");
+        let token = state
+            .auth_service
+            .create_session(user.id)
+            .await
+            .expect("create session");
+        let app = router().with_state(state);
+
         // Next up after ep1 is ep2.
         let res = app
             .clone()
             .oneshot(
                 Request::builder()
                     .uri(format!("/api/v1/items/{}/next-up", ep1.id.as_i64()))
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -461,6 +513,7 @@ mod tests {
             .oneshot(
                 Request::builder()
                     .uri(format!("/api/v1/items/{}/next-up", ep2.id.as_i64()))
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )

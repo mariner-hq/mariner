@@ -5,6 +5,7 @@
 //! metadata providers (TMDb/TVDb/MusicBrainz). See MAR-015.
 
 use crate::error::ApiError;
+use crate::middleware::AuthUser;
 use crate::routes::dto::PaginatedItemsResponse;
 use crate::routes::pagination::{clamp_pagination, PaginationParams};
 use axum::extract::{Query, State};
@@ -60,6 +61,7 @@ pub struct SearchParams {
 )]
 pub async fn global_search(
     State(service): State<SearchService>,
+    _auth: AuthUser,
     Query(params): Query<SearchParams>,
 ) -> Result<Json<PaginatedItemsResponse>, ApiError> {
     let (offset, limit) = clamp_pagination(PaginationParams {
@@ -81,8 +83,6 @@ mod tests {
     use super::*;
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
-    use axum::routing::get;
-    use axum::Router;
     use http_body_util::BodyExt;
     use mariner_core::domain::LibraryId;
     use mariner_core::models::library::{insert as insert_library, LibraryType, NewLibrary};
@@ -91,12 +91,6 @@ mod tests {
     use mariner_core::test_support::{now_secs, test_pool};
     use sqlx::SqlitePool;
     use tower::util::ServiceExt;
-
-    fn test_router(pool: SqlitePool) -> Router {
-        Router::new()
-            .route("/search", get(global_search))
-            .with_state(crate::AppState::new(pool))
-    }
 
     async fn body_json(response: axum::response::Response) -> serde_json::Value {
         let bytes = response.into_body().collect().await.unwrap().to_bytes();
@@ -176,7 +170,6 @@ mod tests {
     #[tokio::test]
     async fn search_finds_matching_items_by_substring() {
         let pool = test_pool().await;
-        let app = test_router(pool.clone());
 
         let lib = seed_movie_library(&pool).await;
         seed_item_in_library(
@@ -205,10 +198,24 @@ mod tests {
         .await;
         seed_item_in_library(&pool, lib.id, "Tenet", Some(2020), "/movies/tenet.mkv").await;
 
+        let state = crate::AppState::new(pool, None);
+        let user = state
+            .user_service
+            .register_first_admin("admin", "password", None)
+            .await
+            .expect("register admin");
+        let token = state
+            .auth_service
+            .create_session(user.id)
+            .await
+            .expect("create session");
+        let app = router().with_state(state);
+
         let res = app
             .oneshot(
                 Request::builder()
-                    .uri("/search?q=incept")
+                    .uri("/api/v1/search?q=incept")
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -224,7 +231,6 @@ mod tests {
     #[tokio::test]
     async fn search_returns_empty_list_when_no_match() {
         let pool = test_pool().await;
-        let app = test_router(pool.clone());
 
         let lib = seed_movie_library(&pool).await;
         seed_item_in_library(
@@ -236,10 +242,24 @@ mod tests {
         )
         .await;
 
+        let state = crate::AppState::new(pool, None);
+        let user = state
+            .user_service
+            .register_first_admin("admin", "password", None)
+            .await
+            .expect("register admin");
+        let token = state
+            .auth_service
+            .create_session(user.id)
+            .await
+            .expect("create session");
+        let app = router().with_state(state);
+
         let res = app
             .oneshot(
                 Request::builder()
-                    .uri("/search?q=zzzzznotfound")
+                    .uri("/api/v1/search?q=zzzzznotfound")
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -255,7 +275,6 @@ mod tests {
     #[tokio::test]
     async fn search_empty_query_returns_empty_list() {
         let pool = test_pool().await;
-        let app = test_router(pool.clone());
 
         let lib = seed_movie_library(&pool).await;
         seed_item_in_library(
@@ -267,10 +286,24 @@ mod tests {
         )
         .await;
 
+        let state = crate::AppState::new(pool, None);
+        let user = state
+            .user_service
+            .register_first_admin("admin", "password", None)
+            .await
+            .expect("register admin");
+        let token = state
+            .auth_service
+            .create_session(user.id)
+            .await
+            .expect("create session");
+        let app = router().with_state(state);
+
         let res = app
             .oneshot(
                 Request::builder()
-                    .uri("/search?q=")
+                    .uri("/api/v1/search?q=")
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -286,7 +319,6 @@ mod tests {
     #[tokio::test]
     async fn search_filters_by_media_type() {
         let pool = test_pool().await;
-        let app = test_router(pool.clone());
 
         // Movie
         let movie_lib = seed_movie_library(&pool).await;
@@ -354,11 +386,26 @@ mod tests {
         .await
         .expect("seed tv metadata");
 
+        let state = crate::AppState::new(pool.clone(), None);
+        let user = state
+            .user_service
+            .register_first_admin("admin", "password", None)
+            .await
+            .expect("register admin");
+        let token = state
+            .auth_service
+            .create_session(user.id)
+            .await
+            .expect("create session");
+        let app = router().with_state(state);
+
         // Search with movie filter
         let res = app
+            .clone()
             .oneshot(
                 Request::builder()
-                    .uri("/search?q=inception&type=movie")
+                    .uri("/api/v1/search?q=inception&type=movie")
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -371,11 +418,12 @@ mod tests {
         assert_eq!(body["items"][0]["title"], "Inception");
 
         // Search without type filter returns both
-        let app = test_router(pool.clone());
         let res = app
+            .clone()
             .oneshot(
                 Request::builder()
-                    .uri("/search?q=inception")
+                    .uri("/api/v1/search?q=inception")
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -387,11 +435,11 @@ mod tests {
         assert_eq!(body["total"], 2, "no type filter finds all matches");
 
         // Search with tv filter
-        let app = test_router(pool.clone());
         let res = app
             .oneshot(
                 Request::builder()
-                    .uri("/search?q=inception&type=tv")
+                    .uri("/api/v1/search?q=inception&type=tv")
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -407,7 +455,6 @@ mod tests {
     #[tokio::test]
     async fn search_returns_empty_list_when_type_has_no_matches() {
         let pool = test_pool().await;
-        let app = test_router(pool.clone());
 
         let lib = seed_movie_library(&pool).await;
         seed_item_in_library(
@@ -419,11 +466,25 @@ mod tests {
         )
         .await;
 
+        let state = crate::AppState::new(pool, None);
+        let user = state
+            .user_service
+            .register_first_admin("admin", "password", None)
+            .await
+            .expect("register admin");
+        let token = state
+            .auth_service
+            .create_session(user.id)
+            .await
+            .expect("create session");
+        let app = router().with_state(state);
+
         // Search with a type that has no matching items
         let res = app
             .oneshot(
                 Request::builder()
-                    .uri("/search?q=inception&type=music")
+                    .uri("/api/v1/search?q=inception&type=music")
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -439,7 +500,6 @@ mod tests {
     #[tokio::test]
     async fn search_paginates_results() {
         let pool = test_pool().await;
-        let app = test_router(pool.clone());
 
         // Seed 3 movies all matching "The"
         let lib = seed_movie_library(&pool).await;
@@ -468,11 +528,26 @@ mod tests {
         )
         .await;
 
+        let state = crate::AppState::new(pool.clone(), None);
+        let user = state
+            .user_service
+            .register_first_admin("admin", "password", None)
+            .await
+            .expect("register admin");
+        let token = state
+            .auth_service
+            .create_session(user.id)
+            .await
+            .expect("create session");
+        let app = router().with_state(state);
+
         // First page: limit=2
         let res = app
+            .clone()
             .oneshot(
                 Request::builder()
-                    .uri("/search?q=the&limit=2")
+                    .uri("/api/v1/search?q=the&limit=2")
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -487,11 +562,11 @@ mod tests {
         assert_eq!(body["limit"], 2);
 
         // Second page: offset=2, limit=2
-        let app = test_router(pool.clone());
         let res = app
             .oneshot(
                 Request::builder()
-                    .uri("/search?q=the&limit=2&offset=2")
+                    .uri("/api/v1/search?q=the&limit=2&offset=2")
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -509,7 +584,6 @@ mod tests {
     #[tokio::test]
     async fn search_case_insensitive_by_default() {
         let pool = test_pool().await;
-        let app = test_router(pool.clone());
 
         let lib = seed_movie_library(&pool).await;
         seed_item_in_library(
@@ -521,11 +595,25 @@ mod tests {
         )
         .await;
 
+        let state = crate::AppState::new(pool, None);
+        let user = state
+            .user_service
+            .register_first_admin("admin", "password", None)
+            .await
+            .expect("register admin");
+        let token = state
+            .auth_service
+            .create_session(user.id)
+            .await
+            .expect("create session");
+        let app = router().with_state(state);
+
         // SQLite LIKE is case-insensitive for ASCII by default
         let res = app
             .oneshot(
                 Request::builder()
-                    .uri("/search?q=INCEPT")
+                    .uri("/api/v1/search?q=INCEPT")
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -541,7 +629,6 @@ mod tests {
     #[tokio::test]
     async fn search_returns_effective_metadata_with_items() {
         let pool = test_pool().await;
-        let app = test_router(pool.clone());
 
         let lib = seed_movie_library(&pool).await;
         let t = now_secs();
@@ -587,10 +674,24 @@ mod tests {
         .await
         .expect("seed metadata");
 
+        let state = crate::AppState::new(pool, None);
+        let user = state
+            .user_service
+            .register_first_admin("admin", "password", None)
+            .await
+            .expect("register admin");
+        let token = state
+            .auth_service
+            .create_session(user.id)
+            .await
+            .expect("create session");
+        let app = router().with_state(state);
+
         let res = app
             .oneshot(
                 Request::builder()
-                    .uri("/search?q=inception")
+                    .uri("/api/v1/search?q=inception")
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )
