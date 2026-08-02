@@ -13,7 +13,7 @@ use mariner_core::metadata::ProviderError;
 use mariner_core::models::ModelError;
 use mariner_core::scanner::ScanError;
 use mariner_core::services::transcode::TranscodeServiceError;
-use mariner_core::services::{ServiceError, StreamError};
+use mariner_core::services::{ServiceError, StreamError, SubtitleServiceError};
 use mariner_core::transcode::TranscodeError;
 use serde::Serialize;
 use thiserror::Error;
@@ -105,6 +105,26 @@ impl From<StreamError> for ApiError {
     }
 }
 
+impl From<SubtitleServiceError> for ApiError {
+    fn from(e: SubtitleServiceError) -> Self {
+        match e {
+            SubtitleServiceError::ItemNotFound(_) | SubtitleServiceError::FileMissing(_) => {
+                ApiError::Model(ModelError::MediaItemNotFound(e.to_string()))
+            }
+            SubtitleServiceError::TrackNotFound(id) => {
+                ApiError::Model(ModelError::SubtitleNotFound(id))
+            }
+            SubtitleServiceError::UnsupportedFormat(format) => ApiError::UnprocessableEntity(
+                format!("subtitle format is not convertible to WebVTT: {format}"),
+            ),
+            SubtitleServiceError::Runner(_)
+            | SubtitleServiceError::DatabaseError(_)
+            | SubtitleServiceError::IoError(_)
+            | SubtitleServiceError::Internal(_) => ApiError::Internal(e.to_string()),
+        }
+    }
+}
+
 impl From<TranscodeServiceError> for ApiError {
     fn from(e: TranscodeServiceError) -> Self {
         match e {
@@ -140,10 +160,12 @@ impl IntoResponse for ApiError {
                 | ModelError::UserNotFound(_)
                 | ModelError::UserFavoriteNotFound(_)
                 | ModelError::SmartPlaylistNotFound(_)
-                | ModelError::PlaybackStateNotFound(_) => (StatusCode::NOT_FOUND, "not_found"),
+                | ModelError::PlaybackStateNotFound(_)
+                | ModelError::SubtitleNotFound(_) => (StatusCode::NOT_FOUND, "not_found"),
                 ModelError::InvalidLibraryType(_)
                 | ModelError::InvalidFieldName(_)
-                | ModelError::InvalidFieldValue { .. } => {
+                | ModelError::InvalidFieldValue { .. }
+                | ModelError::InvalidSubtitleSource(_) => {
                     (StatusCode::UNPROCESSABLE_ENTITY, "unprocessable_entity")
                 }
                 ModelError::InvalidModel(_) => {
@@ -531,6 +553,69 @@ mod tests {
             .as_str()
             .unwrap()
             .contains("user 1, item 42"));
+    }
+
+    // ── Subtitle mappings (MAR-030) ─────────────────────────────────────────
+
+    #[tokio::test]
+    async fn subtitle_not_found_returns_404() {
+        let err = ApiError::Model(ModelError::SubtitleNotFound("42".into()));
+        let (status, body) = response_for(err).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(body["code"], "not_found");
+        assert!(body["message"].as_str().unwrap().contains("42"));
+    }
+
+    #[tokio::test]
+    async fn invalid_subtitle_source_returns_422() {
+        let err = ApiError::Model(ModelError::InvalidSubtitleSource("sidecar".into()));
+        let (status, body) = response_for(err).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(body["code"], "unprocessable_entity");
+    }
+
+    #[tokio::test]
+    async fn subtitle_unsupported_format_returns_422() {
+        let err = ApiError::from(SubtitleServiceError::UnsupportedFormat(
+            "hdmv_pgs_subtitle".into(),
+        ));
+        let (status, body) = response_for(err).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(body["code"], "unprocessable_entity");
+        assert!(body["message"]
+            .as_str()
+            .unwrap()
+            .contains("hdmv_pgs_subtitle"));
+    }
+
+    #[tokio::test]
+    async fn subtitle_item_not_found_maps_to_404() {
+        let err = ApiError::from(SubtitleServiceError::ItemNotFound("99".into()));
+        let (status, body) = response_for(err).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(body["code"], "not_found");
+    }
+
+    #[tokio::test]
+    async fn subtitle_track_not_found_maps_to_404() {
+        let err = ApiError::from(SubtitleServiceError::TrackNotFound("7".into()));
+        let (status, body) = response_for(err).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(body["code"], "not_found");
+    }
+
+    #[tokio::test]
+    async fn subtitle_runner_error_maps_to_500_with_generic_message() {
+        let err = ApiError::from(SubtitleServiceError::Runner(
+            mariner_core::subtitles::SubtitleError::FfmpegNotFound("ffmpeg".into()),
+        ));
+        let (status, body) = response_for(err).await;
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(body["code"], "internal_server_error");
+        assert_eq!(
+            body["message"], "internal server error",
+            "5xx must not leak raw error detail"
+        );
     }
 
     // ── Service unavailable mapping ─────────────────────────────────────────

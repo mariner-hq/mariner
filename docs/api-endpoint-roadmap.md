@@ -138,6 +138,16 @@ remains deferred (§3).
 
 ---
 
+## 2.10 Subtitles (MAR-030) — ✅ shipped 2026-08-02
+
+`GET /items/{id}/subtitles` lists every discoverable track — embedded
+streams (ffprobe) + sidecar files. `GET /items/{id}/subtitles/{track_id}`
+serves the track as WebVTT for HTML5 `<track>`; embedded tracks are
+extracted and SRT/ASS converted on first request, then cached
+(`subtitles.cache_dir`). See `.agents/context.md` for the on-demand design.
+
+---
+
 ## 3. Past-feature gaps — 🔮 deferred, with dependency notes
 
 | Endpoint(s) | Task | Depends on |
@@ -147,7 +157,7 @@ remains deferred (§3).
 | `POST /libraries/{id}/enrich` (bulk) | MAR-024 | Long-running operation with cancellation + `BulkEnrichmentProgress` events; needs an async job/progress channel (SSE, MAR-086). The single-item variant is **shipped** (§2.8). |
 | `GET /items/{id}/nfo` (export) | MAR-010 | NFO module only writes to disk (`export` takes a path) and is movie-only; needs a serialize-to-string refactor plus a clean effective-metadata → provider-metadata conversion. Low priority. |
 | Auth, users CRUD, library grants, PIN, sessions, devices | MAR-033/034/035/058/098 | Real accounts — the whole auth foundation. `users` table + `is_admin` already exist. |
-| Streaming: subtitles, HLS, trickplay, chapters | MAR-028–032/047/048 | Direct-play baseline (MAR-027) is **shipped** (§2.9). Transcoding + subtitle extraction build on this. |
+| Streaming: HLS, trickplay, chapters | MAR-031/032/047/048 | Subtitle discovery/extraction/WebVTT serving is **shipped** (MAR-030, §2.10); HLS (MAR-031), trickplay thumbnails (MAR-047), chapters (MAR-048) build on the direct-play (MAR-027) + transcode (MAR-028/029) baseline. |
 | `needs_review` surfacing + filter, re-match, match-confirm | MAR-053/069 | MAR-053 UI task; `needs_review` column exists (MAR-024). |
 | `POST /items/bulk` | MAR-090 | MAR-090 backlog task (batch repo functions already exist). |
 | `GET /items` flat listing, `/items/random`, `/home` rows, calendar, what's-new | MAR-064/067/070/072/093 | Home-surface backlog tasks; the batch enrichment path they need exists. |
@@ -167,8 +177,7 @@ The full per-feature analysis lives in the MAR-027→100 task list and the
 - **Streaming core** (MAR-027/028/029): `GET /items/{id}/stream` (Range,
   capability-profile param at MAR-028), `GET /system/transcode-capabilities`
   (MAR-029), `GET /items/{id}/playback-info` (MAR-054).
-- **Subtitles** (MAR-030/031): `GET /items/{id}/subtitles`,
-  `GET /items/{id}/subtitles/{track}/raw`, `.../{track}.vtt`.
+- **Subtitles** (MAR-030 **shipped** — §2.10; MAR-031): `GET /items/{id}/subtitles`, `GET /items/{id}/subtitles/{track_id}` (WebVTT).
 - **HLS / trickplay / chapters** (MAR-032/047/048): `/items/{id}/hls/*`,
   `/items/{id}/trickplay/*`, `/items/{id}/chapters`.
 - **Auth / users / parental / devices** (MAR-033/034/035/058/098):

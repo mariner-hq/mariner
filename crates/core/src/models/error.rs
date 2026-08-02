@@ -63,9 +63,17 @@ pub enum ModelError {
     #[error("playback state not found: {0}")]
     PlaybackStateNotFound(String),
 
+    /// A subtitle track with the given identifier was not found.
+    #[error("subtitle track not found: {0}")]
+    SubtitleNotFound(String),
+
     /// The provided library type string is invalid.
     #[error("invalid library type: {0}")]
     InvalidLibraryType(String),
+
+    /// The provided subtitle source string is invalid (expected embedded or external).
+    #[error("invalid subtitle source: {0}")]
+    InvalidSubtitleSource(String),
 
     /// The provided field name is not a valid override field.
     #[error(

@@ -4,82 +4,6 @@
 
 ## Backlog
 
-## MAR-030: Subtitle tracks
-
-### Context
-
-Browsers can only play subtitles natively in WebVTT. Media files may
-have subtitle tracks embedded in the container or sitting alongside as
-sidecar files — in formats like SRT, ASS, or VTT. This task covers the
-full pipeline: discovery, on-demand extraction, and WebVTT conversion
-for browser playback.
-
-### Description
-
-1. **Embedded track discovery** via ffprobe: enumerate subtitle streams
-   in a container (language, codec/format, forced/default flags).
-2. **Sidecar file discovery**: co-located `.srt`/`.ass`/`.vtt` files
-   matching the media filename (including simple language-suffix
-   conventions like `Movie.en.srt`).
-3. New `subtitles` table: `media_item_id`, `language`, `format`,
-   `source` (embedded vs external), `forced`, `default`, plus a
-   reference to the extracted/original file location.
-4. **On-demand extraction** of embedded tracks to standalone files via
-   ffmpeg — happens on first request, not during scan/enrichment.
-5. **On-demand WebVTT conversion** via ffmpeg: SRT→VTT, ASS→VTT.
-   Pass-through (no conversion) when the source is already VTT.
-6. **Cache** both extracted and converted output — extract once, convert
-   once, serve the cached file thereafter.
-7. Endpoints: `GET /items/{id}/subtitles` (list available tracks) and
-   `GET /items/{id}/subtitles/{track_id}` (serve VTT for HTML5 `<track>`).
-
-### Design decisions — stated explicitly
-
-- **On-demand extraction + conversion, cached after first use** — not
-  part of scanning (MAR-004/005) or enrichment (MAR-024). Same reasoning
-  as MAR-021's probe being kept out of the scan path: keeps the
-  scan-speed benchmark meaningful, and most tracks are never requested.
-- **Sidecar language-suffix parsing is best-effort**, not a full BCP-47
-  parser — common two/three-letter codes handled, anything unrecognized
-  is stored with a `null`/`unknown` language rather than guessed at.
-- **ASS styling may be lossy-converted.** Positioning, colors, and
-  other ASS-specific styling are not guaranteed to survive conversion
-  to plain WebVTT cues — flagged explicitly as a known v1 limitation
-  rather than something to silently attempt and hope works.
-
-### Out of scope
-
-- Preserving ASS advanced styling/positioning in the converted output
-- Subtitle burn-in (rendering subtitles into the video stream itself)
-- Subtitle search/download from external providers (OpenSubtitles etc.)
-
-### Acceptance criteria
-
-- [ ] Standard build/lint/fmt gate passes
-- [ ] Named tests: embedded-track discovery correctly enumerates
-      multiple subtitle streams with language/flags, sidecar discovery
-      matches common filename conventions, an unrecognized sidecar
-      suffix stores as unknown-language rather than erroring, extraction
-      is skipped on second request for an already-extracted track,
-      SRT source converts to valid VTT, already-VTT source is served
-      without invoking ffmpeg, a converted track is cached and not
-      re-converted on a second request, an ASS source with styling
-      converts without erroring (content correctness, not styling
-      fidelity, is what's asserted)
-- [ ] `.agents/context.md` updated with supported sidecar naming
-      conventions, the on-demand-extraction decision, and the
-      ASS-styling limitation
-
-### Key constraints from existing ADRs
-
-- ADR-003, ADR-006, ADR-012, ADR-013, ADR-014
-
-### Dependencies
-
-- MAR-021 (ffprobe usage pattern this reuses)
-
----
-
 ## MAR-031: Adaptive bitrate / HLS
 
 ### Context
@@ -664,3 +588,4 @@ keyless providers.
 - MAR-027: Direct play streaming
 - MAR-028: Software transcoding (ffmpeg)
 - MAR-029: Hardware transcoding (NVENC)
+- MAR-030: Subtitle tracks (discovery, on-demand extraction, WebVTT conversion, serving)

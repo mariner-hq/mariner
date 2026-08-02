@@ -22,6 +22,7 @@ pub mod search;
 pub mod show;
 pub mod smart_playlist;
 pub mod stream;
+pub mod subtitle;
 pub mod transcode;
 
 pub use browse::{BrowseService, EnrichedItem, PaginatedItemsResult, TechnicalInfoDetail};
@@ -42,4 +43,5 @@ pub use search::SearchService;
 pub use show::{ShowDetail, ShowService, ShowWithCount};
 pub use smart_playlist::SmartPlaylistService;
 pub use stream::{ByteRange, ParseRangeResult, StreamError, StreamMetadata, StreamService};
+pub use subtitle::{ServedSubtitle, SubtitleService, SubtitleServiceError};
 pub use transcode::{TranscodeProfile, TranscodeService};
