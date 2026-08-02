@@ -82,7 +82,13 @@ impl CollectionService {
             .updated_at(now)
             .build()?;
 
-        Ok(collection::insert(&self.pool, &new).await?)
+        let collection = collection::insert(&self.pool, &new).await?;
+        tracing::info!(
+            collection_id = %collection.id,
+            name = %collection.name,
+            "collection created"
+        );
+        Ok(collection)
     }
 
     /// Rename a collection, returning the updated row with its item count.
@@ -99,6 +105,11 @@ impl CollectionService {
             return Err(ModelError::InvalidModel("name must not be empty").into());
         }
         let collection = collection::update_name(&self.pool, id, name).await?;
+        tracing::info!(
+            collection_id = %id,
+            name = %collection.name,
+            "collection renamed"
+        );
         let item_count = collection::count_items_by_collection_id(&self.pool, id).await?;
         Ok(CollectionWithCount {
             collection,
@@ -109,7 +120,9 @@ impl CollectionService {
     /// Delete a collection. Idempotent — deleting a nonexistent collection
     /// succeeds (membership rows cascade away with the parent).
     pub async fn delete(&self, id: CollectionId) -> Result<(), ServiceError> {
-        Ok(collection::delete(&self.pool, id).await?)
+        collection::delete(&self.pool, id).await?;
+        tracing::info!(collection_id = %id, "collection deleted");
+        Ok(())
     }
 
     /// List a collection's items, paginated and fully enriched, in
@@ -163,6 +176,11 @@ impl CollectionService {
         media_item::find_by_id(&self.pool, media_item_id).await?;
 
         if collection::is_item_in_collection(&self.pool, id, media_item_id).await? {
+            tracing::debug!(
+                collection_id = %id,
+                item_id = %media_item_id,
+                "item already in collection — no-op"
+            );
             return Ok(());
         }
 
@@ -185,6 +203,12 @@ impl CollectionService {
             },
         )
         .await?;
+        tracing::info!(
+            collection_id = %id,
+            item_id = %media_item_id,
+            position = position,
+            "item added to collection"
+        );
         Ok(())
     }
 
@@ -195,7 +219,13 @@ impl CollectionService {
         media_item_id: ItemId,
     ) -> Result<(), ServiceError> {
         collection::find_by_id(&self.pool, id).await?;
-        Ok(collection::remove_item(&self.pool, id, media_item_id).await?)
+        collection::remove_item(&self.pool, id, media_item_id).await?;
+        tracing::info!(
+            collection_id = %id,
+            item_id = %media_item_id,
+            "item removed from collection"
+        );
+        Ok(())
     }
 
     /// Reorder a collection's items by replacing each item's position.
@@ -212,6 +242,12 @@ impl CollectionService {
         if ordering.iter().any(|(_, position)| *position < 0) {
             return Err(ModelError::InvalidModel("positions must be non-negative").into());
         }
-        Ok(collection::reorder_items(&self.pool, id, ordering).await?)
+        collection::reorder_items(&self.pool, id, ordering).await?;
+        tracing::info!(
+            collection_id = %id,
+            items = ordering.len(),
+            "collection reordered"
+        );
+        Ok(())
     }
 }

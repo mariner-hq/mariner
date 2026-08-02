@@ -356,6 +356,12 @@ impl EnrichmentService {
                 Ok(Ok(())) => report.items_enriched += 1,
                 Ok(Err(e)) => {
                     report.items_failed += 1;
+                    tracing::warn!(
+                        item_id = %item.id,
+                        path = %item_path,
+                        error = %e,
+                        "item enrichment failed"
+                    );
                     report.failures.push(EnrichmentFailure {
                         item_id: item.id,
                         path: item_path,
@@ -365,6 +371,11 @@ impl EnrichmentService {
                 Err(_elapsed) => {
                     // Timeout.
                     report.items_failed += 1;
+                    tracing::warn!(
+                        item_id = %item.id,
+                        path = %item_path,
+                        "item enrichment timed out after 120s"
+                    );
                     report.failures.push(EnrichmentFailure {
                         item_id: item.id,
                         path: item_path,

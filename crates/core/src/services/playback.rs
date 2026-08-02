@@ -146,6 +146,18 @@ impl PlaybackService {
         )
         .await?;
 
+        // Debug, not info: players call this periodically (e.g. every 10s),
+        // so info would drown the log for active sessions. The per-request
+        // trace span and the StreamStarted event cover the info-level view.
+        tracing::debug!(
+            user_id = %user_id,
+            item_id = %media_item_id,
+            position_seconds = position_seconds,
+            duration_seconds = duration_seconds,
+            completed = completed,
+            "playback position saved"
+        );
+
         Ok(PositionUpdate::Saved(state))
     }
 

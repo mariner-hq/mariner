@@ -159,11 +159,22 @@ impl ProbeService {
                 Ok(ProbeOutcome::AlreadyFresh) => report.already_fresh += 1,
                 Ok(ProbeOutcome::Failed(f)) => {
                     report.failed += 1;
+                    tracing::warn!(
+                        item_id = %f.item_id,
+                        path = %f.path,
+                        error = %f.reason,
+                        "probe failed"
+                    );
                     report.failures.push(f);
                 }
                 Err(_) => {
                     // Probe task panicked — report it with the input's identity.
                     report.failed += 1;
+                    tracing::warn!(
+                        item_id = %input.item_id,
+                        path = %input.path,
+                        "probe task panicked"
+                    );
                     report.failures.push(ProbeFailure {
                         item_id: input.item_id,
                         path: input.path.clone(),

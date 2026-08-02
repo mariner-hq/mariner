@@ -131,6 +131,11 @@ pub async fn stream_item(
 
         if !TranscodeService::can_direct_play(tech_info.as_ref(), profile) {
             // Incompatible — route to transcoding.
+            tracing::info!(
+                item_id = %item_id,
+                profile = ?profile,
+                "stream transcoding"
+            );
             return build_transcode_response(&transcode, &meta, profile, method).await;
         }
     }

@@ -61,3 +61,19 @@ port = 7797
 # Default: ./data/mariner.db
 [database]
 path = "./data/mariner.db"
+
+# ── [logging] ────────────────────────────────────────────────────────────────
+# Log output format: "text" (human-readable, ANSI colours for terminals) or
+# "json" (one structured object per line — recommended for Docker and log
+# collectors, since docker logs shows it as-is).
+# Default: text
+# Environment variable: MARINER_LOGGING__FORMAT
+[logging]
+format = "text"
+
+# Optional path to a log file. When set, logs are ALSO written to this file
+# with daily rotation (mariner.log.<date>) in addition to stderr. The parent
+# directory is created if missing.
+# Default: none (stderr only)
+# Environment variable: MARINER_LOGGING__FILE
+# file = "./data/mariner.log"

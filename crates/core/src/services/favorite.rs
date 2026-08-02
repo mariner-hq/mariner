@@ -68,6 +68,7 @@ impl FavoriteService {
         media_item::find_by_id(&self.pool, media_item_id).await?;
         let owner = default_owner_id(&self.pool).await?;
         favorite::add(&self.pool, owner, media_item_id).await?;
+        tracing::info!(item_id = %media_item_id, "favorite added");
         Ok(())
     }
 
@@ -75,6 +76,8 @@ impl FavoriteService {
     /// never-favorited item succeeds.
     pub async fn remove(&self, media_item_id: ItemId) -> Result<(), ServiceError> {
         let owner = default_owner_id(&self.pool).await?;
-        Ok(favorite::remove(&self.pool, owner, media_item_id).await?)
+        favorite::remove(&self.pool, owner, media_item_id).await?;
+        tracing::info!(item_id = %media_item_id, "favorite removed");
+        Ok(())
     }
 }
