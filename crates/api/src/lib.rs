@@ -28,6 +28,7 @@ pub mod test_helpers;
 
 use crate::error::ErrorBody;
 use crate::events::LoggingSubscriber;
+use crate::middleware::ForwardedHeadersLayer;
 use axum::body::Body;
 use axum::http::{Request, Response};
 use axum::Router;
@@ -39,7 +40,7 @@ use mariner_core::services::{
     StreamService, SubtitleService, TranscodeService, UserService,
 };
 use sqlx::SqlitePool;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 use tower::ServiceBuilder;
@@ -235,6 +236,12 @@ pub struct AppState {
     /// [`AppState::new`] — today that is the logging subscriber; future
     /// subscribers (search index, websockets, …) register here too.
     pub events: EventBus,
+    /// Externally-visible base URL of this server (MAR-035).
+    ///
+    /// When set, handlers should use this to construct absolute URLs
+    /// (stream URLs, poster URLs, OIDC redirect URIs, …).  When `None`
+    /// the server falls back to connection-level information.
+    pub public_url: Option<String>,
 }
 
 impl AppState {
@@ -275,6 +282,7 @@ impl AppState {
             enrichment_service: None,
             oidc_service: None,
             events,
+            public_url: None,
         }
     }
 
@@ -322,6 +330,12 @@ impl AppState {
     /// provider is discovered.
     pub fn with_oidc(mut self, service: OidcService) -> Self {
         self.oidc_service = Some(service);
+        self
+    }
+
+    /// Set the public URL (MAR-035).
+    pub fn with_public_url(mut self, url: Option<String>) -> Self {
+        self.public_url = url;
         self
     }
 }
@@ -476,7 +490,11 @@ impl axum::extract::FromRef<AppState> for EventBus {
 /// `on_response` — the completion line is suppressed for 5xx below so a
 /// server error surfaces as a single warn + the error detail from the error
 /// mapping, not as both an info "completed" and a warn.
-pub fn create_router(state: AppState) -> Router {
+/// Build the full Axum router for the Mariner API.
+///
+/// `trusted_proxies` is the list of reverse-proxy IPs whose
+/// `X-Forwarded-*` headers are honoured (MAR-035).
+pub fn create_router(state: AppState, trusted_proxies: Vec<IpAddr>) -> Router {
     // Per-request span: created at info level so request activity is visible
     // at the default `log_level = "info"` (the default TraceLayer spans are
     // debug-level and effectively invisible). The request id is read from the
@@ -522,6 +540,9 @@ pub fn create_router(state: AppState) -> Router {
         );
 
     let middleware = ServiceBuilder::new()
+        // Forwarded headers from trusted proxies — innermost so it
+        // runs before trace logging resolves the client IP (MAR-035).
+        .layer(ForwardedHeadersLayer::new(trusted_proxies))
         .set_x_request_id(MakeRequestUuid)
         .layer(trace)
         .propagate_x_request_id()
@@ -541,15 +562,23 @@ pub fn create_router(state: AppState) -> Router {
         .with_state(state)
 }
 
-/// Bind to `addr` and serve the Mariner API.
+/// Bind to `addr` and serve the Mariner API over plain HTTP.
+///
+/// Uses `into_make_service_with_connect_info` so the forwarded-headers
+/// middleware (MAR-035) can resolve the peer address.
 ///
 /// This is a convenience wrapper around `axum::serve`. Callers are
 /// responsible for initialising the database pool and constructing
-/// [`AppState`].
+/// [`AppState`].  For TLS, construct the router via [`create_router`]
+/// and bind with `axum_server::bind_rustls` directly.
 pub async fn serve(state: AppState, addr: SocketAddr) -> Result<(), anyhow::Error> {
-    let router = create_router(state);
+    let router = create_router(state, Vec::new());
     let listener = tokio::net::TcpListener::bind(addr).await?;
-    axum::serve(listener, router).await?;
+    axum::serve(
+        listener,
+        router.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .await?;
     Ok(())
 }
 
@@ -597,7 +626,7 @@ mod tests {
     #[tokio::test]
     async fn content_endpoints_reject_unauthenticated_requests() {
         let (state, _token) = crate::test_helpers::authenticated_test_state().await;
-        let app = create_router(state);
+        let app = create_router(state, Vec::new());
 
         // Sample of critical content endpoints — each must return 401.
         let endpoints: &[(&str, &str)] = &[
@@ -627,7 +656,7 @@ mod tests {
 
     #[tokio::test]
     async fn health_route_returns_200() {
-        let app = create_router(test_state().await);
+        let app = create_router(test_state().await, Vec::new());
 
         let res = app
             .oneshot(
@@ -646,7 +675,7 @@ mod tests {
 
     #[tokio::test]
     async fn openapi_json_is_reachable() {
-        let app = create_router(test_state().await);
+        let app = create_router(test_state().await, Vec::new());
 
         let res = app
             .oneshot(
@@ -715,7 +744,7 @@ mod tests {
 
     #[tokio::test]
     async fn scalar_ui_is_reachable() {
-        let app = create_router(test_state().await);
+        let app = create_router(test_state().await, Vec::new());
 
         let res = app
             .oneshot(

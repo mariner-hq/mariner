@@ -161,6 +161,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         tracing::info!("no metadata providers configured — enrichment disabled");
     }
 
+    // MAR-035: Thread the public URL through to AppState.
+    state = state.with_public_url(config.server.public_url.clone());
+
     // Spawn the HLS segment cleanup background task. Runs every `segment_ttl/2`
     // seconds, deleting session directories that have been idle longer than TTL.
     {
@@ -179,9 +182,25 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
 
-    tracing::info!(%addr, "starting HTTP server");
+    // Build the router and bind — with TLS if configured (MAR-035).
+    let router = api::create_router(state, config.server.trusted_proxies.clone());
+    let service = router.into_make_service_with_connect_info::<SocketAddr>();
 
-    api::serve(state, addr).await?;
+    match (&config.server.tls_cert_path, &config.server.tls_key_path) {
+        (Some(cert), Some(key)) => {
+            let tls_config =
+                axum_server::tls_rustls::RustlsConfig::from_pem_file(cert, key).await?;
+            tracing::info!(%addr, cert = %cert.display(), "starting HTTPS server");
+            axum_server::bind_rustls(addr, tls_config)
+                .serve(service)
+                .await?;
+        }
+        _ => {
+            let listener = tokio::net::TcpListener::bind(addr).await?;
+            tracing::info!(%addr, "starting HTTP server");
+            axum::serve(listener, service).await?;
+        }
+    }
 
     Ok(())
 }

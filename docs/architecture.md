@@ -821,9 +821,92 @@ write SQL themselves and never reach into another table's module.
 | Content-rating normalization | MAR-034 | MAR-023 stores ratings verbatim (free text) — no cross-provider/region normalization |
 | Subtitle extraction | MAR-030 (shipped) / MAR-031 | Discovery + on-demand extraction + WebVTT conversion shipped (MAR-030); HLS subtitles and track-selection UI deferred |
 | Idle RAM measurement | MAR-048 | Scanner throughput measured; RSS deferred |
+| Remote access | MAR-035 (shipped) | TLS, trusted proxies, forwarded headers, reverse proxy docs shipped |
 
 Shipped 2026-08-02 (see `docs/api-endpoint-roadmap.md`): collections CRUD
 (MAR-016), favorites/watchlist (MAR-022), playback-state / continue-watching /
 next-up endpoints (MAR-025), TV show/season browse (MAR-017), artist/album
 browse (MAR-018), technical-info reads (MAR-021), metadata override endpoints
 (MAR-012), single-item enrichment trigger (MAR-024).
+
+---
+
+## 12. Remote Access (MAR-035)
+
+Mariner supports two deployment modes for remote access:
+
+```mermaid
+flowchart TD
+    TUNNEL["Cloudflare Tunnel<br/>(no port forwarding)"]
+    PROXY["Reverse proxy<br/>(nginx / Caddy)"]
+    DIRECT["Direct TLS<br/>(Mariner serves HTTPS)"]
+
+    INTERNET["Client (internet)"]
+
+    INTERNET -->|TLS at Cloudflare edge| TUNNEL
+    INTERNET -->|TLS at proxy| PROXY
+    INTERNET -->|TLS at server| DIRECT
+
+    TUNNEL -->|"cloudflared → HTTP"| MARINER["Mariner<br/>0.0.0.0:7797"]
+    PROXY -->|"reverse proxy → HTTP"| MARINER
+    DIRECT -->|"HTTPS"| MTS["Mariner + TLS<br/>0.0.0.0:7797"]
+
+    style TUNNEL fill:#f57c00,color:#000
+    style PROXY fill:#1976d2,color:#fff
+    style DIRECT fill:#388e3c,color:#fff
+    style MARINER fill:#4a90d9,color:#fff
+```
+
+### Configuration
+
+New `[server]` fields (all optional — omitting them keeps the simple
+plain-HTTP loopback default):
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `tls_cert_path` | `PathBuf?` | `None` | PEM-encoded TLS certificate |
+| `tls_key_path` | `PathBuf?` | `None` | PEM-encoded TLS private key |
+| `trusted_proxies` | `[IpAddr]` | `[]` | Proxy IPs whose `X-Forwarded-*` headers are trusted |
+| `public_url` | `String?` | `None` | Externally-visible base URL for absolute URL construction |
+
+Env vars: `MARINER_SERVER__TLS_CERT_PATH`, `MARINER_SERVER__TLS_KEY_PATH`,
+`MARINER_SERVER__TRUSTED_PROXIES` (comma-separated),
+`MARINER_SERVER__PUBLIC_URL`.
+
+### Forwarded headers middleware
+
+A Tower layer (`ForwardedHeadersLayer`) resolves `X-Forwarded-For`,
+`X-Forwarded-Proto`, and `X-Forwarded-Host` — but **only** when the peer
+IP matches an entry in `trusted_proxies`. Headers from arbitrary IPs are
+silently ignored (secure-by-default). Resolved values are stored in request
+extensions (`ClientIp`, `ClientScheme`, `ClientHost`).
+
+### Middleware stack (updated)
+
+```
+Request → CORS → RequestId propagation → Trace → RequestId generation
+           → ForwardedHeaders → Handler
+```
+
+The `ForwardedHeadersLayer` is the innermost layer (runs first on the
+request path) so trace logging sees the resolved client IP, not the
+proxy's.
+
+### TLS binding
+
+When both `tls_cert_path` and `tls_key_path` are set, the `mariner`
+binary binds with `axum_server::bind_rustls` (rustls).  When unset,
+plain HTTP via `axum::serve` is used.  Setting only one of the pair
+is a config error caught at startup.
+
+### Reverse proxy documentation
+
+Shipped in `docs/remote-access/`:
+- `nginx.example` — full nginx reverse proxy config with TLS termination
+- `Caddyfile.example` — Caddy with automatic Let's Encrypt
+- `traefik.example` — Traefik with Docker labels + Let's Encrypt (ideal for Dokploy)
+- `cloudflare-tunnel.md` — step-by-step Cloudflare Tunnel setup (for
+  users behind CGNAT)
+
+The main guide (`docs/remote-access.md`) includes a decision tree so
+users can find the right path for their network situation.

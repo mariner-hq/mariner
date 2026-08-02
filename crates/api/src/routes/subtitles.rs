@@ -197,7 +197,7 @@ mod tests {
             .create_session(user.id)
             .await
             .expect("create session");
-        let app = crate::create_router(state);
+        let app = crate::create_router(state, Vec::new());
 
         (app, item.id, token, media_dir)
     }
@@ -306,7 +306,7 @@ mod tests {
             .create_session(user.id)
             .await
             .expect("create session");
-        let app = crate::create_router(state);
+        let app = crate::create_router(state, Vec::new());
 
         // The media file doesn't exist on disk, but the stub runner reports
         // one embedded stream (discovery uses the stub, not real ffprobe), so
@@ -349,7 +349,7 @@ mod tests {
             .create_session(user.id)
             .await
             .expect("create session");
-        let app = crate::create_router(state);
+        let app = crate::create_router(state, Vec::new());
 
         let response = app
             .oneshot(
