@@ -25,6 +25,7 @@ use axum::Router;
 use mariner_core::domain::ItemId;
 use mariner_core::events::{EventBus, StreamStarted};
 use mariner_core::models::technical_info;
+use mariner_core::parental::ContentRestriction;
 use mariner_core::services::{
     ByteRange, ParseRangeResult, PlaybackService, StreamMetadata, StreamService, TranscodeProfile,
     TranscodeService,
@@ -82,9 +83,16 @@ pub async fn stream_item(
 ) -> Result<Response, ApiError> {
     let item_id = ItemId(id);
     let range_value = headers.get(header::RANGE).and_then(|v| v.to_str().ok());
+    let restriction = ContentRestriction::for_session(
+        auth.is_admin(),
+        auth.user.max_content_rating.as_deref(),
+        auth.pin_override_active,
+    );
 
     // 1. Resolve item metadata + content-type (DB only, no FS I/O).
-    let meta: StreamMetadata = stream.resolve_metadata(item_id).await?;
+    let meta: StreamMetadata = stream
+        .resolve_metadata(item_id, restriction.as_ref())
+        .await?;
 
     // 2. Verify the file exists + get its size (for both direct-play and
     //    transcode). Save the metadata result to avoid a second stat call
@@ -104,7 +112,12 @@ pub async fn stream_item(
     // 3. Create playback session + publish event (GET only — HEAD is a probe).
     if method == Method::GET {
         let _session = playback
-            .start_session(auth.id(), item_id, meta.duration_seconds)
+            .start_session(
+                auth.id(),
+                item_id,
+                meta.duration_seconds,
+                restriction.as_ref(),
+            )
             .await?;
 
         let _ = events

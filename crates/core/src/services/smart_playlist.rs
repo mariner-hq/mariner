@@ -13,6 +13,7 @@ use crate::models::smart_playlist::{
     self, NewSmartPlaylist, SmartPlaylist, SmartPlaylistRule, SmartPlaylistSort,
 };
 use crate::models::user::User;
+use crate::parental::ContentRestriction;
 use crate::services::browse::{enrich_items, PaginatedItemsResult};
 use crate::services::playback::PlaybackService;
 use crate::services::ServiceError;
@@ -123,11 +124,13 @@ impl SmartPlaylistService {
     /// current DB state, sorted and paginated, with the same batch enrichment
     /// as every other item-returning listing. Never materialized — every
     /// evaluation re-runs the query.
+    /// `restriction` (MAR-034) excludes restricted items at the query layer.
     pub async fn evaluate(
         &self,
         id: SmartPlaylistId,
         offset: i64,
         limit: i64,
+        restriction: Option<&ContentRestriction>,
     ) -> Result<PaginatedItemsResult, ServiceError> {
         let playlist = smart_playlist::find_by_id(&self.pool, id).await?;
 
@@ -156,8 +159,8 @@ impl SmartPlaylistService {
         };
 
         let (total, items) = tokio::try_join!(
-            smart_playlist::count_matching_items(&self.pool, &params.filter),
-            smart_playlist::find_matching_items(&self.pool, &params),
+            smart_playlist::count_matching_items(&self.pool, &params.filter, restriction),
+            smart_playlist::find_matching_items(&self.pool, &params, restriction),
         )?;
         let items = enrich_items(&self.pool, items).await?;
 

@@ -100,6 +100,94 @@ async fn expired_session_returns_none() {
 }
 
 #[tokio::test]
+async fn activate_pin_override_ties_override_to_session_expiry() {
+    let pool = test_support::test_pool().await;
+    let t = test_support::now_secs();
+
+    let user = crate::models::user::insert(
+        &pool,
+        &crate::models::NewUser {
+            username: "pinuser".to_owned(),
+            password_hash: "$argon2id$v=19$m=65536,t=3,p=4$salt$hash".to_owned(),
+            display_name: None,
+            is_admin: false,
+            created_at: t,
+            updated_at: t,
+        },
+    )
+    .await
+    .expect("insert user");
+
+    let token = uuid::Uuid::new_v4().to_string();
+    let expires = t + 3600;
+    insert(
+        &pool,
+        &NewSession {
+            token: token.clone(),
+            user_id: user.id,
+            created_at: t,
+            expires_at: expires,
+        },
+    )
+    .await
+    .expect("insert session");
+
+    // Fresh sessions have no override.
+    let fresh = find_by_token(&pool, &token).await.expect("find");
+    assert_eq!(fresh.unwrap().pin_override_expires_at, None);
+
+    // Activating sets the override to the session's own expiry.
+    let override_expiry = activate_pin_override(&pool, &token)
+        .await
+        .expect("activate");
+    assert_eq!(override_expiry, expires);
+
+    let session = find_by_token(&pool, &token).await.expect("find");
+    assert_eq!(session.unwrap().pin_override_expires_at, Some(expires));
+}
+
+#[tokio::test]
+async fn activate_pin_override_on_expired_session_fails() {
+    let pool = test_support::test_pool().await;
+    let t = test_support::now_secs();
+
+    let user = crate::models::user::insert(
+        &pool,
+        &crate::models::NewUser {
+            username: "pinuserexp".to_owned(),
+            password_hash: "$argon2id$v=19$m=65536,t=3,p=4$salt$hash".to_owned(),
+            display_name: None,
+            is_admin: false,
+            created_at: t,
+            updated_at: t,
+        },
+    )
+    .await
+    .expect("insert user");
+
+    let token = uuid::Uuid::new_v4().to_string();
+    insert(
+        &pool,
+        &NewSession {
+            token: token.clone(),
+            user_id: user.id,
+            created_at: t - 7200,
+            expires_at: t - 1,
+        },
+    )
+    .await
+    .expect("insert expired session");
+
+    let err = activate_pin_override(&pool, &token)
+        .await
+        .expect_err("expired session should reject the override");
+    assert!(
+        matches!(err, crate::models::error::ModelError::InvalidCredentials),
+        "expected InvalidCredentials, got {err:?}"
+    );
+}
+
+#[tokio::test]
 async fn delete_session_works() {
     let pool = test_support::test_pool().await;
     let t = test_support::now_secs();

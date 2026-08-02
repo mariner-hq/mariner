@@ -14,6 +14,7 @@ use axum::extract::{Path, Query, State};
 use axum::routing::get;
 use axum::{Json, Router};
 use mariner_core::domain::{LibraryId, SeasonId, ShowId};
+use mariner_core::parental::ContentRestriction;
 use mariner_core::services::ShowService;
 use serde::Deserialize;
 
@@ -79,10 +80,15 @@ pub async fn list_shows(
 )]
 pub async fn get_show(
     State(service): State<ShowService>,
-    _auth: AuthUser,
+    auth: AuthUser,
     Path(id): Path<i64>,
 ) -> Result<Json<ShowDetailResponse>, ApiError> {
-    let detail = service.get_show(ShowId(id)).await?;
+    let restriction = ContentRestriction::for_session(
+        auth.is_admin(),
+        auth.user.max_content_rating.as_deref(),
+        auth.pin_override_active,
+    );
+    let detail = service.get_show(ShowId(id), restriction.as_ref()).await?;
     Ok(Json(ShowDetailResponse::from_detail(&detail)))
 }
 
@@ -100,10 +106,15 @@ pub async fn get_show(
 )]
 pub async fn get_show_seasons(
     State(service): State<ShowService>,
-    _auth: AuthUser,
+    auth: AuthUser,
     Path(id): Path<i64>,
 ) -> Result<Json<Vec<SeasonResponse>>, ApiError> {
-    let detail = service.get_show(ShowId(id)).await?;
+    let restriction = ContentRestriction::for_session(
+        auth.is_admin(),
+        auth.user.max_content_rating.as_deref(),
+        auth.pin_override_active,
+    );
+    let detail = service.get_show(ShowId(id), restriction.as_ref()).await?;
     let result = detail
         .seasons
         .iter()
@@ -131,12 +142,19 @@ pub async fn get_show_seasons(
 )]
 pub async fn get_show_items(
     State(service): State<ShowService>,
-    _auth: AuthUser,
+    auth: AuthUser,
     Path(id): Path<i64>,
     Query(params): Query<PaginationParams>,
 ) -> Result<Json<PaginatedItemsResponse>, ApiError> {
     let (offset, limit) = clamp_pagination(params);
-    let result = service.list_show_items(ShowId(id), offset, limit).await?;
+    let restriction = ContentRestriction::for_session(
+        auth.is_admin(),
+        auth.user.max_content_rating.as_deref(),
+        auth.pin_override_active,
+    );
+    let result = service
+        .list_show_items(ShowId(id), offset, limit, restriction.as_ref())
+        .await?;
     Ok(Json(PaginatedItemsResponse::from_result(result)))
 }
 
@@ -182,13 +200,18 @@ pub async fn get_season(
 )]
 pub async fn get_season_items(
     State(service): State<ShowService>,
-    _auth: AuthUser,
+    auth: AuthUser,
     Path(id): Path<i64>,
     Query(params): Query<PaginationParams>,
 ) -> Result<Json<PaginatedItemsResponse>, ApiError> {
     let (offset, limit) = clamp_pagination(params);
+    let restriction = ContentRestriction::for_session(
+        auth.is_admin(),
+        auth.user.max_content_rating.as_deref(),
+        auth.pin_override_active,
+    );
     let result = service
-        .list_season_items(SeasonId(id), offset, limit)
+        .list_season_items(SeasonId(id), offset, limit, restriction.as_ref())
         .await?;
     Ok(Json(PaginatedItemsResponse::from_result(result)))
 }

@@ -9,6 +9,7 @@ use crate::domain::{AlbumId, ArtistId};
 use crate::models::album::{self, Album};
 use crate::models::artist::{self, Artist};
 use crate::models::media_item::{self, FindByAlbumIdPaginated, FindByArtistIdPaginated};
+use crate::parental::ContentRestriction;
 use crate::services::browse::{enrich_items, PaginatedItemsResult};
 use crate::services::ServiceError;
 use sqlx::SqlitePool;
@@ -59,15 +60,18 @@ impl MusicService {
     }
 
     /// List every track by an artist (across albums), paginated and fully
-    /// enriched, ordered by album title then track number.
+    /// enriched, ordered by album title then track number. `restriction`
+    /// (MAR-034) excludes restricted items at the query layer (a no-op for
+    /// music, which has no ratings).
     pub async fn list_artist_items(
         &self,
         artist_id: ArtistId,
         offset: i64,
         limit: i64,
+        restriction: Option<&ContentRestriction>,
     ) -> Result<PaginatedItemsResult, ServiceError> {
         artist::find_by_id(&self.pool, artist_id).await?;
-        let total = media_item::count_by_artist_id(&self.pool, artist_id).await?;
+        let total = media_item::count_by_artist_id(&self.pool, artist_id, restriction).await?;
         let items = media_item::find_by_artist_id_paginated(
             &self.pool,
             &FindByArtistIdPaginated {
@@ -75,6 +79,7 @@ impl MusicService {
                 offset,
                 limit,
             },
+            restriction,
         )
         .await?;
         let items = enrich_items(&self.pool, items).await?;
@@ -96,15 +101,17 @@ impl MusicService {
     }
 
     /// List an album's tracks, paginated and fully enriched, ordered by track
-    /// number.
+    /// number. `restriction` (MAR-034) excludes restricted items at the query
+    /// layer (a no-op for music, which has no ratings).
     pub async fn list_album_items(
         &self,
         album_id: AlbumId,
         offset: i64,
         limit: i64,
+        restriction: Option<&ContentRestriction>,
     ) -> Result<PaginatedItemsResult, ServiceError> {
         album::find_by_id(&self.pool, album_id).await?;
-        let total = media_item::count_by_album_id(&self.pool, album_id).await?;
+        let total = media_item::count_by_album_id(&self.pool, album_id, restriction).await?;
         let items = media_item::find_by_album_id_paginated(
             &self.pool,
             &FindByAlbumIdPaginated {
@@ -112,6 +119,7 @@ impl MusicService {
                 offset,
                 limit,
             },
+            restriction,
         )
         .await?;
         let items = enrich_items(&self.pool, items).await?;

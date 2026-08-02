@@ -24,6 +24,9 @@ pub struct AuthUser {
     /// The raw session token — used by the logout handler to destroy only
     /// this session, not all of the user's sessions.
     pub session_token: String,
+    /// True while the session-scoped PIN override (MAR-034) is active — the
+    /// user's content restriction is lifted for this session.
+    pub pin_override_active: bool,
 }
 
 impl AuthUser {
@@ -71,9 +74,10 @@ impl FromRequestParts<crate::AppState> for AuthUser {
         };
 
         match state.auth_service.validate_session(&token).await {
-            Ok(user) => Ok(AuthUser {
-                user,
+            Ok(session) => Ok(AuthUser {
+                user: session.user,
                 session_token: token,
+                pin_override_active: session.pin_override_active,
             }),
             Err(_) => Err(AuthRejection),
         }
@@ -122,7 +126,9 @@ impl FromRequestParts<crate::AppState> for OptionalAuthUser {
         };
 
         match state.auth_service.validate_session(&token).await {
-            Ok(user) => Ok(OptionalAuthUser { user: Some(user) }),
+            Ok(session) => Ok(OptionalAuthUser {
+                user: Some(session.user),
+            }),
             Err(_) => Ok(OptionalAuthUser { user: None }),
         }
     }

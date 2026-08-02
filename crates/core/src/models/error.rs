@@ -115,4 +115,16 @@ pub enum ModelError {
     /// operation (MAR-033: admin-only endpoints).
     #[error("insufficient permissions")]
     InsufficientPermissions,
+
+    /// The supplied PIN does not match the account's stored PIN hash
+    /// (MAR-034 — the session PIN used to temporarily lift a content
+    /// restriction).
+    #[error("incorrect PIN")]
+    InvalidPin,
+
+    /// The PIN override is temporarily locked after too many failed attempts
+    /// (MAR-034 production hardening). Carries the number of seconds the
+    /// client should wait before retrying.
+    #[error("too many incorrect PIN attempts; try again in {retry_after_seconds} seconds")]
+    PinLocked { retry_after_seconds: i64 },
 }

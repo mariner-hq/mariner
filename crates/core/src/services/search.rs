@@ -1,6 +1,7 @@
 //! Search service — local title-substring search (ADR-022).
 
 use crate::models::media_item;
+use crate::parental::ContentRestriction;
 use crate::services::browse::{enrich_items, PaginatedItemsResult};
 use crate::services::ServiceError;
 use sqlx::SqlitePool;
@@ -22,12 +23,14 @@ impl SearchService {
     /// type, paginated and enriched.
     ///
     /// An empty or whitespace-only query returns an empty page (not an error).
+    /// `restriction` (MAR-034) excludes restricted items at the query layer.
     pub async fn search(
         &self,
         query: &str,
         media_type: Option<&str>,
         offset: i64,
         limit: i64,
+        restriction: Option<&ContentRestriction>,
     ) -> Result<PaginatedItemsResult, ServiceError> {
         // Empty query returns empty results — not an error.
         if query.trim().is_empty() {
@@ -47,8 +50,8 @@ impl SearchService {
             limit,
         };
         let (total, items) = tokio::try_join!(
-            media_item::count_search_by_title(&self.pool, query, media_type),
-            media_item::search_by_title(&self.pool, &search_params),
+            media_item::count_search_by_title(&self.pool, query, media_type, restriction),
+            media_item::search_by_title(&self.pool, &search_params, restriction),
         )?;
 
         let items = enrich_items(&self.pool, items).await?;

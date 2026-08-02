@@ -13,6 +13,7 @@ use axum::http::StatusCode;
 use axum::routing::get;
 use axum::{Json, Router};
 use mariner_core::domain::ItemId;
+use mariner_core::parental::ContentRestriction;
 use mariner_core::services::OverrideService;
 use serde::Deserialize;
 
@@ -61,10 +62,15 @@ pub fn router() -> Router<crate::AppState> {
 )]
 pub async fn get_metadata(
     State(service): State<OverrideService>,
-    _auth: AuthUser,
+    auth: AuthUser,
     Path(id): Path<i64>,
 ) -> Result<Json<MetadataDetailResponse>, ApiError> {
-    let detail = service.get(ItemId(id)).await?;
+    let restriction = ContentRestriction::for_session(
+        auth.is_admin(),
+        auth.user.max_content_rating.as_deref(),
+        auth.pin_override_active,
+    );
+    let detail = service.get(ItemId(id), restriction.as_ref()).await?;
     Ok(Json(MetadataDetailResponse::from_detail(&detail)))
 }
 
@@ -84,12 +90,22 @@ pub async fn get_metadata(
 )]
 pub async fn apply_override(
     State(service): State<OverrideService>,
-    _auth: AuthUser,
+    auth: AuthUser,
     Path(id): Path<i64>,
     Json(body): Json<ApplyOverrideRequest>,
 ) -> Result<Json<OverrideResponse>, ApiError> {
+    let restriction = ContentRestriction::for_session(
+        auth.is_admin(),
+        auth.user.max_content_rating.as_deref(),
+        auth.pin_override_active,
+    );
     let override_row = service
-        .apply(ItemId(id), &body.field_name, &body.value)
+        .apply(
+            ItemId(id),
+            &body.field_name,
+            &body.value,
+            restriction.as_ref(),
+        )
         .await?;
     Ok(Json(OverrideResponse::from_override(&override_row)))
 }
@@ -111,11 +127,18 @@ pub async fn apply_override(
 )]
 pub async fn clear_override(
     State(service): State<OverrideService>,
-    _auth: AuthUser,
+    auth: AuthUser,
     Path(id): Path<i64>,
     Json(body): Json<ClearOverrideRequest>,
 ) -> Result<StatusCode, ApiError> {
-    service.clear(ItemId(id), &body.field_name).await?;
+    let restriction = ContentRestriction::for_session(
+        auth.is_admin(),
+        auth.user.max_content_rating.as_deref(),
+        auth.pin_override_active,
+    );
+    service
+        .clear(ItemId(id), &body.field_name, restriction.as_ref())
+        .await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

@@ -13,6 +13,7 @@ use axum::http::StatusCode;
 use axum::routing::{get, put};
 use axum::{Json, Router};
 use mariner_core::domain::ItemId;
+use mariner_core::parental::ContentRestriction;
 use mariner_core::services::FavoriteService;
 
 // Used in #[utoipa::path] — not referenced in non-macro Rust code.
@@ -46,11 +47,16 @@ pub fn router() -> Router<crate::AppState> {
 )]
 pub async fn list_favorites(
     State(service): State<FavoriteService>,
-    _auth: AuthUser,
+    auth: AuthUser,
     Query(params): Query<PaginationParams>,
 ) -> Result<Json<PaginatedItemsResponse>, ApiError> {
     let (offset, limit) = clamp_pagination(params);
-    let result = service.list(offset, limit).await?;
+    let restriction = ContentRestriction::for_session(
+        auth.is_admin(),
+        auth.user.max_content_rating.as_deref(),
+        auth.pin_override_active,
+    );
+    let result = service.list(offset, limit, restriction.as_ref()).await?;
     Ok(Json(PaginatedItemsResponse::from_result(result)))
 }
 
@@ -68,10 +74,15 @@ pub async fn list_favorites(
 )]
 pub async fn add_favorite(
     State(service): State<FavoriteService>,
-    _auth: AuthUser,
+    auth: AuthUser,
     Path(item_id): Path<i64>,
 ) -> Result<StatusCode, ApiError> {
-    service.add(ItemId(item_id)).await?;
+    let restriction = ContentRestriction::for_session(
+        auth.is_admin(),
+        auth.user.max_content_rating.as_deref(),
+        auth.pin_override_active,
+    );
+    service.add(ItemId(item_id), restriction.as_ref()).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

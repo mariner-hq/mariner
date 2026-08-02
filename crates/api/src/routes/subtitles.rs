@@ -20,6 +20,7 @@ use axum::response::Response;
 use axum::routing::get;
 use axum::{Json, Router};
 use mariner_core::domain::ItemId;
+use mariner_core::parental::ContentRestriction;
 use mariner_core::services::SubtitleService;
 
 // Used in #[utoipa::path] — not referenced in non-macro Rust code.
@@ -53,10 +54,15 @@ pub fn router() -> Router<crate::AppState> {
 )]
 pub async fn list_subtitles(
     State(service): State<SubtitleService>,
-    _auth: AuthUser,
+    auth: AuthUser,
     Path(id): Path<i64>,
 ) -> Result<Json<Vec<SubtitleResponse>>, ApiError> {
-    let tracks = service.list(ItemId(id)).await?;
+    let restriction = ContentRestriction::for_session(
+        auth.is_admin(),
+        auth.user.max_content_rating.as_deref(),
+        auth.pin_override_active,
+    );
+    let tracks = service.list(ItemId(id), restriction.as_ref()).await?;
     Ok(Json(
         tracks.iter().map(SubtitleResponse::from_subtitle).collect(),
     ))
@@ -86,10 +92,17 @@ pub async fn list_subtitles(
 )]
 pub async fn serve_subtitle(
     State(service): State<SubtitleService>,
-    _auth: AuthUser,
+    auth: AuthUser,
     Path((id, track_id)): Path<(i64, i64)>,
 ) -> Result<Response, ApiError> {
-    let served = service.serve(ItemId(id), track_id).await?;
+    let restriction = ContentRestriction::for_session(
+        auth.is_admin(),
+        auth.user.max_content_rating.as_deref(),
+        auth.pin_override_active,
+    );
+    let served = service
+        .serve(ItemId(id), track_id, restriction.as_ref())
+        .await?;
 
     let bytes = tokio::fs::read(&served.path)
         .await

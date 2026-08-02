@@ -2,71 +2,9 @@
 
 ## Active
 
-MAR-034: Parental controls
+MAR-036: Guest sharing
 
 ## Backlog
-
-## MAR-034: Parental controls
-
-### Context
-
-Uses the content rating field introduced back in MAR-023, now that
-MAR-033 provides real per-user accounts to attach a restriction to.
-
-### Description
-
-1. Per-user maximum-allowed-rating setting (references MAR-023's
-   free-text rating field), set by an admin on a standard user's
-   account.
-2. Enforcement point: restricted content is filtered out of browse,
-   search (MAR-015), and smart-playlist (MAR-026) results at the query
-   layer — not hidden client-side only.
-3. PIN-gated override: a short numeric PIN (separate from the account
-   password) that temporarily lifts the restriction for the current
-   session, for the "parent wants to let the kid watch one specific
-   thing" case.
-
-### Design decisions — stated explicitly
-
-- **Enforced at the API query layer, not the UI.** A restricted item
-  never appears in any API response the restricted account is entitled
-  to — a determined user hitting the API directly gets the same
-  filtering as the UI. This was stated explicitly because a UI-only
-  restriction would be trivially bypassable and isn't considered
-  acceptable for this feature's purpose.
-- **PIN override is session-scoped and temporary**, not a permanent
-  setting change — it doesn't alter the user's stored max-rating, it
-  bypasses the filter for the remainder of the current session only.
-
-### Out of scope
-
-- Fine-grained content warnings/tags beyond the single rating field
-- Time-of-day / schedule-based restrictions
-
-### Acceptance criteria
-
-- [ ] Standard build/lint/fmt gate passes
-- [ ] Named tests: a restricted-rating item is absent from a restricted
-      user's browse results, the same item is absent from that user's
-      search and smart-playlist results (confirms query-layer
-      enforcement across all three surfaces, not just one), correct
-      PIN entry lifts the restriction for the session, an incorrect PIN
-      does not lift it, the restriction returns on a new session after
-      PIN-override expiry
-- [ ] `.agents/context.md` updated with the query-layer enforcement
-      decision and PIN-override scoping
-
-### Key constraints from existing ADRs
-
-- ADR-003, ADR-006, ADR-011, ADR-013, ADR-014
-
-### Dependencies
-
-- MAR-023 (content rating field)
-- MAR-033 (per-user accounts)
-- MAR-015, MAR-026 (surfaces requiring filtering)
-
----
 
 ## MAR-036: Guest sharing
 
@@ -348,4 +286,5 @@ keyless providers.
 - MAR-031: HLS adaptive-bitrate streaming (fixed 1080p/720p/480p ladder, TTL-based segment cleanup)
 - MAR-032: Auth (session-based, first-run admin registration, Argon2id password hashing)
 - MAR-033: Multi-user (two-role model, admin-invite, per-user library access, default-deny)
+- MAR-034: Parental controls (per-user max content rating, query-layer enforcement on browse/search/smart-playlists, PIN-gated session override)
 - MAR-035: Remote access (TLS, forwarded headers, trusted proxies, reverse proxy docs)

@@ -16,6 +16,11 @@ pub struct Session {
     pub created_at: i64,
     /// Unix epoch seconds when the session expires.
     pub expires_at: i64,
+    /// Unix epoch seconds until which the session-scoped PIN override
+    /// (MAR-034) is active; NULL = no active override. Set to `expires_at`
+    /// on successful PIN verification — the override never outlives the
+    /// session.
+    pub pin_override_expires_at: Option<i64>,
 }
 
 /// Fields needed to create a new session row.

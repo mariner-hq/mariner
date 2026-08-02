@@ -4,6 +4,7 @@ use crate::domain::LibraryId;
 use crate::models::library;
 use crate::models::media_item;
 use crate::models::Library;
+use crate::parental::ContentRestriction;
 use crate::services::ServiceError;
 use sqlx::SqlitePool;
 
@@ -45,9 +46,13 @@ impl LibraryService {
     }
 
     /// Fetch a single library with its item count.
-    pub async fn get_by_id(&self, id: LibraryId) -> Result<LibraryWithCount, ServiceError> {
+    pub async fn get_by_id(
+        &self,
+        id: LibraryId,
+        restriction: Option<&ContentRestriction>,
+    ) -> Result<LibraryWithCount, ServiceError> {
         let library = library::find_by_id(&self.pool, id).await?;
-        let item_count = media_item::count_by_library_id(&self.pool, id).await?;
+        let item_count = media_item::count_by_library_id(&self.pool, id, restriction).await?;
         Ok(LibraryWithCount {
             library,
             item_count,

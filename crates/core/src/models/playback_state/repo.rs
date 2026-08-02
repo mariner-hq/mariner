@@ -1,7 +1,9 @@
 use super::model::{PlaybackState, UpsertPlaybackState};
 use crate::domain::{ItemId, UserId};
 use crate::models::error::ModelError;
-use sqlx::SqlitePool;
+use crate::models::media_metadata::{push_content_rating_filter, push_content_rating_join};
+use crate::parental::ContentRestriction;
+use sqlx::{QueryBuilder, Sqlite, SqlitePool};
 
 /// Upsert a playback position for a (user, item) pair — MAR-025.
 ///
@@ -71,22 +73,30 @@ pub async fn find_by_user_and_item(
 /// `position_seconds >= ignore_floor * duration_seconds`. `ignore_floor` is
 /// the business constant from the playback service (`IGNORE_FLOOR` = 0.05);
 /// the repository stays free of business decisions (ADR-022).
+/// `restriction` (MAR-034) excludes restricted items at the query layer.
 pub async fn find_continue_watching(
     pool: &SqlitePool,
     user_id: UserId,
     ignore_floor: f64,
+    restriction: Option<&ContentRestriction>,
 ) -> Result<Vec<PlaybackState>, ModelError> {
-    sqlx::query_as::<_, PlaybackState>(
-        "SELECT id, user_id, media_item_id, position_seconds, duration_seconds, \
-                    completed, created_at, updated_at \
-         FROM playback_state \
-         WHERE user_id = ?1 AND completed = 0 \
-           AND position_seconds >= ?2 * duration_seconds \
-         ORDER BY updated_at DESC, id DESC",
-    )
-    .bind(user_id)
-    .bind(ignore_floor)
-    .fetch_all(pool)
-    .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+    let mut builder = QueryBuilder::<Sqlite>::new(
+        "SELECT ps.id, ps.user_id, ps.media_item_id, ps.position_seconds, \
+                    ps.duration_seconds, ps.completed, ps.created_at, ps.updated_at \
+         FROM playback_state ps",
+    );
+    push_content_rating_join(&mut builder, restriction, "ps.media_item_id");
+    builder.push(" WHERE ps.user_id = ");
+    builder.push_bind(user_id);
+    builder.push(" AND ps.completed = 0 AND ps.position_seconds >= ");
+    builder.push_bind(ignore_floor);
+    builder.push(" * ps.duration_seconds");
+    push_content_rating_filter(&mut builder, restriction);
+    builder.push(" ORDER BY ps.updated_at DESC, ps.id DESC");
+
+    builder
+        .build_query_as::<PlaybackState>()
+        .fetch_all(pool)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }

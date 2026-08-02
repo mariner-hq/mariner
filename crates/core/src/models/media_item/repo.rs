@@ -6,9 +6,10 @@ use super::model::{
 };
 use crate::domain::{AlbumId, ArtistId, ItemId, LibraryId, SeasonId, ShowId};
 use crate::models::error::ModelError;
+use crate::models::media_metadata::{push_content_rating_filter, push_content_rating_join};
 use crate::models::tv_season;
-use sqlx::QueryBuilder;
-use sqlx::SqlitePool;
+use crate::parental::ContentRestriction;
+use sqlx::{QueryBuilder, Sqlite, SqlitePool};
 
 /// Maximum rows per batch INSERT statement.
 ///
@@ -125,84 +126,127 @@ pub async fn find_by_library_id(
 }
 
 /// Find media items in a library with offset/limit pagination, ordered by path.
+///
+/// `restriction` (MAR-034) optionally excludes items whose content rating
+/// exceeds the user's maximum; `None` lists everything.
 pub async fn find_by_library_id_paginated(
     pool: &SqlitePool,
     params: &FindPaginated,
+    restriction: Option<&ContentRestriction>,
 ) -> Result<Vec<MediaItem>, ModelError> {
-    sqlx::query_as::<_, MediaItem>(
-        "SELECT id, library_id, path, size, mtime, missing_since, season_id, \
-                    episode_number, album_id, track_number, created_at, updated_at \
-             FROM media_items WHERE library_id = ?1 ORDER BY path LIMIT ?2 OFFSET ?3",
-    )
-    .bind(params.library_id)
-    .bind(params.limit)
-    .bind(params.offset)
-    .fetch_all(pool)
-    .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+    let mut builder = QueryBuilder::<Sqlite>::new(
+        "SELECT mi.id, mi.library_id, mi.path, mi.size, mi.mtime, mi.missing_since, \
+                    mi.season_id, mi.episode_number, mi.album_id, mi.track_number, \
+                    mi.created_at, mi.updated_at \
+             FROM media_items mi",
+    );
+    push_content_rating_join(&mut builder, restriction, "mi.id");
+    builder.push(" WHERE mi.library_id = ");
+    builder.push_bind(params.library_id);
+    push_content_rating_filter(&mut builder, restriction);
+    builder.push(" ORDER BY mi.path LIMIT ");
+    builder.push_bind(params.limit);
+    builder.push(" OFFSET ");
+    builder.push_bind(params.offset);
+
+    builder
+        .build_query_as::<MediaItem>()
+        .fetch_all(pool)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
 /// Find media items tagged with a given genre, with offset/limit pagination.
 ///
 /// Joins `media_items` with `media_item_genres` and returns full `MediaItem`
 /// structs ordered by path. This avoids an N+1 ID→item fetch when building
-/// API responses.
+/// API responses. `restriction` (MAR-034) optionally filters by content rating.
 pub async fn find_by_genre_id_paginated(
     pool: &SqlitePool,
     params: &FindByGenrePaginated,
+    restriction: Option<&ContentRestriction>,
 ) -> Result<Vec<MediaItem>, ModelError> {
-    sqlx::query_as::<_, MediaItem>(
+    let mut builder = QueryBuilder::<Sqlite>::new(
         "SELECT mi.id, mi.library_id, mi.path, mi.size, mi.mtime, \
                     mi.missing_since, mi.season_id, mi.episode_number, \
                     mi.album_id, mi.track_number, mi.created_at, mi.updated_at \
              FROM media_items mi \
-             JOIN media_item_genres mig ON mig.media_item_id = mi.id \
-             WHERE mig.genre_id = ?1 \
-             ORDER BY mi.path LIMIT ?2 OFFSET ?3",
-    )
-    .bind(params.genre_id)
-    .bind(params.limit)
-    .bind(params.offset)
-    .fetch_all(pool)
-    .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+             JOIN media_item_genres mig ON mig.media_item_id = mi.id",
+    );
+    push_content_rating_join(&mut builder, restriction, "mi.id");
+    builder.push(" WHERE mig.genre_id = ");
+    builder.push_bind(params.genre_id);
+    push_content_rating_filter(&mut builder, restriction);
+    builder.push(" ORDER BY mi.path LIMIT ");
+    builder.push_bind(params.limit);
+    builder.push(" OFFSET ");
+    builder.push_bind(params.offset);
+
+    builder
+        .build_query_as::<MediaItem>()
+        .fetch_all(pool)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
 /// Find distinct media items a person is credited in (cast or crew), paginated.
 ///
 /// Uses UNION to collect media_item_ids from both cast and crew tables,
 /// then joins to media_items to return full rows ordered by path.
+/// `restriction` (MAR-034) optionally filters by content rating.
 pub async fn find_by_person_id_paginated(
     pool: &SqlitePool,
     params: &FindByPersonPaginated,
+    restriction: Option<&ContentRestriction>,
 ) -> Result<Vec<MediaItem>, ModelError> {
-    sqlx::query_as::<_, MediaItem>(
+    let mut builder = QueryBuilder::<Sqlite>::new(
         "SELECT mi.id, mi.library_id, mi.path, mi.size, mi.mtime, \
                     mi.missing_since, mi.season_id, mi.episode_number, \
                     mi.album_id, mi.track_number, mi.created_at, mi.updated_at \
-             FROM media_items mi \
-             WHERE mi.id IN ( \
-                 SELECT media_item_id FROM media_item_cast WHERE person_id = ?1 \
-                 UNION \
-                 SELECT media_item_id FROM media_item_crew WHERE person_id = ?1 \
-             ) \
-             ORDER BY mi.path LIMIT ?2 OFFSET ?3",
-    )
-    .bind(params.person_id)
-    .bind(params.limit)
-    .bind(params.offset)
-    .fetch_all(pool)
-    .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+             FROM media_items mi",
+    );
+    push_content_rating_join(&mut builder, restriction, "mi.id");
+    builder.push(
+        " WHERE mi.id IN ( \
+                 SELECT media_item_id FROM media_item_cast WHERE person_id = ",
+    );
+    builder.push_bind(params.person_id);
+    builder.push(
+        " UNION \
+                 SELECT media_item_id FROM media_item_crew WHERE person_id = ",
+    );
+    builder.push_bind(params.person_id);
+    builder.push(" )");
+    push_content_rating_filter(&mut builder, restriction);
+    builder.push(" ORDER BY mi.path LIMIT ");
+    builder.push_bind(params.limit);
+    builder.push(" OFFSET ");
+    builder.push_bind(params.offset);
+
+    builder
+        .build_query_as::<MediaItem>()
+        .fetch_all(pool)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
 /// Count media items in a library.
+///
+/// `restriction` (MAR-034) optionally excludes items whose content rating
+/// exceeds the user's maximum, mirroring [`find_by_library_id_paginated`].
 pub async fn count_by_library_id(
     pool: &SqlitePool,
     library_id: LibraryId,
+    restriction: Option<&ContentRestriction>,
 ) -> Result<i64, ModelError> {
-    let row: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM media_items WHERE library_id = ?1")
-        .bind(library_id)
+    let mut builder = QueryBuilder::<Sqlite>::new("SELECT COUNT(*) FROM media_items mi");
+    push_content_rating_join(&mut builder, restriction, "mi.id");
+    builder.push(" WHERE mi.library_id = ");
+    builder.push_bind(library_id);
+    push_content_rating_filter(&mut builder, restriction);
+
+    let row: (i64,) = builder
+        .build_query_as()
         .fetch_one(pool)
         .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
@@ -244,11 +288,13 @@ pub async fn counts_by_library_ids(
 /// Joins through `media_metadata` and `libraries` to match against the
 /// effective metadata title (not the raw filename). Uses simple
 /// `LIKE '%query%'` matching — not FTS5 (deferred to a future task).
+/// `restriction` (MAR-034) optionally filters by content rating.
 pub async fn search_by_title(
     pool: &SqlitePool,
     params: &SearchByTitle<'_>,
+    restriction: Option<&ContentRestriction>,
 ) -> Result<Vec<MediaItem>, ModelError> {
-    sqlx::query_as::<_, MediaItem>(
+    let mut builder = QueryBuilder::<Sqlite>::new(
         "SELECT mi.id, mi.library_id, mi.path, mi.size, mi.mtime, \
                     mi.missing_since, mi.season_id, mi.episode_number, \
                     mi.album_id, mi.track_number, \
@@ -256,18 +302,25 @@ pub async fn search_by_title(
              FROM media_items mi \
              JOIN media_metadata mm ON mm.media_item_id = mi.id \
              JOIN libraries l ON l.id = mi.library_id \
-             WHERE mm.title LIKE '%' || ?1 || '%' \
-               AND (?2 IS NULL OR l.type = ?2) \
-             ORDER BY mm.title \
-             LIMIT ?3 OFFSET ?4",
-    )
-    .bind(params.query)
-    .bind(params.media_type)
-    .bind(params.limit)
-    .bind(params.offset)
-    .fetch_all(pool)
-    .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+             WHERE mm.title LIKE '%' || ",
+    );
+    builder.push_bind(params.query);
+    builder.push(" || '%' AND (");
+    builder.push_bind(params.media_type);
+    builder.push(" IS NULL OR l.type = ");
+    builder.push_bind(params.media_type);
+    builder.push(")");
+    push_content_rating_filter(&mut builder, restriction);
+    builder.push(" ORDER BY mm.title LIMIT ");
+    builder.push_bind(params.limit);
+    builder.push(" OFFSET ");
+    builder.push_bind(params.offset);
+
+    builder
+        .build_query_as::<MediaItem>()
+        .fetch_all(pool)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
 /// Count media items matching a title search, optionally filtered by library type.
@@ -275,20 +328,28 @@ pub async fn count_search_by_title(
     pool: &SqlitePool,
     query: &str,
     media_type: Option<&str>,
+    restriction: Option<&ContentRestriction>,
 ) -> Result<i64, ModelError> {
-    let row: (i64,) = sqlx::query_as(
+    let mut builder = QueryBuilder::<Sqlite>::new(
         "SELECT COUNT(*) \
              FROM media_items mi \
              JOIN media_metadata mm ON mm.media_item_id = mi.id \
              JOIN libraries l ON l.id = mi.library_id \
-             WHERE mm.title LIKE '%' || ?1 || '%' \
-               AND (?2 IS NULL OR l.type = ?2)",
-    )
-    .bind(query)
-    .bind(media_type)
-    .fetch_one(pool)
-    .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+             WHERE mm.title LIKE '%' || ",
+    );
+    builder.push_bind(query);
+    builder.push(" || '%' AND (");
+    builder.push_bind(media_type);
+    builder.push(" IS NULL OR l.type = ");
+    builder.push_bind(media_type);
+    builder.push(")");
+    push_content_rating_filter(&mut builder, restriction);
+
+    let row: (i64,) = builder
+        .build_query_as()
+        .fetch_one(pool)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
     Ok(row.0)
 }
 
@@ -661,29 +722,50 @@ pub async fn find_next_after_episode(
 
 /// Find all media items (episodes) belonging to a season, paginated and
 /// ordered by episode number — the TV-browsing variant of
-/// [`find_by_season_id`] (MAR-017).
+/// [`find_by_season_id`] (MAR-017). `restriction` (MAR-034) optionally
+/// filters by content rating.
 pub async fn find_by_season_id_paginated(
     pool: &SqlitePool,
     params: &FindBySeasonIdPaginated,
+    restriction: Option<&ContentRestriction>,
 ) -> Result<Vec<MediaItem>, ModelError> {
-    sqlx::query_as::<_, MediaItem>(
-        "SELECT id, library_id, path, size, mtime, missing_since, season_id, \
-                    episode_number, album_id, track_number, created_at, updated_at \
-             FROM media_items WHERE season_id = ?1 \
-             ORDER BY episode_number LIMIT ?2 OFFSET ?3",
-    )
-    .bind(params.season_id)
-    .bind(params.limit)
-    .bind(params.offset)
-    .fetch_all(pool)
-    .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+    let mut builder = QueryBuilder::<Sqlite>::new(
+        "SELECT mi.id, mi.library_id, mi.path, mi.size, mi.mtime, \
+                    mi.missing_since, mi.season_id, mi.episode_number, \
+                    mi.album_id, mi.track_number, mi.created_at, mi.updated_at \
+             FROM media_items mi",
+    );
+    push_content_rating_join(&mut builder, restriction, "mi.id");
+    builder.push(" WHERE mi.season_id = ");
+    builder.push_bind(params.season_id);
+    push_content_rating_filter(&mut builder, restriction);
+    builder.push(" ORDER BY mi.episode_number LIMIT ");
+    builder.push_bind(params.limit);
+    builder.push(" OFFSET ");
+    builder.push_bind(params.offset);
+
+    builder
+        .build_query_as::<MediaItem>()
+        .fetch_all(pool)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
 /// Count episodes linked to a season.
-pub async fn count_by_season_id(pool: &SqlitePool, season_id: SeasonId) -> Result<i64, ModelError> {
-    let row: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM media_items WHERE season_id = ?1")
-        .bind(season_id)
+/// `restriction` (MAR-034) optionally filters by content rating.
+pub async fn count_by_season_id(
+    pool: &SqlitePool,
+    season_id: SeasonId,
+    restriction: Option<&ContentRestriction>,
+) -> Result<i64, ModelError> {
+    let mut builder = QueryBuilder::<Sqlite>::new("SELECT COUNT(*) FROM media_items mi");
+    push_content_rating_join(&mut builder, restriction, "mi.id");
+    builder.push(" WHERE mi.season_id = ");
+    builder.push_bind(season_id);
+    push_content_rating_filter(&mut builder, restriction);
+
+    let row: (i64,) = builder
+        .build_query_as()
         .fetch_one(pool)
         .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
@@ -692,39 +774,58 @@ pub async fn count_by_season_id(pool: &SqlitePool, season_id: SeasonId) -> Resul
 
 /// Find all episodes across every season of a show, paginated and ordered by
 /// season number then episode number — the TV-browsing variant of
-/// [`find_by_show_id`] (MAR-017).
+/// [`find_by_show_id`] (MAR-017). `restriction` (MAR-034) optionally filters
+/// by content rating.
 pub async fn find_by_show_id_paginated(
     pool: &SqlitePool,
     params: &FindByShowIdPaginated,
+    restriction: Option<&ContentRestriction>,
 ) -> Result<Vec<MediaItem>, ModelError> {
-    sqlx::query_as::<_, MediaItem>(
+    let mut builder = QueryBuilder::<Sqlite>::new(
         "SELECT mi.id, mi.library_id, mi.path, mi.size, mi.mtime, \
                     mi.missing_since, mi.season_id, mi.episode_number, \
                     mi.album_id, mi.track_number, \
                     mi.created_at, mi.updated_at \
              FROM media_items mi \
-             JOIN tv_seasons ts ON ts.id = mi.season_id \
-             WHERE ts.show_id = ?1 \
-             ORDER BY ts.season_number, mi.episode_number LIMIT ?2 OFFSET ?3",
-    )
-    .bind(params.show_id)
-    .bind(params.limit)
-    .bind(params.offset)
-    .fetch_all(pool)
-    .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+             JOIN tv_seasons ts ON ts.id = mi.season_id",
+    );
+    push_content_rating_join(&mut builder, restriction, "mi.id");
+    builder.push(" WHERE ts.show_id = ");
+    builder.push_bind(params.show_id);
+    push_content_rating_filter(&mut builder, restriction);
+    builder.push(" ORDER BY ts.season_number, mi.episode_number LIMIT ");
+    builder.push_bind(params.limit);
+    builder.push(" OFFSET ");
+    builder.push_bind(params.offset);
+
+    builder
+        .build_query_as::<MediaItem>()
+        .fetch_all(pool)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
 /// Count episodes across every season of a show.
-pub async fn count_by_show_id(pool: &SqlitePool, show_id: ShowId) -> Result<i64, ModelError> {
-    let row: (i64,) = sqlx::query_as(
+/// `restriction` (MAR-034) optionally filters by content rating.
+pub async fn count_by_show_id(
+    pool: &SqlitePool,
+    show_id: ShowId,
+    restriction: Option<&ContentRestriction>,
+) -> Result<i64, ModelError> {
+    let mut builder = QueryBuilder::<Sqlite>::new(
         "SELECT COUNT(*) FROM media_items mi \
-         JOIN tv_seasons ts ON ts.id = mi.season_id WHERE ts.show_id = ?1",
-    )
-    .bind(show_id)
-    .fetch_one(pool)
-    .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+         JOIN tv_seasons ts ON ts.id = mi.season_id",
+    );
+    push_content_rating_join(&mut builder, restriction, "mi.id");
+    builder.push(" WHERE ts.show_id = ");
+    builder.push_bind(show_id);
+    push_content_rating_filter(&mut builder, restriction);
+
+    let row: (i64,) = builder
+        .build_query_as()
+        .fetch_one(pool)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
     Ok(row.0)
 }
 
@@ -760,29 +861,51 @@ pub async fn counts_by_show_ids(
 }
 
 /// Find all tracks of an album, paginated and ordered by track number — the
-/// music-browsing surface for MAR-018.
+/// music-browsing surface for MAR-018. `restriction` (MAR-034) optionally
+/// filters by content rating (music ratings are always NULL, so this is a
+/// no-op for music in practice).
 pub async fn find_by_album_id_paginated(
     pool: &SqlitePool,
     params: &FindByAlbumIdPaginated,
+    restriction: Option<&ContentRestriction>,
 ) -> Result<Vec<MediaItem>, ModelError> {
-    sqlx::query_as::<_, MediaItem>(
-        "SELECT id, library_id, path, size, mtime, missing_since, season_id, \
-                    episode_number, album_id, track_number, created_at, updated_at \
-             FROM media_items WHERE album_id = ?1 \
-             ORDER BY track_number LIMIT ?2 OFFSET ?3",
-    )
-    .bind(params.album_id)
-    .bind(params.limit)
-    .bind(params.offset)
-    .fetch_all(pool)
-    .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+    let mut builder = QueryBuilder::<Sqlite>::new(
+        "SELECT mi.id, mi.library_id, mi.path, mi.size, mi.mtime, \
+                    mi.missing_since, mi.season_id, mi.episode_number, \
+                    mi.album_id, mi.track_number, mi.created_at, mi.updated_at \
+             FROM media_items mi",
+    );
+    push_content_rating_join(&mut builder, restriction, "mi.id");
+    builder.push(" WHERE mi.album_id = ");
+    builder.push_bind(params.album_id);
+    push_content_rating_filter(&mut builder, restriction);
+    builder.push(" ORDER BY mi.track_number LIMIT ");
+    builder.push_bind(params.limit);
+    builder.push(" OFFSET ");
+    builder.push_bind(params.offset);
+
+    builder
+        .build_query_as::<MediaItem>()
+        .fetch_all(pool)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
 /// Count tracks in an album.
-pub async fn count_by_album_id(pool: &SqlitePool, album_id: AlbumId) -> Result<i64, ModelError> {
-    let row: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM media_items WHERE album_id = ?1")
-        .bind(album_id)
+/// `restriction` (MAR-034) optionally filters by content rating.
+pub async fn count_by_album_id(
+    pool: &SqlitePool,
+    album_id: AlbumId,
+    restriction: Option<&ContentRestriction>,
+) -> Result<i64, ModelError> {
+    let mut builder = QueryBuilder::<Sqlite>::new("SELECT COUNT(*) FROM media_items mi");
+    push_content_rating_join(&mut builder, restriction, "mi.id");
+    builder.push(" WHERE mi.album_id = ");
+    builder.push_bind(album_id);
+    push_content_rating_filter(&mut builder, restriction);
+
+    let row: (i64,) = builder
+        .build_query_as()
         .fetch_one(pool)
         .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
@@ -791,38 +914,57 @@ pub async fn count_by_album_id(pool: &SqlitePool, album_id: AlbumId) -> Result<i
 
 /// Find all tracks by an artist (across albums), paginated and ordered by
 /// album then track number — the music-browsing surface for MAR-018.
+/// `restriction` (MAR-034) optionally filters by content rating.
 pub async fn find_by_artist_id_paginated(
     pool: &SqlitePool,
     params: &FindByArtistIdPaginated,
+    restriction: Option<&ContentRestriction>,
 ) -> Result<Vec<MediaItem>, ModelError> {
-    sqlx::query_as::<_, MediaItem>(
+    let mut builder = QueryBuilder::<Sqlite>::new(
         "SELECT mi.id, mi.library_id, mi.path, mi.size, mi.mtime, \
                     mi.missing_since, mi.season_id, mi.episode_number, \
                     mi.album_id, mi.track_number, \
                     mi.created_at, mi.updated_at \
              FROM media_items mi \
-             JOIN albums a ON a.id = mi.album_id \
-             WHERE a.artist_id = ?1 \
-             ORDER BY a.title, mi.track_number LIMIT ?2 OFFSET ?3",
-    )
-    .bind(params.artist_id)
-    .bind(params.limit)
-    .bind(params.offset)
-    .fetch_all(pool)
-    .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+             JOIN albums a ON a.id = mi.album_id",
+    );
+    push_content_rating_join(&mut builder, restriction, "mi.id");
+    builder.push(" WHERE a.artist_id = ");
+    builder.push_bind(params.artist_id);
+    push_content_rating_filter(&mut builder, restriction);
+    builder.push(" ORDER BY a.title, mi.track_number LIMIT ");
+    builder.push_bind(params.limit);
+    builder.push(" OFFSET ");
+    builder.push_bind(params.offset);
+
+    builder
+        .build_query_as::<MediaItem>()
+        .fetch_all(pool)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
 /// Count all tracks by an artist (across albums).
-pub async fn count_by_artist_id(pool: &SqlitePool, artist_id: ArtistId) -> Result<i64, ModelError> {
-    let row: (i64,) = sqlx::query_as(
+/// `restriction` (MAR-034) optionally filters by content rating.
+pub async fn count_by_artist_id(
+    pool: &SqlitePool,
+    artist_id: ArtistId,
+    restriction: Option<&ContentRestriction>,
+) -> Result<i64, ModelError> {
+    let mut builder = QueryBuilder::<Sqlite>::new(
         "SELECT COUNT(*) FROM media_items mi \
-         JOIN albums a ON a.id = mi.album_id WHERE a.artist_id = ?1",
-    )
-    .bind(artist_id)
-    .fetch_one(pool)
-    .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+         JOIN albums a ON a.id = mi.album_id",
+    );
+    push_content_rating_join(&mut builder, restriction, "mi.id");
+    builder.push(" WHERE a.artist_id = ");
+    builder.push_bind(artist_id);
+    push_content_rating_filter(&mut builder, restriction);
+
+    let row: (i64,) = builder
+        .build_query_as()
+        .fetch_one(pool)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
     Ok(row.0)
 }
 

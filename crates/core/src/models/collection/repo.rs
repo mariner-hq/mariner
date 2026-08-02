@@ -1,7 +1,9 @@
 use super::model::{Collection, CollectionItem, NewCollection, NewCollectionItem};
 use crate::domain::{CollectionId, ItemId, UserId};
 use crate::models::error::ModelError;
-use sqlx::SqlitePool;
+use crate::models::media_metadata::{push_content_rating_filter, push_content_rating_join};
+use crate::parental::ContentRestriction;
+use sqlx::{QueryBuilder, Sqlite, SqlitePool};
 
 // ---------------------------------------------------------------------------
 // Collection repository functions
@@ -193,24 +195,33 @@ pub async fn find_items_by_collection_id(
 
 /// Find items in a collection with offset/limit pagination, ordered by
 /// position — the collection-browsing variant of
-/// [`find_items_by_collection_id`] (MAR-016).
+/// [`find_items_by_collection_id`] (MAR-016). `restriction` (MAR-034)
+/// optionally excludes restricted items at the query layer.
 pub async fn find_items_by_collection_id_paginated(
     pool: &SqlitePool,
     collection_id: CollectionId,
     offset: i64,
     limit: i64,
+    restriction: Option<&ContentRestriction>,
 ) -> Result<Vec<CollectionItem>, ModelError> {
-    sqlx::query_as::<_, CollectionItem>(
-        "SELECT id, collection_id, media_item_id, position, created_at \
-         FROM collection_items WHERE collection_id = ?1 \
-         ORDER BY position LIMIT ?2 OFFSET ?3",
-    )
-    .bind(collection_id)
-    .bind(limit)
-    .bind(offset)
-    .fetch_all(pool)
-    .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+    let mut builder = QueryBuilder::<Sqlite>::new(
+        "SELECT ci.id, ci.collection_id, ci.media_item_id, ci.position, ci.created_at \
+         FROM collection_items ci",
+    );
+    push_content_rating_join(&mut builder, restriction, "ci.media_item_id");
+    builder.push(" WHERE ci.collection_id = ");
+    builder.push_bind(collection_id);
+    push_content_rating_filter(&mut builder, restriction);
+    builder.push(" ORDER BY ci.position LIMIT ");
+    builder.push_bind(limit);
+    builder.push(" OFFSET ");
+    builder.push_bind(offset);
+
+    builder
+        .build_query_as::<CollectionItem>()
+        .fetch_all(pool)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
 /// Whether a media item is already a member of a collection.
@@ -236,16 +247,23 @@ pub async fn is_item_in_collection(
 }
 
 /// Count the number of items in a collection.
+/// `restriction` (MAR-034) optionally excludes restricted items.
 pub async fn count_items_by_collection_id(
     pool: &SqlitePool,
     collection_id: CollectionId,
+    restriction: Option<&ContentRestriction>,
 ) -> Result<i64, ModelError> {
-    let row: (i64,) =
-        sqlx::query_as("SELECT COUNT(*) FROM collection_items WHERE collection_id = ?1")
-            .bind(collection_id)
-            .fetch_one(pool)
-            .await
-            .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    let mut builder = QueryBuilder::<Sqlite>::new("SELECT COUNT(*) FROM collection_items ci");
+    push_content_rating_join(&mut builder, restriction, "ci.media_item_id");
+    builder.push(" WHERE ci.collection_id = ");
+    builder.push_bind(collection_id);
+    push_content_rating_filter(&mut builder, restriction);
+
+    let row: (i64,) = builder
+        .build_query_as()
+        .fetch_one(pool)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
     Ok(row.0)
 }
 

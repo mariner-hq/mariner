@@ -9,6 +9,7 @@ use crate::domain::{LibraryId, SeasonId, ShowId};
 use crate::models::media_item::{self, FindBySeasonIdPaginated, FindByShowIdPaginated};
 use crate::models::tv_season::{self, TvSeason};
 use crate::models::tv_show::{self, TvShow};
+use crate::parental::ContentRestriction;
 use crate::services::browse::{enrich_items, PaginatedItemsResult};
 use crate::services::ServiceError;
 use sqlx::SqlitePool;
@@ -71,10 +72,16 @@ impl ShowService {
     /// count.
     ///
     /// Returns `ModelError::TvShowNotFound` for a nonexistent show.
-    pub async fn get_show(&self, id: ShowId) -> Result<ShowDetail, ServiceError> {
+    /// `restriction` (MAR-034) makes the episode count reflect the items the
+    /// user can actually see.
+    pub async fn get_show(
+        &self,
+        id: ShowId,
+        restriction: Option<&ContentRestriction>,
+    ) -> Result<ShowDetail, ServiceError> {
         let show = tv_show::find_by_id(&self.pool, id).await?;
         let seasons = tv_season::find_by_show_id(&self.pool, id).await?;
-        let episode_count = media_item::count_by_show_id(&self.pool, id).await?;
+        let episode_count = media_item::count_by_show_id(&self.pool, id, restriction).await?;
         Ok(ShowDetail {
             show,
             seasons,
@@ -92,15 +99,17 @@ impl ShowService {
     }
 
     /// List every episode of a show (across all seasons), paginated and fully
-    /// enriched, ordered by season number then episode number.
+    /// enriched, ordered by season number then episode number. `restriction`
+    /// (MAR-034) excludes restricted items at the query layer.
     pub async fn list_show_items(
         &self,
         show_id: ShowId,
         offset: i64,
         limit: i64,
+        restriction: Option<&ContentRestriction>,
     ) -> Result<PaginatedItemsResult, ServiceError> {
         tv_show::find_by_id(&self.pool, show_id).await?;
-        let total = media_item::count_by_show_id(&self.pool, show_id).await?;
+        let total = media_item::count_by_show_id(&self.pool, show_id, restriction).await?;
         let items = media_item::find_by_show_id_paginated(
             &self.pool,
             &FindByShowIdPaginated {
@@ -108,6 +117,7 @@ impl ShowService {
                 offset,
                 limit,
             },
+            restriction,
         )
         .await?;
         let items = enrich_items(&self.pool, items).await?;
@@ -120,15 +130,17 @@ impl ShowService {
     }
 
     /// List a season's episodes, paginated and fully enriched, ordered by
-    /// episode number.
+    /// episode number. `restriction` (MAR-034) excludes restricted items at
+    /// the query layer.
     pub async fn list_season_items(
         &self,
         season_id: SeasonId,
         offset: i64,
         limit: i64,
+        restriction: Option<&ContentRestriction>,
     ) -> Result<PaginatedItemsResult, ServiceError> {
         tv_season::find_by_id(&self.pool, season_id).await?;
-        let total = media_item::count_by_season_id(&self.pool, season_id).await?;
+        let total = media_item::count_by_season_id(&self.pool, season_id, restriction).await?;
         let items = media_item::find_by_season_id_paginated(
             &self.pool,
             &FindBySeasonIdPaginated {
@@ -136,6 +148,7 @@ impl ShowService {
                 offset,
                 limit,
             },
+            restriction,
         )
         .await?;
         let items = enrich_items(&self.pool, items).await?;

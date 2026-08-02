@@ -12,6 +12,7 @@ use axum::http::StatusCode;
 use axum::routing::post;
 use axum::Router;
 use mariner_core::domain::ItemId;
+use mariner_core::parental::ContentRestriction;
 use mariner_core::services::{EnrichmentService, ServiceError};
 
 // Used in #[utoipa::path] — not referenced in non-macro Rust code.
@@ -44,14 +45,19 @@ pub fn router() -> Router<crate::AppState> {
 )]
 pub async fn enrich_item(
     State(service): State<Option<EnrichmentService>>,
-    _auth: AuthUser,
+    auth: AuthUser,
     Path(id): Path<i64>,
 ) -> Result<StatusCode, ApiError> {
     let service = service.ok_or_else(|| {
         ApiError::ServiceUnavailable("no metadata providers configured on this server".to_owned())
     })?;
+    let restriction = ContentRestriction::for_session(
+        auth.is_admin(),
+        auth.user.max_content_rating.as_deref(),
+        auth.pin_override_active,
+    );
     service
-        .enrich_item(ItemId(id))
+        .enrich_item(ItemId(id), restriction.as_ref())
         .await
         .map_err(|e| ApiError::from(ServiceError::from(e)))?;
     Ok(StatusCode::NO_CONTENT)

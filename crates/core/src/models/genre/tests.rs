@@ -3,8 +3,10 @@ use crate::models::error::ModelError;
 use super::*;
 use crate::domain::{GenreId, ItemId};
 use crate::models::media_item::{self, NewMediaItem};
+use crate::models::media_metadata::{self, NewMediaMetadata};
 use crate::models::NewLibrary;
 use crate::models::{library, LibraryType};
+use crate::parental::ContentRestriction;
 use crate::test_support;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -511,7 +513,9 @@ async fn count_items_by_genre_works() {
     .expect("insert genre");
 
     assert_eq!(
-        count_items_by_genre(&pool, genre.id).await.expect("count"),
+        count_items_by_genre(&pool, genre.id, None)
+            .await
+            .expect("count"),
         0,
         "no items yet"
     );
@@ -528,10 +532,73 @@ async fn count_items_by_genre_works() {
     .expect("tag");
 
     assert_eq!(
-        count_items_by_genre(&pool, genre.id).await.expect("count"),
+        count_items_by_genre(&pool, genre.id, None)
+            .await
+            .expect("count"),
         1,
         "one item tagged"
     );
+}
+
+#[tokio::test]
+async fn count_items_by_genre_respects_content_restriction() {
+    let pool = test_support::test_pool().await;
+    let t = now();
+
+    let allowed = insert_test_media_item(&pool, t).await;
+    let restricted = insert_test_media_item(&pool, t).await;
+    let genre = insert(
+        &pool,
+        &NewGenre {
+            name: "Sci-Fi".to_owned(),
+            created_at: t,
+            updated_at: t,
+        },
+    )
+    .await
+    .expect("insert genre");
+
+    for item_id in [allowed, restricted] {
+        tag_item(
+            &pool,
+            &NewMediaItemGenre {
+                media_item_id: item_id,
+                genre_id: genre.id,
+                created_at: t,
+            },
+        )
+        .await
+        .expect("tag item");
+    }
+
+    // Give the restricted item an R rating; leave the other unrated.
+    media_metadata::insert(
+        &pool,
+        &NewMediaMetadata::builder()
+            .media_item_id(restricted)
+            .title("Scary".to_owned())
+            .content_rating(Some("R".to_owned()))
+            .created_at(t)
+            .updated_at(t)
+            .build()
+            .expect("valid NewMediaMetadata"),
+    )
+    .await
+    .expect("insert metadata");
+
+    let restriction = ContentRestriction::from_max_rating("PG-13");
+    let filtered = count_items_by_genre(&pool, genre.id, Some(&restriction))
+        .await
+        .expect("filtered count");
+    assert_eq!(
+        filtered, 1,
+        "restricted item must not count towards the total"
+    );
+
+    let unfiltered = count_items_by_genre(&pool, genre.id, None)
+        .await
+        .expect("unfiltered count");
+    assert_eq!(unfiltered, 2);
 }
 
 #[tokio::test]
@@ -569,7 +636,9 @@ async fn find_items_by_genre_paginates_correctly() {
 
     // Total count should be 5.
     assert_eq!(
-        count_items_by_genre(&pool, genre.id).await.expect("count"),
+        count_items_by_genre(&pool, genre.id, None)
+            .await
+            .expect("count"),
         5
     );
 

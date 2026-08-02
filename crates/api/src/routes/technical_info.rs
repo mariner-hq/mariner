@@ -11,6 +11,7 @@ use axum::extract::{Path, State};
 use axum::routing::get;
 use axum::{Json, Router};
 use mariner_core::domain::ItemId;
+use mariner_core::parental::ContentRestriction;
 use mariner_core::services::BrowseService;
 
 // Used in #[utoipa::path] — not referenced in non-macro Rust code.
@@ -40,10 +41,17 @@ pub fn router() -> Router<crate::AppState> {
 )]
 pub async fn get_technical_info(
     State(service): State<BrowseService>,
-    _auth: AuthUser,
+    auth: AuthUser,
     Path(id): Path<i64>,
 ) -> Result<Json<TechnicalInfoResponse>, ApiError> {
-    let detail = service.get_technical_info(ItemId(id)).await?;
+    let restriction = ContentRestriction::for_session(
+        auth.is_admin(),
+        auth.user.max_content_rating.as_deref(),
+        auth.pin_override_active,
+    );
+    let detail = service
+        .get_technical_info(ItemId(id), restriction.as_ref())
+        .await?;
     match detail {
         Some(detail) => Ok(Json(TechnicalInfoResponse::from_detail(&detail))),
         // Item exists but was never probed — null summary, empty tracks.

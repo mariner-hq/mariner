@@ -11,6 +11,7 @@ use crate::routes::pagination::{clamp_pagination, PaginationParams};
 use axum::extract::{Query, State};
 use axum::routing::get;
 use axum::{Json, Router};
+use mariner_core::parental::ContentRestriction;
 use mariner_core::services::SearchService;
 use serde::Deserialize;
 
@@ -61,7 +62,7 @@ pub struct SearchParams {
 )]
 pub async fn global_search(
     State(service): State<SearchService>,
-    _auth: AuthUser,
+    auth: AuthUser,
     Query(params): Query<SearchParams>,
 ) -> Result<Json<PaginatedItemsResponse>, ApiError> {
     let (offset, limit) = clamp_pagination(PaginationParams {
@@ -69,8 +70,15 @@ pub async fn global_search(
         limit: params.limit,
     });
     let media_type = params.r#type.as_deref();
+    let restriction = ContentRestriction::for_session(
+        auth.is_admin(),
+        auth.user.max_content_rating.as_deref(),
+        auth.pin_override_active,
+    );
 
-    let result = service.search(&params.q, media_type, offset, limit).await?;
+    let result = service
+        .search(&params.q, media_type, offset, limit, restriction.as_ref())
+        .await?;
     Ok(Json(PaginatedItemsResponse::from_result(result)))
 }
 

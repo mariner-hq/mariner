@@ -20,9 +20,12 @@ use utoipa::ToSchema;
 pub fn router() -> Router<crate::AppState> {
     Router::new()
         .route("/api/v1/users", get(list_users).post(create_user))
-        .route("/api/v1/users/{id}", get(get_user).delete(delete_user))
         .route(
-            "/api/v1/users/{id}/libraries",
+            "/api/v1/users/:id",
+            get(get_user).put(update_user).delete(delete_user),
+        )
+        .route(
+            "/api/v1/users/:id/libraries",
             get(get_user_libraries).put(set_user_libraries),
         )
 }
@@ -37,6 +40,24 @@ struct CreateUserRequest {
     display_name: Option<String>,
     #[serde(default)]
     is_admin: bool,
+}
+
+/// Full-replace body for `PUT /users/{id}`: every field is set to the
+/// provided value; `null` clears it (MAR-033 profile + MAR-034 parental
+/// controls).
+#[derive(Debug, Deserialize, ToSchema)]
+struct UpdateUserRequest {
+    /// New display name (`null` clears it).
+    display_name: Option<String>,
+    /// New admin flag.
+    is_admin: bool,
+    /// New max content rating (`null` clears the restriction). Must be a
+    /// known rating string (G, PG, PG-13, R, NC-17, TV-Y, TV-Y7, TV-G,
+    /// TV-PG, TV-14, TV-MA).
+    max_content_rating: Option<String>,
+    /// New parental-control PIN (`null` clears it). 4–8 digits; stored
+    /// hashed, never in cleartext.
+    pin: Option<String>,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -140,6 +161,52 @@ async fn get_user(
     }
 
     let user = state.user_service.find_by_id(target_id).await?;
+    Ok(Json(dto::UserResponse::from_user(&user)))
+}
+
+/// Update a user's profile and parental-control settings (MAR-033/034).
+/// Admin only. Full-replace semantics: every field is set to the provided
+/// value; `null` clears it. The PIN is stored as an Argon2id hash.
+#[utoipa::path(
+    put,
+    path = "/api/v1/users/{id}",
+    request_body = UpdateUserRequest,
+    responses(
+        (status = 200, description = "User updated", body = dto::UserResponse),
+        (status = 401, description = "Authentication required"),
+        (status = 403, description = "Admin only"),
+        (status = 404, description = "User not found"),
+        (status = 422, description = "Invalid max_content_rating or pin"),
+        (status = 500, description = "Internal server error"),
+    ),
+    tag = "users"
+)]
+async fn update_user(
+    State(state): State<crate::AppState>,
+    auth: AuthUser,
+    Path(id): Path<i64>,
+    Json(req): Json<UpdateUserRequest>,
+) -> Result<Json<dto::UserResponse>, ApiError> {
+    require_admin(&auth)?;
+
+    let target_id = UserId::from(id);
+    let user = state
+        .user_service
+        .update_user(
+            target_id,
+            req.display_name.as_deref(),
+            req.is_admin,
+            req.max_content_rating.as_deref(),
+            req.pin.as_deref(),
+        )
+        .await?;
+
+    tracing::info!(
+        updated_by = %auth.id(),
+        updated_user = %target_id,
+        "user account updated"
+    );
+
     Ok(Json(dto::UserResponse::from_user(&user)))
 }
 

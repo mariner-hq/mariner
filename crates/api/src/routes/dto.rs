@@ -221,7 +221,8 @@ impl HealthResponse {
 // Auth / User DTOs (MAR-032/033)
 // ──────────────────────────────────────────────────────────────────────────
 
-/// A user account as exposed via the API. Password hashes are never included.
+/// A user account as exposed via the API. Password hashes and the PIN hash
+/// are never included.
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct UserResponse {
     pub id: i64,
@@ -230,6 +231,9 @@ pub struct UserResponse {
     pub display_name: Option<String>,
     /// Whether this account has admin privileges.
     pub is_admin: bool,
+    /// Admin-set maximum content rating this account may view (MAR-034);
+    /// null = unrestricted.
+    pub max_content_rating: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -242,6 +246,7 @@ impl UserResponse {
             username: user.username.clone(),
             display_name: user.display_name.clone(),
             is_admin: user.is_admin,
+            max_content_rating: user.max_content_rating.clone(),
             created_at: user.created_at,
             updated_at: user.updated_at,
         }

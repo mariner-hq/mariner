@@ -13,6 +13,7 @@ use axum::http::StatusCode;
 use axum::routing::{delete, get, put};
 use axum::{Json, Router};
 use mariner_core::domain::{CollectionId, ItemId};
+use mariner_core::parental::ContentRestriction;
 use mariner_core::services::CollectionService;
 use serde::Deserialize;
 
@@ -221,12 +222,19 @@ pub async fn delete_collection(
 )]
 pub async fn get_collection_items(
     State(service): State<CollectionService>,
-    _auth: AuthUser,
+    auth: AuthUser,
     Path(id): Path<i64>,
     Query(params): Query<PaginationParams>,
 ) -> Result<Json<PaginatedItemsResponse>, ApiError> {
     let (offset, limit) = clamp_pagination(params);
-    let result = service.list_items(CollectionId(id), offset, limit).await?;
+    let restriction = ContentRestriction::for_session(
+        auth.is_admin(),
+        auth.user.max_content_rating.as_deref(),
+        auth.pin_override_active,
+    );
+    let result = service
+        .list_items(CollectionId(id), offset, limit, restriction.as_ref())
+        .await?;
     Ok(Json(PaginatedItemsResponse::from_result(result)))
 }
 
@@ -246,12 +254,22 @@ pub async fn get_collection_items(
 )]
 pub async fn add_collection_item(
     State(service): State<CollectionService>,
-    _auth: AuthUser,
+    auth: AuthUser,
     Path(id): Path<i64>,
     Json(body): Json<AddCollectionItemRequest>,
 ) -> Result<StatusCode, ApiError> {
+    let restriction = ContentRestriction::for_session(
+        auth.is_admin(),
+        auth.user.max_content_rating.as_deref(),
+        auth.pin_override_active,
+    );
     service
-        .add_item(CollectionId(id), ItemId(body.media_item_id), body.position)
+        .add_item(
+            CollectionId(id),
+            ItemId(body.media_item_id),
+            body.position,
+            restriction.as_ref(),
+        )
         .await?;
     Ok(StatusCode::NO_CONTENT)
 }

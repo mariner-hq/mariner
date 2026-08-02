@@ -15,6 +15,7 @@ use axum::extract::{Path, Query, State};
 use axum::routing::get;
 use axum::{Json, Router};
 use mariner_core::domain::{AlbumId, ArtistId};
+use mariner_core::parental::ContentRestriction;
 use mariner_core::services::MusicService;
 
 // Used in #[utoipa::path] — not referenced in non-macro Rust code.
@@ -120,13 +121,18 @@ pub async fn get_artist_albums(
 )]
 pub async fn get_artist_items(
     State(service): State<MusicService>,
-    _auth: AuthUser,
+    auth: AuthUser,
     Path(id): Path<i64>,
     Query(params): Query<PaginationParams>,
 ) -> Result<Json<PaginatedItemsResponse>, ApiError> {
     let (offset, limit) = clamp_pagination(params);
+    let restriction = ContentRestriction::for_session(
+        auth.is_admin(),
+        auth.user.max_content_rating.as_deref(),
+        auth.pin_override_active,
+    );
     let result = service
-        .list_artist_items(ArtistId(id), offset, limit)
+        .list_artist_items(ArtistId(id), offset, limit, restriction.as_ref())
         .await?;
     Ok(Json(PaginatedItemsResponse::from_result(result)))
 }
@@ -173,12 +179,19 @@ pub async fn get_album(
 )]
 pub async fn get_album_items(
     State(service): State<MusicService>,
-    _auth: AuthUser,
+    auth: AuthUser,
     Path(id): Path<i64>,
     Query(params): Query<PaginationParams>,
 ) -> Result<Json<PaginatedItemsResponse>, ApiError> {
     let (offset, limit) = clamp_pagination(params);
-    let result = service.list_album_items(AlbumId(id), offset, limit).await?;
+    let restriction = ContentRestriction::for_session(
+        auth.is_admin(),
+        auth.user.max_content_rating.as_deref(),
+        auth.pin_override_active,
+    );
+    let result = service
+        .list_album_items(AlbumId(id), offset, limit, restriction.as_ref())
+        .await?;
     Ok(Json(PaginatedItemsResponse::from_result(result)))
 }
 

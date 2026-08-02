@@ -13,6 +13,7 @@ use axum::response::Response;
 use axum::Router;
 use mariner_core::domain::ItemId;
 use mariner_core::events::{EventBus, StreamStarted};
+use mariner_core::parental::ContentRestriction;
 use mariner_core::services::{
     HlsService, HlsSessionInfo, PlaybackService, StreamMetadata, StreamService,
 };
@@ -77,12 +78,25 @@ async fn start_hls_session(
 ) -> Result<Response, ApiError> {
     let item_id = ItemId(id);
 
-    // Resolve item metadata (validates item exists and file is present).
-    let meta: StreamMetadata = stream.resolve_metadata(item_id).await?;
+    // Resolve item metadata (validates item exists, file present, and — for
+    // restricted sessions — the item is viewable, MAR-034).
+    let restriction = ContentRestriction::for_session(
+        auth.is_admin(),
+        auth.user.max_content_rating.as_deref(),
+        auth.pin_override_active,
+    );
+    let meta: StreamMetadata = stream
+        .resolve_metadata(item_id, restriction.as_ref())
+        .await?;
 
     // Create playback session + publish event.
     let _session = playback
-        .start_session(auth.id(), item_id, meta.duration_seconds)
+        .start_session(
+            auth.id(),
+            item_id,
+            meta.duration_seconds,
+            restriction.as_ref(),
+        )
         .await?;
 
     let _ = events
@@ -96,7 +110,7 @@ async fn start_hls_session(
     // Start HLS transcode session.
     let file_path = std::path::Path::new(&meta.file_path);
     let info = hls
-        .start_session(&stream.pool(), item_id, file_path)
+        .start_session(&stream.pool(), item_id, file_path, restriction.as_ref())
         .await?;
 
     let body = HlsSessionResponse::from_info(&info);

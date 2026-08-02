@@ -150,7 +150,7 @@ async fn upsert_updates_existing_row_and_preserves_created_at() {
     );
 
     // Still exactly one row per (user, item) pair.
-    let all = find_continue_watching(&ctx.pool, ctx.user_id, 0.05)
+    let all = find_continue_watching(&ctx.pool, ctx.user_id, 0.05, None)
         .await
         .expect("find_continue_watching");
     assert_eq!(all.len(), 1);
@@ -200,7 +200,7 @@ async fn continue_watching_excludes_below_ignore_floor() {
     // 4% of 1000s = 40s — below the 5% floor.
     upsert_at(&ctx.pool, ctx.user_id, item_id, 40.0, 1000.0, false, ctx.t).await;
 
-    let rows = find_continue_watching(&ctx.pool, ctx.user_id, 0.05)
+    let rows = find_continue_watching(&ctx.pool, ctx.user_id, 0.05, None)
         .await
         .expect("find_continue_watching");
     assert!(rows.is_empty(), "below-floor row must not appear");
@@ -214,7 +214,7 @@ async fn continue_watching_includes_row_at_ignore_floor() {
     // Exactly 5% of 1000s = 50s — at/above the floor IS included.
     upsert_at(&ctx.pool, ctx.user_id, item_id, 50.0, 1000.0, false, ctx.t).await;
 
-    let rows = find_continue_watching(&ctx.pool, ctx.user_id, 0.05)
+    let rows = find_continue_watching(&ctx.pool, ctx.user_id, 0.05, None)
         .await
         .expect("find_continue_watching");
     assert_eq!(rows.len(), 1);
@@ -228,7 +228,7 @@ async fn continue_watching_excludes_completed_rows() {
 
     upsert_at(&ctx.pool, ctx.user_id, item_id, 1000.0, 1000.0, true, ctx.t).await;
 
-    let rows = find_continue_watching(&ctx.pool, ctx.user_id, 0.05)
+    let rows = find_continue_watching(&ctx.pool, ctx.user_id, 0.05, None)
         .await
         .expect("find_continue_watching");
     assert!(
@@ -257,7 +257,7 @@ async fn continue_watching_orders_most_recently_updated_first() {
     )
     .await;
 
-    let rows = find_continue_watching(&ctx.pool, ctx.user_id, 0.05)
+    let rows = find_continue_watching(&ctx.pool, ctx.user_id, 0.05, None)
         .await
         .expect("find_continue_watching");
     assert_eq!(rows.len(), 2);

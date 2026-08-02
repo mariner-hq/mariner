@@ -23,6 +23,8 @@ use crate::domain::ItemId;
 use crate::models::error::ModelError;
 use crate::models::media_item;
 use crate::models::subtitle::{self, NewSubtitle, Subtitle, SubtitleSource};
+use crate::parental::ContentRestriction;
+use crate::services::parental::assert_item_viewable;
 use crate::subtitles::{
     format_from_codec, format_from_extension, format_from_string, format_label, match_sidecar_stem,
     native_extension, SubtitleError, SubtitleFormat, SubtitleRunner,
@@ -175,8 +177,14 @@ impl SubtitleService {
     /// embedded streams degrades to sidecar-only (warned, not failed) — the
     /// file may be unprobeable while its sidecars are still servable.
     ///
-    /// Rejects items that are not found or marked missing by the scanner.
-    pub async fn list(&self, item_id: ItemId) -> Result<Vec<Subtitle>, SubtitleServiceError> {
+    /// Rejects items that are not found or marked missing by the scanner. A
+    /// `restriction` (MAR-034) reports restricted items as not found.
+    pub async fn list(
+        &self,
+        item_id: ItemId,
+        restriction: Option<&ContentRestriction>,
+    ) -> Result<Vec<Subtitle>, SubtitleServiceError> {
+        assert_item_viewable(&self.pool, restriction, item_id).await?;
         let item = media_item::find_by_id(&self.pool, item_id).await?;
         if item.missing_since.is_some() {
             return Err(SubtitleServiceError::FileMissing(item_id.to_string()));
@@ -286,11 +294,14 @@ impl SubtitleService {
     /// - Unsupported formats (bitmap subs like `hdmv_pgs_subtitle`) are
     ///   listed at discovery but rejected here with
     ///   [`SubtitleServiceError::UnsupportedFormat`].
+    ///   A `restriction` (MAR-034) reports restricted items as not found.
     pub async fn serve(
         &self,
         item_id: ItemId,
         track_id: i64,
+        restriction: Option<&ContentRestriction>,
     ) -> Result<ServedSubtitle, SubtitleServiceError> {
+        assert_item_viewable(&self.pool, restriction, item_id).await?;
         let item = media_item::find_by_id(&self.pool, item_id).await?;
         if item.missing_since.is_some() {
             return Err(SubtitleServiceError::FileMissing(item_id.to_string()));
@@ -625,7 +636,7 @@ mod tests {
         let service = service_with(&ctx, Arc::new(runner.clone()));
         let item_id = insert_movie(&ctx, "embedded").await;
 
-        let rows = service.list(item_id).await.expect("list");
+        let rows = service.list(item_id, None).await.expect("list");
 
         assert_eq!(rows.len(), 2, "both embedded streams must be discovered");
         assert_eq!(rows[0].track_index, Some(1));
@@ -659,7 +670,7 @@ mod tests {
         std::fs::write(media_dir.path().join("Other.en.srt"), b"cues").expect("write other");
 
         let service = service_with(&ctx, Arc::new(StubSubtitleRunner));
-        let rows = service.list(item_id).await.expect("list");
+        let rows = service.list(item_id, None).await.expect("list");
 
         assert_eq!(rows.len(), 6, "only matching sidecars are discovered");
         let by_path = |suffix: &str| {
@@ -693,7 +704,10 @@ mod tests {
         std::fs::write(media_dir.path().join("Unknown.qxx.srt"), b"cues").expect("write sidecar");
 
         let service = service_with(&ctx, Arc::new(StubSubtitleRunner));
-        let rows = service.list(item_id).await.expect("list must not error");
+        let rows = service
+            .list(item_id, None)
+            .await
+            .expect("list must not error");
 
         assert_eq!(rows.len(), 1);
         assert_eq!(
@@ -715,8 +729,8 @@ mod tests {
         let service = service_with(&ctx, Arc::new(runner.clone()));
         let item_id = insert_movie(&ctx, "idem").await;
 
-        let first = service.list(item_id).await.expect("first list");
-        let second = service.list(item_id).await.expect("second list");
+        let first = service.list(item_id, None).await.expect("first list");
+        let second = service.list(item_id, None).await.expect("second list");
 
         assert_eq!(first.len(), 1);
         assert_eq!(second.len(), 1, "second list must not duplicate rows");
@@ -749,11 +763,11 @@ mod tests {
         let item_id = insert_movie(&ctx, "concurrent").await;
 
         let (r1, r2, r3, r4, r5) = tokio::join!(
-            service.list(item_id),
-            service.list(item_id),
-            service.list(item_id),
-            service.list(item_id),
-            service.list(item_id),
+            service.list(item_id, None),
+            service.list(item_id, None),
+            service.list(item_id, None),
+            service.list(item_id, None),
+            service.list(item_id, None),
         );
         for result in [r1, r2, r3, r4, r5] {
             assert_eq!(result.expect("list").len(), 1, "all calls return the rows");
@@ -770,7 +784,10 @@ mod tests {
         let ctx = setup().await;
         let service = service_with(&ctx, Arc::new(StubSubtitleRunner));
 
-        let err = service.list(ItemId(9999)).await.expect_err("must fail");
+        let err = service
+            .list(ItemId(9999), None)
+            .await
+            .expect_err("must fail");
         assert!(matches!(err, SubtitleServiceError::ItemNotFound(_)));
     }
 
@@ -809,7 +826,10 @@ mod tests {
         }
 
         let service = service_with(&ctx, Arc::new(FailingRunner));
-        let rows = service.list(item_id).await.expect("list must not fail");
+        let rows = service
+            .list(item_id, None)
+            .await
+            .expect("list must not fail");
         assert_eq!(rows.len(), 1, "sidecar must still be discovered");
         assert_eq!(rows[0].source, SubtitleSource::External);
     }
@@ -827,10 +847,10 @@ mod tests {
 
         let runner = RecordingSubtitleRunner::default();
         let service = service_with(&ctx, Arc::new(runner.clone()));
-        let rows = service.list(item_id).await.expect("list");
+        let rows = service.list(item_id, None).await.expect("list");
         let track = rows.iter().find(|r| r.format == "vtt").expect("vtt track");
 
-        let served = service.serve(item_id, track.id).await.expect("serve");
+        let served = service.serve(item_id, track.id, None).await.expect("serve");
 
         assert_eq!(
             served.path,
@@ -854,16 +874,19 @@ mod tests {
 
         let runner = RecordingSubtitleRunner::default();
         let service = service_with(&ctx, Arc::new(runner.clone()));
-        let rows = service.list(item_id).await.expect("list");
+        let rows = service.list(item_id, None).await.expect("list");
         let track = rows.iter().find(|r| r.format == "srt").expect("srt track");
 
-        let first = service.serve(item_id, track.id).await.expect("first serve");
+        let first = service
+            .serve(item_id, track.id, None)
+            .await
+            .expect("first serve");
         let first_bytes = std::fs::read(&first.path).expect("read converted file");
         assert!(String::from_utf8_lossy(&first_bytes).contains("Hello world"));
         assert_eq!(runner.convert_calls(), 1);
 
         let second = service
-            .serve(item_id, track.id)
+            .serve(item_id, track.id, None)
             .await
             .expect("second serve");
         assert_eq!(second.path, first.path, "cached conversion must be reused");
@@ -887,10 +910,13 @@ mod tests {
         let service = service_with(&ctx, Arc::new(runner.clone()));
         let item_id = insert_movie(&ctx, "embedded_serve").await;
 
-        let rows = service.list(item_id).await.expect("list");
+        let rows = service.list(item_id, None).await.expect("list");
         let track = &rows[0];
 
-        let first = service.serve(item_id, track.id).await.expect("first serve");
+        let first = service
+            .serve(item_id, track.id, None)
+            .await
+            .expect("first serve");
         assert_eq!(runner.extract_calls(), 1, "extraction runs on first serve");
         assert_eq!(
             runner.convert_calls(),
@@ -900,7 +926,7 @@ mod tests {
         assert!(first.path.to_string_lossy().ends_with(".vtt"));
 
         let second = service
-            .serve(item_id, track.id)
+            .serve(item_id, track.id, None)
             .await
             .expect("second serve");
         assert_eq!(second.path, first.path);
@@ -916,7 +942,7 @@ mod tests {
         );
 
         // The row now records both cache paths.
-        let rows = service.list(item_id).await.expect("list");
+        let rows = service.list(item_id, None).await.expect("list");
         assert!(
             rows[0].file_path.is_some(),
             "extracted path must be recorded"
@@ -940,11 +966,11 @@ mod tests {
         let service = service_with(&ctx, Arc::new(runner.clone()));
         let item_id = insert_movie(&ctx, "embedded_vtt").await;
 
-        let rows = service.list(item_id).await.expect("list");
+        let rows = service.list(item_id, None).await.expect("list");
         let track = &rows[0];
         assert_eq!(track.format, "vtt");
 
-        let served = service.serve(item_id, track.id).await.expect("serve");
+        let served = service.serve(item_id, track.id, None).await.expect("serve");
 
         assert_eq!(
             runner.extract_calls(),
@@ -972,14 +998,14 @@ mod tests {
         let service = service_with(&ctx, Arc::new(runner.clone()));
         let item_id = insert_movie(&ctx, "pgs").await;
 
-        let rows = service.list(item_id).await.expect("list");
+        let rows = service.list(item_id, None).await.expect("list");
         assert_eq!(
             rows[0].format, "hdmv_pgs_subtitle",
             "unsupported codec is listed as-is"
         );
 
         let err = service
-            .serve(item_id, rows[0].id)
+            .serve(item_id, rows[0].id, None)
             .await
             .expect_err("serve must fail");
         assert!(matches!(err, SubtitleServiceError::UnsupportedFormat(_)));
@@ -1023,7 +1049,7 @@ mod tests {
         let track_id = rows[0].id;
 
         let err = service
-            .serve(item_b, track_id)
+            .serve(item_b, track_id, None)
             .await
             .expect_err("must fail");
         assert!(matches!(err, SubtitleServiceError::TrackNotFound(_)));
@@ -1035,7 +1061,10 @@ mod tests {
         let service = service_with(&ctx, Arc::new(StubSubtitleRunner));
         let item_id = insert_movie(&ctx, "unknown_track").await;
 
-        let err = service.serve(item_id, 424242).await.expect_err("must fail");
+        let err = service
+            .serve(item_id, 424242, None)
+            .await
+            .expect_err("must fail");
         assert!(matches!(err, SubtitleServiceError::TrackNotFound(_)));
     }
 
@@ -1044,7 +1073,10 @@ mod tests {
         let ctx = setup().await;
         let service = service_with(&ctx, Arc::new(StubSubtitleRunner));
 
-        let err = service.serve(ItemId(9999), 1).await.expect_err("must fail");
+        let err = service
+            .serve(ItemId(9999), 1, None)
+            .await
+            .expect_err("must fail");
         assert!(matches!(err, SubtitleServiceError::ItemNotFound(_)));
     }
 }

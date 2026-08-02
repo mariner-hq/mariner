@@ -11,7 +11,9 @@ use crate::models::collection::{self, NewCollection, NewCollectionItem};
 use crate::models::media_item;
 use crate::models::Collection;
 use crate::models::ModelError;
+use crate::parental::ContentRestriction;
 use crate::services::browse::{default_owner_id, enrich_items, PaginatedItemsResult};
+use crate::services::parental::assert_item_viewable;
 use crate::services::ServiceError;
 use crate::util;
 use sqlx::SqlitePool;
@@ -60,7 +62,7 @@ impl CollectionService {
     /// Returns `ModelError::CollectionNotFound` for a nonexistent id.
     pub async fn get(&self, id: CollectionId) -> Result<CollectionWithCount, ServiceError> {
         let collection = collection::find_by_id(&self.pool, id).await?;
-        let item_count = collection::count_items_by_collection_id(&self.pool, id).await?;
+        let item_count = collection::count_items_by_collection_id(&self.pool, id, None).await?;
         Ok(CollectionWithCount {
             collection,
             item_count,
@@ -110,7 +112,7 @@ impl CollectionService {
             name = %collection.name,
             "collection renamed"
         );
-        let item_count = collection::count_items_by_collection_id(&self.pool, id).await?;
+        let item_count = collection::count_items_by_collection_id(&self.pool, id, None).await?;
         Ok(CollectionWithCount {
             collection,
             item_count,
@@ -129,16 +131,24 @@ impl CollectionService {
     /// position order.
     ///
     /// Returns `ModelError::CollectionNotFound` for a nonexistent collection.
+    /// `restriction` (MAR-034) excludes restricted items at the query layer.
     pub async fn list_items(
         &self,
         id: CollectionId,
         offset: i64,
         limit: i64,
+        restriction: Option<&ContentRestriction>,
     ) -> Result<PaginatedItemsResult, ServiceError> {
         collection::find_by_id(&self.pool, id).await?;
-        let total = collection::count_items_by_collection_id(&self.pool, id).await?;
-        let rows = collection::find_items_by_collection_id_paginated(&self.pool, id, offset, limit)
-            .await?;
+        let total = collection::count_items_by_collection_id(&self.pool, id, restriction).await?;
+        let rows = collection::find_items_by_collection_id_paginated(
+            &self.pool,
+            id,
+            offset,
+            limit,
+            restriction,
+        )
+        .await?;
 
         // Batch-load the page's items, then reorder to the membership
         // (position) order — `find_by_ids` returns rows in no particular order.
@@ -165,14 +175,18 @@ impl CollectionService {
     /// A duplicate (already-member) add is a no-op success — the collection
     /// toggle-button UX, same reasoning as MAR-022's idempotent favorite add.
     /// A missing collection or media item yields a 404. When `position` is
-    /// `None` the item is appended at the end of the collection.
+    /// `None` the item is appended at the end of the collection. A
+    /// `restriction` (MAR-034) also reports restricted items as not found so
+    /// membership endpoints cannot be used to enumerate restricted items.
     pub async fn add_item(
         &self,
         id: CollectionId,
         media_item_id: ItemId,
         position: Option<i64>,
+        restriction: Option<&ContentRestriction>,
     ) -> Result<(), ServiceError> {
         collection::find_by_id(&self.pool, id).await?;
+        assert_item_viewable(&self.pool, restriction, media_item_id).await?;
         media_item::find_by_id(&self.pool, media_item_id).await?;
 
         if collection::is_item_in_collection(&self.pool, id, media_item_id).await? {
@@ -189,7 +203,7 @@ impl CollectionService {
             Some(_) => {
                 return Err(ModelError::InvalidModel("position must be non-negative").into());
             }
-            None => collection::count_items_by_collection_id(&self.pool, id).await?,
+            None => collection::count_items_by_collection_id(&self.pool, id, None).await?,
         };
         let now = util::now_secs()?;
 

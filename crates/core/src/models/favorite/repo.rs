@@ -1,7 +1,9 @@
 use super::model::UserFavorite;
 use crate::domain::{ItemId, UserId};
 use crate::models::error::ModelError;
-use sqlx::SqlitePool;
+use crate::models::media_metadata::{push_content_rating_filter, push_content_rating_join};
+use crate::parental::ContentRestriction;
+use sqlx::{QueryBuilder, Sqlite, SqlitePool};
 
 /// Find a single favorite row by its (user, item) pair, if it exists.
 ///
@@ -118,9 +120,20 @@ pub async fn is_favorited(
 }
 
 /// Count the number of favorites a user has.
-pub async fn count_by_user_id(pool: &SqlitePool, user_id: UserId) -> Result<i64, ModelError> {
-    let row: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM user_favorites WHERE user_id = ?1")
-        .bind(user_id)
+/// `restriction` (MAR-034) optionally excludes restricted items.
+pub async fn count_by_user_id(
+    pool: &SqlitePool,
+    user_id: UserId,
+    restriction: Option<&ContentRestriction>,
+) -> Result<i64, ModelError> {
+    let mut builder = QueryBuilder::<Sqlite>::new("SELECT COUNT(*) FROM user_favorites f");
+    push_content_rating_join(&mut builder, restriction, "f.media_item_id");
+    builder.push(" WHERE f.user_id = ");
+    builder.push_bind(user_id);
+    push_content_rating_filter(&mut builder, restriction);
+
+    let row: (i64,) = builder
+        .build_query_as()
         .fetch_one(pool)
         .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
@@ -128,24 +141,33 @@ pub async fn count_by_user_id(pool: &SqlitePool, user_id: UserId) -> Result<i64,
 }
 
 /// List a user's favorites, most recently added first, with offset/limit
-/// pagination — used when the watchlist may be large.
+/// pagination — used when the watchlist may be large. `restriction`
+/// (MAR-034) optionally excludes restricted items at the query layer.
 pub async fn list_for_user_paginated(
     pool: &SqlitePool,
     user_id: UserId,
     offset: i64,
     limit: i64,
+    restriction: Option<&ContentRestriction>,
 ) -> Result<Vec<UserFavorite>, ModelError> {
-    sqlx::query_as::<_, UserFavorite>(
-        "SELECT id, user_id, media_item_id, created_at \
-         FROM user_favorites WHERE user_id = ?1 \
-         ORDER BY created_at DESC, id DESC LIMIT ?2 OFFSET ?3",
-    )
-    .bind(user_id)
-    .bind(limit)
-    .bind(offset)
-    .fetch_all(pool)
-    .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+    let mut builder = QueryBuilder::<Sqlite>::new(
+        "SELECT f.id, f.user_id, f.media_item_id, f.created_at \
+         FROM user_favorites f",
+    );
+    push_content_rating_join(&mut builder, restriction, "f.media_item_id");
+    builder.push(" WHERE f.user_id = ");
+    builder.push_bind(user_id);
+    push_content_rating_filter(&mut builder, restriction);
+    builder.push(" ORDER BY f.created_at DESC, f.id DESC LIMIT ");
+    builder.push_bind(limit);
+    builder.push(" OFFSET ");
+    builder.push_bind(offset);
+
+    builder
+        .build_query_as::<UserFavorite>()
+        .fetch_all(pool)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
 /// Return the subset of `item_ids` that the user has favorited.

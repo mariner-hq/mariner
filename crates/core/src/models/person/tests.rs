@@ -1294,10 +1294,76 @@ async fn count_items_by_person_deduplicates_cast_and_crew() {
     .expect("crew");
 
     // Should count as 1 distinct item, not 2.
-    let count = count_items_by_person(&pool, person.id)
+    let count = count_items_by_person(&pool, person.id, None)
         .await
         .expect("count");
     assert_eq!(count, 1);
+}
+
+#[tokio::test]
+async fn count_items_by_person_respects_content_restriction() {
+    let pool = test_pool().await;
+    let lib = insert_test_library(&pool).await;
+    let allowed = insert_test_item(&pool, lib.id, "/movies/good.mkv").await;
+    let restricted = insert_test_item(&pool, lib.id, "/movies/scary.mkv").await;
+    let t = now();
+
+    let person = insert(
+        &pool,
+        &NewPerson {
+            name: "Dual Role".to_owned(),
+            provider_id: None,
+            headshot_url: None,
+            created_at: t,
+            updated_at: t,
+        },
+    )
+    .await
+    .expect("insert");
+
+    for item_id in [allowed.id, restricted.id] {
+        credit_as_cast(
+            &pool,
+            &NewMediaItemCast {
+                media_item_id: item_id,
+                person_id: person.id,
+                character_name: Some("Role".to_owned()),
+                billing_order: Some(1),
+                created_at: t,
+            },
+        )
+        .await
+        .expect("cast");
+    }
+
+    // The restricted item carries an R rating; the other has none.
+    crate::models::media_metadata::insert(
+        &pool,
+        &crate::models::NewMediaMetadata::builder()
+            .media_item_id(restricted.id)
+            .title("Scary".to_owned())
+            .content_rating(Some("R".to_owned()))
+            .created_at(t)
+            .updated_at(t)
+            .build()
+            .expect("valid NewMediaMetadata"),
+    )
+    .await
+    .expect("insert metadata");
+
+    let restriction = crate::parental::ContentRestriction::from_max_rating("PG-13");
+    let filtered = count_items_by_person(&pool, person.id, Some(&restriction))
+        .await
+        .expect("filtered count");
+    assert_eq!(
+        filtered, 1,
+        "restricted item must not count towards the total"
+    );
+
+    let unfiltered = count_items_by_person(&pool, person.id, None)
+        .await
+        .expect("unfiltered count");
+    assert_eq!(unfiltered, 2);
 }
 
 // ---------------------------------------------------------------------------

@@ -19,6 +19,8 @@ use crate::models::media_item::{self, LinkToAlbumParams, LinkToSeasonParams, Med
 use crate::models::media_metadata::{self, UpsertMetadata};
 use crate::models::person::{self, NewMediaItemCast, NewMediaItemCrew, NewPerson};
 use crate::models::{self, album, artist, tv_season, tv_show, LibraryType, ModelError};
+use crate::parental::ContentRestriction;
+use crate::services::parental::assert_item_viewable;
 use sqlx::SqlitePool;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -199,8 +201,16 @@ impl EnrichmentService {
     /// Network I/O (provider search + fetch) is gated through the
     /// rate-limiting queue so concurrent callers don't hammer providers.
     /// All database writes happen inside a single transaction — a crash
-    /// mid-enrichment rolls back, leaving no partial state.
-    pub async fn enrich_item(&self, item_id: ItemId) -> Result<(), EnrichmentError> {
+    /// mid-enrichment rolls back, leaving no partial state. A `restriction`
+    /// (MAR-034) rejects restricted items (404) so a restricted user cannot
+    /// probe the existence of content via the enrichment trigger.
+    pub async fn enrich_item(
+        &self,
+        item_id: ItemId,
+        restriction: Option<&ContentRestriction>,
+    ) -> Result<(), EnrichmentError> {
+        assert_item_viewable(&self.pool, restriction, item_id).await?;
+
         // 1. Load the media item with library info.
         let item = media_item::find_with_library_by_id(&self.pool, item_id).await?;
         let library_id = item.library_id;
@@ -348,7 +358,7 @@ impl EnrichmentService {
             // Per-item timeout: 120s should be ample for metadata provider calls.
             let result = tokio::time::timeout(
                 std::time::Duration::from_secs(120),
-                self.enrich_item(item_id),
+                self.enrich_item(item_id, None),
             )
             .await;
 
@@ -1184,7 +1194,7 @@ mod tests {
         let item = media_item::find_by_id(&pool, _item.id)
             .await
             .expect("find item");
-        let result = service.enrich_item(item.id).await;
+        let result = service.enrich_item(item.id, None).await;
         assert!(
             result.is_ok(),
             "enrichment should succeed via NFO: {:?}",
@@ -1213,7 +1223,7 @@ mod tests {
 
         let service = enrichment_service(pool.clone());
         service
-            .enrich_item(item.id)
+            .enrich_item(item.id, None)
             .await
             .expect("enrichment should succeed");
 
@@ -1242,7 +1252,7 @@ mod tests {
 
         let service = enrichment_service(pool.clone());
         service
-            .enrich_item(item.id)
+            .enrich_item(item.id, None)
             .await
             .expect("enrichment should succeed");
 
@@ -1393,7 +1403,7 @@ mod tests {
             EventBus::new(),
         );
 
-        let result = service.enrich_item(item.id).await;
+        let result = service.enrich_item(item.id, None).await;
         assert!(
             result.is_ok(),
             "TV enrichment should succeed via TMDb fallback: {:?}",
@@ -1527,7 +1537,7 @@ mod tests {
 
         // Fire two concurrent enrichments — the semaphore (concurrency=1)
         // should serialize them, so elapsed time ≥ 2 × 1s.
-        let (r1, r2) = tokio::join!(s1.enrich_item(id1), s2.enrich_item(id2));
+        let (r1, r2) = tokio::join!(s1.enrich_item(id1, None), s2.enrich_item(id2, None));
 
         let elapsed = start.elapsed();
 
@@ -1585,7 +1595,7 @@ mod tests {
             EventBus::new(),
         );
 
-        let result = service.enrich_item(item.id).await;
+        let result = service.enrich_item(item.id, None).await;
         assert!(
             result.is_ok(),
             "movie enrichment should succeed: {:?}",
@@ -1670,7 +1680,7 @@ mod tests {
             EventBus::new(),
         );
 
-        let result = service.enrich_item(item.id).await;
+        let result = service.enrich_item(item.id, None).await;
         assert!(
             result.is_ok(),
             "TV enrichment via TVDb should succeed: {:?}",
@@ -1704,7 +1714,7 @@ mod tests {
         // Re-run enrichment — should NOT skip the item.
         let service = enrichment_service(pool.clone());
         service
-            .enrich_item(item.id)
+            .enrich_item(item.id, None)
             .await
             .expect("re-enrichment should succeed");
 
@@ -1778,7 +1788,7 @@ mod tests {
             EventBus::new(),
         );
 
-        let result = service.enrich_item(item.id).await;
+        let result = service.enrich_item(item.id, None).await;
         assert!(
             result.is_err(),
             "enrichment should fail on ProviderFailure without falling back"
@@ -2127,5 +2137,51 @@ mod tests {
             .expect("second run");
         assert_eq!(second.items_probed, 1, "probe coverage still reported");
         assert_eq!(second.probe_failed, 0);
+    }
+
+    // ---- Parental controls (MAR-034) ----
+
+    #[tokio::test]
+    async fn enrich_item_rejects_restricted_items() {
+        let pool = test_support::test_pool().await;
+        let dir = TempDir::new().expect("temp dir");
+        let (_lib, item) =
+            setup_library_with_item(&pool, LibraryType::Movie, &dir, "Example Title (2010).mkv").await;
+
+        // Give the item an R rating.
+        media_metadata::insert(
+            &pool,
+            &models::NewMediaMetadata::builder()
+                .media_item_id(item.id)
+                .title("Example Title".to_owned())
+                .content_rating(Some("R".to_owned()))
+                .created_at(test_support::now_secs())
+                .updated_at(test_support::now_secs())
+                .build()
+                .expect("valid NewMediaMetadata"),
+        )
+        .await
+        .expect("insert metadata");
+
+        let service = enrichment_service(pool.clone());
+        let restriction = crate::parental::ContentRestriction::from_max_rating("PG-13");
+
+        let err = service
+            .enrich_item(item.id, Some(&restriction))
+            .await
+            .expect_err("restricted item must be rejected before any network work");
+        assert!(
+            matches!(
+                err,
+                EnrichmentError::Repository(ModelError::MediaItemNotFound(_))
+            ),
+            "expected MediaItemNotFound, got {err:?}"
+        );
+
+        // Without a restriction the same call enriches normally.
+        service
+            .enrich_item(item.id, None)
+            .await
+            .expect("unrestricted enrichment should succeed");
     }
 }
