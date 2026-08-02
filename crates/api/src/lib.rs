@@ -28,9 +28,8 @@ use axum::body::Body;
 use axum::http::{Request, Response};
 use axum::Router;
 use mariner_core::events::EventBus;
-use mariner_core::services::transcode::detect_nvenc;
 use mariner_core::services::{
-    BrowseService, CollectionService, EnrichmentService, FavoriteService, GenreService,
+    BrowseService, CollectionService, EnrichmentService, FavoriteService, GenreService, HlsService,
     LibraryService, MusicService, OverrideService, PersonService, PlaybackService, SearchService,
     ShowService, SmartPlaylistService, StreamService, SubtitleService, TranscodeService,
 };
@@ -217,6 +216,8 @@ pub struct AppState {
     pub transcode_service: TranscodeService,
     /// Subtitle discovery + extraction + WebVTT conversion (MAR-030).
     pub subtitle_service: SubtitleService,
+    /// HLS adaptive-bitrate streaming (MAR-031): session orchestration, segment serving.
+    pub hls_service: HlsService,
     /// Metadata enrichment (MAR-024). Optional — set via [`AppState::with_enrichment`].
     pub enrichment_service: Option<EnrichmentService>,
     /// In-process domain-event bus. Subscribers are registered in
@@ -251,24 +252,10 @@ impl AppState {
             stream_service: StreamService::new(pool.clone()),
             transcode_service: TranscodeService::with_default_runner(),
             subtitle_service: SubtitleService::new(pool.clone()),
+            hls_service: HlsService::new(std::path::PathBuf::from("./data/hls"), 3600),
             enrichment_service: None,
             events,
         }
-    }
-
-    /// Detect NVENC at startup and upgrade the transcode service if
-    /// hardware encoding is available (~1s). Call this once after
-    /// [`AppState::new`] in the binary's `main.rs` — test code uses
-    /// `new()` directly and skips detection.
-    pub async fn with_nvenc_detection(mut self) -> Self {
-        if detect_nvenc().await {
-            tracing::info!("NVENC detected — hardware transcoding enabled");
-            self.transcode_service = TranscodeService::with_nvenc(
-                Arc::new(mariner_core::transcode::FfmpegRunner::new()),
-                Arc::new(mariner_core::transcode::NvencRunner),
-            );
-        }
-        self
     }
 
     /// Attach an enrichment service (MAR-024) — called from `main.rs` after
@@ -284,6 +271,31 @@ impl AppState {
     pub fn with_subtitles(mut self, service: SubtitleService) -> Self {
         self.subtitle_service = service;
         self
+    }
+
+    /// Replace the HLS service — called from `main.rs` so the cache
+    /// directory comes from `config.hls.cache_dir` and NVENC availability
+    /// can be threaded through.
+    pub fn with_hls(mut self, service: HlsService) -> Self {
+        self.hls_service = service;
+        self
+    }
+
+    /// Upgrade the transcode service to use NVENC (hardware encoding) when
+    /// NVENC was detected. Takes the already-resolved detection result so
+    /// `detect_nvenc()` runs only once at startup.
+    pub fn with_nvenc_if(self, available: bool) -> Self {
+        if available {
+            Self {
+                transcode_service: TranscodeService::with_nvenc(
+                    Arc::new(mariner_core::transcode::FfmpegRunner::new()),
+                    Arc::new(mariner_core::transcode::NvencRunner),
+                ),
+                ..self
+            }
+        } else {
+            self
+        }
     }
 }
 
@@ -381,6 +393,12 @@ impl axum::extract::FromRef<AppState> for TranscodeService {
 impl axum::extract::FromRef<AppState> for SubtitleService {
     fn from_ref(state: &AppState) -> Self {
         state.subtitle_service.clone()
+    }
+}
+
+impl axum::extract::FromRef<AppState> for HlsService {
+    fn from_ref(state: &AppState) -> Self {
+        state.hls_service.clone()
     }
 }
 

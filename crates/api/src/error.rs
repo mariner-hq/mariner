@@ -13,7 +13,7 @@ use mariner_core::metadata::ProviderError;
 use mariner_core::models::ModelError;
 use mariner_core::scanner::ScanError;
 use mariner_core::services::transcode::TranscodeServiceError;
-use mariner_core::services::{ServiceError, StreamError, SubtitleServiceError};
+use mariner_core::services::{HlsServiceError, ServiceError, StreamError, SubtitleServiceError};
 use mariner_core::transcode::TranscodeError;
 use serde::Serialize;
 use thiserror::Error;
@@ -67,6 +67,11 @@ pub enum ApiError {
     /// invalid (e.g., unparseable filename).
     #[error("{0}")]
     UnprocessableEntity(String),
+
+    /// A client error indicating the request is malformed or violates a
+    /// constraint (e.g., path traversal attempt, bad parameter).
+    #[error("{0}")]
+    BadRequest(String),
 
     /// The server cannot fulfil the request right now because a capability it
     /// depends on is not configured (e.g. no metadata providers).
@@ -136,6 +141,21 @@ impl From<TranscodeServiceError> for ApiError {
             },
             TranscodeServiceError::UnsupportedTarget(msg) => {
                 ApiError::UnprocessableEntity(format!("unsupported transcode target: {msg}"))
+            }
+        }
+    }
+}
+
+impl From<HlsServiceError> for ApiError {
+    fn from(e: HlsServiceError) -> Self {
+        match e {
+            HlsServiceError::Hls(inner) => ApiError::Internal(inner.to_string()),
+            HlsServiceError::Database(msg) => ApiError::Internal(msg),
+            HlsServiceError::NoActiveTiers => ApiError::UnprocessableEntity(
+                "source resolution too low for any HLS rendition tier".into(),
+            ),
+            HlsServiceError::UnsupportedEncoder(msg) => {
+                ApiError::UnprocessableEntity(format!("unsupported encoder for HLS: {msg}"))
             }
         }
     }
@@ -212,6 +232,8 @@ impl IntoResponse for ApiError {
             ApiError::UnprocessableEntity(_) => {
                 (StatusCode::UNPROCESSABLE_ENTITY, "unprocessable_entity")
             }
+
+            ApiError::BadRequest(_) => (StatusCode::BAD_REQUEST, "bad_request"),
 
             // ── Service unavailable (missing capability) ────────────────────
             ApiError::ServiceUnavailable(_) => {

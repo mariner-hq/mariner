@@ -20,9 +20,11 @@ thiserror = "2"
 tokio = { version = "1", default-features = false, features = ["time", "macros", "process"] }
 tracing = "0.1"
 toml = "0.8"
+uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]
 sqlx = { workspace = true, features = ["migrate", "macros"] }
 tempfile = "3"
 tokio = { version = "1", features = ["rt", "macros"] }
 wiremock = "0.6"
+filetime = "0.2"

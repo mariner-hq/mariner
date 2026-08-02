@@ -49,10 +49,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Build the API state and start the HTTP server.
     let addr = SocketAddr::new(config.server.bind_address, config.server.port);
+
+    // Detect NVENC hardware encoding at startup (MAR-029). The result is
+    // threaded to both the transcode service and the HLS service.
+    let nvenc_available = mariner_core::services::transcode::detect_nvenc().await;
+    if nvenc_available {
+        tracing::info!("NVENC detected — hardware transcoding enabled");
+    }
+
     let mut state = api::AppState::new(pool.clone());
 
-    // Detect NVENC hardware encoding at startup (MAR-029).
-    state = state.with_nvenc_detection().await;
+    if nvenc_available {
+        state = api::AppState::with_nvenc_if(state, true);
+    }
 
     // Subtitle cache directory comes from config (MAR-030) — extracted and
     // converted subtitle files live under `subtitles.cache_dir`.
@@ -65,6 +74,35 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         "subtitle cache configured"
     );
 
+    // HLS cache directory comes from config (MAR-031) — segment files and
+    // playlists live under `hls.cache_dir`. NVENC availability is threaded
+    // through from the startup detection above.
+    {
+        let hls_cache = &config.hls.cache_dir;
+        std::fs::create_dir_all(hls_cache).map_err(|e| {
+            format!(
+                "failed to create HLS cache dir {}: {e}",
+                hls_cache.display()
+            )
+        })?;
+
+        let mut hls_service = mariner_core::services::HlsService::new(
+            hls_cache.clone(),
+            config.hls.segment_ttl_seconds,
+        );
+
+        if nvenc_available {
+            hls_service = hls_service.with_nvenc();
+        }
+
+        state = state.with_hls(hls_service);
+        tracing::info!(
+            cache_dir = %hls_cache.display(),
+            ttl_seconds = config.hls.segment_ttl_seconds,
+            "HLS cache configured"
+        );
+    }
+
     // Wire the enrichment service if at least one provider is configured.
     // Providers are optional — a server without any API keys can still serve
     // already-enriched metadata; it just can't enrich new items.
@@ -73,6 +111,24 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         tracing::info!("enrichment service configured");
     } else {
         tracing::info!("no metadata providers configured — enrichment disabled");
+    }
+
+    // Spawn the HLS segment cleanup background task. Runs every `segment_ttl/2`
+    // seconds, deleting session directories that have been idle longer than TTL.
+    {
+        let hls = state.hls_service.clone();
+        let interval_secs = (config.hls.segment_ttl_seconds / 2).max(60);
+        tokio::spawn(async move {
+            let mut interval = tokio::time::interval(std::time::Duration::from_secs(interval_secs));
+            loop {
+                interval.tick().await;
+                match hls.cleanup_expired().await {
+                    Ok(0) => { /* nothing to clean up */ }
+                    Ok(n) => tracing::info!(count = n, "HLS cleanup: removed expired sessions"),
+                    Err(e) => tracing::warn!(error = %e, "HLS cleanup error"),
+                }
+            }
+        });
     }
 
     tracing::info!(%addr, "starting HTTP server");

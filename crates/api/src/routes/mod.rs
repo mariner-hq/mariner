@@ -17,6 +17,7 @@ pub mod enrichment;
 pub mod favorites;
 pub mod genres;
 pub mod health;
+pub mod hls;
 pub mod items;
 pub mod libraries;
 pub mod music;
@@ -55,4 +56,5 @@ pub fn router() -> Router<crate::AppState> {
         .merge(music::router())
         .merge(playback::router())
         .merge(enrichment::router())
+        .merge(hls::router())
 }

@@ -4,6 +4,7 @@ pub mod config;
 pub mod domain;
 pub mod events;
 pub mod filename_parser;
+pub mod hls;
 pub mod metadata;
 pub mod models;
 pub mod probe;
@@ -18,10 +19,11 @@ pub use domain::{
 };
 pub use services::{
     BrowseService, ByteRange, EnrichedItem, EnrichmentError, EnrichmentFailure, EnrichmentQueue,
-    EnrichmentReport, EnrichmentService, GenreService, GenreWithCount, LibraryService,
-    LibraryWithCount, PaginatedItemsResult, ParseRangeResult, PersonService, PersonWithCount,
-    PlaybackService, PositionUpdate, SearchService, ServiceError, StreamError, StreamMetadata,
-    StreamService, SubtitleService, SubtitleServiceError, TranscodeProfile, TranscodeService,
+    EnrichmentReport, EnrichmentService, GenreService, GenreWithCount, HlsService, HlsServiceError,
+    HlsSessionInfo, LibraryService, LibraryWithCount, PaginatedItemsResult, ParseRangeResult,
+    PersonService, PersonWithCount, PlaybackService, PositionUpdate, SearchService, ServiceError,
+    StreamError, StreamMetadata, StreamService, SubtitleService, SubtitleServiceError,
+    TranscodeProfile, TranscodeService,
 };
 
 /// Shared test helpers — in-memory SQLite pool with migrations, `now_secs()`, etc.
