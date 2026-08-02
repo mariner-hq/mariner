@@ -12,7 +12,7 @@ use mariner_core::config::ConfigError;
 use mariner_core::metadata::ProviderError;
 use mariner_core::models::ModelError;
 use mariner_core::scanner::ScanError;
-use mariner_core::services::ServiceError;
+use mariner_core::services::{ServiceError, StreamError};
 use serde::Serialize;
 use thiserror::Error;
 use utoipa::ToSchema;
@@ -88,6 +88,17 @@ impl From<ServiceError> for ApiError {
                     _ => ApiError::Internal(inner.to_string()),
                 }
             }
+        }
+    }
+}
+
+impl From<StreamError> for ApiError {
+    fn from(e: StreamError) -> Self {
+        match e {
+            StreamError::ItemNotFound(_) | StreamError::FileMissing(_) => {
+                ApiError::Model(ModelError::MediaItemNotFound(e.to_string()))
+            }
+            StreamError::DatabaseError(_) => ApiError::Internal(e.to_string()),
         }
     }
 }

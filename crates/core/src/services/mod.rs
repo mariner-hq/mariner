@@ -21,6 +21,7 @@ pub mod probe;
 pub mod search;
 pub mod show;
 pub mod smart_playlist;
+pub mod stream;
 
 pub use browse::{BrowseService, EnrichedItem, PaginatedItemsResult, TechnicalInfoDetail};
 pub use collection::{CollectionService, CollectionWithCount};
@@ -39,3 +40,4 @@ pub use probe::{ProbeBatchReport, ProbeFailure, ProbeInput, ProbeService};
 pub use search::SearchService;
 pub use show::{ShowDetail, ShowService, ShowWithCount};
 pub use smart_playlist::SmartPlaylistService;
+pub use stream::{ByteRange, ParseRangeResult, StreamError, StreamMetadata, StreamService};

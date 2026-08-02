@@ -130,6 +130,12 @@ probed yet) plus audio and subtitle track lists.
 (204); 503 when no providers are configured. The bulk library-wide variant
 remains deferred (§3).
 
+### 2.9 Direct-play streaming (MAR-027)
+
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/items/{id}/stream` | serve raw file with Range support (200/206/416); HEAD supported |
+
 ---
 
 ## 3. Past-feature gaps — 🔮 deferred, with dependency notes
@@ -141,7 +147,7 @@ remains deferred (§3).
 | `POST /libraries/{id}/enrich` (bulk) | MAR-024 | Long-running operation with cancellation + `BulkEnrichmentProgress` events; needs an async job/progress channel (SSE, MAR-086). The single-item variant is **shipped** (§2.8). |
 | `GET /items/{id}/nfo` (export) | MAR-010 | NFO module only writes to disk (`export` takes a path) and is movie-only; needs a serialize-to-string refactor plus a clean effective-metadata → provider-metadata conversion. Low priority. |
 | Auth, users CRUD, library grants, PIN, sessions, devices | MAR-033/034/035/058/098 | Real accounts — the whole auth foundation. `users` table + `is_admin` already exist. |
-| Streaming: `file`/`stream`, subtitles, HLS, trickplay, chapters | MAR-027–032/047/048 | The streaming layer (MAR-027) — the keystone task. Also needs `technical-info` (2.6, buildable now) for content-type and codec decisions. |
+| Streaming: subtitles, HLS, trickplay, chapters | MAR-028–032/047/048 | Direct-play baseline (MAR-027) is **shipped** (§2.9). Transcoding + subtitle extraction build on this. |
 | `needs_review` surfacing + filter, re-match, match-confirm | MAR-053/069 | MAR-053 UI task; `needs_review` column exists (MAR-024). |
 | `POST /items/bulk` | MAR-090 | MAR-090 backlog task (batch repo functions already exist). |
 | `GET /items` flat listing, `/items/random`, `/home` rows, calendar, what's-new | MAR-064/067/070/072/093 | Home-surface backlog tasks; the batch enrichment path they need exists. |

@@ -161,6 +161,37 @@ impl PlaybackService {
         Ok(playback_state::find_by_user_and_item(&self.pool, user_id, media_item_id).await?)
     }
 
+    /// Create or reset a playback session when streaming starts (MAR-027).
+    ///
+    /// Unlike [`update_position`](Self::update_position), this bypasses the
+    /// [`IGNORE_FLOOR`] — the streaming endpoint must create a session row
+    /// even at position=0 so the player's subsequent `update_position` calls
+    /// find an existing row to update.
+    ///
+    /// Repeated calls reset the position to 0 (upsert on the (user, item)
+    /// pair; `created_at` is preserved from the first call).
+    pub async fn start_session(
+        &self,
+        user_id: UserId,
+        media_item_id: ItemId,
+        duration_seconds: f64,
+    ) -> Result<PlaybackState, ServiceError> {
+        let updated_at = util::now_secs()?;
+        let state = playback_state::upsert(
+            &self.pool,
+            &UpsertPlaybackState {
+                user_id,
+                media_item_id,
+                position_seconds: 0.0,
+                duration_seconds,
+                completed: false,
+                updated_at,
+            },
+        )
+        .await?;
+        Ok(state)
+    }
+
     /// Continue-watching: in-progress rows with a position at or above the
     /// 5% ignore floor, most recently updated first (MAR-025).
     ///
