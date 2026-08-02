@@ -56,6 +56,29 @@ bind_address = "127.0.0.1"
 # Default: 7797
 port = 7797
 
+# ── Remote access (MAR-035) ────────────────────────────────────────────────
+# The fields below are optional — omit them for plain HTTP on loopback.
+
+# TLS certificate and private key (both PEM-encoded).
+# When BOTH are set the server binds with HTTPS (rustls).
+# Setting only one of the pair is a configuration error.
+# Environment variables: MARINER_SERVER__TLS_CERT_PATH, MARINER_SERVER__TLS_KEY_PATH
+#tls_cert_path = "/etc/letsencrypt/live/example.com/fullchain.pem"
+#tls_key_path = "/etc/letsencrypt/live/example.com/privkey.pem"
+
+# IP addresses of reverse proxies whose forwarded headers are trusted.
+# When a request arrives from one of these IPs, the server resolves the
+# real client IP, scheme, and host from X-Forwarded-* headers.
+# Default: empty (all forwarded headers ignored — secure by default)
+# Environment variable: MARINER_SERVER__TRUSTED_PROXIES (comma-separated)
+#trusted_proxies = ["10.0.0.1"]
+
+# Externally-visible base URL of this server.
+# Used to construct absolute URLs in API responses.
+# Default: none (falls back to connection-level info)
+# Environment variable: MARINER_SERVER__PUBLIC_URL
+#public_url = "https://media.example.com"
+
 # ── [database] ──────────────────────────────────────────────────────────────
 # Path to the SQLite database file.
 # Default: ./data/mariner.db

@@ -6,6 +6,8 @@ edition = "2021"
 [dependencies]
 mariner-core = { path = "../core" }
 api = { path = "../api" }
+axum = "0.7"
+axum-server = { version = "0.7", features = ["tls-rustls"] }
 async-trait = "0.1"
 sqlx = { workspace = true, features = ["migrate", "macros"] }
 tokio = { version = "1", features = ["rt", "macros", "fs", "net", "time"] }

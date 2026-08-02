@@ -1,0 +1,70 @@
+# Caddy reverse proxy for Mariner
+
+Caddy is the simplest reverse proxy — it **automatically obtains and renews
+Let's Encrypt certificates** with zero configuration.  A single Caddyfile
+handles both the reverse proxy and TLS.
+
+## Prerequisites
+
+- Caddy installed (see https://caddyserver.com/docs/install)
+- Ports 80 and 443 open on your router (required for Let's Encrypt
+  HTTP-01 challenge)
+- A domain name pointing to your public IP
+- Mariner running on `127.0.0.1:7797`
+
+## Configuration (`/etc/caddy/Caddyfile`)
+
+```caddyfile
+media.example.com {
+    # Caddy automatically obtains and renews a Let's Encrypt certificate.
+    # No separate cert management required.
+
+    reverse_proxy 127.0.0.1:7797 {
+        # Forward the original Host header.
+        header_up Host {host}
+
+        # Mariner resolves the real client IP via X-Forwarded-For.
+        # Caddy sets this automatically — no manual configuration needed.
+    }
+}
+```
+
+That's it.  Reload Caddy:
+
+```bash
+sudo systemctl reload caddy
+```
+
+## Mariner-side config (`mariner.toml`)
+
+```toml
+[server]
+bind_address = "127.0.0.1"
+port = 7797
+trusted_proxies = ["127.0.0.1"]
+public_url = "https://media.example.com"
+```
+
+## Docker-specific Notes
+
+If Caddy and Mariner are on the same Docker bridge network, use the
+container name instead of `127.0.0.1`:
+
+```caddyfile
+media.example.com {
+    reverse_proxy mariner:7797 {
+        header_up Host {host}
+    }
+}
+```
+
+And in Mariner's config, trust the Docker gateway:
+
+```toml
+[server]
+bind_address = "0.0.0.0"
+trusted_proxies = ["172.17.0.1"]
+```
+
+This is the recommended setup for Docker Compose — Caddy handles TLS, and
+Mariner stays simple.

@@ -169,6 +169,14 @@ clickable API reference (powered by Scalar).
 > a valid session get 401. Register the first admin (see First-run setup
 > above) or configure OIDC to get started.
 
+### Remote access
+
+Mariner supports remote access via reverse proxy (nginx, Caddy) or
+Cloudflare Tunnel — no built-in relay service required.  Pick the path
+that matches your network:
+
+→ **[docs/remote-access.md](docs/remote-access.md)**
+
 See `.agents/tasks.md` for what's built so far and what's next.
 
 ## Benchmarking

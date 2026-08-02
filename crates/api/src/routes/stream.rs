@@ -398,7 +398,7 @@ mod tests {
             .create_session(user.id)
             .await
             .expect("create session");
-        let app = crate::create_router(state);
+        let app = crate::create_router(state, Vec::new());
 
         (app, item.id, token, dir)
     }
@@ -496,7 +496,7 @@ mod tests {
             .create_session(user.id)
             .await
             .expect("create session");
-        let app = crate::create_router(state);
+        let app = crate::create_router(state, Vec::new());
         let response = app
             .oneshot(
                 Request::builder()
@@ -648,7 +648,7 @@ mod tests {
             .create_session(user.id)
             .await
             .expect("create session");
-        let app = crate::create_router(state);
+        let app = crate::create_router(state, Vec::new());
 
         // Profile wants webm+vp9+opus — incompatible with mkv+h264+aac source.
         let response = app
@@ -738,7 +738,7 @@ mod tests {
             .create_session(user.id)
             .await
             .expect("create session");
-        let app = crate::create_router(state);
+        let app = crate::create_router(state, Vec::new());
 
         let response = app
             .oneshot(
@@ -824,7 +824,7 @@ mod tests {
             .create_session(user.id)
             .await
             .expect("create session");
-        let app = crate::create_router(state);
+        let app = crate::create_router(state, Vec::new());
 
         let response = app
             .oneshot(

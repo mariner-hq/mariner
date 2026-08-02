@@ -68,64 +68,6 @@ MAR-033 provides real per-user accounts to attach a restriction to.
 
 ---
 
-## MAR-035: Remote access
-
-### Context
-
-Makes the server reachable outside the local network. Deliberately
-scoped modestly rather than attempting a full built-in relay/tunnel
-service.
-
-### Description
-
-1. TLS support for the API/streaming endpoints (certificate
-   configuration, not certificate issuance/renewal automation).
-2. Documented reverse-proxy configuration patterns (e.g. nginx, Caddy)
-   for exposing the server safely — shipped as documentation/example
-   config, not as code the server runs itself.
-3. Any server-side changes needed to play correctly behind a reverse
-   proxy (correct handling of forwarded headers, etc.).
-
-### Design decisions — stated explicitly
-
-- **No built-in relay/tunnel service in v1.** A Plex-Relay- or
-  Tailscale-style always-available remote-access feature is explicitly
-  out of scope — that's a materially bigger undertaking (NAT traversal,
-  relay infrastructure) than a self-hosted single-server project
-  currently warrants. v1 remote access means "you point a reverse proxy
-  at it," documented well, not "it just works from anywhere with zero
-  configuration."
-- **TLS termination can happen at the reverse proxy or the server
-  itself** — both are supported/documented, neither is mandated.
-
-### Out of scope
-
-- Built-in relay/tunnel/NAT-traversal service
-- Automated certificate issuance (e.g. ACME/Let's Encrypt integration)
-- Dynamic DNS integration
-
-### Acceptance criteria
-
-- [ ] Standard build/lint/fmt gate passes
-- [ ] Named tests: server correctly serves over TLS when configured
-      with a certificate, forwarded-header handling correctly resolves
-      client IP/scheme when behind a documented reverse-proxy config
-      (tested via simulated forwarded headers)
-- [ ] `.agents/context.md` updated with the explicit non-goal (no
-      built-in relay) and links to the documented reverse-proxy configs
-- [ ] Reverse-proxy example configs (nginx, Caddy) committed alongside
-      the docs, not just described in prose
-
-### Key constraints from existing ADRs
-
-- ADR-002, ADR-006, ADR-013, ADR-014
-
-### Dependencies
-
-- MAR-032 (auth should exist before exposing the server externally)
-
----
-
 ## MAR-036: Guest sharing
 
 ### Context
@@ -406,3 +348,4 @@ keyless providers.
 - MAR-031: HLS adaptive-bitrate streaming (fixed 1080p/720p/480p ladder, TTL-based segment cleanup)
 - MAR-032: Auth (session-based, first-run admin registration, Argon2id password hashing)
 - MAR-033: Multi-user (two-role model, admin-invite, per-user library access, default-deny)
+- MAR-035: Remote access (TLS, forwarded headers, trusted proxies, reverse proxy docs)

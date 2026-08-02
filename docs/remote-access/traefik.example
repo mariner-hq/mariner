@@ -1,0 +1,111 @@
+# Traefik reverse proxy for Mariner
+
+Traefik is the default reverse proxy in Dokploy and a popular choice for
+Docker Compose setups.  It auto-discovers services via Docker labels and
+handles TLS automatically via Let's Encrypt or Cloudflare.
+
+---
+
+## Docker Compose (with Traefik labels)
+
+```yaml
+# docker-compose.yml
+services:
+  traefik:
+    image: traefik:latest
+    command:
+      - "--providers.docker=true"
+      - "--providers.docker.exposedbydefault=false"
+      - "--entrypoints.web.address=:80"
+      - "--entrypoints.websecure.address=:443"
+      - "--certificatesresolvers.letsencrypt.acme.tlschallenge=true"
+      - "--certificatesresolvers.letsencrypt.acme.email=you@example.com"
+      - "--certificatesresolvers.letsencrypt.acme.storage=/letsencrypt/acme.json"
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ./letsencrypt:/letsencrypt
+    restart: unless-stopped
+
+  mariner:
+    image: mariner:latest
+    environment:
+      MARINER_SERVER__BIND_ADDRESS: "0.0.0.0"
+      # Trust the Docker gateway so Traefik's forwarded headers are resolved.
+      MARINER_SERVER__TRUSTED_PROXIES: "172.17.0.1"
+      MARINER_SERVER__PUBLIC_URL: "https://media.example.com"
+      MARINER_LIBRARIES: "/media/movies;/media/tv"
+    volumes:
+      - /mnt/nas/media:/media:ro
+      - ./data:/data
+    labels:
+      - "traefik.enable=true"
+
+      # HTTP router — redirect to HTTPS.
+      - "traefik.http.routers.mariner-http.rule=Host(`media.example.com`)"
+      - "traefik.http.routers.mariner-http.entrypoints=web"
+      - "traefik.http.routers.mariner-http.middlewares=redirect-to-https"
+      - "traefik.http.middlewares.redirect-to-https.redirectscheme.scheme=https"
+
+      # HTTPS router.
+      - "traefik.http.routers.mariner.rule=Host(`media.example.com`)"
+      - "traefik.http.routers.mariner.entrypoints=websecure"
+      - "traefik.http.routers.mariner.tls=true"
+      - "traefik.http.routers.mariner.tls.certresolver=letsencrypt"
+
+      # Service — where to forward requests.
+      - "traefik.http.services.mariner.loadbalancer.server.port=7797"
+    restart: unless-stopped
+```
+
+## If you already have Traefik (Dokploy, existing setup)
+
+If Traefik is already running in your stack, you only need the Mariner
+service labels:
+
+```yaml
+  mariner:
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.mariner.rule=Host(`media.example.com`)"
+      - "traefik.http.routers.mariner.entrypoints=websecure"
+      - "traefik.http.routers.mariner.tls=true"
+      - "traefik.http.routers.mariner.tls.certresolver=letsencrypt"  # or your resolver name
+      - "traefik.http.services.mariner.loadbalancer.server.port=7797"
+```
+
+## Cloudflare TLS (instead of Let's Encrypt)
+
+If Cloudflare handles your DNS and TLS, use Cloudflare's Origin CA or
+set the SSL/TLS mode to **Full** and skip the certresolver:
+
+```yaml
+      - "traefik.http.routers.mariner.tls=true"
+      # No certresolver — Traefik uses the default certificate.
+```
+
+Or use Cloudflare as the certresolver if you prefer Traefik to manage
+Origin CA certs — see Traefik's Cloudflare provider docs.
+
+## Mariner-side config (`mariner.toml`)
+
+```toml
+[server]
+bind_address = "0.0.0.0"
+port = 7797
+trusted_proxies = ["172.17.0.1"]   # Docker gateway
+public_url = "https://media.example.com"
+```
+
+## Testing
+
+```bash
+curl https://media.example.com/api/v1/health
+# → {"status":"ok"}
+```
+
+The `X-Forwarded-For` header is set automatically by Traefik — no manual
+header configuration needed.  With `trusted_proxies` set to the Docker
+gateway, Mariner resolves the real client IP correctly.

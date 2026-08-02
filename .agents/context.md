@@ -602,9 +602,9 @@ Two-phase: (1) async filesystem walk (tokio::fs, Vec-based iterative DFS, symlin
 
 Three-layer precedence: (1) hardcoded defaults → (2) optional `mariner.toml` → (3) `MARINER_*` env vars (double-underscore nested keys, semicolon list separator).
 
-**Config fields:** server bind/port (default 127.0.0.1:7797), libraries (Vec\<PathBuf\>), database path (default ./data/mariner.db), log_level (Info), logging (format/file — 2026-08-02), **subtitles.cache_dir (default ./data/subtitles — MAR-030)**, tmdb_access_token, tvdb_api_key.
+**Config fields:** server bind/port (default 127.0.0.1:7797), **TLS cert/key paths + trusted_proxies + public_url (MAR-035)**, libraries (Vec\<PathBuf\>), database path (default ./data/mariner.db), log_level (Info), logging (format/file — 2026-08-02), **subtitles.cache_dir (default ./data/subtitles — MAR-030)**, tmdb_access_token, tvdb_api_key.
 
-**Error:** `ConfigError` (thiserror): FileNotFound, ParseError, InvalidEnvVar.
+**Error:** `ConfigError` (thiserror): FileNotFound, ParseError, InvalidEnvVar, **InvalidConfig (MAR-035 — catches TLS cert without key and vice versa)**.
 
 **Anti-drift checklist:** (1) TOML placement in `mariner.toml.example` — top-level before `[section]`, section fields inside; (2) env var name in `MARINER_ENV_VARS` constant; (3) `test_example_toml_structure` covers new field.
 
@@ -670,16 +670,19 @@ Three-layer precedence: (1) hardcoded defaults → (2) optional `mariner.toml` �
 composes via `Router::merge`; `create_router` merges (no double prefix). See
 `docs/api-endpoint-roadmap.md` §6.
 
-**Middleware:** CORS (permissive) → TraceLayer → routes.
+**Middleware:** **ForwardedHeadersLayer (MAR-035 — resolves X-Forwarded-* from trusted proxies, innermost)** → CORS (permissive) → TraceLayer → routes.
+
+**Middleware stack order (innermost first):** ForwardedHeadersLayer → SetRequestId → TraceLayer → PropagateRequestId → CorsLayer. The forwarded layer is innermost so trace logging sees the resolved client IP, not the proxy's.
 
 **Shared state:** `AppState` holds one service per capability (Browse,
 Library, Genre, Person, Search, SmartPlaylist, Collection, Favorite,
 Override, Show, Music, Playback, Stream, Transcode, **Subtitle** (MAR-030),
-**HLS** (MAR-031), optional Enrichment) + the `EventBus`.
+**HLS** (MAR-031), optional Enrichment) + the `EventBus` **+ `public_url: Option<String>` (MAR-035)**.
 `FromRef` is implemented for every service and for `Option<EnrichmentService>`
 (`None` until `with_enrichment`). `AppState::with_subtitles` replaces the
 default-constructed subtitle service (main.rs uses it to inject
-`config.subtitles.cache_dir`).
+`config.subtitles.cache_dir`). **`AppState::with_public_url` sets the
+externally-visible base URL (MAR-035).**
 
 **DTOs** (in `routes/dto.rs`, per ADR-017/019): `HealthResponse`, `LibraryResponse::from_library()`, `GenreResponse::from_genre()`, `GenreSummary` (`{id, name}` — lightweight genre reference for item embedding), `CastSummary` (`{id, person_id, name, character_name, headshot_url, billing_order}`), `CrewSummary` (`{id, person_id, name, job, headshot_url}`), `PersonResponse::from_person()`, `ItemResponse::from_item()` + `with_genres()` + `with_cast()` + `with_crew()` + `with_favorited()` (MAR-022 — `favorited` batch-stamped on every listing), `PaginatedItemsResponse::from_items()`, `CollectionResponse`, `ShowResponse`/`SeasonResponse`/`ShowDetailResponse`/`SeasonDetailResponse` (+ `ShowSummary`), `ArtistResponse`/`AlbumResponse`/`ArtistDetailResponse`/`AlbumDetailResponse` (+ `ArtistSummary`), `TechnicalSummaryResponse`/`TechnicalInfoResponse`/`AudioTrackResponse`/`SubtitleTrackResponse`, `PlaybackStateResponse`, `OverrideResponse`/`ProviderMetadataResponse`/`MetadataDetailResponse`, **`SubtitleResponse`** (MAR-030 — id/media_item_id/language/format/source/forced/is_default/track_index/timestamps; server-side cache paths deliberately not exposed). Handlers call constructors — never hand-roll struct literals.
 
@@ -713,7 +716,7 @@ Every handler returns `Result<Json<T>, ApiError>`. `ApiError` has `From` impls f
 
 ### Dependencies
 
-**api:** axum, tower, tower-http (cors, trace), utoipa + utoipa-scalar, serde/serde_json, sqlx, thiserror, anyhow. **mariner:** tracing, tracing-subscriber (env-filter), tokio (net, time).
+**api:** axum, tower, tower-http (cors, trace), utoipa + utoipa-scalar, serde/serde_json, sqlx, thiserror, anyhow. **mariner:** tracing, tracing-subscriber (env-filter), tokio (net, time), **axum, axum-server (tls-rustls — MAR-035)**.
 
 ## Database lifecycle (`crates/mariner/src/db.rs`)
 

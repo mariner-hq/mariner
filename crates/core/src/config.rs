@@ -20,6 +20,10 @@
 //! |---|---|
 //! | `MARINER_SERVER__BIND_ADDRESS` | [`ServerConfig::bind_address`] |
 //! | `MARINER_SERVER__PORT` | [`ServerConfig::port`] |
+//! | `MARINER_SERVER__TLS_CERT_PATH` | [`ServerConfig::tls_cert_path`] |
+//! | `MARINER_SERVER__TLS_KEY_PATH` | [`ServerConfig::tls_key_path`] |
+//! | `MARINER_SERVER__TRUSTED_PROXIES` | [`ServerConfig::trusted_proxies`] (comma-separated IPs, e.g. `10.0.0.1,172.16.0.1`) |
+//! | `MARINER_SERVER__PUBLIC_URL` | [`ServerConfig::public_url`] |
 //! | `MARINER_LIBRARIES` | [`Config::libraries`] (semicolon-separated, e.g. `/media/movies;/media/tv`) |
 //! | `MARINER_DATABASE__PATH` | [`DatabaseConfig::path`] |
 //! | `MARINER_LOG_LEVEL` | [`Config::log_level`] (`trace`, `debug`, `info`, `warn`, `error`) |
@@ -53,6 +57,11 @@ use std::net::{IpAddr, Ipv4Addr};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use thiserror::Error;
+
+/// Environment-variable separator for list-valued config fields.
+/// `trusted_proxies` is comma-separated (`;` would conflict with the
+/// existing `MARINER_LIBRARIES` convention).
+const LIST_SEPARATOR: char = ',';
 
 // ---------------------------------------------------------------------------
 // Log level
@@ -159,9 +168,12 @@ impl std::fmt::Display for LogFormat {
 // Sub-config structs
 // ---------------------------------------------------------------------------
 
-/// Server binding configuration.
+/// Server binding and remote-access configuration (MAR-035).
 ///
-/// Controls the address and port the HTTP server listens on.
+/// Controls the address, port, TLS, and reverse-proxy behaviour of the
+/// HTTP server.  Fields related to remote access (TLS, trusted proxies,
+/// public URL) are all optional — omitting them keeps the simple
+/// plain-HTTP loopback default.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct ServerConfig {
     /// IP address to bind to.
@@ -176,6 +188,54 @@ pub struct ServerConfig {
     /// Default: `7797`. Change if port collision is a concern.
     #[serde(default = "default_port")]
     pub port: u16,
+
+    // ── MAR-035: Remote access ─────────────────────────────────────────
+    /// Path to a PEM-encoded TLS certificate file.
+    ///
+    /// When **both** `tls_cert_path` and `tls_key_path` are set the
+    /// server binds with HTTPS (rustls).  Setting only one of the pair
+    /// is a configuration error.
+    ///
+    /// Default: `None` (plain HTTP).
+    /// Environment variable: `MARINER_SERVER__TLS_CERT_PATH`
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tls_cert_path: Option<PathBuf>,
+
+    /// Path to a PEM-encoded TLS private key file.
+    ///
+    /// Must be paired with `tls_cert_path` — see above.
+    ///
+    /// Default: `None` (plain HTTP).
+    /// Environment variable: `MARINER_SERVER__TLS_KEY_PATH`
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tls_key_path: Option<PathBuf>,
+
+    /// IP addresses of reverse proxies whose `X-Forwarded-*` headers
+    /// are trusted.
+    ///
+    /// When a request arrives from one of these IPs the server resolves
+    /// the real client IP, original scheme, and original host from the
+    /// forwarded headers.  Headers from any other IP are silently
+    /// ignored (secure-by-default).
+    ///
+    /// Default: empty (no forwarded headers are trusted).
+    /// Environment variable: `MARINER_SERVER__TRUSTED_PROXIES`
+    ///   (comma-separated IPs, e.g. `10.0.0.1,172.16.0.1`)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub trusted_proxies: Vec<IpAddr>,
+
+    /// Externally-visible base URL of this server.
+    ///
+    /// Used to construct absolute URLs in API responses (stream URLs,
+    /// poster URLs, OIDC redirect URIs, …).  When `None` the server
+    /// falls back to the connection-level information.
+    ///
+    /// Default: `None`.
+    /// Environment variable: `MARINER_SERVER__PUBLIC_URL`
+    ///
+    /// Example: `"https://media.example.com"`
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub public_url: Option<String>,
 }
 
 impl Default for ServerConfig {
@@ -183,6 +243,10 @@ impl Default for ServerConfig {
         Self {
             bind_address: default_bind_address(),
             port: default_port(),
+            tls_cert_path: None,
+            tls_key_path: None,
+            trusted_proxies: Vec::new(),
+            public_url: None,
         }
     }
 }
@@ -498,6 +562,11 @@ pub enum ConfigError {
         /// A human-readable explanation of why it is invalid.
         detail: String,
     },
+
+    /// The configuration is internally inconsistent (e.g. TLS cert path
+    /// is set but key path is not).
+    #[error("invalid configuration: {0}")]
+    InvalidConfig(String),
 }
 
 // ---------------------------------------------------------------------------
@@ -542,6 +611,7 @@ impl Config {
         }
 
         config.apply_env_overrides()?;
+        config.validate()?;
         Ok(config)
     }
 
@@ -557,6 +627,31 @@ impl Config {
     /// automatically picked up without requiring a merge-site update.
     fn merge(&mut self, other: Config) {
         *self = other;
+    }
+
+    /// Validate internal consistency after all layers are resolved.
+    ///
+    /// Catches contradictions that only make sense to check once the
+    /// final merged config is in hand (e.g. TLS cert without a key).
+    fn validate(&self) -> Result<(), ConfigError> {
+        match (&self.server.tls_cert_path, &self.server.tls_key_path) {
+            (Some(_), None) => {
+                return Err(ConfigError::InvalidConfig(
+                    "tls_cert_path is set but tls_key_path is not — \
+                     both must be set for TLS"
+                        .into(),
+                ));
+            }
+            (None, Some(_)) => {
+                return Err(ConfigError::InvalidConfig(
+                    "tls_key_path is set but tls_cert_path is not — \
+                     both must be set for TLS"
+                        .into(),
+                ));
+            }
+            _ => { /* both set or both unset — valid */ }
+        }
+        Ok(())
     }
 
     /// Read `MARINER_`-prefixed environment variables and override the
@@ -588,6 +683,36 @@ impl Config {
                 });
             }
             self.server.port = port;
+        }
+
+        // ── MAR-035: server (remote access) ──
+        if let Ok(val) = std::env::var("MARINER_SERVER__TLS_CERT_PATH") {
+            self.server.tls_cert_path = Some(PathBuf::from(val));
+        }
+
+        if let Ok(val) = std::env::var("MARINER_SERVER__TLS_KEY_PATH") {
+            self.server.tls_key_path = Some(PathBuf::from(val));
+        }
+
+        if let Ok(val) = std::env::var("MARINER_SERVER__TRUSTED_PROXIES") {
+            let mut ips = Vec::new();
+            for part in val.split(LIST_SEPARATOR) {
+                let part = part.trim();
+                if part.is_empty() {
+                    continue;
+                }
+                let ip: IpAddr = part.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                    key: "MARINER_SERVER__TRUSTED_PROXIES".into(),
+                    value: val.clone(),
+                    detail: format!("invalid IP address '{part}' — expected e.g. 10.0.0.1"),
+                })?;
+                ips.push(ip);
+            }
+            self.server.trusted_proxies = ips;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_SERVER__PUBLIC_URL") {
+            self.server.public_url = Some(val);
         }
 
         // ── libraries ──
@@ -714,6 +839,10 @@ mod tests {
     const MARINER_ENV_VARS: &[&str] = &[
         "MARINER_SERVER__BIND_ADDRESS",
         "MARINER_SERVER__PORT",
+        "MARINER_SERVER__TLS_CERT_PATH",
+        "MARINER_SERVER__TLS_KEY_PATH",
+        "MARINER_SERVER__TRUSTED_PROXIES",
+        "MARINER_SERVER__PUBLIC_URL",
         "MARINER_LIBRARIES",
         "MARINER_DATABASE__PATH",
         "MARINER_LOG_LEVEL",
@@ -1140,6 +1269,10 @@ tvdb_api_key = "test-key-123"
 [server]
 bind_address = "0.0.0.0"
 port = 7797
+tls_cert_path = "/etc/ssl/certs/mariner.pem"
+tls_key_path = "/etc/ssl/private/mariner.key"
+trusted_proxies = ["10.0.0.1", "172.16.0.1"]
+public_url = "https://media.example.com"
 
 [database]
 path = "./data/mariner.db"
@@ -1199,6 +1332,31 @@ auto_provision = true
             );
             assert_eq!(config.server.port, 7797);
 
+            // MAR-035: TLS + remote-access fields.
+            assert_eq!(
+                config.server.tls_cert_path.as_deref(),
+                Some(Path::new("/etc/ssl/certs/mariner.pem")),
+                "tls_cert_path should come from the [server] section"
+            );
+            assert_eq!(
+                config.server.tls_key_path.as_deref(),
+                Some(Path::new("/etc/ssl/private/mariner.key")),
+                "tls_key_path should come from the [server] section"
+            );
+            assert_eq!(
+                config.server.trusted_proxies,
+                vec![
+                    IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1)),
+                    IpAddr::V4(Ipv4Addr::new(172, 16, 0, 1)),
+                ],
+                "trusted_proxies should come from the [server] section"
+            );
+            assert_eq!(
+                config.server.public_url.as_deref(),
+                Some("https://media.example.com"),
+                "public_url should come from the [server] section"
+            );
+
             // [database] fields.
             assert_eq!(config.database.path, PathBuf::from("./data/mariner.db"));
 
@@ -1253,6 +1411,159 @@ auto_provision = true
                 config.oidc.auto_provision,
                 "oidc.auto_provision should default to true"
             );
+        });
+    }
+
+    // ── MAR-035: TLS validation ──
+
+    #[test]
+    fn test_tls_cert_without_key_is_error() {
+        with_clean_env(|| {
+            let dir = test_dir("tls_cert_without_key");
+            let toml = r#"
+[server]
+tls_cert_path = "/etc/ssl/certs/mariner.pem"
+"#;
+            let path = write_config(&dir, "mariner.toml", toml);
+            let result = Config::load(Some(&path));
+            match &result {
+                Err(ConfigError::InvalidConfig(msg)) => {
+                    assert!(
+                        msg.contains("tls_key_path"),
+                        "expected message about missing tls_key_path, got: {msg}"
+                    );
+                }
+                other => panic!("expected InvalidConfig, got {other:?}"),
+            }
+        });
+    }
+
+    #[test]
+    fn test_tls_key_without_cert_is_error() {
+        with_clean_env(|| {
+            let dir = test_dir("tls_key_without_cert");
+            let toml = r#"
+[server]
+tls_key_path = "/etc/ssl/private/mariner.key"
+"#;
+            let path = write_config(&dir, "mariner.toml", toml);
+            let result = Config::load(Some(&path));
+            match &result {
+                Err(ConfigError::InvalidConfig(msg)) => {
+                    assert!(
+                        msg.contains("tls_cert_path"),
+                        "expected message about missing tls_cert_path, got: {msg}"
+                    );
+                }
+                other => panic!("expected InvalidConfig, got {other:?}"),
+            }
+        });
+    }
+
+    #[test]
+    fn test_tls_both_set_is_valid() {
+        with_clean_env(|| {
+            let dir = test_dir("tls_both_set");
+            let toml = r#"
+[server]
+tls_cert_path = "/etc/ssl/certs/mariner.pem"
+tls_key_path = "/etc/ssl/private/mariner.key"
+"#;
+            let path = write_config(&dir, "mariner.toml", toml);
+            let config = Config::load(Some(&path)).expect("both TLS paths set should be valid");
+            assert_eq!(
+                config.server.tls_cert_path.as_deref(),
+                Some(Path::new("/etc/ssl/certs/mariner.pem"))
+            );
+            assert_eq!(
+                config.server.tls_key_path.as_deref(),
+                Some(Path::new("/etc/ssl/private/mariner.key"))
+            );
+        });
+    }
+
+    #[test]
+    fn test_trusted_proxies_env_var_parses_comma_separated_ips() {
+        with_env_var(
+            "MARINER_SERVER__TRUSTED_PROXIES",
+            "10.0.0.1, 172.16.0.1 , 192.168.1.1",
+            || {
+                let config = Config::load(None).expect("valid config");
+                assert_eq!(
+                    config.server.trusted_proxies,
+                    vec![
+                        IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1)),
+                        IpAddr::V4(Ipv4Addr::new(172, 16, 0, 1)),
+                        IpAddr::V4(Ipv4Addr::new(192, 168, 1, 1)),
+                    ],
+                );
+            },
+        );
+    }
+
+    #[test]
+    fn test_trusted_proxies_env_var_empty_clears_list() {
+        with_env_var("MARINER_SERVER__TRUSTED_PROXIES", "", || {
+            let config = Config::load(None).expect("valid config");
+            assert!(config.server.trusted_proxies.is_empty());
+        });
+    }
+
+    #[test]
+    fn test_trusted_proxies_env_var_invalid_ip_is_error() {
+        with_env_var(
+            "MARINER_SERVER__TRUSTED_PROXIES",
+            "10.0.0.1,not-an-ip",
+            || {
+                let result = Config::load(None);
+                assert!(
+                    matches!(result, Err(ConfigError::InvalidEnvVar { .. })),
+                    "expected InvalidEnvVar, got {result:?}"
+                );
+            },
+        );
+    }
+
+    #[test]
+    fn test_public_url_env_var() {
+        with_env_var(
+            "MARINER_SERVER__PUBLIC_URL",
+            "https://media.example.com",
+            || {
+                let config = Config::load(None).expect("valid config");
+                assert_eq!(
+                    config.server.public_url.as_deref(),
+                    Some("https://media.example.com"),
+                );
+            },
+        );
+    }
+
+    #[test]
+    fn test_tls_env_vars_pair() {
+        with_clean_env(|| {
+            std::env::set_var("MARINER_SERVER__TLS_CERT_PATH", "/certs/fullchain.pem");
+            std::env::set_var("MARINER_SERVER__TLS_KEY_PATH", "/certs/privkey.pem");
+            let config = Config::load(None).expect("valid config");
+            assert_eq!(
+                config.server.tls_cert_path.as_deref(),
+                Some(Path::new("/certs/fullchain.pem")),
+            );
+            assert_eq!(
+                config.server.tls_key_path.as_deref(),
+                Some(Path::new("/certs/privkey.pem")),
+            );
+        });
+    }
+
+    #[test]
+    fn test_server_defaults_no_tls() {
+        with_clean_env(|| {
+            let config = Config::default();
+            assert!(config.server.tls_cert_path.is_none());
+            assert!(config.server.tls_key_path.is_none());
+            assert!(config.server.trusted_proxies.is_empty());
+            assert!(config.server.public_url.is_none());
         });
     }
 }

@@ -223,7 +223,9 @@ impl IntoResponse for ApiError {
             // ── ConfigError mappings ────────────────────────────────────────
             ApiError::Config(e) => match e {
                 ConfigError::FileNotFound(_) => (StatusCode::NOT_FOUND, "not_found"),
-                ConfigError::ParseError(_) | ConfigError::InvalidEnvVar { .. } => {
+                ConfigError::ParseError(_)
+                | ConfigError::InvalidEnvVar { .. }
+                | ConfigError::InvalidConfig(_) => {
                     (StatusCode::UNPROCESSABLE_ENTITY, "unprocessable_entity")
                 }
             },

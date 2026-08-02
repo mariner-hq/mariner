@@ -1,0 +1,90 @@
+# nginx reverse proxy for Mariner
+
+This is a complete nginx server block for proxying HTTP requests to
+Mariner.  It handles:
+
+- TLS termination (certificates managed outside nginx — e.g. Let's Encrypt
+  via certbot, or Cloudflare Origin CA)
+- WebSocket upgrade (required for future features)
+- Correct `X-Forwarded-*` headers so Mariner can resolve the real client IP
+  and original scheme
+- HTTP → HTTPS redirect
+
+## Prerequisites
+
+- nginx installed (`apt install nginx` on Debian/Ubuntu)
+- TLS certificate and key files at a known path
+- Mariner running on `127.0.0.1:7797` (or `0.0.0.0:7797` if nginx is on a
+  different machine)
+
+## Configuration
+
+Save this as `/etc/nginx/sites-available/mariner` and symlink to
+`/etc/nginx/sites-enabled/`.
+
+```nginx
+server {
+    listen 80;
+    server_name media.example.com;
+
+    # Redirect all HTTP to HTTPS.
+    return 301 https://$server_name$request_uri;
+}
+
+server {
+    listen 443 ssl http2;
+    server_name media.example.com;
+
+    # ── TLS ──────────────────────────────────────────────────────────
+    ssl_certificate     /etc/letsencrypt/live/media.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/media.example.com/privkey.pem;
+
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_ciphers 'ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256';
+    ssl_prefer_server_ciphers off;
+
+    # ── Proxy to Mariner ─────────────────────────────────────────────
+    location / {
+        proxy_pass http://127.0.0.1:7797;
+
+        proxy_http_version 1.1;
+
+        # Forwarded headers — Mariner uses these to resolve the real
+        # client IP, original scheme, and original host.
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Host $host;
+
+        # WebSocket support (for future real-time features).
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+
+        # Timeouts — generous for streaming.
+        proxy_read_timeout 86400s;
+        proxy_send_timeout 86400s;
+
+        # Disable buffering for streaming responses.
+        proxy_buffering off;
+
+        client_max_body_size 100M;
+    }
+}
+```
+
+## Mariner-side config (`mariner.toml`)
+
+```toml
+[server]
+bind_address = "127.0.0.1"
+port = 7797
+trusted_proxies = ["127.0.0.1"]
+public_url = "https://media.example.com"
+```
+
+## Reload nginx
+
+```bash
+sudo nginx -t
+sudo systemctl reload nginx
+```
