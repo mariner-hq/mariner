@@ -86,6 +86,49 @@ cargo run --bin mariner
 The server binds to the address and port configured in `mariner.toml`
 (default: `127.0.0.1:7797`).
 
+### First-run setup
+
+On first start, Mariner has no users. Create the admin account:
+
+```bash
+curl -X POST http://127.0.0.1:7797/api/v1/auth/register \
+  -H "Content-Type: application/json" \
+  -d '{"username": "admin", "password": "your-secure-password", "display_name": "Admin"}'
+```
+
+This endpoint only works once — after the first admin exists, further
+user creation is gated behind an admin session (POST `/api/v1/users`).
+The response includes a session token and sets a cookie — use either for
+subsequent requests.
+
+Login for existing accounts:
+
+```bash
+curl -X POST http://127.0.0.1:7797/api/v1/auth/login \
+  -H "Content-Type: application/json" \
+  -d '{"username": "admin", "password": "your-secure-password"}'
+```
+
+### OpenID Connect (SSO)
+
+Mariner supports single sign-on via any standard OIDC provider (Google,
+Authentik, Keycloak, Authelia, etc.). Uncomment and fill in the `[oidc]`
+section in `mariner.toml`:
+
+```toml
+[oidc]
+issuer_url = "https://accounts.google.com"
+client_id = "your-client-id.apps.googleusercontent.com"
+client_secret = "GOCSPX-your-secret"
+redirect_uri = "http://localhost:7797/api/v1/auth/oidc/callback"
+auto_provision = true
+```
+
+With OIDC configured, `GET /api/v1/auth/oidc/login` redirects users to
+the IdP. On first login, a standard Mariner account is created
+automatically (`auto_provision = true`). Password and OIDC login coexist
+— users can authenticate via either path.
+
 ### Interacting with the API
 
 Once the server is running, you can reach these endpoints:
@@ -98,11 +141,12 @@ Once the server is running, you can reach these endpoints:
 
 Resource families (full route list in the OpenAPI spec):
 
+- **auth / users** — first-run admin registration, login/logout, user CRUD, per-user library grants, OIDC SSO
 - **libraries / items** — library listing, paginated items, item detail
 - **genres / people** — genre and cast/crew browsing with item counts
 - **search** — title substring search across all libraries
 - **collections** — curated, ordered item groups (full CRUD + membership)
-- **favorites** — the default owner's watchlist (add/remove/list)
+- **favorites** — per-user watchlist (add/remove/list)
 - **smart-playlists** — rule-based saved queries evaluated at read time
 - **shows / seasons** — TV browse: shows → seasons → episodes
 - **artists / albums** — music browse: artists → albums → tracks
@@ -121,9 +165,9 @@ $ curl http://127.0.0.1:7797/api/v1/health
 Open `http://127.0.0.1:7797/api/v1/docs` in a browser for a
 clickable API reference (powered by Scalar).
 
-> **Note:** All routes are under the `/api/v1/` prefix. Auth isn't wired yet
-> (see MAR-033), so the API is fully open during development — only run it on
-> trusted networks.
+> **Note:** All content endpoints require authentication. Requests without
+> a valid session get 401. Register the first admin (see First-run setup
+> above) or configure OIDC to get started.
 
 See `.agents/tasks.md` for what's built so far and what's next.
 

@@ -346,6 +346,65 @@ const fn default_session_expiry_hours() -> u64 {
     72
 }
 
+/// OIDC (OpenID Connect) configuration. When `issuer_url` is set, the OIDC
+/// login flow is enabled (MAR-037 follow-up).
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct OidcConfig {
+    /// The OIDC provider's issuer URL (e.g. "https://accounts.google.com").
+    /// The `/.well-known/openid-configuration` discovery document is fetched
+    /// from this URL at startup. When not set, OIDC is disabled.
+    /// Environment variable: MARINER_OIDC__ISSUER_URL
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub issuer_url: Option<String>,
+
+    /// OAuth 2.0 client ID — obtained when registering Mariner with the IdP.
+    /// Environment variable: MARINER_OIDC__CLIENT_ID
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_id: Option<String>,
+
+    /// OAuth 2.0 client secret — keep this secret.
+    /// Environment variable: MARINER_OIDC__CLIENT_SECRET
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_secret: Option<String>,
+
+    /// The redirect URI registered with the IdP. Must match exactly.
+    /// Defaults to "http://localhost:7797/api/v1/auth/oidc/callback".
+    /// Environment variable: MARINER_OIDC__REDIRECT_URI
+    #[serde(
+        default = "default_oidc_redirect_uri",
+        skip_serializing_if = "String::is_empty"
+    )]
+    pub redirect_uri: String,
+
+    /// When true, users who authenticate via OIDC for the first time are
+    /// automatically provisioned as standard users (no libraries, not admin).
+    /// When false, only users with an existing Mariner account linked to
+    /// their OIDC identity can log in.
+    /// Environment variable: MARINER_OIDC__AUTO_PROVISION
+    #[serde(default = "default_oidc_auto_provision")]
+    pub auto_provision: bool,
+}
+
+impl Default for OidcConfig {
+    fn default() -> Self {
+        OidcConfig {
+            issuer_url: None,
+            client_id: None,
+            client_secret: None,
+            redirect_uri: default_oidc_redirect_uri(),
+            auto_provision: default_oidc_auto_provision(),
+        }
+    }
+}
+
+fn default_oidc_redirect_uri() -> String {
+    "http://localhost:7797/api/v1/auth/oidc/callback".to_owned()
+}
+
+const fn default_oidc_auto_provision() -> bool {
+    true
+}
+
 /// Call [`Config::load`] to resolve all three layers and produce a final
 /// [`Config`].
 #[derive(Debug, Default, Clone, Deserialize, Serialize)]
@@ -384,6 +443,11 @@ pub struct Config {
     /// Authentication configuration (MAR-032): session policy.
     #[serde(default)]
     pub auth: AuthConfig,
+
+    /// OIDC (OpenID Connect) configuration. When `issuer_url` is set,
+    /// the OIDC login flow is enabled.
+    #[serde(default)]
+    pub oidc: OidcConfig,
 
     /// TMDb API Read Access Token (Bearer token).
     ///
@@ -595,6 +659,32 @@ impl Config {
             self.auth.session_expiry_hours = hours;
         }
 
+        // oidc
+        if let Ok(val) = std::env::var("MARINER_OIDC__ISSUER_URL") {
+            self.oidc.issuer_url = Some(val);
+        }
+
+        if let Ok(val) = std::env::var("MARINER_OIDC__CLIENT_ID") {
+            self.oidc.client_id = Some(val);
+        }
+
+        if let Ok(val) = std::env::var("MARINER_OIDC__CLIENT_SECRET") {
+            self.oidc.client_secret = Some(val);
+        }
+
+        if let Ok(val) = std::env::var("MARINER_OIDC__REDIRECT_URI") {
+            self.oidc.redirect_uri = val;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_OIDC__AUTO_PROVISION") {
+            let ap: bool = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_OIDC__AUTO_PROVISION".into(),
+                value: val,
+                detail: "expected true or false".into(),
+            })?;
+            self.oidc.auto_provision = ap;
+        }
+
         Ok(())
     }
 }
@@ -635,6 +725,11 @@ mod tests {
         "MARINER_HLS__CACHE_DIR",
         "MARINER_HLS__SEGMENT_TTL_SECONDS",
         "MARINER_AUTH__SESSION_EXPIRY_HOURS",
+        "MARINER_OIDC__ISSUER_URL",
+        "MARINER_OIDC__CLIENT_ID",
+        "MARINER_OIDC__CLIENT_SECRET",
+        "MARINER_OIDC__REDIRECT_URI",
+        "MARINER_OIDC__AUTO_PROVISION",
     ];
 
     /// Create a temporary directory for test artifacts.
@@ -1062,6 +1157,13 @@ segment_ttl_seconds = 7200
 
 [auth]
 session_expiry_hours = 168
+
+[oidc]
+issuer_url = "https://accounts.google.com"
+client_id = "test-client-id"
+client_secret = "test-secret"
+redirect_uri = "http://localhost:7797/api/v1/auth/oidc/callback"
+auto_provision = true
 "#;
             let path = write_config(&dir, "example.toml", toml);
 
@@ -1134,6 +1236,22 @@ session_expiry_hours = 168
             assert_eq!(
                 config.auth.session_expiry_hours, 168,
                 "auth.session_expiry_hours should come from the [auth] section"
+            );
+
+            // [oidc] fields.
+            assert_eq!(
+                config.oidc.issuer_url.as_deref(),
+                Some("https://accounts.google.com"),
+                "oidc.issuer_url should come from the [oidc] section"
+            );
+            assert_eq!(
+                config.oidc.client_id.as_deref(),
+                Some("test-client-id"),
+                "oidc.client_id should come from the [oidc] section"
+            );
+            assert!(
+                config.oidc.auto_provision,
+                "oidc.auto_provision should default to true"
             );
         });
     }

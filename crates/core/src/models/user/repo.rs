@@ -118,3 +118,42 @@ pub async fn delete(pool: &SqlitePool, id: UserId) -> Result<(), ModelError> {
 
     Ok(())
 }
+
+// ---------------------------------------------------------------------------
+// OIDC identity linking
+// ---------------------------------------------------------------------------
+
+/// Find a user by their OIDC (issuer, subject) identity.
+pub async fn find_by_oidc(
+    pool: &SqlitePool,
+    issuer: &str,
+    subject: &str,
+) -> Result<User, ModelError> {
+    sqlx::query_as::<_, User>(
+        "SELECT id, username, password_hash, display_name, is_admin, created_at, updated_at \
+         FROM users WHERE oidc_issuer = ?1 AND oidc_subject = ?2",
+    )
+    .bind(issuer)
+    .bind(subject)
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))?
+    .ok_or_else(|| ModelError::UserNotFound(format!("oidc:{issuer}:{subject}")))
+}
+
+/// Link an existing user to an OIDC identity.
+pub async fn link_oidc(
+    pool: &SqlitePool,
+    user_id: UserId,
+    issuer: &str,
+    subject: &str,
+) -> Result<(), ModelError> {
+    sqlx::query("UPDATE users SET oidc_issuer = ?1, oidc_subject = ?2 WHERE id = ?3")
+        .bind(issuer)
+        .bind(subject)
+        .bind(user_id)
+        .execute(pool)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    Ok(())
+}
