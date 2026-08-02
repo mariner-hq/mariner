@@ -28,6 +28,7 @@ pub mod playback;
 pub mod search;
 pub mod shows;
 pub mod smart_playlists;
+pub mod stream;
 pub mod technical_info;
 
 use axum::Router;
@@ -43,6 +44,7 @@ pub fn router() -> Router<crate::AppState> {
         .merge(people::router())
         .merge(search::router())
         .merge(smart_playlists::router())
+        .merge(stream::router())
         .merge(collections::router())
         .merge(favorites::router())
         .merge(overrides::router())

@@ -11,7 +11,7 @@
 //! responsible for containing its own error — a logging subscriber must not
 //! break the scan that published the event.
 
-use crate::domain::{ItemId, LibraryId};
+use crate::domain::{ItemId, LibraryId, UserId};
 use crate::scanner::ScanReport;
 use async_trait::async_trait;
 use std::any::Any;
@@ -202,6 +202,37 @@ impl DomainEvent for ProbeBatchProgress {
     }
 }
 
+/// Emitted when a client begins streaming a media item (MAR-027).
+///
+/// Published by the streaming handler after the playback session row is
+/// created. Subscribers (analytics, WebSocket notifications, …) can react
+/// without the streaming handler knowing about them.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StreamStarted {
+    /// The user who started the stream (default owner until MAR-033/034).
+    pub user_id: UserId,
+    /// The media item being streamed.
+    pub item_id: ItemId,
+    /// Always 0.0 — position tracking is the player's job via
+    /// `PUT /items/{id}/playback-state` (MAR-025).
+    pub position_seconds: f64,
+}
+
+impl StreamStarted {
+    /// Stable event name for subscribers.
+    pub const EVENT_NAME: &'static str = "stream.started";
+}
+
+impl DomainEvent for StreamStarted {
+    fn event_name(&self) -> &'static str {
+        Self::EVENT_NAME
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
@@ -280,6 +311,7 @@ mod tests {
         assert_eq!(ItemMetadataUpdated::EVENT_NAME, "item.metadata_updated");
         assert_eq!(BulkEnrichmentProgress::EVENT_NAME, "enrichment.progress");
         assert_eq!(ProbeBatchProgress::EVENT_NAME, "probe.batch_progress");
+        assert_eq!(StreamStarted::EVENT_NAME, "stream.started");
         assert_eq!(scanned_event().event_name(), "library.scanned");
         assert_eq!(
             ItemMetadataUpdated {

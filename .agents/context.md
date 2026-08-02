@@ -89,14 +89,17 @@ metadata write, linked-table population, technical probing, event publishing).
 idempotent duplicate adds), `FavoriteService` (watchlist, idempotent toggles),
 `OverrideService` in `services/overrides.rs` (manual metadata overrides),
 `ShowService` (shows → seasons → episodes), `MusicService` (artists → albums →
-tracks). `BrowseService` gained `get_technical_info` and `get_items_in_order`;
+tracks), **`StreamService`** (MAR-027 — direct-play streaming: item lookup,
+missing-file guard, content-type resolution via extension-then-probe-then-octet
+fallback, RFC 7233 Range-header parsing; file I/O stays in the API handler).
+`BrowseService` gained `get_technical_info` and `get_items_in_order`;
 the shared `enrich_items` helper now batch-stamps `favorited` on every listing
 via `favorite::find_favorited_item_ids` (one bounded `IN` query per page for
 the default owner).
 `ServiceError` wraps `ModelError`, `ProviderError`, and `EnrichmentError`.
 `AppState` holds one service per capability; handlers extract via `FromRef`
-(including `PlaybackService` and `Option<EnrichmentService>` — the latter is
-`None` until `with_enrichment` is called).
+(including `PlaybackService`, `StreamService`, and `Option<EnrichmentService>` —
+the latter is `None` until `with_enrichment` is called).
 
 **Technical probing (MAR-021, 2026-08-01):** `crates/core/src/probe.rs` —
 `probe_file(path)` shells out to `ffprobe` with explicit argument vectors (no
@@ -159,9 +162,9 @@ reusing `created_at`). No builders for join-row inputs (`NewCollectionItem`,
 `event_name()` + `as_any()`), `EventSubscriber` trait (`#[async_trait]`,
 `interested_in`/`handle`), and `EventBus` (subscribers as `Arc<dyn …>` so the
 bus is Clone; `subscribe(impl EventSubscriber)`, `async publish`,
-`subscriber_count`). Events: `LibraryScanned` (published by `ScannerService`
-after each scan) and `ItemMetadataUpdated` (published by `EnrichmentService`
-after each successful enrichment — MAR-024). `AppState` holds a shared
+`subscriber_count`). Events: `LibraryScanned`, `ItemMetadataUpdated`,
+`BulkEnrichmentProgress`, `ProbeBatchProgress`, and **`StreamStarted`**
+(MAR-027 — published by streaming handler after session creation). `AppState` holds a shared
 `EventBus` and registers `api::events::LoggingSubscriber` at construction.
 
 **Review skill (2026-07-31):** `.agents/skills/nour-review/SKILL.md` gained a
@@ -512,6 +515,7 @@ Three-layer precedence: (1) hardcoded defaults → (2) optional `mariner.toml` �
 | `/api/v1` | `/continue-watching` | GET | `routes::playback::get_continue_watching` | `playback` |
 | `/api/v1` | `/items/{id}/next-up` | GET | `routes::playback::get_next_up` | `playback` |
 | `/api/v1` | `/items/{id}/enrich` | POST | `routes::enrichment::enrich_item` | `enrichment` |
+| `/api/v1` | `/items/{id}/stream` | GET / HEAD | `routes::stream::stream_item` | `streaming` |
 
 **Routing convention (2026-08-02):** every resource module exposes its own
 `pub fn router()` registering full `/api/v1/...` paths; `routes/mod.rs`
