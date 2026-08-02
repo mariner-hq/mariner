@@ -128,6 +128,64 @@ impl TranscodeRunner for FfmpegRunner {
     }
 }
 
+/// Hardware-accelerated transcoding via NVIDIA NVENC (MAR-029).
+///
+/// Structurally identical to [`FfmpegRunner`] — both spawn the same
+/// `ffmpeg` binary with the same command construction. The only
+/// difference is the video encoder name (`h264_nvenc` vs `libx264`),
+/// which is passed in by the caller. The separate struct exists for
+/// testability (a `RecordingTranscodeRunner` pattern needs two distinct
+/// runner slots to verify which path was taken).
+#[derive(Debug, Clone, Default)]
+pub struct NvencRunner;
+
+#[async_trait]
+impl TranscodeRunner for NvencRunner {
+    async fn run(
+        &self,
+        input: &Path,
+        video_encoder: &str,
+        audio_encoder: &str,
+        container_format: &str,
+        extra_flags: &[&str],
+    ) -> Result<TranscodeSession, TranscodeError> {
+        let mut cmd = tokio::process::Command::new(TRANSCODER);
+        cmd.arg("-hide_banner")
+            .arg("-loglevel")
+            .arg("error")
+            .arg("-i")
+            .arg(input);
+
+        if !video_encoder.is_empty() {
+            cmd.arg("-c:v").arg(video_encoder);
+        }
+        if !audio_encoder.is_empty() {
+            cmd.arg("-c:a").arg(audio_encoder);
+        }
+
+        cmd.arg("-f").arg(container_format);
+
+        for flag in extra_flags {
+            cmd.arg(flag);
+        }
+
+        cmd.arg("pipe:1")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .kill_on_drop(true);
+
+        let child = cmd.spawn().map_err(|e| match e.kind() {
+            std::io::ErrorKind::NotFound => {
+                TranscodeError::TranscoderNotFound(TRANSCODER.to_owned())
+            }
+            _ => TranscodeError::SpawnError(e.to_string()),
+        })?;
+
+        Ok(TranscodeSession { child })
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Transcode session
 // ---------------------------------------------------------------------------
@@ -147,7 +205,7 @@ impl TranscodeRunner for FfmpegRunner {
 /// Do NOT call `into_stdout(self)` — that would consume the session and
 /// kill ffmpeg before any bytes are streamed.
 pub struct TranscodeSession {
-    child: tokio::process::Child,
+    pub(crate) child: tokio::process::Child,
 }
 
 impl std::fmt::Debug for TranscodeSession {

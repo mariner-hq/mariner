@@ -1097,3 +1097,264 @@ bash scripts/critic.sh
 | Kill ffmpeg on disconnect? | Yes — `TranscodeSession::Drop` calls `start_kill()` |
 | Extend `StreamMetadata` vs separate query? | Extend `StreamMetadata` with `video_codec` + `audio_codec` |
 | Transcode `Content-Type`? | From target profile container (e.g. `video/mp4`) |
+
+---
+
+# MAR-029: Hardware Transcoding (NVENC) — Implementation Plan
+
+Last updated: 2026-08-02
+
+---
+
+## 1. Overview
+
+MAR-028 uses software encoders (`libx264`, `libx265`, etc.) via ffmpeg.
+MAR-029 adds GPU-accelerated encoding via NVIDIA NVENC as an upgrade path:
+when NVENC is available, use `h264_nvenc`/`hevc_nvenc` instead of the
+software equivalents. If NVENC is unavailable at startup, or a hardware
+attempt fails at runtime, the system degrades transparently to MAR-028's
+software path — the client never sees an error.
+
+This is a narrow, additive task. No handler changes. No new endpoints.
+The `TranscodeRunner` trait from MAR-028 is the injection point.
+
+---
+
+## 2. Architecture
+
+```
+┌──────────────────────────────────────────────────────────────────┐
+│  AppState::new()  —  startup detection                            │
+│                                                                   │
+│  1. Call detect_nvenc() — spawn ffmpeg -encoders, grep nvenc     │
+│  2. YES → TranscodeService::with_nvenc(software, nvenc)          │
+│     NO  → TranscodeService::with_default_runner() (unchanged)    │
+└──────────────────────────────────────────────────────────────────┘
+
+┌──────────────────────────────────────────────────────────────────┐
+│  TranscodeService::start_transcode  —  try-hardware-then-software  │
+│                                                                   │
+│  1. Resolve SOFTWARE encoder names (libx264, aac, …)             │
+│  2. IF hardware_runner is Some                                    │
+│       AND nvenc_video_encoder_for(profile.video_codec) is Some   │
+│       a. Resolve HARDWARE encoder names (h264_nvenc, …)          │
+│       b. Try hardware_runner.run(hw_encoders)                     │
+│       c. IF success → return session                             │
+│       d. IF failure → log warning, fall through to software      │
+│  3. Try software_runner.run(sw_encoders) — same as MAR-028       │
+└──────────────────────────────────────────────────────────────────┘
+```
+
+### What changes
+
+| Component | Change |
+|---|---|
+| `crates/core/src/transcode.rs` | Add `NvencRunner` implementing `TranscodeRunner` |
+| `crates/core/src/services/transcode.rs` | Add `hardware_runner: Option<Arc<dyn TranscodeRunner>>`, `nvenc_video_encoder_for()`, `detect_nvenc()`, try-hardware-then-software in `start_transcode` |
+| `crates/api/src/lib.rs` | Call `detect_nvenc()` in `AppState::new()`, construct service accordingly |
+
+### What does NOT change
+
+- Handler (`routes/stream.rs`) — zero changes
+- `can_direct_play` — zero changes
+- Audio encoder mapping — zero changes (NVENC doesn't handle audio)
+- Container flags — zero changes
+
+---
+
+## 3. New Types / Functions
+
+### 3.1 `NvencRunner` (core/transcode.rs)
+
+```rust
+/// Hardware-accelerated transcoding via NVIDIA NVENC.
+/// Implements [`TranscodeRunner`] — same trait as [`FfmpegRunner`].
+#[derive(Debug, Clone, Default)]
+pub struct NvencRunner;
+
+#[async_trait]
+impl TranscodeRunner for NvencRunner {
+    async fn run(&self, input: &Path, video_encoder: &str,
+                 audio_encoder: &str, container_format: &str,
+                 extra_flags: &[&str]) -> Result<TranscodeSession, TranscodeError> {
+        // Same command construction as FfmpegRunner, but uses
+        // hardware encoder names (h264_nvenc, hevc_nvenc, …)
+        // passed in by the service.
+    }
+}
+```
+
+`NvencRunner` uses the same `ffmpeg` binary — it's just a different encoder
+flag. The runner struct itself is a marker; the service provides the encoder
+names.
+
+### 3.2 `nvenc_video_encoder_for` (core/services/transcode.rs)
+
+Maps profile video codecs to NVENC encoder names:
+
+| Profile codec | NVENC encoder |
+|---|---|
+| `h264` | `h264_nvenc` |
+| `h265` / `hevc` | `hevc_nvenc` |
+| `av1` | `av1_nvenc` |
+| `vp8`, `vp9`, other | `None` (NVENC doesn't support — fall back to software) |
+
+### 3.3 `detect_nvenc` (core/services/transcode.rs)
+
+```rust
+/// Check whether NVENC is available by probing ffmpeg's encoder list.
+/// Called once at startup (~1s). Acceptable for home-server use.
+///
+/// The executable path is injectable for testing via
+/// [`detect_nvenc_with_ffmpeg`].
+pub async fn detect_nvenc() -> bool {
+    detect_nvenc_with_ffmpeg("ffmpeg").await
+}
+
+/// Same as [`detect_nvenc`] but with an explicit ffmpeg path (for testing
+/// — pass a nonexistent path to assert NVENC-unavailable behavior).
+pub async fn detect_nvenc_with_ffmpeg(ffmpeg_path: &str) -> bool {
+    let output = tokio::process::Command::new(ffmpeg_path)
+        .args(["-hide_banner", "-encoders"])
+        .output()
+        .await;
+    match output {
+        Ok(out) => {
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            stdout.contains("h264_nvenc")
+            // FUTURE: per-codec detection (h264/hevc/av1) to avoid
+            // repeated runtime fallback on GPUs that support h264
+            // but not hevc NVENC (GTX 600-series — nearly extinct).
+        }
+        Err(_) => false,
+    }
+}
+```
+
+### 3.4 Modified `TranscodeService` struct
+
+```rust
+#[derive(Clone)]
+pub struct TranscodeService {
+    software_runner: Arc<dyn TranscodeRunner>,     // always present
+    hardware_runner: Option<Arc<dyn TranscodeRunner>>, // None if NVENC unavailable
+    semaphore: Arc<Semaphore>,
+}
+```
+
+New constructors:
+- `with_nvenc(software, nvenc)` — both runners, hardware-first
+- `with_default_runner()` — software only (unchanged, used when NVENC absent)
+
+### 3.5 Modified `start_transcode` flow
+
+```rust
+pub async fn start_transcode(&self, input: &Path, profile: &TranscodeProfile) -> Result<TranscodeSession, TranscodeServiceError> {
+    let _permit = self.semaphore.acquire().await...;
+    
+    // Resolve software encoder names (always needed as fallback).
+    let (container_fmt, base_flags) = container_args(...)?;
+    let sw_video_enc = video_encoder_for(profile.video_codec)?;
+    let sw_audio_enc = audio_encoder_for(profile.audio_codec)?;
+    let extra_flags = build_extra_flags(base_flags, sw_video_enc, sw_audio_enc);
+    
+    // Try hardware path if available and codec-compatible.
+    if let Some(ref hw) = self.hardware_runner {
+        if let Some(hw_video) = nvenc_video_encoder_for(profile.video_codec) {
+            match hw.run(input, hw_video, sw_audio_enc, container_fmt, &extra_flags).await {
+                Ok(session) => return Ok(session),
+                Err(e) => {
+                    tracing::warn!(error = %e, "NVENC transcode failed, falling back to software");
+                    // Fall through to software.
+                }
+            }
+        }
+    }
+    
+    // Software path (original MAR-028, also the fallback).
+    self.software_runner.run(input, sw_video_enc, sw_audio_enc, container_fmt, &extra_flags).await
+}
+```
+
+---
+
+## 4. Files to Create
+
+None — purely additive to existing files.
+
+## 5. Files to Modify
+
+| File | Changes |
+|---|---|
+| `crates/core/src/transcode.rs` | Add `NvencRunner` struct + `TranscodeRunner` impl |
+| `crates/core/src/services/transcode.rs` | Add `hardware_runner` field, `nvenc_video_encoder_for()`, `detect_nvenc()` + `detect_nvenc_with_ffmpeg()`, `with_nvenc()` constructor, try-hardware-then-software in `start_transcode`. Refactor `-vn`/`-an` flag building into a `build_extra_flags` helper. |
+| `crates/api/src/lib.rs` | Call `detect_nvenc()` in `AppState::new()`, use `with_nvenc()` or `with_default_runner()` accordingly |
+| `.agents/context.md` | Note NVENC-only scope, fallback-to-software behavior |
+| `docs/architecture.md` | §11: mark hardware transcoding as shipped (NVENC-only) |
+
+---
+
+## 6. Test Plan
+
+### 6.1 Unit tests (`crates/core/src/services/transcode.rs`)
+
+| # | Test | What it verifies |
+|---|---|---|
+| 1 | `nvenc_encoder_h264` | `nvenc_video_encoder_for("h264")` → `Some("h264_nvenc")` |
+| 2 | `nvenc_encoder_hevc` | `nvenc_video_encoder_for("hevc")` → `Some("hevc_nvenc")` |
+| 3 | `nvenc_encoder_unsupported` | `nvenc_video_encoder_for("vp9")` → `None` |
+| 4 | `detect_nvenc_returns_false_when_ffmpeg_absent` | `detect_nvenc_with_ffmpeg("/nonexistent/ffmpeg")` → `false` |
+
+### 6.2 Service integration tests (`crates/core/src/services/transcode.rs`)
+
+| # | Test | What it verifies |
+|---|---|---|
+| 5 | `nvenc_available_routes_to_hardware` | Service with both runners, compatible profile → hardware runner called, software not |
+| 6 | `nvenc_unavailable_routes_to_software` | Service with only software runner → software path (unchanged behavior) |
+| 7 | `nvenc_runtime_failure_falls_back_to_software` | Hardware runner returns error → software runner called, request succeeds |
+| 8 | `nvenc_unsupported_codec_falls_back_to_software` | Profile has vp9 → `nvenc_video_encoder_for` returns None → software path used |
+
+Tests 5-7 use a `RecordingTranscodeRunner` that counts how many times it was called and returns success or failure as configured.
+
+### 6.3 Handler tests
+
+No new handler tests — the handler is unchanged. Existing transcode integration
+tests (compatible → direct, incompatible → transcode, session creation) continue
+to pass with the default software-only service.
+
+---
+
+## 7. ADR Compliance
+
+| ADR | How we comply |
+|---|---|
+| ADR-002 | No handler changes — HTTP layer unchanged |
+| ADR-006 | `TranscodeError` already covers all failure modes; fallback path uses existing error types |
+| ADR-013 | 8 new tests covering detection, encoder mapping, hardware path, runtime fallback |
+| ADR-016 | `detect_nvenc()` uses `tokio::process::Command` (async) |
+| ADR-021 | No new dependencies between layers |
+| ADR-022 | Fallback logic in `TranscodeService` — handler doesn't know about hardware vs software |
+| ADR-027 | `TranscodeService` still owns one capability (transcoding); NVENC is a runner implementation detail |
+
+---
+
+## 8. Verification
+
+```bash
+cargo fmt --all
+cargo check --workspace --all-targets
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+bash scripts/verify.sh
+```
+
+---
+
+## 9. Open Questions — Resolved
+
+| Question | Decision |
+|---|---|
+| NVENC detection method? | `ffmpeg -encoders`, check for `h264_nvenc` in stdout — same pattern as startup checks in Jellyfin/Plex |
+| What if `detect_nvenc` fails (ffmpeg not on PATH)? | Returns `false` → service uses software-only, no error surfaced |
+| Runtime fallback: retry once or give up? | Retry once with software. If software also fails, return the software error (same as MAR-028) |
+| NVENC + audio? | NVENC handles video only. Audio encoder stays the same (aac, libmp3lame, …) regardless of runner |

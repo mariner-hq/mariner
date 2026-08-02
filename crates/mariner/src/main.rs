@@ -40,6 +40,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let addr = SocketAddr::new(config.server.bind_address, config.server.port);
     let mut state = api::AppState::new(pool.clone());
 
+    // Detect NVENC hardware encoding at startup (MAR-029).
+    state = state.with_nvenc_detection().await;
+
     // Wire the enrichment service if at least one provider is configured.
     // Providers are optional — a server without any API keys can still serve
     // already-enriched metadata; it just can't enrich new items.

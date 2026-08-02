@@ -26,6 +26,7 @@ use crate::error::ErrorBody;
 use crate::events::LoggingSubscriber;
 use axum::Router;
 use mariner_core::events::EventBus;
+use mariner_core::services::transcode::detect_nvenc;
 use mariner_core::services::{
     BrowseService, CollectionService, EnrichmentService, FavoriteService, GenreService,
     LibraryService, MusicService, OverrideService, PersonService, PlaybackService, SearchService,
@@ -33,6 +34,7 @@ use mariner_core::services::{
 };
 use sqlx::SqlitePool;
 use std::net::SocketAddr;
+use std::sync::Arc;
 use tower_http::cors::CorsLayer;
 use tower_http::trace::TraceLayer;
 use utoipa::OpenApi;
@@ -212,6 +214,9 @@ pub struct AppState {
 impl AppState {
     /// Build application state from a connection pool. Each service holds a
     /// pool clone — `SqlitePool` is cheap to clone (internally an Arc).
+    ///
+    /// Detects NVENC availability at startup (~1s) — the result is cached
+    /// in `TranscodeService` for the lifetime of the server.
     pub fn new(pool: SqlitePool) -> Self {
         let mut events = EventBus::new();
         events.subscribe(LoggingSubscriber);
@@ -234,6 +239,21 @@ impl AppState {
             enrichment_service: None,
             events,
         }
+    }
+
+    /// Detect NVENC at startup and upgrade the transcode service if
+    /// hardware encoding is available (~1s). Call this once after
+    /// [`AppState::new`] in the binary's `main.rs` — test code uses
+    /// `new()` directly and skips detection.
+    pub async fn with_nvenc_detection(mut self) -> Self {
+        if detect_nvenc().await {
+            tracing::info!("NVENC detected — hardware transcoding enabled");
+            self.transcode_service = TranscodeService::with_nvenc(
+                Arc::new(mariner_core::transcode::FfmpegRunner::new()),
+                Arc::new(mariner_core::transcode::NvencRunner),
+            );
+        }
+        self
     }
 
     /// Attach an enrichment service (MAR-024) — called from `main.rs` after

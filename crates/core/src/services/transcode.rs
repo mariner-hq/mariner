@@ -96,32 +96,48 @@ fn container_args(container: &str) -> Option<(&'static str, &'static [&'static s
 /// uses a semaphore of 8 for ffprobe).
 const MAX_CONCURRENT_TRANSCODES: usize = 2;
 
-/// Software transcoding capability (ADR-027).
+/// Transcoding capability — software + optional hardware (NVENC) (ADR-027).
 ///
-/// Owns the decision logic (can this source be direct-played to this
-/// client?) and the ffmpeg flag construction. Delegates actual process
-/// spawning to the injected [`TranscodeRunner`].
+/// Owns the decision logic, ffmpeg flag construction, and a
+/// try-hardware-then-software fallback chain. The software runner is
+/// always present (MAR-028 baseline). The hardware runner is `None`
+/// when NVENC is unavailable at startup (MAR-029).
 #[derive(Clone)]
 pub struct TranscodeService {
-    runner: Arc<dyn TranscodeRunner>,
+    software_runner: Arc<dyn TranscodeRunner>,
+    hardware_runner: Option<Arc<dyn TranscodeRunner>>,
     semaphore: Arc<Semaphore>,
 }
 
 impl TranscodeService {
-    /// Create a transcode service with the given runner (injectable for tests).
+    /// Create a software-only transcode service (used when NVENC is
+    /// unavailable or for testing).
     pub fn new(runner: Arc<dyn TranscodeRunner>) -> Self {
         Self {
-            runner,
+            software_runner: runner,
+            hardware_runner: None,
             semaphore: Arc::new(Semaphore::new(MAX_CONCURRENT_TRANSCODES)),
         }
     }
 
-    /// Create a service using the default ffmpeg runner from `PATH`.
-    pub fn with_default_runner() -> Self {
+    /// Create a service with both software and NVENC runners.
+    /// `start_transcode` tries the hardware runner first, falling back
+    /// to software on failure.
+    pub fn with_nvenc(
+        software: Arc<dyn TranscodeRunner>,
+        hardware: Arc<dyn TranscodeRunner>,
+    ) -> Self {
         Self {
-            runner: Arc::new(crate::transcode::FfmpegRunner::new()),
+            software_runner: software,
+            hardware_runner: Some(hardware),
             semaphore: Arc::new(Semaphore::new(MAX_CONCURRENT_TRANSCODES)),
         }
+    }
+
+    /// Create a service using the default ffmpeg runner from `PATH`
+    /// (software-only — used when NVENC detection fails at startup).
+    pub fn with_default_runner() -> Self {
+        Self::new(Arc::new(crate::transcode::FfmpegRunner::new()))
     }
 
     /// Decide whether the probed source can be served directly to a client
@@ -193,10 +209,9 @@ impl TranscodeService {
 
     /// Start a transcode for `input` targeting `profile`.
     ///
-    /// Resolves encoder names and container flags, gates concurrency
-    /// via a semaphore (max 2 concurrent — prevents RAM exhaustion),
-    /// and delegates to the injected [`TranscodeRunner`]. Returns a
-    /// [`TranscodeSession`] whose stdout is the transcoded output.
+    /// Resolves encoder names and container flags, gates concurrency via
+    /// a semaphore, then tries the hardware runner (if available and
+    /// codec-compatible) before falling back to software.
     pub async fn start_transcode(
         &self,
         input: &Path,
@@ -212,7 +227,7 @@ impl TranscodeService {
             TranscodeServiceError::UnsupportedTarget(format!("container '{}'", profile.container))
         })?;
 
-        let video_enc = match &profile.video_codec {
+        let sw_video_enc = match &profile.video_codec {
             Some(vc) => video_encoder_for(vc).ok_or_else(|| {
                 TranscodeServiceError::UnsupportedTarget(format!("video codec '{}'", vc))
             })?,
@@ -226,23 +241,98 @@ impl TranscodeService {
             None => "",
         };
 
-        // Build extra flags: container flags + stream exclusion.
-        // -vn: skip video when profile is audio-only (prevents video leak)
-        // -an: skip audio when profile is video-only (prevents audio leak)
-        let mut extra_flags: Vec<&str> = base_flags.to_vec();
-        if video_enc.is_empty() && !audio_enc.is_empty() {
-            extra_flags.push("-vn");
-        }
-        if audio_enc.is_empty() && !video_enc.is_empty() {
-            extra_flags.push("-an");
+        let extra_flags = build_extra_flags(base_flags, sw_video_enc, audio_enc);
+
+        // Try hardware path if available and codec-compatible.
+        if let Some(ref hw) = self.hardware_runner {
+            if let Some(hw_video) = nvenc_video_encoder_for(sw_video_enc) {
+                match hw
+                    .run(input, hw_video, audio_enc, container_fmt, &extra_flags)
+                    .await
+                {
+                    Ok(session) => return Ok(session),
+                    Err(e) => {
+                        tracing::warn!(
+                            error = %e,
+                            "NVENC transcode failed, falling back to software"
+                        );
+                    }
+                }
+            }
         }
 
-        let session = self
-            .runner
-            .run(input, video_enc, audio_enc, container_fmt, &extra_flags)
-            .await?;
+        // Software path (MAR-028 baseline, also the fallback).
+        self.software_runner
+            .run(input, sw_video_enc, audio_enc, container_fmt, &extra_flags)
+            .await
+            .map_err(Into::into)
+    }
+}
 
-        Ok(session)
+// ---------------------------------------------------------------------------
+// NVENC encoder mapping (MAR-029)
+// ---------------------------------------------------------------------------
+
+/// Map a resolved software encoder name to its NVENC equivalent.
+///
+/// Takes ffmpeg encoder names (e.g. `"libx264"`), not profile codec
+/// names (e.g. `"h264"`), because the caller has already resolved the
+/// software encoder through [`video_encoder_for`].
+/// Returns `None` for codecs NVENC doesn't support (vp8, vp9).
+fn nvenc_video_encoder_for(sw_encoder: &str) -> Option<&'static str> {
+    match sw_encoder {
+        "libx264" => Some("h264_nvenc"),
+        "libx265" => Some("hevc_nvenc"),
+        "libaom-av1" => Some("av1_nvenc"),
+        _ => None,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Flag construction helper
+// ---------------------------------------------------------------------------
+
+/// Build the extra ffmpeg flags from container flags + stream exclusion.
+///
+/// -vn: skip video when profile is audio-only (prevents video leak)
+/// -an: skip audio when profile is video-only (prevents audio leak)
+fn build_extra_flags<'a>(base_flags: &[&'a str], video_enc: &str, audio_enc: &str) -> Vec<&'a str> {
+    let mut flags: Vec<&str> = base_flags.to_vec();
+    if video_enc.is_empty() && !audio_enc.is_empty() {
+        flags.push("-vn");
+    }
+    if audio_enc.is_empty() && !video_enc.is_empty() {
+        flags.push("-an");
+    }
+    flags
+}
+
+// ---------------------------------------------------------------------------
+// NVENC detection (MAR-029)
+// ---------------------------------------------------------------------------
+
+/// Check whether NVENC is available by probing ffmpeg's encoder list.
+/// Called once at startup (~1s). Acceptable for home-server use.
+pub async fn detect_nvenc() -> bool {
+    detect_nvenc_with_ffmpeg("ffmpeg").await
+}
+
+/// Same as [`detect_nvenc`] but with an explicit ffmpeg path (for testing
+/// — pass a nonexistent path to assert NVENC-unavailable behavior).
+pub async fn detect_nvenc_with_ffmpeg(ffmpeg_path: &str) -> bool {
+    let output = tokio::process::Command::new(ffmpeg_path)
+        .args(["-hide_banner", "-encoders"])
+        .output()
+        .await;
+    match output {
+        Ok(out) => {
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            stdout.contains("h264_nvenc")
+            // FUTURE: per-codec detection (h264/hevc/av1) to avoid
+            // repeated runtime fallback on GPUs that support h264
+            // but not hevc NVENC (GTX 600-series — nearly extinct).
+        }
+        Err(_) => false,
     }
 }
 
@@ -254,7 +344,11 @@ impl TranscodeService {
 mod tests {
     use super::*;
     use crate::models::technical_info::MediaTechnicalInfo;
-    use crate::transcode::StubTranscodeRunner;
+    use crate::transcode::{StubTranscodeRunner, TranscodeRunner, TranscodeSession};
+    use async_trait::async_trait;
+    #[allow(unused_imports)]
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
 
     // ------------------------------------------------------------------
     // can_direct_play
@@ -566,5 +660,193 @@ mod tests {
             TranscodeService::content_type_for(&profile),
             "application/octet-stream"
         );
+    }
+
+    // ------------------------------------------------------------------
+    // NVENC encoder mapping (MAR-029)
+    // ------------------------------------------------------------------
+
+    #[test]
+    fn nvenc_encoder_h264() {
+        assert_eq!(nvenc_video_encoder_for("libx264"), Some("h264_nvenc"));
+    }
+
+    #[test]
+    fn nvenc_encoder_hevc() {
+        assert_eq!(nvenc_video_encoder_for("libx265"), Some("hevc_nvenc"));
+    }
+
+    #[test]
+    fn nvenc_encoder_av1() {
+        assert_eq!(nvenc_video_encoder_for("libaom-av1"), Some("av1_nvenc"));
+    }
+
+    #[test]
+    fn nvenc_encoder_unsupported() {
+        assert_eq!(nvenc_video_encoder_for("libvpx-vp9"), None);
+    }
+
+    // ------------------------------------------------------------------
+    // NVENC detection (MAR-029)
+    // ------------------------------------------------------------------
+
+    #[tokio::test]
+    async fn detect_nvenc_returns_false_when_ffmpeg_absent() {
+        assert!(!detect_nvenc_with_ffmpeg("/nonexistent/ffmpeg").await);
+    }
+
+    // ------------------------------------------------------------------
+    // Hardware/software routing (MAR-029)
+    // ------------------------------------------------------------------
+
+    /// A runner that records how many times it was called and returns a
+    /// pre-configured result.
+    #[derive(Clone)]
+    struct RecordingRunner {
+        calls: Arc<std::sync::atomic::AtomicUsize>,
+        result: Result<(), TranscodeError>,
+    }
+
+    impl RecordingRunner {
+        fn new_success() -> Self {
+            Self {
+                calls: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+                result: Ok(()),
+            }
+        }
+
+        fn new_failure() -> Self {
+            Self {
+                calls: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+                result: Err(TranscodeError::SpawnError("simulated failure".into())),
+            }
+        }
+
+        fn call_count(&self) -> usize {
+            self.calls.load(std::sync::atomic::Ordering::SeqCst)
+        }
+    }
+
+    #[async_trait]
+    impl TranscodeRunner for RecordingRunner {
+        async fn run(
+            &self,
+            _input: &Path,
+            _video_encoder: &str,
+            _audio_encoder: &str,
+            _container_format: &str,
+            _extra_flags: &[&str],
+        ) -> Result<TranscodeSession, TranscodeError> {
+            self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            match &self.result {
+                Ok(()) => {
+                    // Use cat on a known file to create a valid session.
+                    let child = tokio::process::Command::new("cat")
+                        .arg("/dev/null")
+                        .stdin(std::process::Stdio::null())
+                        .stdout(std::process::Stdio::piped())
+                        .stderr(std::process::Stdio::piped())
+                        .kill_on_drop(true)
+                        .spawn()
+                        .map_err(|e| TranscodeError::SpawnError(e.to_string()))?;
+                    Ok(TranscodeSession { child })
+                }
+                Err(e) => Err(e.clone()),
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn nvenc_available_routes_to_hardware() {
+        let sw = Arc::new(RecordingRunner::new_success());
+        let hw = Arc::new(RecordingRunner::new_success());
+        let service = TranscodeService::with_nvenc(sw.clone(), hw.clone());
+
+        let result = service
+            .start_transcode(
+                Path::new("/dev/null"),
+                &TranscodeProfile {
+                    container: "mp4".into(),
+                    video_codec: Some("h264".into()),
+                    audio_codec: Some("aac".into()),
+                },
+            )
+            .await;
+
+        assert!(result.is_ok(), "transcode should succeed");
+        assert_eq!(hw.call_count(), 1, "hardware runner should be called once");
+        assert_eq!(sw.call_count(), 0, "software runner should not be called");
+    }
+
+    #[tokio::test]
+    async fn nvenc_unavailable_routes_to_software() {
+        let sw = Arc::new(RecordingRunner::new_success());
+        let service = TranscodeService::new(sw.clone());
+
+        let result = service
+            .start_transcode(
+                Path::new("/dev/null"),
+                &TranscodeProfile {
+                    container: "mp4".into(),
+                    video_codec: Some("h264".into()),
+                    audio_codec: Some("aac".into()),
+                },
+            )
+            .await;
+
+        assert!(result.is_ok(), "transcode should succeed");
+        assert_eq!(sw.call_count(), 1, "software runner should be called");
+    }
+
+    #[tokio::test]
+    async fn nvenc_runtime_failure_falls_back_to_software() {
+        let sw = Arc::new(RecordingRunner::new_success());
+        let hw = Arc::new(RecordingRunner::new_failure());
+        let service = TranscodeService::with_nvenc(sw.clone(), hw.clone());
+
+        let result = service
+            .start_transcode(
+                Path::new("/dev/null"),
+                &TranscodeProfile {
+                    container: "mp4".into(),
+                    video_codec: Some("h264".into()),
+                    audio_codec: Some("aac".into()),
+                },
+            )
+            .await;
+
+        assert!(result.is_ok(), "transcode should succeed via fallback");
+        assert_eq!(hw.call_count(), 1, "hardware runner should be called once");
+        assert_eq!(
+            sw.call_count(),
+            1,
+            "software runner should be called as fallback"
+        );
+    }
+
+    #[tokio::test]
+    async fn nvenc_unsupported_codec_falls_back_to_software() {
+        let sw = Arc::new(RecordingRunner::new_success());
+        let hw = Arc::new(RecordingRunner::new_success());
+        let service = TranscodeService::with_nvenc(sw.clone(), hw.clone());
+
+        let result = service
+            .start_transcode(
+                Path::new("/dev/null"),
+                &TranscodeProfile {
+                    container: "webm".into(),
+                    video_codec: Some("vp9".into()),
+                    audio_codec: Some("opus".into()),
+                },
+            )
+            .await;
+
+        assert!(result.is_ok(), "transcode should succeed");
+        assert_eq!(
+            hw.call_count(),
+            0,
+            "hardware runner should not be called (vp9 unsupported)"
+        );
+        assert_eq!(sw.call_count(), 1, "software runner should be called");
     }
 }
