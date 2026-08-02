@@ -17,6 +17,7 @@ use axum::routing::get;
 use axum::{Json, Router};
 use mariner_core::domain::SmartPlaylistId;
 use mariner_core::models::{SmartPlaylistRule, SmartPlaylistSort};
+use mariner_core::parental::ContentRestriction;
 use mariner_core::services::SmartPlaylistService;
 
 // Used in #[utoipa::path] — not referenced in non-macro Rust code.
@@ -217,12 +218,19 @@ pub async fn delete_playlist(
 )]
 pub async fn get_playlist_items(
     State(service): State<SmartPlaylistService>,
-    _auth: AuthUser,
+    auth: AuthUser,
     Path(id): Path<i64>,
     Query(params): Query<PaginationParams>,
 ) -> Result<Json<PaginatedItemsResponse>, ApiError> {
     let (offset, limit) = clamp_pagination(params);
-    let result = service.evaluate(SmartPlaylistId(id), offset, limit).await?;
+    let restriction = ContentRestriction::for_session(
+        auth.is_admin(),
+        auth.user.max_content_rating.as_deref(),
+        auth.pin_override_active,
+    );
+    let result = service
+        .evaluate(SmartPlaylistId(id), offset, limit, restriction.as_ref())
+        .await?;
     Ok(Json(PaginatedItemsResponse::from_result(result)))
 }
 

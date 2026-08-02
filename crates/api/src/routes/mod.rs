@@ -36,6 +36,9 @@ pub mod technical_info;
 pub mod auth;
 pub mod users;
 
+#[cfg(test)]
+mod parental_tests;
+
 use axum::Router;
 
 /// Build the versioned API sub-router (`/api/v1/...`).

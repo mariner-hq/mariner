@@ -4,7 +4,9 @@ use super::model::{
 };
 use crate::domain::{ItemId, PersonId};
 use crate::models::error::ModelError;
-use sqlx::SqlitePool;
+use crate::models::media_metadata::{push_content_rating_filter, push_content_rating_join};
+use crate::parental::ContentRestriction;
+use sqlx::{QueryBuilder, Sqlite, SqlitePool};
 
 // ---------------------------------------------------------------------------
 // Person repository functions
@@ -555,21 +557,34 @@ pub async fn count_credits_by_people_batch(
 }
 
 /// Count distinct media items a person is credited in (cast or crew).
+///
+/// `restriction` (MAR-034) optionally excludes items whose content rating
+/// exceeds the user's maximum, mirroring the person credits listing.
 pub async fn count_items_by_person(
     pool: &SqlitePool,
     person_id: PersonId,
+    restriction: Option<&ContentRestriction>,
 ) -> Result<i64, ModelError> {
-    let row: (i64,) = sqlx::query_as(
-        "SELECT COUNT(DISTINCT media_item_id) as \"count!\" FROM ( \
-             SELECT media_item_id FROM media_item_cast WHERE person_id = ?1 \
-             UNION \
-             SELECT media_item_id FROM media_item_crew WHERE person_id = ?1 \
-             )",
-    )
-    .bind(person_id)
-    .fetch_one(pool)
-    .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    let mut builder =
+        QueryBuilder::<Sqlite>::new("SELECT COUNT(DISTINCT mi.id) FROM media_items mi");
+    push_content_rating_join(&mut builder, restriction, "mi.id");
+    builder.push(
+        " WHERE mi.id IN ( \
+             SELECT media_item_id FROM media_item_cast WHERE person_id = ",
+    );
+    builder.push_bind(person_id);
+    builder.push(
+        " UNION \
+             SELECT media_item_id FROM media_item_crew WHERE person_id = ",
+    );
+    builder.push_bind(person_id);
+    builder.push(" )");
+    push_content_rating_filter(&mut builder, restriction);
 
+    let row: (i64,) = builder
+        .build_query_as()
+        .fetch_one(pool)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
     Ok(row.0)
 }

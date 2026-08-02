@@ -3,6 +3,7 @@
 use crate::domain::GenreId;
 use crate::models::genre;
 use crate::models::Genre;
+use crate::parental::ContentRestriction;
 use crate::services::ServiceError;
 use sqlx::SqlitePool;
 
@@ -44,9 +45,13 @@ impl GenreService {
     }
 
     /// Fetch a single genre with its item count.
-    pub async fn get_by_id(&self, id: GenreId) -> Result<GenreWithCount, ServiceError> {
+    pub async fn get_by_id(
+        &self,
+        id: GenreId,
+        restriction: Option<&ContentRestriction>,
+    ) -> Result<GenreWithCount, ServiceError> {
         let genre = genre::find_by_id(&self.pool, id).await?;
-        let item_count = genre::count_items_by_genre(&self.pool, id).await?;
+        let item_count = genre::count_items_by_genre(&self.pool, id, restriction).await?;
         Ok(GenreWithCount { genre, item_count })
     }
 }

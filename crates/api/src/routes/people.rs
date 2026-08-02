@@ -11,6 +11,7 @@ use axum::extract::{Path, Query, State};
 use axum::routing::get;
 use axum::{Json, Router};
 use mariner_core::domain::PersonId;
+use mariner_core::parental::ContentRestriction;
 use mariner_core::services::{BrowseService, PersonService};
 
 // Used in #[utoipa::path] — not referenced in non-macro Rust code.
@@ -101,13 +102,18 @@ pub async fn get_person(
 )]
 pub async fn get_person_credits(
     State(service): State<BrowseService>,
-    _auth: AuthUser,
+    auth: AuthUser,
     Path(person_id): Path<i64>,
     Query(params): Query<PaginationParams>,
 ) -> Result<Json<PaginatedItemsResponse>, ApiError> {
     let (offset, limit) = clamp_pagination(params);
+    let restriction = ContentRestriction::for_session(
+        auth.is_admin(),
+        auth.user.max_content_rating.as_deref(),
+        auth.pin_override_active,
+    );
     let result = service
-        .list_person_items(PersonId(person_id), offset, limit)
+        .list_person_items(PersonId(person_id), offset, limit, restriction.as_ref())
         .await?;
 
     Ok(Json(PaginatedItemsResponse::from_result(result)))

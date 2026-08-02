@@ -7,6 +7,7 @@ pub mod filename_parser;
 pub mod hls;
 pub mod metadata;
 pub mod models;
+pub mod parental;
 pub mod probe;
 pub mod scanner;
 pub mod services;
@@ -17,6 +18,7 @@ pub mod util;
 pub use domain::{
     AlbumId, ArtistId, CollectionId, GenreId, ItemId, LibraryId, PersonId, SeasonId, ShowId, UserId,
 };
+pub use parental::ContentRestriction;
 pub use services::{
     BrowseService, ByteRange, EnrichedItem, EnrichmentError, EnrichmentFailure, EnrichmentQueue,
     EnrichmentReport, EnrichmentService, GenreService, GenreWithCount, HlsService, HlsServiceError,

@@ -7,7 +7,9 @@
 use crate::domain::ItemId;
 use crate::models::favorite;
 use crate::models::media_item;
+use crate::parental::ContentRestriction;
 use crate::services::browse::{default_owner_id, enrich_items, PaginatedItemsResult};
+use crate::services::parental::assert_item_viewable;
 use crate::services::ServiceError;
 use sqlx::SqlitePool;
 use std::collections::HashMap;
@@ -30,14 +32,17 @@ impl FavoriteService {
     ///
     /// Pagination happens in SQL (`LIMIT/OFFSET` on the `list_for_user_paginated`
     /// query) rather than loading every favorite and slicing in memory.
+    /// `restriction` (MAR-034) excludes restricted items at the query layer.
     pub async fn list(
         &self,
         offset: i64,
         limit: i64,
+        restriction: Option<&ContentRestriction>,
     ) -> Result<PaginatedItemsResult, ServiceError> {
         let owner = default_owner_id(&self.pool).await?;
-        let total = favorite::count_by_user_id(&self.pool, owner).await?;
-        let page = favorite::list_for_user_paginated(&self.pool, owner, offset, limit).await?;
+        let total = favorite::count_by_user_id(&self.pool, owner, restriction).await?;
+        let page = favorite::list_for_user_paginated(&self.pool, owner, offset, limit, restriction)
+            .await?;
 
         let item_ids: Vec<ItemId> = page.iter().map(|f| f.media_item_id).collect();
 
@@ -63,8 +68,15 @@ impl FavoriteService {
     /// Add a media item to the watchlist. Idempotent — a duplicate add
     /// returns the existing row unchanged (the toggle-button no-op).
     ///
-    /// Returns `ModelError::MediaItemNotFound` for a nonexistent item.
-    pub async fn add(&self, media_item_id: ItemId) -> Result<(), ServiceError> {
+    /// Returns `ModelError::MediaItemNotFound` for a nonexistent item. A
+    /// `restriction` (MAR-034) also reports restricted items as not found so
+    /// the toggle cannot be used to enumerate restricted items.
+    pub async fn add(
+        &self,
+        media_item_id: ItemId,
+        restriction: Option<&ContentRestriction>,
+    ) -> Result<(), ServiceError> {
+        assert_item_viewable(&self.pool, restriction, media_item_id).await?;
         media_item::find_by_id(&self.pool, media_item_id).await?;
         let owner = default_owner_id(&self.pool).await?;
         favorite::add(&self.pool, owner, media_item_id).await?;

@@ -672,7 +672,7 @@ async fn count_items_by_collection_id_works() {
     .expect("insert collection");
 
     assert_eq!(
-        count_items_by_collection_id(&ctx.pool, col.id)
+        count_items_by_collection_id(&ctx.pool, col.id, None)
             .await
             .expect("count"),
         0
@@ -703,11 +703,78 @@ async fn count_items_by_collection_id_works() {
     .expect("add B");
 
     assert_eq!(
-        count_items_by_collection_id(&ctx.pool, col.id)
+        count_items_by_collection_id(&ctx.pool, col.id, None)
             .await
             .expect("count"),
         2
     );
+}
+
+#[tokio::test]
+async fn collection_items_respect_content_restriction() {
+    let ctx = setup().await;
+    let allowed = insert_test_media_item(&ctx.pool, ctx.t, "restrict_ok").await;
+    let restricted = insert_test_media_item(&ctx.pool, ctx.t, "restrict_no").await;
+
+    let col = insert(
+        &ctx.pool,
+        &NewCollection::builder()
+            .name("Restriction Test".to_owned())
+            .owner_user_id(ctx.user_id)
+            .created_at(ctx.t)
+            .updated_at(ctx.t)
+            .build()
+            .expect("valid NewCollection"),
+    )
+    .await
+    .expect("insert collection");
+
+    for (index, item_id) in [allowed, restricted].into_iter().enumerate() {
+        add_item(
+            &ctx.pool,
+            &NewCollectionItem {
+                collection_id: col.id,
+                media_item_id: item_id,
+                position: index as i64,
+                created_at: ctx.t,
+            },
+        )
+        .await
+        .expect("add item");
+    }
+
+    // The restricted item carries an R rating; the other has none.
+    crate::models::media_metadata::insert(
+        &ctx.pool,
+        &crate::models::NewMediaMetadata::builder()
+            .media_item_id(restricted)
+            .title("Scary".to_owned())
+            .content_rating(Some("R".to_owned()))
+            .created_at(ctx.t)
+            .updated_at(ctx.t)
+            .build()
+            .expect("valid NewMediaMetadata"),
+    )
+    .await
+    .expect("insert metadata");
+
+    let restriction = crate::parental::ContentRestriction::from_max_rating("PG-13");
+
+    let rows = find_items_by_collection_id_paginated(&ctx.pool, col.id, 0, 20, Some(&restriction))
+        .await
+        .expect("paginated items");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].media_item_id, allowed);
+
+    let count = count_items_by_collection_id(&ctx.pool, col.id, Some(&restriction))
+        .await
+        .expect("filtered count");
+    assert_eq!(count, 1);
+
+    let unfiltered = count_items_by_collection_id(&ctx.pool, col.id, None)
+        .await
+        .expect("unfiltered count");
+    assert_eq!(unfiltered, 2);
 }
 
 // -----------------------------------------------------------------------

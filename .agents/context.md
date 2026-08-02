@@ -1,8 +1,62 @@
 # Codebase Context
 
-Last updated: 2026-08-02
+Last updated: 2026-08-03
 
 ## Current state
+
+**MAR-034 (2026-08-03): Parental controls — production-hardened.** Per-user
+max content rating + PIN-gated session override. Schema: `users.max_content_rating
+TEXT` (NULL = unrestricted), `users.pin_hash TEXT` (Argon2id PHC — never
+cleartext), `users.pin_failed_attempts`/`users.pin_locked_until` (brute-force
+lockout), and `sessions.pin_override_expires_at INTEGER` (migration
+`20260802000005_parental_controls.sql`). **Rating ordering** lives in
+`crates/core/src/parental.rs` (`RATING_LEVELS`, 1–5: G/TV-Y/TV-Y7/TV-G →
+PG/TV-PG → PG-13/TV-14 → R/TV-MA → NC-17) — the single source of truth;
+unknown ratings (regional systems) are treated as **exceeding any max**
+(conservative), NULL-rating items pass (nothing to enforce); both documented
+v1 policies. **Every content surface is now enforced** — none of the earlier
+"known gap" remains:
+- **Listings (SQL pushdown via `media_metadata::push_content_rating_filter`,
+  in the `media_metadata` repo per ADR-014):** browse (library/genre/person
+  listings + counts), search, smart playlists, collections items, favorites,
+  continue-watching, show/season items, artist/album items — pagination totals
+  all reflect the filter.
+- **Single-item surfaces (`services/parental.rs` shared check
+  `assert_item_viewable` → `ContentRestriction::allows`, 404 semantics):**
+  item detail, stream (direct play), HLS session start, subtitles (list +
+  serve), technical-info, playback-state (GET/PUT), next-up (restricted next
+  episode → 204, as if the show ended), enrichment trigger, metadata-override
+  read/apply/clear, and favorite/collection **add** membership (closes the
+  sequential-ID enumeration vector).
+  `assert_item_viewable` emits a `tracing::debug!` (item_id + max_rating) when
+  it blocks — operators can distinguish restricted from genuinely-missing items
+  (both surface as 404).
+- **Detail counts** (library/genre/show) reflect the filtered totals;
+  aggregate LIST-page counts (`/libraries`, `/genres`, `/people`, all-shows,
+  all-artists) are deliberately unfiltered (metadata, not content).
+`ContentRestriction::for_session(user, pin_override_active)` resolves the
+effective restriction per request; `BrowseService::get_item` uses `allows()`.
+**PIN override** (`POST /api/v1/auth/pin-override`): verifies the 4–8 digit
+PIN against `users.pin_hash` (UserService owns hash/verify/validation),
+then sets `sessions.pin_override_expires_at = sessions.expires_at` —
+session-scoped, dies with the session (wrong PIN → 401 `InvalidPin`; no
+restriction/PIN configured → 422). **Lockout (production hardening):** after
+`MAX_PIN_ATTEMPTS`=5 consecutive wrong attempts the PIN is locked per-account
+(not per-session — re-login cannot reset) for `DEFAULT_PIN_LOCKOUT_SECONDS`=300s
+→ 429 `PinLocked { retry_after_seconds }`; successful entry resets the counter;
+lock expiry is checked on the next attempt. The middleware `validate_session`
+returns `ValidatedSession { user, pin_override_active }` and `AuthUser` carries
+`pin_override_active`, so enforcement needs no extra query per request. Admin
+surface: **`PUT /api/v1/users/{id}`** (admin-only, full-replace: display_name /
+is_admin / max_content_rating (unknown rating → 422) / pin (4–8 digits → 422
+otherwise; hashed)). `UserResponse` exposes `max_content_rating`; hashes never
+exposed. **Route-syntax bug fixed:** `routes/users.rs` used `{id}` (axum 0.8
+syntax) on axum 0.7 — get/delete/library routes were silently dead; now `:id`
+like every other router. **Known v1 gap (documented):** aggregate LIST-page
+counts are unfiltered (metadata, not content); PIN lockout has no admin
+manual-unlock surface (it self-heals after the window). Verify: fmt, clippy
+`-D warnings`, `bash scripts/verify.sh` — **872 tests** (api 185 / mariner 6 /
+bench 3 / core 675 / 3 doc) all green.
 
 **MAR-032/033 (2026-08-02): Authentication and multi-user system.**
 Server-side session-based auth (not JWT — MAR-032 design decision):
@@ -17,8 +71,9 @@ set automatically on login/register. Logout destroys only the current
 session (session token stored in `AuthUser`).
 
 Multi-user (MAR-033): two-role model — admin and standard user. Admin
-endpoints: `GET/POST /api/v1/users` (list+create), `GET/DELETE
-/api/v1/users/{id}` (read+delete), `GET/PUT /api/v1/users/{id}/libraries`
+endpoints: `GET/POST /api/v1/users` (list+create), `GET/PUT/DELETE
+/api/v1/users/{id}` (read+profile+parental update, delete), `GET/PUT
+/api/v1/users/{id}/libraries`
 (library access grants). Standard users cannot create accounts or manage
 libraries (403). New standard users default to zero libraries (default-deny).
 Library access is stored in a `user_libraries` link table.
@@ -562,13 +617,13 @@ Functions changed to `impl Executor`:
 |--------|------------|---------------|
 | `library.rs` | `Library`, `LibraryType` (Movie/Tv/Music/Other) | `insert`, `find_by_id`, `find_by_name`, `count`, `delete` |
 | `media_item.rs` | `MediaItem` (missing_since: Option<i64>, season_id: Option<i64>, episode_number: Option<i64>, album_id: Option<i64>, track_number: Option<i64>), `MediaItemWithLibrary`, `ScanPreload`, `FindByGenrePaginated`, `FindByPersonPaginated`, `NextEpisodeParams` (MAR-025) | `insert`, `find_by_id`, `find_with_library_by_id`, `find_by_library_id_paginated`, `count_by_library_id`, `counts_by_library_ids`, `update_size_mtime`, `mark_missing`, `clear_missing`, `link_to_season`, `link_to_album`, `find_by_season_id`, `find_by_show_id`, **`find_next_after_episode`** (MAR-025 — next episode in show after a (season, episode) point, same season → next season fallback), `find_by_genre_id_paginated`, `find_by_person_id_paginated`, batch variants, **`search_by_title`**, **`count_search_by_title`** |
-| `media_metadata.rs` | `MediaMetadata` (needs_review: bool — MAR-024), `NewMediaMetadata`, `UpdateMediaMetadata`, `UpsertMetadata` | `insert`, `find_by_media_item_id`, `find_optional_by_media_item_id`, `find_by_media_item_ids`, `upsert_from_provider`, `delete` |
+| `media_metadata.rs` | `MediaMetadata` (needs_review: bool — MAR-024), `NewMediaMetadata`, `UpdateMediaMetadata`, `UpsertMetadata` | `insert`, `find_by_media_item_id`, `find_optional_by_media_item_id`, `find_by_media_item_ids`, `upsert_from_provider`, `delete`, **`push_content_rating_filter`** (MAR-034 — the shared SQL predicate builder for parental controls, ADR-014) |
 | `metadata_override.rs` | `MetadataOverride`, `EffectiveMetadata` (title + 4 overridable fields + all non-overridable + has_overrides flag) | `apply_override`, `clear_override`, `effective_metadata`, `effective_metadata_batch` |
-| `user.rs` | `User` (password_hash: PHC/Argon2id) | `insert`, `find_by_id`, `find_by_username`, `update`, `delete` |
+| `user.rs` | `User` (password_hash: PHC/Argon2id; max_content_rating/pin_hash/pin_failed_attempts/pin_locked_until — MAR-034), `UpdateUser` (gains max_content_rating/pin_hash) | `insert`, `find_by_id`, `find_by_username`, `update`, `delete`, `record_pin_failure`, `set_pin_locked`, `clear_pin_failures` (MAR-034 lockout) |
 | `collection.rs` | `Collection`, `NewCollection`, `CollectionItem`, `NewCollectionItem` | `insert`, `find_by_id`, `find_by_owner_id`, `update_name`, `delete`, `count_by_owner_id`, `add_item`, `remove_item`, `update_item_position`, `find_items_by_collection_id`, `count_items_by_collection_id`, `reorder_items` |
 | `favorite.rs` | `UserFavorite` | `add` (idempotent — a duplicate (user, item) pair returns the existing row via INSERT OR IGNORE, no error), `remove` (idempotent), `list_for_user` (newest first), `is_favorited` |
 | `playback_state.rs` | `PlaybackState`, `UpsertPlaybackState` | `upsert` (one row per (user, item) pair — ON CONFLICT upsert, `updated_at` caller-supplied, original `created_at` preserved), `find_by_user_and_item`, `find_continue_watching` (completed=0 + SQL-pushed ignore-floor, `updated_at DESC`) |
-| `smart_playlist.rs` | `SmartPlaylist` (rules: `Json<serde_json::Value>`), `NewSmartPlaylist`, `SmartPlaylistRule` (serde `tag = "field"` — genre/year/rating/added_within_days/watched/library_type/title), `GenreOperator`, `ComparisonOperator`, `EqualityOperator`, `SmartPlaylistSort` (7 orders) | `insert`, `find_by_id`, `find_by_owner_id`, `update` (full replace), `delete`, **`find_matching_items` + `count_matching_items`** (dynamic `QueryBuilder` SQL: AND-combined rules, EXISTS for genre/watched, sliding added window, `NULLS FIRST/LAST` sort) |
+| `smart_playlist.rs` | `SmartPlaylist` (rules: `Json<serde_json::Value>`), `NewSmartPlaylist`, `SmartPlaylistRule` (serde `tag = "field"` — genre/year/rating/added_within_days/watched/library_type/title), `GenreOperator`, `ComparisonOperator`, `EqualityOperator`, `SmartPlaylistSort` (7 orders) | `insert`, `find_by_id`, `find_by_owner_id`, `update` (full replace), `delete`, **`find_matching_items` + `count_matching_items`** (dynamic `QueryBuilder` SQL: AND-combined rules, EXISTS for genre/watched, sliding added window, `NULLS FIRST/LAST` sort; both take `Option<&ContentRestriction>` — MAR-034) |
 | `tv_show.rs` | `TvShow`, `NewTvShow` | `insert`, `find_by_id`, `find_by_library_id`, `find_by_title_and_library` (MAR-024), `delete` |
 | `tv_season.rs` | `TvSeason`, `NewTvSeason` | `insert`, `find_by_id`, `find_by_show_id`, `find_by_show_id_and_season_number` (MAR-024), `delete` |
 | `artist.rs` | `Artist`, `NewArtist` | `insert`, `find_by_id`, `find_by_name`, `find_by_name_case_insensitive` (MAR-024), `delete` |
@@ -577,6 +632,7 @@ Functions changed to `impl Executor`:
 | `person.rs` | `Person`, `NewPerson`, `MediaItemCast`, `NewMediaItemCast`, `MediaItemCrew`, `NewMediaItemCrew`, `CastWithPerson`, `CrewWithPerson` | `insert`, `find_by_id`, `find_all`, `find_by_name`, `find_by_name_case_insensitive` (MAR-024), `find_by_names`, `insert_batch`, `delete`, `credit_as_cast`, `credit_as_cast_batch`, `uncredit_cast`, `credit_as_crew`, `credit_as_crew_batch`, `uncredit_crew`, `find_cast_for_item`, `find_crew_for_item`, `find_cast_for_items_batch`, `find_crew_for_items_batch`, `count_credits_by_person`, `count_credits_by_people_batch`, `count_items_by_person` |
 | `technical_info.rs` | `MediaTechnicalInfo`, `MediaAudioTrack`, `MediaSubtitleTrack` | `store_probe_result`, `find_optional_by_media_item_id`, `find_audio_tracks_by_media_item_id`, `find_subtitle_tracks_by_media_item_id` |
 | `subtitle.rs` | `Subtitle` (language/format/source/forced/is_default/track_index/file_path/converted_path), `SubtitleSource` (Embedded/External — sqlx Type/Decode, stored TEXT), `NewSubtitle` | `insert_or_ignore` (executor-aware; INSERT OR IGNORE dedupes embedded via UNIQUE(media_item_id, source, track_index)), `find_by_media_item_id`, `find_by_id_and_item` (serves only own item's tracks), `mark_extracted`, `mark_converted` |
+| `session.rs` | `Session` (token/user_id/created_at/expires_at + `pin_override_expires_at: Option<i64>` — MAR-034), `NewSession` | `insert`, `find_by_token`, **`activate_pin_override`** (MAR-034 — sets `pin_override_expires_at = expires_at`, returns the expiry), `delete`, `delete_expired`, `delete_by_user` |
 
 **Override layering rule:** effective = override_value OR provider_value OR NULL, field by field. Provider data is never mutated — verified by `metadata_override_does_not_destroy_provider_values` integration test.
 
@@ -703,6 +759,8 @@ Every handler returns `Result<Json<T>, ApiError>`. `ApiError` has `From` impls f
 | `*NotFound` | 404 | `not_found` |
 | `InvalidLibraryType`, `InvalidFieldName`, `InvalidFieldValue` | 422 | `unprocessable_entity` |
 | `InvalidCredentials` | 401 | `unauthorized` |
+| `InvalidPin` (MAR-034 — wrong PIN on `/auth/pin-override`) | 401 | `unauthorized` |
+| `PinLocked` (MAR-034 — too many wrong PIN attempts) | 429 | `too_many_requests` |
 | `AmbiguousMatch` | 409 | `conflict` |
 | `ProviderFailure` | 502 | `bad_gateway` |
 | `RateLimited` | 429 | `too_many_requests` |
@@ -712,6 +770,7 @@ Every handler returns `Result<Json<T>, ApiError>`. `ApiError` has `From` impls f
 | `InvalidSubtitleSource` (MAR-030) | 422 | `unprocessable_entity` |
 | `SubtitleServiceError::UnsupportedFormat` (MAR-030 — e.g. bitmap subs) | 422 | `unprocessable_entity` |
 | `HlsServiceError::NoActiveTiers` (MAR-031 — source too low-res) | 422 | `unprocessable_entity` |
+| `HlsServiceError::ItemNotFound` (MAR-034 — restricted item) | 404 | `not_found` |
 | `HlsServiceError` (other — HLS/DB/internal) | 500 | `internal_server_error` |
 
 ### Dependencies

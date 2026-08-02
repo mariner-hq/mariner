@@ -6,6 +6,7 @@ use crate::domain::{AlbumId, ItemId, LibraryId, SeasonId, ShowId};
 use crate::models::{
     library, tv_season, tv_show, LibraryType, NewLibrary, NewMediaItem, NewTvSeason, NewTvShow,
 };
+use crate::parental::ContentRestriction;
 use crate::test_support;
 
 // ------------------------------------------------------------------
@@ -620,6 +621,7 @@ async fn search_by_title_finds_substring_match() {
             offset: 0,
             limit: 20,
         },
+        None,
     )
     .await
     .expect("search");
@@ -635,6 +637,7 @@ async fn search_by_title_finds_substring_match() {
             offset: 0,
             limit: 20,
         },
+        None,
     )
     .await
     .expect("search");
@@ -763,6 +766,7 @@ async fn search_by_title_respects_type_filter() {
             offset: 0,
             limit: 20,
         },
+        None,
     )
     .await
     .expect("search all");
@@ -777,6 +781,7 @@ async fn search_by_title_respects_type_filter() {
             offset: 0,
             limit: 20,
         },
+        None,
     )
     .await
     .expect("search movies");
@@ -792,6 +797,7 @@ async fn search_by_title_respects_type_filter() {
             offset: 0,
             limit: 20,
         },
+        None,
     )
     .await
     .expect("search tv");
@@ -869,6 +875,7 @@ async fn search_by_title_respects_pagination() {
             offset: 0,
             limit: 2,
         },
+        None,
     )
     .await
     .expect("search page1");
@@ -883,6 +890,7 @@ async fn search_by_title_respects_pagination() {
             offset: 2,
             limit: 2,
         },
+        None,
     )
     .await
     .expect("search page2");
@@ -950,15 +958,336 @@ async fn count_search_by_title_returns_correct_total() {
         .expect("insert metadata");
     }
 
-    let count = count_search_by_title(&pool, "Count", None)
+    let count = count_search_by_title(&pool, "Count", None, None)
         .await
         .expect("count");
     assert_eq!(count, 2);
 
-    let count_no_match = count_search_by_title(&pool, "Nonexistent", None)
+    let count_no_match = count_search_by_title(&pool, "Nonexistent", None, None)
         .await
         .expect("count no match");
     assert_eq!(count_no_match, 0);
+}
+
+// ------------------------------------------------------------------
+// Parental-controls filter (MAR-034)
+// ------------------------------------------------------------------
+
+/// Seed an item with the given content rating (None = no rating data) into
+/// the library, with metadata title equal to the path stem.
+async fn seed_item_with_rating(
+    pool: &SqlitePool,
+    lib: &crate::models::Library,
+    path: &str,
+    rating: Option<&str>,
+) -> ItemId {
+    let t = test_support::now_secs();
+    let item = insert(
+        pool,
+        &NewMediaItem::builder()
+            .library_id(lib.id)
+            .path(path.to_owned())
+            .size(1_000_000_000)
+            .mtime(t)
+            .season_id(None)
+            .episode_number(None)
+            .album_id(None)
+            .track_number(None)
+            .created_at(t)
+            .updated_at(t)
+            .build()
+            .expect("valid NewMediaItem"),
+    )
+    .await
+    .expect("insert item");
+
+    crate::models::media_metadata::insert(
+        pool,
+        &crate::models::NewMediaMetadata::builder()
+            .media_item_id(item.id)
+            .title(path.to_owned())
+            .year(None)
+            .runtime(None)
+            .overview(None)
+            .poster_url(None)
+            .provider_id(None)
+            .provider(None)
+            .release_date(None)
+            .vote_average(None)
+            .vote_count(None)
+            .content_rating(rating.map(str::to_owned))
+            .created_at(t)
+            .updated_at(t)
+            .build()
+            .expect("valid NewMediaMetadata"),
+    )
+    .await
+    .expect("insert metadata");
+
+    item.id
+}
+
+async fn seed_parental_library(pool: &SqlitePool) -> crate::models::Library {
+    let t = test_support::now_secs();
+    library::insert(
+        pool,
+        &NewLibrary {
+            name: format!("Parental {t}"),
+            r#type: LibraryType::Movie,
+            created_at: t,
+            updated_at: t,
+        },
+    )
+    .await
+    .expect("insert library")
+}
+
+#[tokio::test]
+async fn restriction_filter_excludes_rated_items_from_library_listing_and_count() {
+    let pool = test_support::test_pool().await;
+    let lib = seed_parental_library(&pool).await;
+
+    let allowed = seed_item_with_rating(&pool, &lib, "/movies/kid.mkv", Some("G")).await;
+    let restricted = seed_item_with_rating(&pool, &lib, "/movies/scary.mkv", Some("R")).await;
+    let unrated = seed_item_with_rating(&pool, &lib, "/movies/unknown.mkv", None).await;
+
+    let restriction = ContentRestriction::from_max_rating("PG-13");
+    let params = FindPaginated {
+        library_id: lib.id,
+        offset: 0,
+        limit: 20,
+    };
+    let items = find_by_library_id_paginated(&pool, &params, Some(&restriction))
+        .await
+        .expect("listing");
+    let ids: Vec<ItemId> = items.iter().map(|i| i.id).collect();
+    assert!(ids.contains(&allowed), "G <= PG-13 must be listed: {ids:?}");
+    assert!(
+        ids.contains(&unrated),
+        "items with no rating data pass (nothing to enforce): {ids:?}"
+    );
+    assert!(
+        !ids.contains(&restricted),
+        "R > PG-13 must be excluded at the query layer: {ids:?}"
+    );
+
+    let count = count_by_library_id(&pool, lib.id, Some(&restriction))
+        .await
+        .expect("count");
+    assert_eq!(count, 2, "count must mirror the filtered listing");
+
+    // Without a restriction every item is listed.
+    let all = find_by_library_id_paginated(&pool, &params, None)
+        .await
+        .expect("unrestricted listing");
+    assert_eq!(all.len(), 3);
+}
+
+#[tokio::test]
+async fn unknown_rating_is_treated_as_exceeding_the_max() {
+    let pool = test_support::test_pool().await;
+    let lib = seed_parental_library(&pool).await;
+
+    // Regional rating outside the curated table — conservative default:
+    // treated as exceeding any configured maximum.
+    let regional = seed_item_with_rating(&pool, &lib, "/movies/fsk16.mkv", Some("FSK 16")).await;
+    let pg = seed_item_with_rating(&pool, &lib, "/movies/pg.mkv", Some("PG")).await;
+
+    let restriction = ContentRestriction::from_max_rating("PG-13");
+    let params = FindPaginated {
+        library_id: lib.id,
+        offset: 0,
+        limit: 20,
+    };
+    let items = find_by_library_id_paginated(&pool, &params, Some(&restriction))
+        .await
+        .expect("listing");
+    let ids: Vec<ItemId> = items.iter().map(|i| i.id).collect();
+    assert!(ids.contains(&pg));
+    assert!(
+        !ids.contains(&regional),
+        "unknown ratings must be hidden (conservative): {ids:?}"
+    );
+}
+
+#[tokio::test]
+async fn restriction_filter_is_case_insensitive_on_stored_ratings() {
+    let pool = test_support::test_pool().await;
+    let lib = seed_parental_library(&pool).await;
+
+    let lowercase = seed_item_with_rating(&pool, &lib, "/movies/pg13.mkv", Some("pg-13")).await;
+
+    let restriction = ContentRestriction::from_max_rating("PG-13");
+    let params = FindPaginated {
+        library_id: lib.id,
+        offset: 0,
+        limit: 20,
+    };
+    let items = find_by_library_id_paginated(&pool, &params, Some(&restriction))
+        .await
+        .expect("listing");
+    assert!(
+        items.iter().any(|i| i.id == lowercase),
+        "stored rating case must not matter"
+    );
+}
+
+#[tokio::test]
+async fn restriction_filter_applies_to_search_and_count() {
+    let pool = test_support::test_pool().await;
+    let lib = seed_parental_library(&pool).await;
+
+    // Same title, different ratings — search matches both, the filter hides one.
+    let allowed = seed_item_with_rating(&pool, &lib, "/movies/duel_a.mkv", Some("G")).await;
+    let restricted = seed_item_with_rating(&pool, &lib, "/movies/duel_b.mkv", Some("R")).await;
+
+    let restriction = ContentRestriction::from_max_rating("PG-13");
+    let params = SearchByTitle {
+        query: "duel",
+        media_type: None,
+        offset: 0,
+        limit: 20,
+    };
+    let items = search_by_title(&pool, &params, Some(&restriction))
+        .await
+        .expect("search");
+    let ids: Vec<ItemId> = items.iter().map(|i| i.id).collect();
+    assert!(ids.contains(&allowed));
+    assert!(
+        !ids.contains(&restricted),
+        "restricted item must be absent from search results: {ids:?}"
+    );
+
+    let count = count_search_by_title(&pool, "duel", None, Some(&restriction))
+        .await
+        .expect("count");
+    assert_eq!(count, 1);
+}
+
+#[tokio::test]
+async fn restriction_filter_applies_to_show_and_season_items() {
+    let pool = test_support::test_pool().await;
+    let t = test_support::now_secs();
+
+    let lib = library::insert(
+        &pool,
+        &NewLibrary {
+            name: "TV Parental".to_owned(),
+            r#type: LibraryType::Tv,
+            created_at: t,
+            updated_at: t,
+        },
+    )
+    .await
+    .expect("insert library");
+
+    let show = tv_show::insert(
+        &pool,
+        &NewTvShow {
+            library_id: lib.id,
+            title: "Parental Show".to_owned(),
+            provider_id: None,
+            provider: None,
+            created_at: t,
+            updated_at: t,
+        },
+    )
+    .await
+    .expect("insert show");
+    let season = tv_season::insert(
+        &pool,
+        &NewTvSeason {
+            show_id: show.id,
+            season_number: 1,
+            provider_id: None,
+            created_at: t,
+            updated_at: t,
+        },
+    )
+    .await
+    .expect("insert season");
+
+    async fn seed_episode(
+        pool: &SqlitePool,
+        lib_id: LibraryId,
+        season_id: crate::domain::SeasonId,
+        t: i64,
+        path: &str,
+        number: i64,
+    ) -> crate::models::MediaItem {
+        insert(
+            pool,
+            &NewMediaItem::builder()
+                .library_id(lib_id)
+                .path(path.to_owned())
+                .size(1024)
+                .mtime(t)
+                .season_id(Some(season_id))
+                .episode_number(Some(number))
+                .album_id(None)
+                .track_number(None)
+                .created_at(t)
+                .updated_at(t)
+                .build()
+                .expect("valid NewMediaItem"),
+        )
+        .await
+        .expect("insert episode")
+    }
+    let e1 = seed_episode(&pool, lib.id, season.id, t, "/tv/show/s01e01.mkv", 1).await;
+    let e2 = seed_episode(&pool, lib.id, season.id, t, "/tv/show/s01e02.mkv", 2).await;
+
+    crate::models::media_metadata::insert(
+        &pool,
+        &crate::models::NewMediaMetadata::builder()
+            .media_item_id(e2.id)
+            .title("S01E02".to_owned())
+            .content_rating(Some("TV-MA".to_owned()))
+            .created_at(t)
+            .updated_at(t)
+            .build()
+            .expect("valid NewMediaMetadata"),
+    )
+    .await
+    .expect("insert metadata");
+
+    let restriction = ContentRestriction::from_max_rating("PG-13");
+
+    let show_items = find_by_show_id_paginated(
+        &pool,
+        &FindByShowIdPaginated {
+            show_id: show.id,
+            offset: 0,
+            limit: 20,
+        },
+        Some(&restriction),
+    )
+    .await
+    .expect("show items");
+    let ids: Vec<ItemId> = show_items.iter().map(|i| i.id).collect();
+    assert!(ids.contains(&e1.id));
+    assert!(
+        !ids.contains(&e2.id),
+        "TV-MA episode must be excluded from the show listing: {ids:?}"
+    );
+
+    let count = count_by_show_id(&pool, show.id, Some(&restriction))
+        .await
+        .expect("show count");
+    assert_eq!(count, 1);
+
+    let season_items = find_by_season_id_paginated(
+        &pool,
+        &FindBySeasonIdPaginated {
+            season_id: season.id,
+            offset: 0,
+            limit: 20,
+        },
+        Some(&restriction),
+    )
+    .await
+    .expect("season items");
+    assert_eq!(season_items.len(), 1);
 }
 
 // ------------------------------------------------------------------

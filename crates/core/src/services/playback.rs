@@ -10,6 +10,8 @@ use crate::models::error::ModelError;
 use crate::models::playback_state::{self, PlaybackState, UpsertPlaybackState};
 use crate::models::user::{self, User};
 use crate::models::{media_item, tv_season, MediaItem, NewUser};
+use crate::parental::ContentRestriction;
+use crate::services::parental::{assert_item_viewable, item_is_viewable};
 use crate::services::ServiceError;
 use crate::util;
 use sqlx::SqlitePool;
@@ -105,14 +107,18 @@ impl PlaybackService {
     /// pause/stop, not on every frame.
     ///
     /// Rejects a non-positive duration or a negative position (client
-    /// errors) before any write.
+    /// errors) before any write. A `restriction` (MAR-034) reports restricted
+    /// items as not found.
     pub async fn update_position(
         &self,
         user_id: UserId,
         media_item_id: ItemId,
         position_seconds: f64,
         duration_seconds: f64,
+        restriction: Option<&ContentRestriction>,
     ) -> Result<PositionUpdate, ServiceError> {
+        assert_item_viewable(&self.pool, restriction, media_item_id).await?;
+
         if !duration_seconds.is_finite() {
             return Err(ModelError::InvalidModel("duration must be finite").into());
         }
@@ -164,12 +170,15 @@ impl PlaybackService {
     /// Fetch the saved resume state for a (user, item) pair, if any.
     ///
     /// Streaming tasks call this before playback to tell the player where
-    /// to resume (MAR-027).
+    /// to resume (MAR-027). A `restriction` (MAR-034) reports restricted
+    /// items as not found.
     pub async fn get_state(
         &self,
         user_id: UserId,
         media_item_id: ItemId,
+        restriction: Option<&ContentRestriction>,
     ) -> Result<Option<PlaybackState>, ServiceError> {
+        assert_item_viewable(&self.pool, restriction, media_item_id).await?;
         Ok(playback_state::find_by_user_and_item(&self.pool, user_id, media_item_id).await?)
     }
 
@@ -181,13 +190,16 @@ impl PlaybackService {
     /// find an existing row to update.
     ///
     /// Repeated calls reset the position to 0 (upsert on the (user, item)
-    /// pair; `created_at` is preserved from the first call).
+    /// pair; `created_at` is preserved from the first call). A `restriction`
+    /// (MAR-034) reports restricted items as not found.
     pub async fn start_session(
         &self,
         user_id: UserId,
         media_item_id: ItemId,
         duration_seconds: f64,
+        restriction: Option<&ContentRestriction>,
     ) -> Result<PlaybackState, ServiceError> {
+        assert_item_viewable(&self.pool, restriction, media_item_id).await?;
         let updated_at = util::now_secs()?;
         let state = playback_state::upsert(
             &self.pool,
@@ -208,12 +220,17 @@ impl PlaybackService {
     /// 5% ignore floor, most recently updated first (MAR-025).
     ///
     /// Completed rows are excluded — they live on the "next up" surface
-    /// instead, which is distinct.
+    /// instead, which is distinct. `restriction` (MAR-034) excludes
+    /// restricted items at the query layer.
     pub async fn continue_watching(
         &self,
         user_id: UserId,
+        restriction: Option<&ContentRestriction>,
     ) -> Result<Vec<PlaybackState>, ServiceError> {
-        Ok(playback_state::find_continue_watching(&self.pool, user_id, IGNORE_FLOOR).await?)
+        Ok(
+            playback_state::find_continue_watching(&self.pool, user_id, IGNORE_FLOOR, restriction)
+                .await?,
+        )
     }
 
     /// Resolve the "next up" episode after a completed episode (MAR-025).
@@ -225,9 +242,15 @@ impl PlaybackService {
     /// Playback completion is the caller's trigger — this method resolves
     /// the episode sequence and does not itself read `playback_state` (the
     /// completion check is a separate [`PlaybackService::get_state`] call
-    /// by the caller). Per-user next-up is a MAR-034 concern; the current
-    /// single-owner model does not need it.
-    pub async fn next_up(&self, media_item_id: ItemId) -> Result<Option<MediaItem>, ServiceError> {
+    /// by the caller). A `restriction` (MAR-034) reports a restricted
+    /// starting item as not found and suppresses a restricted next episode
+    /// (returns `None`, as if the show had ended).
+    pub async fn next_up(
+        &self,
+        media_item_id: ItemId,
+        restriction: Option<&ContentRestriction>,
+    ) -> Result<Option<MediaItem>, ServiceError> {
+        assert_item_viewable(&self.pool, restriction, media_item_id).await?;
         let item = media_item::find_by_id(&self.pool, media_item_id).await?;
         let season_id = match item.season_id {
             Some(season_id) => season_id,
@@ -241,7 +264,7 @@ impl PlaybackService {
         };
 
         let season = tv_season::find_by_id(&self.pool, season_id).await?;
-        Ok(media_item::find_next_after_episode(
+        let next = media_item::find_next_after_episode(
             &self.pool,
             &media_item::NextEpisodeParams {
                 show_id: season.show_id,
@@ -249,7 +272,18 @@ impl PlaybackService {
                 episode_number,
             },
         )
-        .await?)
+        .await?;
+
+        // A restricted next episode is suppressed — same semantics as if the
+        // show had ended, no info leak.
+        if let Some(next) = next {
+            if !item_is_viewable(&self.pool, restriction, next.id).await? {
+                return Ok(None);
+            }
+            Ok(Some(next))
+        } else {
+            Ok(None)
+        }
     }
 }
 
@@ -480,13 +514,13 @@ mod tests {
 
         // 4% of 1000s = 40s — below the 5% floor.
         let outcome = service
-            .update_position(ctx.user_id, item_id, 40.0, DURATION)
+            .update_position(ctx.user_id, item_id, 40.0, DURATION, None)
             .await
             .expect("update_position");
 
         assert_eq!(outcome, PositionUpdate::BelowFloor);
         let state = service
-            .get_state(ctx.user_id, item_id)
+            .get_state(ctx.user_id, item_id, None)
             .await
             .expect("get_state");
         assert!(state.is_none(), "below-floor update must create no row");
@@ -500,7 +534,7 @@ mod tests {
 
         // Exactly 5% of 1000s = 50s — at/above the floor creates a row.
         let outcome = service
-            .update_position(ctx.user_id, item_id, 50.0, DURATION)
+            .update_position(ctx.user_id, item_id, 50.0, DURATION, None)
             .await
             .expect("update_position");
 
@@ -521,7 +555,7 @@ mod tests {
 
         // 50% of 1000s = 500s — in progress, not completed.
         let outcome = service
-            .update_position(ctx.user_id, item_id, 500.0, DURATION)
+            .update_position(ctx.user_id, item_id, 500.0, DURATION, None)
             .await
             .expect("update_position");
 
@@ -540,7 +574,7 @@ mod tests {
 
         // 95% of 1000s = 950s — at/above the completion threshold.
         let outcome = service
-            .update_position(ctx.user_id, item_id, 950.0, DURATION)
+            .update_position(ctx.user_id, item_id, 950.0, DURATION, None)
             .await
             .expect("update_position");
 
@@ -552,7 +586,7 @@ mod tests {
 
         // Completed rows drop out of continue-watching.
         let watching = service
-            .continue_watching(ctx.user_id)
+            .continue_watching(ctx.user_id, None)
             .await
             .expect("continue_watching");
         assert!(
@@ -568,17 +602,17 @@ mod tests {
         let item_id = insert_movie_item(&ctx.pool, ctx.t, "single_row").await;
 
         service
-            .update_position(ctx.user_id, item_id, 100.0, DURATION)
+            .update_position(ctx.user_id, item_id, 100.0, DURATION, None)
             .await
             .expect("first update");
         service
-            .update_position(ctx.user_id, item_id, 600.0, DURATION)
+            .update_position(ctx.user_id, item_id, 600.0, DURATION, None)
             .await
             .expect("second update");
 
         // One row per (user, item) pair — latest position wins.
         let watching = service
-            .continue_watching(ctx.user_id)
+            .continue_watching(ctx.user_id, None)
             .await
             .expect("continue_watching");
         assert_eq!(watching.len(), 1);
@@ -593,7 +627,7 @@ mod tests {
         let item_id = insert_movie_item(&ctx.pool, ctx.t, "bad_duration_nan").await;
 
         let err = service
-            .update_position(ctx.user_id, item_id, 100.0, f64::NAN)
+            .update_position(ctx.user_id, item_id, 100.0, f64::NAN, None)
             .await
             .expect_err("NaN duration must be rejected");
         assert!(matches!(
@@ -602,7 +636,7 @@ mod tests {
         ));
 
         let err = service
-            .update_position(ctx.user_id, item_id, 100.0, f64::INFINITY)
+            .update_position(ctx.user_id, item_id, 100.0, f64::INFINITY, None)
             .await
             .expect_err("infinite duration must be rejected");
         assert!(matches!(
@@ -618,7 +652,7 @@ mod tests {
         let item_id = insert_movie_item(&ctx.pool, ctx.t, "bad_duration").await;
 
         let err = service
-            .update_position(ctx.user_id, item_id, 100.0, 0.0)
+            .update_position(ctx.user_id, item_id, 100.0, 0.0, None)
             .await
             .expect_err("zero duration must be rejected");
         assert!(matches!(
@@ -627,7 +661,7 @@ mod tests {
         ));
 
         let err = service
-            .update_position(ctx.user_id, item_id, 100.0, -1.0)
+            .update_position(ctx.user_id, item_id, 100.0, -1.0, None)
             .await
             .expect_err("negative duration must be rejected");
         assert!(matches!(
@@ -643,7 +677,7 @@ mod tests {
         let item_id = insert_movie_item(&ctx.pool, ctx.t, "bad_position_nan").await;
 
         let err = service
-            .update_position(ctx.user_id, item_id, f64::NAN, DURATION)
+            .update_position(ctx.user_id, item_id, f64::NAN, DURATION, None)
             .await
             .expect_err("NaN position must be rejected");
         assert!(matches!(
@@ -652,7 +686,7 @@ mod tests {
         ));
 
         let err = service
-            .update_position(ctx.user_id, item_id, f64::INFINITY, DURATION)
+            .update_position(ctx.user_id, item_id, f64::INFINITY, DURATION, None)
             .await
             .expect_err("infinite position must be rejected");
         assert!(matches!(
@@ -668,7 +702,7 @@ mod tests {
         let item_id = insert_movie_item(&ctx.pool, ctx.t, "bad_position").await;
 
         let err = service
-            .update_position(ctx.user_id, item_id, -5.0, DURATION)
+            .update_position(ctx.user_id, item_id, -5.0, DURATION, None)
             .await
             .expect_err("negative position must be rejected");
         assert!(matches!(
@@ -684,12 +718,12 @@ mod tests {
         let item_id = insert_movie_item(&ctx.pool, ctx.t, "get_state").await;
 
         service
-            .update_position(ctx.user_id, item_id, 300.5, DURATION)
+            .update_position(ctx.user_id, item_id, 300.5, DURATION, None)
             .await
             .expect("update_position");
 
         let state = service
-            .get_state(ctx.user_id, item_id)
+            .get_state(ctx.user_id, item_id, None)
             .await
             .expect("get_state")
             .expect("row exists");
@@ -710,16 +744,16 @@ mod tests {
 
         // A: 10% (in progress). B: 4% (below floor).
         service
-            .update_position(ctx.user_id, item_a, 100.0, DURATION)
+            .update_position(ctx.user_id, item_a, 100.0, DURATION, None)
             .await
             .expect("update A");
         service
-            .update_position(ctx.user_id, item_b, 40.0, DURATION)
+            .update_position(ctx.user_id, item_b, 40.0, DURATION, None)
             .await
             .expect("update B");
 
         let watching = service
-            .continue_watching(ctx.user_id)
+            .continue_watching(ctx.user_id, None)
             .await
             .expect("continue_watching");
         assert_eq!(watching.len(), 1);
@@ -744,7 +778,7 @@ mod tests {
             .expect("s01e02 exists");
 
         let next = service
-            .next_up(s1e2.id)
+            .next_up(s1e2.id, None)
             .await
             .expect("next_up")
             .expect("next exists");
@@ -766,7 +800,7 @@ mod tests {
             .id;
 
         let next = service
-            .next_up(s1e1)
+            .next_up(s1e1, None)
             .await
             .expect("next_up")
             .expect("next exists");
@@ -785,7 +819,7 @@ mod tests {
             .expect("episodes")[0]
             .id;
 
-        let next = service.next_up(s1e1).await.expect("next_up");
+        let next = service.next_up(s1e1, None).await.expect("next_up");
         assert!(next.is_none(), "last episode of the show has no next up");
     }
 
@@ -795,7 +829,7 @@ mod tests {
         let service = PlaybackService::new(ctx.pool.clone());
         let item_id = insert_movie_item(&ctx.pool, ctx.t, "movie").await;
 
-        let next = service.next_up(item_id).await.expect("next_up");
+        let next = service.next_up(item_id, None).await.expect("next_up");
         assert!(next.is_none(), "movies have no episode sequence");
     }
 }

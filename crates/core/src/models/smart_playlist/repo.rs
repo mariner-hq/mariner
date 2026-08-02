@@ -12,7 +12,9 @@ use super::model::{
 };
 use crate::domain::{SmartPlaylistId, UserId};
 use crate::models::error::ModelError;
+use crate::models::media_metadata::push_content_rating_filter;
 use crate::models::MediaItem;
+use crate::parental::ContentRestriction;
 use sqlx::types::Json;
 use sqlx::{QueryBuilder, Sqlite, SqlitePool};
 
@@ -144,9 +146,11 @@ pub async fn delete(pool: &SqlitePool, id: SmartPlaylistId) -> Result<(), ModelE
 // ---------------------------------------------------------------------------
 
 /// Run the saved query: media items matching all rules, sorted and paginated.
+/// `restriction` (MAR-034) optionally filters by content rating.
 pub async fn find_matching_items(
     pool: &SqlitePool,
     params: &EvaluateSmartPlaylistParams<'_>,
+    restriction: Option<&ContentRestriction>,
 ) -> Result<Vec<MediaItem>, ModelError> {
     let mut builder = QueryBuilder::<Sqlite>::new("SELECT ");
     builder.push(ITEM_COLUMNS);
@@ -155,7 +159,7 @@ pub async fn find_matching_items(
                    JOIN media_metadata mm ON mm.media_item_id = mi.id \
                    JOIN libraries l ON l.id = mi.library_id ",
     );
-    push_where(&mut builder, &params.filter);
+    push_where(&mut builder, &params.filter, restriction);
     builder.push(" ORDER BY ");
     push_sort(&mut builder, params.sort);
     builder.push(" LIMIT ");
@@ -175,13 +179,14 @@ pub async fn find_matching_items(
 pub async fn count_matching_items(
     pool: &SqlitePool,
     filter: &SmartPlaylistFilter<'_>,
+    restriction: Option<&ContentRestriction>,
 ) -> Result<i64, ModelError> {
     let mut builder = QueryBuilder::<Sqlite>::new(
         "SELECT COUNT(*) FROM media_items mi \
          JOIN media_metadata mm ON mm.media_item_id = mi.id \
          JOIN libraries l ON l.id = mi.library_id ",
     );
-    push_where(&mut builder, filter);
+    push_where(&mut builder, filter, restriction);
 
     let row: (i64,) = builder
         .build_query_as()
@@ -191,8 +196,13 @@ pub async fn count_matching_items(
     Ok(row.0)
 }
 
-/// Append `WHERE 1=1` plus one AND-combined clause per rule.
-fn push_where(builder: &mut QueryBuilder<Sqlite>, filter: &SmartPlaylistFilter<'_>) {
+/// Append `WHERE 1=1` plus one AND-combined clause per rule, then the
+/// MAR-034 content-rating predicate when a restriction is present.
+fn push_where(
+    builder: &mut QueryBuilder<Sqlite>,
+    filter: &SmartPlaylistFilter<'_>,
+    restriction: Option<&ContentRestriction>,
+) {
     builder.push("WHERE 1=1");
     for rule in filter.rules {
         match rule {
@@ -261,6 +271,7 @@ fn push_where(builder: &mut QueryBuilder<Sqlite>, filter: &SmartPlaylistFilter<'
             }
         }
     }
+    push_content_rating_filter(builder, restriction);
 }
 
 fn push_comparison(builder: &mut QueryBuilder<Sqlite>, op: ComparisonOperator) {

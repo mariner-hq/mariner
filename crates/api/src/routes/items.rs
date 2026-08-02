@@ -7,6 +7,7 @@ use axum::extract::{Path, State};
 use axum::routing::get;
 use axum::{Json, Router};
 use mariner_core::domain::ItemId;
+use mariner_core::parental::ContentRestriction;
 use mariner_core::services::BrowseService;
 
 // Used in #[utoipa::path] — not referenced in non-macro Rust code.
@@ -34,10 +35,15 @@ pub fn router() -> Router<crate::AppState> {
 )]
 pub async fn get_item(
     State(service): State<BrowseService>,
-    _auth: AuthUser,
+    auth: AuthUser,
     Path(id): Path<i64>,
 ) -> Result<Json<ItemResponse>, ApiError> {
-    let enriched = service.get_item(ItemId(id)).await?;
+    let restriction = ContentRestriction::for_session(
+        auth.is_admin(),
+        auth.user.max_content_rating.as_deref(),
+        auth.pin_override_active,
+    );
+    let enriched = service.get_item(ItemId(id), restriction.as_ref()).await?;
     Ok(Json(ItemResponse::from_enriched(&enriched)))
 }
 

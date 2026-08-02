@@ -150,6 +150,7 @@ impl From<HlsServiceError> for ApiError {
     fn from(e: HlsServiceError) -> Self {
         match e {
             HlsServiceError::Hls(inner) => ApiError::Internal(inner.to_string()),
+            HlsServiceError::ItemNotFound(id) => ApiError::Model(ModelError::MediaItemNotFound(id)),
             HlsServiceError::Database(msg) => ApiError::Internal(msg),
             HlsServiceError::NoActiveTiers => ApiError::UnprocessableEntity(
                 "source resolution too low for any HLS rendition tier".into(),
@@ -191,7 +192,12 @@ impl IntoResponse for ApiError {
                 ModelError::InvalidModel(_) => {
                     (StatusCode::UNPROCESSABLE_ENTITY, "unprocessable_entity")
                 }
-                ModelError::InvalidCredentials => (StatusCode::UNAUTHORIZED, "unauthorized"),
+                ModelError::InvalidCredentials | ModelError::InvalidPin => {
+                    (StatusCode::UNAUTHORIZED, "unauthorized")
+                }
+                ModelError::PinLocked { .. } => {
+                    (StatusCode::TOO_MANY_REQUESTS, "too_many_requests")
+                }
                 ModelError::RegistrationClosed => (StatusCode::FORBIDDEN, "forbidden"),
                 ModelError::InsufficientPermissions => (StatusCode::FORBIDDEN, "forbidden"),
                 ModelError::DatabaseError(_) => {

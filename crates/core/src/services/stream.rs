@@ -17,6 +17,8 @@ use crate::domain::ItemId;
 use crate::models::error::ModelError;
 use crate::models::technical_info;
 use crate::models::{media_item, MediaItem};
+use crate::parental::ContentRestriction;
+use crate::services::parental::assert_item_viewable;
 use std::path::Path;
 use thiserror::Error;
 
@@ -111,8 +113,14 @@ impl StreamService {
     /// Returns an error if the item is not found, is marked missing, or if
     /// a database error occurs. The returned [`StreamMetadata`] is used by
     /// the handler to open the file and construct the HTTP response.
-    pub async fn resolve_metadata(&self, item_id: ItemId) -> Result<StreamMetadata, StreamError> {
+    /// `restriction` (MAR-034) reports restricted items as not found.
+    pub async fn resolve_metadata(
+        &self,
+        item_id: ItemId,
+        restriction: Option<&ContentRestriction>,
+    ) -> Result<StreamMetadata, StreamError> {
         let item: MediaItem = media_item::find_by_id(&self.pool, item_id).await?;
+        assert_item_viewable(&self.pool, restriction, item_id).await?;
 
         // Reject items the scanner has already marked as gone.
         if item.missing_since.is_some() {
@@ -355,7 +363,7 @@ mod tests {
 
         let service = StreamService::new(pool);
         let meta = service
-            .resolve_metadata(item.id)
+            .resolve_metadata(item.id, None)
             .await
             .expect("resolve_metadata should succeed");
 
@@ -370,7 +378,7 @@ mod tests {
         let service = StreamService::new(pool);
 
         let err = service
-            .resolve_metadata(ItemId(9999))
+            .resolve_metadata(ItemId(9999), None)
             .await
             .expect_err("non-existent item should fail");
 
@@ -394,7 +402,7 @@ mod tests {
 
         let service = StreamService::new(pool);
         let err = service
-            .resolve_metadata(item.id)
+            .resolve_metadata(item.id, None)
             .await
             .expect_err("missing item should be rejected");
 
@@ -639,11 +647,13 @@ mod tests {
 
     async fn seed_movie_item(pool: &sqlx::SqlitePool, path: &str, size: i64) -> MediaItem {
         use crate::models::{library, NewLibrary};
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static LIB_COUNTER: AtomicU64 = AtomicU64::new(0);
 
         let lib = library::insert(
             pool,
             &NewLibrary {
-                name: "test-lib".into(),
+                name: format!("test-lib-{}", LIB_COUNTER.fetch_add(1, Ordering::SeqCst)),
                 r#type: LibraryType::Movie,
                 created_at: 1,
                 updated_at: 1,
@@ -663,5 +673,58 @@ mod tests {
             .expect("build NewMediaItem");
 
         media_item::insert(pool, &item).await.expect("insert item")
+    }
+
+    async fn seed_metadata(pool: &sqlx::SqlitePool, item_id: ItemId, content_rating: Option<&str>) {
+        let t = test_support::now_secs();
+        crate::models::media_metadata::insert(
+            pool,
+            &crate::models::NewMediaMetadata::builder()
+                .media_item_id(item_id)
+                .title("Movie".to_owned())
+                .content_rating(content_rating.map(str::to_owned))
+                .created_at(t)
+                .updated_at(t)
+                .build()
+                .expect("valid NewMediaMetadata"),
+        )
+        .await
+        .expect("insert metadata");
+    }
+
+    // ------------------------------------------------------------------
+    // Parental controls (MAR-034)
+    // ------------------------------------------------------------------
+
+    #[tokio::test]
+    async fn resolve_metadata_rejects_restricted_items() {
+        let pool = test_support::test_pool().await;
+        let service = StreamService::new(pool.clone());
+
+        let allowed = seed_movie_item(&pool, "/movies/kid.mkv", 1000).await;
+        seed_metadata(&pool, allowed.id, Some("G")).await;
+        let restricted = seed_movie_item(&pool, "/movies/scary.mkv", 1000).await;
+        seed_metadata(&pool, restricted.id, Some("R")).await;
+
+        let restriction = crate::parental::ContentRestriction::from_max_rating("PG-13");
+
+        // Allowed item streams normally.
+        assert!(service
+            .resolve_metadata(allowed.id, Some(&restriction))
+            .await
+            .is_ok());
+
+        // Restricted item is reported as not found (404 semantics).
+        let err = service
+            .resolve_metadata(restricted.id, Some(&restriction))
+            .await
+            .expect_err("restricted item must be rejected");
+        assert!(
+            matches!(err, StreamError::ItemNotFound(_)),
+            "expected ItemNotFound, got {err:?}"
+        );
+
+        // Without a restriction it resolves.
+        assert!(service.resolve_metadata(restricted.id, None).await.is_ok());
     }
 }

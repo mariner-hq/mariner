@@ -1,7 +1,9 @@
 use super::model::{FindItemsByGenreParams, Genre, MediaItemGenre, NewGenre, NewMediaItemGenre};
 use crate::domain::{GenreId, ItemId};
 use crate::models::error::ModelError;
-use sqlx::SqlitePool;
+use crate::models::media_metadata::{push_content_rating_filter, push_content_rating_join};
+use crate::parental::ContentRestriction;
+use sqlx::{QueryBuilder, Sqlite, SqlitePool};
 
 // ---------------------------------------------------------------------------
 // Genre repository functions
@@ -332,14 +334,25 @@ pub async fn find_item_ids_by_genre(
 }
 
 /// Return the count of media items tagged with a given genre.
-pub async fn count_items_by_genre(pool: &SqlitePool, genre_id: GenreId) -> Result<i64, ModelError> {
-    let row: (i64,) =
-        sqlx::query_as("SELECT COUNT(*) as \"count!\" FROM media_item_genres WHERE genre_id = ?1")
-            .bind(genre_id)
-            .fetch_one(pool)
-            .await
-            .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+///
+/// `restriction` (MAR-034) optionally excludes items whose content rating
+/// exceeds the user's maximum, mirroring the genre items listing.
+pub async fn count_items_by_genre(
+    pool: &SqlitePool,
+    genre_id: GenreId,
+    restriction: Option<&ContentRestriction>,
+) -> Result<i64, ModelError> {
+    let mut builder = QueryBuilder::<Sqlite>::new("SELECT COUNT(*) FROM media_item_genres mig");
+    push_content_rating_join(&mut builder, restriction, "mig.media_item_id");
+    builder.push(" WHERE mig.genre_id = ");
+    builder.push_bind(genre_id);
+    push_content_rating_filter(&mut builder, restriction);
 
+    let row: (i64,) = builder
+        .build_query_as()
+        .fetch_one(pool)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
     Ok(row.0)
 }
 

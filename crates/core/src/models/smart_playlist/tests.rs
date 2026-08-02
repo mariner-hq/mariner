@@ -16,6 +16,7 @@ use crate::models::media_metadata::{self, NewMediaMetadata};
 use crate::models::playback_state::{self, UpsertPlaybackState};
 use crate::models::user::{self, NewUser};
 use crate::models::{Genre, MediaItem, ModelError, NewGenre, NewMediaItemGenre, User};
+use crate::parental::ContentRestriction;
 use crate::test_support::{now_secs, test_pool};
 use serde_json::json;
 use sqlx::SqlitePool;
@@ -214,10 +215,10 @@ async fn evaluate(
         offset: 0,
         limit: 20,
     };
-    let items = find_matching_items(pool, &params)
+    let items = find_matching_items(pool, &params, None)
         .await
         .expect("matching items");
-    let total = count_matching_items(pool, &params.filter)
+    let total = count_matching_items(pool, &params.filter, None)
         .await
         .expect("count matching items");
     (items, total)
@@ -668,4 +669,73 @@ async fn unknown_rule_field_is_rejected_at_parse() {
 
     let malformed = serde_json::from_value::<Vec<SmartPlaylistRule>>(json!({"not": "an array"}));
     assert!(malformed.is_err());
+}
+
+// ---------------------------------------------------------------------------
+// Parental-controls filter (MAR-034)
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn restriction_filter_excludes_restricted_items_from_evaluation() {
+    let pool = test_pool().await;
+    let owner = seed_owner(&pool).await;
+    let t = now_secs();
+    let lib = seed_library(&pool, "Parental", LibraryType::Movie).await;
+
+    let allowed = seed_item(&pool, lib.id, "/movies/kid.mkv", t).await;
+    seed_metadata(&pool, allowed.id, "Kid", Some(2020), Some(7.0)).await;
+    let restricted = seed_item(&pool, lib.id, "/movies/scary.mkv", t).await;
+    seed_metadata(&pool, restricted.id, "Scary", Some(2021), Some(8.0)).await;
+
+    // Give the restricted item an R rating (seed_metadata hardcodes None, so
+    // update the stored rating directly).
+    media_metadata::update(
+        &pool,
+        &crate::models::UpdateMediaMetadata {
+            media_item_id: restricted.id,
+            title: "Scary".to_owned(),
+            year: Some(2021),
+            runtime: Some(120),
+            overview: Some("Test overview".to_owned()),
+            poster_url: None,
+            provider_id: None,
+            provider: None,
+            release_date: None,
+            vote_average: Some(8.0),
+            vote_count: None,
+            content_rating: Some("R".to_owned()),
+            needs_review: false,
+        },
+    )
+    .await
+    .expect("set R rating");
+
+    let restriction = ContentRestriction::from_max_rating("PG-13");
+    let params = EvaluateSmartPlaylistParams {
+        filter: filter(&[], owner.id, t),
+        sort: SmartPlaylistSort::AddedDesc,
+        offset: 0,
+        limit: 20,
+    };
+
+    let items = find_matching_items(&pool, &params, Some(&restriction))
+        .await
+        .expect("matching items");
+    let ids: Vec<ItemId> = items.iter().map(|i| i.id).collect();
+    assert!(ids.contains(&allowed.id));
+    assert!(
+        !ids.contains(&restricted.id),
+        "restricted item must be absent from playlist evaluation: {ids:?}"
+    );
+
+    let total = count_matching_items(&pool, &params.filter, Some(&restriction))
+        .await
+        .expect("count");
+    assert_eq!(total, 1);
+
+    // Without a restriction the same evaluation includes the R item.
+    let all = find_matching_items(&pool, &params, None)
+        .await
+        .expect("unrestricted");
+    assert_eq!(all.len(), 2);
 }

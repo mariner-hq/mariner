@@ -11,6 +11,8 @@ use crate::domain::ItemId;
 use crate::models::media_item;
 use crate::models::media_metadata::MediaMetadata;
 use crate::models::metadata_override::{self, ApplyOverride, MetadataOverride};
+use crate::parental::ContentRestriction;
+use crate::services::parental::assert_item_viewable;
 use crate::services::ServiceError;
 use sqlx::SqlitePool;
 
@@ -40,8 +42,14 @@ impl OverrideService {
 
     /// Read the provider row and all override rows for an item.
     ///
-    /// Returns `ModelError::MediaItemNotFound` for a nonexistent item.
-    pub async fn get(&self, item_id: ItemId) -> Result<OverrideDetail, ServiceError> {
+    /// Returns `ModelError::MediaItemNotFound` for a nonexistent (or, with a
+    /// `restriction`, MAR-034-restricted) item.
+    pub async fn get(
+        &self,
+        item_id: ItemId,
+        restriction: Option<&ContentRestriction>,
+    ) -> Result<OverrideDetail, ServiceError> {
+        assert_item_viewable(&self.pool, restriction, item_id).await?;
         media_item::find_by_id(&self.pool, item_id).await?;
 
         let (provider, overrides) = tokio::try_join!(
@@ -57,15 +65,17 @@ impl OverrideService {
 
     /// Apply (create or update) a manual override for one field.
     ///
-    /// Returns `ModelError::MediaItemNotFound` for a nonexistent item, and
-    /// `InvalidFieldName` / `InvalidFieldValue` (422) for an unsupported
-    /// field or a malformed value.
+    /// Returns `ModelError::MediaItemNotFound` for a nonexistent (or, with a
+    /// `restriction`, MAR-034-restricted) item, and `InvalidFieldName` /
+    /// `InvalidFieldValue` (422) for an unsupported field or a malformed value.
     pub async fn apply(
         &self,
         item_id: ItemId,
         field_name: &str,
         value: &str,
+        restriction: Option<&ContentRestriction>,
     ) -> Result<MetadataOverride, ServiceError> {
+        assert_item_viewable(&self.pool, restriction, item_id).await?;
         media_item::find_by_id(&self.pool, item_id).await?;
 
         let override_row = metadata_override::apply_override(
@@ -89,9 +99,16 @@ impl OverrideService {
     /// Clear (revert) a manual override for one field, falling back to the
     /// provider value. Idempotent.
     ///
-    /// Returns `ModelError::MediaItemNotFound` for a nonexistent item, and
-    /// `InvalidFieldName` (422) for an unsupported field.
-    pub async fn clear(&self, item_id: ItemId, field_name: &str) -> Result<(), ServiceError> {
+    /// Returns `ModelError::MediaItemNotFound` for a nonexistent (or, with a
+    /// `restriction`, MAR-034-restricted) item, and `InvalidFieldName` (422)
+    /// for an unsupported field.
+    pub async fn clear(
+        &self,
+        item_id: ItemId,
+        field_name: &str,
+        restriction: Option<&ContentRestriction>,
+    ) -> Result<(), ServiceError> {
+        assert_item_viewable(&self.pool, restriction, item_id).await?;
         media_item::find_by_id(&self.pool, item_id).await?;
         metadata_override::clear_override(&self.pool, item_id, field_name).await?;
         tracing::info!(

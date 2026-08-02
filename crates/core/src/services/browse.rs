@@ -5,6 +5,7 @@
 //! in every item-returning HTTP handler.
 
 use crate::domain::{GenreId, ItemId, LibraryId, PersonId, UserId};
+use crate::models::error::ModelError;
 use crate::models::favorite;
 use crate::models::genre;
 use crate::models::library;
@@ -15,6 +16,8 @@ use crate::models::technical_info::{
     self, MediaAudioTrack, MediaSubtitleTrack, MediaTechnicalInfo,
 };
 use crate::models::{Genre, MediaItem};
+use crate::parental::ContentRestriction;
+use crate::services::parental::assert_item_viewable;
 use crate::services::playback::PlaybackService;
 use crate::services::ServiceError;
 use sqlx::SqlitePool;
@@ -69,15 +72,17 @@ impl BrowseService {
     ///
     /// Returns `ModelError::LibraryNotFound` if the library does not exist —
     /// the caller maps that to 404 rather than an empty page.
+    /// `restriction` (MAR-034) excludes restricted items at the query layer.
     pub async fn list_library_items(
         &self,
         library_id: LibraryId,
         offset: i64,
         limit: i64,
+        restriction: Option<&ContentRestriction>,
     ) -> Result<PaginatedItemsResult, ServiceError> {
         // Verify the library exists first (404 for a bad id, not an empty list).
         library::find_by_id(&self.pool, library_id).await?;
-        let total = media_item::count_by_library_id(&self.pool, library_id).await?;
+        let total = media_item::count_by_library_id(&self.pool, library_id, restriction).await?;
         let items = media_item::find_by_library_id_paginated(
             &self.pool,
             &media_item::FindPaginated {
@@ -85,6 +90,7 @@ impl BrowseService {
                 offset,
                 limit,
             },
+            restriction,
         )
         .await?;
         let items = self.enrich_batch(items).await?;
@@ -97,14 +103,16 @@ impl BrowseService {
     }
 
     /// List items tagged with a genre, paginated and enriched.
+    /// `restriction` (MAR-034) excludes restricted items at the query layer.
     pub async fn list_genre_items(
         &self,
         genre_id: GenreId,
         offset: i64,
         limit: i64,
+        restriction: Option<&ContentRestriction>,
     ) -> Result<PaginatedItemsResult, ServiceError> {
         genre::find_by_id(&self.pool, genre_id).await?;
-        let total = genre::count_items_by_genre(&self.pool, genre_id).await?;
+        let total = genre::count_items_by_genre(&self.pool, genre_id, restriction).await?;
         let items = media_item::find_by_genre_id_paginated(
             &self.pool,
             &media_item::FindByGenrePaginated {
@@ -112,6 +120,7 @@ impl BrowseService {
                 offset,
                 limit,
             },
+            restriction,
         )
         .await?;
         let items = self.enrich_batch(items).await?;
@@ -124,14 +133,16 @@ impl BrowseService {
     }
 
     /// List items a person is credited in (cast or crew), paginated and enriched.
+    /// `restriction` (MAR-034) excludes restricted items at the query layer.
     pub async fn list_person_items(
         &self,
         person_id: PersonId,
         offset: i64,
         limit: i64,
+        restriction: Option<&ContentRestriction>,
     ) -> Result<PaginatedItemsResult, ServiceError> {
         person::find_by_id(&self.pool, person_id).await?;
-        let total = person::count_items_by_person(&self.pool, person_id).await?;
+        let total = person::count_items_by_person(&self.pool, person_id, restriction).await?;
         let items = media_item::find_by_person_id_paginated(
             &self.pool,
             &media_item::FindByPersonPaginated {
@@ -139,6 +150,7 @@ impl BrowseService {
                 offset,
                 limit,
             },
+            restriction,
         )
         .await?;
         let items = self.enrich_batch(items).await?;
@@ -151,11 +163,31 @@ impl BrowseService {
     }
 
     /// Get a single item with its full enrichment.
-    pub async fn get_item(&self, item_id: ItemId) -> Result<EnrichedItem, ServiceError> {
+    ///
+    /// When a `restriction` is present (MAR-034), an item whose content
+    /// rating is unknown or exceeds the max is reported as not found (404) —
+    /// the restricted user must not even learn the item exists.
+    pub async fn get_item(
+        &self,
+        item_id: ItemId,
+        restriction: Option<&ContentRestriction>,
+    ) -> Result<EnrichedItem, ServiceError> {
         let item = media_item::find_by_id(&self.pool, item_id).await?;
         let mut enriched = self.enrich_batch(vec![item]).await?;
         // The batch is guaranteed to have exactly one element.
-        Ok(enriched.remove(0))
+        let enriched = enriched.remove(0);
+
+        if let Some(restriction) = restriction {
+            let rating = enriched
+                .metadata
+                .as_ref()
+                .and_then(|m| m.content_rating.as_deref());
+            if !restriction.allows(rating) {
+                return Err(ModelError::MediaItemNotFound(item_id.to_string()).into());
+            }
+        }
+
+        Ok(enriched)
     }
 
     /// Load and enrich media items by id, preserving the given id order.
@@ -179,11 +211,14 @@ impl BrowseService {
     ///
     /// Returns `None` when the item exists but has not been probed yet —
     /// absence is a normal state, not an error. A nonexistent item id yields
-    /// `ModelError::MediaItemNotFound` (404).
+    /// `ModelError::MediaItemNotFound` (404). A `restriction` (MAR-034)
+    /// reports restricted items as not found.
     pub async fn get_technical_info(
         &self,
         item_id: ItemId,
+        restriction: Option<&ContentRestriction>,
     ) -> Result<Option<TechnicalInfoDetail>, ServiceError> {
+        assert_item_viewable(&self.pool, restriction, item_id).await?;
         media_item::find_by_id(&self.pool, item_id).await?;
 
         let (summary, audio_tracks, subtitle_tracks) = tokio::try_join!(

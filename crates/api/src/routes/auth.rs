@@ -17,6 +17,7 @@ use axum::extract::State;
 use axum::http::header;
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use mariner_core::models::ModelError;
 use serde::Deserialize;
 use utoipa::ToSchema;
 
@@ -30,6 +31,7 @@ pub fn router() -> Router<crate::AppState> {
         .route("/api/v1/auth/logout", post(logout))
         .route("/api/v1/auth/register", post(register))
         .route("/api/v1/auth/me", get(me))
+        .route("/api/v1/auth/pin-override", post(pin_override))
         .route("/api/v1/auth/oidc/login", get(oidc_login))
         .route("/api/v1/auth/oidc/callback", get(oidc_callback))
 }
@@ -48,6 +50,12 @@ struct RegisterRequest {
     password: String,
     #[serde(default)]
     display_name: Option<String>,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+struct PinOverrideRequest {
+    /// The short numeric PIN set by the admin on this account (MAR-034).
+    pin: String,
 }
 
 // ── Response DTOs ──────────────────────────────────────────────────────────
@@ -216,6 +224,87 @@ async fn register(
 )]
 async fn me(auth: AuthUser) -> Result<Json<dto::UserResponse>, ApiError> {
     Ok(Json(dto::UserResponse::from_user(&auth.user)))
+}
+
+/// Verify the session PIN and lift the account's content restriction for
+/// the remainder of this session (MAR-034).
+///
+/// The PIN is a short numeric credential, separate from the account
+/// password, that a parent can enter on a restricted kid's session to let
+/// them watch one specific thing. It never changes the stored max rating —
+/// the override is session-scoped and dies with the session.
+#[utoipa::path(
+    post,
+    path = "/api/v1/auth/pin-override",
+    responses(
+        (status = 200, description = "Restriction lifted for this session", body = serde_json::Value),
+        (status = 401, description = "Incorrect PIN"),
+        (status = 422, description = "No restriction/PIN configured for this account"),
+        (status = 500, description = "Internal server error"),
+    ),
+    tag = "auth"
+)]
+async fn pin_override(
+    State(state): State<crate::AppState>,
+    auth: AuthUser,
+    Json(req): Json<PinOverrideRequest>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    // Nothing to lift when the session has no active restriction. Uses the
+    // same logic as every other handler (MAR-034) — no duplicated checks.
+    if mariner_core::parental::ContentRestriction::for_session(
+        auth.is_admin(),
+        auth.user.max_content_rating.as_deref(),
+        auth.pin_override_active,
+    )
+    .is_none()
+    {
+        return Err(ApiError::Model(ModelError::InvalidFieldValue {
+            field_name: "pin".into(),
+            message: "this account has no content restriction to lift".into(),
+        }));
+    }
+
+    // Re-read the user fresh to check whether a PIN is configured — the
+    // middleware's AuthUser snapshot excludes PIN state (MAR-034 hot-path
+    // optimisation). One extra query on the rare PIN-override endpoint.
+    let fresh = state.user_service.find_by_id(auth.id()).await?;
+    if fresh.pin_hash.is_none() {
+        return Err(ApiError::Model(ModelError::InvalidFieldValue {
+            field_name: "pin".into(),
+            message: "no PIN configured for this account".into(),
+        }));
+    }
+
+    let check = state.user_service.verify_pin(&fresh, &req.pin).await?;
+    match check {
+        mariner_core::services::PinCheck::Locked {
+            retry_after_seconds,
+        } => {
+            return Err(ApiError::Model(ModelError::PinLocked {
+                retry_after_seconds,
+            }));
+        }
+        mariner_core::services::PinCheck::Invalid => {
+            return Err(ApiError::Model(ModelError::InvalidPin));
+        }
+        mariner_core::services::PinCheck::Valid => {}
+    }
+
+    let expires_at = state
+        .auth_service
+        .activate_pin_override(&auth.session_token)
+        .await?;
+
+    tracing::info!(
+        user_id = %auth.id(),
+        expires_at,
+        "content restriction lifted via PIN for this session"
+    );
+
+    Ok(Json(serde_json::json!({
+        "status": "override_active",
+        "expires_at": expires_at,
+    })))
 }
 
 // ── OIDC Handlers ─────────────────────────────────────────────────────────

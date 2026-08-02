@@ -11,6 +11,7 @@ use axum::extract::{Path, Query, State};
 use axum::routing::get;
 use axum::{Json, Router};
 use mariner_core::domain::GenreId;
+use mariner_core::parental::ContentRestriction;
 use mariner_core::services::{BrowseService, GenreService};
 
 // Used in #[utoipa::path] — not referenced in non-macro Rust code.
@@ -71,10 +72,15 @@ pub async fn list_genres(
 )]
 pub async fn get_genre(
     State(service): State<GenreService>,
-    _auth: AuthUser,
+    auth: AuthUser,
     Path(id): Path<i64>,
 ) -> Result<Json<GenreResponse>, ApiError> {
-    let g = service.get_by_id(GenreId(id)).await?;
+    let restriction = ContentRestriction::for_session(
+        auth.is_admin(),
+        auth.user.max_content_rating.as_deref(),
+        auth.pin_override_active,
+    );
+    let g = service.get_by_id(GenreId(id), restriction.as_ref()).await?;
 
     Ok(Json(GenreResponse::from_genre(&g.genre, g.item_count)))
 }
@@ -100,13 +106,18 @@ pub async fn get_genre(
 )]
 pub async fn get_genre_items(
     State(service): State<BrowseService>,
-    _auth: AuthUser,
+    auth: AuthUser,
     Path(genre_id): Path<i64>,
     Query(params): Query<PaginationParams>,
 ) -> Result<Json<PaginatedItemsResponse>, ApiError> {
     let (offset, limit) = clamp_pagination(params);
+    let restriction = ContentRestriction::for_session(
+        auth.is_admin(),
+        auth.user.max_content_rating.as_deref(),
+        auth.pin_override_active,
+    );
     let result = service
-        .list_genre_items(GenreId(genre_id), offset, limit)
+        .list_genre_items(GenreId(genre_id), offset, limit, restriction.as_ref())
         .await?;
 
     Ok(Json(PaginatedItemsResponse::from_result(result)))

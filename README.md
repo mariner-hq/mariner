@@ -141,7 +141,7 @@ Once the server is running, you can reach these endpoints:
 
 Resource families (full route list in the OpenAPI spec):
 
-- **auth / users** — first-run admin registration, login/logout, user CRUD, per-user library grants, OIDC SSO
+- **auth / users** — first-run admin registration, login/logout, user CRUD, per-user library grants, parental controls (per-user max content rating, PIN override with brute-force lockout), OIDC SSO
 - **libraries / items** — library listing, paginated items, item detail
 - **genres / people** — genre and cast/crew browsing with item counts
 - **search** — title substring search across all libraries

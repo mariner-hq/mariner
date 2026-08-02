@@ -13,6 +13,7 @@ use axum::response::IntoResponse;
 use axum::routing::get;
 use axum::{Json, Router};
 use mariner_core::domain::ItemId;
+use mariner_core::parental::ContentRestriction;
 use mariner_core::services::{BrowseService, PlaybackService, PositionUpdate};
 use serde::Deserialize;
 
@@ -70,6 +71,7 @@ pub async fn update_playback_state(
             ItemId(id),
             body.position_seconds,
             body.duration_seconds,
+            restriction(&auth).as_ref(),
         )
         .await?
     {
@@ -98,7 +100,7 @@ pub async fn get_playback_state(
     Path(id): Path<i64>,
 ) -> Result<Json<PlaybackStateResponse>, ApiError> {
     let state = playback
-        .get_state(auth.id(), ItemId(id))
+        .get_state(auth.id(), ItemId(id), restriction(&auth).as_ref())
         .await?
         .ok_or_else(|| {
             mariner_core::models::ModelError::PlaybackStateNotFound(format!(
@@ -125,7 +127,10 @@ pub async fn get_continue_watching(
     State(browse): State<BrowseService>,
     auth: AuthUser,
 ) -> Result<Json<Vec<ItemResponse>>, ApiError> {
-    let states = playback.continue_watching(auth.id()).await?;
+    let restriction = restriction(&auth);
+    let states = playback
+        .continue_watching(auth.id(), restriction.as_ref())
+        .await?;
     let item_ids: Vec<ItemId> = states.iter().map(|s| s.media_item_id).collect();
     let items = browse.get_items_in_order(item_ids).await?;
     let result: Vec<ItemResponse> = items.iter().map(ItemResponse::from_enriched).collect();
@@ -150,16 +155,26 @@ pub async fn get_continue_watching(
 pub async fn get_next_up(
     State(playback): State<PlaybackService>,
     State(browse): State<BrowseService>,
-    _auth: AuthUser,
+    auth: AuthUser,
     Path(id): Path<i64>,
 ) -> Result<impl axum::response::IntoResponse, ApiError> {
-    match playback.next_up(ItemId(id)).await? {
+    let restriction = restriction(&auth);
+    match playback.next_up(ItemId(id), restriction.as_ref()).await? {
         Some(next) => {
-            let enriched = browse.get_item(next.id).await?;
+            let enriched = browse.get_item(next.id, restriction.as_ref()).await?;
             Ok(Json(ItemResponse::from_enriched(&enriched)).into_response())
         }
         None => Ok(StatusCode::NO_CONTENT.into_response()),
     }
+}
+
+/// The effective content restriction for the authenticated session (MAR-034).
+fn restriction(auth: &AuthUser) -> Option<ContentRestriction> {
+    ContentRestriction::for_session(
+        auth.is_admin(),
+        auth.user.max_content_rating.as_deref(),
+        auth.pin_override_active,
+    )
 }
 
 // ---------------------------------------------------------------------------

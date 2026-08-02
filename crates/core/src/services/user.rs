@@ -6,7 +6,7 @@
 
 use crate::domain::{LibraryId, UserId};
 use crate::models::error::ModelError;
-use crate::models::user::{self, NewUser, User};
+use crate::models::user::{self, NewUser, UpdateUser, User};
 use crate::models::user_library;
 use crate::services::ServiceError;
 use crate::util;
@@ -21,15 +21,48 @@ use sqlx::SqlitePool;
 #[derive(Debug, Clone)]
 pub struct UserService {
     pool: SqlitePool,
+    /// PIN lockout window in seconds (MAR-034 production hardening).
+    pin_lockout_seconds: i64,
 }
 
 /// Minimum password length enforced by [`UserService`] (MAR-032 review).
 pub const MIN_PASSWORD_LENGTH: usize = 8;
 
+/// Consecutive wrong-PIN attempts before the PIN override is locked
+/// (MAR-034 production hardening).
+pub const MAX_PIN_ATTEMPTS: i64 = 5;
+
+/// Default PIN lockout window (seconds) — 5 minutes.
+pub const DEFAULT_PIN_LOCKOUT_SECONDS: i64 = 300;
+
+/// Outcome of a PIN override attempt (MAR-034).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PinCheck {
+    /// Correct PIN — the caller may lift the restriction for the session.
+    Valid,
+    /// Wrong PIN — the caller rejects the request; further attempts allowed.
+    Invalid,
+    /// The PIN is locked after too many failed attempts. Carries the seconds
+    /// the client should wait before retrying.
+    Locked { retry_after_seconds: i64 },
+}
+
 impl UserService {
     /// Create a user service backed by the given pool.
     pub fn new(pool: SqlitePool) -> Self {
-        Self { pool }
+        Self {
+            pool,
+            pin_lockout_seconds: DEFAULT_PIN_LOCKOUT_SECONDS,
+        }
+    }
+
+    /// Create a user service with a custom PIN lockout window — used by tests
+    /// to exercise lock expiry without waiting out the production default.
+    pub fn with_pin_lockout_seconds(pool: SqlitePool, seconds: i64) -> Self {
+        Self {
+            pool,
+            pin_lockout_seconds: seconds.max(1),
+        }
     }
 
     // ------------------------------------------------------------------
@@ -71,6 +104,18 @@ impl UserService {
                     "password must be at least {} characters",
                     MIN_PASSWORD_LENGTH
                 ),
+            }));
+        }
+        Ok(())
+    }
+
+    /// Reject PINs that are not 4–8 ASCII digits (MAR-034 — a short numeric
+    /// PIN, separate from the account password).
+    fn validate_pin(pin: &str) -> Result<(), ServiceError> {
+        if !(4..=8).contains(&pin.len()) || !pin.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(ServiceError::Repository(ModelError::InvalidFieldValue {
+                field_name: "pin".into(),
+                message: "pin must be 4-8 digits".into(),
             }));
         }
         Ok(())
@@ -242,6 +287,126 @@ impl UserService {
 
         tracing::info!(user_id = %id, "user account deleted");
         Ok(())
+    }
+
+    // ------------------------------------------------------------------
+    // Profile + parental controls (MAR-033 / MAR-034)
+    // ------------------------------------------------------------------
+
+    /// Update a user's mutable profile fields and parental-control settings
+    /// (admin-only — the handler verifies the caller's role). Full-replace
+    /// semantics: `None` clears the field, `Some` sets it.
+    ///
+    /// MAR-034 validation:
+    /// - `max_content_rating` must be a known rating string (from the curated
+    ///   table in [`crate::parental`]) — unknown strings are rejected at write
+    ///   time rather than silently disabling/enabling enforcement.
+    /// - `pin` must be 4–8 ASCII digits; it is hashed with Argon2id exactly
+    ///   like a password and stored in `pin_hash` (never in cleartext).
+    pub async fn update_user(
+        &self,
+        id: UserId,
+        display_name: Option<&str>,
+        is_admin: bool,
+        max_content_rating: Option<&str>,
+        pin: Option<&str>,
+    ) -> Result<User, ServiceError> {
+        // Verify the user exists before writing (UserNotFound is a better
+        // error than an UPDATE affecting zero rows).
+        user::find_by_id(&self.pool, id).await?;
+
+        let max_content_rating = match max_content_rating {
+            Some(raw) => {
+                let trimmed = raw.trim();
+                if trimmed.is_empty() {
+                    return Err(ServiceError::Repository(ModelError::InvalidFieldValue {
+                        field_name: "max_content_rating".into(),
+                        message: "max_content_rating must not be empty".into(),
+                    }));
+                }
+                if crate::parental::rating_level(trimmed).is_none() {
+                    let valid = crate::parental::RATING_LEVELS
+                        .iter()
+                        .map(|(rating, _)| *rating)
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    return Err(ServiceError::Repository(ModelError::InvalidFieldValue {
+                        field_name: "max_content_rating".into(),
+                        message: format!(
+                            "unknown content rating: {trimmed} (valid values: {valid})"
+                        ),
+                    }));
+                }
+                Some(trimmed.to_owned())
+            }
+            None => None,
+        };
+
+        if let Some(pin) = pin {
+            Self::validate_pin(pin)?;
+        }
+        let pin_hash = match pin {
+            Some(pin) => Some(Self::hash_password(pin)?),
+            None => None,
+        };
+
+        let user = user::update(
+            &self.pool,
+            &UpdateUser {
+                id,
+                display_name: display_name.map(str::to_owned),
+                is_admin,
+                max_content_rating,
+                pin_hash,
+            },
+        )
+        .await?;
+
+        tracing::info!(user_id = %id, "user profile updated");
+        Ok(user)
+    }
+
+    /// Verify a PIN against the account's stored hash (MAR-034), enforcing
+    /// the per-account lockout: after [`MAX_PIN_ATTEMPTS`] consecutive wrong
+    /// attempts the PIN is locked for `pin_lockout_seconds` (per-account, so
+    /// re-login cannot reset it). A successful entry resets the counter.
+    ///
+    /// The stored hash and failure state are re-read fresh inside the call so
+    /// the lockout decision reflects the latest attempts, not the request's
+    /// snapshot. `Ok(PinCheck::Invalid)` when the account has no PIN
+    /// configured (the caller distinguishes via `user.pin_hash`).
+    pub async fn verify_pin(&self, user: &User, pin: &str) -> Result<PinCheck, ServiceError> {
+        let now = util::now_secs()?;
+        let fresh = user::find_by_id(&self.pool, user.id).await?;
+
+        if let Some(until) = fresh.pin_locked_until {
+            if until > now {
+                return Ok(PinCheck::Locked {
+                    retry_after_seconds: until - now,
+                });
+            }
+            // Lock expired — clear it and start a fresh attempt window.
+            user::clear_pin_failures(&self.pool, fresh.id).await?;
+        }
+
+        let Some(hash) = fresh.pin_hash.as_deref() else {
+            return Ok(PinCheck::Invalid);
+        };
+
+        if Self::verify_password(pin, hash)? {
+            user::clear_pin_failures(&self.pool, fresh.id).await?;
+            return Ok(PinCheck::Valid);
+        }
+
+        let attempts = user::record_pin_failure(&self.pool, fresh.id).await?;
+        if attempts >= MAX_PIN_ATTEMPTS {
+            user::set_pin_locked(&self.pool, fresh.id, Some(now + self.pin_lockout_seconds))
+                .await?;
+            return Ok(PinCheck::Locked {
+                retry_after_seconds: self.pin_lockout_seconds,
+            });
+        }
+        Ok(PinCheck::Invalid)
     }
 
     // ------------------------------------------------------------------
@@ -575,5 +740,313 @@ mod tests {
             err,
             ServiceError::Repository(ModelError::UserNotFound(_))
         ));
+    }
+
+    // ------------------------------------------------------------------
+    // Profile update + parental controls (MAR-034)
+    // ------------------------------------------------------------------
+
+    #[tokio::test]
+    async fn update_user_sets_restriction_and_pin() {
+        let pool = test_support::test_pool().await;
+        let svc = UserService::new(pool.clone());
+
+        svc.register_first_admin("admin", "password", None)
+            .await
+            .expect("register");
+        let user = svc
+            .create_user("kid", "kidpass1", None, false)
+            .await
+            .expect("create kid");
+
+        let updated = svc
+            .update_user(user.id, None, false, Some("PG-13"), Some("1234"))
+            .await
+            .expect("update should succeed");
+
+        assert_eq!(updated.max_content_rating.as_deref(), Some("PG-13"));
+        assert!(
+            updated.pin_hash.is_some(),
+            "pin should be stored as a hash, not cleartext"
+        );
+        assert_ne!(
+            updated.pin_hash.as_deref(),
+            Some("1234"),
+            "pin must never be stored in cleartext"
+        );
+
+        // Round-trips through the DB.
+        let fetched = svc.find_by_id(user.id).await.expect("fetch");
+        assert_eq!(fetched.max_content_rating.as_deref(), Some("PG-13"));
+        assert_eq!(fetched.pin_hash, updated.pin_hash);
+    }
+
+    #[tokio::test]
+    async fn update_user_clears_restriction_and_pin() {
+        let pool = test_support::test_pool().await;
+        let svc = UserService::new(pool.clone());
+
+        svc.register_first_admin("admin", "password", None)
+            .await
+            .expect("register");
+        let user = svc
+            .create_user("kid", "kidpass1", None, false)
+            .await
+            .expect("create kid");
+
+        svc.update_user(user.id, None, false, Some("PG"), Some("1234"))
+            .await
+            .expect("set restriction");
+
+        let cleared = svc
+            .update_user(user.id, None, false, None, None)
+            .await
+            .expect("clear restriction");
+        assert_eq!(cleared.max_content_rating, None);
+        assert_eq!(cleared.pin_hash, None);
+    }
+
+    #[tokio::test]
+    async fn update_user_rejects_unknown_max_rating() {
+        let pool = test_support::test_pool().await;
+        let svc = UserService::new(pool);
+
+        svc.register_first_admin("admin", "password", None)
+            .await
+            .expect("register");
+        let user = svc
+            .create_user("kid", "kidpass1", None, false)
+            .await
+            .expect("create kid");
+
+        let err = svc
+            .update_user(user.id, None, false, Some("FSK 16"), None)
+            .await
+            .expect_err("unknown rating should be rejected");
+        assert!(
+            matches!(
+                &err,
+                ServiceError::Repository(ModelError::InvalidFieldValue {
+                    field_name,
+                    ..
+                }) if field_name == "max_content_rating"
+            ),
+            "expected InvalidFieldValue on max_content_rating, got {err:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn update_user_rejects_invalid_pin() {
+        let pool = test_support::test_pool().await;
+        let svc = UserService::new(pool);
+
+        svc.register_first_admin("admin", "password", None)
+            .await
+            .expect("register");
+        let user = svc
+            .create_user("kid", "kidpass1", None, false)
+            .await
+            .expect("create kid");
+
+        for bad in ["123", "123456789", "12ab", ""] {
+            let err = svc
+                .update_user(user.id, None, false, None, Some(bad))
+                .await
+                .expect_err("invalid pin should be rejected");
+            assert!(
+                matches!(
+                    &err,
+                    ServiceError::Repository(ModelError::InvalidFieldValue { field_name, .. })
+                        if field_name == "pin"
+                ),
+                "expected InvalidFieldValue on pin for {bad:?}, got {err:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn update_user_nonexistent_returns_not_found() {
+        let pool = test_support::test_pool().await;
+        let svc = UserService::new(pool);
+
+        let err = svc
+            .update_user(crate::domain::UserId(99999), None, false, None, None)
+            .await
+            .expect_err("should fail");
+        assert!(matches!(
+            err,
+            ServiceError::Repository(ModelError::UserNotFound(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn verify_pin_accepts_correct_pin() {
+        let pool = test_support::test_pool().await;
+        let svc = UserService::new(pool);
+
+        svc.register_first_admin("admin", "password", None)
+            .await
+            .expect("register");
+        let user = svc
+            .create_user("kid", "kidpass1", None, false)
+            .await
+            .expect("create kid");
+        svc.update_user(user.id, None, false, Some("PG"), Some("4321"))
+            .await
+            .expect("set pin");
+        let fetched = svc.find_by_id(user.id).await.expect("fetch");
+
+        assert_eq!(
+            svc.verify_pin(&fetched, "4321").await.expect("verify"),
+            PinCheck::Valid
+        );
+        assert_eq!(
+            svc.verify_pin(&fetched, "9999").await.expect("verify"),
+            PinCheck::Invalid
+        );
+    }
+
+    #[tokio::test]
+    async fn verify_pin_without_configured_pin_returns_invalid() {
+        let pool = test_support::test_pool().await;
+        let svc = UserService::new(pool);
+
+        svc.register_first_admin("admin", "password", None)
+            .await
+            .expect("register");
+        let user = svc
+            .create_user("kid", "kidpass1", None, false)
+            .await
+            .expect("create kid");
+
+        assert_eq!(
+            svc.verify_pin(&user, "1234").await.expect("verify"),
+            PinCheck::Invalid
+        );
+    }
+
+    #[tokio::test]
+    async fn repeated_wrong_pins_lock_the_override() {
+        let pool = test_support::test_pool().await;
+        let svc = UserService::with_pin_lockout_seconds(pool, 3600);
+
+        svc.register_first_admin("admin", "password", None)
+            .await
+            .expect("register");
+        let user = svc
+            .create_user("kid", "kidpass1", None, false)
+            .await
+            .expect("create kid");
+        svc.update_user(user.id, None, false, Some("PG"), Some("1234"))
+            .await
+            .expect("set pin");
+        let fetched = svc.find_by_id(user.id).await.expect("fetch");
+
+        // MAX_PIN_ATTEMPTS - 1 wrong attempts: still Invalid, not locked.
+        for _ in 0..MAX_PIN_ATTEMPTS - 1 {
+            assert_eq!(
+                svc.verify_pin(&fetched, "0000").await.expect("wrong pin"),
+                PinCheck::Invalid
+            );
+        }
+
+        // The final wrong attempt crosses the threshold → locked.
+        let locked = svc.verify_pin(&fetched, "0000").await.expect("lock");
+        assert!(
+            matches!(locked, PinCheck::Locked { retry_after_seconds } if retry_after_seconds == 3600),
+            "expected Locked with the configured window, got {locked:?}"
+        );
+
+        // Even the correct PIN is rejected while locked.
+        assert!(
+            matches!(
+                svc.verify_pin(&fetched, "1234")
+                    .await
+                    .expect("while locked"),
+                PinCheck::Locked { .. }
+            ),
+            "correct PIN must not work while the override is locked"
+        );
+    }
+
+    #[tokio::test]
+    async fn successful_pin_resets_the_failure_counter() {
+        let pool = test_support::test_pool().await;
+        let svc = UserService::new(pool);
+
+        svc.register_first_admin("admin", "password", None)
+            .await
+            .expect("register");
+        let user = svc
+            .create_user("kid", "kidpass1", None, false)
+            .await
+            .expect("create kid");
+        svc.update_user(user.id, None, false, Some("PG"), Some("1234"))
+            .await
+            .expect("set pin");
+        let fetched = svc.find_by_id(user.id).await.expect("fetch");
+
+        // Two wrong attempts, then a correct one — the counter must reset.
+        assert_eq!(
+            svc.verify_pin(&fetched, "0000").await.expect("wrong"),
+            PinCheck::Invalid
+        );
+        assert_eq!(
+            svc.verify_pin(&fetched, "0000").await.expect("wrong"),
+            PinCheck::Invalid
+        );
+        assert_eq!(
+            svc.verify_pin(&fetched, "1234").await.expect("correct"),
+            PinCheck::Valid
+        );
+
+        let fresh = svc.find_by_id(user.id).await.expect("fetch");
+        assert_eq!(
+            fresh.pin_failed_attempts, 0,
+            "counter must reset on success"
+        );
+        assert_eq!(fresh.pin_locked_until, None);
+    }
+
+    #[tokio::test]
+    async fn pin_lock_expires_after_the_window() {
+        let pool = test_support::test_pool().await;
+        // 2-second window: the lock-set and the "still locked" assertion can
+        // land on different whole-second boundaries (now_secs truncates), so
+        // a 1-second window would race that assertion.
+        let svc = UserService::with_pin_lockout_seconds(pool, 2);
+
+        svc.register_first_admin("admin", "password", None)
+            .await
+            .expect("register");
+        let user = svc
+            .create_user("kid", "kidpass1", None, false)
+            .await
+            .expect("create kid");
+        svc.update_user(user.id, None, false, Some("PG"), Some("1234"))
+            .await
+            .expect("set pin");
+        let fetched = svc.find_by_id(user.id).await.expect("fetch");
+
+        for _ in 0..MAX_PIN_ATTEMPTS {
+            let _ = svc.verify_pin(&fetched, "0000").await.expect("wrong");
+        }
+        assert!(
+            matches!(
+                svc.verify_pin(&fetched, "1234").await.expect("locked"),
+                PinCheck::Locked { .. }
+            ),
+            "PIN should be locked right after the threshold"
+        );
+
+        // Wait out the window, then the correct PIN works again.
+        tokio::time::sleep(std::time::Duration::from_millis(2100)).await;
+        assert_eq!(
+            svc.verify_pin(&fetched, "1234")
+                .await
+                .expect("after expiry"),
+            PinCheck::Valid,
+            "an expired lock must be cleared and allow entry again"
+        );
     }
 }

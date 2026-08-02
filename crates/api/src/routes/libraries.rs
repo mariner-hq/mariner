@@ -11,6 +11,7 @@ use axum::extract::{Path, Query, State};
 use axum::routing::get;
 use axum::{Json, Router};
 use mariner_core::domain::LibraryId;
+use mariner_core::parental::ContentRestriction;
 use mariner_core::services::{BrowseService, LibraryService};
 
 // Used in #[utoipa::path] — not referenced in non-macro Rust code.
@@ -76,10 +77,17 @@ pub async fn list_libraries(
 )]
 pub async fn get_library(
     State(service): State<LibraryService>,
-    _auth: AuthUser,
+    auth: AuthUser,
     Path(id): Path<i64>,
 ) -> Result<Json<LibraryResponse>, ApiError> {
-    let lib = service.get_by_id(LibraryId(id)).await?;
+    let restriction = ContentRestriction::for_session(
+        auth.is_admin(),
+        auth.user.max_content_rating.as_deref(),
+        auth.pin_override_active,
+    );
+    let lib = service
+        .get_by_id(LibraryId(id), restriction.as_ref())
+        .await?;
 
     Ok(Json(LibraryResponse::from_library(
         &lib.library,
@@ -108,13 +116,18 @@ pub async fn get_library(
 )]
 pub async fn get_library_items(
     State(service): State<BrowseService>,
-    _auth: AuthUser,
+    auth: AuthUser,
     Path(library_id): Path<i64>,
     Query(params): Query<PaginationParams>,
 ) -> Result<Json<PaginatedItemsResponse>, ApiError> {
     let (offset, limit) = clamp_pagination(params);
+    let restriction = ContentRestriction::for_session(
+        auth.is_admin(),
+        auth.user.max_content_rating.as_deref(),
+        auth.pin_override_active,
+    );
     let result = service
-        .list_library_items(LibraryId(library_id), offset, limit)
+        .list_library_items(LibraryId(library_id), offset, limit, restriction.as_ref())
         .await?;
 
     Ok(Json(PaginatedItemsResponse::from_result(result)))

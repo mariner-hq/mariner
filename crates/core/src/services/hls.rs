@@ -9,7 +9,10 @@
 
 use crate::domain::ItemId;
 use crate::hls::{self, HlsError, RenditionTier};
+use crate::models::error::ModelError;
 use crate::models::technical_info;
+use crate::parental::ContentRestriction;
+use crate::services::parental::assert_item_viewable;
 use crate::services::transcode::{audio_encoder_for, nvenc_video_encoder_for, video_encoder_for};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -40,6 +43,10 @@ pub enum HlsServiceError {
     /// The underlying HLS/ffmpeg layer returned an error.
     #[error(transparent)]
     Hls(#[from] HlsError),
+
+    /// The media item does not exist (or is restricted — MAR-034).
+    #[error("media item not found: {0}")]
+    ItemNotFound(String),
 
     /// The item was not found or a database error occurred.
     #[error("database error: {0}")]
@@ -114,13 +121,23 @@ impl HlsService {
     ///
     /// Returns [`HlsSessionInfo`] immediately — ffmpeg runs in the background.
     /// The caller should NOT await the handle; it is stored in-memory for
-    /// cleanup/lifecycle management.
+    /// cleanup/lifecycle management. A `restriction` (MAR-034) rejects
+    /// restricted items (defense in depth — the streaming handler already
+    /// checks via `resolve_metadata`).
     pub async fn start_session(
         &self,
         pool: &sqlx::SqlitePool,
         item_id: ItemId,
         file_path: &Path,
+        restriction: Option<&ContentRestriction>,
     ) -> Result<HlsSessionInfo, HlsServiceError> {
+        assert_item_viewable(pool, restriction, item_id)
+            .await
+            .map_err(|e| match e {
+                ModelError::MediaItemNotFound(_) => HlsServiceError::ItemNotFound(e.to_string()),
+                other => HlsServiceError::Database(other.to_string()),
+            })?;
+
         // Fetch technical info for resolution and codec data.
         let tech_info = technical_info::find_optional_by_media_item_id(pool, item_id)
             .await
