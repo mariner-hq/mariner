@@ -4,6 +4,7 @@
 //! future schema changes don't become API-breaking changes.
 
 use crate::error::ApiError;
+use crate::middleware::AuthUser;
 use crate::routes::dto::{LibraryResponse, PaginatedItemsResponse};
 use crate::routes::pagination::clamp_pagination;
 use axum::extract::{Path, Query, State};
@@ -48,6 +49,7 @@ pub fn router() -> Router<crate::AppState> {
 )]
 pub async fn list_libraries(
     State(service): State<LibraryService>,
+    _auth: AuthUser,
 ) -> Result<Json<Vec<LibraryResponse>>, ApiError> {
     let libraries = service.list_all().await?;
 
@@ -74,6 +76,7 @@ pub async fn list_libraries(
 )]
 pub async fn get_library(
     State(service): State<LibraryService>,
+    _auth: AuthUser,
     Path(id): Path<i64>,
 ) -> Result<Json<LibraryResponse>, ApiError> {
     let lib = service.get_by_id(LibraryId(id)).await?;
@@ -105,6 +108,7 @@ pub async fn get_library(
 )]
 pub async fn get_library_items(
     State(service): State<BrowseService>,
+    _auth: AuthUser,
     Path(library_id): Path<i64>,
     Query(params): Query<PaginationParams>,
 ) -> Result<Json<PaginatedItemsResponse>, ApiError> {
@@ -124,10 +128,9 @@ pub async fn get_library_items(
 mod tests {
     use super::*;
     use crate::routes::pagination::{DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT};
+    use crate::test_helpers::authenticated_test_state;
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
-    use axum::routing::get;
-    use axum::Router;
     use http_body_util::BodyExt;
     use mariner_core::domain::ItemId;
     use mariner_core::models::library::{insert, Library, LibraryType, NewLibrary};
@@ -136,14 +139,6 @@ mod tests {
     use mariner_core::test_support::{now_secs, test_pool};
     use sqlx::SqlitePool;
     use tower::util::ServiceExt;
-
-    fn test_router(pool: SqlitePool) -> Router {
-        Router::new()
-            .route("/libraries", get(list_libraries))
-            .route("/libraries/:id", get(get_library))
-            .route("/libraries/:id/items", get(get_library_items))
-            .with_state(crate::AppState::new(pool))
-    }
 
     async fn seed_library(pool: &SqlitePool, name: &str, type_: LibraryType) -> Library {
         let t = now_secs();
@@ -226,15 +221,28 @@ mod tests {
     #[tokio::test]
     async fn list_libraries_returns_all_libraries() {
         let pool = test_pool().await;
-        let app = test_router(pool.clone());
 
         seed_library(&pool, "Movies", LibraryType::Movie).await;
         seed_library(&pool, "TV Shows", LibraryType::Tv).await;
 
+        let state = crate::AppState::new(pool, None);
+        let user = state
+            .user_service
+            .register_first_admin("admin", "password", None)
+            .await
+            .expect("register admin");
+        let token = state
+            .auth_service
+            .create_session(user.id)
+            .await
+            .expect("create session");
+        let app = router().with_state(state);
+
         let res = app
             .oneshot(
                 Request::builder()
-                    .uri("/libraries")
+                    .uri("/api/v1/libraries")
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -253,13 +261,14 @@ mod tests {
 
     #[tokio::test]
     async fn list_libraries_returns_empty_array_when_none() {
-        let pool = test_pool().await;
-        let app = test_router(pool);
+        let (state, token) = authenticated_test_state().await;
+        let app = router().with_state(state);
 
         let res = app
             .oneshot(
                 Request::builder()
-                    .uri("/libraries")
+                    .uri("/api/v1/libraries")
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -274,14 +283,27 @@ mod tests {
     #[tokio::test]
     async fn get_library_returns_library_by_id() {
         let pool = test_pool().await;
-        let app = test_router(pool.clone());
 
         let lib = seed_library(&pool, "Movies", LibraryType::Movie).await;
+
+        let state = crate::AppState::new(pool, None);
+        let user = state
+            .user_service
+            .register_first_admin("admin", "password", None)
+            .await
+            .expect("register admin");
+        let token = state
+            .auth_service
+            .create_session(user.id)
+            .await
+            .expect("create session");
+        let app = router().with_state(state);
 
         let res = app
             .oneshot(
                 Request::builder()
-                    .uri(format!("/libraries/{}", lib.id))
+                    .uri(format!("/api/v1/libraries/{}", lib.id))
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -298,13 +320,14 @@ mod tests {
 
     #[tokio::test]
     async fn get_library_returns_404_for_nonexistent_id() {
-        let pool = test_pool().await;
-        let app = test_router(pool);
+        let (state, token) = authenticated_test_state().await;
+        let app = router().with_state(state);
 
         let res = app
             .oneshot(
                 Request::builder()
-                    .uri("/libraries/9999")
+                    .uri("/api/v1/libraries/9999")
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -320,7 +343,6 @@ mod tests {
     #[tokio::test]
     async fn library_items_returns_paginated_items_with_metadata() {
         let pool = test_pool().await;
-        let app = test_router(pool.clone());
 
         let lib = seed_library(&pool, "Movies", LibraryType::Movie).await;
 
@@ -336,10 +358,27 @@ mod tests {
             seed_metadata(&pool, item.id, &format!("Movie {}", i), Some(2020 + i)).await;
         }
 
+        let state = crate::AppState::new(pool, None);
+        let user = state
+            .user_service
+            .register_first_admin("admin", "password", None)
+            .await
+            .expect("register admin");
+        let token = state
+            .auth_service
+            .create_session(user.id)
+            .await
+            .expect("create session");
+        let app = router().with_state(state);
+
         let res = app
             .oneshot(
                 Request::builder()
-                    .uri(format!("/libraries/{}/items?offset=0&limit=2", lib.id))
+                    .uri(format!(
+                        "/api/v1/libraries/{}/items?offset=0&limit=2",
+                        lib.id
+                    ))
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -366,7 +405,6 @@ mod tests {
     #[tokio::test]
     async fn library_items_paginates_past_boundary() {
         let pool = test_pool().await;
-        let app = test_router(pool.clone());
 
         let lib = seed_library(&pool, "Music", LibraryType::Music).await;
 
@@ -382,11 +420,28 @@ mod tests {
             seed_metadata(&pool, item.id, &format!("Track {}", i), Some(2020)).await;
         }
 
+        let state = crate::AppState::new(pool, None);
+        let user = state
+            .user_service
+            .register_first_admin("admin", "password", None)
+            .await
+            .expect("register admin");
+        let token = state
+            .auth_service
+            .create_session(user.id)
+            .await
+            .expect("create session");
+        let app = router().with_state(state);
+
         // Get page 2 (offset=3, limit=2).
         let res = app
             .oneshot(
                 Request::builder()
-                    .uri(format!("/libraries/{}/items?offset=3&limit=2", lib.id))
+                    .uri(format!(
+                        "/api/v1/libraries/{}/items?offset=3&limit=2",
+                        lib.id
+                    ))
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -406,16 +461,32 @@ mod tests {
     #[tokio::test]
     async fn library_items_offset_exceeds_total_returns_empty_items() {
         let pool = test_pool().await;
-        let app = test_router(pool.clone());
 
         let lib = seed_library(&pool, "Movies", LibraryType::Movie).await;
         seed_item(&pool, lib.id, "/movies/one.mkv", 1_000_000).await;
+
+        let state = crate::AppState::new(pool, None);
+        let user = state
+            .user_service
+            .register_first_admin("admin", "password", None)
+            .await
+            .expect("register admin");
+        let token = state
+            .auth_service
+            .create_session(user.id)
+            .await
+            .expect("create session");
+        let app = router().with_state(state);
 
         // offset=100 for a library with 1 item.
         let res = app
             .oneshot(
                 Request::builder()
-                    .uri(format!("/libraries/{}/items?offset=100&limit=10", lib.id))
+                    .uri(format!(
+                        "/api/v1/libraries/{}/items?offset=100&limit=10",
+                        lib.id
+                    ))
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -430,13 +501,14 @@ mod tests {
 
     #[tokio::test]
     async fn library_items_returns_404_for_nonexistent_library() {
-        let pool = test_pool().await;
-        let app = test_router(pool);
+        let (state, token) = authenticated_test_state().await;
+        let app = router().with_state(state);
 
         let res = app
             .oneshot(
                 Request::builder()
-                    .uri("/libraries/9999/items")
+                    .uri("/api/v1/libraries/9999/items")
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -451,7 +523,6 @@ mod tests {
     #[tokio::test]
     async fn library_items_default_pagination_is_sane() {
         let pool = test_pool().await;
-        let app = test_router(pool.clone());
 
         let lib = seed_library(&pool, "Movies", LibraryType::Movie).await;
 
@@ -467,11 +538,25 @@ mod tests {
             seed_metadata(&pool, item.id, &format!("Movie {}", i), Some(2020)).await;
         }
 
+        let state = crate::AppState::new(pool, None);
+        let user = state
+            .user_service
+            .register_first_admin("admin", "password", None)
+            .await
+            .expect("register admin");
+        let token = state
+            .auth_service
+            .create_session(user.id)
+            .await
+            .expect("create session");
+        let app = router().with_state(state);
+
         // No pagination params — use defaults.
         let res = app
             .oneshot(
                 Request::builder()
-                    .uri(format!("/libraries/{}/items", lib.id))
+                    .uri(format!("/api/v1/libraries/{}/items", lib.id))
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -488,16 +573,32 @@ mod tests {
     #[tokio::test]
     async fn item_response_includes_effective_metadata() {
         let pool = test_pool().await;
-        let app = test_router(pool.clone());
 
         let lib = seed_library(&pool, "Movies", LibraryType::Movie).await;
         let item = seed_item(&pool, lib.id, "/movies/test.mkv", 1_000_000).await;
         seed_metadata(&pool, item.id, "Example Title", Some(2010)).await;
 
+        let state = crate::AppState::new(pool, None);
+        let user = state
+            .user_service
+            .register_first_admin("admin", "password", None)
+            .await
+            .expect("register admin");
+        let token = state
+            .auth_service
+            .create_session(user.id)
+            .await
+            .expect("create session");
+        let app = router().with_state(state);
+
         let res = app
             .oneshot(
                 Request::builder()
-                    .uri(format!("/libraries/{}/items?offset=0&limit=10", lib.id))
+                    .uri(format!(
+                        "/api/v1/libraries/{}/items?offset=0&limit=10",
+                        lib.id
+                    ))
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -523,15 +624,28 @@ mod tests {
     #[tokio::test]
     async fn item_response_without_metadata_has_null_title() {
         let pool = test_pool().await;
-        let app = test_router(pool.clone());
 
         let lib = seed_library(&pool, "Movies", LibraryType::Movie).await;
         seed_item(&pool, lib.id, "/movies/no_meta.mkv", 1_000_000).await;
 
+        let state = crate::AppState::new(pool, None);
+        let user = state
+            .user_service
+            .register_first_admin("admin", "password", None)
+            .await
+            .expect("register admin");
+        let token = state
+            .auth_service
+            .create_session(user.id)
+            .await
+            .expect("create session");
+        let app = router().with_state(state);
+
         let res = app
             .oneshot(
                 Request::builder()
-                    .uri(format!("/libraries/{}/items", lib.id))
+                    .uri(format!("/api/v1/libraries/{}/items", lib.id))
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )

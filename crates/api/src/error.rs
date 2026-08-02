@@ -191,6 +191,9 @@ impl IntoResponse for ApiError {
                 ModelError::InvalidModel(_) => {
                     (StatusCode::UNPROCESSABLE_ENTITY, "unprocessable_entity")
                 }
+                ModelError::InvalidCredentials => (StatusCode::UNAUTHORIZED, "unauthorized"),
+                ModelError::RegistrationClosed => (StatusCode::FORBIDDEN, "forbidden"),
+                ModelError::InsufficientPermissions => (StatusCode::FORBIDDEN, "forbidden"),
                 ModelError::DatabaseError(_) => {
                     (StatusCode::INTERNAL_SERVER_ERROR, "internal_server_error")
                 }

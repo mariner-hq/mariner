@@ -20,7 +20,11 @@
 
 pub mod error;
 pub mod events;
+pub mod middleware;
 pub mod routes;
+
+#[cfg(test)]
+pub mod test_helpers;
 
 use crate::error::ErrorBody;
 use crate::events::LoggingSubscriber;
@@ -29,9 +33,10 @@ use axum::http::{Request, Response};
 use axum::Router;
 use mariner_core::events::EventBus;
 use mariner_core::services::{
-    BrowseService, CollectionService, EnrichmentService, FavoriteService, GenreService, HlsService,
-    LibraryService, MusicService, OverrideService, PersonService, PlaybackService, SearchService,
-    ShowService, SmartPlaylistService, StreamService, SubtitleService, TranscodeService,
+    AuthService, BrowseService, CollectionService, EnrichmentService, FavoriteService,
+    GenreService, HlsService, LibraryService, MusicService, OverrideService, PersonService,
+    PlaybackService, SearchService, ShowService, SmartPlaylistService, StreamService,
+    SubtitleService, TranscodeService, UserService,
 };
 use sqlx::SqlitePool;
 use std::net::SocketAddr;
@@ -210,6 +215,10 @@ pub struct AppState {
     pub music_service: MusicService,
     /// Playback resume state (MAR-025): positions, continue-watching, next-up.
     pub playback_service: PlaybackService,
+    /// Authentication session management (MAR-032): login, logout, session validation.
+    pub auth_service: AuthService,
+    /// User account management (MAR-032/033): CRUD, password hashing, library grants.
+    pub user_service: UserService,
     /// Direct-play streaming (MAR-027): item lookup, content-type, range parsing.
     pub stream_service: StreamService,
     /// Software transcoding (MAR-028): capability decision, ffmpeg orchestration.
@@ -230,11 +239,17 @@ impl AppState {
     /// Build application state from a connection pool. Each service holds a
     /// pool clone — `SqlitePool` is cheap to clone (internally an Arc).
     ///
+    /// `session_expiry_seconds` configures the auth session lifetime.
+    /// Pass `None` to use the default (72 hours).
+    ///
     /// Detects NVENC availability at startup (~1s) — the result is cached
     /// in `TranscodeService` for the lifetime of the server.
-    pub fn new(pool: SqlitePool) -> Self {
+    pub fn new(pool: SqlitePool, session_expiry_seconds: Option<i64>) -> Self {
         let mut events = EventBus::new();
         events.subscribe(LoggingSubscriber);
+
+        let expiry = session_expiry_seconds
+            .unwrap_or(mariner_core::services::auth::DEFAULT_SESSION_EXPIRY_SECONDS);
 
         Self {
             browse_service: BrowseService::new(pool.clone()),
@@ -249,6 +264,8 @@ impl AppState {
             show_service: ShowService::new(pool.clone()),
             music_service: MusicService::new(pool.clone()),
             playback_service: PlaybackService::new(pool.clone()),
+            auth_service: AuthService::with_expiry(pool.clone(), expiry),
+            user_service: UserService::new(pool.clone()),
             stream_service: StreamService::new(pool.clone()),
             transcode_service: TranscodeService::with_default_runner(),
             subtitle_service: SubtitleService::new(pool.clone()),
@@ -369,6 +386,18 @@ impl axum::extract::FromRef<AppState> for MusicService {
 impl axum::extract::FromRef<AppState> for PlaybackService {
     fn from_ref(state: &AppState) -> Self {
         state.playback_service.clone()
+    }
+}
+
+impl axum::extract::FromRef<AppState> for AuthService {
+    fn from_ref(state: &AppState) -> Self {
+        state.auth_service.clone()
+    }
+}
+
+impl axum::extract::FromRef<AppState> for UserService {
+    fn from_ref(state: &AppState) -> Self {
+        state.user_service.clone()
     }
 }
 
@@ -529,7 +558,7 @@ mod tests {
             .connect_with(SqliteConnectOptions::new().filename(":memory:"))
             .await
             .expect("in-memory pool creation");
-        AppState::new(pool)
+        AppState::new(pool, None)
     }
 
     async fn body_text(response: axum::response::Response) -> String {
@@ -546,6 +575,38 @@ mod tests {
             1,
             "AppState::new must register the logging subscriber (ADR-025)"
         );
+    }
+
+    /// Prove that content endpoints reject requests without a session (MAR-032).
+    #[tokio::test]
+    async fn content_endpoints_reject_unauthenticated_requests() {
+        let (state, _token) = crate::test_helpers::authenticated_test_state().await;
+        let app = create_router(state);
+
+        // Sample of critical content endpoints — each must return 401.
+        let endpoints: &[(&str, &str)] = &[
+            ("GET", "/api/v1/libraries"),
+            ("GET", "/api/v1/items/1"),
+            ("GET", "/api/v1/genres"),
+            ("GET", "/api/v1/search?q=test"),
+            ("GET", "/api/v1/continue-watching"),
+            ("GET", "/api/v1/users"),
+            ("POST", "/api/v1/auth/logout"),
+        ];
+
+        for &(method, uri) in endpoints {
+            let req = Request::builder()
+                .method(method)
+                .uri(uri)
+                .body(Body::empty())
+                .unwrap();
+            let res = app.clone().oneshot(req).await.unwrap();
+            assert_eq!(
+                res.status(),
+                StatusCode::UNAUTHORIZED,
+                "{method} {uri} should reject unauthenticated requests"
+            );
+        }
     }
 
     #[tokio::test]

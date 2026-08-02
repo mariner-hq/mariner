@@ -1,0 +1,160 @@
+//! Authentication middleware — protects endpoints that require a logged-in user.
+//!
+//! Handlers extract [`AuthUser`] via `FromRequestParts`. If no valid session is
+//! present, the request is rejected with 401.
+//!
+//! The session token is read from a cookie (`mariner_session`). Server-side
+//! sessions are the design choice — simpler to revoke/audit than stateless JWTs
+//! for a self-hosted, single-instance server (MAR-032).
+
+use async_trait::async_trait;
+use axum::extract::FromRequestParts;
+use axum::http::request::Parts;
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use mariner_core::models::User;
+use std::convert::Infallible;
+
+/// An authenticated user, extracted from the session cookie. Handlers use
+/// this to know *who* is making the request.
+#[derive(Debug, Clone)]
+pub struct AuthUser {
+    /// The authenticated user account.
+    pub user: User,
+    /// The raw session token — used by the logout handler to destroy only
+    /// this session, not all of the user's sessions.
+    pub session_token: String,
+}
+
+impl AuthUser {
+    /// Convenience: user id.
+    pub fn id(&self) -> mariner_core::domain::UserId {
+        self.user.id
+    }
+
+    /// Convenience: is this user an admin?
+    pub fn is_admin(&self) -> bool {
+        self.user.is_admin
+    }
+}
+
+/// Rejection for missing/invalid sessions. Axum converts this to a 401 JSON
+/// response via its `IntoResponse` impl.
+pub struct AuthRejection;
+
+impl IntoResponse for AuthRejection {
+    fn into_response(self) -> Response {
+        let body = serde_json::json!({
+            "code": "unauthorized",
+            "message": "authentication required"
+        });
+        (StatusCode::UNAUTHORIZED, axum::Json(body)).into_response()
+    }
+}
+
+#[async_trait]
+impl FromRequestParts<crate::AppState> for AuthUser {
+    type Rejection = AuthRejection;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &crate::AppState,
+    ) -> Result<Self, Self::Rejection> {
+        let token = parts
+            .headers
+            .get("cookie")
+            .and_then(|v| v.to_str().ok())
+            .and_then(extract_session_cookie);
+
+        let Some(token) = token else {
+            return Err(AuthRejection);
+        };
+
+        match state.auth_service.validate_session(&token).await {
+            Ok(user) => Ok(AuthUser {
+                user,
+                session_token: token,
+            }),
+            Err(_) => Err(AuthRejection),
+        }
+    }
+}
+
+/// Extract the value of the `mariner_session` cookie from a `Cookie` header.
+fn extract_session_cookie(cookie_header: &str) -> Option<String> {
+    for pair in cookie_header.split(';') {
+        let pair = pair.trim();
+        if let Some((key, value)) = pair.split_once('=') {
+            let key = key.trim();
+            let value = value.trim();
+            if key == "mariner_session" && !value.is_empty() {
+                return Some(value.to_owned());
+            }
+        }
+    }
+    None
+}
+
+/// An optional auth user extractor — does NOT reject the request when the
+/// user is anonymous. The handler decides what to do. Useful for endpoints
+/// that behave differently for logged-in vs anonymous users.
+#[derive(Debug, Clone)]
+pub struct OptionalAuthUser {
+    pub user: Option<User>,
+}
+
+#[async_trait]
+impl FromRequestParts<crate::AppState> for OptionalAuthUser {
+    type Rejection = Infallible;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &crate::AppState,
+    ) -> Result<Self, Self::Rejection> {
+        let token = parts
+            .headers
+            .get("cookie")
+            .and_then(|v| v.to_str().ok())
+            .and_then(extract_session_cookie);
+
+        let Some(token) = token else {
+            return Ok(OptionalAuthUser { user: None });
+        };
+
+        match state.auth_service.validate_session(&token).await {
+            Ok(user) => Ok(OptionalAuthUser { user: Some(user) }),
+            Err(_) => Ok(OptionalAuthUser { user: None }),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extract_returns_token_from_cookie_header() {
+        assert_eq!(
+            extract_session_cookie("mariner_session=abc123; other=val"),
+            Some("abc123".to_owned())
+        );
+    }
+
+    #[test]
+    fn extract_returns_none_when_cookie_missing() {
+        assert_eq!(extract_session_cookie("other=val"), None);
+    }
+
+    #[test]
+    fn extract_returns_none_for_empty_value() {
+        assert_eq!(extract_session_cookie("mariner_session="), None);
+    }
+
+    #[test]
+    fn extract_handles_whitespace() {
+        assert_eq!(
+            extract_session_cookie(" mariner_session = mytoken ; foo=bar"),
+            Some("mytoken".to_owned())
+        );
+    }
+}

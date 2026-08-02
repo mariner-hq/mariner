@@ -198,11 +198,54 @@ pub struct PersonResponse {
     pub updated_at: i64,
 }
 
-/// Response body for the health-check endpoint.
+/// Simple health-check body response.
+///
+/// Used by monitoring tools and load balancers to verify the service is
+/// running.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct HealthResponse {
     /// Always "ok" when the server is healthy.
     pub status: String,
+}
+
+impl HealthResponse {
+    /// Create a healthy response.
+    pub fn healthy() -> Self {
+        HealthResponse {
+            status: "ok".to_owned(),
+        }
+    }
+}
+
+// ──────────────────────────────────────────────────────────────────────────
+// Auth / User DTOs (MAR-032/033)
+// ──────────────────────────────────────────────────────────────────────────
+
+/// A user account as exposed via the API. Password hashes are never included.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct UserResponse {
+    pub id: i64,
+    pub username: String,
+    /// Display name; null when the user hasn't set one.
+    pub display_name: Option<String>,
+    /// Whether this account has admin privileges.
+    pub is_admin: bool,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+impl UserResponse {
+    /// Build a UserResponse from a domain User.
+    pub fn from_user(user: &mariner_core::models::User) -> Self {
+        UserResponse {
+            id: user.id.as_i64(),
+            username: user.username.clone(),
+            display_name: user.display_name.clone(),
+            is_admin: user.is_admin,
+            created_at: user.created_at,
+            updated_at: user.updated_at,
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -250,19 +293,6 @@ impl PersonResponse {
             credit_count,
             created_at: person.created_at,
             updated_at: person.updated_at,
-        }
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Constructors
-// ---------------------------------------------------------------------------
-
-impl HealthResponse {
-    /// Return the standard healthy response.
-    pub fn healthy() -> Self {
-        HealthResponse {
-            status: "ok".to_string(),
         }
     }
 }

@@ -99,4 +99,20 @@ pub enum ModelError {
     /// (via its constructor or builder) — ADR-026.
     #[error("invalid model: {0}")]
     InvalidModel(&'static str),
+
+    /// The provided username or password does not match any known account.
+    /// Deliberately does not distinguish between "no such user" and "wrong
+    /// password" — leaking that difference enables username enumeration.
+    #[error("invalid username or password")]
+    InvalidCredentials,
+
+    /// Registration of the first admin account is closed because at least one
+    /// user already exists (MAR-032: first-run-only open registration).
+    #[error("registration is closed — an admin account already exists")]
+    RegistrationClosed,
+
+    /// The authenticated user does not have the required role for this
+    /// operation (MAR-033: admin-only endpoints).
+    #[error("insufficient permissions")]
+    InsufficientPermissions,
 }

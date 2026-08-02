@@ -40,12 +40,40 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Ensure the single default owner account exists (MAR-025) — playback
     // state attaches to this user until MAR-033/034 introduce real accounts.
     // Idempotent; creates the row only on first run.
+    //
+    // MAR-032/033 NOTE: This placeholder owner account continues to exist for
+    // backward compatibility with installations created before the auth system.
+    // New installs should use POST /api/v1/auth/register instead (first-run
+    // registration creates a real admin account with a proper password hash).
     let playback = mariner_core::services::PlaybackService::new(pool.clone());
     let owner = playback
         .ensure_default_owner()
         .await
         .map_err(|e| format!("failed to ensure default owner account: {e}"))?;
     tracing::info!(user = %owner.username, "default owner account ensured");
+
+    // Spawn the session cleanup background task. Runs every hour, deleting
+    // sessions that have expired (MAR-032).
+    {
+        let auth = mariner_core::services::AuthService::with_expiry(
+            pool.clone(),
+            (config.auth.session_expiry_hours * 3600) as i64,
+        );
+        tokio::spawn(async move {
+            let mut interval = tokio::time::interval(std::time::Duration::from_secs(3600));
+            // Wait for the first tick so we don't run at startup before
+            // the server is listening.
+            tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+            loop {
+                interval.tick().await;
+                match auth.cleanup_expired().await {
+                    Ok(0) => { /* nothing to clean up */ }
+                    Ok(n) => tracing::info!(count = n, "session cleanup: removed expired sessions"),
+                    Err(e) => tracing::warn!(error = %e, "session cleanup error"),
+                }
+            }
+        });
+    }
 
     // Build the API state and start the HTTP server.
     let addr = SocketAddr::new(config.server.bind_address, config.server.port);
@@ -57,7 +85,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         tracing::info!("NVENC detected — hardware transcoding enabled");
     }
 
-    let mut state = api::AppState::new(pool.clone());
+    let session_expiry = (config.auth.session_expiry_hours * 3600) as i64;
+    let mut state = api::AppState::new(pool.clone(), Some(session_expiry));
 
     if nvenc_available {
         state = api::AppState::with_nvenc_if(state, true);

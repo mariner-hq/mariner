@@ -8,6 +8,7 @@
 //! validity) are enforced by the service (ADR-022).
 
 use crate::error::ApiError;
+use crate::middleware::AuthUser;
 use crate::routes::dto::{PaginatedItemsResponse, SmartPlaylistResponse};
 use crate::routes::pagination::{clamp_pagination, PaginationParams};
 use axum::extract::{Path, Query, State};
@@ -91,6 +92,7 @@ fn parse_sort(value: Option<String>) -> Result<Option<SmartPlaylistSort>, ApiErr
 )]
 pub async fn create_playlist(
     State(service): State<SmartPlaylistService>,
+    _auth: AuthUser,
     Json(body): Json<SmartPlaylistRequest>,
 ) -> Result<(StatusCode, Json<SmartPlaylistResponse>), ApiError> {
     let rules = parse_rules(body.rules)?;
@@ -114,6 +116,7 @@ pub async fn create_playlist(
 )]
 pub async fn list_playlists(
     State(service): State<SmartPlaylistService>,
+    _auth: AuthUser,
 ) -> Result<Json<Vec<SmartPlaylistResponse>>, ApiError> {
     let playlists = service.list().await?;
     let result = playlists
@@ -137,6 +140,7 @@ pub async fn list_playlists(
 )]
 pub async fn get_playlist(
     State(service): State<SmartPlaylistService>,
+    _auth: AuthUser,
     Path(id): Path<i64>,
 ) -> Result<Json<SmartPlaylistResponse>, ApiError> {
     let playlist = service.get(SmartPlaylistId(id)).await?;
@@ -159,6 +163,7 @@ pub async fn get_playlist(
 )]
 pub async fn update_playlist(
     State(service): State<SmartPlaylistService>,
+    _auth: AuthUser,
     Path(id): Path<i64>,
     Json(body): Json<SmartPlaylistRequest>,
 ) -> Result<Json<SmartPlaylistResponse>, ApiError> {
@@ -184,6 +189,7 @@ pub async fn update_playlist(
 )]
 pub async fn delete_playlist(
     State(service): State<SmartPlaylistService>,
+    _auth: AuthUser,
     Path(id): Path<i64>,
 ) -> Result<StatusCode, ApiError> {
     service.delete(SmartPlaylistId(id)).await?;
@@ -211,6 +217,7 @@ pub async fn delete_playlist(
 )]
 pub async fn get_playlist_items(
     State(service): State<SmartPlaylistService>,
+    _auth: AuthUser,
     Path(id): Path<i64>,
     Query(params): Query<PaginationParams>,
 ) -> Result<Json<PaginatedItemsResponse>, ApiError> {
@@ -226,10 +233,9 @@ pub async fn get_playlist_items(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_helpers::authenticated_test_state;
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
-    use axum::routing::get;
-    use axum::Router;
     use http_body_util::BodyExt;
     use mariner_core::domain::{ItemId, LibraryId};
     use mariner_core::models::library::{insert, Library, LibraryType, NewLibrary};
@@ -239,22 +245,6 @@ mod tests {
     use mariner_core::test_support::{now_secs, test_pool};
     use sqlx::SqlitePool;
     use tower::util::ServiceExt;
-
-    fn test_router(pool: SqlitePool) -> Router {
-        Router::new()
-            .route(
-                "/smart-playlists",
-                get(list_playlists).post(create_playlist),
-            )
-            .route(
-                "/smart-playlists/:id",
-                get(get_playlist)
-                    .put(update_playlist)
-                    .delete(delete_playlist),
-            )
-            .route("/smart-playlists/:id/items", get(get_playlist_items))
-            .with_state(crate::AppState::new(pool))
-    }
 
     async fn seed_library(pool: &SqlitePool, name: &str, type_: LibraryType) -> Library {
         let t = now_secs();
@@ -328,19 +318,20 @@ mod tests {
         serde_json::from_slice(&bytes).unwrap()
     }
 
-    fn post_json(body: serde_json::Value) -> Request<Body> {
+    fn post_json(token: &str, body: serde_json::Value) -> Request<Body> {
         Request::builder()
             .method("POST")
-            .uri("/smart-playlists")
+            .uri("/api/v1/smart-playlists")
             .header("content-type", "application/json")
+            .header("cookie", format!("mariner_session={token}"))
             .body(Body::from(body.to_string()))
             .unwrap()
     }
 
     #[tokio::test]
     async fn create_playlist_returns_201_with_echoed_rules() {
-        let pool = test_pool().await;
-        let app = test_router(pool.clone());
+        let (state, token) = authenticated_test_state().await;
+        let app = router().with_state(state);
 
         let body = serde_json::json!({
             "name": "Unwatched 2000s",
@@ -350,7 +341,7 @@ mod tests {
             ],
             "sort_order": "rating_desc"
         });
-        let res = app.clone().oneshot(post_json(body)).await.unwrap();
+        let res = app.clone().oneshot(post_json(&token, body)).await.unwrap();
         assert_eq!(res.status(), StatusCode::CREATED);
 
         let json = body_json(res).await;
@@ -363,36 +354,36 @@ mod tests {
 
     #[tokio::test]
     async fn create_playlist_rejects_unknown_rule_field_with_422() {
-        let pool = test_pool().await;
-        let app = test_router(pool.clone());
+        let (state, token) = authenticated_test_state().await;
+        let app = router().with_state(state);
 
         let body = serde_json::json!({
             "name": "Bad rules",
             "rules": [{"field": "nonexistent", "value": 1}]
         });
-        let res = app.clone().oneshot(post_json(body)).await.unwrap();
+        let res = app.clone().oneshot(post_json(&token, body)).await.unwrap();
         assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
     }
 
     #[tokio::test]
     async fn create_playlist_rejects_bad_sort_order_with_422() {
-        let pool = test_pool().await;
-        let app = test_router(pool.clone());
+        let (state, token) = authenticated_test_state().await;
+        let app = router().with_state(state);
 
         let body = serde_json::json!({
             "name": "Bad sort",
             "rules": [],
             "sort_order": "sideways"
         });
-        let res = app.clone().oneshot(post_json(body)).await.unwrap();
+        let res = app.clone().oneshot(post_json(&token, body)).await.unwrap();
         assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
     }
 
     #[tokio::test]
     async fn list_playlists_returns_created_playlists() {
-        let pool = test_pool().await;
-        let service = SmartPlaylistService::new(pool.clone());
-        service
+        let (state, token) = authenticated_test_state().await;
+        state
+            .smart_playlist_service
             .create(
                 "One",
                 vec![SmartPlaylistRule::Watched { value: false }],
@@ -400,16 +391,19 @@ mod tests {
             )
             .await
             .expect("create one");
-        service
+        state
+            .smart_playlist_service
             .create("Two", vec![], Some(SmartPlaylistSort::RatingDesc))
             .await
             .expect("create two");
 
-        let app = test_router(pool);
+        let app = router().with_state(state);
+
         let res = app
             .oneshot(
                 Request::builder()
-                    .uri("/smart-playlists")
+                    .uri("/api/v1/smart-playlists")
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -433,16 +427,21 @@ mod tests {
 
     #[tokio::test]
     async fn get_playlist_returns_playlist_and_404_when_missing() {
-        let pool = test_pool().await;
-        let app = test_router(pool.clone());
-        let service = SmartPlaylistService::new(pool.clone());
-        let created = service.create("Solo", vec![], None).await.expect("create");
+        let (state, token) = authenticated_test_state().await;
+        let created = state
+            .smart_playlist_service
+            .create("Solo", vec![], None)
+            .await
+            .expect("create");
+
+        let app = router().with_state(state);
 
         let res = app
             .clone()
             .oneshot(
                 Request::builder()
-                    .uri(format!("/smart-playlists/{}", created.id.as_i64()))
+                    .uri(format!("/api/v1/smart-playlists/{}", created.id.as_i64()))
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -455,7 +454,8 @@ mod tests {
         let missing = app
             .oneshot(
                 Request::builder()
-                    .uri("/smart-playlists/99999")
+                    .uri("/api/v1/smart-playlists/99999")
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -466,9 +466,9 @@ mod tests {
 
     #[tokio::test]
     async fn update_playlist_replaces_definition() {
-        let pool = test_pool().await;
-        let service = SmartPlaylistService::new(pool.clone());
-        let created = service
+        let (state, token) = authenticated_test_state().await;
+        let created = state
+            .smart_playlist_service
             .create(
                 "Before",
                 vec![SmartPlaylistRule::Watched { value: false }],
@@ -476,7 +476,8 @@ mod tests {
             )
             .await
             .expect("create");
-        let app = test_router(pool.clone());
+
+        let app = router().with_state(state);
 
         let body = serde_json::json!({
             "name": "After",
@@ -487,8 +488,9 @@ mod tests {
             .oneshot(
                 Request::builder()
                     .method("PUT")
-                    .uri(format!("/smart-playlists/{}", created.id.as_i64()))
+                    .uri(format!("/api/v1/smart-playlists/{}", created.id.as_i64()))
                     .header("content-type", "application/json")
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::from(body.to_string()))
                     .unwrap(),
             )
@@ -504,20 +506,22 @@ mod tests {
 
     #[tokio::test]
     async fn delete_playlist_returns_204_then_404() {
-        let pool = test_pool().await;
-        let service = SmartPlaylistService::new(pool.clone());
-        let created = service
+        let (state, token) = authenticated_test_state().await;
+        let created = state
+            .smart_playlist_service
             .create("Doomed", vec![], None)
             .await
             .expect("create");
-        let app = test_router(pool.clone());
+
+        let app = router().with_state(state);
 
         let res = app
             .clone()
             .oneshot(
                 Request::builder()
                     .method("DELETE")
-                    .uri(format!("/smart-playlists/{}", created.id.as_i64()))
+                    .uri(format!("/api/v1/smart-playlists/{}", created.id.as_i64()))
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -528,7 +532,8 @@ mod tests {
         let missing = app
             .oneshot(
                 Request::builder()
-                    .uri(format!("/smart-playlists/{}", created.id.as_i64()))
+                    .uri(format!("/api/v1/smart-playlists/{}", created.id.as_i64()))
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -546,8 +551,20 @@ mod tests {
         let gladiator = seed_item(&pool, lib.id, "/movies/gladiator.mkv").await;
         seed_metadata(&pool, gladiator.id, "Gladiator", Some(2000)).await;
 
-        let service = SmartPlaylistService::new(pool.clone());
-        let playlist = service
+        let state = crate::AppState::new(pool, None);
+        let user = state
+            .user_service
+            .register_first_admin("admin", "password", None)
+            .await
+            .expect("register admin");
+        let token = state
+            .auth_service
+            .create_session(user.id)
+            .await
+            .expect("create session");
+
+        let playlist = state
+            .smart_playlist_service
             .create(
                 "2000s",
                 vec![SmartPlaylistRule::Year {
@@ -559,11 +576,16 @@ mod tests {
             .await
             .expect("create playlist");
 
-        let app = test_router(pool);
+        let app = router().with_state(state);
+
         let res = app
             .oneshot(
                 Request::builder()
-                    .uri(format!("/smart-playlists/{}/items", playlist.id.as_i64()))
+                    .uri(format!(
+                        "/api/v1/smart-playlists/{}/items",
+                        playlist.id.as_i64()
+                    ))
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -579,13 +601,14 @@ mod tests {
 
     #[tokio::test]
     async fn playlist_items_returns_404_for_missing_playlist() {
-        let pool = test_pool().await;
-        let app = test_router(pool);
+        let (state, token) = authenticated_test_state().await;
+        let app = router().with_state(state);
 
         let res = app
             .oneshot(
                 Request::builder()
-                    .uri("/smart-playlists/99999/items")
+                    .uri("/api/v1/smart-playlists/99999/items")
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )

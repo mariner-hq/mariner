@@ -5,6 +5,7 @@
 //! MAR-033/034 introduce real accounts; the service resolves ownership.
 
 use crate::error::ApiError;
+use crate::middleware::AuthUser;
 use crate::routes::dto::{CollectionResponse, PaginatedItemsResponse};
 use crate::routes::pagination::{clamp_pagination, PaginationParams};
 use axum::extract::{Path, Query, State};
@@ -96,6 +97,7 @@ pub fn router() -> Router<crate::AppState> {
 )]
 pub async fn list_collections(
     State(service): State<CollectionService>,
+    _auth: AuthUser,
 ) -> Result<Json<Vec<CollectionResponse>>, ApiError> {
     let collections = service.list().await?;
     let result = collections
@@ -119,6 +121,7 @@ pub async fn list_collections(
 )]
 pub async fn create_collection(
     State(service): State<CollectionService>,
+    _auth: AuthUser,
     Json(body): Json<CollectionRequest>,
 ) -> Result<(StatusCode, Json<CollectionResponse>), ApiError> {
     let collection = service.create(&body.name).await?;
@@ -143,6 +146,7 @@ pub async fn create_collection(
 )]
 pub async fn get_collection(
     State(service): State<CollectionService>,
+    _auth: AuthUser,
     Path(id): Path<i64>,
 ) -> Result<Json<CollectionResponse>, ApiError> {
     let collection = service.get(CollectionId(id)).await?;
@@ -168,6 +172,7 @@ pub async fn get_collection(
 )]
 pub async fn update_collection(
     State(service): State<CollectionService>,
+    _auth: AuthUser,
     Path(id): Path<i64>,
     Json(body): Json<CollectionRequest>,
 ) -> Result<Json<CollectionResponse>, ApiError> {
@@ -191,6 +196,7 @@ pub async fn update_collection(
 )]
 pub async fn delete_collection(
     State(service): State<CollectionService>,
+    _auth: AuthUser,
     Path(id): Path<i64>,
 ) -> Result<StatusCode, ApiError> {
     service.delete(CollectionId(id)).await?;
@@ -215,6 +221,7 @@ pub async fn delete_collection(
 )]
 pub async fn get_collection_items(
     State(service): State<CollectionService>,
+    _auth: AuthUser,
     Path(id): Path<i64>,
     Query(params): Query<PaginationParams>,
 ) -> Result<Json<PaginatedItemsResponse>, ApiError> {
@@ -239,6 +246,7 @@ pub async fn get_collection_items(
 )]
 pub async fn add_collection_item(
     State(service): State<CollectionService>,
+    _auth: AuthUser,
     Path(id): Path<i64>,
     Json(body): Json<AddCollectionItemRequest>,
 ) -> Result<StatusCode, ApiError> {
@@ -265,6 +273,7 @@ pub async fn add_collection_item(
 )]
 pub async fn remove_collection_item(
     State(service): State<CollectionService>,
+    _auth: AuthUser,
     Path((id, item_id)): Path<(i64, i64)>,
 ) -> Result<StatusCode, ApiError> {
     service
@@ -289,6 +298,7 @@ pub async fn remove_collection_item(
 )]
 pub async fn reorder_collection_items(
     State(service): State<CollectionService>,
+    _auth: AuthUser,
     Path(id): Path<i64>,
     Json(body): Json<ReorderRequest>,
 ) -> Result<StatusCode, ApiError> {
@@ -308,19 +318,15 @@ pub async fn reorder_collection_items(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_helpers::authenticated_test_state;
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
-    use axum::Router;
     use http_body_util::BodyExt;
     use mariner_core::models::library::{insert, LibraryType, NewLibrary};
     use mariner_core::models::media_item::{self, NewMediaItem};
     use mariner_core::test_support::{now_secs, test_pool};
     use sqlx::SqlitePool;
     use tower::util::ServiceExt;
-
-    fn test_router(pool: SqlitePool) -> Router {
-        router().with_state(crate::AppState::new(pool))
-    }
 
     async fn body_json(response: axum::response::Response) -> serde_json::Value {
         let bytes = response.into_body().collect().await.unwrap().to_bytes();
@@ -363,8 +369,8 @@ mod tests {
 
     #[tokio::test]
     async fn create_and_list_collection() {
-        let pool = test_pool().await;
-        let app = test_router(pool.clone());
+        let (state, token) = authenticated_test_state().await;
+        let app = router().with_state(state);
 
         let res = app
             .clone()
@@ -373,6 +379,7 @@ mod tests {
                     .method("POST")
                     .uri("/api/v1/collections")
                     .header("content-type", "application/json")
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::from(r#"{"name":"Favorites 2026"}"#))
                     .unwrap(),
             )
@@ -387,6 +394,7 @@ mod tests {
             .oneshot(
                 Request::builder()
                     .uri("/api/v1/collections")
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -399,8 +407,8 @@ mod tests {
 
     #[tokio::test]
     async fn create_collection_rejects_empty_name() {
-        let pool = test_pool().await;
-        let app = test_router(pool);
+        let (state, token) = authenticated_test_state().await;
+        let app = router().with_state(state);
 
         let res = app
             .oneshot(
@@ -408,6 +416,7 @@ mod tests {
                     .method("POST")
                     .uri("/api/v1/collections")
                     .header("content-type", "application/json")
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::from(r#"{"name":"  "}"#))
                     .unwrap(),
             )
@@ -418,13 +427,14 @@ mod tests {
 
     #[tokio::test]
     async fn get_collection_returns_404_for_nonexistent_id() {
-        let pool = test_pool().await;
-        let app = test_router(pool);
+        let (state, token) = authenticated_test_state().await;
+        let app = router().with_state(state);
 
         let res = app
             .oneshot(
                 Request::builder()
                     .uri("/api/v1/collections/9999")
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -436,9 +446,21 @@ mod tests {
     #[tokio::test]
     async fn add_item_then_list_items() {
         let pool = test_pool().await;
-        let app = test_router(pool.clone());
 
         let item_id = seed_item(&pool, "example_title").await;
+
+        let state = crate::AppState::new(pool, None);
+        let user = state
+            .user_service
+            .register_first_admin("admin", "password", None)
+            .await
+            .expect("register admin");
+        let token = state
+            .auth_service
+            .create_session(user.id)
+            .await
+            .expect("create session");
+        let app = router().with_state(state);
 
         // Create a collection.
         let res = app
@@ -448,6 +470,7 @@ mod tests {
                     .method("POST")
                     .uri("/api/v1/collections")
                     .header("content-type", "application/json")
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::from(r#"{"name":"Marathon"}"#))
                     .unwrap(),
             )
@@ -464,6 +487,7 @@ mod tests {
                     .method("POST")
                     .uri(format!("/api/v1/collections/{collection_id}/items"))
                     .header("content-type", "application/json")
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::from(format!(
                         r#"{{"media_item_id":{}}}"#,
                         item_id.as_i64()
@@ -482,6 +506,7 @@ mod tests {
                     .method("POST")
                     .uri(format!("/api/v1/collections/{collection_id}/items"))
                     .header("content-type", "application/json")
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::from(format!(
                         r#"{{"media_item_id":{}}}"#,
                         item_id.as_i64()
@@ -498,6 +523,7 @@ mod tests {
             .oneshot(
                 Request::builder()
                     .uri(format!("/api/v1/collections/{collection_id}/items"))
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -516,6 +542,7 @@ mod tests {
                     .method("PUT")
                     .uri(format!("/api/v1/collections/{collection_id}"))
                     .header("content-type", "application/json")
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::from(r#"{"name":"Renamed"}"#))
                     .unwrap(),
             )
@@ -535,6 +562,7 @@ mod tests {
                         "/api/v1/collections/{collection_id}/items/{}",
                         item_id.as_i64()
                     ))
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -547,6 +575,7 @@ mod tests {
             .oneshot(
                 Request::builder()
                     .uri(format!("/api/v1/collections/{collection_id}/items"))
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -561,6 +590,7 @@ mod tests {
                 Request::builder()
                     .method("DELETE")
                     .uri(format!("/api/v1/collections/{collection_id}"))
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -571,8 +601,8 @@ mod tests {
 
     #[tokio::test]
     async fn add_item_returns_404_for_nonexistent_item() {
-        let pool = test_pool().await;
-        let app = test_router(pool.clone());
+        let (state, token) = authenticated_test_state().await;
+        let app = router().with_state(state);
 
         let res = app
             .clone()
@@ -581,6 +611,7 @@ mod tests {
                     .method("POST")
                     .uri("/api/v1/collections")
                     .header("content-type", "application/json")
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::from(r#"{"name":"Empty"}"#))
                     .unwrap(),
             )
@@ -594,6 +625,7 @@ mod tests {
                     .method("POST")
                     .uri(format!("/api/v1/collections/{collection_id}/items"))
                     .header("content-type", "application/json")
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::from(r#"{"media_item_id":9999}"#))
                     .unwrap(),
             )
@@ -605,10 +637,22 @@ mod tests {
     #[tokio::test]
     async fn reorder_items_changes_positions() {
         let pool = test_pool().await;
-        let app = test_router(pool.clone());
 
         let item_a = seed_item(&pool, "first").await;
         let item_b = seed_item(&pool, "second").await;
+
+        let state = crate::AppState::new(pool, None);
+        let user = state
+            .user_service
+            .register_first_admin("admin", "password", None)
+            .await
+            .expect("register admin");
+        let token = state
+            .auth_service
+            .create_session(user.id)
+            .await
+            .expect("create session");
+        let app = router().with_state(state);
 
         // Create a collection.
         let res = app
@@ -618,6 +662,7 @@ mod tests {
                     .method("POST")
                     .uri("/api/v1/collections")
                     .header("content-type", "application/json")
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::from(r#"{"name":"ReorderTest"}"#))
                     .unwrap(),
             )
@@ -634,6 +679,7 @@ mod tests {
                         .method("POST")
                         .uri(format!("/api/v1/collections/{collection_id}/items"))
                         .header("content-type", "application/json")
+                        .header("cookie", format!("mariner_session={token}"))
                         .body(Body::from(format!(
                             r#"{{"media_item_id":{},"position":{}}}"#,
                             item.as_i64(),
@@ -652,6 +698,7 @@ mod tests {
             .oneshot(
                 Request::builder()
                     .uri(format!("/api/v1/collections/{collection_id}/items"))
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -674,6 +721,7 @@ mod tests {
                     .method("PUT")
                     .uri(format!("/api/v1/collections/{collection_id}/items/order"))
                     .header("content-type", "application/json")
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::from(reorder_body))
                     .unwrap(),
             )
@@ -686,6 +734,7 @@ mod tests {
             .oneshot(
                 Request::builder()
                     .uri(format!("/api/v1/collections/{collection_id}/items"))
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )

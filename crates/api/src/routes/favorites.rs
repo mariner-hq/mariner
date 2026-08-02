@@ -5,6 +5,7 @@
 //! `favorited` flag (batch-populated by the shared enrichment path).
 
 use crate::error::ApiError;
+use crate::middleware::AuthUser;
 use crate::routes::dto::PaginatedItemsResponse;
 use crate::routes::pagination::{clamp_pagination, PaginationParams};
 use axum::extract::{Path, Query, State};
@@ -45,6 +46,7 @@ pub fn router() -> Router<crate::AppState> {
 )]
 pub async fn list_favorites(
     State(service): State<FavoriteService>,
+    _auth: AuthUser,
     Query(params): Query<PaginationParams>,
 ) -> Result<Json<PaginatedItemsResponse>, ApiError> {
     let (offset, limit) = clamp_pagination(params);
@@ -66,6 +68,7 @@ pub async fn list_favorites(
 )]
 pub async fn add_favorite(
     State(service): State<FavoriteService>,
+    _auth: AuthUser,
     Path(item_id): Path<i64>,
 ) -> Result<StatusCode, ApiError> {
     service.add(ItemId(item_id)).await?;
@@ -85,6 +88,7 @@ pub async fn add_favorite(
 )]
 pub async fn remove_favorite(
     State(service): State<FavoriteService>,
+    _auth: AuthUser,
     Path(item_id): Path<i64>,
 ) -> Result<StatusCode, ApiError> {
     service.remove(ItemId(item_id)).await?;
@@ -98,19 +102,15 @@ pub async fn remove_favorite(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_helpers::authenticated_test_state;
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
-    use axum::Router;
     use http_body_util::BodyExt;
     use mariner_core::models::library::{insert, LibraryType, NewLibrary};
     use mariner_core::models::media_item::{self, NewMediaItem};
     use mariner_core::test_support::{now_secs, test_pool};
     use sqlx::SqlitePool;
     use tower::util::ServiceExt;
-
-    fn test_router(pool: SqlitePool) -> Router {
-        router().with_state(crate::AppState::new(pool))
-    }
 
     async fn body_json(response: axum::response::Response) -> serde_json::Value {
         let bytes = response.into_body().collect().await.unwrap().to_bytes();
@@ -154,10 +154,22 @@ mod tests {
     #[tokio::test]
     async fn add_list_and_remove_favorite() {
         let pool = test_pool().await;
-        let app = test_router(pool.clone());
 
         let item_a = seed_item(&pool, "movie_a").await;
         let item_b = seed_item(&pool, "movie_b").await;
+
+        let state = crate::AppState::new(pool, None);
+        let user = state
+            .user_service
+            .register_first_admin("admin", "password", None)
+            .await
+            .expect("register admin");
+        let token = state
+            .auth_service
+            .create_session(user.id)
+            .await
+            .expect("create session");
+        let app = router().with_state(state);
 
         // Add both.
         for item in [item_a, item_b] {
@@ -167,6 +179,7 @@ mod tests {
                     Request::builder()
                         .method("PUT")
                         .uri(format!("/api/v1/favorites/{}", item.as_i64()))
+                        .header("cookie", format!("mariner_session={token}"))
                         .body(Body::empty())
                         .unwrap(),
                 )
@@ -182,6 +195,7 @@ mod tests {
                 Request::builder()
                     .method("PUT")
                     .uri(format!("/api/v1/favorites/{}", item_a.as_i64()))
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -195,6 +209,7 @@ mod tests {
             .oneshot(
                 Request::builder()
                     .uri("/api/v1/favorites")
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -216,6 +231,7 @@ mod tests {
                 Request::builder()
                     .method("DELETE")
                     .uri(format!("/api/v1/favorites/{}", item_a.as_i64()))
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -227,6 +243,7 @@ mod tests {
             .oneshot(
                 Request::builder()
                     .uri("/api/v1/favorites")
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -238,14 +255,15 @@ mod tests {
 
     #[tokio::test]
     async fn add_favorite_returns_404_for_nonexistent_item() {
-        let pool = test_pool().await;
-        let app = test_router(pool);
+        let (state, token) = authenticated_test_state().await;
+        let app = router().with_state(state);
 
         let res = app
             .oneshot(
                 Request::builder()
                     .method("PUT")
                     .uri("/api/v1/favorites/9999")
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -256,13 +274,14 @@ mod tests {
 
     #[tokio::test]
     async fn list_favorites_returns_empty_when_none() {
-        let pool = test_pool().await;
-        let app = test_router(pool);
+        let (state, token) = authenticated_test_state().await;
+        let app = router().with_state(state);
 
         let res = app
             .oneshot(
                 Request::builder()
                     .uri("/api/v1/favorites")
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )

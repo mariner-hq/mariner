@@ -21,6 +21,7 @@ use std::path::PathBuf;
 use tokio_util::io::ReaderStream;
 
 use crate::error::ApiError;
+use crate::middleware::AuthUser;
 
 /// Register HLS routes under `/api/v1`.
 pub fn router() -> Router<crate::AppState> {
@@ -71,6 +72,7 @@ async fn start_hls_session(
     State(stream): State<StreamService>,
     State(playback): State<PlaybackService>,
     State(events): State<EventBus>,
+    auth: AuthUser,
     Path(id): Path<i64>,
 ) -> Result<Response, ApiError> {
     let item_id = ItemId(id);
@@ -79,14 +81,13 @@ async fn start_hls_session(
     let meta: StreamMetadata = stream.resolve_metadata(item_id).await?;
 
     // Create playback session + publish event.
-    let owner = playback.ensure_default_owner().await?;
     let _session = playback
-        .start_session(owner.id, item_id, meta.duration_seconds)
+        .start_session(auth.id(), item_id, meta.duration_seconds)
         .await?;
 
     let _ = events
         .publish(&StreamStarted {
-            user_id: owner.id,
+            user_id: auth.id(),
             item_id,
             position_seconds: 0.0,
         })
@@ -115,6 +116,7 @@ async fn start_hls_session(
 /// Returns appropriate MIME types for `.m3u8` and `.ts` files.
 async fn serve_hls_file(
     State(hls): State<HlsService>,
+    _auth: AuthUser,
     Path((session_id, file_path)): Path<(String, String)>,
 ) -> Result<Response, ApiError> {
     let session_dir = hls.session_dir(&session_id);

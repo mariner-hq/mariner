@@ -86,6 +86,27 @@ pub async fn update(pool: &SqlitePool, params: &UpdateUser) -> Result<User, Mode
     find_by_id(pool, params.id).await
 }
 
+/// Count the total number of users. Used by the first-run registration check
+/// (MAR-032): when count is zero, the first admin can be created without auth.
+pub async fn count(pool: &SqlitePool) -> Result<i64, ModelError> {
+    let row: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM users")
+        .fetch_one(pool)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    Ok(row.0)
+}
+
+/// Return every user, ordered by id.
+pub async fn find_all(pool: &SqlitePool) -> Result<Vec<User>, ModelError> {
+    sqlx::query_as::<_, User>(
+        "SELECT id, username, password_hash, display_name, is_admin, created_at, updated_at \
+         FROM users ORDER BY id",
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
 /// Delete a user by id.
 /// Idempotent — returns `Ok(())` even if the user does not exist.
 pub async fn delete(pool: &SqlitePool, id: UserId) -> Result<(), ModelError> {

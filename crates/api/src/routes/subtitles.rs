@@ -11,6 +11,7 @@
 //!   from the cache (`subtitles.cache_dir`).
 
 use crate::error::ApiError;
+use crate::middleware::AuthUser;
 use crate::routes::dto::SubtitleResponse;
 use axum::body::Body;
 use axum::extract::{Path, State};
@@ -52,6 +53,7 @@ pub fn router() -> Router<crate::AppState> {
 )]
 pub async fn list_subtitles(
     State(service): State<SubtitleService>,
+    _auth: AuthUser,
     Path(id): Path<i64>,
 ) -> Result<Json<Vec<SubtitleResponse>>, ApiError> {
     let tracks = service.list(ItemId(id)).await?;
@@ -84,6 +86,7 @@ pub async fn list_subtitles(
 )]
 pub async fn serve_subtitle(
     State(service): State<SubtitleService>,
+    _auth: AuthUser,
     Path((id, track_id)): Path<(i64, i64)>,
 ) -> Result<Response, ApiError> {
     let served = service.serve(ItemId(id), track_id).await?;
@@ -132,7 +135,7 @@ mod tests {
         }]
     }
 
-    async fn test_app() -> (axum::Router, ItemId, tempfile::TempDir) {
+    async fn test_app() -> (axum::Router, ItemId, String, tempfile::TempDir) {
         let pool = test_pool().await;
         let cache = tempfile::tempdir().expect("tempdir");
         let media_dir = tempfile::tempdir().expect("tempdir");
@@ -183,10 +186,20 @@ mod tests {
             )),
             cache.path().to_path_buf(),
         );
-        let state = crate::AppState::new(pool).with_subtitles(subtitle_service);
+        let state = crate::AppState::new(pool, None).with_subtitles(subtitle_service);
+        let user = state
+            .user_service
+            .register_first_admin("admin", "password", None)
+            .await
+            .expect("register admin");
+        let token = state
+            .auth_service
+            .create_session(user.id)
+            .await
+            .expect("create session");
         let app = crate::create_router(state);
 
-        (app, item.id, media_dir)
+        (app, item.id, token, media_dir)
     }
 
     async fn body_bytes(response: axum::response::Response) -> bytes::Bytes {
@@ -195,11 +208,12 @@ mod tests {
 
     #[tokio::test]
     async fn list_returns_discovered_embedded_and_sidecar_tracks() {
-        let (app, item_id, _dir) = test_app().await;
+        let (app, item_id, token, _dir) = test_app().await;
         let response = app
             .oneshot(
                 Request::builder()
                     .uri(format!("/api/v1/items/{}/subtitles", item_id.as_i64()))
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -281,7 +295,17 @@ mod tests {
             )),
             cache.path().to_path_buf(),
         );
-        let state = crate::AppState::new(pool).with_subtitles(service);
+        let state = crate::AppState::new(pool, None).with_subtitles(service);
+        let user = state
+            .user_service
+            .register_first_admin("admin", "password", None)
+            .await
+            .expect("register admin");
+        let token = state
+            .auth_service
+            .create_session(user.id)
+            .await
+            .expect("create session");
         let app = crate::create_router(state);
 
         // The media file doesn't exist on disk, but the stub runner reports
@@ -291,6 +315,7 @@ mod tests {
             .oneshot(
                 Request::builder()
                     .uri(format!("/api/v1/items/{}/subtitles", item.id.as_i64()))
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -313,13 +338,24 @@ mod tests {
             )),
             cache.path().to_path_buf(),
         );
-        let state = crate::AppState::new(pool).with_subtitles(service);
+        let state = crate::AppState::new(pool, None).with_subtitles(service);
+        let user = state
+            .user_service
+            .register_first_admin("admin", "password", None)
+            .await
+            .expect("register admin");
+        let token = state
+            .auth_service
+            .create_session(user.id)
+            .await
+            .expect("create session");
         let app = crate::create_router(state);
 
         let response = app
             .oneshot(
                 Request::builder()
                     .uri("/api/v1/items/99999/subtitles")
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -330,8 +366,8 @@ mod tests {
 
     #[tokio::test]
     async fn serve_sidecar_vtt_returns_webvtt_bytes() {
-        let (app, item_id, _dir) = test_app().await;
-        let tracks = list_tracks(&app, item_id).await;
+        let (app, item_id, token, _dir) = test_app().await;
+        let tracks = list_tracks(&app, item_id, &token).await;
         let vtt = tracks
             .iter()
             .find(|t| t["format"] == "vtt")
@@ -346,6 +382,7 @@ mod tests {
                         item_id.as_i64(),
                         vtt["id"].as_i64().unwrap()
                     ))
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -367,8 +404,8 @@ mod tests {
 
     #[tokio::test]
     async fn serve_sidecar_srt_converts_to_webvtt() {
-        let (app, item_id, _dir) = test_app().await;
-        let tracks = list_tracks(&app, item_id).await;
+        let (app, item_id, token, _dir) = test_app().await;
+        let tracks = list_tracks(&app, item_id, &token).await;
         // The .en.srt sidecar (language en) — must be converted on serve.
         let srt = tracks
             .iter()
@@ -384,6 +421,7 @@ mod tests {
                         item_id.as_i64(),
                         srt["id"].as_i64().unwrap()
                     ))
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -402,8 +440,8 @@ mod tests {
 
     #[tokio::test]
     async fn serve_embedded_track_extracts_and_converts() {
-        let (app, item_id, _dir) = test_app().await;
-        let tracks = list_tracks(&app, item_id).await;
+        let (app, item_id, token, _dir) = test_app().await;
+        let tracks = list_tracks(&app, item_id, &token).await;
         let embedded = tracks
             .iter()
             .find(|t| t["source"] == "embedded")
@@ -418,6 +456,7 @@ mod tests {
                         item_id.as_i64(),
                         embedded["id"].as_i64().unwrap()
                     ))
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -438,7 +477,7 @@ mod tests {
 
     #[tokio::test]
     async fn serve_returns_404_for_unknown_track() {
-        let (app, item_id, _dir) = test_app().await;
+        let (app, item_id, token, _dir) = test_app().await;
         let response = app
             .oneshot(
                 Request::builder()
@@ -446,6 +485,7 @@ mod tests {
                         "/api/v1/items/{}/subtitles/999999",
                         item_id.as_i64()
                     ))
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -454,12 +494,17 @@ mod tests {
         assert_eq!(response.status(), StatusCode::NOT_FOUND);
     }
 
-    async fn list_tracks(app: &axum::Router, item_id: ItemId) -> Vec<serde_json::Value> {
+    async fn list_tracks(
+        app: &axum::Router,
+        item_id: ItemId,
+        token: &str,
+    ) -> Vec<serde_json::Value> {
         let response = app
             .clone()
             .oneshot(
                 Request::builder()
                     .uri(format!("/api/v1/items/{}/subtitles", item_id.as_i64()))
+                    .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
             )

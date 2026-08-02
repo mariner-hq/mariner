@@ -6,6 +6,7 @@
 //! channel (see `docs/api-endpoint-roadmap.md` §3).
 
 use crate::error::ApiError;
+use crate::middleware::AuthUser;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::routing::post;
@@ -43,6 +44,7 @@ pub fn router() -> Router<crate::AppState> {
 )]
 pub async fn enrich_item(
     State(service): State<Option<EnrichmentService>>,
+    _auth: AuthUser,
     Path(id): Path<i64>,
 ) -> Result<StatusCode, ApiError> {
     let service = service.ok_or_else(|| {
