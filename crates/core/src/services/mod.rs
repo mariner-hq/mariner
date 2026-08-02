@@ -12,6 +12,7 @@ pub mod enrichment;
 pub mod error;
 pub mod favorite;
 pub mod genre;
+pub mod hls;
 pub mod library;
 pub mod music;
 pub mod overrides;
@@ -33,6 +34,7 @@ pub use enrichment::{
 pub use error::ServiceError;
 pub use favorite::FavoriteService;
 pub use genre::{GenreService, GenreWithCount};
+pub use hls::{HlsService, HlsServiceError, HlsSessionInfo};
 pub use library::{LibraryService, LibraryWithCount};
 pub use music::MusicService;
 pub use overrides::{OverrideDetail, OverrideService};

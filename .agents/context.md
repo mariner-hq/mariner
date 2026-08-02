@@ -16,7 +16,7 @@ crates/mariner-bench/— bench harness, 127k files/sec throughput (6 193 files /
 ```
 
 **MAR-030 (2026-08-02): Subtitle tracks — discovery, on-demand extraction,
-WebVTT conversion, and serving.** New `subtitles` table (migration
+WebVTT conversion, and serving.** `subtitles` table (migration
 `20260802000001_subtitles.sql`): one row per discoverable track — embedded
 streams (probed via ffprobe, incl. forced/default dispositions) and co-located
 sidecar `.srt`/`.ass`/`.vtt` files. **On-demand pipeline, never in
@@ -60,6 +60,37 @@ server-side `file_path`/`converted_path` stay internal). Errors map:
 not-found → 404, unsupported format → 422, runner/DB/IO → 500. Verify: fmt,
 clippy `-D warnings`, `cargo test --workspace` — **731 tests** (api 143 /
 mariner 6 / bench 3 / core 576 / 3 doc) all green.
+
+**MAR-031 (2026-08-02): HLS adaptive-bitrate streaming.** New `[hls]` config
+section: `cache_dir` (default `./data/hls`), `segment_ttl_seconds` (default
+3600). Env vars `MARINER_HLS__CACHE_DIR` / `MARINER_HLS__SEGMENT_TTL_SECONDS`
+(registered in `MARINER_ENV_VARS`). **Fixed rendition ladder (v1):** 1080p
+(1920×1080, 5000 kbps), 720p (1280×720, 2800 kbps), 480p (854×480, 1400 kbps);
+tiers capped at source resolution (no upscaling). **HLS module:**
+`crates/core/src/hls.rs` — `RenditionTier`, `RENDITION_LADDER`, `active_tiers()`
+(tier capping), `start_hls_transcode()` (single ffmpeg with
+`-filter_complex` split+scale, `-var_stream_map`, `-f hls` segmented output),
+`HlsTranscodeHandle` (child process, Drop=kills), `create_session_dir()`,
+`cleanup_expired()` (TTL-based directory removal verified by asserting file
+removal), `touch_session_dir()` (mtime bump on access). Encoder mappings
+(`video_encoder_for`, `audio_encoder_for`, `nvenc_video_encoder_for`,
+`container_args`, `build_extra_flags`) made `pub(crate)` in `TranscodeService`
+so HLS reuses MAR-028/029's codec selection. **HlsService:**
+`crates/core/src/services/hls.rs` (ADR-027) — session orchestration, semaphore
+gating (max 1 concurrent), NVENC-aware encoder selection, background ffmpeg
+wait+log task. **API:** `GET /api/v1/items/{id}/hls` (start session, returns
+`{session_id, master_playlist_url, active_tiers}`, creates playback session +
+publishes `StreamStarted`), `GET/HEAD /api/v1/hls/{session_id}/*path` (serve
+`.m3u8` → `application/vnd.apple.mpegurl` with `no-cache`, `.ts` → `video/mp2t`
+with `max-age=300`; path-traversal prevention via canonicalize+prefix check;
+mtime touch on access). **Binary:** HLS cache dir created on startup, NVENC
+detection threaded to both transcode + HLS services, background cleanup task
+(spawned, runs every `segment_ttl/2` seconds). **Integration test:**
+`hls_transcode_produces_segments_and_master_playlist` — generates a real test
+video via ffmpeg, runs HLS transcode, verifies master playlist (valid M3U8
+with `#EXT-X-STREAM-INF`), variant playlists, and `.ts` segments exist on
+disk; skips when ffmpeg is absent. Verify: fmt, clippy `-D warnings`,
+`bash scripts/verify.sh` — all green.
 
 **Agent harness location (2026-08-01):** `.agent/` merged into `.agents/` —
 `context.md`, `decisions.md`, `tasks.md` now sit alongside `skills/`; all
@@ -585,6 +616,8 @@ Three-layer precedence: (1) hardcoded defaults → (2) optional `mariner.toml` �
 | `/api/v1` | `/items/{id}/stream` | GET / HEAD | `routes::stream::stream_item` | `streaming` (optional `?container=&video_codec=&audio_codec=` for MAR-028 decision layer) |
 | `/api/v1` | `/items/{id}/subtitles` | GET | `routes::subtitles::list_subtitles` | `subtitles` (MAR-030 — first request triggers discovery) |
 | `/api/v1` | `/items/{id}/subtitles/{track_id}` | GET | `routes::subtitles::serve_subtitle` | `subtitles` (serves WebVTT; on-demand extract + convert, cached) |
+| `/api/v1` | `/items/{id}/hls` | GET | `routes::hls::start_hls_session` | `streaming` (MAR-031 — initiates HLS adaptive-bitrate session) |
+| `/api/v1` | `/hls/{session_id}/*path` | GET / HEAD | `routes::hls::serve_hls_file` | `streaming` (serves `.m3u8` playlists and `.ts` segments) |
 
 **Routing convention (2026-08-02):** every resource module exposes its own
 `pub fn router()` registering full `/api/v1/...` paths; `routes/mod.rs`
@@ -596,7 +629,7 @@ composes via `Router::merge`; `create_router` merges (no double prefix). See
 **Shared state:** `AppState` holds one service per capability (Browse,
 Library, Genre, Person, Search, SmartPlaylist, Collection, Favorite,
 Override, Show, Music, Playback, Stream, Transcode, **Subtitle** (MAR-030),
-optional Enrichment) + the `EventBus`.
+**HLS** (MAR-031), optional Enrichment) + the `EventBus`.
 `FromRef` is implemented for every service and for `Option<EnrichmentService>`
 (`None` until `with_enrichment`). `AppState::with_subtitles` replaces the
 default-constructed subtitle service (main.rs uses it to inject
@@ -629,6 +662,8 @@ Every handler returns `Result<Json<T>, ApiError>`. `ApiError` has `From` impls f
 | `SubtitleNotFound` (MAR-030) | 404 | `not_found` |
 | `InvalidSubtitleSource` (MAR-030) | 422 | `unprocessable_entity` |
 | `SubtitleServiceError::UnsupportedFormat` (MAR-030 — e.g. bitmap subs) | 422 | `unprocessable_entity` |
+| `HlsServiceError::NoActiveTiers` (MAR-031 — source too low-res) | 422 | `unprocessable_entity` |
+| `HlsServiceError` (other — HLS/DB/internal) | 500 | `internal_server_error` |
 
 ### Dependencies
 

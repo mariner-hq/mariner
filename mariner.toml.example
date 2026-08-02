@@ -87,3 +87,18 @@ format = "text"
 # Environment variable: MARINER_SUBTITLES__CACHE_DIR
 [subtitles]
 cache_dir = "./data/subtitles"
+
+# ── [hls] ────────────────────────────────────────────────────────────────────
+# Directory where HLS segments and playlists are cached (MAR-031).
+# Each playback session gets its own subdirectory under this root.
+# Default: ./data/hls
+# Environment variable: MARINER_HLS__CACHE_DIR
+[hls]
+cache_dir = "./data/hls"
+
+# Time-to-live in seconds for idle HLS session directories.
+# After this many seconds without a segment/playlist request, the session
+# directory is deleted by the background cleanup task.
+# Default: 3600 (1 hour)
+# Environment variable: MARINER_HLS__SEGMENT_TTL_SECONDS
+segment_ttl_seconds = 3600

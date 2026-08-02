@@ -793,6 +793,7 @@ write SQL themselves and never reach into another table's module.
 | Automatic scan-on-startup | Not yet assigned | Fresh instance has empty DB until scan triggered externally (bench binary, future trigger-scan endpoint — blocked on the library↔path model, see `docs/api-endpoint-roadmap.md` §3) |
 | FTS5 full-text search | MAR-015 | v1 uses `LIKE '%query%'` substring matching |
 | Transcoding | MAR-028 (shipped) | Software transcoding (ffmpeg) with capability-decision layer — direct play when compatible, transcode when not |
+| HLS adaptive-bitrate | MAR-031 (shipped) | Fixed 1080p/720p/480p ladder, TTL-based segment cleanup, single-ffmpeg multi-rendition transcode |
 | Content-rating normalization | MAR-034 | MAR-023 stores ratings verbatim (free text) — no cross-provider/region normalization |
 | Subtitle extraction | MAR-030 (shipped) / MAR-031 | Discovery + on-demand extraction + WebVTT conversion shipped (MAR-030); HLS subtitles and track-selection UI deferred |
 | Idle RAM measurement | MAR-048 | Scanner throughput measured; RSS deferred |

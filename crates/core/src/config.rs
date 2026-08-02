@@ -27,6 +27,8 @@
 //! | `MARINER_LOGGING__FILE`   | [`LoggingConfig::file`] (path for daily-rotated log file; also written to stderr) |
 //! | `MARINER_TMDB__ACCESS_TOKEN` | [`Config::tmdb_access_token`] (TMDb API Read Access Token) |
 //! | `MARINER_TVDB__API_KEY`      | [`Config::tvdb_api_key`] (TVDb API key, v4 login credential) |
+//! | `MARINER_HLS__CACHE_DIR`      | [`HlsConfig::cache_dir`] |
+//! | `MARINER_HLS__SEGMENT_TTL_SECONDS` | [`HlsConfig::segment_ttl_seconds`] |
 //!
 //! # Example
 //!
@@ -266,6 +268,46 @@ fn default_subtitles_cache_dir() -> PathBuf {
     PathBuf::from("./data/subtitles")
 }
 
+/// HLS adaptive-bitrate streaming configuration (MAR-031).
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct HlsConfig {
+    /// Directory where HLS segments and playlists are cached per session.
+    ///
+    /// Each playback session gets its own subdirectory under this root.
+    /// Directories are cleaned up when the session expires per
+    /// `segment_ttl_seconds`.
+    ///
+    /// Default: `./data/hls`.
+    #[serde(default = "default_hls_cache_dir")]
+    pub cache_dir: PathBuf,
+
+    /// Time-to-live for HLS segment directories in seconds.
+    ///
+    /// After this many seconds of inactivity (no segment/playlist request),
+    /// the session directory is eligible for cleanup. The default is one hour.
+    ///
+    /// Default: `3600` (1 hour).
+    #[serde(default = "default_hls_segment_ttl")]
+    pub segment_ttl_seconds: u64,
+}
+
+impl Default for HlsConfig {
+    fn default() -> Self {
+        Self {
+            cache_dir: default_hls_cache_dir(),
+            segment_ttl_seconds: default_hls_segment_ttl(),
+        }
+    }
+}
+
+fn default_hls_cache_dir() -> PathBuf {
+    PathBuf::from("./data/hls")
+}
+
+const fn default_hls_segment_ttl() -> u64 {
+    3600
+}
+
 // ---------------------------------------------------------------------------
 // Top-level config
 // ---------------------------------------------------------------------------
@@ -312,6 +354,10 @@ pub struct Config {
     /// Subtitle extraction/conversion caching (MAR-030).
     #[serde(default)]
     pub subtitles: SubtitlesConfig,
+
+    /// HLS adaptive-bitrate streaming configuration (MAR-031).
+    #[serde(default)]
+    pub hls: HlsConfig,
 
     /// TMDb API Read Access Token (Bearer token).
     ///
@@ -499,6 +545,20 @@ impl Config {
             self.tvdb_api_key = Some(val);
         }
 
+        // ── hls ──
+        if let Ok(val) = std::env::var("MARINER_HLS__CACHE_DIR") {
+            self.hls.cache_dir = PathBuf::from(val);
+        }
+
+        if let Ok(val) = std::env::var("MARINER_HLS__SEGMENT_TTL_SECONDS") {
+            let ttl: u64 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_HLS__SEGMENT_TTL_SECONDS".into(),
+                value: val,
+                detail: "expected a non-negative integer (seconds)".into(),
+            })?;
+            self.hls.segment_ttl_seconds = ttl;
+        }
+
         Ok(())
     }
 }
@@ -536,6 +596,8 @@ mod tests {
         "MARINER_SUBTITLES__CACHE_DIR",
         "MARINER_TMDB__ACCESS_TOKEN",
         "MARINER_TVDB__API_KEY",
+        "MARINER_HLS__CACHE_DIR",
+        "MARINER_HLS__SEGMENT_TTL_SECONDS",
     ];
 
     /// Create a temporary directory for test artifacts.
@@ -639,6 +701,15 @@ mod tests {
                 config.subtitles.cache_dir,
                 PathBuf::from("./data/subtitles"),
                 "default subtitles.cache_dir should be ./data/subtitles"
+            );
+            assert_eq!(
+                config.hls.cache_dir,
+                PathBuf::from("./data/hls"),
+                "default hls.cache_dir should be ./data/hls"
+            );
+            assert_eq!(
+                config.hls.segment_ttl_seconds, 3600,
+                "default hls.segment_ttl_seconds should be 3600"
             );
         });
     }
@@ -835,6 +906,28 @@ port = 8080
         );
     }
 
+    // ── 6d. HLS env vars ──
+
+    #[test]
+    fn test_hls_env_vars() {
+        with_env_var("MARINER_HLS__CACHE_DIR", "/var/cache/mariner/hls", || {
+            let config = Config::load(None).expect("load should succeed");
+            assert_eq!(
+                config.hls.cache_dir,
+                PathBuf::from("/var/cache/mariner/hls"),
+                "MARINER_HLS__CACHE_DIR should set hls.cache_dir"
+            );
+        });
+
+        with_env_var("MARINER_HLS__SEGMENT_TTL_SECONDS", "1800", || {
+            let config = Config::load(None).expect("load should succeed");
+            assert_eq!(
+                config.hls.segment_ttl_seconds, 1800,
+                "MARINER_HLS__SEGMENT_TTL_SECONDS should set hls.segment_ttl_seconds"
+            );
+        });
+    }
+
     // ── 7. No explicit path and no default file → no error ──
 
     #[test]
@@ -925,6 +1018,10 @@ file = "./data/mariner.log"
 
 [subtitles]
 cache_dir = "./data/subtitles"
+
+[hls]
+cache_dir = "./data/hls"
+segment_ttl_seconds = 7200
 "#;
             let path = write_config(&dir, "example.toml", toml);
 
@@ -980,6 +1077,17 @@ cache_dir = "./data/subtitles"
                 config.subtitles.cache_dir,
                 PathBuf::from("./data/subtitles"),
                 "subtitles.cache_dir should come from the [subtitles] section"
+            );
+
+            // [hls] fields.
+            assert_eq!(
+                config.hls.cache_dir,
+                PathBuf::from("./data/hls"),
+                "hls.cache_dir should come from the [hls] section"
+            );
+            assert_eq!(
+                config.hls.segment_ttl_seconds, 7200,
+                "hls.segment_ttl_seconds should come from the [hls] section"
             );
         });
     }

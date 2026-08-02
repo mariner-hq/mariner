@@ -49,7 +49,7 @@ pub enum TranscodeServiceError {
 // ---------------------------------------------------------------------------
 
 /// Map a profile video codec name to the ffmpeg encoder name.
-fn video_encoder_for(codec: &str) -> Option<&'static str> {
+pub(crate) fn video_encoder_for(codec: &str) -> Option<&'static str> {
     match codec.to_lowercase().as_str() {
         "h264" => Some("libx264"),
         "h265" | "hevc" => Some("libx265"),
@@ -61,7 +61,7 @@ fn video_encoder_for(codec: &str) -> Option<&'static str> {
 }
 
 /// Map a profile audio codec name to the ffmpeg encoder name.
-fn audio_encoder_for(codec: &str) -> Option<&'static str> {
+pub(crate) fn audio_encoder_for(codec: &str) -> Option<&'static str> {
     match codec.to_lowercase().as_str() {
         "aac" => Some("aac"),
         "mp3" => Some("libmp3lame"),
@@ -73,7 +73,7 @@ fn audio_encoder_for(codec: &str) -> Option<&'static str> {
 }
 
 /// Map a profile container name to ffmpeg's `-f` value + extra flags.
-fn container_args(container: &str) -> Option<(&'static str, &'static [&'static str])> {
+pub(crate) fn container_args(container: &str) -> Option<(&'static str, &'static [&'static str])> {
     match container.to_lowercase().as_str() {
         "mp4" => Some(("mp4", &["-movflags", "frag_keyframe+empty_moov"])),
         "webm" => Some(("webm", &[])),
@@ -279,7 +279,7 @@ impl TranscodeService {
 /// names (e.g. `"h264"`), because the caller has already resolved the
 /// software encoder through [`video_encoder_for`].
 /// Returns `None` for codecs NVENC doesn't support (vp8, vp9).
-fn nvenc_video_encoder_for(sw_encoder: &str) -> Option<&'static str> {
+pub(crate) fn nvenc_video_encoder_for(sw_encoder: &str) -> Option<&'static str> {
     match sw_encoder {
         "libx264" => Some("h264_nvenc"),
         "libx265" => Some("hevc_nvenc"),

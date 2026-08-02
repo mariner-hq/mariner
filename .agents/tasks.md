@@ -4,71 +4,6 @@
 
 ## Backlog
 
-## MAR-031: Adaptive bitrate / HLS
-
-### Context
-
-The most complex streaming task: packages transcoded output as HLS
-(segmented `.m3u8` + `.ts`/`.m4s` segments) so clients can adapt quality
-to available bandwidth, rather than a single fixed-quality continuous
-stream.
-
-### Description
-
-1. Segment generation via ffmpeg, producing an `.m3u8` manifest plus
-   media segments for each rendition.
-2. Multiple quality renditions per source, packaged together as a
-   master playlist referencing each variant playlist.
-3. Reuses MAR-028/MAR-029's transcode paths (software or hardware) to
-   actually produce each rendition's video stream — this task adds the
-   segmenting/manifest layer on top, it doesn't reimplement encoding.
-4. Segment lifecycle management: cleanup of segments/manifests once a
-   playback session ends or times out, to avoid unbounded disk growth
-   from abandoned sessions.
-
-### Design decisions — stated explicitly
-
-- **Fixed rendition ladder, not per-client dynamic ladder.** v1 ships a
-  small fixed set of quality tiers (e.g. 1080p/720p/480p) generated the
-  same way for every session, rather than computing a custom ladder per
-  client/source. Consistent with the project's direct-play-first,
-  keep-it-simple philosophy — a dynamic ladder is a possible future
-  task, not attempted here.
-- **Segment TTL / cleanup on session end or idle timeout**, explicitly
-  designed rather than left to accumulate — ties into ADR-011's
-  human-in-the-loop spirit even though this is disk cleanup, not DB
-  deletion: the cleanup policy is a stated design choice, not a
-  silent/implicit background job with unclear triggers.
-
-### Out of scope
-
-- Per-client dynamic rendition-ladder computation
-- Audio-only or multi-audio-track adaptive streams
-- Live/DVR-style streaming (this is on-demand HLS only)
-
-### Acceptance criteria
-
-- [ ] Standard build/lint/fmt gate passes
-- [ ] Named tests: a session produces a valid master playlist
-      referencing all fixed-tier variant playlists, segments generate
-      correctly for at least two tiers, an idle/ended session's
-      segments are cleaned up per the stated TTL policy (verified by
-      asserting file removal, not just that a cleanup function was
-      called)
-- [ ] `.agents/context.md` updated with the fixed rendition ladder
-      values and the segment cleanup policy
-
-### Key constraints from existing ADRs
-
-- ADR-002, ADR-006, ADR-011 (cleanup policy stated explicitly), ADR-012,
-  ADR-013, ADR-014
-
-### Dependencies
-
-- MAR-028, MAR-029 (rendition encoding)
-
----
-
 ## MAR-032: Auth
 
 ### Context
@@ -589,3 +524,4 @@ keyless providers.
 - MAR-028: Software transcoding (ffmpeg)
 - MAR-029: Hardware transcoding (NVENC)
 - MAR-030: Subtitle tracks (discovery, on-demand extraction, WebVTT conversion, serving)
+- MAR-031: HLS adaptive-bitrate streaming (fixed 1080p/720p/480p ladder, TTL-based segment cleanup)

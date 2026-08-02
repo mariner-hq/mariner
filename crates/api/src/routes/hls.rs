@@ -1,0 +1,274 @@
+//! HLS adaptive-bitrate streaming endpoints (MAR-031).
+//!
+//! Two endpoints:
+//! - `GET /api/v1/items/:id/hls` — initiate an HLS session, returns the
+//!   master playlist URL.
+//! - `GET /api/v1/hls/:session_id/*path` — serve `.m3u8` playlists and
+//!   `.ts` segment files from the HLS cache.
+
+use axum::body::Body;
+use axum::extract::{Path, State};
+use axum::http::{header, StatusCode};
+use axum::response::Response;
+use axum::Router;
+use mariner_core::domain::ItemId;
+use mariner_core::events::{EventBus, StreamStarted};
+use mariner_core::services::{
+    HlsService, HlsSessionInfo, PlaybackService, StreamMetadata, StreamService,
+};
+use serde::Serialize;
+use std::path::PathBuf;
+use tokio_util::io::ReaderStream;
+
+use crate::error::ApiError;
+
+/// Register HLS routes under `/api/v1`.
+pub fn router() -> Router<crate::AppState> {
+    Router::new()
+        .route(
+            "/api/v1/items/:id/hls",
+            axum::routing::get(start_hls_session),
+        )
+        .route(
+            "/api/v1/hls/:session_id/*path",
+            axum::routing::get(serve_hls_file).head(serve_hls_file),
+        )
+}
+
+// ---------------------------------------------------------------------------
+// DTOs
+// ---------------------------------------------------------------------------
+
+/// Response body for a newly-created HLS session.
+#[derive(Debug, Serialize)]
+struct HlsSessionResponse {
+    session_id: String,
+    master_playlist_url: String,
+    active_tiers: Vec<String>,
+}
+
+impl HlsSessionResponse {
+    fn from_info(info: &HlsSessionInfo) -> Self {
+        Self {
+            session_id: info.session_id.clone(),
+            master_playlist_url: format!("/api/v1/hls/{}/master.m3u8", info.session_id),
+            active_tiers: info.tiers.iter().map(|t| t.name.to_string()).collect(),
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Handlers
+// ---------------------------------------------------------------------------
+
+/// Start an HLS adaptive-bitrate transcoding session for a media item.
+///
+/// Returns JSON with the session ID and master playlist URL. The ffmpeg
+/// process runs in the background — the client should poll the master
+/// playlist endpoint until it returns 200.
+async fn start_hls_session(
+    State(hls): State<HlsService>,
+    State(stream): State<StreamService>,
+    State(playback): State<PlaybackService>,
+    State(events): State<EventBus>,
+    Path(id): Path<i64>,
+) -> Result<Response, ApiError> {
+    let item_id = ItemId(id);
+
+    // Resolve item metadata (validates item exists and file is present).
+    let meta: StreamMetadata = stream.resolve_metadata(item_id).await?;
+
+    // Create playback session + publish event.
+    let owner = playback.ensure_default_owner().await?;
+    let _session = playback
+        .start_session(owner.id, item_id, meta.duration_seconds)
+        .await?;
+
+    let _ = events
+        .publish(&StreamStarted {
+            user_id: owner.id,
+            item_id,
+            position_seconds: 0.0,
+        })
+        .await;
+
+    // Start HLS transcode session.
+    let file_path = std::path::Path::new(&meta.file_path);
+    let info = hls
+        .start_session(&stream.pool(), item_id, file_path)
+        .await?;
+
+    let body = HlsSessionResponse::from_info(&info);
+    let json = serde_json::to_vec(&body)
+        .map_err(|e| ApiError::Internal(format!("failed to serialize response: {e}")))?;
+
+    Ok(Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(json))
+        .expect("response builder should not fail"))
+}
+
+/// Serve an HLS playlist or segment file from the cache directory.
+///
+/// Path is resolved as `{cache_dir}/{session_id}/{*path}`.
+/// Returns appropriate MIME types for `.m3u8` and `.ts` files.
+async fn serve_hls_file(
+    State(hls): State<HlsService>,
+    Path((session_id, file_path)): Path<(String, String)>,
+) -> Result<Response, ApiError> {
+    let session_dir = hls.session_dir(&session_id);
+
+    // Prevent path traversal: the resolved path must stay within the session dir.
+    let resolved = normalize_hls_path(&session_dir, &file_path)?;
+
+    // Touch the session directory to update its mtime (keeps the session alive).
+    if let Err(e) = mariner_core::hls::touch_session_dir(&session_dir).await {
+        tracing::warn!(
+            session_id = %session_id,
+            error = %e,
+            "failed to touch HLS session dir; session may expire prematurely"
+        );
+    }
+
+    match tokio::fs::File::open(&resolved).await {
+        Ok(file) => {
+            let metadata = file
+                .metadata()
+                .await
+                .map_err(|e| ApiError::Internal(format!("failed to stat HLS file: {e}")))?;
+
+            let content_type = mime_for_path(&file_path);
+            let file_size = metadata.len();
+
+            let body = Body::from_stream(ReaderStream::new(file));
+
+            let mut response = Response::builder()
+                .status(StatusCode::OK)
+                .header(header::CONTENT_TYPE, content_type)
+                .header(header::CONTENT_LENGTH, file_size.to_string());
+
+            // Playlists should not be cached (they update as segments are written).
+            // Segments can be cached briefly.
+            if file_path.ends_with(".m3u8") {
+                response = response.header(header::CACHE_CONTROL, "no-cache");
+            } else {
+                response = response.header(header::CACHE_CONTROL, "max-age=300");
+            }
+
+            Ok(response
+                .body(body)
+                .map_err(|e| ApiError::Internal(format!("failed to build response: {e}")))?)
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Response::builder()
+            .status(StatusCode::NOT_FOUND)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                serde_json::to_vec(&serde_json::json!({
+                    "code": "not_found",
+                    "message": "HLS file not found (session may not be ready or has expired)",
+                }))
+                .expect("json literal should always serialize"),
+            ))
+            .expect("404 response builder should not fail")),
+        Err(e) => Err(ApiError::Internal(format!("failed to open HLS file: {e}"))),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+/// Resolve an MIME type for an HLS file path.
+fn mime_for_path(path: &str) -> &'static str {
+    if path.ends_with(".m3u8") {
+        "application/vnd.apple.mpegurl"
+    } else if path.ends_with(".ts") {
+        "video/mp2t"
+    } else if path.ends_with(".m4s") {
+        // Forward-looking: fMP4 segments not yet produced (ffmpeg uses
+        // `-hls_segment_type mpegts` for .ts in v1). This arm exists so
+        // the code is ready when fMP4 is enabled.
+        "video/iso.segment"
+    } else {
+        "application/octet-stream"
+    }
+}
+
+/// Resolve and validate an HLS file path, preventing directory traversal.
+///
+/// The resolved path must be a descendant of `session_dir`.
+fn normalize_hls_path(session_dir: &std::path::Path, file_path: &str) -> Result<PathBuf, ApiError> {
+    // Strip leading '/' if present (axum's wildcard captures it).
+    let relative = file_path.strip_prefix('/').unwrap_or(file_path);
+
+    // Reject paths that try to escape with `..`.
+    if relative.contains("..") {
+        return Err(ApiError::BadRequest("invalid HLS file path".into()));
+    }
+
+    let resolved = session_dir.join(relative);
+
+    // Canonicalize if possible, otherwise check starts_with.
+    match resolved.canonicalize() {
+        Ok(canon) => {
+            let canon_session = session_dir
+                .canonicalize()
+                .unwrap_or_else(|_| session_dir.to_path_buf());
+            if !canon.starts_with(&canon_session) {
+                return Err(ApiError::BadRequest("path traversal detected".into()));
+            }
+            Ok(canon)
+        }
+        Err(_) => {
+            // Cannot canonicalize (e.g. directory doesn't exist yet for a
+            // still-running transcode). Fall back to a simple prefix check
+            // on the non-canonicalized path.
+            if !resolved.starts_with(session_dir) {
+                return Err(ApiError::BadRequest("path traversal detected".into()));
+            }
+            Ok(resolved)
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mime_for_m3u8() {
+        assert_eq!(
+            mime_for_path("master.m3u8"),
+            "application/vnd.apple.mpegurl"
+        );
+    }
+
+    #[test]
+    fn mime_for_ts() {
+        assert_eq!(mime_for_path("1080p/segment_000.ts"), "video/mp2t");
+    }
+
+    #[test]
+    fn mime_for_unknown() {
+        assert_eq!(mime_for_path("something.xyz"), "application/octet-stream");
+    }
+
+    #[test]
+    fn normalize_rejects_traversal() {
+        let dir = std::path::Path::new("/tmp/hls/abc123");
+        let result = normalize_hls_path(dir, "../other/file.m3u8");
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn normalize_allows_valid_path() {
+        let dir = std::path::Path::new("/tmp/hls/abc123");
+        let result = normalize_hls_path(dir, "master.m3u8");
+        assert!(result.is_ok());
+    }
+}
