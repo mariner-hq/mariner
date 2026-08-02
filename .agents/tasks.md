@@ -4,14 +4,15 @@
 
 ## Backlog
 
-## MAR-030: Subtitle extraction
+## MAR-030: Subtitle tracks
 
 ### Context
 
-First of two subtitle tasks. This one is purely about getting subtitle
-tracks — embedded in the media container or sitting alongside it as
-sidecar files — into a queryable, servable form. Rendering format
-conversion is MAR-031's job.
+Browsers can only play subtitles natively in WebVTT. Media files may
+have subtitle tracks embedded in the container or sitting alongside as
+sidecar files — in formats like SRT, ASS, or VTT. This task covers the
+full pipeline: discovery, on-demand extraction, and WebVTT conversion
+for browser playback.
 
 ### Description
 
@@ -23,25 +24,34 @@ conversion is MAR-031's job.
 3. New `subtitles` table: `media_item_id`, `language`, `format`,
    `source` (embedded vs external), `forced`, `default`, plus a
    reference to the extracted/original file location.
-4. Actual byte extraction of an embedded track to a standalone file
-   happens on first request for that track, not during scan/enrichment.
+4. **On-demand extraction** of embedded tracks to standalone files via
+   ffmpeg — happens on first request, not during scan/enrichment.
+5. **On-demand WebVTT conversion** via ffmpeg: SRT→VTT, ASS→VTT.
+   Pass-through (no conversion) when the source is already VTT.
+6. **Cache** both extracted and converted output — extract once, convert
+   once, serve the cached file thereafter.
+7. Endpoints: `GET /items/{id}/subtitles` (list available tracks) and
+   `GET /items/{id}/subtitles/{track_id}` (serve VTT for HTML5 `<track>`).
 
 ### Design decisions — stated explicitly
 
-- **On-demand extraction, cached after first use** — not part of
-  scanning (MAR-004/005) or enrichment (MAR-024). This is the same
-  reasoning as MAR-021's probe being kept out of the scan path: keeps
-  the scan-speed benchmark meaningful, and most embedded tracks are
-  never actually requested by a given user.
+- **On-demand extraction + conversion, cached after first use** — not
+  part of scanning (MAR-004/005) or enrichment (MAR-024). Same reasoning
+  as MAR-021's probe being kept out of the scan path: keeps the
+  scan-speed benchmark meaningful, and most tracks are never requested.
 - **Sidecar language-suffix parsing is best-effort**, not a full BCP-47
   parser — common two/three-letter codes handled, anything unrecognized
   is stored with a `null`/`unknown` language rather than guessed at.
+- **ASS styling may be lossy-converted.** Positioning, colors, and
+  other ASS-specific styling are not guaranteed to survive conversion
+  to plain WebVTT cues — flagged explicitly as a known v1 limitation
+  rather than something to silently attempt and hope works.
 
 ### Out of scope
 
-- Format conversion (MAR-031)
+- Preserving ASS advanced styling/positioning in the converted output
+- Subtitle burn-in (rendering subtitles into the video stream itself)
 - Subtitle search/download from external providers (OpenSubtitles etc.)
-  — not in scope for this project at all currently
 
 ### Acceptance criteria
 
@@ -50,11 +60,15 @@ conversion is MAR-031's job.
       multiple subtitle streams with language/flags, sidecar discovery
       matches common filename conventions, an unrecognized sidecar
       suffix stores as unknown-language rather than erroring, extraction
-      is skipped on a second request for an already-extracted track
-      (cache hit verified via a mock that asserts ffmpeg wasn't
-      invoked twice)
+      is skipped on second request for an already-extracted track,
+      SRT source converts to valid VTT, already-VTT source is served
+      without invoking ffmpeg, a converted track is cached and not
+      re-converted on a second request, an ASS source with styling
+      converts without erroring (content correctness, not styling
+      fidelity, is what's asserted)
 - [ ] `.agents/context.md` updated with supported sidecar naming
-      conventions and the on-demand-extraction decision
+      conventions, the on-demand-extraction decision, and the
+      ASS-styling limitation
 
 ### Key constraints from existing ADRs
 
@@ -66,59 +80,7 @@ conversion is MAR-031's job.
 
 ---
 
-## MAR-031: Subtitle WebVTT
-
-### Context
-
-Browsers play subtitles natively only in WebVTT. This task converts
-whatever MAR-030 extracted (SRT, ASS, or an already-VTT sidecar) into
-WebVTT on demand for web playback.
-
-### Description
-
-1. Conversion path via ffmpeg for SRT→VTT and ASS→VTT.
-2. Pass-through (no conversion) when the source is already VTT.
-3. Cache the converted output the same way MAR-030 caches extraction —
-   convert once, serve the cached file thereafter.
-4. Endpoint to serve the VTT track for a given `media_item_id` +
-   `subtitles` row, for direct use in an HTML5 `<track>` element.
-
-### Design decisions — stated explicitly
-
-- **ASS styling may be lossy-converted.** Positioning, colors, and
-  other ASS-specific styling are not guaranteed to survive conversion
-  to plain WebVTT cues — flagged explicitly as a known v1 limitation
-  rather than something to silently attempt and hope works.
-- **Conversion cache follows the same on-demand-then-cache pattern as
-  MAR-030's extraction** — no format conversion happens until a client
-  actually requests the VTT version.
-
-### Out of scope
-
-- Preserving ASS advanced styling/positioning in the converted output
-- Subtitle burn-in (rendering subtitles into the video stream itself)
-
-### Acceptance criteria
-
-- [ ] Standard build/lint/fmt gate passes
-- [ ] Named tests: SRT source converts to valid VTT, already-VTT source
-      is served without invoking ffmpeg, a converted track is cached
-      and not re-converted on a second request, an ASS source with
-      styling converts without erroring (content correctness, not
-      styling fidelity, is what's asserted)
-- [ ] `.agents/context.md` updated noting the ASS-styling limitation
-
-### Key constraints from existing ADRs
-
-- ADR-006, ADR-012, ADR-013, ADR-014
-
-### Dependencies
-
-- MAR-030 (subtitle discovery/extraction)
-
----
-
-## MAR-032: Adaptive bitrate / HLS
+## MAR-031: Adaptive bitrate / HLS
 
 ### Context
 
@@ -183,13 +145,13 @@ stream.
 
 ---
 
-## MAR-033: Auth
+## MAR-032: Auth
 
 ### Context
 
 Nothing in the project has required a login yet — everything so far
 assumes a single implicit owner. This task introduces real
-authentication as the foundation MAR-034 (multi-user) builds on.
+authentication as the foundation MAR-033 (multi-user) builds on.
 
 ### Description
 
@@ -215,15 +177,15 @@ authentication as the foundation MAR-034 (multi-user) builds on.
   hashing later."
 - **First-run-only open registration.** Exactly one account can be
   created without an existing authenticated admin session; every
-  subsequent user creation requires MAR-034's admin-invite flow. This
+  subsequent user creation requires MAR-033's admin-invite flow. This
   closes the obvious "anyone can just create an account" gap on a
-  server exposed via MAR-036.
+  server exposed via MAR-035.
 
 ### Out of scope
 
 - OAuth/SSO/external identity providers
 - Password reset flows (no email delivery infrastructure exists yet)
-- Multi-user account management itself (MAR-034)
+- Multi-user account management itself (MAR-033)
 
 ### Acceptance criteria
 
@@ -247,18 +209,18 @@ authentication as the foundation MAR-034 (multi-user) builds on.
 
 ---
 
-## MAR-034: Multi-user
+## MAR-033: Multi-user
 
 ### Context
 
-Builds directly on MAR-033. Introduces real multiple accounts with
+Builds directly on MAR-032. Introduces real multiple accounts with
 distinct roles, replacing the single-implicit-owner assumption that
 MAR-025's `playback_state` (and everything since) was built against.
 
 ### Description
 
 1. Admin-invite flow for creating additional accounts (closing the
-   first-run-only gap from MAR-033).
+   first-run-only gap from MAR-032).
 2. Role distinction: **admin** vs **standard user** — admins can manage
    libraries and other user accounts, standard users cannot.
 3. Per-user library access: which libraries a given account can see/
@@ -301,17 +263,17 @@ MAR-025's `playback_state` (and everything since) was built against.
 
 ### Dependencies
 
-- MAR-033 (auth foundation)
+- MAR-032 (auth foundation)
 - MAR-025, MAR-026 (existing per-user tables being validated)
 
 ---
 
-## MAR-035: Parental controls
+## MAR-034: Parental controls
 
 ### Context
 
 Uses the content rating field introduced back in MAR-023, now that
-MAR-034 provides real per-user accounts to attach a restriction to.
+MAR-033 provides real per-user accounts to attach a restriction to.
 
 ### Description
 
@@ -363,12 +325,12 @@ MAR-034 provides real per-user accounts to attach a restriction to.
 ### Dependencies
 
 - MAR-023 (content rating field)
-- MAR-034 (per-user accounts)
+- MAR-033 (per-user accounts)
 - MAR-015, MAR-026 (surfaces requiring filtering)
 
 ---
 
-## MAR-036: Remote access
+## MAR-035: Remote access
 
 ### Context
 
@@ -422,16 +384,16 @@ service.
 
 ### Dependencies
 
-- MAR-033 (auth should exist before exposing the server externally)
+- MAR-032 (auth should exist before exposing the server externally)
 
 ---
 
-## MAR-037: Guest sharing
+## MAR-036: Guest sharing
 
 ### Context
 
 A lighter-weight sharing mechanism than full multi-user accounts
-(MAR-034) — letting an admin share a specific library or item with
+(MAR-033) — letting an admin share a specific library or item with
 someone who doesn't get a real account.
 
 ### Description
@@ -448,7 +410,7 @@ someone who doesn't get a real account.
 
 - **Token-scoped access, not a guest "account."** A share token is not
   a lightweight user row — it carries its own scope (library or item)
-  and expiry directly, distinct from MAR-034's account model. No
+  and expiry directly, distinct from MAR-033's account model. No
   `playback_state`, `smart_playlists`, or other per-user tables apply
   to guest access.
 - **Revocable independent of expiry.** An admin can invalidate a token
@@ -460,7 +422,7 @@ someone who doesn't get a real account.
 
 ### Out of scope
 
-- Guest accounts with persistent state (that's MAR-034's territory)
+- Guest accounts with persistent state (that's MAR-033's territory)
 - Arbitrary multi-item/multi-library scope on a single token
 - Guest-initiated actions beyond browse/stream (no favoriting, no
   playlist creation, etc.)
@@ -482,11 +444,11 @@ someone who doesn't get a real account.
 
 ### Dependencies
 
-- MAR-034 (admin role, to gate who can issue tokens)
+- MAR-033 (admin role, to gate who can issue tokens)
 
 ---
 
-## MAR-038: Metadata provider gateway
+## MAR-037: Metadata provider gateway
 
 ### Context
 
@@ -608,68 +570,68 @@ keyless providers.
 
 ---
 
-- MAR-039: Web UI
-- MAR-040: Public API documentation for third-party clients
-- MAR-041: Chromecast casting support
-- MAR-042: Docker packaging
-- MAR-043: Single-binary build pipeline
-- MAR-044: Donation/support page setup
-- MAR-045: Contribution guidelines + open source licensing setup
-- MAR-046: Benchmark suite (scan speed, idle RAM) vs Jellyfin
-- MAR-047: Trickplay scrubbing thumbnails
-- MAR-048: Skip intro/credits (chapter/marker-based)
-- MAR-049: Offline downloads / mobile sync
-- MAR-050: Cross-server watch-state sync
-- MAR-051: Webhooks / activity feed
-- MAR-052: Server-authoritative party mode (shared playback sessions, with watch-together ready-check start gate)
-- MAR-053: Metadata match confidence UI (surfacing needs_review)
-- MAR-054: Transcode-reason transparency (why this file is transcoding)
-- MAR-055: Live TV / DVR (tuner + EPG) — flagged v2, not v1
-- MAR-056: One-click setup wizard with auto-detected folders
-- MAR-057: Plain-language error messages
-- MAR-058: QR-code device pairing
-- MAR-059: "Request something" inbox for non-admin users
-- MAR-060: Automatic "what's new" weekly digest
-- MAR-061: Kid-safe simplified home screen mode
-- MAR-062: Zero-setup guest share landing page
-- MAR-063: Per-profile automatic subtitle language memory
-- MAR-064: Smart unconfigured home screen ordering
-- MAR-065: Gesture-based mobile remote control
-- MAR-066: Plain-English storage/health dashboard
-- MAR-067: Auto-generated movie night shuffle ("surprise me" queue)
-- MAR-068: Photo-based cast recognition browsing
-- MAR-069: One-tap "fix this" metadata re-match button
-- MAR-070: "On this day" home-video resurfacing
-- MAR-071: Multi-language UI with auto device-locale detection
-- MAR-072: Expiring-content calendar view
-- MAR-073: One-tap "send to TV" handoff
-- MAR-074: Grandparent mode (large-text, high-contrast, minimal UI)
-- MAR-075: Plain-language backup/restore wizard
-- MAR-076: Household activity presence (opt-in "who's watching where")
-- MAR-077: Auto-generated pre-resume recap (metadata-sourced, non-AI, spoiler-safe)
-- MAR-078: Smart duplicate-file detection with merge prompts
-- MAR-079: Import wizard from Plex/Jellyfin/Emby
-- MAR-080: Idle/energy shutdown scheduling for home server hardware
-- MAR-081: Family profile avatars with PIN-free quick-switch
-- MAR-082: "Add via URL/barcode" media request
-- MAR-083: Accessibility audio-description track support
-- MAR-084: Local network auto-discovery for mobile app
-- MAR-085: Simple parental screen-time limits (separate from content rating)
-- MAR-086: Guided first-scan progress with plain-language stages
-- MAR-087: One-button "share my server" invite flow
-- MAR-088: Plain-language roadmap/changelog screen
-- MAR-089: Per-library scan schedule (nightly/weekly, not just manual/on-demand)
-- MAR-090: Bulk metadata edit (apply a genre/rating/collection fix across many selected items at once)
-- MAR-091: Watch-time stats per user (simple "you watched X hours this month" summary)
-- MAR-092: Read-only public library page (share a browsable, non-playable catalog view with someone who has no account)
-- MAR-093: Custom home screen row builder (user arranges/pins their own rows — "My Anime," "Kids' Shows")
-- MAR-094: Media file health check (flags corrupt/truncated/unplayable files proactively, before a user hits it mid-stream)
-- MAR-095: Chapter marker browsing/jump-to-chapter UI (for content that already has embedded chapters)
-- MAR-096: Configurable default subtitle/audio track rules (e.g. "always default to English audio, off subtitles" per user, applied automatically on every play)
-- MAR-097: Storage location move/migrate helper (safely re-point a library when files move drives/paths without losing watch history or metadata)
-- MAR-098: Client device management screen (see and revoke active sessions/devices per user, plain-language "this device hasn't been used in 60 days")
-- MAR-099: Simple bandwidth cap setting for remote streams (cap max stream quality for outside-network playback to protect home upload bandwidth)
-- MAR-100: First-run guided tour / onboarding checklist (walks a brand-new admin through add library → invite users → done, with progress checkmarks)
+- MAR-038: Web UI
+- MAR-039: Public API documentation for third-party clients
+- MAR-040: Chromecast casting support
+- MAR-041: Docker packaging
+- MAR-042: Single-binary build pipeline
+- MAR-043: Donation/support page setup
+- MAR-044: Contribution guidelines + open source licensing setup
+- MAR-045: Benchmark suite (scan speed, idle RAM) vs Jellyfin
+- MAR-046: Trickplay scrubbing thumbnails
+- MAR-047: Skip intro/credits (chapter/marker-based)
+- MAR-048: Offline downloads / mobile sync
+- MAR-049: Cross-server watch-state sync
+- MAR-050: Webhooks / activity feed
+- MAR-051: Server-authoritative party mode (shared playback sessions, with watch-together ready-check start gate)
+- MAR-052: Metadata match confidence UI (surfacing needs_review)
+- MAR-053: Transcode-reason transparency (why this file is transcoding)
+- MAR-054: Live TV / DVR (tuner + EPG) — flagged v2, not v1
+- MAR-055: One-click setup wizard with auto-detected folders
+- MAR-056: Plain-language error messages
+- MAR-057: QR-code device pairing
+- MAR-058: "Request something" inbox for non-admin users
+- MAR-059: Automatic "what's new" weekly digest
+- MAR-060: Kid-safe simplified home screen mode
+- MAR-061: Zero-setup guest share landing page
+- MAR-062: Per-profile automatic subtitle language memory
+- MAR-063: Smart unconfigured home screen ordering
+- MAR-064: Gesture-based mobile remote control
+- MAR-065: Plain-English storage/health dashboard
+- MAR-066: Auto-generated movie night shuffle ("surprise me" queue)
+- MAR-067: Photo-based cast recognition browsing
+- MAR-068: One-tap "fix this" metadata re-match button
+- MAR-069: "On this day" home-video resurfacing
+- MAR-070: Multi-language UI with auto device-locale detection
+- MAR-071: Expiring-content calendar view
+- MAR-072: One-tap "send to TV" handoff
+- MAR-073: Grandparent mode (large-text, high-contrast, minimal UI)
+- MAR-074: Plain-language backup/restore wizard
+- MAR-075: Household activity presence (opt-in "who's watching where")
+- MAR-076: Auto-generated pre-resume recap (metadata-sourced, non-AI, spoiler-safe)
+- MAR-077: Smart duplicate-file detection with merge prompts
+- MAR-078: Import wizard from Plex/Jellyfin/Emby
+- MAR-079: Idle/energy shutdown scheduling for home server hardware
+- MAR-080: Family profile avatars with PIN-free quick-switch
+- MAR-081: "Add via URL/barcode" media request
+- MAR-082: Accessibility audio-description track support
+- MAR-083: Local network auto-discovery for mobile app
+- MAR-084: Simple parental screen-time limits (separate from content rating)
+- MAR-085: Guided first-scan progress with plain-language stages
+- MAR-086: One-button "share my server" invite flow
+- MAR-087: Plain-language roadmap/changelog screen
+- MAR-088: Per-library scan schedule (nightly/weekly, not just manual/on-demand)
+- MAR-089: Bulk metadata edit (apply a genre/rating/collection fix across many selected items at once)
+- MAR-090: Watch-time stats per user (simple "you watched X hours this month" summary)
+- MAR-091: Read-only public library page (share a browsable, non-playable catalog view with someone who has no account)
+- MAR-092: Custom home screen row builder (user arranges/pins their own rows — "My Anime," "Kids' Shows")
+- MAR-093: Media file health check (flags corrupt/truncated/unplayable files proactively, before a user hits it mid-stream)
+- MAR-094: Chapter marker browsing/jump-to-chapter UI (for content that already has embedded chapters)
+- MAR-095: Configurable default subtitle/audio track rules (e.g. "always default to English audio, off subtitles" per user, applied automatically on every play)
+- MAR-096: Storage location move/migrate helper (safely re-point a library when files move drives/paths without losing watch history or metadata)
+- MAR-097: Client device management screen (see and revoke active sessions/devices per user, plain-language "this device hasn't been used in 60 days")
+- MAR-098: Simple bandwidth cap setting for remote streams (cap max stream quality for outside-network playback to protect home upload bandwidth)
+- MAR-099: First-run guided tour / onboarding checklist (walks a brand-new admin through add library → invite users → done, with progress checkmarks)
 
 ## Done
 - MAR-001: Project scaffolding and repo structure
