@@ -110,3 +110,18 @@ segment_ttl_seconds = 3600
 # Environment variable: MARINER_AUTH__SESSION_EXPIRY_HOURS
 [auth]
 session_expiry_hours = 72
+
+# oidc
+# OpenID Connect single sign-on. Uncomment and fill in to enable.
+# When issuer_url is set, GET /api/v1/auth/oidc/login redirects to
+# the provider and the callback endpoint creates a Mariner session.
+# Default: none (OIDC disabled)
+# Environment variables: MARINER_OIDC__ISSUER_URL, MARINER_OIDC__CLIENT_ID,
+#   MARINER_OIDC__CLIENT_SECRET, MARINER_OIDC__REDIRECT_URI,
+#   MARINER_OIDC__AUTO_PROVISION
+#[oidc]
+#issuer_url = "https://accounts.google.com"
+#client_id = "your-client-id.apps.googleusercontent.com"
+#client_secret = "GOCSPX-your-secret"
+#redirect_uri = "http://localhost:7797/api/v1/auth/oidc/callback"
+#auto_provision = true

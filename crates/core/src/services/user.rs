@@ -148,6 +148,13 @@ impl UserService {
             Err(e) => return Err(e.into()),
         };
 
+        // OIDC-only accounts have an empty password_hash — reject them
+        // with InvalidCredentials rather than letting PasswordHash::new("")
+        // fail with a 500.
+        if user_found && user.as_ref().is_some_and(|u| u.password_hash.is_empty()) {
+            return Err(ServiceError::Repository(ModelError::InvalidCredentials));
+        }
+
         // Always run Argon2id verification — against the real hash if the
         // user was found, or against a dummy hash if not. Both paths take
         // the same wall-clock time, closing the timing side-channel.

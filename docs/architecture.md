@@ -160,6 +160,8 @@ erDiagram
         INTEGER id PK
         TEXT username UK
         TEXT password_hash "PHC format, Argon2id"
+        TEXT oidc_subject "OIDC sub claim, nullable"
+        TEXT oidc_issuer "OIDC issuer URL, nullable"
         TEXT display_name
         INTEGER is_admin
         INTEGER created_at
@@ -365,6 +367,7 @@ erDiagram
 - `metadata_overrides` stores manual edits in a **separate table** from provider data. Overriding a field never overwrites the provider's original value — it layers on top.
 - `missing_since` on `media_items` implements soft-delete: files that disappear from disk are marked, not deleted. If they reappear, the flag is cleared.
 - `media_items` stays the single source of truth for files — TV episodes reuse the same table with `season_id`/`episode_number` populated (MAR-017). No separate `episodes` table.
+- **OIDC SSO:** `users.oidc_subject` and `users.oidc_issuer` link Mariner accounts to external identity providers, with a partial unique index `idx_users_oidc_identity ON (oidc_issuer, oidc_subject) WHERE oidc_subject IS NOT NULL` preventing duplicate OIDC account linking.
 - `TV_SHOWS` and `TV_SEASONS` are logical groupings populated by the enrichment pipeline (MAR-024), not by the scanner.
 - A partial unique index on `media_items(season_id, episode_number) WHERE season_id IS NOT NULL` prevents two files claiming the same episode slot within a season.
 - `media_items.library_id` and `media_items.season_id → tv_seasons.show_id → tv_shows.library_id` are expected to be consistent (both point to the same library). This invariant is enforced by the enrichment pipeline (MAR-024) — not by the schema itself — since the scanner creates items with `season_id = NULL` and enrichment sets both fields in the same library context.
@@ -483,6 +486,12 @@ sequenceDiagram
 ```
 
 **Error propagation** is automatic — handlers never construct HTTP responses manually. `ApiError` implements `From<ModelError>`, `From<ProviderError>`, `From<ScanError>`, `From<ConfigError>`, and `From<ServiceError>` (the latter decomposes to the wrapped `ModelError` mapping), so the `?` operator converts any internal error to the correct HTTP status code and JSON body. Adding a new error variant to any mapped type produces a **compile-time exhaustiveness error** in `ApiError::into_response()` — missing mappings are caught before they reach production.
+
+**OIDC SSO routes:**
+- `GET /api/v1/auth/oidc/login` — Redirects to the OIDC provider's authorization endpoint; returns 503 if OIDC is not configured.
+- `GET /api/v1/auth/oidc/callback` — Handles the callback: verifies the ID token, looks up or auto-provisions a user, creates a Mariner session, and redirects to `/`.
+
+**Services:** Application services in `crates/core/src/services/` each own one business capability per ADR-027, including `OidcService` which manages the OIDC Authorization Code flow (provider discovery, auth URL construction, callback verification, and user auto-provisioning).
 
 ---
 
@@ -653,6 +662,16 @@ Three layers, each overriding the previous:
 | 3 | `MARINER_*` env vars | `MARINER_SERVER__PORT=8080`, `MARINER_SUBTITLES__CACHE_DIR=/var/cache/mariner/subtitles` |
 
 Nested keys use double-underscore (`__`) as separator. Semicolon (`;`) is the list delimiter for `MARINER_LIBRARIES` (colon `:` would break Windows drive letters). An explicit path to a missing config file is an error; an absent default file is silently skipped.
+
+**`[oidc]` section** (optional — OIDC is disabled when absent):
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `issuer_url` | `String` | — | The IdP's issuer URL (e.g. `https://accounts.google.com`) |
+| `client_id` | `String` | — | OAuth 2.0 client ID |
+| `client_secret` | `String` | — | OAuth 2.0 client secret |
+| `redirect_uri` | `String` | `http://localhost:7797/api/v1/auth/oidc/callback` | The registered callback URI |
+| `auto_provision` | `bool` | `true` | When true, first-time OIDC users automatically get a standard Mariner account |
 
 ---
 

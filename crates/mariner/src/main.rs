@@ -132,6 +132,25 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         );
     }
 
+    // Initialise the OIDC service if the provider is configured.
+    // Discovery of the provider's /.well-known/openid-configuration happens
+    // here at startup — if the provider is unreachable, startup fails.
+    match mariner_core::services::OidcService::from_config(pool.clone(), &config.oidc).await {
+        Ok(Some(oidc)) => {
+            state = state.with_oidc(oidc);
+            tracing::info!(
+                issuer = config.oidc.issuer_url.as_deref().unwrap_or("?"),
+                "OIDC service configured"
+            );
+        }
+        Ok(None) => {
+            tracing::info!("OIDC not configured — SSO disabled");
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "OIDC initialisation failed — SSO disabled");
+        }
+    }
+
     // Wire the enrichment service if at least one provider is configured.
     // Providers are optional — a server without any API keys can still serve
     // already-enriched metadata; it just can't enrich new items.

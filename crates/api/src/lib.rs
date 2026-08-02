@@ -34,9 +34,9 @@ use axum::Router;
 use mariner_core::events::EventBus;
 use mariner_core::services::{
     AuthService, BrowseService, CollectionService, EnrichmentService, FavoriteService,
-    GenreService, HlsService, LibraryService, MusicService, OverrideService, PersonService,
-    PlaybackService, SearchService, ShowService, SmartPlaylistService, StreamService,
-    SubtitleService, TranscodeService, UserService,
+    GenreService, HlsService, LibraryService, MusicService, OidcService, OverrideService,
+    PersonService, PlaybackService, SearchService, ShowService, SmartPlaylistService,
+    StreamService, SubtitleService, TranscodeService, UserService,
 };
 use sqlx::SqlitePool;
 use std::net::SocketAddr;
@@ -219,6 +219,8 @@ pub struct AppState {
     pub auth_service: AuthService,
     /// User account management (MAR-032/033): CRUD, password hashing, library grants.
     pub user_service: UserService,
+    /// OIDC single sign-on. None when OIDC is not configured.
+    pub oidc_service: Option<OidcService>,
     /// Direct-play streaming (MAR-027): item lookup, content-type, range parsing.
     pub stream_service: StreamService,
     /// Software transcoding (MAR-028): capability decision, ffmpeg orchestration.
@@ -271,6 +273,7 @@ impl AppState {
             subtitle_service: SubtitleService::new(pool.clone()),
             hls_service: HlsService::new(std::path::PathBuf::from("./data/hls"), 3600),
             enrichment_service: None,
+            oidc_service: None,
             events,
         }
     }
@@ -313,6 +316,13 @@ impl AppState {
         } else {
             self
         }
+    }
+
+    /// Attach an OIDC service (MAR-037) — called from main.rs after the
+    /// provider is discovered.
+    pub fn with_oidc(mut self, service: OidcService) -> Self {
+        self.oidc_service = Some(service);
+        self
     }
 }
 
@@ -410,6 +420,12 @@ impl axum::extract::FromRef<AppState> for StreamService {
 impl axum::extract::FromRef<AppState> for Option<EnrichmentService> {
     fn from_ref(state: &AppState) -> Self {
         state.enrichment_service.clone()
+    }
+}
+
+impl axum::extract::FromRef<AppState> for Option<OidcService> {
+    fn from_ref(state: &AppState) -> Self {
+        state.oidc_service.clone()
     }
 }
 

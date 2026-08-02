@@ -29,6 +29,8 @@ pub mod transcode;
 pub mod auth;
 pub mod user;
 
+pub mod oidc;
+
 pub use auth::AuthService;
 pub use browse::{BrowseService, EnrichedItem, PaginatedItemsResult, TechnicalInfoDetail};
 pub use collection::{CollectionService, CollectionWithCount};
@@ -41,6 +43,7 @@ pub use genre::{GenreService, GenreWithCount};
 pub use hls::{HlsService, HlsServiceError, HlsSessionInfo};
 pub use library::{LibraryService, LibraryWithCount};
 pub use music::MusicService;
+pub use oidc::{OidcCallbackResult, OidcService};
 pub use overrides::{OverrideDetail, OverrideService};
 pub use person::{PersonService, PersonWithCount};
 pub use playback::{PlaybackService, PositionUpdate};

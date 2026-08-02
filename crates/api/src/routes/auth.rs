@@ -1,8 +1,14 @@
-//! Authentication endpoints — login, logout, first-run registration (MAR-032).
+//! Authentication endpoints — login, logout, first-run registration (MAR-032),
+//! and OIDC single sign-on (MAR-037).
 //!
 //! Session tokens are set as `HttpOnly` cookies (`mariner_session`) so
 //! browsers send them automatically on subsequent requests. The response
 //! body also includes the token for API clients that prefer explicit auth.
+//!
+//! OIDC flow: `GET /api/v1/auth/oidc/login` redirects to the configured
+//! identity provider; `GET /api/v1/auth/oidc/callback` verifies the
+//! authorization code, finds or auto-provisions the user, and creates a
+//! Mariner session.
 
 use crate::error::ApiError;
 use crate::middleware::AuthUser;
@@ -24,6 +30,8 @@ pub fn router() -> Router<crate::AppState> {
         .route("/api/v1/auth/logout", post(logout))
         .route("/api/v1/auth/register", post(register))
         .route("/api/v1/auth/me", get(me))
+        .route("/api/v1/auth/oidc/login", get(oidc_login))
+        .route("/api/v1/auth/oidc/callback", get(oidc_callback))
 }
 
 // ── Request DTOs ───────────────────────────────────────────────────────────
@@ -210,6 +218,127 @@ async fn me(auth: AuthUser) -> Result<Json<dto::UserResponse>, ApiError> {
     Ok(Json(dto::UserResponse::from_user(&auth.user)))
 }
 
+// ── OIDC Handlers ─────────────────────────────────────────────────────────
+
+/// OIDC cookie names for storing the CSRF token and nonce between the
+/// login redirect and the callback.
+const OIDC_CSRF_COOKIE: &str = "mariner_oidc_csrf";
+const OIDC_NONCE_COOKIE: &str = "mariner_oidc_nonce";
+
+/// Redirect the user to the OIDC provider's authorization endpoint.
+/// Stores the CSRF token and nonce in short-lived cookies so the callback
+/// can verify them. Returns 503 if OIDC is not configured.
+async fn oidc_login(
+    State(state): State<crate::AppState>,
+) -> Result<axum::response::Response, ApiError> {
+    let oidc = state
+        .oidc_service
+        .as_ref()
+        .ok_or_else(|| ApiError::ServiceUnavailable("OIDC is not configured".into()))?;
+
+    let (auth_url, csrf_token, nonce) = oidc.build_auth_url();
+
+    // Store CSRF token and nonce in short-lived cookies (5 minutes).
+    let csrf_cookie = make_oidc_cookie(OIDC_CSRF_COOKIE, csrf_token.secret());
+    let nonce_cookie = make_oidc_cookie(OIDC_NONCE_COOKIE, nonce.secret());
+
+    axum::response::Response::builder()
+        .status(axum::http::StatusCode::FOUND)
+        .header(axum::http::header::LOCATION, &auth_url)
+        .header(axum::http::header::SET_COOKIE, csrf_cookie)
+        .header(axum::http::header::SET_COOKIE, nonce_cookie)
+        .body(axum::body::Body::empty())
+        .map_err(|e| ApiError::Internal(format!("failed to build OIDC redirect response: {e}")))
+}
+
+/// Handle the OIDC callback — exchange the authorization code, verify the
+/// ID token, find or create the local user, and create a Mariner session.
+async fn oidc_callback(
+    State(state): State<crate::AppState>,
+    axum::extract::Query(params): axum::extract::Query<std::collections::HashMap<String, String>>,
+    headers: axum::http::HeaderMap,
+) -> Result<axum::response::Response, ApiError> {
+    let oidc = state
+        .oidc_service
+        .clone()
+        .ok_or_else(|| ApiError::ServiceUnavailable("OIDC is not configured".into()))?;
+
+    // Extract the authorization code from the query params.
+    let code = params
+        .get("code")
+        .ok_or_else(|| ApiError::BadRequest("missing authorization code".into()))?
+        .clone();
+
+    // CSRF: compare the OIDC `state` param against the CSRF cookie set by oidc_login.
+    let state_param = params.get("state").cloned().unwrap_or_default();
+    let csrf_cookie = extract_cookie_value(&headers, OIDC_CSRF_COOKIE).unwrap_or_default();
+    if state_param != csrf_cookie || state_param.is_empty() {
+        return Err(ApiError::BadRequest("CSRF token mismatch".into()));
+    }
+
+    // Nonce: extract from the nonce cookie set by oidc_login.
+    let nonce_value = extract_cookie_value(&headers, OIDC_NONCE_COOKIE).unwrap_or_default();
+    let nonce = openidconnect::Nonce::new(nonce_value);
+
+    // Clone auth_service before the await — avoids Send-bound issues.
+    let auth = state.auth_service.clone();
+
+    let result = oidc.verify_callback(code, nonce).await.map_err(|e| {
+        tracing::warn!(error = %e, "OIDC callback verification failed");
+        ApiError::Model(mariner_core::models::ModelError::InvalidCredentials)
+    })?;
+
+    let token = auth.create_session(result.user.id).await?;
+
+    tracing::info!(
+        user_id = %result.user.id,
+        username = %result.user.username,
+        is_new = result.is_new_user,
+        "OIDC login successful"
+    );
+
+    // Redirect to the root with the session cookie set.
+    let cookie = set_cookie_header(&token, auth.session_expiry_seconds());
+
+    axum::response::Response::builder()
+        .status(axum::http::StatusCode::FOUND)
+        .header(axum::http::header::LOCATION, "/")
+        .header(axum::http::header::SET_COOKIE, cookie.1)
+        .header(
+            axum::http::header::SET_COOKIE,
+            clear_oidc_cookie(OIDC_CSRF_COOKIE),
+        )
+        .header(
+            axum::http::header::SET_COOKIE,
+            clear_oidc_cookie(OIDC_NONCE_COOKIE),
+        )
+        .body(axum::body::Body::empty())
+        .map_err(|e| ApiError::Internal(format!("failed to build OIDC callback response: {e}")))
+}
+
+/// Build a short-lived HttpOnly cookie for OIDC state.
+fn make_oidc_cookie(name: &str, value: &str) -> String {
+    format!("{name}={value}; HttpOnly; Secure; SameSite=Lax; Path=/api/v1/auth/oidc; Max-Age=300")
+}
+
+/// Clear an OIDC cookie.
+fn clear_oidc_cookie(name: &str) -> String {
+    format!("{name}=; HttpOnly; Secure; SameSite=Lax; Path=/api/v1/auth/oidc; Max-Age=0")
+}
+
+/// Extract a cookie value from the request headers.
+fn extract_cookie_value(headers: &axum::http::HeaderMap, name: &str) -> Option<String> {
+    let cookie_header = headers.get("cookie")?.to_str().ok()?;
+    for pair in cookie_header.split(';') {
+        let pair = pair.trim();
+        if let Some((key, value)) = pair.split_once('=') {
+            if key.trim() == name && !value.trim().is_empty() {
+                return Some(value.trim().to_owned());
+            }
+        }
+    }
+    None
+}
 // ── Tests ──────────────────────────────────────────────────────────────────
 
 #[cfg(test)]
