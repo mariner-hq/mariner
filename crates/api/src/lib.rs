@@ -24,6 +24,8 @@ pub mod routes;
 
 use crate::error::ErrorBody;
 use crate::events::LoggingSubscriber;
+use axum::body::Body;
+use axum::http::{Request, Response};
 use axum::Router;
 use mariner_core::events::EventBus;
 use mariner_core::services::transcode::detect_nvenc;
@@ -35,8 +37,14 @@ use mariner_core::services::{
 use sqlx::SqlitePool;
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::time::Duration;
+use tower::ServiceBuilder;
+use tower_http::classify::ServerErrorsFailureClass;
 use tower_http::cors::CorsLayer;
+use tower_http::request_id::{MakeRequestUuid, RequestId};
 use tower_http::trace::TraceLayer;
+use tower_http::ServiceBuilderExt;
+use tracing::{info_span, Span};
 use utoipa::OpenApi;
 use utoipa_scalar::{Scalar, Servable};
 
@@ -367,12 +375,74 @@ impl axum::extract::FromRef<AppState> for EventBus {
 
 /// Create the fully-configured Axum [`Router`] with middleware and all routes.
 ///
-/// Middleware stack (innermost first):
-/// 1. Versioned API routes nested under `/api/v1`
-/// 2. Scalar UI and raw OpenAPI JSON spec
-/// 3. Request tracing/logging
-/// 4. CORS (permissive during development; tighten for production)
+/// Middleware stack (outermost first, via [`ServiceBuilder`] — order matters:
+/// the request-id must be set before the trace span is created):
+/// 1. `x-request-id` assignment (`MakeRequestUuid`) — every request gets a
+///    UUID so log lines and curl output can be correlated.
+/// 2. Request tracing/logging — per-request span at info level with method,
+///    path, request id; completion event with status + latency; failure
+///    events at warn.
+/// 3. `x-request-id` propagation to the response header.
+/// 4. CORS (permissive during development; tighten for production).
+///
+/// `on_failure` fires for two distinct cases: transport-level failures (a
+/// connection reset, body-read error, …) and any response the classifier
+/// flags as a failure. `new_for_http` uses `ServerErrorsAsFailures`, so every
+/// 5xx response fires `on_failure` (with the status) in addition to
+/// `on_response` — the completion line is suppressed for 5xx below so a
+/// server error surfaces as a single warn + the error detail from the error
+/// mapping, not as both an info "completed" and a warn.
 pub fn create_router(state: AppState) -> Router {
+    // Per-request span: created at info level so request activity is visible
+    // at the default `log_level = "info"` (the default TraceLayer spans are
+    // debug-level and effectively invisible). The request id is read from the
+    // request extensions set by the outer `SetRequestIdLayer`.
+    let trace = TraceLayer::new_for_http()
+        .make_span_with(|request: &Request<Body>| {
+            let request_id = request
+                .extensions()
+                .get::<RequestId>()
+                .map(|id| id.header_value().to_str().unwrap_or("?").to_owned())
+                .unwrap_or_else(|| "-".to_owned());
+            info_span!(
+                "http_request",
+                request_id = %request_id,
+                method = %request.method().as_str(),
+                path = %request.uri().path(),
+            )
+        })
+        .on_response(
+            |response: &Response<Body>, latency: Duration, span: &Span| {
+                // 5xx responses also fire `on_failure` (see the doc comment
+                // above) — skip the info line so failures aren't double-logged.
+                if response.status().is_server_error() {
+                    return;
+                }
+                tracing::info!(
+                    parent: span,
+                    status = response.status().as_u16(),
+                    latency_ms = latency.as_millis() as u64,
+                    "request completed"
+                );
+            },
+        )
+        .on_failure(
+            |error: ServerErrorsFailureClass, latency: Duration, span: &Span| {
+                tracing::warn!(
+                    parent: span,
+                    error = %error,
+                    latency_ms = latency.as_millis() as u64,
+                    "request failed"
+                );
+            },
+        );
+
+    let middleware = ServiceBuilder::new()
+        .set_x_request_id(MakeRequestUuid)
+        .layer(trace)
+        .propagate_x_request_id()
+        .layer(CorsLayer::permissive());
+
     Router::new()
         // Scalar UI — embeds the spec in the HTML page using the
         // embedded `ApiDoc::openapi()` constant. No state needed.
@@ -382,9 +452,8 @@ pub fn create_router(state: AppState) -> Router {
         // annotations), so routes merge rather than nest — nesting would
         // double the prefix.
         .merge(routes::router())
-        // --- Global middleware (applied bottom-up) ---
-        .layer(TraceLayer::new_for_http())
-        .layer(CorsLayer::permissive())
+        // Global middleware as a single layer (see the doc comment above).
+        .layer(middleware)
         .with_state(state)
 }
 

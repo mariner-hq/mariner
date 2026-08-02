@@ -23,6 +23,8 @@
 //! | `MARINER_LIBRARIES` | [`Config::libraries`] (semicolon-separated, e.g. `/media/movies;/media/tv`) |
 //! | `MARINER_DATABASE__PATH` | [`DatabaseConfig::path`] |
 //! | `MARINER_LOG_LEVEL` | [`Config::log_level`] (`trace`, `debug`, `info`, `warn`, `error`) |
+//! | `MARINER_LOGGING__FORMAT` | [`LoggingConfig::format`] (`text`, `json`) |
+//! | `MARINER_LOGGING__FILE`   | [`LoggingConfig::file`] (path for daily-rotated log file; also written to stderr) |
 //! | `MARINER_TMDB__ACCESS_TOKEN` | [`Config::tmdb_access_token`] (TMDb API Read Access Token) |
 //! | `MARINER_TVDB__API_KEY`      | [`Config::tvdb_api_key`] (TVDb API key, v4 login credential) |
 //!
@@ -36,6 +38,9 @@
 //!
 //! [database]
 //! path = "./data/mariner.db"
+//!
+//! [logging]
+//! format = "text"
 //!
 //! libraries = ["/media/movies", "/media/tv"]
 //! log_level = "info"
@@ -79,6 +84,72 @@ impl FromStr for LogLevel {
                 detail: "expected one of: trace, debug, info, warn, error".into(),
             }),
         }
+    }
+}
+
+impl LogLevel {
+    /// The level as a lowercase `tracing`/`RUST_LOG`-compatible string.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Trace => "trace",
+            Self::Debug => "debug",
+            Self::Info => "info",
+            Self::Warn => "warn",
+            Self::Error => "error",
+        }
+    }
+}
+
+impl std::fmt::Display for LogLevel {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Log format
+// ---------------------------------------------------------------------------
+
+/// Log output format.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LogFormat {
+    /// Human-readable lines with optional ANSI colours (best for a terminal).
+    #[default]
+    Text,
+    /// One structured JSON object per line (best for Docker / log collectors).
+    Json,
+}
+
+impl FromStr for LogFormat {
+    type Err = ConfigError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s.to_lowercase().as_str() {
+            "text" => Ok(Self::Text),
+            "json" => Ok(Self::Json),
+            _ => Err(ConfigError::InvalidEnvVar {
+                key: "MARINER_LOGGING__FORMAT".into(),
+                value: s.to_string(),
+                detail: "expected one of: text, json".into(),
+            }),
+        }
+    }
+}
+
+impl LogFormat {
+    /// The format as a lowercase string.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Text => "text",
+            Self::Json => "json",
+        }
+    }
+}
+
+impl std::fmt::Display for LogFormat {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
     }
 }
 
@@ -145,6 +216,30 @@ fn default_database_path() -> PathBuf {
     PathBuf::from("./data/mariner.db")
 }
 
+/// Logging configuration.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct LoggingConfig {
+    /// Log output format — `text` (human-readable, ANSI colours) or `json`
+    /// (one structured object per line, for Docker / log collectors).
+    #[serde(default)]
+    pub format: LogFormat,
+
+    /// Optional path to a log file. When set, logs are **also** written to
+    /// this file (daily rotation, `mariner.log.<date>`) in addition to
+    /// stderr. The parent directory is created if missing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<PathBuf>,
+}
+
+impl Default for LoggingConfig {
+    fn default() -> Self {
+        Self {
+            format: LogFormat::Text,
+            file: None,
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Top-level config
 // ---------------------------------------------------------------------------
@@ -183,6 +278,10 @@ pub struct Config {
     /// Log verbosity level.
     #[serde(default)]
     pub log_level: LogLevel,
+
+    /// Log output configuration — format and optional file sink.
+    #[serde(default)]
+    pub logging: LoggingConfig,
 
     /// TMDb API Read Access Token (Bearer token).
     ///
@@ -346,6 +445,15 @@ impl Config {
             self.log_level = val.parse()?;
         }
 
+        // ── logging ──
+        if let Ok(val) = std::env::var("MARINER_LOGGING__FORMAT") {
+            self.logging.format = val.parse()?;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_LOGGING__FILE") {
+            self.logging.file = Some(PathBuf::from(val));
+        }
+
         // ── tmdb access token ──
         if let Ok(val) = std::env::var("MARINER_TMDB__ACCESS_TOKEN") {
             self.tmdb_access_token = Some(val);
@@ -388,6 +496,8 @@ mod tests {
         "MARINER_LIBRARIES",
         "MARINER_DATABASE__PATH",
         "MARINER_LOG_LEVEL",
+        "MARINER_LOGGING__FORMAT",
+        "MARINER_LOGGING__FILE",
         "MARINER_TMDB__ACCESS_TOKEN",
         "MARINER_TVDB__API_KEY",
     ];
@@ -479,6 +589,15 @@ mod tests {
                 config.log_level,
                 LogLevel::Info,
                 "default log level should be Info"
+            );
+            assert_eq!(
+                config.logging.format,
+                LogFormat::Text,
+                "default log format should be Text"
+            );
+            assert!(
+                config.logging.file.is_none(),
+                "default logging.file should be None (stderr only)"
             );
         });
     }
@@ -620,6 +739,43 @@ port = 8080
         });
     }
 
+    #[test]
+    fn test_env_var_invalid_log_format_returns_error() {
+        with_env_var("MARINER_LOGGING__FORMAT", "xml", || {
+            let err = Config::load(None).unwrap_err();
+            match err {
+                ConfigError::InvalidEnvVar { key, value, .. } => {
+                    assert_eq!(key, "MARINER_LOGGING__FORMAT");
+                    assert_eq!(value, "xml");
+                }
+                other => panic!("expected InvalidEnvVar, got {other:?}"),
+            }
+        });
+    }
+
+    // ── 6b. Logging env vars (format + file) ──
+
+    #[test]
+    fn test_logging_env_vars() {
+        with_env_var("MARINER_LOGGING__FORMAT", "json", || {
+            let config = Config::load(None).expect("load should succeed");
+            assert_eq!(
+                config.logging.format,
+                LogFormat::Json,
+                "MARINER_LOGGING__FORMAT should set logging.format"
+            );
+        });
+
+        with_env_var("MARINER_LOGGING__FILE", "/var/log/mariner.log", || {
+            let config = Config::load(None).expect("load should succeed");
+            assert_eq!(
+                config.logging.file.as_deref(),
+                Some(Path::new("/var/log/mariner.log")),
+                "MARINER_LOGGING__FILE should set logging.file"
+            );
+        });
+    }
+
     // ── 7. No explicit path and no default file → no error ──
 
     #[test]
@@ -703,6 +859,10 @@ port = 7797
 
 [database]
 path = "./data/mariner.db"
+
+[logging]
+format = "json"
+file = "./data/mariner.log"
 "#;
             let path = write_config(&dir, "example.toml", toml);
 
@@ -740,6 +900,18 @@ path = "./data/mariner.db"
 
             // [database] fields.
             assert_eq!(config.database.path, PathBuf::from("./data/mariner.db"));
+
+            // [logging] fields.
+            assert_eq!(
+                config.logging.format,
+                LogFormat::Json,
+                "logging.format should come from the [logging] section"
+            );
+            assert_eq!(
+                config.logging.file.as_deref(),
+                Some(Path::new("./data/mariner.log")),
+                "logging.file should come from the [logging] section"
+            );
         });
     }
 }

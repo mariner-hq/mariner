@@ -1,23 +1,34 @@
 mod db;
 
 use std::net::SocketAddr;
+use std::path::Path;
 use std::sync::Arc;
 
+use mariner_core::config::{Config, LogFormat};
 use mariner_core::events::EventBus;
 use mariner_core::services::EnrichmentService;
+use tracing::Subscriber;
+use tracing_appender::non_blocking::WorkerGuard;
+use tracing_subscriber::layer::SubscriberExt;
+use tracing_subscriber::registry::LookupSpan;
+use tracing_subscriber::util::SubscriberInitExt;
+use tracing_subscriber::{EnvFilter, Layer};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    // Initialise tracing/logging with the configured log level.
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
-        )
-        .init();
+    // Load configuration first — the log level/format/file come from it.
+    let config = Config::load(None).map_err(|e| format!("failed to load configuration: {e}"))?;
 
-    // Load configuration.
-    let config = mariner_core::config::Config::load(None)
-        .map_err(|e| format!("failed to load configuration: {e}"))?;
+    // Initialise tracing/logging: `RUST_LOG` (if set) wins, otherwise the
+    // configured `log_level`. Logs always go to stderr; when `logging.file`
+    // is set they are also written there with daily rotation. The returned
+    // guard keeps the file writer alive and flushes it on drop.
+    let _log_guard = init_tracing(&config);
+    tracing::info!(
+        log_level = %config.log_level,
+        format = %config.logging.format,
+        "logging initialised"
+    );
 
     // Initialise the database and apply pending migrations.
     let pool = db::init_pool(&config.database.path)
@@ -58,6 +69,110 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     api::serve(state, addr).await?;
 
     Ok(())
+}
+
+/// Initialise the tracing subscriber from the resolved configuration.
+///
+/// - The effective filter is `RUST_LOG` if set, else [`Config::log_level`].
+/// - Logs always go to stderr; when `logging.file` is set they are **also**
+///   written there with daily rotation (`mariner.log.<date>`).
+/// - Returns the file-writer guard when file logging is enabled — the caller
+///   must keep it alive for the process lifetime (dropping it flushes).
+fn init_tracing(config: &Config) -> Option<WorkerGuard> {
+    // RUST_LOG (if set) takes precedence over the configured level — the
+    // standard escape hatch for runtime verbosity changes.
+    let filter = EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| EnvFilter::new(config.log_level.as_str()));
+
+    let Some(file) = &config.logging.file else {
+        init_stderr_only(filter, config.logging.format);
+        return None;
+    };
+
+    // rolling::Builder requires the directory to exist — create it first.
+    let dir = file
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    if let Err(e) = std::fs::create_dir_all(dir) {
+        // Tracing is not yet installed — eprintln is the only channel.
+        eprintln!(
+            "warning: failed to create log directory {}: {e} — continuing without file logging",
+            dir.display()
+        );
+        init_stderr_only(filter, config.logging.format);
+        return None;
+    }
+
+    // Rotate daily, keeping the configured file name as prefix + suffix:
+    // `logs/mariner.log` → `logs/mariner.<date>.log`.
+    let stem = file
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("mariner")
+        .to_owned();
+    let mut builder = tracing_appender::rolling::Builder::new()
+        .rotation(tracing_appender::rolling::Rotation::DAILY)
+        .filename_prefix(&stem);
+    if let Some(suffix) = file.extension().and_then(|s| s.to_str()) {
+        builder = builder.filename_suffix(suffix);
+    }
+    let appender = match builder.build(dir) {
+        Ok(appender) => appender,
+        Err(e) => {
+            eprintln!(
+                "warning: failed to open log file {}: {e} — continuing without file logging",
+                file.display()
+            );
+            init_stderr_only(filter, config.logging.format);
+            return None;
+        }
+    };
+
+    // Logs always go to stderr (ANSI for human-readable text output) and,
+    // when configured, are ALSO written to the file with daily rotation.
+    let (non_blocking, guard) = tracing_appender::non_blocking(appender);
+    tracing_subscriber::registry()
+        .with(filter)
+        .with(make_layer(config.logging.format, std::io::stderr, true))
+        .with(make_layer(config.logging.format, non_blocking, false))
+        .init();
+    Some(guard)
+}
+
+/// Install a stderr-only subscriber. Used as the graceful fallback whenever
+/// file logging is configured but cannot be opened.
+fn init_stderr_only(filter: EnvFilter, format: LogFormat) {
+    tracing_subscriber::registry()
+        .with(filter)
+        .with(make_layer(format, std::io::stderr, true))
+        .init();
+}
+
+/// Build an output layer for the given format and writer.
+///
+/// Returns a boxed `Layer` because the JSON and text builders produce
+/// `fmt::Layer` values with different field-format generic parameters.
+/// `S` is the subscriber the layer is eventually stacked onto — it is
+/// inferred from the `with(...)` call site.
+fn make_layer<S, W>(format: LogFormat, writer: W, ansi: bool) -> Box<dyn Layer<S> + Send + Sync>
+where
+    S: Subscriber + for<'a> LookupSpan<'a>,
+    W: for<'a> tracing_subscriber::fmt::MakeWriter<'a> + Send + Sync + 'static,
+{
+    match format {
+        LogFormat::Json => Box::new(
+            tracing_subscriber::fmt::layer()
+                .json()
+                .with_writer(writer)
+                .with_ansi(false),
+        ),
+        LogFormat::Text => Box::new(
+            tracing_subscriber::fmt::layer()
+                .with_writer(writer)
+                .with_ansi(ansi),
+        ),
+    }
 }
 
 /// Build the enrichment service from the given config. MusicBrainz is always

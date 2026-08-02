@@ -68,7 +68,7 @@ impl OverrideService {
     ) -> Result<MetadataOverride, ServiceError> {
         media_item::find_by_id(&self.pool, item_id).await?;
 
-        Ok(metadata_override::apply_override(
+        let override_row = metadata_override::apply_override(
             &self.pool,
             &ApplyOverride {
                 media_item_id: item_id,
@@ -76,7 +76,14 @@ impl OverrideService {
                 override_value: value.to_owned(),
             },
         )
-        .await?)
+        .await?;
+        tracing::info!(
+            item_id = %item_id,
+            field = %field_name,
+            value = %value,
+            "metadata override applied"
+        );
+        Ok(override_row)
     }
 
     /// Clear (revert) a manual override for one field, falling back to the
@@ -86,6 +93,12 @@ impl OverrideService {
     /// `InvalidFieldName` (422) for an unsupported field.
     pub async fn clear(&self, item_id: ItemId, field_name: &str) -> Result<(), ServiceError> {
         media_item::find_by_id(&self.pool, item_id).await?;
-        Ok(metadata_override::clear_override(&self.pool, item_id, field_name).await?)
+        metadata_override::clear_override(&self.pool, item_id, field_name).await?;
+        tracing::info!(
+            item_id = %item_id,
+            field = %field_name,
+            "metadata override cleared"
+        );
+        Ok(())
     }
 }

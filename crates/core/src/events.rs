@@ -106,8 +106,8 @@ impl DomainEvent for LibraryScanned {
 
 /// Emitted after a media item's metadata is (re)written by a provider.
 ///
-/// Defined now for the enrichment pipeline (MAR-024); nothing publishes it
-/// yet — the wiring pattern is proven by [`LibraryScanned`].
+/// Published by [`EnrichmentService::enrich_item`](crate::services::EnrichmentService::enrich_item)
+/// after a successful enrichment commit (MAR-024).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ItemMetadataUpdated {
     /// The media item whose metadata changed.

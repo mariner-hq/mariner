@@ -63,7 +63,13 @@ impl SmartPlaylistService {
             .updated_at(now)
             .build()?;
 
-        Ok(smart_playlist::insert(&self.pool, &new).await?)
+        let playlist = smart_playlist::insert(&self.pool, &new).await?;
+        tracing::info!(
+            playlist_id = %playlist.id,
+            name = %playlist.name,
+            "smart playlist created"
+        );
+        Ok(playlist)
     }
 
     /// List the default owner's playlists, newest first.
@@ -89,7 +95,7 @@ impl SmartPlaylistService {
         let now = util::now_secs()?;
         let rules = validate_and_normalize(rules)?;
 
-        Ok(smart_playlist::update(
+        let playlist = smart_playlist::update(
             &self.pool,
             id,
             name,
@@ -97,12 +103,20 @@ impl SmartPlaylistService {
             sort_order.map(SmartPlaylistSort::as_str),
             now,
         )
-        .await?)
+        .await?;
+        tracing::info!(
+            playlist_id = %id,
+            name = %playlist.name,
+            "smart playlist updated"
+        );
+        Ok(playlist)
     }
 
     /// Delete a playlist by id.
     pub async fn delete(&self, id: SmartPlaylistId) -> Result<(), ServiceError> {
-        Ok(smart_playlist::delete(&self.pool, id).await?)
+        smart_playlist::delete(&self.pool, id).await?;
+        tracing::info!(playlist_id = %id, "smart playlist deleted");
+        Ok(())
     }
 
     /// Evaluate a playlist at read time: run its saved rules against the
