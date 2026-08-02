@@ -11,6 +11,7 @@ use mariner_core::models::media_metadata::MediaMetadata;
 use mariner_core::models::metadata_override::{EffectiveMetadata, MetadataOverride};
 use mariner_core::models::person::{CastWithPerson, CrewWithPerson};
 use mariner_core::models::playback_state::PlaybackState;
+use mariner_core::models::subtitle::Subtitle;
 use mariner_core::models::technical_info::{MediaAudioTrack, MediaSubtitleTrack};
 use mariner_core::models::tv_season::TvSeason;
 use mariner_core::models::tv_show::TvShow;
@@ -742,6 +743,54 @@ impl SubtitleTrackResponse {
             track_index: track.track_index,
             codec: track.codec.clone(),
             language: track.language.clone(),
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Subtitles (MAR-030)
+// ---------------------------------------------------------------------------
+
+/// One discoverable subtitle track as exposed over the API (MAR-030).
+///
+/// Server-side cache paths (`file_path` / `converted_path`) are deliberately
+/// not exposed — they leak the server's filesystem layout. Clients list
+/// tracks, then fetch a track's WebVTT via `GET /items/{id}/subtitles/{id}`.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SubtitleResponse {
+    pub id: i64,
+    pub media_item_id: i64,
+    /// ISO 639 code (lowercased); `null` when unknown or unrecognized.
+    pub language: Option<String>,
+    /// `srt` / `ass` / `vtt`, or the raw codec for unsupported formats
+    /// (e.g. `hdmv_pgs_subtitle` — listed but not servable as WebVTT).
+    pub format: String,
+    /// `embedded` (in the container) or `external` (sidecar file).
+    pub source: String,
+    /// Forced tracks are shown even when subtitles are off.
+    pub forced: bool,
+    /// The player should enable this track by default.
+    pub is_default: bool,
+    /// ffprobe stream index for embedded tracks; `null` for sidecars.
+    pub track_index: Option<i64>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+impl SubtitleResponse {
+    /// Build a `SubtitleResponse` from a domain track row.
+    pub fn from_subtitle(track: &Subtitle) -> Self {
+        SubtitleResponse {
+            id: track.id,
+            media_item_id: track.media_item_id.as_i64(),
+            language: track.language.clone(),
+            format: track.format.clone(),
+            source: track.source.as_str().to_owned(),
+            forced: track.forced,
+            is_default: track.is_default,
+            track_index: track.track_index,
+            created_at: track.created_at,
+            updated_at: track.updated_at,
         }
     }
 }

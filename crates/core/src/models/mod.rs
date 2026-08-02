@@ -17,6 +17,7 @@ pub mod metadata_override;
 pub mod person;
 pub mod playback_state;
 pub mod smart_playlist;
+pub mod subtitle;
 pub mod technical_info;
 pub mod tv_season;
 pub mod tv_show;
@@ -47,6 +48,7 @@ pub use smart_playlist::{
     ComparisonOperator, EqualityOperator, GenreOperator, SmartPlaylist, SmartPlaylistRule,
     SmartPlaylistSort,
 };
+pub use subtitle::{NewSubtitle, Subtitle, SubtitleSource};
 pub use technical_info::{MediaAudioTrack, MediaSubtitleTrack, MediaTechnicalInfo};
 pub use tv_season::{NewTvSeason, TvSeason};
 pub use tv_show::{NewTvShow, TvShow};

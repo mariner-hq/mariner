@@ -240,6 +240,32 @@ impl Default for LoggingConfig {
     }
 }
 
+/// Subtitle configuration (MAR-030).
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct SubtitlesConfig {
+    /// Directory where extracted/converted subtitle files are cached.
+    ///
+    /// Extracted embedded tracks and WebVTT conversions are written here on
+    /// first request and reused thereafter — never into the media directory
+    /// itself. The per-item subdirectory structure is created on demand.
+    ///
+    /// Default: `./data/subtitles`.
+    #[serde(default = "default_subtitles_cache_dir")]
+    pub cache_dir: PathBuf,
+}
+
+impl Default for SubtitlesConfig {
+    fn default() -> Self {
+        Self {
+            cache_dir: default_subtitles_cache_dir(),
+        }
+    }
+}
+
+fn default_subtitles_cache_dir() -> PathBuf {
+    PathBuf::from("./data/subtitles")
+}
+
 // ---------------------------------------------------------------------------
 // Top-level config
 // ---------------------------------------------------------------------------
@@ -282,6 +308,10 @@ pub struct Config {
     /// Log output configuration — format and optional file sink.
     #[serde(default)]
     pub logging: LoggingConfig,
+
+    /// Subtitle extraction/conversion caching (MAR-030).
+    #[serde(default)]
+    pub subtitles: SubtitlesConfig,
 
     /// TMDb API Read Access Token (Bearer token).
     ///
@@ -454,6 +484,11 @@ impl Config {
             self.logging.file = Some(PathBuf::from(val));
         }
 
+        // ── subtitles ──
+        if let Ok(val) = std::env::var("MARINER_SUBTITLES__CACHE_DIR") {
+            self.subtitles.cache_dir = PathBuf::from(val);
+        }
+
         // ── tmdb access token ──
         if let Ok(val) = std::env::var("MARINER_TMDB__ACCESS_TOKEN") {
             self.tmdb_access_token = Some(val);
@@ -498,6 +533,7 @@ mod tests {
         "MARINER_LOG_LEVEL",
         "MARINER_LOGGING__FORMAT",
         "MARINER_LOGGING__FILE",
+        "MARINER_SUBTITLES__CACHE_DIR",
         "MARINER_TMDB__ACCESS_TOKEN",
         "MARINER_TVDB__API_KEY",
     ];
@@ -598,6 +634,11 @@ mod tests {
             assert!(
                 config.logging.file.is_none(),
                 "default logging.file should be None (stderr only)"
+            );
+            assert_eq!(
+                config.subtitles.cache_dir,
+                PathBuf::from("./data/subtitles"),
+                "default subtitles.cache_dir should be ./data/subtitles"
             );
         });
     }
@@ -776,6 +817,24 @@ port = 8080
         });
     }
 
+    // ── 6c. Subtitle env vars ──
+
+    #[test]
+    fn test_subtitles_env_var() {
+        with_env_var(
+            "MARINER_SUBTITLES__CACHE_DIR",
+            "/var/cache/mariner/subtitles",
+            || {
+                let config = Config::load(None).expect("load should succeed");
+                assert_eq!(
+                    config.subtitles.cache_dir,
+                    PathBuf::from("/var/cache/mariner/subtitles"),
+                    "MARINER_SUBTITLES__CACHE_DIR should set subtitles.cache_dir"
+                );
+            },
+        );
+    }
+
     // ── 7. No explicit path and no default file → no error ──
 
     #[test]
@@ -863,6 +922,9 @@ path = "./data/mariner.db"
 [logging]
 format = "json"
 file = "./data/mariner.log"
+
+[subtitles]
+cache_dir = "./data/subtitles"
 "#;
             let path = write_config(&dir, "example.toml", toml);
 
@@ -911,6 +973,13 @@ file = "./data/mariner.log"
                 config.logging.file.as_deref(),
                 Some(Path::new("./data/mariner.log")),
                 "logging.file should come from the [logging] section"
+            );
+
+            // [subtitles] fields.
+            assert_eq!(
+                config.subtitles.cache_dir,
+                PathBuf::from("./data/subtitles"),
+                "subtitles.cache_dir should come from the [subtitles] section"
             );
         });
     }

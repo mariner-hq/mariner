@@ -1,6 +1,6 @@
 # Codebase Context
 
-Last updated: 2026-08-01
+Last updated: 2026-08-02
 
 ## Current state
 
@@ -14,6 +14,52 @@ crates/api/        — Axum HTTP layer: router, handlers, DTOs, error mapping,
 crates/mariner/    — binary crate, opens SQLite DB, applies migrations on startup
 crates/mariner-bench/— bench harness, 127k files/sec throughput (6 193 files / 48ms)
 ```
+
+**MAR-030 (2026-08-02): Subtitle tracks — discovery, on-demand extraction,
+WebVTT conversion, and serving.** New `subtitles` table (migration
+`20260802000001_subtitles.sql`): one row per discoverable track — embedded
+streams (probed via ffprobe, incl. forced/default dispositions) and co-located
+sidecar `.srt`/`.ass`/`.vtt` files. **On-demand pipeline, never in
+scan/enrichment** (same reasoning as MAR-021's probe): first `GET
+/items/{id}/subtitles` runs discovery (ffprobe + parent-dir sidecar scan,
+cached in the DB — runs once per item, serialized per item via a per-item
+async lock so concurrent first requests can't double-spawn ffprobe;
+verified by a 5-way concurrent `list()` regression test); first serve of a
+track extracts embedded streams to standalone files (ffmpeg) and converts
+SRT/ASS → WebVTT (ffmpeg), both cached under `subtitles.cache_dir`
+(default `./data/subtitles`, `[subtitles]` config section +
+`MARINER_SUBTITLES__CACHE_DIR`, covered by
+`test_example_toml_structure`/`test_subtitles_env_var`/`MARINER_ENV_VARS`).
+Native-VTT sources are served as-is — ffmpeg is never invoked for them
+(verified by call-count tests). **Sidecar naming conventions (v1):** exact stem
+(`Movie.srt` next to `Movie.mkv`), optional language suffix
+(`Movie.en.srt` / `Movie.fre.ass`) and optional `forced` marker
+(`Movie.en.forced.srt`). Language parsing is best-effort: full ISO 639-1
+two-letter set + curated common three-letter codes, case-insensitive,
+lowercased for storage; **an unrecognized suffix is stored with `NULL`
+language, never guessed** (unit-tested). **ASS styling is lossy-converted** to
+WebVTT (positions/colors not preserved) — a documented v1 limitation; the
+conversion test asserts content correctness, not styling fidelity. Bitmap
+formats (e.g. `hdmv_pgs_subtitle`) are listed with their raw codec but serve
+fails with 422 `UnsupportedFormat`. **ffmpeg stream selection uses `-map
+0:{absolute_index}`** (not `0:s:N`, which counts per-type ordinals and selects
+the wrong stream when another type precedes the target — verified against
+ffmpeg 8.0.1). Subprocess layer: `crates/core/src/subtitles.rs`
+(`SubtitleRunner` trait, default `FfmpegSubtitleRunner`, injectable;
+`StubSubtitleRunner` behind `test-utils`; pure helpers for format
+mapping/stem matching/ffprobe JSON parsing — all unit-tested; real-binary
+tests skip gracefully when ffprobe/ffmpeg are absent). Service:
+`services/subtitle.rs` (`SubtitleService`, ADR-027 — discovery/extract/convert
+caching, semaphore-gated ffmpeg jobs). Model: `models/subtitle/` (ADR-023
+facade; `SubtitleSource` enum with sqlx Type/Decode; `SubtitleNotFound` +
+`InvalidSubtitleSource` added to `ModelError`). API: `GET
+/api/v1/items/{id}/subtitles` (list — triggers discovery) and `GET
+/api/v1/items/{id}/subtitles/{track_id}` (serve VTT; `text/vtt; charset=utf-8`,
+`Cache-Control: public, max-age=86400`; no file-path leakage in the DTO —
+server-side `file_path`/`converted_path` stay internal). Errors map:
+not-found → 404, unsupported format → 422, runner/DB/IO → 500. Verify: fmt,
+clippy `-D warnings`, `cargo test --workspace` — **731 tests** (api 143 /
+mariner 6 / bench 3 / core 576 / 3 doc) all green.
 
 **Agent harness location (2026-08-01):** `.agent/` merged into `.agents/` —
 `context.md`, `decisions.md`, `tasks.md` now sit alongside `skills/`; all
@@ -391,6 +437,15 @@ Unknown rule fields/operators are rejected **at create-time** (serde internal-ta
 - Explicit index `idx_playback_state_media_item_id` on `(media_item_id)` — same reasoning as `idx_user_favorites_media_item_id` (MAR-022): the UNIQUE(user_id, media_item_id) implicit index doesn't cover media_item_id-only lookups (reverse queries + FK check scan on item delete)
 - Upsert preserves original `created_at` on conflict (same convention as `media_technical_info`); `ON CONFLICT(user_id, media_item_id) DO UPDATE`
 
+**`migrations/20260802000001_subtitles.sql` (MAR-030):**
+- Table: `subtitles` (id, media_item_id → media_items CASCADE, `language` nullable, `format` TEXT NOT NULL — normalized name (`srt`/`ass`/`vtt`) or the raw codec for unsupported formats like `hdmv_pgs_subtitle`, `source` TEXT NOT NULL CHECK in ('embedded','external'), `forced` INTEGER NOT NULL DEFAULT 0, `is_default` INTEGER NOT NULL DEFAULT 0 — `default` is a SQL keyword, `track_index` nullable (ffprobe stream index for embedded; NULL for sidecars), `file_path` nullable (sidecar path, or extracted standalone file for embedded once extracted), `converted_path` nullable (WebVTT cache file once converted; never set for native-VTT tracks), created_at, updated_at, `UNIQUE(media_item_id, source, track_index)`)
+- **CASCADE on the media_item_id FK** — derived data, same deliberate exception pattern as MAR-016/019/020/021; a track row is meaningless without its file
+- **Discovery is on-demand** (first `GET /items/{id}/subtitles`), never during scanning/enrichment — rows persist, so discovery runs once per item; embedded dedupe via `INSERT OR IGNORE` + the UNIQUE constraint (external rows carry NULL track_index, which SQLite treats as distinct in UNIQUE indexes, so sidecars are never accidentally deduped)
+- `forced`/`is_default` come from the ffprobe disposition for embedded tracks; sidecars default to 0/0
+- No explicit media_item_id index — the UNIQUE(media_item_id, source, track_index) index has media_item_id as its leftmost column (index discipline)
+- `language` is lowercased ISO 639 (full 639-1 two-letter + curated common three-letter codes); unrecognized suffixes store NULL, never a guess
+- Cache files live outside the DB in `subtitles.cache_dir` (default `./data/subtitles`, `[subtitles]` config section) — `{cache_dir}/{item_id}/{track_id}.{ext}` for extraction, `.vtt` for conversion
+
 ## Metadata providers (`crates/core/src/metadata/`)
 
 **`MetadataProvider` trait** (async_trait, Send + Sync): `search(query, media_type) -> Vec<ProviderSearchResult>`, `fetch_details(provider_id) -> ProviderMetadata`. Provider ID format encodes media type: `tmdb-movie-{id}`, `tvdb-tv-{id}`, `mb-music-{mbid}`.
@@ -444,6 +499,7 @@ Functions changed to `impl Executor`:
 | `genre.rs` | `Genre`, `NewGenre`, `MediaItemGenre` | `insert`, `find_by_id`, `find_by_name`, `find_by_name_case_insensitive` (MAR-024), `delete`, `tag_item`, `untag_item`, `find_genres_for_item`, `find_item_ids_by_genre`, `count_items_by_genre` |
 | `person.rs` | `Person`, `NewPerson`, `MediaItemCast`, `NewMediaItemCast`, `MediaItemCrew`, `NewMediaItemCrew`, `CastWithPerson`, `CrewWithPerson` | `insert`, `find_by_id`, `find_all`, `find_by_name`, `find_by_name_case_insensitive` (MAR-024), `find_by_names`, `insert_batch`, `delete`, `credit_as_cast`, `credit_as_cast_batch`, `uncredit_cast`, `credit_as_crew`, `credit_as_crew_batch`, `uncredit_crew`, `find_cast_for_item`, `find_crew_for_item`, `find_cast_for_items_batch`, `find_crew_for_items_batch`, `count_credits_by_person`, `count_credits_by_people_batch`, `count_items_by_person` |
 | `technical_info.rs` | `MediaTechnicalInfo`, `MediaAudioTrack`, `MediaSubtitleTrack` | `store_probe_result`, `find_optional_by_media_item_id`, `find_audio_tracks_by_media_item_id`, `find_subtitle_tracks_by_media_item_id` |
+| `subtitle.rs` | `Subtitle` (language/format/source/forced/is_default/track_index/file_path/converted_path), `SubtitleSource` (Embedded/External — sqlx Type/Decode, stored TEXT), `NewSubtitle` | `insert_or_ignore` (executor-aware; INSERT OR IGNORE dedupes embedded via UNIQUE(media_item_id, source, track_index)), `find_by_media_item_id`, `find_by_id_and_item` (serves only own item's tracks), `mark_extracted`, `mark_converted` |
 
 **Override layering rule:** effective = override_value OR provider_value OR NULL, field by field. Provider data is never mutated — verified by `metadata_override_does_not_destroy_provider_values` integration test.
 
@@ -469,7 +525,7 @@ Two-phase: (1) async filesystem walk (tokio::fs, Vec-based iterative DFS, symlin
 
 Three-layer precedence: (1) hardcoded defaults → (2) optional `mariner.toml` → (3) `MARINER_*` env vars (double-underscore nested keys, semicolon list separator).
 
-**Config fields:** server bind/port (default 127.0.0.1:7797), libraries (Vec\<PathBuf\>), database path (default ./data/mariner.db), log_level (Info), tmdb_access_token, tvdb_api_key.
+**Config fields:** server bind/port (default 127.0.0.1:7797), libraries (Vec\<PathBuf\>), database path (default ./data/mariner.db), log_level (Info), logging (format/file — 2026-08-02), **subtitles.cache_dir (default ./data/subtitles — MAR-030)**, tmdb_access_token, tvdb_api_key.
 
 **Error:** `ConfigError` (thiserror): FileNotFound, ParseError, InvalidEnvVar.
 
@@ -527,6 +583,8 @@ Three-layer precedence: (1) hardcoded defaults → (2) optional `mariner.toml` �
 | `/api/v1` | `/items/{id}/next-up` | GET | `routes::playback::get_next_up` | `playback` |
 | `/api/v1` | `/items/{id}/enrich` | POST | `routes::enrichment::enrich_item` | `enrichment` |
 | `/api/v1` | `/items/{id}/stream` | GET / HEAD | `routes::stream::stream_item` | `streaming` (optional `?container=&video_codec=&audio_codec=` for MAR-028 decision layer) |
+| `/api/v1` | `/items/{id}/subtitles` | GET | `routes::subtitles::list_subtitles` | `subtitles` (MAR-030 — first request triggers discovery) |
+| `/api/v1` | `/items/{id}/subtitles/{track_id}` | GET | `routes::subtitles::serve_subtitle` | `subtitles` (serves WebVTT; on-demand extract + convert, cached) |
 
 **Routing convention (2026-08-02):** every resource module exposes its own
 `pub fn router()` registering full `/api/v1/...` paths; `routes/mod.rs`
@@ -537,11 +595,14 @@ composes via `Router::merge`; `create_router` merges (no double prefix). See
 
 **Shared state:** `AppState` holds one service per capability (Browse,
 Library, Genre, Person, Search, SmartPlaylist, Collection, Favorite,
-Override, Show, Music, Playback, optional Enrichment) + the `EventBus`.
+Override, Show, Music, Playback, Stream, Transcode, **Subtitle** (MAR-030),
+optional Enrichment) + the `EventBus`.
 `FromRef` is implemented for every service and for `Option<EnrichmentService>`
-(`None` until `with_enrichment`).
+(`None` until `with_enrichment`). `AppState::with_subtitles` replaces the
+default-constructed subtitle service (main.rs uses it to inject
+`config.subtitles.cache_dir`).
 
-**DTOs** (in `routes/dto.rs`, per ADR-017/019): `HealthResponse`, `LibraryResponse::from_library()`, `GenreResponse::from_genre()`, `GenreSummary` (`{id, name}` — lightweight genre reference for item embedding), `CastSummary` (`{id, person_id, name, character_name, headshot_url, billing_order}`), `CrewSummary` (`{id, person_id, name, job, headshot_url}`), `PersonResponse::from_person()`, `ItemResponse::from_item()` + `with_genres()` + `with_cast()` + `with_crew()` + `with_favorited()` (MAR-022 — `favorited` batch-stamped on every listing), `PaginatedItemsResponse::from_items()`, `CollectionResponse`, `ShowResponse`/`SeasonResponse`/`ShowDetailResponse`/`SeasonDetailResponse` (+ `ShowSummary`), `ArtistResponse`/`AlbumResponse`/`ArtistDetailResponse`/`AlbumDetailResponse` (+ `ArtistSummary`), `TechnicalSummaryResponse`/`TechnicalInfoResponse`/`AudioTrackResponse`/`SubtitleTrackResponse`, `PlaybackStateResponse`, `OverrideResponse`/`ProviderMetadataResponse`/`MetadataDetailResponse`. Handlers call constructors — never hand-roll struct literals.
+**DTOs** (in `routes/dto.rs`, per ADR-017/019): `HealthResponse`, `LibraryResponse::from_library()`, `GenreResponse::from_genre()`, `GenreSummary` (`{id, name}` — lightweight genre reference for item embedding), `CastSummary` (`{id, person_id, name, character_name, headshot_url, billing_order}`), `CrewSummary` (`{id, person_id, name, job, headshot_url}`), `PersonResponse::from_person()`, `ItemResponse::from_item()` + `with_genres()` + `with_cast()` + `with_crew()` + `with_favorited()` (MAR-022 — `favorited` batch-stamped on every listing), `PaginatedItemsResponse::from_items()`, `CollectionResponse`, `ShowResponse`/`SeasonResponse`/`ShowDetailResponse`/`SeasonDetailResponse` (+ `ShowSummary`), `ArtistResponse`/`AlbumResponse`/`ArtistDetailResponse`/`AlbumDetailResponse` (+ `ArtistSummary`), `TechnicalSummaryResponse`/`TechnicalInfoResponse`/`AudioTrackResponse`/`SubtitleTrackResponse`, `PlaybackStateResponse`, `OverrideResponse`/`ProviderMetadataResponse`/`MetadataDetailResponse`, **`SubtitleResponse`** (MAR-030 — id/media_item_id/language/format/source/forced/is_default/track_index/timestamps; server-side cache paths deliberately not exposed). Handlers call constructors — never hand-roll struct literals.
 
 **Genre embedding in items:** `ItemResponse.genres` is populated via `find_genres_for_items_batch` (one JOIN query per request, no N+1), then mapped to `GenreSummary` during the item loop. The same pattern applies to all item-returning endpoints (libraries, search, genre browse, item detail).
 
@@ -565,6 +626,9 @@ Every handler returns `Result<Json<T>, ApiError>`. `ApiError` has `From` impls f
 | `RateLimited` | 429 | `too_many_requests` |
 | `DatabaseError`, `FsError`, `Internal` | 500 | `internal_server_error` |
 | `ServiceUnavailable` (2026-08-02 — e.g. enrichment with no providers configured) | 503 | `service_unavailable` |
+| `SubtitleNotFound` (MAR-030) | 404 | `not_found` |
+| `InvalidSubtitleSource` (MAR-030) | 422 | `unprocessable_entity` |
+| `SubtitleServiceError::UnsupportedFormat` (MAR-030 — e.g. bitmap subs) | 422 | `unprocessable_entity` |
 
 ### Dependencies
 
@@ -586,7 +650,7 @@ Every handler returns `Result<Json<T>, ApiError>`. `ApiError` has `From` impls f
 - All gates pass: `cargo build/check/fmt/clippy/test --workspace`
 - Web framework: Axum (ADR-002); DB: SQLite/sqlx (ADR-003)
 - Errors: `thiserror` in core, `anyhow` at api/mariner boundary (ADR-006)
-- **Host dependencies: `ffprobe` (MAR-021, required from this task on) — resolved from `PATH`, no config field yet**; ffmpeg will join it at MAR-028
+**Host dependencies: `ffprobe` (MAR-021) and `ffmpeg` (MAR-028/029/030) — both resolved from `PATH`**; the subtitle cache dir is configurable (`subtitles.cache_dir`, default `./data/subtitles` — MAR-030)
 - Licensing: dual MIT/Apache-2.0 (ADR-007)
 - Providers: pluggable trait (ADR-005)
 - Model provider: DeepSeek (ADR-010)

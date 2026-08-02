@@ -32,7 +32,7 @@ use mariner_core::services::transcode::detect_nvenc;
 use mariner_core::services::{
     BrowseService, CollectionService, EnrichmentService, FavoriteService, GenreService,
     LibraryService, MusicService, OverrideService, PersonService, PlaybackService, SearchService,
-    ShowService, SmartPlaylistService, StreamService, TranscodeService,
+    ShowService, SmartPlaylistService, StreamService, SubtitleService, TranscodeService,
 };
 use sqlx::SqlitePool;
 use std::net::SocketAddr;
@@ -110,6 +110,8 @@ use utoipa_scalar::{Scalar, Servable};
         routes::playback::get_continue_watching,
         routes::playback::get_next_up,
         routes::enrichment::enrich_item,
+        routes::subtitles::list_subtitles,
+        routes::subtitles::serve_subtitle,
     ),
     components(
         schemas(
@@ -142,6 +144,7 @@ use utoipa_scalar::{Scalar, Servable};
             routes::dto::OverrideResponse,
             routes::dto::ProviderMetadataResponse,
             routes::dto::MetadataDetailResponse,
+            routes::dto::SubtitleResponse,
             routes::smart_playlists::SmartPlaylistRequest,
             routes::collections::CollectionRequest,
             routes::collections::AddCollectionItemRequest,
@@ -167,6 +170,7 @@ use utoipa_scalar::{Scalar, Servable};
         (name = "shows", description = "TV show/season browsing — shows, seasons, and episodes (MAR-017)"),
         (name = "music", description = "Music browsing — artists, albums, and tracks (MAR-018)"),
         (name = "playback", description = "Playback resume state — positions, continue-watching, next-up (MAR-025)"),
+        (name = "subtitles", description = "Subtitle tracks — discovery, extraction, and WebVTT serving (MAR-030)"),
         (name = "enrichment", description = "Metadata enrichment — trigger single-item enrichment (MAR-024)"),
     )
 )]
@@ -211,6 +215,8 @@ pub struct AppState {
     pub stream_service: StreamService,
     /// Software transcoding (MAR-028): capability decision, ffmpeg orchestration.
     pub transcode_service: TranscodeService,
+    /// Subtitle discovery + extraction + WebVTT conversion (MAR-030).
+    pub subtitle_service: SubtitleService,
     /// Metadata enrichment (MAR-024). Optional — set via [`AppState::with_enrichment`].
     pub enrichment_service: Option<EnrichmentService>,
     /// In-process domain-event bus. Subscribers are registered in
@@ -244,6 +250,7 @@ impl AppState {
             playback_service: PlaybackService::new(pool.clone()),
             stream_service: StreamService::new(pool.clone()),
             transcode_service: TranscodeService::with_default_runner(),
+            subtitle_service: SubtitleService::new(pool.clone()),
             enrichment_service: None,
             events,
         }
@@ -268,6 +275,14 @@ impl AppState {
     /// providers are constructed from config.
     pub fn with_enrichment(mut self, service: EnrichmentService) -> Self {
         self.enrichment_service = Some(service);
+        self
+    }
+
+    /// Replace the subtitle service — called from `main.rs` so the cache
+    /// directory comes from `config.subtitles.cache_dir`. Tests call
+    /// `AppState::new` and, when needed, replace it with a stubbed service.
+    pub fn with_subtitles(mut self, service: SubtitleService) -> Self {
+        self.subtitle_service = service;
         self
     }
 }
@@ -360,6 +375,12 @@ impl axum::extract::FromRef<AppState> for Option<EnrichmentService> {
 impl axum::extract::FromRef<AppState> for TranscodeService {
     fn from_ref(state: &AppState) -> Self {
         state.transcode_service.clone()
+    }
+}
+
+impl axum::extract::FromRef<AppState> for SubtitleService {
+    fn from_ref(state: &AppState) -> Self {
+        state.subtitle_service.clone()
     }
 }
 
@@ -560,6 +581,20 @@ mod tests {
             health_path, "/api/v1/health",
             "OpenAPI health endpoint path mismatch"
         );
+
+        // Every registered handler must appear in the spec — utoipa only
+        // emits operations for handlers listed in the `paths(...)` macro
+        // argument, so an omitted entry silently drops the endpoint from the
+        // documentation (regression guard for the subtitles routes, MAR-030).
+        for expected in [
+            "/api/v1/items/{id}/subtitles",
+            "/api/v1/items/{id}/subtitles/{track_id}",
+        ] {
+            assert!(
+                paths.contains_key(expected),
+                "spec must document {expected} — add it to ApiDoc's paths(...) if missing"
+            );
+        }
 
         // Verify the 500 response references a schema that actually exists.
         let health_path_item = &paths[health_path];

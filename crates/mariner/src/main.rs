@@ -54,6 +54,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Detect NVENC hardware encoding at startup (MAR-029).
     state = state.with_nvenc_detection().await;
 
+    // Subtitle cache directory comes from config (MAR-030) — extracted and
+    // converted subtitle files live under `subtitles.cache_dir`.
+    state = state.with_subtitles(mariner_core::services::SubtitleService::with_cache_dir(
+        pool.clone(),
+        config.subtitles.cache_dir.clone(),
+    ));
+    tracing::info!(
+        cache_dir = %config.subtitles.cache_dir.display(),
+        "subtitle cache configured"
+    );
+
     // Wire the enrichment service if at least one provider is configured.
     // Providers are optional — a server without any API keys can still serve
     // already-enriched metadata; it just can't enrich new items.

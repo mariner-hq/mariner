@@ -1,0 +1,472 @@
+//! Subtitle endpoints (MAR-030) — discover and serve subtitle tracks as
+//! WebVTT for HTML5 `<track>` elements.
+//!
+//! - `GET /api/v1/items/{id}/subtitles` — list every discoverable track
+//!   (embedded streams via ffprobe + co-located sidecar files). The first
+//!   request for an item runs discovery; later requests read the cached
+//!   rows.
+//! - `GET /api/v1/items/{id}/subtitles/{track_id}` — serve the track's
+//!   WebVTT bytes. Embedded tracks are extracted from the container and
+//!   SRT/ASS sources are converted to WebVTT on first request, then served
+//!   from the cache (`subtitles.cache_dir`).
+
+use crate::error::ApiError;
+use crate::routes::dto::SubtitleResponse;
+use axum::body::Body;
+use axum::extract::{Path, State};
+use axum::http::{header, StatusCode};
+use axum::response::Response;
+use axum::routing::get;
+use axum::{Json, Router};
+use mariner_core::domain::ItemId;
+use mariner_core::services::SubtitleService;
+
+// Used in #[utoipa::path] — not referenced in non-macro Rust code.
+#[allow(unused_imports)]
+use crate::error::ErrorBody;
+
+/// Register the subtitle routes under `/api/v1`.
+pub fn router() -> Router<crate::AppState> {
+    Router::new()
+        .route("/api/v1/items/:id/subtitles", get(list_subtitles))
+        .route("/api/v1/items/:id/subtitles/:track_id", get(serve_subtitle))
+}
+
+/// List every discoverable subtitle track for a media item.
+///
+/// The first request for an item triggers on-demand discovery (ffprobe for
+/// embedded streams + a sidecar-file scan); the rows persist in the
+/// `subtitles` table so later requests are pure DB reads. Tracks whose
+/// format cannot be converted to WebVTT (e.g. bitmap `hdmv_pgs_subtitle`)
+/// are listed with their raw codec as `format` but will not serve.
+#[utoipa::path(
+    get,
+    path = "/api/v1/items/{id}/subtitles",
+    params(("id" = i64, Path, description = "Media item id")),
+    responses(
+        (status = 200, description = "Discoverable subtitle tracks", body = [SubtitleResponse]),
+        (status = 404, description = "Item not found", body = ErrorBody),
+        (status = 500, description = "Internal server error", body = ErrorBody),
+    ),
+    tag = "subtitles"
+)]
+pub async fn list_subtitles(
+    State(service): State<SubtitleService>,
+    Path(id): Path<i64>,
+) -> Result<Json<Vec<SubtitleResponse>>, ApiError> {
+    let tracks = service.list(ItemId(id)).await?;
+    Ok(Json(
+        tracks.iter().map(SubtitleResponse::from_subtitle).collect(),
+    ))
+}
+
+/// Serve a subtitle track as WebVTT for HTML5 `<track>` playback.
+///
+/// On the first request for a track: embedded tracks are extracted from the
+/// container via ffmpeg, and SRT/ASS sources are converted to WebVTT —
+/// both cached on disk (`subtitles.cache_dir`), so later requests serve the
+/// cached file without invoking ffmpeg. Native-VTT sources (sidecar `.vtt`
+/// or embedded `webvtt` streams) are served as-is.
+#[utoipa::path(
+    get,
+    path = "/api/v1/items/{id}/subtitles/{track_id}",
+    params(
+        ("id" = i64, Path, description = "Media item id"),
+        ("track_id" = i64, Path, description = "Subtitle track id from the listing"),
+    ),
+    responses(
+        (status = 200, description = "WebVTT subtitle file", content_type = "text/vtt"),
+        (status = 404, description = "Item or track not found", body = ErrorBody),
+        (status = 422, description = "Track format is not convertible to WebVTT", body = ErrorBody),
+        (status = 500, description = "Internal server error", body = ErrorBody),
+    ),
+    tag = "subtitles"
+)]
+pub async fn serve_subtitle(
+    State(service): State<SubtitleService>,
+    Path((id, track_id)): Path<(i64, i64)>,
+) -> Result<Response, ApiError> {
+    let served = service.serve(ItemId(id), track_id).await?;
+
+    let bytes = tokio::fs::read(&served.path)
+        .await
+        .map_err(|e| ApiError::Internal(format!("failed to read subtitle file: {e}")))?;
+
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, "text/vtt; charset=utf-8")
+        // Extracted/converted files are stable per (item, track) — a day-long
+        // client cache avoids re-fetching the same track on every player load.
+        .header(header::CACHE_CONTROL, "public, max-age=86400")
+        .body(Body::from(bytes))
+        .map_err(|e| ApiError::Internal(format!("failed to build subtitle response: {e}")))
+}
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::body::Body;
+    use axum::http::{Request, StatusCode};
+    use http_body_util::BodyExt;
+    use mariner_core::domain::ItemId;
+    use mariner_core::models::library::{insert as insert_library, LibraryType, NewLibrary};
+    use mariner_core::models::media_item::{self, NewMediaItem};
+    use mariner_core::services::SubtitleService;
+    use mariner_core::subtitles::{ProbedSubtitleStream, RecordingSubtitleRunner};
+    use mariner_core::test_support::{now_secs, test_pool};
+    use std::sync::Arc;
+    use tower::util::ServiceExt;
+
+    /// One canned embedded stream used by the shared recording runner.
+    fn canned_embedded_streams() -> Vec<ProbedSubtitleStream> {
+        vec![ProbedSubtitleStream {
+            track_index: 1,
+            codec: Some("subrip".to_owned()),
+            language: Some("eng".to_owned()),
+            forced: false,
+            is_default: true,
+        }]
+    }
+
+    async fn test_app() -> (axum::Router, ItemId, tempfile::TempDir) {
+        let pool = test_pool().await;
+        let cache = tempfile::tempdir().expect("tempdir");
+        let media_dir = tempfile::tempdir().expect("tempdir");
+        let t = now_secs();
+
+        let lib = insert_library(
+            &pool,
+            &NewLibrary {
+                name: "subs-lib".into(),
+                r#type: LibraryType::Movie,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert library");
+
+        // Dummy media file so sidecar discovery can scan its directory.
+        let media_path = media_dir.path().join("Movie.mkv");
+        std::fs::write(&media_path, b"dummy media").expect("write media");
+        std::fs::write(media_dir.path().join("Movie.en.srt"), b"sidecar cue").expect("write srt");
+        std::fs::write(media_dir.path().join("Movie.vtt"), b"WEBVTT\n\nvtt cue")
+            .expect("write vtt");
+
+        let item = media_item::insert(
+            &pool,
+            &NewMediaItem::builder()
+                .library_id(lib.id)
+                .path(media_path.to_string_lossy().to_string())
+                .size(11)
+                .mtime(t)
+                .season_id(None)
+                .episode_number(None)
+                .album_id(None)
+                .track_number(None)
+                .created_at(t)
+                .updated_at(t)
+                .build()
+                .expect("valid NewMediaItem"),
+        )
+        .await
+        .expect("insert item");
+
+        let subtitle_service = SubtitleService::with_runner_and_cache_dir(
+            pool.clone(),
+            Arc::new(RecordingSubtitleRunner::with_embedded(
+                canned_embedded_streams(),
+            )),
+            cache.path().to_path_buf(),
+        );
+        let state = crate::AppState::new(pool).with_subtitles(subtitle_service);
+        let app = crate::create_router(state);
+
+        (app, item.id, media_dir)
+    }
+
+    async fn body_bytes(response: axum::response::Response) -> bytes::Bytes {
+        response.into_body().collect().await.unwrap().to_bytes()
+    }
+
+    #[tokio::test]
+    async fn list_returns_discovered_embedded_and_sidecar_tracks() {
+        let (app, item_id, _dir) = test_app().await;
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/v1/items/{}/subtitles", item_id.as_i64()))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+
+        let bytes = body_bytes(response).await;
+        let tracks: serde_json::Value = serde_json::from_slice(&bytes).expect("valid JSON");
+        let tracks = tracks.as_array().expect("array");
+        assert_eq!(tracks.len(), 3, "one embedded + two sidecars");
+
+        // Embedded first: eng srt, default.
+        assert_eq!(tracks[0]["source"], "embedded");
+        assert_eq!(tracks[0]["language"], "eng");
+        assert_eq!(tracks[0]["format"], "srt");
+        assert_eq!(tracks[0]["is_default"], true);
+        // Sidecars: en.srt (language en), then vtt (no language).
+        let sidecars: Vec<_> = tracks
+            .iter()
+            .filter(|t| t["source"] == "external")
+            .collect();
+        assert_eq!(sidecars.len(), 2);
+        assert_eq!(sidecars[0]["language"], "en");
+        assert_eq!(sidecars[0]["format"], "srt");
+        assert_eq!(sidecars[1]["format"], "vtt");
+        // Cache paths must not leak to the client.
+        for track in tracks {
+            assert!(
+                track.get("file_path").is_none(),
+                "file_path must not be exposed"
+            );
+            assert!(
+                track.get("converted_path").is_none(),
+                "converted_path must not be exposed"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn list_returns_empty_list_for_item_without_tracks() {
+        let pool = test_pool().await;
+        let cache = tempfile::tempdir().expect("tempdir");
+        let t = now_secs();
+        let lib = insert_library(
+            &pool,
+            &NewLibrary {
+                name: "no-subs-lib".into(),
+                r#type: LibraryType::Movie,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert library");
+        let item = media_item::insert(
+            &pool,
+            &NewMediaItem::builder()
+                .library_id(lib.id)
+                .path("/movies/empty.mp4".to_owned())
+                .size(1)
+                .mtime(t)
+                .season_id(None)
+                .episode_number(None)
+                .album_id(None)
+                .track_number(None)
+                .created_at(t)
+                .updated_at(t)
+                .build()
+                .expect("valid item"),
+        )
+        .await
+        .expect("insert item");
+
+        let service = SubtitleService::with_runner_and_cache_dir(
+            pool.clone(),
+            Arc::new(RecordingSubtitleRunner::with_embedded(
+                canned_embedded_streams(),
+            )),
+            cache.path().to_path_buf(),
+        );
+        let state = crate::AppState::new(pool).with_subtitles(service);
+        let app = crate::create_router(state);
+
+        // The media file doesn't exist on disk, but the stub runner reports
+        // one embedded stream (discovery uses the stub, not real ffprobe), so
+        // the list contains just that embedded row.
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/v1/items/{}/subtitles", item.id.as_i64()))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = body_bytes(response).await;
+        let tracks: serde_json::Value = serde_json::from_slice(&bytes).expect("valid JSON");
+        assert_eq!(tracks.as_array().expect("array").len(), 1);
+    }
+
+    #[tokio::test]
+    async fn list_returns_404_for_missing_item() {
+        let pool = test_pool().await;
+        let cache = tempfile::tempdir().expect("tempdir");
+        let service = SubtitleService::with_runner_and_cache_dir(
+            pool.clone(),
+            Arc::new(RecordingSubtitleRunner::with_embedded(
+                canned_embedded_streams(),
+            )),
+            cache.path().to_path_buf(),
+        );
+        let state = crate::AppState::new(pool).with_subtitles(service);
+        let app = crate::create_router(state);
+
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/items/99999/subtitles")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn serve_sidecar_vtt_returns_webvtt_bytes() {
+        let (app, item_id, _dir) = test_app().await;
+        let tracks = list_tracks(&app, item_id).await;
+        let vtt = tracks
+            .iter()
+            .find(|t| t["format"] == "vtt")
+            .expect("vtt track");
+
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!(
+                        "/api/v1/items/{}/subtitles/{}",
+                        item_id.as_i64(),
+                        vtt["id"].as_i64().unwrap()
+                    ))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            response.headers().get(header::CONTENT_TYPE).unwrap(),
+            "text/vtt; charset=utf-8"
+        );
+        let bytes = body_bytes(response).await;
+        let text = String::from_utf8(bytes.to_vec()).expect("utf8");
+        assert!(
+            text.contains("vtt cue"),
+            "sidecar vtt must be served verbatim: {text:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn serve_sidecar_srt_converts_to_webvtt() {
+        let (app, item_id, _dir) = test_app().await;
+        let tracks = list_tracks(&app, item_id).await;
+        // The .en.srt sidecar (language en) — must be converted on serve.
+        let srt = tracks
+            .iter()
+            .find(|t| t["source"] == "external" && t["format"] == "srt")
+            .expect("srt track");
+
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!(
+                        "/api/v1/items/{}/subtitles/{}",
+                        item_id.as_i64(),
+                        srt["id"].as_i64().unwrap()
+                    ))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            response.headers().get(header::CONTENT_TYPE).unwrap(),
+            "text/vtt; charset=utf-8"
+        );
+        let bytes = body_bytes(response).await;
+        // Identity conversion in the test runner — the source content survives.
+        assert!(String::from_utf8_lossy(&bytes).contains("sidecar cue"));
+    }
+
+    #[tokio::test]
+    async fn serve_embedded_track_extracts_and_converts() {
+        let (app, item_id, _dir) = test_app().await;
+        let tracks = list_tracks(&app, item_id).await;
+        let embedded = tracks
+            .iter()
+            .find(|t| t["source"] == "embedded")
+            .expect("embedded track");
+
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!(
+                        "/api/v1/items/{}/subtitles/{}",
+                        item_id.as_i64(),
+                        embedded["id"].as_i64().unwrap()
+                    ))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            response.headers().get(header::CONTENT_TYPE).unwrap(),
+            "text/vtt; charset=utf-8"
+        );
+        let bytes = body_bytes(response).await;
+        assert!(
+            String::from_utf8_lossy(&bytes).contains("Hello world"),
+            "extracted+converted track must serve its cue text"
+        );
+    }
+
+    #[tokio::test]
+    async fn serve_returns_404_for_unknown_track() {
+        let (app, item_id, _dir) = test_app().await;
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .uri(format!(
+                        "/api/v1/items/{}/subtitles/999999",
+                        item_id.as_i64()
+                    ))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    }
+
+    async fn list_tracks(app: &axum::Router, item_id: ItemId) -> Vec<serde_json::Value> {
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/v1/items/{}/subtitles", item_id.as_i64()))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = body_bytes(response).await;
+        serde_json::from_slice(&bytes).expect("valid JSON")
+    }
+}

@@ -77,3 +77,13 @@ format = "text"
 # Default: none (stderr only)
 # Environment variable: MARINER_LOGGING__FILE
 # file = "./data/mariner.log"
+
+# ── [subtitles] ───────────────────────────────────────────────────────────────
+# Directory where extracted/converted subtitle files are cached (MAR-030).
+# Embedded subtitle tracks are extracted from the container and SRT/ASS
+# sources are converted to WebVTT here on first request, then served from
+# the cache — never written into the media directory itself.
+# Default: ./data/subtitles
+# Environment variable: MARINER_SUBTITLES__CACHE_DIR
+[subtitles]
+cache_dir = "./data/subtitles"
