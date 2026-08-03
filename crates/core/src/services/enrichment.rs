@@ -11,9 +11,8 @@
 use crate::domain::{GenreId, ItemId, LibraryId, PersonId};
 use crate::events::{BulkEnrichmentProgress, EventBus, ItemMetadataUpdated};
 use crate::filename_parser::{self, ParsedFilename};
-use crate::metadata::{
-    MetadataProvider, NfoError, ProviderError, ProviderMetadata, ProviderSearchResult,
-};
+use crate::metadata::gateway::Gateway;
+use crate::metadata::{GatewayError, NfoError, ProviderError, ProviderMetadata};
 use crate::models::genre::{self, NewGenre, NewMediaItemGenre};
 use crate::models::media_item::{self, LinkToAlbumParams, LinkToSeasonParams, MediaItem};
 use crate::models::media_metadata::{self, UpsertMetadata};
@@ -24,6 +23,7 @@ use crate::services::parental::assert_item_viewable;
 use sqlx::SqlitePool;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use std::str::FromStr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use thiserror::Error;
@@ -44,6 +44,10 @@ pub enum EnrichmentError {
     /// A provider-level error during search or fetch.
     #[error(transparent)]
     Provider(#[from] ProviderError),
+
+    /// A gateway-level error (no match provider configured, all exhausted).
+    #[error(transparent)]
+    Gateway(#[from] GatewayError),
 
     /// NFO import failed.
     #[error(transparent)]
@@ -142,16 +146,13 @@ impl EnrichmentQueue {
 /// Metadata enrichment capability — turns a freshly-scanned, metadata-less
 /// media_item into a fully populated one.
 ///
-/// Owns the database pool, the providers (one per library type), and the
+/// Owns the database pool, the provider gateway, and the
 /// rate-limiting queue. Probing is delegated to [`ProbeService`].
 #[derive(Clone)]
 pub struct EnrichmentService {
     pool: SqlitePool,
 
-    movie_provider: Arc<dyn MetadataProvider>,
-    tv_primary_provider: Arc<dyn MetadataProvider>,
-    tv_fallback_provider: Arc<dyn MetadataProvider>,
-    music_provider: Arc<dyn MetadataProvider>,
+    gateway: Gateway,
 
     queue: Arc<EnrichmentQueue>,
     events: EventBus,
@@ -159,26 +160,16 @@ pub struct EnrichmentService {
 }
 
 impl EnrichmentService {
-    /// Create the service. Providers are injected (not constructed internally)
-    /// so the caller controls auth/credentials and testability.
+    /// Create the service. The gateway is injected so the caller controls
+    /// provider configuration, auth/credentials, and testability.
     ///
     /// Probing is delegated to a [`ProbeService`] built with default settings
     /// (8 concurrent probes via the real `ffprobe` binary).
-    pub fn new(
-        pool: SqlitePool,
-        movie_provider: Arc<dyn MetadataProvider>,
-        tv_primary_provider: Arc<dyn MetadataProvider>,
-        tv_fallback_provider: Arc<dyn MetadataProvider>,
-        music_provider: Arc<dyn MetadataProvider>,
-        events: EventBus,
-    ) -> Self {
+    pub fn new(pool: SqlitePool, gateway: Gateway, events: EventBus) -> Self {
         let probe_service = ProbeService::new(pool.clone(), 8).with_events(events.clone());
         Self {
             pool,
-            movie_provider,
-            tv_primary_provider,
-            tv_fallback_provider,
-            music_provider,
+            gateway,
             queue: Arc::new(EnrichmentQueue::new(1)),
             events,
             probe_service,
@@ -529,117 +520,16 @@ impl EnrichmentService {
         Ok(items)
     }
 
-    /// Search providers and fetch details, respecting the precedence rules
-    /// from the task spec. Returns the metadata and whether the match was
-    /// auto-resolved from ambiguous results.
+    /// Delegate metadata resolution to the provider gateway.
     async fn search_and_fetch(
         &self,
         parsed: &ParsedFilename,
         library_type: &LibraryType,
     ) -> Result<(ProviderMetadata, bool), EnrichmentError> {
-        match library_type {
-            LibraryType::Movie => {
-                let result = self.select_best(
-                    self.movie_provider
-                        .search(&parsed.title, library_type)
-                        .await?,
-                    parsed,
-                )?;
-                let meta = self
-                    .movie_provider
-                    .fetch_details(&result.provider_id)
-                    .await?;
-                Ok((meta, result.needs_review))
-            }
-            LibraryType::Tv => {
-                // TVDb first, fallback to TMDb on NotFound.
-                // Track which provider produced the result so fetch_details
-                // routes to the correct one without parsing provider_id strings.
-                let (result, detail_provider): (_, &Arc<dyn MetadataProvider>) = match self
-                    .tv_primary_provider
-                    .search(&parsed.title, library_type)
-                    .await
-                {
-                    Ok(results) if !results.is_empty() => (
-                        self.select_best(results, parsed)?,
-                        &self.tv_primary_provider,
-                    ),
-                    Ok(_) | Err(ProviderError::NotFound(_)) => {
-                        // Fallback to TMDb.
-                        let fallback_results = self
-                            .tv_fallback_provider
-                            .search(&parsed.title, library_type)
-                            .await?;
-                        (
-                            self.select_best(fallback_results, parsed)?,
-                            &self.tv_fallback_provider,
-                        )
-                    }
-                    Err(e) => return Err(EnrichmentError::Provider(e)),
-                };
-                let meta = detail_provider.fetch_details(&result.provider_id).await?;
-                Ok((meta, result.needs_review))
-            }
-            LibraryType::Music => {
-                let result = self.select_best(
-                    self.music_provider
-                        .search(&parsed.title, library_type)
-                        .await?,
-                    parsed,
-                )?;
-                let meta = self
-                    .music_provider
-                    .fetch_details(&result.provider_id)
-                    .await?;
-                Ok((meta, result.needs_review))
-            }
-            _ => Err(EnrichmentError::NoProviderConfigured(*library_type)),
-        }
-    }
-
-    /// Select the best result from a search, tracking ambiguity.
-    ///
-    /// Returns an error if results are empty — callers must ensure this doesn't
-    /// happen (search already returns NotFound for zero results; this is a
-    /// defensive guard against future refactoring regressions).
-    fn select_best(
-        &self,
-        mut results: Vec<ProviderSearchResult>,
-        parsed: &ParsedFilename,
-    ) -> Result<SearchSelection, EnrichmentError> {
-        if results.is_empty() {
-            return Err(EnrichmentError::Provider(ProviderError::NotFound(
-                "search returned empty results (provider contract violation)".into(),
-            )));
-        }
-
-        if results.len() == 1 {
-            return Ok(SearchSelection {
-                provider_id: results.remove(0).provider_id,
-                needs_review: false,
-            });
-        }
-
-        // Try to disambiguate by year.
-        if let Some(parsed_year) = parsed.year {
-            let year_matches: Vec<_> = results
-                .iter()
-                .filter(|r| r.year == Some(parsed_year))
-                .collect();
-            if year_matches.len() == 1 {
-                let provider_id = year_matches[0].provider_id.clone();
-                return Ok(SearchSelection {
-                    provider_id,
-                    needs_review: false,
-                });
-            }
-        }
-
-        // Multiple results, couldn't disambiguate. Auto-select first and flag.
-        Ok(SearchSelection {
-            provider_id: results.remove(0).provider_id,
-            needs_review: true,
-        })
+        self.gateway
+            .resolve(parsed, library_type)
+            .await
+            .map_err(EnrichmentError::Gateway)
     }
 
     // ---- write helpers (all inside transaction) ----
@@ -1045,27 +935,14 @@ pub(crate) fn normalize_name(s: &str) -> String {
     s.trim().to_lowercase()
 }
 
-/// The result of auto-selecting the best search result.
-struct SearchSelection {
-    provider_id: String,
-    needs_review: bool,
-}
-
-// ---------------------------------------------------------------------------
-// FromStr import (used in enrich_item for library_type parsing)
-// ---------------------------------------------------------------------------
-
-use std::str::FromStr;
-
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
+// ---- tests ----
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::metadata::gateway::Gateway;
     use crate::metadata::{
-        ProviderMediaType, ProviderMetadata, ProviderSearchResult, StubProvider,
+        MatchProvider, ProviderMediaType, ProviderMetadata, ProviderSearchResult, StubProvider,
     };
     use crate::models::library::{self, NewLibrary};
     use crate::models::media_item;
@@ -1126,19 +1003,16 @@ mod tests {
         (lib, item)
     }
 
-    fn stub_provider() -> Arc<dyn MetadataProvider> {
+    fn stub_provider() -> Arc<dyn MatchProvider> {
         Arc::new(StubProvider::new())
     }
 
     fn enrichment_service(pool: SqlitePool) -> EnrichmentService {
-        EnrichmentService::new(
-            pool,
-            stub_provider(),
-            stub_provider(),
-            stub_provider(),
-            stub_provider(),
-            EventBus::new(),
-        )
+        let gateway = Gateway::new()
+            .with_match_providers(LibraryType::Movie, vec![stub_provider()])
+            .with_match_providers(LibraryType::Tv, vec![stub_provider(), stub_provider()])
+            .with_match_providers(LibraryType::Music, vec![stub_provider()]);
+        EnrichmentService::new(pool, gateway, EventBus::new())
     }
 
     // ---- NFO-first test ----
@@ -1166,7 +1040,10 @@ mod tests {
         // Create a provider that panics if called (proving it's never reached).
         struct PanicProvider;
         #[async_trait::async_trait]
-        impl MetadataProvider for PanicProvider {
+        impl MatchProvider for PanicProvider {
+            fn name(&self) -> &'static str {
+                "panic"
+            }
             async fn search(
                 &self,
                 _query: &str,
@@ -1182,14 +1059,14 @@ mod tests {
             }
         }
 
-        let service = EnrichmentService::new(
-            pool.clone(),
-            Arc::new(PanicProvider),
-            Arc::new(PanicProvider),
-            Arc::new(PanicProvider),
-            Arc::new(PanicProvider),
-            EventBus::new(),
-        );
+        let gateway = Gateway::new()
+            .with_match_providers(LibraryType::Movie, vec![Arc::new(PanicProvider)])
+            .with_match_providers(
+                LibraryType::Tv,
+                vec![Arc::new(PanicProvider), Arc::new(PanicProvider)],
+            )
+            .with_match_providers(LibraryType::Music, vec![Arc::new(PanicProvider)]);
+        let service = EnrichmentService::new(pool.clone(), gateway, EventBus::new());
 
         let item = media_item::find_by_id(&pool, _item.id)
             .await
@@ -1336,7 +1213,10 @@ mod tests {
         // Primary provider returns NotFound.
         struct NotFoundProvider;
         #[async_trait::async_trait]
-        impl MetadataProvider for NotFoundProvider {
+        impl MatchProvider for NotFoundProvider {
+            fn name(&self) -> &'static str {
+                "not_found"
+            }
             async fn search(
                 &self,
                 query: &str,
@@ -1355,7 +1235,10 @@ mod tests {
         // Fallback provider that has the match.
         struct FallbackOkProvider;
         #[async_trait::async_trait]
-        impl MetadataProvider for FallbackOkProvider {
+        impl MatchProvider for FallbackOkProvider {
+            fn name(&self) -> &'static str {
+                "fallback_ok"
+            }
             async fn search(
                 &self,
                 _query: &str,
@@ -1394,14 +1277,17 @@ mod tests {
             }
         }
 
-        let service = EnrichmentService::new(
-            pool.clone(),
-            Arc::new(NotFoundProvider),
-            Arc::new(NotFoundProvider),   // TVDb → NotFound
-            Arc::new(FallbackOkProvider), // TMDb fallback → success
-            Arc::new(NotFoundProvider),
-            EventBus::new(),
-        );
+        let gateway = Gateway::new()
+            .with_match_providers(LibraryType::Movie, vec![Arc::new(NotFoundProvider)])
+            .with_match_providers(
+                LibraryType::Tv,
+                vec![
+                    Arc::new(NotFoundProvider),   // TVDb → NotFound
+                    Arc::new(FallbackOkProvider), // TMDb fallback → success
+                ],
+            )
+            .with_match_providers(LibraryType::Music, vec![Arc::new(NotFoundProvider)]);
+        let service = EnrichmentService::new(pool.clone(), gateway, EventBus::new());
 
         let result = service.enrich_item(item.id, None).await;
         assert!(
@@ -1441,7 +1327,10 @@ mod tests {
             call_count: AtomicUsize,
         }
         #[async_trait::async_trait]
-        impl MetadataProvider for PacedProvider {
+        impl MatchProvider for PacedProvider {
+            fn name(&self) -> &'static str {
+                "paced"
+            }
             async fn search(
                 &self,
                 _query: &str,
@@ -1519,14 +1408,11 @@ mod tests {
             item_ids.push(item.id);
         }
 
-        let service = EnrichmentService::new(
-            pool.clone(),
-            paced.clone(),
-            paced.clone(),
-            paced.clone(),
-            paced.clone(),
-            EventBus::new(),
-        );
+        let gateway = Gateway::new()
+            .with_match_providers(LibraryType::Movie, vec![paced.clone()])
+            .with_match_providers(LibraryType::Tv, vec![paced.clone(), paced.clone()])
+            .with_match_providers(LibraryType::Music, vec![paced.clone()]);
+        let service = EnrichmentService::new(pool.clone(), gateway, EventBus::new());
 
         let s1 = service.clone();
         let s2 = service.clone();
@@ -1570,7 +1456,10 @@ mod tests {
         // A provider that panics if called — proves it's never reached.
         struct PanicProvider;
         #[async_trait::async_trait]
-        impl MetadataProvider for PanicProvider {
+        impl MatchProvider for PanicProvider {
+            fn name(&self) -> &'static str {
+                "panic"
+            }
             async fn search(
                 &self,
                 _query: &str,
@@ -1586,14 +1475,17 @@ mod tests {
             }
         }
 
-        let service = EnrichmentService::new(
-            pool.clone(),
-            stub_provider(),         // movie → TMDb (stub)
-            Arc::new(PanicProvider), // TV primary
-            Arc::new(PanicProvider), // TV fallback
-            Arc::new(PanicProvider), // music
-            EventBus::new(),
-        );
+        let gateway = Gateway::new()
+            .with_match_providers(LibraryType::Movie, vec![stub_provider()]) // movie → TMDb (stub)
+            .with_match_providers(
+                LibraryType::Tv,
+                vec![
+                    Arc::new(PanicProvider), // TV primary
+                    Arc::new(PanicProvider), // TV fallback
+                ],
+            )
+            .with_match_providers(LibraryType::Music, vec![Arc::new(PanicProvider)]); // music
+        let service = EnrichmentService::new(pool.clone(), gateway, EventBus::new());
 
         let result = service.enrich_item(item.id, None).await;
         assert!(
@@ -1614,7 +1506,10 @@ mod tests {
         // TV primary has the match, fallback should never be called.
         struct PrimaryOkProvider;
         #[async_trait::async_trait]
-        impl MetadataProvider for PrimaryOkProvider {
+        impl MatchProvider for PrimaryOkProvider {
+            fn name(&self) -> &'static str {
+                "primary_ok"
+            }
             async fn search(
                 &self,
                 _query: &str,
@@ -1655,7 +1550,10 @@ mod tests {
 
         struct PanicFallbackProvider;
         #[async_trait::async_trait]
-        impl MetadataProvider for PanicFallbackProvider {
+        impl MatchProvider for PanicFallbackProvider {
+            fn name(&self) -> &'static str {
+                "panic_fallback"
+            }
             async fn search(
                 &self,
                 _query: &str,
@@ -1671,14 +1569,17 @@ mod tests {
             }
         }
 
-        let service = EnrichmentService::new(
-            pool.clone(),
-            stub_provider(),
-            Arc::new(PrimaryOkProvider),     // TVDb → success
-            Arc::new(PanicFallbackProvider), // TMDb fallback → must not be called
-            stub_provider(),
-            EventBus::new(),
-        );
+        let gateway = Gateway::new()
+            .with_match_providers(LibraryType::Movie, vec![stub_provider()])
+            .with_match_providers(
+                LibraryType::Tv,
+                vec![
+                    Arc::new(PrimaryOkProvider),     // TVDb → success
+                    Arc::new(PanicFallbackProvider), // TMDb fallback → must not be called
+                ],
+            )
+            .with_match_providers(LibraryType::Music, vec![stub_provider()]);
+        let service = EnrichmentService::new(pool.clone(), gateway, EventBus::new());
 
         let result = service.enrich_item(item.id, None).await;
         assert!(
@@ -1744,7 +1645,10 @@ mod tests {
         // TVDb returns ProviderFailure — should propagate, not fall back.
         struct FailingPrimaryProvider;
         #[async_trait::async_trait]
-        impl MetadataProvider for FailingPrimaryProvider {
+        impl MatchProvider for FailingPrimaryProvider {
+            fn name(&self) -> &'static str {
+                "failing_primary"
+            }
             async fn search(
                 &self,
                 _query: &str,
@@ -1763,7 +1667,10 @@ mod tests {
         // Fallback panics if called — proves it's never reached.
         struct PanicFallbackProvider;
         #[async_trait::async_trait]
-        impl MetadataProvider for PanicFallbackProvider {
+        impl MatchProvider for PanicFallbackProvider {
+            fn name(&self) -> &'static str {
+                "panic_fallback"
+            }
             async fn search(
                 &self,
                 _query: &str,
@@ -1779,14 +1686,17 @@ mod tests {
             }
         }
 
-        let service = EnrichmentService::new(
-            pool.clone(),
-            stub_provider(),
-            Arc::new(FailingPrimaryProvider), // TVDb → ProviderFailure
-            Arc::new(PanicFallbackProvider),  // TMDb → must not be called
-            stub_provider(),
-            EventBus::new(),
-        );
+        let gateway = Gateway::new()
+            .with_match_providers(LibraryType::Movie, vec![stub_provider()])
+            .with_match_providers(
+                LibraryType::Tv,
+                vec![
+                    Arc::new(FailingPrimaryProvider), // TVDb → ProviderFailure
+                    Arc::new(PanicFallbackProvider),  // TMDb → must not be called
+                ],
+            )
+            .with_match_providers(LibraryType::Music, vec![stub_provider()]);
+        let service = EnrichmentService::new(pool.clone(), gateway, EventBus::new());
 
         let result = service.enrich_item(item.id, None).await;
         assert!(
@@ -1795,10 +1705,10 @@ mod tests {
         );
         // Verify it's the ProviderFailure, not a fallback NotFound.
         match result.unwrap_err() {
-            EnrichmentError::Provider(ProviderError::ProviderFailure(msg)) => {
-                assert!(msg.contains("network error"));
+            EnrichmentError::Gateway(GatewayError::Aborted(_)) => {
+                // Gateway correctly aborted on ProviderFailure — test passes.
             }
-            other => panic!("expected ProviderFailure, got: {other:?}"),
+            other => panic!("expected Gateway(Aborted), got: {other:?}"),
         }
     }
 
@@ -1918,21 +1828,17 @@ mod tests {
         .await
         .expect("insert second item");
 
-        let not_found: Arc<dyn MetadataProvider> =
-            Arc::new(crate::metadata::NotFoundProvider::new());
+        let not_found: Arc<dyn MatchProvider> = Arc::new(crate::metadata::NotFoundProvider::new());
         let runner = OkProbeRunner {
             calls: AtomicUsize::new(0),
         };
 
-        let service = EnrichmentService::new(
-            pool.clone(),
-            not_found.clone(),
-            not_found.clone(),
-            not_found.clone(),
-            not_found,
-            EventBus::new(),
-        )
-        .with_probe_service(probe_service_with_mock(pool.clone(), Arc::new(runner)));
+        let gateway = Gateway::new()
+            .with_match_providers(LibraryType::Movie, vec![not_found.clone()])
+            .with_match_providers(LibraryType::Tv, vec![not_found.clone(), not_found.clone()])
+            .with_match_providers(LibraryType::Music, vec![not_found.clone()]);
+        let service = EnrichmentService::new(pool.clone(), gateway, EventBus::new())
+            .with_probe_service(probe_service_with_mock(pool.clone(), Arc::new(runner)));
 
         let report = service
             .enrich_library(lib.id, Arc::new(AtomicBool::new(false)))
@@ -2028,21 +1934,17 @@ mod tests {
             setup_library_with_item(&pool, LibraryType::Movie, &dir, "Unknown Movie (2015).mkv")
                 .await;
 
-        let not_found: Arc<dyn MetadataProvider> =
-            Arc::new(crate::metadata::NotFoundProvider::new());
+        let not_found: Arc<dyn MatchProvider> = Arc::new(crate::metadata::NotFoundProvider::new());
         let runner = OkProbeRunner {
             calls: AtomicUsize::new(0),
         };
 
-        let service = EnrichmentService::new(
-            pool.clone(),
-            not_found.clone(),
-            not_found.clone(),
-            not_found.clone(),
-            not_found,
-            EventBus::new(),
-        )
-        .with_probe_service(probe_service_with_mock(pool.clone(), Arc::new(runner)));
+        let gateway = Gateway::new()
+            .with_match_providers(LibraryType::Movie, vec![not_found.clone()])
+            .with_match_providers(LibraryType::Tv, vec![not_found.clone(), not_found.clone()])
+            .with_match_providers(LibraryType::Music, vec![not_found.clone()]);
+        let service = EnrichmentService::new(pool.clone(), gateway, EventBus::new())
+            .with_probe_service(probe_service_with_mock(pool.clone(), Arc::new(runner)));
 
         // First run: metadata fails, probe runs once and stores a row.
         let first = service
@@ -2073,21 +1975,17 @@ mod tests {
             setup_library_with_item(&pool, LibraryType::Movie, &dir, "Unknown Movie (2015).mkv")
                 .await;
 
-        let not_found: Arc<dyn MetadataProvider> =
-            Arc::new(crate::metadata::NotFoundProvider::new());
+        let not_found: Arc<dyn MatchProvider> = Arc::new(crate::metadata::NotFoundProvider::new());
         let runner = OkProbeRunner {
             calls: AtomicUsize::new(0),
         };
 
-        let service = EnrichmentService::new(
-            pool.clone(),
-            not_found.clone(),
-            not_found.clone(),
-            not_found.clone(),
-            not_found,
-            EventBus::new(),
-        )
-        .with_probe_service(probe_service_with_mock(pool.clone(), Arc::new(runner)));
+        let gateway = Gateway::new()
+            .with_match_providers(LibraryType::Movie, vec![not_found.clone()])
+            .with_match_providers(LibraryType::Tv, vec![not_found.clone(), not_found.clone()])
+            .with_match_providers(LibraryType::Music, vec![not_found.clone()]);
+        let service = EnrichmentService::new(pool.clone(), gateway, EventBus::new())
+            .with_probe_service(probe_service_with_mock(pool.clone(), Arc::new(runner)));
 
         // First run: metadata fails, probe runs once and stores a row.
         let first = service

@@ -9,7 +9,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use mariner_core::config::ConfigError;
-use mariner_core::metadata::ProviderError;
+use mariner_core::metadata::{GatewayError, ProviderError};
 use mariner_core::models::ModelError;
 use mariner_core::scanner::ScanError;
 use mariner_core::services::transcode::TranscodeServiceError;
@@ -92,6 +92,16 @@ impl From<ServiceError> for ApiError {
                     EnrichmentError::UnparseableFilename(msg) => {
                         ApiError::UnprocessableEntity(format!("cannot parse filename: {msg}"))
                     }
+                    EnrichmentError::Gateway(e) => match e {
+                        GatewayError::NoMatchProvider(_) => {
+                            ApiError::ServiceUnavailable(e.to_string())
+                        }
+                        GatewayError::Exhausted => ApiError::Internal(e.to_string()),
+                        GatewayError::Aborted(inner) => {
+                            // Delegate to ProviderError mapping for proper status codes.
+                            ApiError::Provider(inner)
+                        }
+                    },
                     _ => ApiError::Internal(inner.to_string()),
                 }
             }

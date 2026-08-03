@@ -22,7 +22,7 @@ impl<'r> sqlx::Decode<'r, sqlx::Sqlite> for LibraryType {
 }
 
 /// Discriminator for the type of media a library holds.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum LibraryType {
     Movie,
     Tv,

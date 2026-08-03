@@ -1,6 +1,6 @@
 //! MusicBrainz metadata provider.
 //!
-//! Implements [`MetadataProvider`] against the MusicBrainz API v2.
+//! Implements [`MatchProvider`] against the MusicBrainz API v2.
 //!
 //! # Authentication
 //!
@@ -40,10 +40,11 @@ use serde::Deserialize;
 use std::time::{Duration, Instant};
 use tokio::sync::Mutex;
 
-use super::http_client::{build_http_client, HttpClient};
-use crate::metadata::{
-    MetadataProvider, ProviderArtistCredit, ProviderError, ProviderGenre, ProviderMediaType,
-    ProviderMetadata, ProviderSearchResult,
+use crate::metadata::error::ProviderError;
+use crate::metadata::http_client::{build_http_client, HttpClient};
+use crate::metadata::traits::{MatchProvider, RateLimit};
+use crate::metadata::types::{
+    ProviderArtistCredit, ProviderGenre, ProviderMediaType, ProviderMetadata, ProviderSearchResult,
 };
 use crate::models::LibraryType;
 
@@ -337,7 +338,19 @@ impl MusicBrainzProvider {
 // ---------------------------------------------------------------------------
 
 #[async_trait]
-impl MetadataProvider for MusicBrainzProvider {
+impl MatchProvider for MusicBrainzProvider {
+    fn name(&self) -> &'static str {
+        "musicbrainz"
+    }
+
+    fn rate_limit(&self) -> Option<RateLimit> {
+        Some(RateLimit {
+            requests: 1,
+            window: Duration::from_secs(1),
+            source: "MusicBrainz API docs § Rate Limiting — 1 req/s per IP (hard)",
+        })
+    }
+
     async fn search(
         &self,
         query: &str,
@@ -893,7 +906,7 @@ mod tests {
     async fn mb_search_through_trait_object_works() {
         let (_server, provider) = mock_setup(search_body()).await;
 
-        let trait_obj: Box<dyn MetadataProvider> = Box::new(provider);
+        let trait_obj: Box<dyn MatchProvider> = Box::new(provider);
 
         let results = trait_obj
             .search("nevermind", &LibraryType::Music)
@@ -934,7 +947,7 @@ mod tests {
     async fn mb_fetch_details_through_trait_object_works() {
         let (_server, provider) = mock_setup_detail(detail_body()).await;
 
-        let trait_obj: Box<dyn MetadataProvider> = Box::new(provider);
+        let trait_obj: Box<dyn MatchProvider> = Box::new(provider);
 
         let provider_id = format!(
             "{}1b3c3f8c-3e3a-4b0a-8f3a-3b3c3f8c3e3a",

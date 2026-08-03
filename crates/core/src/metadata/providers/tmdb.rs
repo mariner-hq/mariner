@@ -1,6 +1,6 @@
 //! TMDb metadata provider.
 //!
-//! Implements [`MetadataProvider`] against The Movie Database (TMDb) v3 API.
+//! Implements [`MatchProvider`] against The Movie Database (TMDb) v3 API.
 //!
 //! # Authentication
 //!
@@ -33,11 +33,14 @@
 use async_trait::async_trait;
 use reqwest::StatusCode;
 use serde::Deserialize;
+use std::time::Duration;
 
-use super::http_client::{build_http_client, HttpClient};
-use crate::metadata::{
-    MetadataProvider, ProviderCastMember, ProviderCrewMember, ProviderError, ProviderGenre,
-    ProviderMediaType, ProviderMetadata, ProviderSearchResult, ProviderSeason,
+use crate::metadata::error::ProviderError;
+use crate::metadata::http_client::{build_http_client, HttpClient};
+use crate::metadata::traits::{MatchProvider, RateLimit};
+use crate::metadata::types::{
+    ProviderCastMember, ProviderCrewMember, ProviderGenre, ProviderMediaType, ProviderMetadata,
+    ProviderSearchResult, ProviderSeason,
 };
 use crate::models::LibraryType;
 
@@ -499,7 +502,19 @@ impl TmdbProvider {
 // ---------------------------------------------------------------------------
 
 #[async_trait]
-impl MetadataProvider for TmdbProvider {
+impl MatchProvider for TmdbProvider {
+    fn name(&self) -> &'static str {
+        "tmdb"
+    }
+
+    fn rate_limit(&self) -> Option<RateLimit> {
+        Some(RateLimit {
+            requests: 40,
+            window: Duration::from_secs(1),
+            source: "TMDb docs § Rate Limiting — ~40 req/s soft ceiling",
+        })
+    }
+
     async fn search(
         &self,
         query: &str,
@@ -1379,7 +1394,7 @@ mod tests {
             .mount(&server)
             .await;
 
-        let trait_obj: Box<dyn MetadataProvider> = Box::new(provider);
+        let trait_obj: Box<dyn MatchProvider> = Box::new(provider);
 
         let results = trait_obj
             .search("Inception", &LibraryType::Movie)
@@ -1401,7 +1416,7 @@ mod tests {
             .mount(&server)
             .await;
 
-        let trait_obj: Box<dyn MetadataProvider> = Box::new(provider);
+        let trait_obj: Box<dyn MatchProvider> = Box::new(provider);
 
         let meta = trait_obj
             .fetch_details("tmdb-movie-27205")

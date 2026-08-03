@@ -516,36 +516,65 @@ sequenceDiagram
 
 ```mermaid
 graph TD
-    TRAIT["MetadataProvider trait<br/>(async_trait, Send + Sync)"]
-    TRAIT --> STUB[StubProvider<br/>canned in-memory data]
-    TRAIT --> TMDB[TmdbProvider<br/>Bearer token auth]
-    TRAIT --> TVDB[TvdbProvider<br/>Login → JWT, auto-refresh]
-    TRAIT --> MB[MusicBrainzProvider<br/>no auth, 1 req/s rate limit]
+    GATEWAY[Gateway<br/>configurable per-library-type<br/>pipeline]
+
+    subgraph Match[Match Providers]
+        TMDB[TmdbProvider<br/>Bearer token auth]
+        TVDB[TvdbProvider<br/>Login → JWT, auto-refresh]
+        MB[MusicBrainzProvider<br/>no auth, 1 req/s]
+        ITUNES[ItunesProvider<br/>no auth, ~20/min]
+        STUB[StubProvider<br/>canned in-memory data]
+    end
+
+    subgraph Enrichers[Field Enrichers]
+        WIKI[WikipediaEnricher<br/>no auth, 1 req/s etiquette]
+    end
+
+    GATEWAY --> Match
+    GATEWAY --> Enrichers
 
     HTTP[build_http_client<br/>shared reqwest::Client<br/>30s timeout, rustls-tls]
 
     TMDB --> HTTP
     TVDB --> HTTP
     MB --> HTTP
+    ITUNES --> HTTP
+    WIKI --> HTTP
 
     NFO[NFO import/export<br/>standalone functions<br/>NOT a provider impl]
 
-    style TRAIT fill:#2e7d32,color:#fff
+    style GATEWAY fill:#1565c0,color:#fff
     style NFO fill:#e65100,color:#fff
 ```
 
-**Why NFO is not a `MetadataProvider`:** the provider trait's `search(query)` / `fetch_details(id)` shape assumes a remote service. NFO files are sidecar XML files that live next to the media file — the "read the file that's already there" use case doesn't fit the trait contract. NFO is instead a pair of free functions (`import`, `export`) + a path helper (`nfo_path_for`).
+**Why NFO is not a provider:** NFO files are sidecar XML that live next to the media file. The provider trait's search-by-query shape doesn't fit this pattern. NFO is a pair of free functions (`import`, `export`) + a path helper (`nfo_path_for`) that runs before the gateway.
+
+**MAR-037 gateway:** The `Gateway` struct resolves metadata by walking a configurable per-library-type pipeline. Match providers are tried in order (fall-through on `NotFound`/empty only), then field enrichers run on the result (best-effort). See `crates/core/src/metadata/gateway.rs`.
+
+**Traits:** `MatchProvider`, `FieldEnricher`, `ArtworkFetcher` in `crates/core/src/metadata/traits.rs`. `RateLimit` config struct declares per-provider limits used by the `RateLimiter` (`crates/core/src/metadata/pacing.rs`).
 
 **MAR-024 enrichment data:** `ProviderMetadata` was extended with `genres` (`Vec<ProviderGenre>`), `cast` (`Vec<ProviderCastMember>`), `crew` (`Vec<ProviderCrewMember>`), `seasons` (`Vec<ProviderSeason>`), and `artist_credits` (`Vec<ProviderArtistCredit>`). All providers populate these from their respective APIs (TMDb: `append_to_response=credits`; TVDb: extended records; MusicBrainz: `inc=tags`).
 
 **External provider research:** [`docs/metadata-provider.md`](metadata-provider.md) is the verified survey of the whole provider universe (free tiers, key requirements, rate limits, doc URLs, recommendations) — consult it before adding any new provider.
 
-**Enrichment pipeline (MAR-024):** `EnrichmentService` orchestrates the flow:
-filename parsing → NFO-first check → provider search (with precedence:
-Movie=TMDb, TV=TVDb→TMDb, Music=MusicBrainz) → metadata write → linked
-table population (genres, cast/crew, show/season, artist/album) → technical
-probing → event publish. Enrichment is a distinct operation from scanning —
-not auto-chained.
+**MAR-037 provider gateway:** The hardcoded precedence in `EnrichmentService::search_and_fetch` has been replaced by a configurable `Gateway`. Providers are split into three sibling traits:
+
+- **`MatchProvider`** — search → id → fetch_details. First successful match wins.
+  Fall-through on `NotFound`/empty results only (preserves MAR-024 semantics).
+- **`FieldEnricher`** — given matched metadata, adds optional fields (overview,
+  ratings, tags). Always runs, best-effort. Must not clobber match-provider fields.
+- **`ArtworkFetcher`** — future path for image downloads.
+
+The gateway is configured via `[providers]` in `mariner.toml` with per-library-type
+ordered lists. Per-provider API keys come from env vars (`MARINER_PROVIDERS__*`)
+or TOML file. Keyless providers (MusicBrainz, iTunes, Wikipedia) ship enabled by
+default.
+
+**Enrichment pipeline (MAR-024, MAR-037):** `EnrichmentService` orchestrates the flow:
+filename parsing → NFO-first check → **gateway match** (configurable per-library-type
+pipeline: Movie=[TMDb→Wikipedia], TV=[TVDb→TMDb→Wikipedia],
+Music=[MusicBrainz→iTunes→Wikipedia]) → metadata write → linked table population
+→ technical probing → event publish.
 
 Key architectural decisions:
 - **Transaction boundaries:** All DB writes inside `enrich_item` happen within
@@ -603,6 +632,7 @@ Key architectural decisions:
 | TMDb | `tmdb-movie-{id}` | `tmdb-tv-{id}` | — |
 | TVDb | `tvdb-movie-{id}` | `tvdb-tv-{id}` | — |
 | MusicBrainz | — | — | `mb-music-{mbid}` |
+| iTunes | — | — | `itunes-music-{id}` |
 | Stub | `stub-movie-{name}` | `stub-tv-{name}` | — |
 
 ---

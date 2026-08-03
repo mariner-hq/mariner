@@ -188,8 +188,8 @@ $ ./mariner-bench --movies ./Movies/ --tv ./TV\ Shows/ -d ./test.db --enrich
 
 ### Live mode — real providers
 
-Live mode requires valid API keys in `mariner.toml` (`tmdb_access_token`,
-`tvdb_api_key`) or env vars. Each item makes at least one HTTP call to a
+Live mode requires valid API keys in `mariner.toml` (`MARINER_PROVIDERS__TMDB__KEY`,
+`MARINER_PROVIDERS__TVDB__KEY`) or env vars. Each item makes at least one HTTP call to a
 provider API. Provider rate limits (MusicBrainz 1 req/s, TMDb ~40 req/s
 soft ceiling) are respected.
 
@@ -241,10 +241,10 @@ $ ./mariner-bench --movies ./Movies/ -d ./test.db --enrich --live
 
   ── Running metadata enrichment ────────────────────────────────
   WARN  --live selected but NO provider credentials found in config.
-        Provide tmdb_access_token / tvdb_api_key in mariner.toml,
+        Provide MARINER_PROVIDERS__TMDB__KEY / MARINER_PROVIDERS__TVDB__KEY in mariner.toml,
         or pass -c /path/to/mariner.toml. Movie/TV items will all fail.
-  WARN  No tmdb_access_token in config — movie/TV enrichment will fail
-  WARN  No tvdb_api_key in config — TV enrichment will fall back to TMDb
+  WARN  No MARINER_PROVIDERS__TMDB__KEY in config — movie/TV enrichment will fail
+  WARN  No MARINER_PROVIDERS__TVDB__KEY in config — TV enrichment will fall back to TMDb
   ENR   [Movies] 100/1066 (9%)  enriched=0  failed=100  skipped=0
   ...
 
@@ -297,7 +297,7 @@ $ ./mariner-bench --movies ./Movies/ -d ./test.db --enrich --live
 
 ### Enrichment (live mode)
 - **Command:** `./mariner-bench --movies /path/to/Movies -d ./results.db --enrich --live`
-- Requires valid `tmdb_access_token` and/or `tvdb_api_key` in `mariner.toml`.
+- Requires valid `MARINER_PROVIDERS__TMDB__KEY` and/or `MARINER_PROVIDERS__TVDB__KEY` in `mariner.toml`.
 - All provider rate limits are respected (MusicBrainz 1 req/s internal pacing,
   enrichment queue serialises concurrent calls).
 - Progress events print live during the run.

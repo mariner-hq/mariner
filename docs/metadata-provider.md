@@ -60,9 +60,11 @@ future provider task. A task is crafted from them: **MAR-038**.
 
 | Provider | Library types | Key | Notes |
 |---|---|---|---|
-| TMDb | Movie, TV | `tmdb_access_token` | Movie primary; TV fallback. ~40 req/s soft ceiling per [TMDb docs](https://developer.themoviedb.org/docs/rate-limiting) |
-| TVDb | TV | `tvdb_api_key` | TV primary; extended records for genres/cast/seasons |
+| TMDb | Movie, TV | provider key in `[providers]` | Movie primary; TV fallback. ~40 req/s soft ceiling per [TMDb docs](https://developer.themoviedb.org/docs/rate-limiting) |
+| TVDb | TV | provider key in `[providers]` | TV primary; extended records for genres/cast/seasons |
 | MusicBrainz | Music | none | Open API, **1 req/s per IP** (hard), meaningful User-Agent required — [rate limiting docs](https://musicbrainz.org/doc/MusicBrainz_API/Rate_Limiting) |
+| iTunes | Music | none | Free, no key, no registration. ~20 calls/min. Album/artist/track + artwork URLs. [Apple docs](https://developer.apple.com/library/archive/documentation/AudioVideo/Conceptual/iTuneSearchAPI/) |
+| Wikipedia | Movie, TV, Music | none | Field enricher. Multilingual overview fallback. 1 req/s etiquette. [MediaWiki docs](https://www.mediawiki.org/wiki/API:Etiquette) |
 | ffprobe | all | — | Technical probing (MAR-021), not a metadata provider |
 | NFO files | all | — | Local provider, zero network (MAR-010) |
 
@@ -232,19 +234,19 @@ user keys only; no bundled keys** (see Decisions, 2026-08-01).
 
 | Tier | Provider | Why |
 |---|---|---|
-| **Add now — keyless (MAR-038)** | **iTunes Search API** | Free, no key, no registration; fits Music today; complements MusicBrainz with artwork + store catalog |
-| **Add now — keyless (MAR-038)** | **Wikipedia / Wikidata** | Free, no key; multilingual overview fallback when TMDb misses (e.g. Arabic titles) |
+| **Shipped (MAR-037)** | **iTunes Search API** | Free, no key, no registration; fits Music today; complements MusicBrainz with artwork + store catalog |
+| **Shipped (MAR-037)** | **Wikipedia / Wikidata** | Free, no key; multilingual overview fallback when TMDb misses (e.g. Arabic titles) |
 | **Deferred — user key only** | Trakt | Free `client_id`; companion ratings/watch data; images must be cached locally; pairs with future MAR-025/033 user work |
 | **Deferred — user key only** | Discogs / Last.fm / Spotify | Music supplements; each has auth friction or unpublished limits — only if MusicBrainz + iTunes prove insufficient |
 | **Deferred — user key only** | OMDb | Low value over TMDb; poster API is Patreon-only |
 | **Future library types** | AniList / Kitsu (anime), Open Library / Google Books (books), Comic Vine (comics), IGDB (games) | Only if those library types are ever added; anime/book/games providers are keyless or user-key |
 | **Bundled keys** | — | **Never.** See Decisions §3–§4 |
 
-### MAR-038 scope guardrails
+### MAR-037 scope (shipped)
 
-- Implement the **gateway** (match / field-enricher / artwork separation,
+- Implemented the **gateway** (match / field-enricher / artwork separation,
   per-library-type order, fall-through on NotFound only).
-- Ship **iTunes Search API** and **Wikipedia/Wikidata** as the first keyless
+- Shipped **iTunes Search API** and **Wikipedia/Wikidata** as the first keyless
   providers.
 - **User keys only** for keyed providers; TMDb bundled-fallback is explicitly
   out of scope pending legal review.

@@ -1,6 +1,6 @@
 //! TVDb v4 metadata provider.
 //!
-//! Implements [`MetadataProvider`] against the TVDb v4 API.
+//! Implements [`MatchProvider`] against the TVDb v4 API.
 //!
 //! # Authentication
 //!
@@ -35,10 +35,12 @@ use reqwest::StatusCode;
 use serde::Deserialize;
 use std::sync::Mutex;
 
-use super::http_client::{build_http_client, HttpClient};
-use crate::metadata::{
-    MetadataProvider, ProviderCastMember, ProviderError, ProviderGenre, ProviderMediaType,
-    ProviderMetadata, ProviderSearchResult, ProviderSeason,
+use crate::metadata::error::ProviderError;
+use crate::metadata::http_client::{build_http_client, HttpClient};
+use crate::metadata::traits::{MatchProvider, RateLimit};
+use crate::metadata::types::{
+    ProviderCastMember, ProviderGenre, ProviderMediaType, ProviderMetadata, ProviderSearchResult,
+    ProviderSeason,
 };
 use crate::models::LibraryType;
 
@@ -510,7 +512,15 @@ impl TvdbProvider {
 // ---------------------------------------------------------------------------
 
 #[async_trait]
-impl MetadataProvider for TvdbProvider {
+impl MatchProvider for TvdbProvider {
+    fn name(&self) -> &'static str {
+        "tvdb"
+    }
+
+    fn rate_limit(&self) -> Option<RateLimit> {
+        None // No published numeric rate limit per TVDb docs
+    }
+
     async fn search(
         &self,
         query: &str,
@@ -1221,7 +1231,7 @@ mod tests {
             .mount(&server)
             .await;
 
-        let trait_obj: Box<dyn MetadataProvider> = Box::new(provider);
+        let trait_obj: Box<dyn MatchProvider> = Box::new(provider);
 
         let results = trait_obj
             .search("Inception", &LibraryType::Movie)
@@ -1243,7 +1253,7 @@ mod tests {
             .mount(&server)
             .await;
 
-        let trait_obj: Box<dyn MetadataProvider> = Box::new(provider);
+        let trait_obj: Box<dyn MatchProvider> = Box::new(provider);
 
         let meta = trait_obj
             .fetch_details("tvdb-movie-12345")

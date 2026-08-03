@@ -622,13 +622,23 @@ Unknown rule fields/operators are rejected **at create-time** (serde internal-ta
 
 ## Metadata providers (`crates/core/src/metadata/`)
 
-**`MetadataProvider` trait** (async_trait, Send + Sync): `search(query, media_type) -> Vec<ProviderSearchResult>`, `fetch_details(provider_id) -> ProviderMetadata`. Provider ID format encodes media type: `tmdb-movie-{id}`, `tvdb-tv-{id}`, `mb-music-{mbid}`.
+**Provider gateway (MAR-037):** Replaced hardcoded `EnrichmentService::search_and_fetch` with a configurable, per-library-type `Gateway`. Providers split into three sibling traits: `MatchProvider` (search → id → fetch_details), `FieldEnricher` (adds fields to matched items), `ArtworkFetcher` (future image download). The gateway walks match providers in order (fall-through on `NotFound`/empty only, abort on `ProviderFailure`/`RateLimited`/`InvalidCredentials`), then runs all field enrichers (best-effort — failures log and continue).
+
+**Module layout:** `error.rs` (ProviderError), `types.rs` (ProviderMetadata, ProviderId, ProviderKind, enrichment types), `traits.rs` (MatchProvider, FieldEnricher, ArtworkFetcher, RateLimit), `gateway.rs` (Gateway), `pacing.rs` (RateLimiter with background refill), `providers/` directory with tmdb, tvdb, musicbrainz, itunes, wikipedia, stub, not_found.
+
+**Config:** `[providers]` section in mariner.toml — per-library-type ordered lists of match_providers, field_enrichers, artwork_fetchers. Per-provider keys via `MARINER_PROVIDERS__<NAME>__KEY` env vars. Built-in defaults: Movie=[TMDb→Wikipedia], TV=[TVDb→TMDb→Wikipedia], Music=[MusicBrainz→iTunes→Wikipedia].
+
+**Keyless providers added (MAR-037):** iTunes Search API (~20 calls/min, music match fallback), Wikipedia/Wikidata (1 req/s, multilingual overview fallback + genre enrichment).
+
+**Pacing:** Per-provider `RateLimiter` (token bucket with background refill) gated by `Gateway::pace()` before each provider call. TMDb ~40/s, MusicBrainz 1/s, iTunes 20/min, Wikipedia 1/s.
+
+**Provider research (updated 2026-08-03):** `docs/metadata-provider.md` has the verified survey of the full provider universe with corrected rate limits (iTunes: ~20/min NOT unlimited, AniList: 90/min confirmed with current 30/min degradation, Trakt/Discogs/Open Library/IGDB limits confirmed). Recommendation matrix updated with MAR-037 as shipped, MAR-038 (Trakt/Discogs/AniList) deferred.
 
 **MAR-024 enrichment types:** `ProviderMetadata` gained `genres` (`Vec<ProviderGenre>`), `cast` (`Vec<ProviderCastMember>`), `crew` (`Vec<ProviderCrewMember>`), `seasons` (`Vec<ProviderSeason>`), and `artist_credits` (`Vec<ProviderArtistCredit>`). All providers populate these (empty vecs where the source doesn't have the data).
 
 **StubProvider** — in-memory canned data for testing. Implements `Default`. Also exposes `with_custom_data(Vec<ProviderMetadata>)` for test injection. Includes `stub-movie-full` and `stub-tv-full` records with full enrichment data. (7 tests)
 
-**TmdbProvider** (MAR-007/MAR-024) — Bearer token auth via `tmdb_access_token` config. Uses `append_to_response=credits` on detail fetches (single API call for genres, cast, crew, and seasons alongside existing fields). (19 tests, wiremock)
+**TmdbProvider** (MAR-007/MAR-024) — Bearer token auth via provider key in `[providers]` config. Uses `append_to_response=credits` on detail fetches (single API call for genres, cast, crew, and seasons alongside existing fields). (19 tests, wiremock)
 
 **TvdbProvider** (MAR-008/MAR-024) — Lazy login, JWT token. Extended endpoints (`/movies/{id}/extended`, `/series/{id}/extended`) now also capture `genres`, `characters` (cast), and `seasons` (TV only). No crew data available from TVDb. (19 tests, wiremock)
 
@@ -700,7 +710,7 @@ Two-phase: (1) async filesystem walk (tokio::fs, Vec-based iterative DFS, symlin
 
 Three-layer precedence: (1) hardcoded defaults → (2) optional `mariner.toml` → (3) `MARINER_*` env vars (double-underscore nested keys, semicolon list separator).
 
-**Config fields:** server bind/port (default 127.0.0.1:7797), **TLS cert/key paths + trusted_proxies + public_url (MAR-035)**, libraries (Vec\<PathBuf\>), database path (default ./data/mariner.db), log_level (Info), logging (format/file — 2026-08-02), **subtitles.cache_dir (default ./data/subtitles — MAR-030)**, tmdb_access_token, tvdb_api_key.
+**Config fields:** server bind/port (default 127.0.0.1:7797), **TLS cert/key paths + trusted_proxies + public_url (MAR-035)**, libraries (Vec\<PathBuf\>), database path (default ./data/mariner.db), log_level (Info), logging (format/file — 2026-08-02), **subtitles.cache_dir (default ./data/subtitles — MAR-030)**, **providers (per-library-type gateway config — MAR-037)**.
 
 **Error:** `ConfigError` (thiserror): FileNotFound, ParseError, InvalidEnvVar, **InvalidConfig (MAR-035 — catches TLS cert without key and vice versa)**.
 

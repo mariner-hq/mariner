@@ -1,14 +1,14 @@
 //! Stub / test metadata provider — returns canned in-memory data.
 //!
-//! This provider is used to prove out the [`MetadataProvider`] trait without
+//! This provider is used to prove out the [`MatchProvider`] trait without
 //! any network calls. It also serves as a reference implementation for real
 //! providers.
 
 use async_trait::async_trait;
 
-use crate::metadata::{
-    MetadataProvider, ProviderError, ProviderMediaType, ProviderMetadata, ProviderSearchResult,
-};
+use crate::metadata::error::ProviderError;
+use crate::metadata::traits::MatchProvider;
+use crate::metadata::types::{ProviderMediaType, ProviderMetadata, ProviderSearchResult};
 use crate::models::LibraryType;
 
 /// A stub metadata provider that returns fixed, in-memory data.
@@ -227,7 +227,11 @@ impl Default for StubProvider {
 // ---------------------------------------------------------------------------
 
 #[async_trait]
-impl MetadataProvider for StubProvider {
+impl MatchProvider for StubProvider {
+    fn name(&self) -> &'static str {
+        "stub"
+    }
+
     async fn search(
         &self,
         query: &str,
@@ -361,7 +365,7 @@ mod tests {
 
     #[tokio::test]
     async fn metadata_provider_trait_object_search_works() {
-        let provider: Box<dyn MetadataProvider> = Box::new(stub());
+        let provider: Box<dyn MatchProvider> = Box::new(stub());
         let results = provider
             .search("Inception", &LibraryType::Movie)
             .await
@@ -373,7 +377,7 @@ mod tests {
 
     #[tokio::test]
     async fn metadata_provider_trait_object_fetch_details_works() {
-        let provider: Box<dyn MetadataProvider> = Box::new(stub());
+        let provider: Box<dyn MatchProvider> = Box::new(stub());
         let meta = provider
             .fetch_details("stub-movie-matrix")
             .await
