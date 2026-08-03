@@ -4,6 +4,46 @@ Last updated: 2026-08-04
 
 ## Current state
 
+**MAR-040 (2026-08-04): Single-binary build pipeline — shipped.**
+`scripts/release.sh` builds per-target release binaries, packages versioned
+tarballs (`dist/mariner-v<VERSION>-<TARGET>.tar.gz` — binary +
+LICENSE-MIT/APACHE + README.txt), smoke-tests the host build by actually
+running it, and writes release notes + checksums. Default target matrix:
+host target + `x86_64-unknown-linux-musl` + `aarch64-unknown-linux-musl`
+(musl targets skipped with a clear warning when no musl C toolchain —
+`musl-tools` or `cross` — is present; `--targets` overrides). **Smoke
+tests actually run the binary:** serve `/api/v1/health` (asserts
+`{"status":"ok"}`), scan a fixture library via `mariner-bench` (same core
+scanner, release profile), and verify the missing-ffmpeg startup path
+fails with the plain-language banner. Artifacts: `SHA256SUMS.txt` +
+per-artifact `.sha256`; `RELEASE_NOTES.md` from git log since the last
+tag (MAR-100 owns the roadmap/changelog data source when it lands).
+GPG signing deferred (needs a release-key decision). **ffmpeg/ffprobe are
+a required separate install for the single-binary path, deliberately NOT
+vendored** — licensing rationale: a GPL ffmpeg build would be
+incompatible with Mariner's MIT/Apache-2.0 dual license (ADR-007,
+MAR-042) for the bundle as a whole, and maintaining a custom LGPL-only
+build is a real ongoing cost; Docker (MAR-039) remains the
+batteries-included path. Enforced at startup: `crates/core/src/external.rs`
+(`check_external_tools`) verifies ffmpeg+ffprobe on PATH and the binary
+exits non-zero with a plain-language banner naming the missing tools
+(before any request can hit a cryptic subprocess failure). The check is
+sync, existence-based, injectable (`check_external_tools_in`), 7 tests.
+Docs: `docs/single-binary.md` (decision, install, targets, artifact
+naming, checksum verification, build prerequisites) + README section +
+`docs/architecture.md` §9 startup-check note. **Also fixed a pre-existing
+compile break at HEAD** (broken since MAR-038): `api/src/routes/stream.rs`
+called `technical_info::find_optional_by_media_item_id` directly, but
+core gates repo fns `pub(crate)` in production builds (ADR-023 — the API
+reaches the repo layer only through services) — `cargo build --workspace`
+was red. Fixed via `StreamService::technical_info` accessor; the stream
+route now uses it. Verified: workspace check/clippy/fmt clean, new
+external module tests green, release pipeline produced + smoke-tested the
+host gnu artifact on this machine (musl targets skipped — no toolchain).
+**ADR-029 codifies the two-path release/packaging decisions** (incl. the
+ffmpeg-not-vendored rule and its licensing rationale) so future tasks take
+releases/packaging/prod into consideration.
+
 **MAR-039 (2026-08-04): Docker packaging — shipped.** Multi-stage `Dockerfile`
 (rust:1-bookworm-slim builder → debian:bookworm-slim runtime), `.dockerignore`,
 `docker-compose.yml` example, and a full deployment guide (`docs/docker.md`).

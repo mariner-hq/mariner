@@ -778,6 +778,18 @@ graph TD
 | `ShareTokenNotFound`, `ShareTokenExpired`, `ShareTokenRevoked` (MAR-036) | 401 | `unauthorized` |
 | `ShareTokenScopeMismatch` (MAR-036 — valid token used outside its scope) | 403 | `forbidden` |
 
+**Startup dependency check (MAR-040):** before the server starts, the
+binary verifies `ffmpeg` and `ffprobe` resolve on `PATH`
+(`mariner_core::external::check_external_tools`). If either is missing it
+prints a plain-language banner naming the missing tools and the install
+options, then exits non-zero — never a panic and never a cryptic
+subprocess failure later. This is a process-level check, not an HTTP
+error: the binary refuses to boot on a misconfigured host. The two
+binaries are required (probing MAR-021, transcoding MAR-028/029,
+subtitles MAR-030, HLS MAR-031) and deliberately not vendored in the
+single-binary distribution — see `docs/single-binary.md` for the
+licensing rationale.
+
 ---
 
 ## 10. Repository Pattern (ADR-014, ADR-023)

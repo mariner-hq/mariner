@@ -3,6 +3,7 @@
 pub mod config;
 pub mod domain;
 pub mod events;
+pub mod external;
 pub mod filename_parser;
 pub mod hls;
 pub mod metadata;

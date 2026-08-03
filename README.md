@@ -120,6 +120,25 @@ docker compose up -d
 Full deployment guide (volumes, config surface, GPU passthrough, image
 size): → **[docs/docker.md](docs/docker.md)**
 
+### Single binary (no Docker)
+
+Prefer one file over containers? Release builds ship as statically-linked
+binaries per target (`mariner-v<VERSION>-<TARGET>.tar.gz` + SHA-256
+checksums). **One requirement:** ffmpeg and ffprobe are a required
+separate install on this path — they are deliberately not bundled (a GPL
+ffmpeg build would be incompatible with Mariner's MIT/Apache-2.0 dual
+license; the Docker image is the batteries-included path). The server
+refuses to start without them, with a plain-language message.
+
+```bash
+tar xzf mariner-v0.1.0-x86_64-unknown-linux-musl.tar.gz
+./mariner /path/to/mariner.toml
+```
+
+Build releases yourself with `bash scripts/release.sh` (builds, packages,
+smoke-tests, release notes, checksums). Full guide:
+→ **[docs/single-binary.md](docs/single-binary.md)**
+
 ### First-run setup
 
 On first start, Mariner has no users. Create the admin account:

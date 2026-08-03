@@ -24,7 +24,6 @@ use axum::response::Response;
 use axum::Router;
 use mariner_core::domain::ItemId;
 use mariner_core::events::{EventBus, StreamStarted};
-use mariner_core::models::technical_info;
 use mariner_core::parental::ContentRestriction;
 use mariner_core::services::{
     ByteRange, ParseRangeResult, PlaybackService, StreamMetadata, StreamService, TranscodeProfile,
@@ -189,7 +188,7 @@ pub(crate) async fn serve_media(
     // 5. Decision layer: direct play or transcode?
     if let Some(ref profile) = profile {
         let tech_info: Option<mariner_core::models::technical_info::MediaTechnicalInfo> =
-            match technical_info::find_optional_by_media_item_id(&stream.pool(), item_id).await {
+            match stream.technical_info(item_id).await {
                 Ok(ti) => ti,
                 Err(e) => {
                     tracing::warn!(error = %e, item_id = %item_id, "failed to fetch probe data; falling back to direct play");

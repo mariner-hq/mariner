@@ -102,10 +102,23 @@ impl StreamService {
         Self { pool }
     }
 
-    /// Access the underlying pool for callers that need to query related
-    /// data (e.g. probe info for the transcode decision layer).
+    /// Access the underlying pool for callers that need a direct handle
+    /// (e.g. the HLS route passing it to `HlsService::start_session`).
     pub fn pool(&self) -> sqlx::SqlitePool {
         self.pool.clone()
+    }
+
+    /// Fetch the probed technical-info summary for an item, or `None` if the
+    /// item has not been probed yet.
+    ///
+    /// Exposed here so the API crate's transcode decision layer (MAR-028)
+    /// reaches the repository through a service, per ADR-023 — the repo
+    /// module is crate-internal in production builds.
+    pub async fn technical_info(
+        &self,
+        item_id: ItemId,
+    ) -> Result<Option<technical_info::MediaTechnicalInfo>, ModelError> {
+        technical_info::find_optional_by_media_item_id(&self.pool, item_id).await
     }
 
     /// Resolve the metadata needed to serve a media file over HTTP.
@@ -726,5 +739,63 @@ mod tests {
 
         // Without a restriction it resolves.
         assert!(service.resolve_metadata(restricted.id, None).await.is_ok());
+    }
+
+    // ------------------------------------------------------------------
+    // technical_info (MAR-040 — the ADR-023 accessor used by the API
+    // crate's transcode decision layer)
+    // ------------------------------------------------------------------
+
+    #[tokio::test]
+    async fn technical_info_returns_none_for_unprobed_item() {
+        let pool = test_support::test_pool().await;
+        let service = StreamService::new(pool.clone());
+        let item = seed_movie_item(&pool, "/media/movies/unprobed.mkv", 1024).await;
+
+        let info = service
+            .technical_info(item.id)
+            .await
+            .expect("query should succeed");
+        assert!(info.is_none(), "unprobed item has no technical info");
+    }
+
+    #[tokio::test]
+    async fn technical_info_returns_stored_probe_summary() {
+        use crate::probe::{ProbedAudioTrack, ProbedTechnicalInfo};
+
+        let pool = test_support::test_pool().await;
+        let service = StreamService::new(pool.clone());
+        let item = seed_movie_item(&pool, "/media/movies/probed.mkv", 1024).await;
+
+        let probed = ProbedTechnicalInfo {
+            container: Some("matroska,webm".to_string()),
+            video_codec: Some("h264".to_string()),
+            audio_codec: Some("aac".to_string()),
+            resolution_width: Some(1920),
+            resolution_height: Some(1080),
+            duration_seconds: Some(5400.5),
+            audio_tracks: vec![ProbedAudioTrack {
+                track_index: 0,
+                codec: Some("aac".to_string()),
+                language: None,
+                channels: None,
+            }],
+            subtitle_tracks: vec![],
+        };
+        crate::models::technical_info::store_probe_result(&pool, item.id, &probed)
+            .await
+            .expect("store probe result");
+
+        let info = service
+            .technical_info(item.id)
+            .await
+            .expect("query should succeed")
+            .expect("probed item has technical info");
+        assert_eq!(info.container.as_deref(), Some("matroska,webm"));
+        assert_eq!(info.video_codec.as_deref(), Some("h264"));
+        assert_eq!(info.audio_codec.as_deref(), Some("aac"));
+        assert_eq!(info.resolution_width, Some(1920));
+        assert_eq!(info.resolution_height, Some(1080));
+        assert_eq!(info.duration_seconds, Some(5400.5));
     }
 }
