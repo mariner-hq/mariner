@@ -86,6 +86,40 @@ cargo run --bin mariner
 The server binds to the address and port configured in `mariner.toml`
 (default: `127.0.0.1:7797`).
 
+### Docker
+
+Mariner ships as a single Docker image (multi-stage build — Rust build
+stage, slim Debian runtime). The image bundles **ffmpeg/ffprobe** (the
+external binaries Mariner shells out to for probing, transcoding,
+subtitles, and HLS) and runs as a non-root user.
+
+```bash
+# Build
+docker build -t mariner .
+
+# Run — config comes from MARINER_* env vars, media read-only, data persisted
+docker run -d \
+  --name mariner \
+  -p 7797:7797 \
+  -e MARINER_SERVER__BIND_ADDRESS=0.0.0.0 \
+  -e "MARINER_LIBRARIES=/media/movies;/media/tv" \
+  -v /path/to/your/media:/media:ro \
+  -v mariner-data:/app/data \
+  mariner
+```
+
+A ready-to-edit `docker-compose.yml` is included in the repo — it wires
+ports, media + data volumes, JSON logs, and the Docker bridge gateway
+`trusted_proxies` value, with a commented GPU block for hardware
+transcoding (NVENC, requires the NVIDIA Container Toolkit).
+
+```bash
+docker compose up -d
+```
+
+Full deployment guide (volumes, config surface, GPU passthrough, image
+size): → **[docs/docker.md](docs/docker.md)**
+
 ### First-run setup
 
 On first start, Mariner has no users. Create the admin account:
@@ -183,8 +217,8 @@ interactive API browser (Scalar UI), or read the getting-started guide:
 
 ### Remote access
 
-Mariner supports remote access via reverse proxy (nginx, Caddy) or
-Cloudflare Tunnel — no built-in relay service required.  Pick the path
+Mariner supports remote access via reverse proxy (nginx, Caddy, Traefik)
+or Cloudflare Tunnel — no built-in relay service required.  Pick the path
 that matches your network:
 
 → **[docs/remote-access.md](docs/remote-access.md)**

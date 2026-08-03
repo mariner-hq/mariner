@@ -1,0 +1,78 @@
+# Mariner — Docker Compose example (MAR-039)
+#
+# Copy this file into your own compose project and adjust the volumes and
+# environment to match your setup. Full guide: docs/docker.md.
+#
+# Configuration is the standard MARINER_* env-var surface — the same layering
+# as a mariner.toml file (env var → file → default, MAR-002). No Docker-specific
+# config mechanism is invented here; every variable below is documented in
+# crates/core/src/config.rs.
+
+services:
+  mariner:
+    # Build from source (the repo's Dockerfile):
+    build: .
+    image: mariner:latest
+    # …or pull a prebuilt image once one is published (then drop `build:`).
+
+    container_name: mariner
+    restart: unless-stopped
+
+    ports:
+      - "7797:7797"
+
+    environment:
+      # Bind on all interfaces so the container is reachable from the host
+      # and from reverse proxies on Docker networks.
+      MARINER_SERVER__BIND_ADDRESS: "0.0.0.0"
+
+      # Trust the Docker bridge gateway (172.17.0.1) so X-Forwarded-* headers
+      # from a reverse proxy resolve to the real client IP — exactly the value
+      # from docs/remote-access.md. Compose-created and macvlan networks have
+      # different gateways — check with:
+      #   docker network inspect <network> | grep Gateway
+      MARINER_SERVER__TRUSTED_PROXIES: "172.17.0.1"
+
+      # Externally-visible base URL used to build absolute URLs in responses.
+      # Set this only when Mariner is proxied behind a domain — the value
+      # below is a placeholder and would produce wrong absolute URLs if left
+      # as-is. See docs/remote-access.md.
+      # MARINER_SERVER__PUBLIC_URL: "https://media.example.com"
+
+      # Semicolon-separated library roots (must exist inside the container).
+      MARINER_LIBRARIES: "/media/movies;/media/tv"
+
+      # JSON logs render cleanly in `docker logs` / log collectors.
+      MARINER_LOGGING__FORMAT: "json"
+
+      # Optional: metadata provider keys (MAR-037 provider gateway).
+      # MARINER_PROVIDERS__TMDB__KEY: "eyJ..."
+      # MARINER_PROVIDERS__TVDB__KEY: "..."
+
+    volumes:
+      # Your media — mounted read-only; Mariner never writes into libraries.
+      - /path/to/your/media:/media:ro
+
+      # Persistent data — one mount covers all three writable defaults:
+      #   /app/data/mariner.db   → SQLite database
+      #   /app/data/subtitles    → subtitle cache (MAR-030)
+      #   /app/data/hls          → HLS segment cache (MAR-031)
+      # The container runs as uid 1000; a bind-mounted host dir must be
+      # writable by it, e.g. `sudo chown -R 1000:1000 ./data`.
+      # (A named volume needs no chown — Docker seeds ownership from the image.)
+      - ./data:/app/data
+
+    # ── Optional: hardware transcoding (NVENC — MAR-029) ──────────────────
+    # Requires the NVIDIA Container Toolkit installed on the host
+    # (https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html)
+    # and an NVIDIA driver with NVENC support. Uncomment this block to pass
+    # the GPU through. Without it the image still works — software
+    # transcoding is always available. The `video` capability is what exposes
+    # the NVENC/NVDEC APIs to ffmpeg inside the container.
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: all
+    #           capabilities: [gpu, video]

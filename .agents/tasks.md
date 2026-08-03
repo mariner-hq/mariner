@@ -4,79 +4,6 @@
 
 ## Backlog
 
-## MAR-039: Docker packaging
-
-### Context
-
-The first of two "get Mariner onto someone's machine" tasks (MAR-040 is
-the alternative single-binary path). Docker is the most common
-self-hoster deployment target — the remote-access doc already assumes
-Docker as a common case (`trusted_proxies` default guidance for Docker's
-bridge-network gateway IP).
-
-### Description
-
-1. Multi-stage Dockerfile: Rust build stage producing the release binary,
-   minimal runtime stage (distroless or slim base) — the whole point of a
-   Rust binary's small footprint is undermined by shipping a bloated image
-   on top of it.
-2. Correctly bundle the runtime dependency this project actually has on
-   `ffmpeg`/`ffprobe` (MAR-021, MAR-028/029/030) — these are external
-   binaries the container must include, not assume are present on the
-   host.
-3. Volume mount conventions documented: media library paths, the SQLite
-   DB file location, the subtitle/HLS segment cache directories
-   (`subtitles.cache_dir` from MAR-030, HLS TTL cleanup dir from MAR-031).
-4. Environment variable configuration surface matches the existing
-   config layering (env var → file → default, MAR-002) — no
-   Docker-specific config mechanism invented separately.
-5. `docker-compose.yml` example reflecting the remote-access doc's Docker
-   guidance (bridge network gateway `trusted_proxies` value).
-
-### Design decisions — stated explicitly
-
-- **Runtime image bundles ffmpeg/ffprobe**, not left to the host or a
-  separate sidecar container. Given hardware transcoding (MAR-029)
-  depends on NVENC, the image must document (not silently fail on) the
-  NVIDIA Container Toolkit requirement for GPU passthrough — flagged
-  explicitly rather than left as a support-forum mystery.
-- **No image variant matrix in v1.** One image with software transcoding
-  always available, hardware transcoding opt-in via GPU passthrough at
-  runtime (consistent with MAR-029's startup-detection design) — not
-  separate `-nvenc` / `-cpu` image tags to maintain.
-
-### Out of scope
-
-- Kubernetes manifests / Helm charts
-- Multi-arch (ARM) builds — tracked separately if pursued
-- AMD/Intel GPU passthrough variants (consistent with MAR-029's
-  NVENC-only v1 scope)
-
-### Acceptance criteria
-
-- [ ] Standard build/lint/fmt gate passes
-- [ ] Built image runs the full test suite's real-world equivalent: scan
-      a mounted volume, enrich, stream a file, all inside the container
-- [ ] Image size is verified reasonable relative to the bundled ffmpeg
-      dependency (documented, not just "small" asserted)
-- [ ] `docker-compose.yml` example matches the remote-access doc's
-      Docker `trusted_proxies` guidance exactly
-- [ ] `.agents/context.md` updated with the volume-mount conventions and
-      the GPU-passthrough requirement for hardware transcoding
-
-### Key constraints from existing ADRs
-
-- ADR-002, ADR-006, ADR-012 (doc sync with remote-access.md)
-
-### Dependencies
-
-- MAR-002 (config layering)
-- MAR-028/029 (ffmpeg/NVENC runtime requirements)
-- MAR-035 (remote access — `trusted_proxies` Docker guidance already
-  written)
-
----
-
 ## MAR-040: Single-binary build pipeline
 
 ### Context
@@ -803,3 +730,4 @@ event infrastructure.
 - MAR-036: Guest sharing (admin-issued time-limited share tokens scoped to one library or one item; guest browse/stream via token-scoped endpoints; revocation independent of expiry)
 - MAR-037: Metadata provider gateway
 - MAR-038: Public API documentation for third-party clients (audited utoipa annotations for all shipped endpoints; added missing auth/users/streaming paths, schemas, and tags to ApiDoc; created docs/api-getting-started.md with cold-start guide covering auth flow, pagination convention, versioning stance, and list→browse→stream walkthrough; updated .agents/context.md with additive-only versioning stance)
+- MAR-039: Docker packaging (multi-stage Dockerfile — rust:1-bookworm-slim builder → debian:bookworm-slim runtime bundling ffmpeg/ffprobe + ca-certificates + curl; non-root uid-1000 user; HEALTHCHECK; .dockerignore; docker-compose.yml example matching remote-access doc's 172.17.0.1 bridge-gateway trusted_proxies with commented NVENC GPU block; docs/docker.md covering volume conventions (/media:ro + /app/data for DB/subtitles/HLS), MARINER_* env config surface, NVIDIA Container Toolkit requirement, and measured image size)

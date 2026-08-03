@@ -962,6 +962,16 @@ Shipped in `docs/remote-access/`:
 The main guide (`docs/remote-access.md`) includes a decision tree so
 users can find the right path for their network situation.
 
+### Docker deployment (MAR-039)
+
+Mariner ships as a single Docker image (`Dockerfile` + `docker-compose.yml`
+at the repo root) — full guide in `docs/docker.md`. The compose example
+uses the **Docker bridge gateway `172.17.0.1`** as the `trusted_proxies`
+value, matching the guidance in the remote-access docs above. The image
+bundles ffmpeg/ffprobe and documents the NVIDIA Container Toolkit
+requirement for hardware transcoding (NVENC passthrough) rather than
+silently failing on it.
+
 ---
 
 ## 13. Parental Controls (MAR-034)
