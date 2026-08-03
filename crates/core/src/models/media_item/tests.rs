@@ -247,6 +247,61 @@ async fn find_by_id_sad_not_found() {
 }
 
 // ------------------------------------------------------------------
+// find_library_id (MAR-036 — single-column lookup for share scope checks)
+// ------------------------------------------------------------------
+
+#[tokio::test]
+async fn find_library_id_returns_items_library() {
+    let pool = test_support::test_pool().await;
+    let t = test_support::now_secs();
+
+    let lib = library::insert(
+        &pool,
+        &NewLibrary {
+            name: "Lib For Find".to_owned(),
+            r#type: LibraryType::Movie,
+            created_at: t,
+            updated_at: t,
+        },
+    )
+    .await
+    .expect("insert library");
+
+    let item = insert(
+        &pool,
+        &NewMediaItem::builder()
+            .library_id(lib.id)
+            .path("/media/find-lib.mp4".to_owned())
+            .size(1024)
+            .mtime(t)
+            .created_at(t)
+            .updated_at(t)
+            .build()
+            .expect("valid NewMediaItem"),
+    )
+    .await
+    .expect("insert item");
+
+    let library_id = find_library_id(&pool, item.id)
+        .await
+        .expect("find_library_id should resolve");
+    assert_eq!(library_id, lib.id);
+}
+
+#[tokio::test]
+async fn find_library_id_missing_item_is_not_found() {
+    let pool = test_support::test_pool().await;
+
+    let err = find_library_id(&pool, ItemId(99999))
+        .await
+        .expect_err("missing item must be MediaItemNotFound");
+    assert!(
+        matches!(&err, ModelError::MediaItemNotFound(_)),
+        "expected MediaItemNotFound, got: {err}"
+    );
+}
+
+// ------------------------------------------------------------------
 // find_by_path_and_library
 // ------------------------------------------------------------------
 

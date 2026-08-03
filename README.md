@@ -154,6 +154,11 @@ Resource families (full route list in the OpenAPI spec):
 - **technical-info** — probed container/codec/track data per item
 - **playback** — resume positions, continue-watching, next-up
 - **enrichment** — trigger single-item metadata enrichment
+- **share-tokens / share** — guest sharing (MAR-036): admins issue
+  time-limited share tokens scoped to one library or one item; guests read
+  and stream exactly the shared scope via `/api/v1/share/{token}/…`
+  (the only unauthenticated content routes — the token itself is the
+  credential)
 
 Quick smoke test:
 
@@ -165,9 +170,12 @@ $ curl http://127.0.0.1:7797/api/v1/health
 Open `http://127.0.0.1:7797/api/v1/docs` in a browser for a
 clickable API reference (powered by Scalar).
 
-> **Note:** All content endpoints require authentication. Requests without
-> a valid session get 401. Register the first admin (see First-run setup
-> above) or configure OIDC to get started.
+> **Note:** Content endpoints require authentication — requests without a
+> valid session get 401. Register the first admin (see First-run setup
+> above) or configure OIDC to get started. The one exception is guest
+> sharing (MAR-036): `GET /api/v1/share/{token}/…` routes validate the
+> share token itself (unknown/expired/revoked → 401) and serve exactly the
+> token's scope.
 
 ### Remote access
 

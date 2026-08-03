@@ -94,21 +94,6 @@ pub async fn stream_item(
         .resolve_metadata(item_id, restriction.as_ref())
         .await?;
 
-    // 2. Verify the file exists + get its size (for both direct-play and
-    //    transcode). Save the metadata result to avoid a second stat call
-    //    later in the direct-play path.
-    let file_meta = match tokio::fs::metadata(&meta.file_path).await {
-        Ok(m) => m,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(not_found_response("file not found on disk"));
-        }
-        Err(e) => {
-            tracing::error!(path = %meta.file_path, error = %e, "failed to stat media file");
-            return Err(ApiError::Internal(format!("failed to stat file: {e}")));
-        }
-    };
-    let file_size = file_meta.len();
-
     // 3. Create playback session + publish event (GET only — HEAD is a probe).
     if method == Method::GET {
         let _session = playback
@@ -128,6 +113,51 @@ pub async fn stream_item(
             })
             .await;
     }
+
+    serve_media(
+        &stream,
+        &transcode,
+        item_id,
+        meta,
+        range_value,
+        query,
+        method,
+    )
+    .await
+}
+
+/// Serve already-resolved media bytes with the full range/transcode decision
+/// layer — shared by the authenticated stream route and the guest share
+/// stream route (MAR-036).
+///
+/// The caller is responsible for authorizing access to `item_id` *before*
+/// calling this: the authenticated route enforces parental restrictions via
+/// `resolve_metadata`'s restriction, the guest route scope-checks the share
+/// token first. No playback session or `StreamStarted` event is created here
+/// — the authenticated route owns those (guests never create playback state,
+/// MAR-036).
+pub(crate) async fn serve_media(
+    stream: &StreamService,
+    transcode: &TranscodeService,
+    item_id: ItemId,
+    meta: StreamMetadata,
+    range_value: Option<&str>,
+    query: TranscodeQuery,
+    method: Method,
+) -> Result<Response, ApiError> {
+    // 2. Verify the file exists + get its size (for both direct-play and
+    //    transcode).
+    let file_meta = match tokio::fs::metadata(&meta.file_path).await {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(not_found_response("file not found on disk"));
+        }
+        Err(e) => {
+            tracing::error!(path = %meta.file_path, error = %e, "failed to stat media file");
+            return Err(ApiError::Internal(format!("failed to stat file: {e}")));
+        }
+    };
+    let file_size = file_meta.len();
 
     // 4. Parse optional transcode profile from query params.
     let profile = query.into_profile();
@@ -150,7 +180,7 @@ pub async fn stream_item(
                 profile = ?profile,
                 "stream transcoding"
             );
-            return build_transcode_response(&transcode, &meta, profile, method).await;
+            return build_transcode_response(transcode, &meta, profile, method).await;
         }
     }
 

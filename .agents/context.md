@@ -4,6 +4,48 @@ Last updated: 2026-08-03
 
 ## Current state
 
+**MAR-036 (2026-08-03): Guest sharing — shipped.** Admin-issued, signed,
+time-limited share tokens scoped to **exactly one library or one media item**;
+revocation is independent of natural expiry. Schema: `share_tokens` (migration
+`20260803000001_share_tokens.sql`): `token` UUID-v4 PK, `scope_type`
+CHECK('library'|'item'), `library_id`/`item_id` (schema CHECK: exactly one set
+for the scope), `created_by` FK→users (CASCADE), `created_at`, `expires_at`
+(NULL = never), `revoked_at` (NULL = active). Scope FKs use ON DELETE RESTRICT
+(no silent token invalidation). Model: `models/share_token/` (ADR-023 facade;
+`ShareScope` enum with sqlx Type/Decode — same pattern as `SubtitleSource`;
+`find_by_token` deliberately returns expired/revoked rows — validity is
+`ShareService`'s job so **revocation-vs-expiry stays distinguishable**). New
+`ModelError` variants: `ShareTokenNotFound` / `ShareTokenExpired` /
+`ShareTokenRevoked` → 401 (distinct messages), `ShareTokenScopeMismatch` → 403.
+Service: `services/share.rs` (`ShareService`, ADR-027) — create (validates
+library/item exists; `expires_in_seconds ≥ 60` floor, 422), list-by-admin
+(newest first, includes revoked/expired), revoke (idempotent), `validate`
+(token fresh per request), `resolve_library` (library scope), and
+`validate_scope_for_item` / `resolve_item` (item scope: library token covers
+items in its library via a single-column `media_item::find_library_id`;
+item token covers exactly its item — never the containing library). The
+guest routes use the **no-fetch** `validate_scope_for_item` (round-2 review:
+`get_share_item` was fetching the bare row twice) then fetch/enrich
+themselves; `resolve_item` = `validate_scope_for_item` + row fetch for
+callers that need it. RESTRICT scope FKs mean a token-pinned item/library
+cannot be hard-deleted — the realistic "gone" state is the scanner's
+`missing_since` soft-delete. Admin routes:
+`GET/POST /api/v1/share-tokens`, `DELETE /api/v1/share-tokens/{token}`
+(admin-only, MAR-033 role gates issuance). Guest routes (no session — the
+token IS the credential): `GET /api/v1/share/{token}` (scope summary),
+`GET /api/v1/share/{token}/items` (paginated library items; **item tokens →
+403**, MAR-036 acceptance criterion), `GET /api/v1/share/{token}/items/{id}`
+(item detail, scope-checked), `GET/HEAD /api/v1/share/{token}/items/{id}/stream`
+(direct play + optional transcode profile via the new shared
+`stream::serve_media` helper — extracted so the authenticated and guest
+stream routes share one file-serving path). **Guest streams create NO playback
+session and publish NO `StreamStarted` event** (per-user tables never apply to
+guest access). Guests carry no content restriction — the token scope IS the
+access control. Known v1 limits (documented): no guest HLS/subtitles; tokens
+ride in the URL path so request logs record them. Verify: fmt, clippy
+`-D warnings`, `cargo test --workspace` — **917 tests** (api 202 / mariner 6 /
+bench 3 / core 703 / 3 doc) all green.
+
 **MAR-034 (2026-08-03): Parental controls — production-hardened.** Per-user
 max content rating + PIN-gated session override. Schema: `users.max_content_rating
 TEXT` (NULL = unrestricted), `users.pin_hash TEXT` (Argon2id PHC — never

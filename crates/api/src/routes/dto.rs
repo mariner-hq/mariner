@@ -11,6 +11,7 @@ use mariner_core::models::media_metadata::MediaMetadata;
 use mariner_core::models::metadata_override::{EffectiveMetadata, MetadataOverride};
 use mariner_core::models::person::{CastWithPerson, CrewWithPerson};
 use mariner_core::models::playback_state::PlaybackState;
+use mariner_core::models::share_token::ShareToken;
 use mariner_core::models::subtitle::Subtitle;
 use mariner_core::models::technical_info::{MediaAudioTrack, MediaSubtitleTrack};
 use mariner_core::models::tv_season::TvSeason;
@@ -249,6 +250,89 @@ impl UserResponse {
             max_content_rating: user.max_content_rating.clone(),
             created_at: user.created_at,
             updated_at: user.updated_at,
+        }
+    }
+}
+
+// ──────────────────────────────────────────────────────────────────────────
+// Guest sharing (MAR-036)
+// ──────────────────────────────────────────────────────────────────────────
+
+/// A guest share token as exposed to admins (MAR-036).
+///
+/// The full token value is included so the admin can build the share link.
+/// `expires_at` is `null` for never-expiring tokens; `revoked_at` is `null`
+/// while the token is active. Revocation is independent of expiry — a
+/// revoked token is dead immediately, even if `expires_at` is still in the
+/// future.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ShareTokenResponse {
+    /// The token value — embed it in the share link sent to the guest.
+    pub token: String,
+    /// `"library"` or `"item"` — what the token grants access to.
+    pub scope_type: String,
+    /// The shared library id (`scope_type == "library"`); null otherwise.
+    pub library_id: Option<i64>,
+    /// The shared item id (`scope_type == "item"`); null otherwise.
+    pub item_id: Option<i64>,
+    /// The admin account that issued the token.
+    pub created_by: i64,
+    pub created_at: i64,
+    /// Token expiry (Unix seconds); null = never expires.
+    pub expires_at: Option<i64>,
+    /// Revocation timestamp (Unix seconds); null = active.
+    pub revoked_at: Option<i64>,
+}
+
+impl ShareTokenResponse {
+    /// Build a `ShareTokenResponse` from a domain share token.
+    pub fn from_token(token: &ShareToken) -> Self {
+        ShareTokenResponse {
+            token: token.token.clone(),
+            scope_type: token.scope.as_str().to_owned(),
+            library_id: token.library_id.map(|id| id.as_i64()),
+            item_id: token.item_id.map(|id| id.as_i64()),
+            created_by: token.created_by.as_i64(),
+            created_at: token.created_at,
+            expires_at: token.expires_at,
+            revoked_at: token.revoked_at,
+        }
+    }
+}
+
+/// The guest-side payload for a valid share token (MAR-036) — the landing
+/// info a guest UI renders from a share link. Exactly one of `library` /
+/// `item` is present, matching `scope_type`.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct GuestShareResponse {
+    /// `"library"` or `"item"`.
+    pub scope_type: String,
+    /// The shared library (with item count); present for library tokens.
+    pub library: Option<LibraryResponse>,
+    /// The shared item; present for item tokens.
+    pub item: Option<ItemResponse>,
+    /// Token expiry (Unix seconds); null = never expires.
+    pub expires_at: Option<i64>,
+}
+
+impl GuestShareResponse {
+    /// Build the guest payload for a library-scoped token.
+    pub fn for_library(library: LibraryResponse, expires_at: Option<i64>) -> Self {
+        GuestShareResponse {
+            scope_type: "library".into(),
+            library: Some(library),
+            item: None,
+            expires_at,
+        }
+    }
+
+    /// Build the guest payload for an item-scoped token.
+    pub fn for_item(item: ItemResponse, expires_at: Option<i64>) -> Self {
+        GuestShareResponse {
+            scope_type: "item".into(),
+            library: None,
+            item: Some(item),
+            expires_at,
         }
     }
 }

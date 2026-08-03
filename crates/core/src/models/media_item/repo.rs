@@ -60,6 +60,19 @@ pub async fn find_by_id(pool: &SqlitePool, id: ItemId) -> Result<MediaItem, Mode
     .ok_or_else(|| ModelError::MediaItemNotFound(id.to_string()))
 }
 
+/// Return the library a media item belongs to — a single-column lookup for
+/// scope checks that do not need the full row (MAR-036 guest sharing).
+/// Returns `MediaItemNotFound` when the item does not exist.
+pub async fn find_library_id(pool: &SqlitePool, id: ItemId) -> Result<LibraryId, ModelError> {
+    sqlx::query_as::<_, (LibraryId,)>("SELECT library_id FROM media_items WHERE id = ?1")
+        .bind(id)
+        .fetch_optional(pool)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?
+        .map(|(library_id,)| library_id)
+        .ok_or_else(|| ModelError::MediaItemNotFound(id.to_string()))
+}
+
 /// Find a media item by its path and library id (used after insert to retrieve the row).
 pub async fn find_by_path_and_library(
     pool: &SqlitePool,
