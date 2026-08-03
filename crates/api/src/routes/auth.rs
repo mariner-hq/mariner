@@ -39,13 +39,13 @@ pub fn router() -> Router<crate::AppState> {
 // ── Request DTOs ───────────────────────────────────────────────────────────
 
 #[derive(Debug, Deserialize, ToSchema)]
-struct LoginRequest {
+pub(crate) struct LoginRequest {
     username: String,
     password: String,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
-struct RegisterRequest {
+pub(crate) struct RegisterRequest {
     username: String,
     password: String,
     #[serde(default)]
@@ -53,7 +53,7 @@ struct RegisterRequest {
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
-struct PinOverrideRequest {
+pub(crate) struct PinOverrideRequest {
     /// The short numeric PIN set by the admin on this account (MAR-034).
     pin: String,
 }
@@ -61,7 +61,7 @@ struct PinOverrideRequest {
 // ── Response DTOs ──────────────────────────────────────────────────────────
 
 #[derive(Debug, serde::Serialize, ToSchema)]
-struct AuthResponse {
+pub(crate) struct AuthResponse {
     user: dto::UserResponse,
     token: String,
 }
@@ -139,12 +139,14 @@ fn set_cookie_header(
     )
 }
 
-/// Destroy the current session (logout). No-op if no session is present.
+/// Destroy the current session (logout). Requires an active session
+/// — unauthenticated requests receive 401.
 #[utoipa::path(
     post,
     path = "/api/v1/auth/logout",
     responses(
         (status = 200, description = "Logged out"),
+        (status = 401, description = "Authentication required"),
         (status = 500, description = "Internal server error"),
     ),
     tag = "auth"
@@ -238,8 +240,9 @@ async fn me(auth: AuthUser) -> Result<Json<dto::UserResponse>, ApiError> {
     path = "/api/v1/auth/pin-override",
     responses(
         (status = 200, description = "Restriction lifted for this session", body = serde_json::Value),
-        (status = 401, description = "Incorrect PIN"),
+        (status = 401, description = "Authentication required, or incorrect PIN"),
         (status = 422, description = "No restriction/PIN configured for this account"),
+        (status = 429, description = "Too many wrong PIN attempts"),
         (status = 500, description = "Internal server error"),
     ),
     tag = "auth"
@@ -317,6 +320,16 @@ const OIDC_NONCE_COOKIE: &str = "mariner_oidc_nonce";
 /// Redirect the user to the OIDC provider's authorization endpoint.
 /// Stores the CSRF token and nonce in short-lived cookies so the callback
 /// can verify them. Returns 503 if OIDC is not configured.
+#[utoipa::path(
+    get,
+    path = "/api/v1/auth/oidc/login",
+    responses(
+        (status = 302, description = "Redirect to identity provider"),
+        (status = 503, description = "OIDC not configured"),
+        (status = 500, description = "Internal server error"),
+    ),
+    tag = "auth"
+)]
 async fn oidc_login(
     State(state): State<crate::AppState>,
 ) -> Result<axum::response::Response, ApiError> {
@@ -342,6 +355,21 @@ async fn oidc_login(
 
 /// Handle the OIDC callback — exchange the authorization code, verify the
 /// ID token, find or create the local user, and create a Mariner session.
+#[utoipa::path(
+    get,
+    path = "/api/v1/auth/oidc/callback",
+    params(
+        ("code" = String, Query, description = "Authorization code from provider"),
+        ("state" = String, Query, description = "CSRF state token")
+    ),
+    responses(
+        (status = 302, description = "Redirect to app root with session cookie set"),
+        (status = 401, description = "Invalid credentials (code/state mismatch)"),
+        (status = 503, description = "OIDC not configured"),
+        (status = 500, description = "Internal server error"),
+    ),
+    tag = "auth"
+)]
 async fn oidc_callback(
     State(state): State<crate::AppState>,
     axum::extract::Query(params): axum::extract::Query<std::collections::HashMap<String, String>>,

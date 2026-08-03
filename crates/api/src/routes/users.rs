@@ -33,7 +33,7 @@ pub fn router() -> Router<crate::AppState> {
 // ── DTOs ───────────────────────────────────────────────────────────────────
 
 #[derive(Debug, Deserialize, ToSchema)]
-struct CreateUserRequest {
+pub(crate) struct CreateUserRequest {
     username: String,
     password: String,
     #[serde(default)]
@@ -46,7 +46,7 @@ struct CreateUserRequest {
 /// provided value; `null` clears it (MAR-033 profile + MAR-034 parental
 /// controls).
 #[derive(Debug, Deserialize, ToSchema)]
-struct UpdateUserRequest {
+pub(crate) struct UpdateUserRequest {
     /// New display name (`null` clears it).
     display_name: Option<String>,
     /// New admin flag.
@@ -61,7 +61,7 @@ struct UpdateUserRequest {
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
-struct SetLibrariesRequest {
+pub(crate) struct SetLibrariesRequest {
     library_ids: Vec<i64>,
 }
 

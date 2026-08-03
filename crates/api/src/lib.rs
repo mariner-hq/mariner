@@ -117,6 +117,9 @@ use utoipa_scalar::{Scalar, Servable};
         routes::enrichment::enrich_item,
         routes::subtitles::list_subtitles,
         routes::subtitles::serve_subtitle,
+        routes::stream::stream_item,
+        routes::hls::start_hls_session,
+        routes::hls::serve_hls_file,
         routes::share::create_share_token,
         routes::share::list_share_tokens,
         routes::share::revoke_share_token,
@@ -124,6 +127,20 @@ use utoipa_scalar::{Scalar, Servable};
         routes::share::get_share_library_items,
         routes::share::get_share_item,
         routes::share::guest_stream,
+        routes::auth::login,
+        routes::auth::logout,
+        routes::auth::register,
+        routes::auth::me,
+        routes::auth::pin_override,
+        routes::auth::oidc_login,
+        routes::auth::oidc_callback,
+        routes::users::list_users,
+        routes::users::create_user,
+        routes::users::get_user,
+        routes::users::update_user,
+        routes::users::delete_user,
+        routes::users::get_user_libraries,
+        routes::users::set_user_libraries,
     ),
     components(
         schemas(
@@ -157,6 +174,9 @@ use utoipa_scalar::{Scalar, Servable};
             routes::dto::ProviderMetadataResponse,
             routes::dto::MetadataDetailResponse,
             routes::dto::SubtitleResponse,
+            routes::dto::UserResponse,
+            routes::dto::ShareTokenResponse,
+            routes::dto::GuestShareResponse,
             routes::smart_playlists::SmartPlaylistRequest,
             routes::collections::CollectionRequest,
             routes::collections::AddCollectionItemRequest,
@@ -166,26 +186,35 @@ use utoipa_scalar::{Scalar, Servable};
             routes::overrides::ClearOverrideRequest,
             routes::playback::PlaybackUpdateRequest,
             routes::share::CreateShareTokenRequest,
-            routes::dto::ShareTokenResponse,
-            routes::dto::GuestShareResponse,
+            routes::auth::LoginRequest,
+            routes::auth::RegisterRequest,
+            routes::auth::PinOverrideRequest,
+            routes::auth::AuthResponse,
+            routes::users::CreateUserRequest,
+            routes::users::UpdateUserRequest,
+            routes::users::SetLibrariesRequest,
+            routes::hls::HlsSessionResponse,
             ErrorBody
         )
     ),
     tags(
         (name = "system", description = "System endpoints — health, metrics, version"),
+        (name = "auth", description = "Authentication — login, logout, session management, OIDC (MAR-032/037)"),
+        (name = "users", description = "User management — admin-invite flow, profile, library grants, parental controls (MAR-033/034)"),
         (name = "libraries", description = "Library browsing — list, detail, and paginated items"),
-        (name = "genres", description = "Genre browsing — list, detail, and paginated items by genre"),
-        (name = "people", description = "People browsing — list, detail, and paginated credits by person"),
         (name = "items", description = "Media item detail — single item with merged metadata"),
         (name = "search", description = "Local library search — title substring matching against scanned metadata"),
-        (name = "smart-playlists", description = "Smart playlists — rule-based saved queries evaluated at read time"),
-        (name = "collections", description = "Collections — curated, ordered item groups (MAR-016)"),
-        (name = "favorites", description = "Favorites/watchlist — the default owner's marked items (MAR-022)"),
-        (name = "metadata", description = "Manual metadata overrides on top of provider values (MAR-012)"),
+        (name = "genres", description = "Genre browsing — list, detail, and paginated items by genre"),
+        (name = "people", description = "People browsing — list, detail, and paginated credits by person"),
         (name = "shows", description = "TV show/season browsing — shows, seasons, and episodes (MAR-017)"),
         (name = "music", description = "Music browsing — artists, albums, and tracks (MAR-018)"),
-        (name = "playback", description = "Playback resume state — positions, continue-watching, next-up (MAR-025)"),
+        (name = "streaming", description = "Media streaming — direct play with Range support, transcode, and HLS adaptive-bitrate (MAR-027/028/031)"),
         (name = "subtitles", description = "Subtitle tracks — discovery, extraction, and WebVTT serving (MAR-030)"),
+        (name = "playback", description = "Playback resume state — positions, continue-watching, next-up (MAR-025)"),
+        (name = "favorites", description = "Favorites/watchlist — the default owner's marked items (MAR-022)"),
+        (name = "collections", description = "Collections — curated, ordered item groups (MAR-016)"),
+        (name = "smart-playlists", description = "Smart playlists — rule-based saved queries evaluated at read time"),
+        (name = "metadata", description = "Manual metadata overrides on top of provider values (MAR-012)"),
         (name = "enrichment", description = "Metadata enrichment — trigger single-item enrichment (MAR-024)"),
         (name = "share-tokens", description = "Guest share token management — issue, list, and revoke time-limited share links (MAR-036)"),
         (name = "share", description = "Guest access — token-scoped browse and stream via a share link (MAR-036)"),
@@ -735,12 +764,46 @@ mod tests {
         for expected in [
             "/api/v1/items/{id}/subtitles",
             "/api/v1/items/{id}/subtitles/{track_id}",
+            "/api/v1/auth/login",
+            "/api/v1/auth/logout",
+            "/api/v1/auth/register",
+            "/api/v1/auth/me",
+            "/api/v1/auth/pin-override",
+            "/api/v1/auth/oidc/login",
+            "/api/v1/auth/oidc/callback",
+            "/api/v1/users",
+            "/api/v1/users/{id}",
+            "/api/v1/users/{id}/libraries",
+            "/api/v1/items/{id}/stream",
+            "/api/v1/items/{id}/hls",
+            "/api/v1/hls/{session_id}/{path}",
         ] {
             assert!(
                 paths.contains_key(expected),
                 "spec must document {expected} — add it to ApiDoc's paths(...) if missing"
             );
         }
+
+        // Verify the three new tag groups added in MAR-038 are present.
+        let tags = spec["tags"]
+            .as_array()
+            .expect("spec must have a tags array");
+        let tag_names: Vec<&str> = tags.iter().filter_map(|t| t["name"].as_str()).collect();
+        for expected_tag in ["auth", "users", "streaming"] {
+            assert!(
+                tag_names.contains(&expected_tag),
+                "spec must contain tag '{expected_tag}' — add it to ApiDoc's tags(...) if missing"
+            );
+        }
+
+        // Spot-check: an authenticated endpoint must document 401 (regression
+        // guard for status-code gaps like the ones MAR-038 round 1 found).
+        let login_path = &paths["/api/v1/auth/login"];
+        let login_responses = &login_path["post"]["responses"];
+        assert!(
+            login_responses.get("401").is_some(),
+            "POST /api/v1/auth/login must document a 401 response"
+        );
 
         // Verify the 500 response references a schema that actually exists.
         let health_path_item = &paths[health_path];

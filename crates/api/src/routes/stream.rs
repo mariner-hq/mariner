@@ -69,6 +69,30 @@ impl TranscodeQuery {
 }
 
 /// Serve a media file — direct play or transcode based on client profile.
+///
+/// Supports HTTP `Range` (RFC 7233) for direct play. Optional query
+/// parameters (`container`, `video_codec`, `audio_codec`) trigger the
+/// capability-decision layer (MAR-028).
+#[utoipa::path(
+    get,
+    path = "/api/v1/items/{id}/stream",
+    params(
+        ("id" = i64, Path, description = "Media item ID"),
+        ("container" = Option<String>, Query, description = "Target container (e.g. mp4)"),
+        ("video_codec" = Option<String>, Query, description = "Target video codec (e.g. h264)"),
+        ("audio_codec" = Option<String>, Query, description = "Target audio codec (e.g. aac)")
+    ),
+    responses(
+        (status = 200, description = "Full file served (direct play)"),
+        (status = 206, description = "Partial content (Range request)"),
+        (status = 401, description = "Authentication required"),
+        (status = 404, description = "Item not found or file missing"),
+        (status = 416, description = "Range not satisfiable"),
+        (status = 422, description = "Item not viewable due to content restriction"),
+        (status = 500, description = "Internal server error")
+    ),
+    tag = "streaming"
+)]
 #[allow(clippy::too_many_arguments)]
 pub async fn stream_item(
     State(stream): State<StreamService>,
