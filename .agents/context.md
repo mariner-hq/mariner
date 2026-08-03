@@ -1,8 +1,33 @@
 # Codebase Context
 
-Last updated: 2026-08-03
+Last updated: 2026-08-04
 
 ## Current state
+
+**MAR-039 (2026-08-04): Docker packaging — shipped.** Multi-stage `Dockerfile`
+(rust:1-bookworm-slim builder → debian:bookworm-slim runtime), `.dockerignore`,
+`docker-compose.yml` example, and a full deployment guide (`docs/docker.md`).
+**Image contents:** the `mariner` binary (SQLite statically linked — no system C
+libs needed at build or runtime), **ffmpeg+ffprobe bundled from Debian's `ffmpeg`
+package** (MAR-021/028/029/030 — resolved from PATH at runtime, the container
+must carry them, never assumed on host), ca-certificates, curl (HEALTHCHECK),
+non-root `mariner` user (uid 1000). One image, no variant matrix (software
+transcode always available; NVENC opt-in via GPU passthrough at runtime per
+MAR-029's startup-detection). **Volume conventions:** media mounted `:ro`;
+`/app/data` covers all three writable defaults (SQLite `./data/mariner.db`,
+subtitle cache `./data/subtitles`, HLS cache `./data/hls`) — one mount;
+bind mounts must be writable by uid 1000, named volumes need nothing.
+**Config surface:** standard MARINER_* env vars only (no Docker-specific
+mechanism); optional config file at `/app/mariner.toml` or explicit path arg.
+**GPU:** hardware transcoding requires the host NVIDIA Container Toolkit +
+`video` capability passthrough — documented (incl. `ffmpeg -encoders | grep
+nvenc` self-check), never silently assumed. Compose example sets
+`MARINER_SERVER__TRUSTED_PROXIES=172.17.0.1` — exactly the remote-access
+doc's Docker bridge gateway guidance. **Known v1 limit (documented):** no
+scan trigger exists yet, so a fresh container has an empty library — the
+scan→enrich→stream flow is exercised by tests/bench on the host, not in the
+container. Verify: `docker build -t mariner .` + container smoke test
+(health, ffmpeg/ffprobe, transcode) + `bash scripts/verify.sh` — all green.
 
 **MAR-038 (2026-08-03): Public API documentation for third-party clients — shipped.**
 Every shipped endpoint is now registered in the `ApiDoc` (utoipa) compile-time
@@ -877,7 +902,9 @@ Every handler returns `Result<Json<T>, ApiError>`. `ApiError` has `From` impls f
 - All gates pass: `cargo build/check/fmt/clippy/test --workspace`
 - Web framework: Axum (ADR-002); DB: SQLite/sqlx (ADR-003)
 - Errors: `thiserror` in core, `anyhow` at api/mariner boundary (ADR-006)
-**Host dependencies: `ffprobe` (MAR-021) and `ffmpeg` (MAR-028/029/030) — both resolved from `PATH`**; the subtitle cache dir is configurable (`subtitles.cache_dir`, default `./data/subtitles` — MAR-030)
+**Host dependencies: `ffprobe` (MAR-021) and `ffmpeg` (MAR-028/029/030) — both resolved from `PATH`**; the subtitle cache dir is configurable (`subtitles.cache_dir`, default `./data/subtitles` — MAR-030). In Docker (MAR-039) both binaries are bundled in the image from Debian's `ffmpeg` package.
+- **Docker volume conventions (MAR-039):** media libraries mounted `:ro`; `/app/data` covers the SQLite DB (`./data/mariner.db`), subtitle cache (`./data/subtitles`), and HLS cache (`./data/hls`) — one mount for all three writable defaults. Container runs as uid 1000 — bind mounts need `chown 1000:1000`, named volumes don't.
+- **Docker GPU passthrough (MAR-039):** hardware transcoding (NVENC, MAR-029) needs the host NVIDIA Container Toolkit + `video` capability; software transcoding always works. Compose example uses `trusted_proxies = 172.17.0.1` (Docker bridge gateway, per remote-access doc).
 - Licensing: dual MIT/Apache-2.0 (ADR-007)
 - Providers: pluggable trait (ADR-005)
 - Model provider: DeepSeek (ADR-010)

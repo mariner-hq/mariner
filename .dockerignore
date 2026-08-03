@@ -1,0 +1,30 @@
+# Rust build artifacts
+target/
+
+# Local state, secrets, env
+data/
+mariner.toml
+.env
+
+# VCS
+.git
+.gitignore
+.gitattributes
+
+# Docs / agent files — not part of the build context (the image embeds
+# migrations at compile time, so only Cargo.toml, Cargo.lock,
+# rust-toolchain.toml, crates/ and migrations/ are needed).
+docs/
+.agents/
+README.md
+LICENSE-MIT
+LICENSE-APACHE
+scripts/
+mariner.toml.example
+
+# OS cruft
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
