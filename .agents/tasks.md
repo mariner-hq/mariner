@@ -188,9 +188,11 @@ keyless providers.
 
 ---
 
-- MAR-038: Web UI
+---
+ 
+## Phase 1 — Pure backend (no UI surface)
+ 
 - MAR-039: Public API documentation for third-party clients
-- MAR-040: Chromecast casting support
 - MAR-041: Docker packaging
 - MAR-042: Single-binary build pipeline
 - MAR-043: Donation/support page setup
@@ -202,54 +204,63 @@ keyless providers.
 - MAR-049: Cross-server watch-state sync
 - MAR-050: Webhooks / activity feed
 - MAR-051: Server-authoritative party mode (shared playback sessions, with watch-together ready-check start gate)
-- MAR-052: Metadata match confidence UI (surfacing needs_review)
 - MAR-053: Transcode-reason transparency (why this file is transcoding)
 - MAR-054: Live TV / DVR (tuner + EPG) — flagged v2, not v1
-- MAR-055: One-click setup wizard with auto-detected folders
-- MAR-056: Plain-language error messages
 - MAR-057: QR-code device pairing
-- MAR-058: "Request something" inbox for non-admin users
-- MAR-059: Automatic "what's new" weekly digest
-- MAR-060: Kid-safe simplified home screen mode
-- MAR-061: Zero-setup guest share landing page
 - MAR-062: Per-profile automatic subtitle language memory
 - MAR-063: Smart unconfigured home screen ordering
-- MAR-064: Gesture-based mobile remote control
-- MAR-065: Plain-English storage/health dashboard
-- MAR-066: Auto-generated movie night shuffle ("surprise me" queue)
-- MAR-067: Photo-based cast recognition browsing
-- MAR-068: One-tap "fix this" metadata re-match button
 - MAR-069: "On this day" home-video resurfacing
-- MAR-070: Multi-language UI with auto device-locale detection
 - MAR-071: Expiring-content calendar view
 - MAR-072: One-tap "send to TV" handoff
-- MAR-073: Grandparent mode (large-text, high-contrast, minimal UI)
-- MAR-074: Plain-language backup/restore wizard
 - MAR-075: Household activity presence (opt-in "who's watching where")
 - MAR-076: Auto-generated pre-resume recap (metadata-sourced, non-AI, spoiler-safe)
 - MAR-077: Smart duplicate-file detection with merge prompts
 - MAR-078: Import wizard from Plex/Jellyfin/Emby
 - MAR-079: Idle/energy shutdown scheduling for home server hardware
-- MAR-080: Family profile avatars with PIN-free quick-switch
 - MAR-081: "Add via URL/barcode" media request
 - MAR-082: Accessibility audio-description track support
 - MAR-083: Local network auto-discovery for mobile app
 - MAR-084: Simple parental screen-time limits (separate from content rating)
-- MAR-085: Guided first-scan progress with plain-language stages
-- MAR-086: One-button "share my server" invite flow
-- MAR-087: Plain-language roadmap/changelog screen
 - MAR-088: Per-library scan schedule (nightly/weekly, not just manual/on-demand)
 - MAR-089: Bulk metadata edit (apply a genre/rating/collection fix across many selected items at once)
 - MAR-090: Watch-time stats per user (simple "you watched X hours this month" summary)
-- MAR-091: Read-only public library page (share a browsable, non-playable catalog view with someone who has no account)
-- MAR-092: Custom home screen row builder (user arranges/pins their own rows — "My Anime," "Kids' Shows")
-- MAR-093: Media file health check (flags corrupt/truncated/unplayable files proactively, before a user hits it mid-stream)
-- MAR-094: Chapter marker browsing/jump-to-chapter UI (for content that already has embedded chapters)
-- MAR-095: Configurable default subtitle/audio track rules (e.g. "always default to English audio, off subtitles" per user, applied automatically on every play)
-- MAR-096: Storage location move/migrate helper (safely re-point a library when files move drives/paths without losing watch history or metadata)
-- MAR-097: Client device management screen (see and revoke active sessions/devices per user, plain-language "this device hasn't been used in 60 days")
-- MAR-098: Simple bandwidth cap setting for remote streams (cap max stream quality for outside-network playback to protect home upload bandwidth)
-- MAR-099: First-run guided tour / onboarding checklist (walks a brand-new admin through add library → invite users → done, with progress checkmarks)
+- MAR-094: Chapter marker browsing/jump-to-chapter UI (backend marker support)
+- MAR-095: Configurable default subtitle/audio track rules
+- MAR-096: Storage location move/migrate helper
+- MAR-098: Simple bandwidth cap setting for remote streams
+## Phase 2 — Scaffolding UIs (baseline UI shell/framework needed before anything else can build on it)
+ 
+- MAR-038: Web UI
+- MAR-040: Chromecast casting support
+## Phase 3 — Mixed backend + frontend (meaningful work on both sides in the same task)
+ 
+- MAR-052: Metadata match confidence UI (surfacing needs_review)
+- MAR-055: One-click setup wizard with auto-detected folders
+- MAR-056: Plain-language error messages
+- MAR-058: "Request something" inbox for non-admin users
+- MAR-059: Automatic "what's new" weekly digest
+- MAR-060: Kid-safe simplified home screen mode
+- MAR-061: Zero-setup guest share landing page
+- MAR-064: Gesture-based mobile remote control
+- MAR-065: Plain-English storage/health dashboard
+- MAR-066: Auto-generated movie night shuffle ("surprise me" queue)
+- MAR-067: Photo-based cast recognition browsing
+- MAR-068: One-tap "fix this" metadata re-match button
+- MAR-070: Multi-language UI with auto device-locale detection
+- MAR-073: Grandparent mode (large-text, high-contrast, minimal UI)
+- MAR-074: Plain-language backup/restore wizard
+- MAR-080: Family profile avatars with PIN-free quick-switch
+- MAR-085: Guided first-scan progress with plain-language stages
+- MAR-086: One-button "share my server" invite flow
+- MAR-091: Read-only public library page
+- MAR-093: Media file health check (flags surfaced in UI)
+- MAR-097: Client device management screen
+- MAR-099: First-run guided tour / onboarding checklist
+## Phase 4 — Fully frontend (polish on top of already-existing backend capability)
+ 
+- MAR-087: Plain-language roadmap/changelog screen
+- MAR-092: Custom home screen row builder
+ 
 
 ## Done
 - MAR-001: Project scaffolding and repo structure
