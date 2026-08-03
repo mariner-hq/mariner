@@ -4,77 +4,6 @@
 
 ## Backlog
 
-## MAR-040: Single-binary build pipeline
-
-### Context
-
-The alternative deployment path to MAR-039 — for self-hosters who want
-"download one file, run it" without Docker. This is where Rust's
-single-static-binary advantage (flagged back when comparing structural
-advantages against Jellyfin's .NET runtime) becomes a real, shippable
-thing rather than a talking point.
-
-### Description
-
-1. Release build pipeline producing statically-linked binaries (musl
-   target where feasible) per supported OS/architecture.
-2. Bundling strategy for the `ffmpeg`/`ffprobe` runtime dependency, since
-   unlike Docker, there's no container to bundle them into — either
-   documented as a required separate install, or a "batteries included"
-   variant that vendors static ffmpeg builds. This decision has real
-   binary-size and licensing implications (ffmpeg's LGPL/GPL build
-   variants) and needs to be made explicitly, not discovered later.
-3. Versioned release artifact naming and a release-notes/changelog
-   generation step tied into MAR-100 (roadmap/changelog screen)'s data
-   source, if that lands first.
-4. Checksums/signing for release artifacts.
-
-### Design decisions — stated explicitly
-
-- **ffmpeg is a documented required separate install for the single-binary
-  path, not vendored.** Vendoring static ffmpeg builds means either
-  shipping GPL-licensed binaries (incompatible with Mariner's MIT/Apache-
-  2.0 dual license for the bundle as a whole, per MAR-042's licensing
-  setup) or maintaining a custom LGPL-only ffmpeg build — both are
-  real ongoing maintenance costs. Docker (MAR-039) remains the
-  "batteries included" path; single-binary is the "you manage your own
-  system dependencies" path. Stated explicitly so it's a deliberate
-  split, not an oversight discovered when someone's binary can't
-  transcode.
-- **musl static linking where the target supports it**, for true
-  zero-runtime-dependency portability on the Rust side specifically
-  (this doesn't cover ffmpeg, per the above).
-
-### Out of scope
-
-- Vendoring/statically linking ffmpeg itself
-- Auto-update mechanism for the running binary
-- Package manager distribution (apt/homebrew/etc.) — future task if
-  pursued
-
-### Acceptance criteria
-
-- [ ] Standard build/lint/fmt gate passes
-- [ ] Release pipeline produces a working binary per target platform,
-      smoke-tested by actually running it (scan + serve `/health`)
-- [ ] Missing-ffmpeg case produces the plain-language error message
-      convention (MAR-052), not a raw panic or cryptic subprocess failure
-- [ ] Release artifacts include checksums
-- [ ] `.agents/context.md` updated with the ffmpeg-not-vendored decision
-      and its licensing rationale
-
-### Key constraints from existing ADRs
-
-- ADR-006, ADR-012, ADR-013
-
-### Dependencies
-
-- MAR-028 (ffmpeg subprocess invocation — the thing that fails cleanly
-  if ffmpeg is missing)
-- MAR-042 (licensing setup — the MIT/Apache-2.0 bundle constraint)
-
----
-
 ## MAR-041: Donation/support page setup
 
 ### Context
@@ -688,6 +617,10 @@ event infrastructure.
  
 - MAR-098: Plain-language roadmap/changelog screen
 - MAR-099: Custom home screen row builder
+
+## Release tooling (infra, no UI surface)
+
+- MAR-100: GPG signing of release artifacts — SHA-256 checksums shipped since MAR-040 (ADR-029); signing waits on a release-key decision first
  
 
 ## Done
@@ -729,5 +662,6 @@ event infrastructure.
 - MAR-035: Remote access (TLS, forwarded headers, trusted proxies, reverse proxy docs)
 - MAR-036: Guest sharing (admin-issued time-limited share tokens scoped to one library or one item; guest browse/stream via token-scoped endpoints; revocation independent of expiry)
 - MAR-037: Metadata provider gateway
-- MAR-038: Public API documentation for third-party clients (audited utoipa annotations for all shipped endpoints; added missing auth/users/streaming paths, schemas, and tags to ApiDoc; created docs/api-getting-started.md with cold-start guide covering auth flow, pagination convention, versioning stance, and list→browse→stream walkthrough; updated .agents/context.md with additive-only versioning stance)
-- MAR-039: Docker packaging (multi-stage Dockerfile — rust:1-bookworm-slim builder → debian:bookworm-slim runtime bundling ffmpeg/ffprobe + ca-certificates + curl; non-root uid-1000 user; HEALTHCHECK; .dockerignore; docker-compose.yml example matching remote-access doc's 172.17.0.1 bridge-gateway trusted_proxies with commented NVENC GPU block; docs/docker.md covering volume conventions (/media:ro + /app/data for DB/subtitles/HLS), MARINER_* env config surface, NVIDIA Container Toolkit requirement, and measured image size)
+- MAR-038: Public API documentation for third-party clients
+- MAR-039: Docker packaging
+-MAR-040: Single-binary build pipeline

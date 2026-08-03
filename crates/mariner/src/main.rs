@@ -28,6 +28,16 @@ async fn main() {
     // Initialise tracing.
     init_tracing(&config);
 
+    // MAR-040: ffmpeg/ffprobe are a required separate install for the
+    // single-binary distribution — deliberately NOT vendored (a GPL ffmpeg
+    // build would be incompatible with the MIT/Apache-2.0 dual license; see
+    // docs/single-binary.md). Fail fast with a plain-language message instead
+    // of a panic or a cryptic subprocess error on the first transcode/probe.
+    if let Err(e) = mariner_core::external::check_external_tools() {
+        print_external_tools_error(&e);
+        std::process::exit(1);
+    }
+
     tracing::info!("Mariner starting");
 
     // Open database pool and run migrations.
@@ -78,6 +88,34 @@ fn init_tracing(config: &Config) {
         .with(env_filter)
         .with(fmt_layer)
         .init();
+}
+
+// ── Missing external tools (MAR-040) ─────────────────────────────────────────
+
+/// Print the missing-tools startup error as a plain-language banner.
+///
+/// Written directly to stderr (not via tracing) so the message is identical
+/// regardless of the configured log format and greppable for "ffmpeg".
+fn print_external_tools_error(err: &mariner_core::external::ExternalToolsError) {
+    eprintln!();
+    eprintln!(
+        "Mariner cannot start: {} not found on PATH.",
+        err.missing.join(", ")
+    );
+    eprintln!();
+    eprintln!("Mariner requires ffmpeg and ffprobe to probe media files, transcode,");
+    eprintln!("extract subtitles, and produce HLS streams.");
+    eprintln!();
+    eprintln!("They are deliberately NOT bundled with the single-binary release:");
+    eprintln!("a GPL ffmpeg build would be incompatible with Mariner's MIT/Apache-2.0");
+    eprintln!("dual license (see docs/single-binary.md for the full rationale).");
+    eprintln!();
+    eprintln!("Install them with your system package manager (e.g. `sudo apt install");
+    eprintln!("ffmpeg` on Debian/Ubuntu), or see https://ffmpeg.org/download.html");
+    eprintln!("for prebuilt binaries for every platform.");
+    eprintln!();
+    eprintln!("Full install guide: docs/single-binary.md");
+    eprintln!();
 }
 
 // ── Enrichment service builder ──────────────────────────────────────────────
