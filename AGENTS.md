@@ -103,8 +103,9 @@ until it passes.
 When adding or changing a config field:
 
 1. **TOML placement** — In `mariner.toml.example`, top-level fields
-   (`libraries`, `log_level`, `tmdb_access_token`, `tvdb_api_key`, …)
-   MUST appear **before** the first `[section]` header. Fields that belong
+   (`libraries`, `log_level`, …)
+   MUST appear **before** the first `[section]` header. Provider keys
+   belong in the `[providers]` section (see MAR-037). Fields that belong
    in a section (`[server]`, `[database]`, …) MUST go inside it. Naming
    the wrong section or nesting a top-level key under a section causes
    serde to silently drop it.

@@ -1,58 +1,59 @@
-//! Pluggable metadata provider trait and shared result types.
-//!
-//! This module defines [`MetadataProvider`], the common interface that every
-//! metadata source implements. Callers (scanner, API handlers) accept
-//! `Box<dyn MetadataProvider>` — they never depend on a concrete provider's
-//! type, keeping the system additive per ADR-005.
+//! Shared types for metadata provider operations.
 
-use crate::models::LibraryType;
-use async_trait::async_trait;
+use serde::{Deserialize, Serialize};
 use std::fmt;
+use std::str::FromStr;
 use thiserror::Error;
 
 // ---------------------------------------------------------------------------
-// Error type
+// Provider identifiers
 // ---------------------------------------------------------------------------
 
-/// Errors that can occur when querying a metadata provider.
-#[derive(Error, Debug, Clone, PartialEq, Eq)]
-pub enum ProviderError {
-    /// The requested item or query produced no results.
-    #[error("not found: {0}")]
-    NotFound(String),
+/// Identifies which external provider a metadata record came from.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProviderId {
+    Tmdb,
+    Tvdb,
+    #[serde(rename = "musicbrainz")]
+    MusicBrainz,
+    Itunes,
+    Wikipedia,
+}
 
-    /// The query matched multiple equally-plausible results.
-    #[error("ambiguous match: {0}")]
-    AmbiguousMatch(String),
+/// The capability kind of a provider.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProviderKind {
+    /// Performs search + detail fetching (match → fetch).
+    Match,
+    /// Adds enrichment fields to existing metadata.
+    FieldEnricher,
+    /// Fetches artwork / images for a matched item.
+    ArtworkFetcher,
+}
 
-    /// The provider rejected the credentials (expired token, invalid API key, …).
+impl ProviderId {
+    /// Returns the default [`ProviderKind`] for this provider ID.
     ///
-    /// Callers that manage credential lifetime can distinguish this from other
-    /// failures and trigger a re-authentication flow.
-    #[error("invalid credentials: {0}")]
-    InvalidCredentials(String),
-
-    /// A generic provider-level failure (network, rate-limit, parsing, …).
-    #[error("provider failure: {0}")]
-    ProviderFailure(String),
-
-    /// The provider is rate-limited and the caller should retry later.
-    ///
-    /// Distinct from [`ProviderError::ProviderFailure`] so callers can implement retry logic
-    /// (backoff, queuing) without conflating transient overload with a genuine
-    /// service error.
-    #[error("rate limited: {0}")]
-    RateLimited(String),
+    /// Wikipedia is the only provider whose primary role is enrichment
+    /// rather than matching.
+    pub fn default_kind(&self) -> ProviderKind {
+        match self {
+            Self::Wikipedia => ProviderKind::FieldEnricher,
+            _ => ProviderKind::Match,
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
-// Shared result types
+// Search result types
 // ---------------------------------------------------------------------------
 
 /// A single candidate returned from a search query.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ProviderSearchResult {
-    /// Provider-specific identifier for use with [`MetadataProvider::fetch_details`].
+    /// Provider-specific identifier for use with [`MatchProvider::fetch_details`].
     pub provider_id: String,
     /// Display title of the matched item.
     pub title: String,
@@ -86,15 +87,15 @@ impl fmt::Display for ProviderMediaType {
     }
 }
 
-// `ParseProviderMediaTypeError` exists for symmetry — `FromStr` always
-// succeeds today (unmatched strings fall through to `Other`), but a future
-// stricter parser may use it.  No code outside this module constructs it yet.
 /// Errors that can occur when parsing a [`ProviderMediaType`] from a string.
+///
+/// `FromStr` always succeeds today (unmatched strings fall through to `Other`),
+/// but a future stricter parser may use this.
 #[derive(Error, Debug, Clone, PartialEq, Eq)]
 #[error("invalid provider media type: {0}")]
 pub struct ParseProviderMediaTypeError(pub String);
 
-impl std::str::FromStr for ProviderMediaType {
+impl FromStr for ProviderMediaType {
     type Err = ParseProviderMediaTypeError;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
@@ -106,6 +107,10 @@ impl std::str::FromStr for ProviderMediaType {
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// Metadata result types
+// ---------------------------------------------------------------------------
 
 /// Full metadata for a specific media item, independent of which provider produced it.
 #[derive(Debug, Clone, PartialEq)]
@@ -215,33 +220,19 @@ pub struct ProviderArtistCredit {
 }
 
 // ---------------------------------------------------------------------------
-// Trait
+// Artwork result (placeholder for future ArtworkFetcher)
 // ---------------------------------------------------------------------------
 
-/// A pluggable metadata provider that can search for and retrieve media metadata.
+/// Result type for the [`ArtworkFetcher`] trait.
 ///
-/// Implementations are expected to be stateless with respect to the trait
-/// interface — configuration (API keys, base URLs, timeouts) belongs in the
-/// concrete type's constructor, not in these methods.
-///
-/// All implementations must be [`Send`] + [`Sync`] so they can be used through
-/// `Box<dyn MetadataProvider>` from concurrent async contexts.
-#[async_trait]
-pub trait MetadataProvider: Send + Sync {
-    /// Search for media matching `query`, scoped to the given `media_type`.
-    ///
-    /// Returns a list of candidate matches. The caller is responsible for
-    /// resolving ambiguities (e.g. asking the user, picking the first result).
-    async fn search(
-        &self,
-        query: &str,
-        media_type: &LibraryType,
-    ) -> Result<Vec<ProviderSearchResult>, ProviderError>;
-
-    /// Fetch full metadata for the item identified by `provider_id`.
-    ///
-    /// `provider_id` is a value previously returned from [`search`](Self::search).
-    async fn fetch_details(&self, provider_id: &str) -> Result<ProviderMetadata, ProviderError>;
+/// This is a placeholder — the concrete shape will evolve once artwork
+/// fetching is implemented (MAR-03x).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ArtworkResult {
+    /// URL of the fetched artwork image.
+    pub url: String,
+    /// Type of image (e.g. "poster", "backdrop", "logo").
+    pub image_type: String,
 }
 
 // ---------------------------------------------------------------------------
@@ -368,5 +359,50 @@ mod tests {
         assert!(meta.crew.is_empty());
         assert!(meta.seasons.is_empty());
         assert!(meta.artist_credits.is_empty());
+    }
+
+    #[test]
+    fn provider_id_default_kind_match_for_tmdb() {
+        assert_eq!(ProviderId::Tmdb.default_kind(), ProviderKind::Match);
+    }
+
+    #[test]
+    fn provider_id_default_kind_enricher_for_wikipedia() {
+        assert_eq!(
+            ProviderId::Wikipedia.default_kind(),
+            ProviderKind::FieldEnricher
+        );
+    }
+
+    #[test]
+    fn provider_id_serde_roundtrip() {
+        let cases = &[
+            (ProviderId::Tmdb, "tmdb"),
+            (ProviderId::Tvdb, "tvdb"),
+            (ProviderId::MusicBrainz, "musicbrainz"),
+            (ProviderId::Itunes, "itunes"),
+            (ProviderId::Wikipedia, "wikipedia"),
+        ];
+        for (id, expected_str) in cases {
+            let json = serde_json::to_string(id).unwrap();
+            assert_eq!(json, format!("\"{expected_str}\""));
+            let parsed: ProviderId = serde_json::from_str(&json).unwrap();
+            assert_eq!(&parsed, id);
+        }
+    }
+
+    #[test]
+    fn provider_kind_serde_roundtrip() {
+        let cases = &[
+            (ProviderKind::Match, "match"),
+            (ProviderKind::FieldEnricher, "field_enricher"),
+            (ProviderKind::ArtworkFetcher, "artwork_fetcher"),
+        ];
+        for (kind, expected_str) in cases {
+            let json = serde_json::to_string(kind).unwrap();
+            assert_eq!(json, format!("\"{expected_str}\""));
+            let parsed: ProviderKind = serde_json::from_str(&json).unwrap();
+            assert_eq!(&parsed, kind);
+        }
     }
 }

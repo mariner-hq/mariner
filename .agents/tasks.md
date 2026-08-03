@@ -4,7 +4,7 @@
 
 ## Backlog
 
-## MAR-037: Metadata provider gateway
+## MAR-038: Public API documentation for third-party clients
 
 ### Context
 
@@ -999,3 +999,4 @@ event infrastructure.
 - MAR-034: Parental controls (per-user max content rating, query-layer enforcement on browse/search/smart-playlists, PIN-gated session override)
 - MAR-035: Remote access (TLS, forwarded headers, trusted proxies, reverse proxy docs)
 - MAR-036: Guest sharing (admin-issued time-limited share tokens scoped to one library or one item; guest browse/stream via token-scoped endpoints; revocation independent of expiry)
+- MAR-037: Metadata provider gateway

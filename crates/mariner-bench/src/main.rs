@@ -22,7 +22,8 @@ use mariner_core::domain::LibraryId;
 use mariner_core::events::{
     BulkEnrichmentProgress, DomainEvent, EventBus, EventSubscriber, ProbeBatchProgress,
 };
-use mariner_core::metadata::{MetadataProvider, NotFoundProvider, StubProvider};
+use mariner_core::metadata::traits::MatchProvider;
+use mariner_core::metadata::StubProvider;
 use mariner_core::models::{self, library, media_item, Library, LibraryType, NewLibrary};
 use mariner_core::scanner::{ScanError, ScanReport, ScannerService};
 use mariner_core::services::{EnrichmentReport, EnrichmentService};
@@ -655,15 +656,13 @@ fn enrichment_event_bus(lib_name: &str) -> EventBus {
 /// network cost, useful for measuring pipeline overhead.
 /// Registers a live-progress subscriber on the event bus.
 fn build_stub_enrichment_service(pool: &SqlitePool, lib_name: &str) -> EnrichmentService {
+    use mariner_core::metadata::Gateway;
     let stub = Arc::new(StubProvider::new());
-    EnrichmentService::new(
-        pool.clone(),
-        stub.clone(),
-        stub.clone(),
-        stub.clone(),
-        stub.clone(),
-        enrichment_event_bus(lib_name),
-    )
+    let gateway = Gateway::new()
+        .with_match_providers(LibraryType::Movie, vec![stub.clone()])
+        .with_match_providers(LibraryType::Tv, vec![stub.clone(), stub.clone()])
+        .with_match_providers(LibraryType::Music, vec![stub.clone()]);
+    EnrichmentService::new(pool.clone(), gateway, enrichment_event_bus(lib_name))
 }
 
 /// Build an enrichment service with real providers from the config.
@@ -675,56 +674,81 @@ fn build_live_enrichment_service(
     config: &Config,
     lib_name: &str,
 ) -> EnrichmentService {
-    use mariner_core::metadata::{MusicBrainzProvider, TmdbProvider, TvdbProvider};
+    use mariner_core::metadata::providers::{
+        ItunesProvider, MusicBrainzProvider, NotFoundProvider, TmdbProvider, TvdbProvider,
+    };
+    use mariner_core::metadata::Gateway;
+    use mariner_core::models::LibraryType;
 
-    let tmdb: Arc<dyn MetadataProvider> = match &config.tmdb_access_token {
-        Some(token) => match TmdbProvider::new(token.clone()) {
+    fn into_match<T: MatchProvider + 'static>(p: T) -> Arc<dyn MatchProvider> {
+        Arc::new(p)
+    }
+
+    fn resolve_key(config: &Config, name: &str) -> Option<String> {
+        for lt in &[LibraryType::Movie, LibraryType::Tv, LibraryType::Music] {
+            let cfg = config.providers.effective(lt);
+            for entry in cfg.match_providers.iter().chain(cfg.field_enrichers.iter()) {
+                if entry.name == name {
+                    if let Some(ref key) = entry.key {
+                        return Some(key.clone());
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    let tmdb: Arc<dyn MatchProvider> = match resolve_key(config, "tmdb") {
+        Some(key) => match TmdbProvider::new(key) {
             Ok(p) => Arc::new(p),
             Err(e) => {
                 eprintln!(
                     "  WARN  TMDb provider init failed ({e}) — movie/TV enrichment will fail"
                 );
-                Arc::new(NotFoundProvider::new())
+                into_match(NotFoundProvider::new())
             }
         },
         None => {
-            eprintln!("  WARN  No tmdb_access_token in config — movie/TV enrichment will fail");
-            Arc::new(NotFoundProvider::new())
+            eprintln!("  WARN  No TMDb key in config — movie/TV enrichment will fail");
+            into_match(NotFoundProvider::new())
         }
     };
 
-    let tvdb: Arc<dyn MetadataProvider> = match &config.tvdb_api_key {
-        Some(key) => match TvdbProvider::new(key.clone()) {
+    let tvdb: Arc<dyn MatchProvider> = match resolve_key(config, "tvdb") {
+        Some(key) => match TvdbProvider::new(key) {
             Ok(p) => Arc::new(p),
             Err(e) => {
                 eprintln!("  WARN  TVDb provider init failed ({e}) — TV enrichment will fall back to TMDb");
-                Arc::new(NotFoundProvider::new())
+                into_match(NotFoundProvider::new())
             }
         },
         None => {
-            eprintln!("  WARN  No tvdb_api_key in config — TV enrichment will fall back to TMDb");
-            Arc::new(NotFoundProvider::new())
+            eprintln!("  WARN  No TVDb key in config — TV enrichment will fall back to TMDb");
+            into_match(NotFoundProvider::new())
         }
     };
 
-    let musicbrainz: Arc<dyn MetadataProvider> = match MusicBrainzProvider::new() {
+    let musicbrainz: Arc<dyn MatchProvider> = match MusicBrainzProvider::new() {
         Ok(p) => Arc::new(p),
         Err(e) => {
             eprintln!(
                 "  WARN  MusicBrainz provider init failed ({e}) — music enrichment will fail"
             );
-            Arc::new(NotFoundProvider::new())
+            into_match(NotFoundProvider::new())
         }
     };
 
-    EnrichmentService::new(
-        pool.clone(),
-        tmdb.clone(), // movie
-        tvdb,         // TV primary
-        tmdb,         // TV fallback
-        musicbrainz,  // music
-        enrichment_event_bus(lib_name),
-    )
+    let itunes: Arc<dyn MatchProvider> = match ItunesProvider::new() {
+        Ok(p) => Arc::new(p),
+        Err(_) => into_match(NotFoundProvider::new()),
+    };
+
+    let gateway = Gateway::new()
+        .with_match_providers(LibraryType::Movie, vec![tmdb.clone()])
+        .with_match_providers(LibraryType::Tv, vec![tvdb, tmdb.clone()])
+        .with_match_providers(LibraryType::Music, vec![musicbrainz, itunes]);
+
+    EnrichmentService::new(pool.clone(), gateway, enrichment_event_bus(lib_name))
 }
 
 // ---------------------------------------------------------------------------
@@ -857,12 +881,14 @@ async fn main() {
         if args.live {
             // Pre-flight: if no provider credentials are configured, warn
             // loudly before spending time on a run that cannot succeed.
-            if config.tmdb_access_token.is_none() && config.tvdb_api_key.is_none() {
+            let has_any_key = {
+                let movie = config.providers.effective(&LibraryType::Movie);
+                movie.match_providers.iter().any(|e| e.key.is_some())
+            };
+            if !has_any_key {
                 eprintln!("  WARN  --live selected but NO provider credentials found in config.");
-                eprintln!("        Provide tmdb_access_token / tvdb_api_key in mariner.toml,");
-                eprintln!(
-                    "        or pass -c /path/to/mariner.toml. Movie/TV items will all fail."
-                );
+                eprintln!("        Set MARINER_PROVIDERS__TMDB__KEY or add keys to [providers] in mariner.toml.");
+                eprintln!("        Movie/TV items will all fail.");
             }
         } else {
             eprintln!("  ENR   Using StubProvider (zero network — pipeline overhead only)");

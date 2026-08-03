@@ -29,8 +29,8 @@
 //! | `MARINER_LOG_LEVEL` | [`Config::log_level`] (`trace`, `debug`, `info`, `warn`, `error`) |
 //! | `MARINER_LOGGING__FORMAT` | [`LoggingConfig::format`] (`text`, `json`) |
 //! | `MARINER_LOGGING__FILE`   | [`LoggingConfig::file`] (path for daily-rotated log file; also written to stderr) |
-//! | `MARINER_TMDB__ACCESS_TOKEN` | [`Config::tmdb_access_token`] (TMDb API Read Access Token) |
-//! | `MARINER_TVDB__API_KEY`      | [`Config::tvdb_api_key`] (TVDb API key, v4 login credential) |
+//! | `MARINER_PROVIDERS__TMDB__KEY` | TMDb API Read Access Token (sets key on all library types using `tmdb` provider) |
+//! | `MARINER_PROVIDERS__TVDB__KEY` | TVDb API key, v4 login credential (sets key on all library types using `tvdb` provider) |
 //! | `MARINER_HLS__CACHE_DIR`      | [`HlsConfig::cache_dir`] |
 //! | `MARINER_HLS__SEGMENT_TTL_SECONDS` | [`HlsConfig::segment_ttl_seconds`] |
 //!
@@ -513,27 +513,118 @@ pub struct Config {
     #[serde(default)]
     pub oidc: OidcConfig,
 
-    /// TMDb API Read Access Token (Bearer token).
-    ///
-    /// If set, the TMDb metadata provider will be available. Requests are
-    /// authenticated via `Authorization: Bearer <token>`, the recommended
-    /// default auth method per TMDb docs.
-    ///
-    /// Source: <https://developer.themoviedb.org/docs/authentication-application>
-    ///
-    /// Environment variable: `MARINER_TMDB__ACCESS_TOKEN`
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tmdb_access_token: Option<String>,
+    /// Provider gateway configuration.
+    #[serde(default)]
+    pub providers: ProvidersConfig,
+}
 
-    /// TVDb API key (v4 login credential).
-    ///
-    /// Unlike TMDb's static bearer token, TVDb requires an explicit login step
-    /// that exchanges this key for a short-lived bearer token (1-month expiry).
-    /// The provider handles the login/refresh cycle automatically.
-    ///
-    /// Environment variable: `MARINER_TVDB__API_KEY`
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tvdb_api_key: Option<String>,
+// ---------------------------------------------------------------------------
+// Provider configuration types
+// ---------------------------------------------------------------------------
+
+/// Per-library-type provider pipeline configuration.
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+pub struct ProvidersConfig {
+    #[serde(default)]
+    pub movie: LibraryProviderConfig,
+    #[serde(default)]
+    pub tv: LibraryProviderConfig,
+    #[serde(default)]
+    pub music: LibraryProviderConfig,
+}
+
+impl ProvidersConfig {
+    /// Apply environment variable overrides. Call after deserialization.
+    pub fn finalize(&mut self) {
+        self.apply_env_overrides();
+    }
+
+    fn apply_env_overrides(&mut self) {
+        let overrides: &[(&str, &str)] = &[
+            ("tmdb", "MARINER_PROVIDERS__TMDB__KEY"),
+            ("tvdb", "MARINER_PROVIDERS__TVDB__KEY"),
+        ];
+        for (name, env_key) in overrides {
+            if let Ok(val) = std::env::var(env_key) {
+                for config in [&mut self.movie, &mut self.tv, &mut self.music] {
+                    for entry in &mut config.match_providers {
+                        if entry.name == *name {
+                            entry.key = Some(val.clone());
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Get the effective pipeline for a library type. Uses defaults if empty.
+    pub fn effective(&self, lt: &crate::models::LibraryType) -> LibraryProviderConfig {
+        use crate::models::LibraryType;
+        let raw = match lt {
+            LibraryType::Movie => &self.movie,
+            LibraryType::Tv => &self.tv,
+            LibraryType::Music => &self.music,
+            _ => return LibraryProviderConfig::default(),
+        };
+        if !raw.match_providers.is_empty()
+            || !raw.field_enrichers.is_empty()
+            || !raw.artwork_fetchers.is_empty()
+        {
+            raw.clone()
+        } else {
+            Self::builtin_defaults(*lt)
+        }
+    }
+
+    /// Hardcoded defaults (MAR-024 + iTunes + Wikipedia).
+    pub fn builtin_defaults(lt: crate::models::LibraryType) -> LibraryProviderConfig {
+        use crate::models::LibraryType;
+        let e = |name: &str| ProviderEntry {
+            name: name.to_string(),
+            key: None,
+            kind: None,
+        };
+        let w = || e("wikipedia");
+        match lt {
+            LibraryType::Movie => LibraryProviderConfig {
+                match_providers: vec![e("tmdb")],
+                field_enrichers: vec![w()],
+                artwork_fetchers: vec![],
+            },
+            LibraryType::Tv => LibraryProviderConfig {
+                match_providers: vec![e("tvdb"), e("tmdb")],
+                field_enrichers: vec![w()],
+                artwork_fetchers: vec![],
+            },
+            LibraryType::Music => LibraryProviderConfig {
+                match_providers: vec![e("musicbrainz"), e("itunes")],
+                field_enrichers: vec![w()],
+                artwork_fetchers: vec![],
+            },
+            _ => LibraryProviderConfig::default(),
+        }
+    }
+}
+
+/// Provider configuration for a single library type.
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+pub struct LibraryProviderConfig {
+    #[serde(default)]
+    pub match_providers: Vec<ProviderEntry>,
+    #[serde(default)]
+    pub field_enrichers: Vec<ProviderEntry>,
+    #[serde(default)]
+    pub artwork_fetchers: Vec<ProviderEntry>,
+}
+
+/// A single provider entry.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct ProviderEntry {
+    pub name: String,
+    #[serde(default)]
+    pub key: Option<String>,
+    #[serde(default)]
+    pub kind: Option<String>,
 }
 
 // ---------------------------------------------------------------------------
@@ -611,6 +702,7 @@ impl Config {
         }
 
         config.apply_env_overrides()?;
+        config.providers.finalize();
         config.validate()?;
         Ok(config)
     }
@@ -750,16 +842,6 @@ impl Config {
             self.subtitles.cache_dir = PathBuf::from(val);
         }
 
-        // ── tmdb access token ──
-        if let Ok(val) = std::env::var("MARINER_TMDB__ACCESS_TOKEN") {
-            self.tmdb_access_token = Some(val);
-        }
-
-        // ── tvdb api key ──
-        if let Ok(val) = std::env::var("MARINER_TVDB__API_KEY") {
-            self.tvdb_api_key = Some(val);
-        }
-
         // ── hls ──
         if let Ok(val) = std::env::var("MARINER_HLS__CACHE_DIR") {
             self.hls.cache_dir = PathBuf::from(val);
@@ -821,6 +903,7 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::LibraryType;
     use std::env;
     use std::io::Write;
     use std::sync::{LazyLock, Mutex};
@@ -849,8 +932,8 @@ mod tests {
         "MARINER_LOGGING__FORMAT",
         "MARINER_LOGGING__FILE",
         "MARINER_SUBTITLES__CACHE_DIR",
-        "MARINER_TMDB__ACCESS_TOKEN",
-        "MARINER_TVDB__API_KEY",
+        "MARINER_PROVIDERS__TMDB__KEY",
+        "MARINER_PROVIDERS__TVDB__KEY",
         "MARINER_HLS__CACHE_DIR",
         "MARINER_HLS__SEGMENT_TTL_SECONDS",
         "MARINER_AUTH__SESSION_EXPIRY_HOURS",
@@ -1263,8 +1346,6 @@ port = 9000
             // value so the test catches structural drift.
             let toml = r#"libraries = ["/media/movies", "/media/tv"]
 log_level = "info"
-tmdb_access_token = "eyJtest..."
-tvdb_api_key = "test-key-123"
 
 [server]
 bind_address = "0.0.0.0"
@@ -1297,6 +1378,18 @@ client_id = "test-client-id"
 client_secret = "test-secret"
 redirect_uri = "http://localhost:7797/api/v1/auth/oidc/callback"
 auto_provision = true
+
+[providers.movie]
+match_providers = [{ name = "tmdb", key = "tmdb-key-123" }]
+field_enrichers = [{ name = "wikipedia" }]
+
+[providers.tv]
+match_providers = [{ name = "tvdb", key = "tvdb-key-456" }, { name = "tmdb" }]
+field_enrichers = [{ name = "wikipedia" }]
+
+[providers.music]
+match_providers = [{ name = "musicbrainz" }, { name = "itunes" }]
+field_enrichers = [{ name = "wikipedia" }]
 "#;
             let path = write_config(&dir, "example.toml", toml);
 
@@ -1313,16 +1406,6 @@ auto_provision = true
                 config.log_level,
                 LogLevel::Info,
                 "log_level should come from the top-level key"
-            );
-            assert_eq!(
-                config.tmdb_access_token.as_deref(),
-                Some("eyJtest..."),
-                "tmdb_access_token should come from the top-level key"
-            );
-            assert_eq!(
-                config.tvdb_api_key.as_deref(),
-                Some("test-key-123"),
-                "tvdb_api_key should come from the top-level key"
             );
 
             // [server] fields.
@@ -1411,6 +1494,29 @@ auto_provision = true
                 config.oidc.auto_provision,
                 "oidc.auto_provision should default to true"
             );
+
+            // [providers] fields.
+            let movie = config.providers.effective(&LibraryType::Movie);
+            assert_eq!(movie.match_providers.len(), 1);
+            assert_eq!(movie.match_providers[0].name, "tmdb");
+            assert_eq!(
+                movie.match_providers[0].key.as_deref(),
+                Some("tmdb-key-123")
+            );
+            assert_eq!(movie.field_enrichers.len(), 1);
+            assert_eq!(movie.field_enrichers[0].name, "wikipedia");
+
+            let tv = config.providers.effective(&LibraryType::Tv);
+            assert_eq!(tv.match_providers.len(), 2);
+            assert_eq!(tv.match_providers[0].name, "tvdb");
+            assert_eq!(tv.match_providers[0].key.as_deref(), Some("tvdb-key-456"));
+            assert_eq!(tv.match_providers[1].name, "tmdb");
+            assert!(tv.match_providers[1].key.is_none());
+
+            let music = config.providers.effective(&LibraryType::Music);
+            assert_eq!(music.match_providers.len(), 2);
+            assert_eq!(music.match_providers[0].name, "musicbrainz");
+            assert_eq!(music.match_providers[1].name, "itunes");
         });
     }
 

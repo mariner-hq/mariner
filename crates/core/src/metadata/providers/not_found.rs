@@ -6,7 +6,9 @@
 
 use async_trait::async_trait;
 
-use crate::metadata::{MetadataProvider, ProviderError, ProviderMetadata, ProviderSearchResult};
+use crate::metadata::error::ProviderError;
+use crate::metadata::traits::MatchProvider;
+use crate::metadata::types::{ProviderMetadata, ProviderSearchResult};
 use crate::models::LibraryType;
 
 /// A metadata provider that always returns [`ProviderError::NotFound`].
@@ -25,7 +27,11 @@ impl NotFoundProvider {
 }
 
 #[async_trait]
-impl MetadataProvider for NotFoundProvider {
+impl MatchProvider for NotFoundProvider {
+    fn name(&self) -> &'static str {
+        "not_found"
+    }
+
     async fn search(
         &self,
         _query: &str,
@@ -59,7 +65,7 @@ mod tests {
 
     #[tokio::test]
     async fn not_found_provider_works_through_trait_object() {
-        let p: Box<dyn MetadataProvider> = Box::new(NotFoundProvider::new());
+        let p: Box<dyn MatchProvider> = Box::new(NotFoundProvider::new());
         let err = p.search("test", &LibraryType::Movie).await.unwrap_err();
         assert!(matches!(err, ProviderError::NotFound(_)));
     }

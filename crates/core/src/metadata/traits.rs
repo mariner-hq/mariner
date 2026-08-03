@@ -1,0 +1,78 @@
+//! Provider traits: [`MatchProvider`], [`FieldEnricher`], [`ArtworkFetcher`].
+//!
+//! Each provider implements one or more of these traits. The gateway
+//! dispatches calls to the appropriate trait method based on the operation.
+
+use async_trait::async_trait;
+use std::time::Duration;
+
+use crate::metadata::error::ProviderError;
+use crate::metadata::types::{ArtworkResult, ProviderMetadata, ProviderSearchResult};
+use crate::models::LibraryType;
+
+/// Per-provider rate limit configuration.
+#[derive(Debug, Clone)]
+pub struct RateLimit {
+    /// Maximum number of requests allowed in the window.
+    pub requests: u64,
+    /// The time window for the request limit.
+    pub window: Duration,
+    /// Human-readable source of this limit (e.g. "TMDb API docs").
+    pub source: &'static str,
+}
+
+/// A provider that can search for and fetch metadata for media items.
+#[async_trait]
+pub trait MatchProvider: Send + Sync {
+    /// Human-readable name of this provider (e.g. "TMDb", "MusicBrainz").
+    fn name(&self) -> &'static str;
+
+    /// Search for media matching `query`, scoped to the given `library_type`.
+    async fn search(
+        &self,
+        query: &str,
+        library_type: &LibraryType,
+    ) -> Result<Vec<ProviderSearchResult>, ProviderError>;
+
+    /// Fetch full metadata for the item identified by `provider_id`.
+    async fn fetch_details(&self, provider_id: &str) -> Result<ProviderMetadata, ProviderError>;
+
+    /// Optional rate limit for this provider.
+    fn rate_limit(&self) -> Option<RateLimit> {
+        None
+    }
+}
+
+/// A provider that can enrich existing metadata with additional fields.
+#[async_trait]
+pub trait FieldEnricher: Send + Sync {
+    /// Human-readable name of this provider (e.g. "Wikipedia").
+    fn name(&self) -> &'static str;
+
+    /// Enrich the given `metadata` in-place with additional data.
+    async fn enrich(
+        &self,
+        metadata: &mut ProviderMetadata,
+        library_type: &LibraryType,
+    ) -> Result<(), ProviderError>;
+
+    /// Optional rate limit for this provider.
+    fn rate_limit(&self) -> Option<RateLimit> {
+        None
+    }
+}
+
+/// A provider that can fetch artwork for a matched item.
+#[async_trait]
+pub trait ArtworkFetcher: Send + Sync {
+    /// Human-readable name of this provider (e.g. "Fanart.tv").
+    fn name(&self) -> &'static str;
+
+    /// Fetch artwork images for the item identified by `provider_id`.
+    async fn fetch_artwork(&self, provider_id: &str) -> Result<Vec<ArtworkResult>, ProviderError>;
+
+    /// Optional rate limit for this provider.
+    fn rate_limit(&self) -> Option<RateLimit> {
+        None
+    }
+}

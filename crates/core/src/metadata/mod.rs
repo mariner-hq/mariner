@@ -1,35 +1,40 @@
 //! Metadata provider interface and shared types.
 //!
-//! Per ADR-005, every metadata source implements one common
-//! [`MetadataProvider`] trait. This module defines that trait, along with the
-//! shared result types ([`ProviderSearchResult`], [`ProviderMetadata`]) and
-//! error type ([`ProviderError`]) that all providers share.
+//! Per ADR-005, every metadata source implements one of the provider traits
+//! defined in [`traits`]: [`MatchProvider`], [`FieldEnricher`], or
+//! [`ArtworkFetcher`].
 //!
-//! Real provider implementations:
+//! Provider implementations:
 //!
-//! - [`TmdbProvider`] — The Movie Database (TMDb) v3 API
-//! - [`TvdbProvider`] — TVDb v4 API
-//! - [`MusicBrainzProvider`] — MusicBrainz API v2 (music metadata)
-//! - [`StubProvider`] — canned in-memory data for testing
+//! - [`providers::TmdbProvider`] — The Movie Database (TMDb) v3 API
+//! - [`providers::TvdbProvider`] — TVDb v4 API
+//! - [`providers::MusicBrainzProvider`] — MusicBrainz API v2
+//! - [`providers::ItunesProvider`] — iTunes Search API
+//! - [`providers::WikipediaEnricher`] — Wikipedia/Wikidata field enrichment
+//! - [`providers::StubProvider`] — canned in-memory data for testing
+//! - [`providers::NotFoundProvider`] — always returns NotFound
 
+pub mod error;
+pub mod gateway;
 mod http_client;
-mod musicbrainz;
 mod nfo;
-mod not_found;
-mod provider;
-mod stub;
-mod tmdb;
-mod tvdb;
+mod pacing;
+pub mod providers;
+pub mod traits;
+pub mod types;
 
+pub use error::{GatewayError, ProviderError};
+pub use gateway::Gateway;
 pub use http_client::{build_http_client, HttpClient};
-pub use musicbrainz::MusicBrainzProvider;
 pub use nfo::{export, import, nfo_path_for, NfoError};
-pub use not_found::NotFoundProvider;
-pub use provider::{
-    MetadataProvider, ParseProviderMediaTypeError, ProviderArtistCredit, ProviderCastMember,
-    ProviderCrewMember, ProviderError, ProviderGenre, ProviderMediaType, ProviderMetadata,
-    ProviderSearchResult, ProviderSeason,
+pub use pacing::RateLimiter;
+pub use providers::{
+    ItunesProvider, MusicBrainzProvider, NotFoundProvider, StubProvider, TmdbProvider,
+    TvdbProvider, WikipediaEnricher,
 };
-pub use stub::StubProvider;
-pub use tmdb::TmdbProvider;
-pub use tvdb::TvdbProvider;
+pub use traits::{ArtworkFetcher, FieldEnricher, MatchProvider, RateLimit};
+pub use types::{
+    ArtworkResult, ParseProviderMediaTypeError, ProviderArtistCredit, ProviderCastMember,
+    ProviderCrewMember, ProviderGenre, ProviderId, ProviderKind, ProviderMediaType,
+    ProviderMetadata, ProviderSearchResult, ProviderSeason,
+};
