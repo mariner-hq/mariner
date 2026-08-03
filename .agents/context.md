@@ -4,6 +4,21 @@ Last updated: 2026-08-03
 
 ## Current state
 
+**MAR-038 (2026-08-03): Public API documentation for third-party clients — shipped.**
+Every shipped endpoint is now registered in the `ApiDoc` (utoipa) compile-time
+OpenAPI spec: auth (login/logout/register/me/pin-override/OIDC login+callback),
+users (CRUD + library grants), streaming (direct-play/transcode stream + HLS
+session start + HLS segment serving). Schemas for every request/response body
+are registered. Three new OpenAPI tags: `auth`, `users`, `streaming`.
+
+**Versioning stance:** additive-only within `/api/v1`. New endpoints, new
+optional fields on response objects, and new query parameters are allowed
+without a version bump. Removing or changing the meaning of an existing field
+is a breaking change requiring a new version prefix. The versioning stance and
+auth flow (cookie handling, 401-vs-403 distinction, session lifecycle) are
+documented centrally in `docs/api-getting-started.md` — a worked cold-start
+guide for third-party client authors covering list → browse → stream.
+
 **MAR-036 (2026-08-03): Guest sharing — shipped.** Admin-issued, signed,
 time-limited share tokens scoped to **exactly one library or one media item**;
 revocation is independent of natural expiry. Schema: `share_tokens` (migration
@@ -725,6 +740,16 @@ Three-layer precedence: (1) hardcoded defaults → (2) optional `mariner.toml` �
 | `/api/v1` | `/health` | GET | `routes::health::health_check` | `system` |
 | `/api/v1` | `/openapi.json` | GET | `routes::openapi::serve_spec` | — |
 | `/api/v1` | `/docs` | GET | utoipa-scalar | — |
+| `/api/v1` | `/auth/login` | POST | `routes::auth::login` | `auth` |
+| `/api/v1` | `/auth/logout` | POST | `routes::auth::logout` | `auth` |
+| `/api/v1` | `/auth/register` | POST | `routes::auth::register` | `auth` |
+| `/api/v1` | `/auth/me` | GET | `routes::auth::me` | `auth` |
+| `/api/v1` | `/auth/pin-override` | POST | `routes::auth::pin_override` | `auth` |
+| `/api/v1` | `/auth/oidc/login` | GET | `routes::auth::oidc_login` | `auth` |
+| `/api/v1` | `/auth/oidc/callback` | GET | `routes::auth::oidc_callback` | `auth` |
+| `/api/v1` | `/users` | GET / POST | `routes::users::list/create_user` | `users` |
+| `/api/v1` | `/users/{id}` | GET / PUT / DELETE | `routes::users::get/update/delete_user` | `users` |
+| `/api/v1` | `/users/{id}/libraries` | GET / PUT | `routes::users::get/set_user_libraries` | `users` |
 | `/api/v1` | `/libraries` | GET | `routes::libraries::list_libraries` | `libraries` |
 | `/api/v1` | `/libraries/{id}` | GET | `routes::libraries::get_library` | `libraries` |
 | `/api/v1` | `/libraries/{id}/items` | GET | `routes::libraries::get_library_items` | `libraries` |
@@ -792,7 +817,9 @@ default-constructed subtitle service (main.rs uses it to inject
 `config.subtitles.cache_dir`). **`AppState::with_public_url` sets the
 externally-visible base URL (MAR-035).**
 
-**DTOs** (in `routes/dto.rs`, per ADR-017/019): `HealthResponse`, `LibraryResponse::from_library()`, `GenreResponse::from_genre()`, `GenreSummary` (`{id, name}` — lightweight genre reference for item embedding), `CastSummary` (`{id, person_id, name, character_name, headshot_url, billing_order}`), `CrewSummary` (`{id, person_id, name, job, headshot_url}`), `PersonResponse::from_person()`, `ItemResponse::from_item()` + `with_genres()` + `with_cast()` + `with_crew()` + `with_favorited()` (MAR-022 — `favorited` batch-stamped on every listing), `PaginatedItemsResponse::from_items()`, `CollectionResponse`, `ShowResponse`/`SeasonResponse`/`ShowDetailResponse`/`SeasonDetailResponse` (+ `ShowSummary`), `ArtistResponse`/`AlbumResponse`/`ArtistDetailResponse`/`AlbumDetailResponse` (+ `ArtistSummary`), `TechnicalSummaryResponse`/`TechnicalInfoResponse`/`AudioTrackResponse`/`SubtitleTrackResponse`, `PlaybackStateResponse`, `OverrideResponse`/`ProviderMetadataResponse`/`MetadataDetailResponse`, **`SubtitleResponse`** (MAR-030 — id/media_item_id/language/format/source/forced/is_default/track_index/timestamps; server-side cache paths deliberately not exposed). Handlers call constructors — never hand-roll struct literals.
+**DTOs** (in `routes/dto.rs`, per ADR-017/019): `HealthResponse`, `LibraryResponse::from_library()`, `GenreResponse::from_genre()`, `GenreSummary` (`{id, name}` — lightweight genre reference for item embedding), `CastSummary` (`{id, person_id, name, character_name, headshot_url, billing_order}`), `CrewSummary` (`{id, person_id, name, job, headshot_url}`), `PersonResponse::from_person()`, `ItemResponse::from_item()` + `with_genres()` + `with_cast()` + `with_crew()` + `with_favorited()` (MAR-022 — `favorited` batch-stamped on every listing), `PaginatedItemsResponse::from_items()`, `CollectionResponse`, `ShowResponse`/`SeasonResponse`/`ShowDetailResponse`/`SeasonDetailResponse` (+ `ShowSummary`), `ArtistResponse`/`AlbumResponse`/`ArtistDetailResponse`/`AlbumDetailResponse` (+ `ArtistSummary`), `TechnicalSummaryResponse`/`TechnicalInfoResponse`/`AudioTrackResponse`/`SubtitleTrackResponse`, `PlaybackStateResponse`, `OverrideResponse`/`ProviderMetadataResponse`/`MetadataDetailResponse`, **`SubtitleResponse`** (MAR-030 — id/media_item_id/language/format/source/forced/is_default/track_index/timestamps; server-side cache paths deliberately not exposed), `UserResponse` (MAR-033 — id/username/display_name/is_admin/max_content_rating/timestamps; password hashes never exposed), `ShareTokenResponse`, `GuestShareResponse`.
+
+**Request DTOs** (in route modules, not in `dto.rs`): `LoginRequest`/`RegisterRequest`/`PinOverrideRequest` (auth.rs), `CreateUserRequest`/`UpdateUserRequest`/`SetLibrariesRequest` (users.rs), `SmartPlaylistRequest` (smart_playlists.rs), `CollectionRequest`/`AddCollectionItemRequest`/`ReorderEntry`/`ReorderRequest` (collections.rs), `ApplyOverrideRequest`/`ClearOverrideRequest` (overrides.rs), `PlaybackUpdateRequest` (playback.rs), `CreateShareTokenRequest` (share.rs), `AuthResponse` (auth.rs — user + token), `HlsSessionResponse` (hls.rs — session_id/master_playlist_url/active_tiers).
 
 **Genre embedding in items:** `ItemResponse.genres` is populated via `find_genres_for_items_batch` (one JOIN query per request, no N+1), then mapped to `GenreSummary` during the item loop. The same pattern applies to all item-returning endpoints (libraries, search, genre browse, item detail).
 
@@ -813,9 +840,14 @@ Every handler returns `Result<Json<T>, ApiError>`. `ApiError` has `From` impls f
 | `InvalidCredentials` | 401 | `unauthorized` |
 | `InvalidPin` (MAR-034 — wrong PIN on `/auth/pin-override`) | 401 | `unauthorized` |
 | `PinLocked` (MAR-034 — too many wrong PIN attempts) | 429 | `too_many_requests` |
+| `InsufficientPermissions` (MAR-033 — user lacks required role) | 403 | `forbidden` |
+| `RegistrationClosed` (MAR-032 — first-run-only registration) | 403 | `forbidden` |
+| `ShareTokenNotFound` / `ShareTokenExpired` / `ShareTokenRevoked` (MAR-036) | 401 | `unauthorized` |
+| `ShareTokenScopeMismatch` (MAR-036 — token used outside its scope) | 403 | `forbidden` |
 | `AmbiguousMatch` | 409 | `conflict` |
 | `ProviderFailure` | 502 | `bad_gateway` |
 | `RateLimited` | 429 | `too_many_requests` |
+| `BadRequest` (e.g. path traversal, missing parameter) | 400 | `bad_request` |
 | `DatabaseError`, `FsError`, `Internal` | 500 | `internal_server_error` |
 | `ServiceUnavailable` (2026-08-02 — e.g. enrichment with no providers configured) | 503 | `service_unavailable` |
 | `SubtitleNotFound` (MAR-030) | 404 | `not_found` |

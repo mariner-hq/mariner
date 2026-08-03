@@ -20,6 +20,7 @@ use mariner_core::services::{
 use serde::Serialize;
 use std::path::PathBuf;
 use tokio_util::io::ReaderStream;
+use utoipa::ToSchema;
 
 use crate::error::ApiError;
 use crate::middleware::AuthUser;
@@ -42,8 +43,8 @@ pub fn router() -> Router<crate::AppState> {
 // ---------------------------------------------------------------------------
 
 /// Response body for a newly-created HLS session.
-#[derive(Debug, Serialize)]
-struct HlsSessionResponse {
+#[derive(Debug, Serialize, ToSchema)]
+pub(crate) struct HlsSessionResponse {
     session_id: String,
     master_playlist_url: String,
     active_tiers: Vec<String>,
@@ -68,6 +69,21 @@ impl HlsSessionResponse {
 /// Returns JSON with the session ID and master playlist URL. The ffmpeg
 /// process runs in the background — the client should poll the master
 /// playlist endpoint until it returns 200.
+#[utoipa::path(
+    get,
+    path = "/api/v1/items/{id}/hls",
+    params(
+        ("id" = i64, Path, description = "Media item ID")
+    ),
+    responses(
+        (status = 200, description = "HLS session created", body = HlsSessionResponse),
+        (status = 401, description = "Authentication required"),
+        (status = 404, description = "Item not found or file missing"),
+        (status = 422, description = "Item not viewable or source too low-res for any tier"),
+        (status = 500, description = "Internal server error")
+    ),
+    tag = "streaming"
+)]
 async fn start_hls_session(
     State(hls): State<HlsService>,
     State(stream): State<StreamService>,
@@ -128,6 +144,21 @@ async fn start_hls_session(
 ///
 /// Path is resolved as `{cache_dir}/{session_id}/{*path}`.
 /// Returns appropriate MIME types for `.m3u8` and `.ts` files.
+#[utoipa::path(
+    get,
+    path = "/api/v1/hls/{session_id}/{path}",
+    params(
+        ("session_id" = String, Path, description = "HLS session ID"),
+        ("path" = String, Path, description = "Path to playlist or segment within session dir (may include subdirectories, e.g. `1080p/segment_000.ts`)")
+    ),
+    responses(
+        (status = 200, description = "HLS file served (M3U8 or TS)"),
+        (status = 401, description = "Authentication required"),
+        (status = 404, description = "File not found (session may have expired)"),
+        (status = 500, description = "Internal server error")
+    ),
+    tag = "streaming"
+)]
 async fn serve_hls_file(
     State(hls): State<HlsService>,
     _auth: AuthUser,

@@ -177,6 +177,10 @@ clickable API reference (powered by Scalar).
 > share token itself (unknown/expired/revoked → 401) and serve exactly the
 > token's scope.
 
+**Building a client?** Open `http://127.0.0.1:7797/api/v1/docs` for an
+interactive API browser (Scalar UI), or read the getting-started guide:
+→ **[docs/api-getting-started.md](docs/api-getting-started.md)**
+
 ### Remote access
 
 Mariner supports remote access via reverse proxy (nginx, Caddy) or
