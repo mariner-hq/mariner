@@ -36,7 +36,7 @@ use mariner_core::events::EventBus;
 use mariner_core::services::{
     AuthService, BrowseService, CollectionService, EnrichmentService, FavoriteService,
     GenreService, HlsService, LibraryService, MusicService, OidcService, OverrideService,
-    PersonService, PlaybackService, SearchService, ShowService, SmartPlaylistService,
+    PersonService, PlaybackService, SearchService, ShareService, ShowService, SmartPlaylistService,
     StreamService, SubtitleService, TranscodeService, UserService,
 };
 use sqlx::SqlitePool;
@@ -117,6 +117,13 @@ use utoipa_scalar::{Scalar, Servable};
         routes::enrichment::enrich_item,
         routes::subtitles::list_subtitles,
         routes::subtitles::serve_subtitle,
+        routes::share::create_share_token,
+        routes::share::list_share_tokens,
+        routes::share::revoke_share_token,
+        routes::share::get_share_scope,
+        routes::share::get_share_library_items,
+        routes::share::get_share_item,
+        routes::share::guest_stream,
     ),
     components(
         schemas(
@@ -158,6 +165,9 @@ use utoipa_scalar::{Scalar, Servable};
             routes::overrides::ApplyOverrideRequest,
             routes::overrides::ClearOverrideRequest,
             routes::playback::PlaybackUpdateRequest,
+            routes::share::CreateShareTokenRequest,
+            routes::dto::ShareTokenResponse,
+            routes::dto::GuestShareResponse,
             ErrorBody
         )
     ),
@@ -177,6 +187,8 @@ use utoipa_scalar::{Scalar, Servable};
         (name = "playback", description = "Playback resume state — positions, continue-watching, next-up (MAR-025)"),
         (name = "subtitles", description = "Subtitle tracks — discovery, extraction, and WebVTT serving (MAR-030)"),
         (name = "enrichment", description = "Metadata enrichment — trigger single-item enrichment (MAR-024)"),
+        (name = "share-tokens", description = "Guest share token management — issue, list, and revoke time-limited share links (MAR-036)"),
+        (name = "share", description = "Guest access — token-scoped browse and stream via a share link (MAR-036)"),
     )
 )]
 pub struct ApiDoc;
@@ -220,6 +232,9 @@ pub struct AppState {
     pub auth_service: AuthService,
     /// User account management (MAR-032/033): CRUD, password hashing, library grants.
     pub user_service: UserService,
+    /// Guest sharing (MAR-036): admin-issued, time-limited share tokens scoped
+    /// to one library or one item, plus guest scope resolution.
+    pub share_service: ShareService,
     /// OIDC single sign-on. None when OIDC is not configured.
     pub oidc_service: Option<OidcService>,
     /// Direct-play streaming (MAR-027): item lookup, content-type, range parsing.
@@ -275,6 +290,7 @@ impl AppState {
             playback_service: PlaybackService::new(pool.clone()),
             auth_service: AuthService::with_expiry(pool.clone(), expiry),
             user_service: UserService::new(pool.clone()),
+            share_service: ShareService::new(pool.clone()),
             stream_service: StreamService::new(pool.clone()),
             transcode_service: TranscodeService::with_default_runner(),
             subtitle_service: SubtitleService::new(pool.clone()),
@@ -422,6 +438,12 @@ impl axum::extract::FromRef<AppState> for AuthService {
 impl axum::extract::FromRef<AppState> for UserService {
     fn from_ref(state: &AppState) -> Self {
         state.user_service.clone()
+    }
+}
+
+impl axum::extract::FromRef<AppState> for ShareService {
+    fn from_ref(state: &AppState) -> Self {
+        state.share_service.clone()
     }
 }
 

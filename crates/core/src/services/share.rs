@@ -1,0 +1,694 @@
+//! Guest sharing service — share token lifecycle and guest scope resolution
+//! (MAR-036).
+//!
+//! One business capability (ADR-027): issuing, listing, revoking, and
+//! validating time-limited share tokens scoped to exactly one library or one
+//! media item. Token issuance is admin-gated at the API layer; this service
+//! owns the token lifecycle and the scope rules:
+//!
+//! - **Scope is exactly one library or one item per token** — a library token
+//!   grants read/stream access to every item in that library; an item token
+//!   grants access to exactly that item, never the containing library.
+//! - **Revocation is independent of expiry** — a token dies the moment
+//!   `revoked_at` is set, even when its natural `expires_at` is still in the
+//!   future (the "oops, shared the wrong thing" case).
+//! - **No guest accounts** — tokens carry no user identity; per-user tables
+//!   (`playback_state`, `smart_playlists`, favorites, …) never apply to guest
+//!   access.
+
+use crate::domain::{ItemId, LibraryId, UserId};
+use crate::models::error::ModelError;
+use crate::models::library;
+use crate::models::media_item;
+use crate::models::share_token::{self, NewShareToken, ShareScope, ShareToken};
+use crate::models::{Library, MediaItem};
+use crate::services::ServiceError;
+use crate::util;
+use sqlx::SqlitePool;
+
+/// Floor for explicit token expiry — a token can never be created
+/// already-expired, and sub-minute expiries are too fragile for share links.
+const MIN_EXPIRY_SECONDS: i64 = 60;
+
+/// Guest sharing capability: token lifecycle + guest scope resolution.
+#[derive(Clone)]
+pub struct ShareService {
+    pool: SqlitePool,
+}
+
+impl ShareService {
+    /// Create a share service backed by the given pool.
+    pub fn new(pool: SqlitePool) -> Self {
+        Self { pool }
+    }
+
+    /// Issue a token scoped to a whole library. The library must exist
+    /// (`LibraryNotFound` otherwise). `expires_in_seconds` of `None` issues a
+    /// never-expiring token; `Some(n)` requires `n >= 60`.
+    pub async fn create_library_token(
+        &self,
+        created_by: UserId,
+        library_id: LibraryId,
+        expires_in_seconds: Option<i64>,
+    ) -> Result<ShareToken, ServiceError> {
+        library::find_by_id(&self.pool, library_id).await?;
+        self.create(
+            created_by,
+            ShareScope::Library,
+            Some(library_id),
+            None,
+            expires_in_seconds,
+        )
+        .await
+    }
+
+    /// Issue a token scoped to a single media item. The item must exist
+    /// (`MediaItemNotFound` otherwise). Same expiry rules as
+    /// [`ShareService::create_library_token`].
+    pub async fn create_item_token(
+        &self,
+        created_by: UserId,
+        item_id: ItemId,
+        expires_in_seconds: Option<i64>,
+    ) -> Result<ShareToken, ServiceError> {
+        media_item::find_by_id(&self.pool, item_id).await?;
+        self.create(
+            created_by,
+            ShareScope::Item,
+            None,
+            Some(item_id),
+            expires_in_seconds,
+        )
+        .await
+    }
+
+    /// Shared creation path — validates the expiry, generates a UUID token,
+    /// and persists the row.
+    async fn create(
+        &self,
+        created_by: UserId,
+        scope: ShareScope,
+        library_id: Option<LibraryId>,
+        item_id: Option<ItemId>,
+        expires_in_seconds: Option<i64>,
+    ) -> Result<ShareToken, ServiceError> {
+        let now = util::now_secs()?;
+
+        let expires_at = match expires_in_seconds {
+            Some(secs) if secs < MIN_EXPIRY_SECONDS => {
+                return Err(ModelError::InvalidFieldValue {
+                    field_name: "expires_in_seconds".into(),
+                    message: format!("expiry must be at least {MIN_EXPIRY_SECONDS} seconds"),
+                }
+                .into());
+            }
+            Some(secs) => Some(now + secs),
+            None => None,
+        };
+
+        let token = uuid::Uuid::new_v4().to_string();
+        Ok(share_token::insert(
+            &self.pool,
+            &NewShareToken {
+                token,
+                scope,
+                library_id,
+                item_id,
+                created_by,
+                created_at: now,
+                expires_at,
+            },
+        )
+        .await?)
+    }
+
+    /// List every token issued by the given admin, newest first — including
+    /// revoked and expired ones (the admin's oversight view).
+    pub async fn list_by_creator(
+        &self,
+        created_by: UserId,
+    ) -> Result<Vec<ShareToken>, ServiceError> {
+        Ok(share_token::list_by_creator(&self.pool, created_by).await?)
+    }
+
+    /// Revoke a token immediately — independent of its natural expiry
+    /// (MAR-036 design decision). Idempotent for already-revoked tokens;
+    /// `ShareTokenNotFound` when the token does not exist.
+    pub async fn revoke(&self, token: &str) -> Result<(), ServiceError> {
+        Ok(share_token::revoke(&self.pool, token).await?)
+    }
+
+    /// Validate a token for a guest request. Rejects tokens that do not
+    /// exist (`ShareTokenNotFound`), were revoked (`ShareTokenRevoked`), or
+    /// whose expiry is in the past (`ShareTokenExpired`). The revocation and
+    /// expiry reasons stay distinguishable so the guest UI can tell "this
+    /// link was revoked" apart from "this link expired".
+    pub async fn validate(&self, token: &str) -> Result<ShareToken, ServiceError> {
+        let row = share_token::find_by_token(&self.pool, token)
+            .await?
+            .ok_or_else(|| ModelError::ShareTokenNotFound(token.to_owned()))?;
+
+        if row.revoked_at.is_some() {
+            return Err(ModelError::ShareTokenRevoked(token.to_owned()).into());
+        }
+        if let Some(expires_at) = row.expires_at {
+            if expires_at <= util::now_secs()? {
+                return Err(ModelError::ShareTokenExpired(token.to_owned()).into());
+            }
+        }
+        Ok(row)
+    }
+
+    /// Validate a token and resolve the library it is scoped to. Rejects
+    /// item-scoped tokens with `ShareTokenScopeMismatch` and deleted
+    /// libraries with `LibraryNotFound`.
+    pub async fn resolve_library(
+        &self,
+        token: &str,
+    ) -> Result<(ShareToken, Library), ServiceError> {
+        let token = self.validate(token).await?;
+        let library_id = token
+            .library_id
+            .ok_or(ModelError::ShareTokenScopeMismatch)?;
+        let library = library::find_by_id(&self.pool, library_id).await?;
+        Ok((token, library))
+    }
+
+    /// Validate a token and check that the requested item falls inside its
+    /// scope, **without fetching the item row**. A library token covers items
+    /// whose library matches (resolved via a single-column lookup); an item
+    /// token covers exactly its own item. Anything else is
+    /// `ShareTokenScopeMismatch` (403) — in particular, an item token can
+    /// never be used to browse the containing library (MAR-036 acceptance
+    /// criterion).
+    ///
+    /// Callers that need the item row itself (detail, stream) fetch it after
+    /// this check passes — this method exists so those callers don't pay for
+    /// a bare `media_item::find_by_id` just to scope-check (round-2 review
+    /// finding: `get_share_item` was fetching the row twice). Item existence
+    /// is the caller's concern downstream: `browse_service.get_item` and
+    /// `StreamService::resolve_metadata` both report missing items as 404.
+    pub async fn validate_scope_for_item(
+        &self,
+        token: &str,
+        item_id: ItemId,
+    ) -> Result<ShareToken, ServiceError> {
+        let token = self.validate(token).await?;
+        match token.scope {
+            ShareScope::Item => {
+                if token.item_id != Some(item_id) {
+                    return Err(ModelError::ShareTokenScopeMismatch.into());
+                }
+            }
+            ShareScope::Library => {
+                // Single-column lookup: which library does the item belong
+                // to? 404 semantics for a missing item, then compare.
+                let item_library_id = media_item::find_library_id(&self.pool, item_id).await?;
+                if token.library_id != Some(item_library_id) {
+                    return Err(ModelError::ShareTokenScopeMismatch.into());
+                }
+            }
+        }
+        Ok(token)
+    }
+
+    /// Validate a token and resolve the item it grants access to.
+    ///
+    /// Same scope rules as [`ShareService::validate_scope_for_item`], plus it
+    /// fetches the item row for callers that need it. Prefer
+    /// `validate_scope_for_item` when the item will be fetched again anyway
+    /// (e.g. by an enrichment or stream lookup).
+    pub async fn resolve_item(
+        &self,
+        token: &str,
+        item_id: ItemId,
+    ) -> Result<(ShareToken, MediaItem), ServiceError> {
+        let token = self.validate_scope_for_item(token, item_id).await?;
+        let item = media_item::find_by_id(&self.pool, item_id).await?;
+        Ok((token, item))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::library::{LibraryType, NewLibrary};
+    use crate::models::media_item::NewMediaItem;
+    use crate::services::user::UserService;
+    use crate::test_support;
+
+    /// Seed an admin, a library with two items, and a second library with one
+    /// item. Returns `(admin_id, lib_a, item_a1, item_a2, lib_b, item_b)`.
+    async fn setup(
+        pool: &sqlx::SqlitePool,
+    ) -> (UserId, LibraryId, ItemId, ItemId, LibraryId, ItemId) {
+        let admin = UserService::new(pool.clone())
+            .register_first_admin("admin", "hunter22", None)
+            .await
+            .expect("register admin");
+
+        let t = test_support::now_secs();
+        let lib_a = library::insert(
+            pool,
+            &NewLibrary {
+                name: "A".into(),
+                r#type: LibraryType::Movie,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert lib A");
+
+        async fn insert_item(
+            pool: &sqlx::SqlitePool,
+            path: &str,
+            lib: LibraryId,
+            t: i64,
+        ) -> MediaItem {
+            let item = NewMediaItem::builder()
+                .library_id(lib)
+                .path(path.to_owned())
+                .size(1024)
+                .mtime(t)
+                .created_at(t)
+                .updated_at(t)
+                .build()
+                .expect("valid NewMediaItem");
+            media_item::insert(pool, &item).await.expect("insert item")
+        }
+
+        let item_a1 = insert_item(pool, "/media/a1.mp4", lib_a.id, t).await;
+        let item_a2 = insert_item(pool, "/media/a2.mp4", lib_a.id, t).await;
+
+        let lib_b = library::insert(
+            pool,
+            &NewLibrary {
+                name: "B".into(),
+                r#type: LibraryType::Movie,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert lib B");
+        let item_b = insert_item(pool, "/media/b1.mp4", lib_b.id, t).await;
+
+        (
+            admin.id, lib_a.id, item_a1.id, item_a2.id, lib_b.id, item_b.id,
+        )
+    }
+
+    #[tokio::test]
+    async fn library_token_validates_and_resolves() {
+        let pool = test_support::test_pool().await;
+        let (admin, lib_a, _, _, _, _) = setup(&pool).await;
+        let svc = ShareService::new(pool);
+
+        let token = svc
+            .create_library_token(admin, lib_a, None)
+            .await
+            .expect("create library token");
+        assert_eq!(token.scope, ShareScope::Library);
+        assert_eq!(token.library_id, Some(lib_a));
+        assert_eq!(token.expires_at, None, "no expiry by default");
+
+        let (validated, library) = svc.resolve_library(&token.token).await.expect("resolve");
+        assert_eq!(validated.token, token.token);
+        assert_eq!(library.id, lib_a);
+    }
+
+    #[tokio::test]
+    async fn item_token_validates_and_resolves_only_its_item() {
+        let pool = test_support::test_pool().await;
+        let (admin, _, item_a1, item_a2, _, _) = setup(&pool).await;
+        let svc = ShareService::new(pool);
+
+        let token = svc
+            .create_item_token(admin, item_a1, None)
+            .await
+            .expect("create item token");
+        assert_eq!(token.scope, ShareScope::Item);
+        assert_eq!(token.item_id, Some(item_a1));
+
+        // The scoped item resolves.
+        let (_, item) = svc
+            .resolve_item(&token.token, item_a1)
+            .await
+            .expect("scoped item resolves");
+        assert_eq!(item.id, item_a1);
+
+        // Another item in the same library is out of scope.
+        let err = svc
+            .resolve_item(&token.token, item_a2)
+            .await
+            .expect_err("other item must be out of scope");
+        assert!(
+            matches!(
+                err,
+                ServiceError::Repository(ModelError::ShareTokenScopeMismatch)
+            ),
+            "expected ShareTokenScopeMismatch, got {err:?}"
+        );
+
+        // An item-scoped token cannot browse the containing library.
+        let err = svc
+            .resolve_library(&token.token)
+            .await
+            .expect_err("item token must not resolve a library");
+        assert!(
+            matches!(
+                err,
+                ServiceError::Repository(ModelError::ShareTokenScopeMismatch)
+            ),
+            "expected ShareTokenScopeMismatch, got {err:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn validate_scope_for_item_library_token_covers_its_library() {
+        let pool = test_support::test_pool().await;
+        let (admin, lib_a, item_a1, _, _, _) = setup(&pool).await;
+        let svc = ShareService::new(pool);
+
+        let token = svc
+            .create_library_token(admin, lib_a, None)
+            .await
+            .expect("create library token");
+        svc.validate_scope_for_item(&token.token, item_a1)
+            .await
+            .expect("item in the shared library is in scope");
+    }
+
+    #[tokio::test]
+    async fn validate_scope_for_item_library_token_rejects_other_library() {
+        let pool = test_support::test_pool().await;
+        let (admin, lib_a, _, _, _, item_b) = setup(&pool).await;
+        let svc = ShareService::new(pool);
+
+        let token = svc
+            .create_library_token(admin, lib_a, None)
+            .await
+            .expect("create library token");
+        let err = svc
+            .validate_scope_for_item(&token.token, item_b)
+            .await
+            .expect_err("item in another library must be out of scope");
+        assert!(matches!(
+            err,
+            ServiceError::Repository(ModelError::ShareTokenScopeMismatch)
+        ));
+    }
+
+    #[tokio::test]
+    async fn validate_scope_for_item_library_token_missing_item_is_not_found() {
+        let pool = test_support::test_pool().await;
+        let (admin, lib_a, _, _, _, _) = setup(&pool).await;
+        let svc = ShareService::new(pool);
+
+        let token = svc
+            .create_library_token(admin, lib_a, None)
+            .await
+            .expect("create library token");
+        let err = svc
+            .validate_scope_for_item(&token.token, ItemId(99999))
+            .await
+            .expect_err("missing item must be 404, not 403");
+        assert!(matches!(
+            err,
+            ServiceError::Repository(ModelError::MediaItemNotFound(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn validate_scope_for_item_item_token_covers_only_its_item() {
+        let pool = test_support::test_pool().await;
+        let (admin, _, item_a1, item_a2, _, _) = setup(&pool).await;
+        let svc = ShareService::new(pool);
+
+        let token = svc
+            .create_item_token(admin, item_a1, None)
+            .await
+            .expect("create item token");
+        svc.validate_scope_for_item(&token.token, item_a1)
+            .await
+            .expect("the token's own item is in scope");
+
+        let err = svc
+            .validate_scope_for_item(&token.token, item_a2)
+            .await
+            .expect_err("another item must be out of scope");
+        assert!(matches!(
+            err,
+            ServiceError::Repository(ModelError::ShareTokenScopeMismatch)
+        ));
+    }
+
+    #[tokio::test]
+    async fn validate_scope_for_item_item_token_passes_for_soft_deleted_item() {
+        // The scope check compares ids only — it deliberately does not fetch
+        // the item row. A soft-deleted item (`missing_since`, scanner-set)
+        // still passes scope validation; missing-ness is the caller's
+        // downstream concern (browse detail ignores it, streaming rejects it
+        // via `resolve_metadata`'s FileMissing). Hard deletion of a
+        // token-pinned item is impossible — the scope FK is ON DELETE
+        // RESTRICT.
+        let pool = test_support::test_pool().await;
+        let (admin, _, item_a1, _, _, _) = setup(&pool).await;
+        let svc = ShareService::new(pool.clone());
+
+        let token = svc
+            .create_item_token(admin, item_a1, None)
+            .await
+            .expect("create item token");
+        media_item::mark_missing(&pool, item_a1, test_support::now_secs())
+            .await
+            .expect("soft-delete the item");
+        svc.validate_scope_for_item(&token.token, item_a1)
+            .await
+            .expect("scope check is id-only and does not reject soft-deleted items");
+    }
+
+    #[tokio::test]
+    async fn library_token_does_not_cover_other_libraries() {
+        let pool = test_support::test_pool().await;
+        let (admin, lib_a, _, _, lib_b, item_b) = setup(&pool).await;
+        let svc = ShareService::new(pool);
+
+        let token = svc
+            .create_library_token(admin, lib_a, None)
+            .await
+            .expect("create library token");
+
+        let err = svc
+            .resolve_item(&token.token, item_b)
+            .await
+            .expect_err("item in another library must be out of scope");
+        assert!(matches!(
+            err,
+            ServiceError::Repository(ModelError::ShareTokenScopeMismatch)
+        ));
+        assert_ne!(token.library_id, Some(lib_b));
+    }
+
+    #[tokio::test]
+    async fn expired_token_is_rejected() {
+        let pool = test_support::test_pool().await;
+        let (admin, lib_a, _, _, _, _) = setup(&pool).await;
+        let svc = ShareService::new(pool.clone());
+
+        // Insert a token whose expiry is already in the past (repo-level
+        // insert bypasses the service's floor — the service decides validity
+        // at validate() time).
+        let now = test_support::now_secs();
+        let expired = share_token::insert(
+            &pool,
+            &NewShareToken {
+                token: uuid::Uuid::new_v4().to_string(),
+                scope: ShareScope::Library,
+                library_id: Some(lib_a),
+                item_id: None,
+                created_by: admin,
+                created_at: now - 1000,
+                expires_at: Some(now - 1),
+            },
+        )
+        .await
+        .expect("insert expired token");
+
+        let err = svc
+            .validate(&expired.token)
+            .await
+            .expect_err("expired token must be rejected");
+        assert!(
+            matches!(
+                err,
+                ServiceError::Repository(ModelError::ShareTokenExpired(_))
+            ),
+            "expected ShareTokenExpired, got {err:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn revoked_but_not_expired_token_is_rejected() {
+        let pool = test_support::test_pool().await;
+        let (admin, lib_a, _, _, _, _) = setup(&pool).await;
+        let svc = ShareService::new(pool);
+
+        // Never-expiring token (expires_at NULL) — only revocation can kill it.
+        let token = svc
+            .create_library_token(admin, lib_a, None)
+            .await
+            .expect("create token");
+        assert_eq!(token.expires_at, None);
+
+        svc.revoke(&token.token).await.expect("revoke");
+
+        let err = svc
+            .validate(&token.token)
+            .await
+            .expect_err("revoked token must be rejected immediately");
+        assert!(
+            matches!(
+                err,
+                ServiceError::Repository(ModelError::ShareTokenRevoked(_))
+            ),
+            "expected ShareTokenRevoked, got {err:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn unknown_token_is_rejected_as_not_found() {
+        let pool = test_support::test_pool().await;
+        let svc = ShareService::new(pool);
+
+        let err = svc
+            .validate("not-a-real-token")
+            .await
+            .expect_err("unknown token must be rejected");
+        assert!(
+            matches!(
+                err,
+                ServiceError::Repository(ModelError::ShareTokenNotFound(_))
+            ),
+            "expected ShareTokenNotFound, got {err:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn revoke_is_idempotent_and_rejects_unknown_tokens() {
+        let pool = test_support::test_pool().await;
+        let (admin, lib_a, _, _, _, _) = setup(&pool).await;
+        let svc = ShareService::new(pool);
+
+        let token = svc
+            .create_library_token(admin, lib_a, None)
+            .await
+            .expect("create token");
+        svc.revoke(&token.token).await.expect("first revoke");
+        svc.revoke(&token.token)
+            .await
+            .expect("second revoke is idempotent");
+
+        let err = svc
+            .revoke("no-such-token")
+            .await
+            .expect_err("unknown token");
+        assert!(matches!(
+            err,
+            ServiceError::Repository(ModelError::ShareTokenNotFound(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn create_token_validates_target_exists() {
+        let pool = test_support::test_pool().await;
+        let (admin, _, _, _, _, _) = setup(&pool).await;
+        let svc = ShareService::new(pool);
+
+        let err = svc
+            .create_library_token(admin, LibraryId(99999), None)
+            .await
+            .expect_err("missing library");
+        assert!(matches!(
+            err,
+            ServiceError::Repository(ModelError::LibraryNotFound(_))
+        ));
+
+        let err = svc
+            .create_item_token(admin, ItemId(99999), None)
+            .await
+            .expect_err("missing item");
+        assert!(matches!(
+            err,
+            ServiceError::Repository(ModelError::MediaItemNotFound(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn create_token_rejects_too_short_expiry() {
+        let pool = test_support::test_pool().await;
+        let (admin, lib_a, _, _, _, _) = setup(&pool).await;
+        let svc = ShareService::new(pool);
+
+        let err = svc
+            .create_library_token(admin, lib_a, Some(10))
+            .await
+            .expect_err("sub-minute expiry must be rejected");
+        assert!(matches!(
+            err,
+            ServiceError::Repository(ModelError::InvalidFieldValue { .. })
+        ));
+    }
+
+    #[tokio::test]
+    async fn list_by_creator_shows_revoked_and_expired_tokens() {
+        let pool = test_support::test_pool().await;
+        let (admin, lib_a, _, _, _, _) = setup(&pool).await;
+        let svc = ShareService::new(pool);
+
+        let active = svc
+            .create_library_token(admin, lib_a, None)
+            .await
+            .expect("active token");
+        let revoked = svc
+            .create_library_token(admin, lib_a, None)
+            .await
+            .expect("revocable token");
+        svc.revoke(&revoked.token).await.expect("revoke");
+
+        let tokens = svc.list_by_creator(admin).await.expect("list");
+        assert_eq!(tokens.len(), 2);
+        assert!(
+            tokens
+                .iter()
+                .any(|t| t.token == active.token && t.revoked_at.is_none()),
+            "active token should be listed as active"
+        );
+        assert!(
+            tokens
+                .iter()
+                .any(|t| t.token == revoked.token && t.revoked_at.is_some()),
+            "revoked token should still be listed, flagged revoked"
+        );
+    }
+
+    #[tokio::test]
+    async fn explicit_expiry_lands_in_the_future() {
+        let pool = test_support::test_pool().await;
+        let (admin, lib_a, _, _, _, _) = setup(&pool).await;
+        let svc = ShareService::new(pool);
+
+        let now = test_support::now_secs();
+        let token = svc
+            .create_library_token(admin, lib_a, Some(3600))
+            .await
+            .expect("create with expiry");
+        let expires_at = token.expires_at.expect("expires_at set");
+        assert!(
+            expires_at >= now + 3600,
+            "expires_at should be now + 3600, got {expires_at}"
+        );
+        svc.validate(&token.token).await.expect("still valid");
+    }
+}

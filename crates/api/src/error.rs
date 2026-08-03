@@ -195,6 +195,15 @@ impl IntoResponse for ApiError {
                 ModelError::InvalidCredentials | ModelError::InvalidPin => {
                     (StatusCode::UNAUTHORIZED, "unauthorized")
                 }
+                // Invalid share tokens (MAR-036) — unknown, expired, and
+                // revoked are all rejected as unauthorized with distinct
+                // messages so the guest UI can tell the cases apart.
+                ModelError::ShareTokenNotFound(_)
+                | ModelError::ShareTokenExpired(_)
+                | ModelError::ShareTokenRevoked(_) => (StatusCode::UNAUTHORIZED, "unauthorized"),
+                // A valid token used outside its scope (e.g. an item token
+                // browsing the containing library) is a permissions problem.
+                ModelError::ShareTokenScopeMismatch => (StatusCode::FORBIDDEN, "forbidden"),
                 ModelError::PinLocked { .. } => {
                     (StatusCode::TOO_MANY_REQUESTS, "too_many_requests")
                 }

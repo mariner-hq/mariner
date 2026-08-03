@@ -16,6 +16,8 @@ Status log:
 
 - **2026-08-02** — all of §2 shipped (33 endpoints). Sub-router convention
   adopted (see §6).
+- **2026-08-03** — guest sharing shipped (MAR-036, §2.11): admin share-token
+  management + token-scoped guest browse/stream.
 
 ---
 
@@ -148,7 +150,27 @@ extracted and SRT/ASS converted on first request, then cached
 
 ---
 
-## 3. Past-feature gaps — 🔮 deferred, with dependency notes
+## 2.11 Guest sharing (MAR-036) — ✅ shipped 2026-08-03
+
+Admin issues signed, time-limited share tokens scoped to **exactly one
+library or one item**; guests consume them through unauthenticated routes that
+validate the token on every request and serve nothing outside its scope.
+
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/share-tokens` | admin: list own tokens (incl. revoked/expired, newest first) |
+| POST | `/share-tokens` | admin: issue token `{scope_type: library\|item, scope_id, expires_in_seconds?}` (≥60 s or null = never) |
+| DELETE | `/share-tokens/{token}` | admin: revoke immediately — independent of natural expiry |
+| GET | `/share/{token}` | guest: resolve scope (library w/ count or item) — 401 unknown/expired/revoked |
+| GET | `/share/{token}/items` | guest: paginated library items — **item tokens get 403** (cannot browse the containing library) |
+| GET | `/share/{token}/items/{id}` | guest: item detail — 403 outside scope |
+| GET/HEAD | `/share/{token}/items/{id}/stream` | guest: direct play + optional transcode profile — no playback session (MAR-036) |
+
+Guests never get an account, no playback state, and no per-user features.
+Remaining: a guest landing page UI (MAR-061) and HLS/subtitles for guests
+(deferred).
+
+---
 
 | Endpoint(s) | Task | Depends on |
 |---|---|---|
@@ -162,7 +184,7 @@ extracted and SRT/ASS converted on first request, then cached
 | `POST /items/bulk` | MAR-090 | MAR-090 backlog task (batch repo functions already exist). |
 | `GET /items` flat listing, `/items/random`, `/home` rows, calendar, what's-new | MAR-064/067/070/072/093 | Home-surface backlog tasks; the batch enrichment path they need exists. |
 | Webhooks, activity feed, presence, party sessions, SSE `/events` | MAR-051/052/076/086 | Push infrastructure: a single SSE bridge over the existing `EventBus` — currently only `LoggingSubscriber` is registered. |
-| Shares / guest tokens, public pages | MAR-037/062/087/092 | MAR-034 admin role to gate token issuance; token model is new. |
+| Shares / guest tokens, public pages | MAR-061/087/092 | **Guest-token backend is shipped (MAR-036, §2.11)**. Remaining: a zero-setup guest share landing page UI (MAR-061) and public library pages (MAR-091). |
 | Watch-time stats, screen-time, bandwidth caps, settings | MAR-085/091/096/099 | MAR-034 users; per-user settings surface. |
 | Sync (cross-server), import (Plex/Jellyfin), backups, migrate, health-check, schedule | MAR-050/075/079/089/094/097 | Distinct backlog features; several need new tables/columns. |
 | Live TV / DVR | MAR-055 | Explicitly v2; tuner + EPG model is entirely new. |
@@ -182,7 +204,7 @@ The full per-feature analysis lives in the MAR-027→100 task list and the
   `/items/{id}/trickplay/*`, `/items/{id}/chapters`.
 - **Auth / users / parental / devices** (MAR-033/034/035/058/098):
   `/auth/*`, `/users*`, `/devices*` — see §3.
-- **Guest sharing** (MAR-037/062): `/shares*`, `/share/{token}*`.
+- **Guest sharing** (MAR-036 **shipped** — §2.11): `/share-tokens*` (admin), `/share/{token}*` (guest browse/stream). Landing-page UI is MAR-061.
 - **Provider gateway** (MAR-038): `GET /system/metadata-providers`.
 - **Home surfaces** (MAR-064/067/070/093): `GET /home`, `/items/random`,
   `/home/on-this-day`, user home-row config.

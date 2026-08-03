@@ -27,6 +27,7 @@ pub mod pagination;
 pub mod people;
 pub mod playback;
 pub mod search;
+pub mod share;
 pub mod shows;
 pub mod smart_playlists;
 pub mod stream;
@@ -51,6 +52,7 @@ pub fn router() -> Router<crate::AppState> {
         .merge(genres::router())
         .merge(people::router())
         .merge(search::router())
+        .merge(share::router())
         .merge(smart_playlists::router())
         .merge(stream::router())
         .merge(subtitles::router())

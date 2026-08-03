@@ -127,4 +127,23 @@ pub enum ModelError {
     /// client should wait before retrying.
     #[error("too many incorrect PIN attempts; try again in {retry_after_seconds} seconds")]
     PinLocked { retry_after_seconds: i64 },
+
+    /// A guest share token (MAR-036) that does not exist.
+    #[error("share token not found: {0}")]
+    ShareTokenNotFound(String),
+
+    /// A guest share token (MAR-036) whose expiry timestamp is in the past.
+    #[error("share token has expired: {0}")]
+    ShareTokenExpired(String),
+
+    /// A guest share token (MAR-036) that was revoked by an admin — rejected
+    /// even though its natural expiry may still be in the future.
+    #[error("share token has been revoked: {0}")]
+    ShareTokenRevoked(String),
+
+    /// A valid guest share token (MAR-036) was used outside its scope — e.g.
+    /// an item-scoped token used to browse the containing library, or a
+    /// library-scoped token used to read an item from a different library.
+    #[error("share token does not cover this scope")]
+    ShareTokenScopeMismatch,
 }

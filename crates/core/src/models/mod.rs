@@ -17,6 +17,7 @@ pub mod metadata_override;
 pub mod person;
 pub mod playback_state;
 pub mod session;
+pub mod share_token;
 pub mod smart_playlist;
 pub mod subtitle;
 pub mod technical_info;
@@ -47,6 +48,7 @@ pub use person::{
 };
 pub use playback_state::{PlaybackState, UpsertPlaybackState};
 pub use session::{NewSession, Session};
+pub use share_token::{NewShareToken, ShareScope, ShareToken};
 pub use smart_playlist::{
     ComparisonOperator, EqualityOperator, GenreOperator, SmartPlaylist, SmartPlaylistRule,
     SmartPlaylistSort,
