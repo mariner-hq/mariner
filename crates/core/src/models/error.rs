@@ -67,6 +67,10 @@ pub enum ModelError {
     #[error("subtitle track not found: {0}")]
     SubtitleNotFound(String),
 
+    /// Trickplay thumbnail data for the given media item has not been generated.
+    #[error("trickplay data not found for item: {0}")]
+    TrickplayNotFound(i64),
+
     /// The provided library type string is invalid.
     #[error("invalid library type: {0}")]
     InvalidLibraryType(String),

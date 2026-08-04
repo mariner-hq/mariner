@@ -360,6 +360,24 @@ erDiagram
     MEDIA_ITEMS ||--o{ MEDIA_SUBTITLE_TRACKS : "ON DELETE CASCADE"
     MEDIA_ITEMS ||--o{ SUBTITLES : "ON DELETE CASCADE"
 
+    TRICKPLAY_DATA {
+        INTEGER id PK
+        INTEGER media_item_id FK "1:1, unique"
+        INTEGER frame_count
+        INTEGER interval_seconds
+        INTEGER thumb_width
+        INTEGER thumb_height
+        INTEGER tile_columns
+        INTEGER tile_rows
+        TEXT sprite_path
+        TEXT manifest_json "inline JSON array"
+        INTEGER source_mtime "freshness guard"
+        INTEGER created_at
+        INTEGER updated_at
+    }
+
+    MEDIA_ITEMS ||--o| TRICKPLAY_DATA : "ON DELETE CASCADE, 1:1"
+
     SHARE_TOKENS {
         TEXT token PK "UUID v4, unguessable"
         TEXT scope_type "library | item (CHECK)"
@@ -401,6 +419,7 @@ erDiagram
 - **Cast & crew (MAR-020):** `people`, `media_item_cast`, and `media_item_crew` tables. CASCADE on both FK sides in join tables -- same deliberate exception pattern as MAR-016/MAR-019. No UNIQUE on `people.name` -- different actors can share names (dedup via provider_id). Same person can play multiple characters (different character_name rows) and hold multiple crew roles (different job rows) on the same item. Cast/crew attach at the `media_item_id` level uniformly, same convention as genres.
 - **Technical probing (MAR-021):** `media_technical_info` (1:1 with `media_items`) plus `media_audio_tracks`/`media_subtitle_tracks` hold ffprobe probe results -- file-level summary fields (container, primary video/audio codec, resolution, fractional duration) and one row per audio/subtitle stream, stored relationally so track queries don't require JSON deserialization. CASCADE on all three FKs -- probe data is derived from the file and meaningless without it (same exception pattern as MAR-016/019/020). Re-probing upserts the summary row and replaces track rows -- never duplicates. Summary/track columns are nullable (music has no video stream; ffprobe may omit fields). **Probing is not inline with scanning** -- it runs as a step of MAR-024's enrichment pipeline, keeping the fast local scan (MAR-004/005) untouched. **Probing is decoupled from metadata success (2026-08-01):** `enrich_library` probes every processed item regardless of whether provider metadata succeeded -- ffprobe is local and a metadata miss must not leave an item unprobed. The probe runner is injectable (`ProbeRunner` trait, default `FfprobeRunner`); probe outcomes are counted in `EnrichmentReport` (`items_probed` / `probe_failed`). A probe-if-missing guard skips unchanged files (stored probe `updated_at` ≥ file `mtime`), so bulk re-runs do not re-spawn ffprobe per item.
 - **Subtitles (MAR-030):** `subtitles` holds one row per servable subtitle track -- embedded streams (probed via ffprobe, with `forced`/`is_default` from the stream disposition) and co-located sidecar files (`.srt`/`.ass`/`.vtt` matching the media stem, optional language suffix like `Movie.en.srt`, optional `forced` marker). CASCADE on the FK -- a track row is derived from a specific file. **Discovery, extraction, and conversion are all on-demand** (first `GET /items/{id}/subtitles` triggers discovery, cached in the table; first serve extracts embedded tracks and converts SRT/ASS → WebVTT via ffmpeg, cached under `subtitles.cache_dir` -- default `./data/subtitles`, never in the media directory) -- kept out of scanning/enrichment for the same reason as probing: most tracks are never requested. Native-VTT sources pass through without invoking ffmpeg. `format` stores the normalized name (`srt`/`ass`/`vtt`) or the raw codec for non-convertible formats (`hdmv_pgs_subtitle` bitmap subs -- listed but rejected at serve time with 422). Sidecar language parsing is best-effort (full ISO 639-1 two-letter + curated common three-letter codes, lowercased; unrecognized suffixes store `NULL`, never a guess). **ASS styling is lossy-converted** to plain WebVTT cues -- a documented v1 limitation.
+- **Trickplay thumbnails (MAR-044):** `trickplay_data` holds one row per media item (1:1) -- the sprite sheet JPEG path (relative to the configured `[trickplay] cache_dir`) and an inline JSON manifest mapping frame timestamp to grid position. CASCADE on the FK -- sprite data is derived from the file and meaningless without it. **Generation runs during enrichment, not on-demand** -- a deliberate divergence from the MAR-021/030 on-demand pattern (rationale: near-100% eventual use; first-seek stall is worse UX than a slightly longer enrichment pass). The freshness guard compares `source_mtime` against the source file's mtime, same pattern as probing. Generation reads `duration_seconds` from `media_technical_info` (must be probed first), computes frame count and grid layout, then spawns ffmpeg with the `fps` + `scale` + `tile` filter. The manifest is built mathematically from the generation parameters -- no separate manifest file. Configurable via `[trickplay]`: `cache_dir`, `interval_seconds` (default 10), `thumb_width`/`thumb_height` (320×180), `tile_columns` (10). Served via `GET /items/:id/trickplay` (manifest JSON) and `GET /items/:id/trickplay/sprite.jpg` (JPEG sprite with 24h cache). 404 when not generated, 503 when the service is not configured.
 
 ---
 
@@ -611,6 +630,23 @@ Key architectural decisions:
   metadata and probe phases can be measured separately). `ProbeBatchProgress`
   domain events (ADR-025) give subscribers live visibility into the
   otherwise-silent probe phase.
+- **Trickplay sprite generation (MAR-044):** `enrich_library` runs a
+  third phase after probing: trickplay sprite sheet generation via ffmpeg.
+  Trickplay runs **during enrichment, not on-demand** — a deliberate
+  divergence from the probe/subtitle on-demand-then-cache pattern
+  (rationale: near-100% eventual use; the visible seek-bar stall on first
+  seek is worse UX than a longer enrichment pass). Generation reads
+  `duration_seconds` from `media_technical_info` (must be probed first),
+  spawns ffmpeg with the `fps` + `scale` + `tile` filter to produce a JPEG
+  sprite sheet, and stores the result in `trickplay_data` with an inline
+  JSON manifest. A freshness guard compares source mtime against the stored
+  `source_mtime` — unchanged files skip generation on re-runs. Generation
+  gated by a `Semaphore(2)` inside `TrickplayService` (CPU+disk intensive)
+  and launched via async `tokio::process::Command` (ADR-016 compliant). When configured, the trickplay
+  service is injected into both `AppState` (for the API serve endpoints) and
+  `EnrichmentService` (for the generation phase). `EnrichmentReport` gains
+  `items_trickplay_generated` / `trickplay_failed` / `trickplay_failures` /
+  `trickplay_elapsed`.
 - **Batch write optimisation (2026-08-01):** Genre, cast, and crew write helpers
   use batch repository operations (`find_by_names`, `insert_batch`,
   `tag_items_batch`, `credit_as_cast_batch`, `credit_as_crew_batch`) via

@@ -49,13 +49,13 @@ already uses consistently.
 
 ### Acceptance criteria
 
-- [ ] Standard build/lint/fmt gate passes
-- [ ] Named tests: sprite generation produces the expected frame count
+- [x] Standard build/lint/fmt gate passes
+- [x] Named tests: sprite generation produces the expected frame count
       for a known-duration test file, manifest correctly maps timestamp
       to sprite position, an item without generated trickplay data
       returns a clean 404 rather than erroring, freshness/re-generation
       respects the same probe-if-missing guard pattern as MAR-021
-- [ ] `.agents/context.md` updated with the during-enrichment decision
+- [x] `.agents/context.md` updated with the during-enrichment decision
       and rationale (explicitly noting the divergence from the
       on-demand pattern)
 

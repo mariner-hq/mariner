@@ -37,7 +37,7 @@ use mariner_core::services::{
     AuthService, BrowseService, CollectionService, EnrichmentService, FavoriteService,
     GenreService, HlsService, LibraryService, MusicService, OidcService, OverrideService,
     PersonService, PlaybackService, SearchService, ShareService, ShowService, SmartPlaylistService,
-    StreamService, SubtitleService, TranscodeService, UserService,
+    StreamService, SubtitleService, TranscodeService, TrickplayService, UserService,
 };
 use sqlx::SqlitePool;
 use std::net::{IpAddr, SocketAddr};
@@ -117,6 +117,8 @@ use utoipa_scalar::{Scalar, Servable};
         routes::enrichment::enrich_item,
         routes::subtitles::list_subtitles,
         routes::subtitles::serve_subtitle,
+        routes::trickplay::get_trickplay_manifest,
+        routes::trickplay::get_trickplay_sprite,
         routes::stream::stream_item,
         routes::hls::start_hls_session,
         routes::hls::serve_hls_file,
@@ -174,6 +176,7 @@ use utoipa_scalar::{Scalar, Servable};
             routes::dto::ProviderMetadataResponse,
             routes::dto::MetadataDetailResponse,
             routes::dto::SubtitleResponse,
+            routes::dto::TrickplayManifestResponse,
             routes::dto::UserResponse,
             routes::dto::ShareTokenResponse,
             routes::dto::GuestShareResponse,
@@ -276,6 +279,10 @@ pub struct AppState {
     pub hls_service: HlsService,
     /// Metadata enrichment (MAR-024). Optional — set via [`AppState::with_enrichment`].
     pub enrichment_service: Option<EnrichmentService>,
+    /// Trickplay thumbnail generation (MAR-044). Optional — set via
+    /// [`AppState::with_trickplay`]. When set, enrichment also generates
+    /// trickplay sprite sheets.
+    pub trickplay_service: Option<TrickplayService>,
     /// In-process domain-event bus. Subscribers are registered in
     /// [`AppState::new`] — today that is the logging subscriber; future
     /// subscribers (search index, websockets, …) register here too.
@@ -325,6 +332,7 @@ impl AppState {
             subtitle_service: SubtitleService::new(pool.clone()),
             hls_service: HlsService::new(std::path::PathBuf::from("./data/hls"), 3600),
             enrichment_service: None,
+            trickplay_service: None,
             oidc_service: None,
             events,
             public_url: None,
@@ -335,6 +343,13 @@ impl AppState {
     /// providers are constructed from config.
     pub fn with_enrichment(mut self, service: EnrichmentService) -> Self {
         self.enrichment_service = Some(service);
+        self
+    }
+
+    /// Attach a trickplay service (MAR-044) — called from `main.rs` after
+    /// the runner is constructed from config.
+    pub fn with_trickplay(mut self, service: TrickplayService) -> Self {
+        self.trickplay_service = Some(service);
         self
     }
 
@@ -491,6 +506,12 @@ impl axum::extract::FromRef<AppState> for Option<EnrichmentService> {
 impl axum::extract::FromRef<AppState> for Option<OidcService> {
     fn from_ref(state: &AppState) -> Self {
         state.oidc_service.clone()
+    }
+}
+
+impl axum::extract::FromRef<AppState> for Option<TrickplayService> {
+    fn from_ref(state: &AppState) -> Self {
+        state.trickplay_service.clone()
     }
 }
 

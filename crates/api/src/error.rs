@@ -13,7 +13,9 @@ use mariner_core::metadata::{GatewayError, ProviderError};
 use mariner_core::models::ModelError;
 use mariner_core::scanner::ScanError;
 use mariner_core::services::transcode::TranscodeServiceError;
-use mariner_core::services::{HlsServiceError, ServiceError, StreamError, SubtitleServiceError};
+use mariner_core::services::{
+    HlsServiceError, ServiceError, StreamError, SubtitleServiceError, TrickplayServiceError,
+};
 use mariner_core::transcode::TranscodeError;
 use serde::Serialize;
 use thiserror::Error;
@@ -172,6 +174,25 @@ impl From<HlsServiceError> for ApiError {
     }
 }
 
+impl From<TrickplayServiceError> for ApiError {
+    fn from(e: TrickplayServiceError) -> Self {
+        match e {
+            TrickplayServiceError::TrickplayNotFound(id) => {
+                ApiError::Model(ModelError::TrickplayNotFound(id))
+            }
+            TrickplayServiceError::ItemNotFound(msg) | TrickplayServiceError::FileMissing(msg) => {
+                ApiError::Model(ModelError::MediaItemNotFound(msg))
+            }
+            TrickplayServiceError::NoDuration(id) => {
+                ApiError::Model(ModelError::TrickplayNotFound(id))
+            }
+            TrickplayServiceError::Runner(_)
+            | TrickplayServiceError::Database(_)
+            | TrickplayServiceError::Io(_) => ApiError::Internal(e.to_string()),
+        }
+    }
+}
+
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         let (status, code) = match &self {
@@ -192,7 +213,8 @@ impl IntoResponse for ApiError {
                 | ModelError::UserFavoriteNotFound(_)
                 | ModelError::SmartPlaylistNotFound(_)
                 | ModelError::PlaybackStateNotFound(_)
-                | ModelError::SubtitleNotFound(_) => (StatusCode::NOT_FOUND, "not_found"),
+                | ModelError::SubtitleNotFound(_)
+                | ModelError::TrickplayNotFound(_) => (StatusCode::NOT_FOUND, "not_found"),
                 ModelError::InvalidLibraryType(_)
                 | ModelError::InvalidFieldName(_)
                 | ModelError::InvalidFieldValue { .. }

@@ -27,6 +27,7 @@ pub mod smart_playlist;
 pub mod stream;
 pub mod subtitle;
 pub mod transcode;
+pub mod trickplay;
 
 pub mod auth;
 pub mod user;
@@ -57,4 +58,7 @@ pub use smart_playlist::SmartPlaylistService;
 pub use stream::{ByteRange, ParseRangeResult, StreamError, StreamMetadata, StreamService};
 pub use subtitle::{ServedSubtitle, SubtitleService, SubtitleServiceError};
 pub use transcode::{TranscodeProfile, TranscodeService};
+pub use trickplay::{
+    TrickplayBatchReport, TrickplayFailure, TrickplayInput, TrickplayService, TrickplayServiceError,
+};
 pub use user::{PinCheck, UserService};
