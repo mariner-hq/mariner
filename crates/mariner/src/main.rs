@@ -6,6 +6,7 @@
 use api::{create_router, AppState};
 use mariner_core::config::Config;
 use mariner_core::events::EventBus;
+use mariner_core::services::DownloadService;
 use mariner_core::services::EnrichmentService;
 use mariner_core::services::TrickplayService;
 use std::net::SocketAddr;
@@ -76,6 +77,24 @@ async fn main() {
     if let Some(svc) = trickplay {
         state = state.with_trickplay(svc);
     }
+
+    // Wire download service with configured cache dir + TTL (MAR-046).
+    state = state.with_downloads(wire_download_service(pool.clone(), &config));
+
+    // Start background download cleanup task.
+    let dl_service = state.download_service.clone();
+    tokio::spawn(async move {
+        let interval_secs = config.downloads.ttl_seconds.max(60) / 2;
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(interval_secs)).await;
+            match dl_service.cleanup_expired().await {
+                Ok(0) => {}
+                Ok(n) => tracing::info!("cleaned up {n} expired download(s)"),
+                Err(e) => tracing::warn!("download cleanup error: {e}"),
+            }
+        }
+    });
+
     state.events = events;
 
     // Build router.
@@ -300,4 +319,27 @@ fn build_trickplay_service(pool: sqlx::SqlitePool, config: &Config) -> Option<Tr
         config.trickplay.thumb_height,
         config.trickplay.tile_columns,
     ))
+}
+
+// ── Download service builder (MAR-046) ──────────────────────────────────────
+
+fn wire_download_service(pool: sqlx::SqlitePool, config: &Config) -> DownloadService {
+    // Create the cache directory on startup.
+    if let Err(e) = std::fs::create_dir_all(&config.downloads.cache_dir) {
+        tracing::warn!(
+            "cannot create downloads cache dir {}: {e}",
+            config.downloads.cache_dir.display()
+        );
+    }
+
+    let cache_dir = std::fs::canonicalize(&config.downloads.cache_dir)
+        .unwrap_or_else(|_| config.downloads.cache_dir.clone());
+
+    tracing::info!(
+        "downloads configured: cache_dir={}, ttl={}s",
+        cache_dir.display(),
+        config.downloads.ttl_seconds,
+    );
+
+    DownloadService::new(pool, cache_dir, config.downloads.ttl_seconds)
 }

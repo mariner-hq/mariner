@@ -8,6 +8,7 @@
 
 pub mod browse;
 pub mod collection;
+pub mod download;
 pub mod enrichment;
 pub mod error;
 pub mod favorite;
@@ -37,6 +38,7 @@ pub mod oidc;
 pub use auth::AuthService;
 pub use browse::{BrowseService, EnrichedItem, PaginatedItemsResult, TechnicalInfoDetail};
 pub use collection::{CollectionService, CollectionWithCount};
+pub use download::{DownloadService, DownloadServiceError, ServedDownload};
 pub use enrichment::{
     EnrichmentError, EnrichmentFailure, EnrichmentQueue, EnrichmentReport, EnrichmentService,
 };

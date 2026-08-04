@@ -34,10 +34,11 @@ use axum::http::{Request, Response};
 use axum::Router;
 use mariner_core::events::EventBus;
 use mariner_core::services::{
-    AuthService, BrowseService, CollectionService, EnrichmentService, FavoriteService,
-    GenreService, HlsService, LibraryService, MusicService, OidcService, OverrideService,
-    PersonService, PlaybackService, SearchService, ShareService, ShowService, SmartPlaylistService,
-    StreamService, SubtitleService, TranscodeService, TrickplayService, UserService,
+    AuthService, BrowseService, CollectionService, DownloadService, EnrichmentService,
+    FavoriteService, GenreService, HlsService, LibraryService, MusicService, OidcService,
+    OverrideService, PersonService, PlaybackService, SearchService, ShareService, ShowService,
+    SmartPlaylistService, StreamService, SubtitleService, TranscodeService, TrickplayService,
+    UserService,
 };
 use sqlx::SqlitePool;
 use std::net::{IpAddr, SocketAddr};
@@ -143,6 +144,10 @@ use utoipa_scalar::{Scalar, Servable};
         routes::users::delete_user,
         routes::users::get_user_libraries,
         routes::users::set_user_libraries,
+        routes::downloads::request_download,
+        routes::downloads::serve_download,
+        routes::downloads::delete_download,
+        routes::downloads::list_downloads,
     ),
     components(
         schemas(
@@ -197,6 +202,8 @@ use utoipa_scalar::{Scalar, Servable};
             routes::users::UpdateUserRequest,
             routes::users::SetLibrariesRequest,
             routes::hls::HlsSessionResponse,
+            routes::dto::DownloadResponse,
+            routes::downloads::DownloadRequest,
             ErrorBody
         )
     ),
@@ -221,6 +228,7 @@ use utoipa_scalar::{Scalar, Servable};
         (name = "enrichment", description = "Metadata enrichment — trigger single-item enrichment (MAR-024)"),
         (name = "share-tokens", description = "Guest share token management — issue, list, and revoke time-limited share links (MAR-036)"),
         (name = "share", description = "Guest access — token-scoped browse and stream via a share link (MAR-036)"),
+        (name = "downloads", description = "Offline downloads — request, serve, and manage cached download files (MAR-046)"),
     )
 )]
 pub struct ApiDoc;
@@ -277,6 +285,8 @@ pub struct AppState {
     pub subtitle_service: SubtitleService,
     /// HLS adaptive-bitrate streaming (MAR-031): session orchestration, segment serving.
     pub hls_service: HlsService,
+    /// Offline download orchestration (MAR-046): transcode, cache, track, serve.
+    pub download_service: DownloadService,
     /// Metadata enrichment (MAR-024). Optional — set via [`AppState::with_enrichment`].
     pub enrichment_service: Option<EnrichmentService>,
     /// Trickplay thumbnail generation (MAR-044). Optional — set via
@@ -331,6 +341,11 @@ impl AppState {
             transcode_service: TranscodeService::with_default_runner(),
             subtitle_service: SubtitleService::new(pool.clone()),
             hls_service: HlsService::new(std::path::PathBuf::from("./data/hls"), 3600),
+            download_service: DownloadService::new(
+                pool.clone(),
+                std::path::PathBuf::from("./data/downloads"),
+                86400,
+            ),
             enrichment_service: None,
             trickplay_service: None,
             oidc_service: None,
@@ -366,6 +381,13 @@ impl AppState {
     /// can be threaded through.
     pub fn with_hls(mut self, service: HlsService) -> Self {
         self.hls_service = service;
+        self
+    }
+
+    /// Replace the download service — called from `main.rs` so the cache
+    /// directory comes from `config.downloads.cache_dir`.
+    pub fn with_downloads(mut self, service: DownloadService) -> Self {
+        self.download_service = service;
         self
     }
 
@@ -530,6 +552,12 @@ impl axum::extract::FromRef<AppState> for SubtitleService {
 impl axum::extract::FromRef<AppState> for HlsService {
     fn from_ref(state: &AppState) -> Self {
         state.hls_service.clone()
+    }
+}
+
+impl axum::extract::FromRef<AppState> for DownloadService {
+    fn from_ref(state: &AppState) -> Self {
+        state.download_service.clone()
     }
 }
 
@@ -798,6 +826,10 @@ mod tests {
             "/api/v1/items/{id}/stream",
             "/api/v1/items/{id}/hls",
             "/api/v1/hls/{session_id}/{path}",
+            "/api/v1/items/{id}/download",
+            "/api/v1/downloads/{id}/file",
+            "/api/v1/downloads/{id}",
+            "/api/v1/downloads",
         ] {
             assert!(
                 paths.contains_key(expected),
@@ -810,7 +842,7 @@ mod tests {
             .as_array()
             .expect("spec must have a tags array");
         let tag_names: Vec<&str> = tags.iter().filter_map(|t| t["name"].as_str()).collect();
-        for expected_tag in ["auth", "users", "streaming"] {
+        for expected_tag in ["auth", "users", "streaming", "downloads"] {
             assert!(
                 tag_names.contains(&expected_tag),
                 "spec must contain tag '{expected_tag}' — add it to ApiDoc's tags(...) if missing"

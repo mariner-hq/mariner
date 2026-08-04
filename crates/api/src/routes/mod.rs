@@ -12,6 +12,7 @@
 //! calls.
 
 pub mod collections;
+pub mod downloads;
 pub mod dto;
 pub mod enrichment;
 pub mod favorites;
@@ -67,6 +68,7 @@ pub fn router() -> Router<crate::AppState> {
         .merge(playback::router())
         .merge(enrichment::router())
         .merge(hls::router())
+        .merge(downloads::router())
         .merge(auth::router())
         .merge(users::router())
 }

@@ -1092,3 +1092,34 @@ impl TrickplayManifestResponse {
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// Downloads (MAR-046)
+// ---------------------------------------------------------------------------
+
+/// A download record as exposed over the API.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct DownloadResponse {
+    pub id: i64,
+    pub user_id: i64,
+    pub media_item_id: i64,
+    pub device_id: String,
+    pub file_size: i64,
+    pub created_at: i64,
+    pub expires_at: i64,
+}
+
+impl DownloadResponse {
+    /// Build a `DownloadResponse` from a domain download row.
+    pub fn from_download(d: &mariner_core::models::download::Download) -> Self {
+        DownloadResponse {
+            id: d.id,
+            user_id: d.user_id.as_i64(),
+            media_item_id: d.media_item_id.as_i64(),
+            device_id: d.device_id.clone(),
+            file_size: d.file_size,
+            created_at: d.created_at,
+            expires_at: d.expires_at,
+        }
+    }
+}

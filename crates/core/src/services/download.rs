@@ -1,0 +1,631 @@
+use crate::models::download::{self, Download, NewDownload};
+use crate::models::error::ModelError;
+use crate::models::media_item;
+use crate::services::parental::assert_item_viewable;
+use crate::services::transcode::{audio_encoder_for, container_args, video_encoder_for};
+use crate::ItemId;
+use crate::UserId;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use thiserror::Error;
+use tokio::sync::Semaphore;
+
+// ---------------------------------------------------------------------------
+// Constants
+// ---------------------------------------------------------------------------
+
+/// Maximum concurrent download transcode jobs.
+const MAX_CONCURRENT_DOWNLOAD_JOBS: usize = 2;
+
+/// The fixed download rendition profile: 720p, h264+AAC, mp4.
+const DOWNLOAD_WIDTH: u32 = 1280;
+const DOWNLOAD_HEIGHT: u32 = 720;
+const DOWNLOAD_VIDEO_BITRATE: &str = "2800k";
+const DOWNLOAD_AUDIO_BITRATE: &str = "128k";
+
+// ---------------------------------------------------------------------------
+// Public types
+// ---------------------------------------------------------------------------
+
+/// Errors from the download service layer.
+#[derive(Error, Debug)]
+pub enum DownloadServiceError {
+    #[error("item not found: {0}")]
+    ItemNotFound(String),
+
+    #[error("file missing: {0}")]
+    FileMissing(String),
+
+    #[error("download not found: {0}")]
+    DownloadNotFound(i64),
+
+    #[error("download expired")]
+    DownloadExpired(i64),
+
+    #[error("transcode failed: {0}")]
+    TranscodeFailed(String),
+
+    #[error("ffmpeg not found")]
+    TranscoderNotFound,
+
+    #[error("io error: {0}")]
+    IoError(String),
+
+    #[error("database error: {0}")]
+    DatabaseError(String),
+
+    #[error("internal error: {0}")]
+    Internal(String),
+}
+
+impl From<ModelError> for DownloadServiceError {
+    fn from(e: ModelError) -> Self {
+        match e {
+            ModelError::MediaItemNotFound(id) => Self::ItemNotFound(id),
+            ModelError::DownloadNotFound(id) => Self::DownloadNotFound(id),
+            other => Self::DatabaseError(other.to_string()),
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// DownloadService
+// ---------------------------------------------------------------------------
+
+#[derive(Clone)]
+pub struct DownloadService {
+    pool: sqlx::SqlitePool,
+    cache_dir: PathBuf,
+    ttl_seconds: u64,
+    semaphore: Arc<Semaphore>,
+}
+
+impl DownloadService {
+    pub fn new(pool: sqlx::SqlitePool, cache_dir: PathBuf, ttl_seconds: u64) -> Self {
+        Self {
+            pool,
+            cache_dir,
+            ttl_seconds,
+            semaphore: Arc::new(Semaphore::new(MAX_CONCURRENT_DOWNLOAD_JOBS)),
+        }
+    }
+
+    /// Request a download for a media item — transcode, cache, and track.
+    pub async fn request_download(
+        &self,
+        user_id: UserId,
+        item_id: ItemId,
+        device_id: &str,
+    ) -> Result<Download, DownloadServiceError> {
+        let item = media_item::find_by_id(&self.pool, item_id)
+            .await
+            .map_err(DownloadServiceError::from)?;
+
+        assert_item_viewable(&self.pool, None, item_id)
+            .await
+            .map_err(|_| DownloadServiceError::ItemNotFound(item_id.to_string()))?;
+
+        if item.missing_since.is_some() {
+            return Err(DownloadServiceError::FileMissing(format!(
+                "item {} is missing from disk",
+                item_id
+            )));
+        }
+
+        let source_path = PathBuf::from(&item.path);
+        if !source_path.exists() {
+            return Err(DownloadServiceError::FileMissing(format!(
+                "source file does not exist: {}",
+                item.path
+            )));
+        }
+
+        tokio::fs::create_dir_all(&self.cache_dir)
+            .await
+            .map_err(|e| DownloadServiceError::IoError(e.to_string()))?;
+
+        let now = now_secs();
+        let expires_at = now + self.ttl_seconds as i64;
+        let download_id = self.next_download_id().await?;
+        let output_path = self.cache_dir.join(format!("{}.mp4", download_id));
+
+        let file_size = self.transcode_to_file(&source_path, &output_path).await?;
+
+        let new_download = NewDownload {
+            user_id,
+            media_item_id: item_id,
+            device_id: device_id.to_owned(),
+            file_path: output_path.to_string_lossy().to_string(),
+            file_size,
+            created_at: now,
+            expires_at,
+        };
+
+        match download::insert(&self.pool, &new_download).await {
+            Ok(download) => Ok(download),
+            Err(e) => {
+                // Clean up the cached file — no DB row references it
+                // and the background cleanup task won't find it.
+                let _ = tokio::fs::remove_file(&output_path).await;
+                Err(e.into())
+            }
+        }
+    }
+
+    /// Return metadata for serving a cached download by its ID.
+    ///
+    /// Verifies that `user_id` owns this download record — returns
+    /// `DownloadNotFound` on mismatch (same 404 surface as a genuinely
+    /// missing row, so caller cannot enumerate downloads by ID).
+    pub async fn get_download(
+        &self,
+        user_id: UserId,
+        download_id: i64,
+    ) -> Result<ServedDownload, DownloadServiceError> {
+        let download = download::find_by_id(&self.pool, download_id)
+            .await
+            .map_err(DownloadServiceError::from)?;
+
+        if download.user_id != user_id {
+            return Err(DownloadServiceError::DownloadNotFound(download_id));
+        }
+
+        let now = now_secs();
+        if download.expires_at <= now {
+            let path = Path::new(&download.file_path);
+            if path.exists() {
+                let _ = tokio::fs::remove_file(path).await;
+            }
+            let _ = download::delete_by_id(&self.pool, download_id).await;
+            return Err(DownloadServiceError::DownloadExpired(download_id));
+        }
+
+        let path = PathBuf::from(&download.file_path);
+        if !path.exists() {
+            let _ = download::delete_by_id(&self.pool, download_id).await;
+            return Err(DownloadServiceError::DownloadExpired(download_id));
+        }
+
+        let item = media_item::find_by_id(&self.pool, download.media_item_id)
+            .await
+            .map_err(|_| DownloadServiceError::ItemNotFound(download.media_item_id.to_string()))?;
+
+        let filename = Path::new(&item.path)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .map(|s| format!("{}.mp4", sanitize_filename(s)))
+            .unwrap_or_else(|| format!("download_{}.mp4", download_id));
+
+        Ok(ServedDownload {
+            file_path: path,
+            file_size: download.file_size,
+            filename,
+        })
+    }
+
+    /// Delete a download record and its cached file.
+    ///
+    /// Verifies that `user_id` owns this download record before deleting.
+    pub async fn delete_download(
+        &self,
+        user_id: UserId,
+        download_id: i64,
+    ) -> Result<bool, DownloadServiceError> {
+        let download = download::find_by_id(&self.pool, download_id)
+            .await
+            .map_err(DownloadServiceError::from)?;
+
+        if download.user_id != user_id {
+            return Err(DownloadServiceError::DownloadNotFound(download_id));
+        }
+
+        let path = PathBuf::from(&download.file_path);
+        if path.exists() {
+            tokio::fs::remove_file(&path)
+                .await
+                .map_err(|e| DownloadServiceError::IoError(e.to_string()))?;
+        }
+
+        download::delete_by_id(&self.pool, download_id)
+            .await
+            .map_err(DownloadServiceError::from)
+    }
+
+    /// List active downloads for a user, optionally filtered by device.
+    pub async fn list_active(
+        &self,
+        user_id: UserId,
+        device_id: Option<&str>,
+    ) -> Result<Vec<Download>, DownloadServiceError> {
+        let now = now_secs();
+        if let Some(device_id) = device_id {
+            download::find_active_by_user_and_device(&self.pool, user_id, device_id, now)
+                .await
+                .map_err(DownloadServiceError::from)
+        } else {
+            download::find_active_by_user(&self.pool, user_id, now)
+                .await
+                .map_err(DownloadServiceError::from)
+        }
+    }
+
+    /// Count active downloads for a user and device.
+    ///
+    /// Reserved for MAR-073 (device-management screen showing download counts).
+    pub async fn count_active(
+        &self,
+        user_id: UserId,
+        device_id: &str,
+    ) -> Result<i64, DownloadServiceError> {
+        let now = now_secs();
+        download::count_active_by_user_and_device(&self.pool, user_id, device_id, now)
+            .await
+            .map_err(DownloadServiceError::from)
+    }
+
+    /// Clean up all expired downloads — removes DB records and cached files.
+    pub async fn cleanup_expired(&self) -> Result<usize, DownloadServiceError> {
+        let now = now_secs();
+        let expired = download::find_expired(&self.pool, now)
+            .await
+            .map_err(DownloadServiceError::from)?;
+
+        let mut cleaned = 0;
+        for record in &expired {
+            let path = Path::new(&record.file_path);
+            if path.exists() {
+                let _ = tokio::fs::remove_file(path).await;
+            }
+            let _ = download::delete_by_id(&self.pool, record.id).await;
+            cleaned += 1;
+        }
+
+        Ok(cleaned)
+    }
+
+    // ------------------------------------------------------------------
+    // Internals
+    // ------------------------------------------------------------------
+
+    async fn next_download_id(&self) -> Result<i64, DownloadServiceError> {
+        let row = sqlx::query_scalar::<_, i64>("SELECT COALESCE(MAX(id), 0) FROM downloads")
+            .fetch_one(&self.pool)
+            .await
+            .map_err(|e| DownloadServiceError::DatabaseError(e.to_string()))?;
+        Ok(row + 1)
+    }
+
+    async fn transcode_to_file(
+        &self,
+        input: &Path,
+        output: &Path,
+    ) -> Result<i64, DownloadServiceError> {
+        let _permit =
+            self.semaphore.clone().acquire_owned().await.map_err(|_| {
+                DownloadServiceError::Internal("download semaphore closed".to_owned())
+            })?;
+
+        let video_enc = video_encoder_for("h264")
+            .ok_or_else(|| DownloadServiceError::Internal("no encoder for h264".to_owned()))?;
+        let audio_enc = audio_encoder_for("aac")
+            .ok_or_else(|| DownloadServiceError::Internal("no encoder for aac".to_owned()))?;
+        let (container_fmt, _base_flags) = container_args("mp4")
+            .ok_or_else(|| DownloadServiceError::Internal("no container for mp4".to_owned()))?;
+
+        let mut cmd = tokio::process::Command::new("ffmpeg");
+        cmd.arg("-hide_banner")
+            .arg("-loglevel")
+            .arg("error")
+            .arg("-i")
+            .arg(input)
+            .arg("-c:v")
+            .arg(video_enc)
+            .arg("-b:v")
+            .arg(DOWNLOAD_VIDEO_BITRATE)
+            .arg("-c:a")
+            .arg(audio_enc)
+            .arg("-b:a")
+            .arg(DOWNLOAD_AUDIO_BITRATE)
+            .arg("-vf")
+            .arg(format!(
+                "scale={}:{}:force_original_aspect_ratio=decrease,pad={}:{}:(ow-iw)/2:(oh-ih)/2",
+                DOWNLOAD_WIDTH, DOWNLOAD_HEIGHT, DOWNLOAD_WIDTH, DOWNLOAD_HEIGHT
+            ))
+            .arg("-f")
+            .arg(container_fmt)
+            .arg("-movflags")
+            .arg("frag_keyframe+empty_moov")
+            .arg("-y")
+            .arg(output)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
+            .kill_on_drop(true);
+
+        let child = cmd.spawn().map_err(|e| match e.kind() {
+            std::io::ErrorKind::NotFound => DownloadServiceError::TranscoderNotFound,
+            _ => DownloadServiceError::TranscodeFailed(e.to_string()),
+        })?;
+
+        let output_result = child.wait_with_output().await.map_err(|e| {
+            DownloadServiceError::TranscodeFailed(format!("ffmpeg wait failed: {}", e))
+        })?;
+
+        if !output_result.status.success() {
+            let stderr = String::from_utf8_lossy(&output_result.stderr);
+            let _ = tokio::fs::remove_file(output).await;
+            return Err(DownloadServiceError::TranscodeFailed(format!(
+                "ffmpeg exited with {}: {}",
+                output_result.status,
+                stderr.lines().last().unwrap_or("no stderr output")
+            )));
+        }
+
+        let metadata = tokio::fs::metadata(output)
+            .await
+            .map_err(|e| DownloadServiceError::IoError(e.to_string()))?;
+        Ok(metadata.len() as i64)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// ServedDownload
+// ---------------------------------------------------------------------------
+
+/// Metadata for serving a cached download file.
+#[derive(Debug, Clone)]
+pub struct ServedDownload {
+    pub file_path: PathBuf,
+    pub file_size: i64,
+    pub filename: String,
+}
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+fn now_secs() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64
+}
+
+fn sanitize_filename(s: &str) -> String {
+    s.chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_' || c == ' ' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect::<String>()
+        .trim()
+        .replace("  ", " ")
+}
+
+// ---------------------------------------------------------------------------
+// Integration tests (require ffmpeg)
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::{
+        library::NewLibrary, media_item::NewMediaItem, user::NewUser, LibraryType,
+    };
+    use crate::test_support;
+
+    fn now() -> i64 {
+        test_support::now_secs()
+    }
+
+    async fn seed_user(pool: &sqlx::SqlitePool) -> crate::UserId {
+        let t = now();
+        crate::models::user::insert(
+            pool,
+            &NewUser {
+                username: "dl-test-user".to_owned(),
+                password_hash: "$argon2id$v=19$m=65536,t=3,p=4$c29tZXNhbHQ$c29tZWhhc2g".to_owned(),
+                display_name: None,
+                is_admin: false,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert test user")
+        .id
+    }
+
+    async fn seed_media_item(
+        pool: &sqlx::SqlitePool,
+        source_path: &std::path::Path,
+    ) -> crate::ItemId {
+        let t = now();
+        let lib = crate::models::library::insert(
+            pool,
+            &NewLibrary {
+                name: "dl-test-lib".to_owned(),
+                r#type: LibraryType::Movie,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert test library");
+
+        let size = std::fs::metadata(source_path)
+            .map(|m| m.len() as i64)
+            .unwrap_or(0);
+
+        crate::models::media_item::insert(
+            pool,
+            &NewMediaItem::builder()
+                .library_id(lib.id)
+                .path(source_path.to_string_lossy().to_string())
+                .size(size)
+                .mtime(t)
+                .created_at(t)
+                .updated_at(t)
+                .build()
+                .expect("build NewMediaItem"),
+        )
+        .await
+        .expect("insert media item")
+        .id
+    }
+
+    /// Integration test: request a download, verify the transcoded file
+    /// exists, and verify get_download returns correct metadata.
+    /// Skips if ffmpeg is not on PATH.
+    #[tokio::test]
+    async fn download_request_produces_correct_rendition_and_tracks_metadata() {
+        let has_ffmpeg = tokio::process::Command::new("ffmpeg")
+            .arg("-version")
+            .output()
+            .await
+            .map(|o| o.status.success())
+            .unwrap_or(false);
+
+        if !has_ffmpeg {
+            eprintln!(
+                "skipping download_request_produces_correct_rendition_and_tracks_metadata: \
+                 ffmpeg not found"
+            );
+            return;
+        }
+
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let input = tmp.path().join("test_input.mp4");
+        let cache_dir = tmp.path().join("downloads");
+
+        // Generate a 2-second test video (640x480, 30fps, test pattern + tone).
+        let gen_status = tokio::process::Command::new("ffmpeg")
+            .args([
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc=duration=2:size=640x480:rate=30",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:duration=2",
+                "-c:v",
+                "libx264",
+                "-c:a",
+                "aac",
+                "-t",
+                "2",
+                "-y",
+            ])
+            .arg(&input)
+            .status()
+            .await
+            .expect("failed to spawn ffmpeg for test input");
+
+        if !gen_status.success() {
+            eprintln!(
+                "skipping download_request_produces_correct_rendition_and_tracks_metadata: \
+                 failed to generate test input"
+            );
+            return;
+        }
+
+        let pool = test_support::test_pool().await;
+        let user_id = seed_user(&pool).await;
+        let item_id = seed_media_item(&pool, &input).await;
+
+        let service = DownloadService::new(pool.clone(), cache_dir.clone(), 3600);
+        let device_id = "test-device-001";
+
+        // Request the download.
+        let download = service
+            .request_download(user_id, item_id, device_id)
+            .await
+            .expect("request_download should succeed");
+
+        // Verify DB record.
+        assert_eq!(download.user_id, user_id);
+        assert_eq!(download.media_item_id, item_id);
+        assert_eq!(download.device_id, device_id);
+        assert!(
+            download.file_size > 0,
+            "transcoded file should have positive size"
+        );
+        assert!(
+            download.file_size < 2_000_000,
+            "2s 720p video should be under 2MB, got {}",
+            download.file_size
+        );
+        assert_eq!(download.id, 1, "first download ID should be 1");
+
+        // Verify the cached file exists.
+        let file_path = std::path::PathBuf::from(&download.file_path);
+        assert!(
+            file_path.exists(),
+            "cached download file should exist at {}",
+            file_path.display()
+        );
+
+        let actual_size = std::fs::metadata(&file_path)
+            .expect("stat cached file")
+            .len() as i64;
+        assert_eq!(
+            actual_size, download.file_size,
+            "stored file_size should match on-disk size"
+        );
+
+        // Verify get_download returns correct metadata.
+        let served = service
+            .get_download(user_id, download.id)
+            .await
+            .expect("get_download should succeed");
+        assert_eq!(served.file_path, file_path);
+        assert_eq!(served.file_size, download.file_size);
+        assert!(
+            served.filename.ends_with(".mp4"),
+            "filename should end with .mp4, got {}",
+            served.filename
+        );
+        assert!(
+            !served.filename.contains("/"),
+            "filename should not contain path separators"
+        );
+
+        // Verify ownership enforcement: wrong user gets DownloadNotFound.
+        let wrong_user = crate::UserId::from(99999);
+        let err = service
+            .get_download(wrong_user, download.id)
+            .await
+            .expect_err("wrong user should be rejected");
+        assert!(
+            matches!(err, DownloadServiceError::DownloadNotFound(id) if id == download.id),
+            "wrong user should get DownloadNotFound, got {:?}",
+            err
+        );
+
+        // Verify delete_download removes the file.
+        assert!(file_path.exists());
+        service
+            .delete_download(user_id, download.id)
+            .await
+            .expect("delete_download should succeed");
+        assert!(
+            !file_path.exists(),
+            "cached file should be removed after delete"
+        );
+
+        // Verify subsequent get_download returns DownloadNotFound.
+        let err = service
+            .get_download(user_id, download.id)
+            .await
+            .expect_err("get after delete should fail");
+        assert!(
+            matches!(err, DownloadServiceError::DownloadNotFound(id) if id == download.id),
+            "get after delete should return DownloadNotFound, got {:?}",
+            err
+        );
+    }
+}
