@@ -4,18 +4,16 @@
 
 ---
 
-I'm named after two things: the woman who raised me, and the sea I grew
-up next to.
+I named this project after two things: the woman who raised me, and the
+sea I grew up next to.
 
-My founder grew up in Latakia, a port city on Syria's Mediterranean
-coast, so when it came time to name a project meant to *lead a fleet*,
-"Mariner" was never really a choice, it was just true. His mother's name
-sits quietly inside it too. Somewhere between a family name and a job
-description, that's exactly what this project is: something built to
-last, steering something bigger than itself.
+I grew up in Latakia, a port city on Syria's Mediterranean coast, so
+when it came time to name a project meant to *lead a fleet*, "Mariner"
+was never really a choice, it was just true. My mother's name sits
+quietly inside it too. This is a project built to last, steering
+something bigger than itself.
 
-This is a **legacy project**, not a startup, not a weekend hack, and not
-going anywhere.
+This is a **legacy project**, not a startup, not a weekend hack, and is here to stay.
 
 ---
 
