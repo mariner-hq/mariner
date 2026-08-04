@@ -14,6 +14,7 @@ pub mod scanner;
 pub mod services;
 pub mod subtitles;
 pub mod transcode;
+pub mod trickplay;
 pub mod util;
 
 pub use domain::{
@@ -26,7 +27,8 @@ pub use services::{
     HlsSessionInfo, LibraryService, LibraryWithCount, PaginatedItemsResult, ParseRangeResult,
     PersonService, PersonWithCount, PlaybackService, PositionUpdate, SearchService, ServiceError,
     StreamError, StreamMetadata, StreamService, SubtitleService, SubtitleServiceError,
-    TranscodeProfile, TranscodeService,
+    TranscodeProfile, TranscodeService, TrickplayBatchReport, TrickplayFailure, TrickplayInput,
+    TrickplayService, TrickplayServiceError,
 };
 
 /// Shared test helpers — in-memory SQLite pool with migrations, `now_secs()`, etc.

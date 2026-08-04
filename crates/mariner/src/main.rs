@@ -7,6 +7,7 @@ use api::{create_router, AppState};
 use mariner_core::config::Config;
 use mariner_core::events::EventBus;
 use mariner_core::services::EnrichmentService;
+use mariner_core::services::TrickplayService;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
@@ -54,13 +55,26 @@ async fn main() {
     // Build optional enrichment service.
     let enrichment = build_enrichment_service(pool.clone(), &config, &events);
 
+    // Build trickplay service (MAR-044). Creates cache dir on startup.
+    let trickplay = build_trickplay_service(pool.clone(), &config);
+
     // Build app state.
     let mut state = AppState::new(
         pool.clone(),
         Some(config.auth.session_expiry_hours as i64 * 3600),
     );
     if let Some(svc) = enrichment {
+        // Wire trickplay into enrichment if available (MAR-044).
+        let svc = if let Some(ref tp) = trickplay {
+            svc.with_trickplay_service(tp.clone())
+        } else {
+            svc
+        };
         state = state.with_enrichment(svc);
+    }
+
+    if let Some(svc) = trickplay {
+        state = state.with_trickplay(svc);
     }
     state.events = events;
 
@@ -242,4 +256,48 @@ fn build_enrichment_service(
         .with_field_enrichers(LibraryType::Music, vec![wikipedia]);
 
     Some(EnrichmentService::new(pool, gateway, events.clone()))
+}
+
+// ── Trickplay service builder (MAR-044) ────────────────────────────────────
+
+fn build_trickplay_service(pool: sqlx::SqlitePool, config: &Config) -> Option<TrickplayService> {
+    use mariner_core::trickplay::FfmpegTrickplayRunner;
+
+    // Create the cache directory on startup so the first generation doesn't
+    // fail on a missing parent. std::fs is fine here — we're in main(), not
+    // an async handler.
+    if let Err(e) = std::fs::create_dir_all(&config.trickplay.cache_dir) {
+        tracing::warn!(
+            "cannot create trickplay cache dir {}: {e} — trickplay disabled",
+            config.trickplay.cache_dir.display()
+        );
+        return None;
+    }
+
+    // Canonicalize the cache dir so relative paths in the DB don't break
+    // if the working directory changes. Fall back to the original path on
+    // failure (unlikely for a directory we just created).
+    let cache_dir = std::fs::canonicalize(&config.trickplay.cache_dir)
+        .unwrap_or_else(|_| config.trickplay.cache_dir.clone());
+
+    let runner = Arc::new(FfmpegTrickplayRunner::new());
+
+    tracing::info!(
+        "trickplay configured: cache_dir={}, interval={}s, thumbs={}x{}, tile_columns={}",
+        cache_dir.display(),
+        config.trickplay.interval_seconds,
+        config.trickplay.thumb_width,
+        config.trickplay.thumb_height,
+        config.trickplay.tile_columns,
+    );
+
+    Some(TrickplayService::new(
+        pool,
+        runner,
+        cache_dir,
+        config.trickplay.interval_seconds,
+        config.trickplay.thumb_width,
+        config.trickplay.thumb_height,
+        config.trickplay.tile_columns,
+    ))
 }

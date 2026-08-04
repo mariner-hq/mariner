@@ -372,6 +372,53 @@ const fn default_hls_segment_ttl() -> u64 {
     3600
 }
 
+/// Trickplay scrubbing thumbnails configuration (MAR-044).
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct TrickplayConfig {
+    #[serde(default = "default_trickplay_cache_dir")]
+    pub cache_dir: PathBuf,
+    #[serde(default = "default_trickplay_interval")]
+    pub interval_seconds: u32,
+    #[serde(default = "default_trickplay_thumb_width")]
+    pub thumb_width: u32,
+    #[serde(default = "default_trickplay_thumb_height")]
+    pub thumb_height: u32,
+    #[serde(default = "default_trickplay_tile_columns")]
+    pub tile_columns: u32,
+}
+
+impl Default for TrickplayConfig {
+    fn default() -> Self {
+        Self {
+            cache_dir: default_trickplay_cache_dir(),
+            interval_seconds: default_trickplay_interval(),
+            thumb_width: default_trickplay_thumb_width(),
+            thumb_height: default_trickplay_thumb_height(),
+            tile_columns: default_trickplay_tile_columns(),
+        }
+    }
+}
+
+fn default_trickplay_cache_dir() -> PathBuf {
+    PathBuf::from("./data/trickplay")
+}
+
+const fn default_trickplay_interval() -> u32 {
+    10
+}
+
+const fn default_trickplay_thumb_width() -> u32 {
+    320
+}
+
+const fn default_trickplay_thumb_height() -> u32 {
+    180
+}
+
+const fn default_trickplay_tile_columns() -> u32 {
+    10
+}
+
 // ---------------------------------------------------------------------------
 // Top-level config
 // ---------------------------------------------------------------------------
@@ -503,6 +550,10 @@ pub struct Config {
     /// HLS adaptive-bitrate streaming configuration (MAR-031).
     #[serde(default)]
     pub hls: HlsConfig,
+
+    /// Trickplay scrubbing thumbnails configuration (MAR-044).
+    #[serde(default)]
+    pub trickplay: TrickplayConfig,
 
     /// Authentication configuration (MAR-032): session policy.
     #[serde(default)]
@@ -856,6 +907,61 @@ impl Config {
             self.hls.segment_ttl_seconds = ttl;
         }
 
+        // ── trickplay (MAR-044) ──
+        if let Ok(val) = std::env::var("MARINER_TRICKPLAY__CACHE_DIR") {
+            self.trickplay.cache_dir = PathBuf::from(val);
+        }
+
+        if let Ok(val) = std::env::var("MARINER_TRICKPLAY__INTERVAL_SECONDS") {
+            let n: u32 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_TRICKPLAY__INTERVAL_SECONDS".into(),
+                value: val,
+                detail: "expected a positive integer (seconds)".into(),
+            })?;
+            if n == 0 {
+                return Err(ConfigError::InvalidEnvVar {
+                    key: "MARINER_TRICKPLAY__INTERVAL_SECONDS".into(),
+                    value: n.to_string(),
+                    detail: "interval must be >= 1".into(),
+                });
+            }
+            self.trickplay.interval_seconds = n;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_TRICKPLAY__THUMB_WIDTH") {
+            let n: u32 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_TRICKPLAY__THUMB_WIDTH".into(),
+                value: val,
+                detail: "expected a positive integer (pixels)".into(),
+            })?;
+            self.trickplay.thumb_width = n;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_TRICKPLAY__THUMB_HEIGHT") {
+            let n: u32 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_TRICKPLAY__THUMB_HEIGHT".into(),
+                value: val,
+                detail: "expected a positive integer (pixels)".into(),
+            })?;
+            self.trickplay.thumb_height = n;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_TRICKPLAY__TILE_COLUMNS") {
+            let n: u32 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_TRICKPLAY__TILE_COLUMNS".into(),
+                value: val,
+                detail: "expected a positive integer (columns)".into(),
+            })?;
+            if n == 0 {
+                return Err(ConfigError::InvalidEnvVar {
+                    key: "MARINER_TRICKPLAY__TILE_COLUMNS".into(),
+                    value: n.to_string(),
+                    detail: "tile columns must be >= 1".into(),
+                });
+            }
+            self.trickplay.tile_columns = n;
+        }
+
         // auth
         if let Ok(val) = std::env::var("MARINER_AUTH__SESSION_EXPIRY_HOURS") {
             let hours: u64 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
@@ -936,6 +1042,11 @@ mod tests {
         "MARINER_PROVIDERS__TVDB__KEY",
         "MARINER_HLS__CACHE_DIR",
         "MARINER_HLS__SEGMENT_TTL_SECONDS",
+        "MARINER_TRICKPLAY__CACHE_DIR",
+        "MARINER_TRICKPLAY__INTERVAL_SECONDS",
+        "MARINER_TRICKPLAY__THUMB_WIDTH",
+        "MARINER_TRICKPLAY__THUMB_HEIGHT",
+        "MARINER_TRICKPLAY__TILE_COLUMNS",
         "MARINER_AUTH__SESSION_EXPIRY_HOURS",
         "MARINER_OIDC__ISSUER_URL",
         "MARINER_OIDC__CLIENT_ID",
@@ -1272,6 +1383,56 @@ port = 8080
         });
     }
 
+    // ── 6e. Trickplay env vars ──
+
+    #[test]
+    fn test_trickplay_env_vars() {
+        with_env_var(
+            "MARINER_TRICKPLAY__CACHE_DIR",
+            "/var/cache/mariner/trickplay",
+            || {
+                let config = Config::load(None).expect("load should succeed");
+                assert_eq!(
+                    config.trickplay.cache_dir,
+                    PathBuf::from("/var/cache/mariner/trickplay"),
+                    "MARINER_TRICKPLAY__CACHE_DIR should set trickplay.cache_dir"
+                );
+            },
+        );
+
+        with_env_var("MARINER_TRICKPLAY__INTERVAL_SECONDS", "15", || {
+            let config = Config::load(None).expect("load should succeed");
+            assert_eq!(
+                config.trickplay.interval_seconds, 15,
+                "MARINER_TRICKPLAY__INTERVAL_SECONDS should set trickplay.interval_seconds"
+            );
+        });
+
+        with_env_var("MARINER_TRICKPLAY__THUMB_WIDTH", "160", || {
+            let config = Config::load(None).expect("load should succeed");
+            assert_eq!(
+                config.trickplay.thumb_width, 160,
+                "MARINER_TRICKPLAY__THUMB_WIDTH should set trickplay.thumb_width"
+            );
+        });
+
+        with_env_var("MARINER_TRICKPLAY__THUMB_HEIGHT", "90", || {
+            let config = Config::load(None).expect("load should succeed");
+            assert_eq!(
+                config.trickplay.thumb_height, 90,
+                "MARINER_TRICKPLAY__THUMB_HEIGHT should set trickplay.thumb_height"
+            );
+        });
+
+        with_env_var("MARINER_TRICKPLAY__TILE_COLUMNS", "5", || {
+            let config = Config::load(None).expect("load should succeed");
+            assert_eq!(
+                config.trickplay.tile_columns, 5,
+                "MARINER_TRICKPLAY__TILE_COLUMNS should set trickplay.tile_columns"
+            );
+        });
+    }
+
     // ── 7. No explicit path and no default file → no error ──
 
     #[test]
@@ -1368,6 +1529,13 @@ cache_dir = "./data/subtitles"
 [hls]
 cache_dir = "./data/hls"
 segment_ttl_seconds = 7200
+
+[trickplay]
+cache_dir = "./data/trickplay"
+interval_seconds = 10
+thumb_width = 320
+thumb_height = 180
+tile_columns = 10
 
 [auth]
 session_expiry_hours = 168
@@ -1471,6 +1639,29 @@ field_enrichers = [{ name = "wikipedia" }]
             assert_eq!(
                 config.hls.segment_ttl_seconds, 7200,
                 "hls.segment_ttl_seconds should come from the [hls] section"
+            );
+
+            // [trickplay] fields.
+            assert_eq!(
+                config.trickplay.cache_dir,
+                PathBuf::from("./data/trickplay"),
+                "trickplay.cache_dir should come from the [trickplay] section"
+            );
+            assert_eq!(
+                config.trickplay.interval_seconds, 10,
+                "trickplay.interval_seconds should come from the [trickplay] section"
+            );
+            assert_eq!(
+                config.trickplay.thumb_width, 320,
+                "trickplay.thumb_width should come from the [trickplay] section"
+            );
+            assert_eq!(
+                config.trickplay.thumb_height, 180,
+                "trickplay.thumb_height should come from the [trickplay] section"
+            );
+            assert_eq!(
+                config.trickplay.tile_columns, 10,
+                "trickplay.tile_columns should come from the [trickplay] section"
             );
 
             // [auth] fields.

@@ -143,7 +143,21 @@ cache_dir = "./data/hls"
 # Environment variable: MARINER_HLS__SEGMENT_TTL_SECONDS
 segment_ttl_seconds = 3600
 
-# auth
+# ── [trickplay] ──────────────────────────────────────────────────────────────
+# Trickplay scrubbing thumbnails configuration (MAR-044).
+# Thumbnail sprites are generated during enrichment and served for seek-bar
+# previews.
+# Default: ./data/trickplay
+# Environment variables: MARINER_TRICKPLAY__CACHE_DIR, ...INTERVAL_SECONDS,
+#   ...THUMB_WIDTH, ...THUMB_HEIGHT, ...TILE_COLUMNS
+[trickplay]
+cache_dir = "./data/trickplay"
+interval_seconds = 10
+thumb_width = 320
+thumb_height = 180
+tile_columns = 10
+
+# ── [auth] ───────────────────────────────────────────────────────────────────
 # Session expiry in hours. Login sessions are valid for this duration
 # after creation (no sliding renewal in v1).
 # Default: 72 (3 days)
@@ -151,7 +165,7 @@ segment_ttl_seconds = 3600
 [auth]
 session_expiry_hours = 72
 
-# oidc
+# ── [oidc] ───────────────────────────────────────────────────────────────────
 # OpenID Connect single sign-on. Uncomment and fill in to enable.
 # When issuer_url is set, GET /api/v1/auth/oidc/login redirects to
 # the provider and the callback endpoint creates a Mariner session.

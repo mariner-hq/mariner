@@ -1034,3 +1034,61 @@ impl MetadataDetailResponse {
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// Trickplay (MAR-044)
+// ---------------------------------------------------------------------------
+
+/// Trickplay manifest returned to the client.
+///
+/// Contains the sprite sheet URL, grid dimensions, and per-frame
+/// timestamp→position mapping. The client uses this to render seek-bar
+/// thumbnails.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct TrickplayManifestResponse {
+    /// URL to the sprite sheet JPEG, relative to the API root.
+    pub sprite_url: String,
+    /// Width of each thumbnail in the sprite grid.
+    pub thumb_width: i64,
+    /// Height of each thumbnail in the sprite grid.
+    pub thumb_height: i64,
+    /// Number of columns in the sprite grid.
+    pub tile_columns: i64,
+    /// Number of rows in the sprite grid.
+    pub tile_rows: i64,
+    /// Seconds between each sampled frame.
+    pub interval_seconds: i64,
+    /// Total number of thumbnail frames.
+    pub frame_count: i64,
+    /// Per-frame entries: `[{ "t": seconds, "x": px, "y": px }, ...]`.
+    pub frames: serde_json::Value,
+}
+
+impl TrickplayManifestResponse {
+    /// Build a `TrickplayManifestResponse` from a domain trickplay row.
+    pub fn from_trickplay_data(
+        item_id: mariner_core::ItemId,
+        data: &mariner_core::models::trickplay::TrickplayData,
+    ) -> Self {
+        let frames: serde_json::Value =
+            serde_json::from_str(&data.manifest_json).unwrap_or_else(|e| {
+                tracing::warn!(
+                    item_id = %item_id,
+                    error = %e,
+                    "trickplay manifest JSON is corrupt — returning empty frame list"
+                );
+                serde_json::Value::Array(vec![])
+            });
+
+        Self {
+            sprite_url: format!("/api/v1/items/{}/trickplay/sprite.jpg", item_id.as_i64()),
+            thumb_width: data.thumb_width,
+            thumb_height: data.thumb_height,
+            tile_columns: data.tile_columns,
+            tile_rows: data.tile_rows,
+            interval_seconds: data.interval_seconds,
+            frame_count: data.frame_count,
+            frames,
+        }
+    }
+}

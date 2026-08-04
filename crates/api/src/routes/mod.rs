@@ -33,6 +33,7 @@ pub mod smart_playlists;
 pub mod stream;
 pub mod subtitles;
 pub mod technical_info;
+pub mod trickplay;
 
 pub mod auth;
 pub mod users;
@@ -60,6 +61,7 @@ pub fn router() -> Router<crate::AppState> {
         .merge(favorites::router())
         .merge(overrides::router())
         .merge(technical_info::router())
+        .merge(trickplay::router())
         .merge(shows::router())
         .merge(music::router())
         .merge(playback::router())

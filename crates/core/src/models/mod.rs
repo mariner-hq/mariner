@@ -21,6 +21,7 @@ pub mod share_token;
 pub mod smart_playlist;
 pub mod subtitle;
 pub mod technical_info;
+pub mod trickplay;
 pub mod tv_season;
 pub mod tv_show;
 pub mod user;
@@ -55,6 +56,7 @@ pub use smart_playlist::{
 };
 pub use subtitle::{NewSubtitle, Subtitle, SubtitleSource};
 pub use technical_info::{MediaAudioTrack, MediaSubtitleTrack, MediaTechnicalInfo};
+pub use trickplay::{TrickplayData, TrickplaySpriteResult};
 pub use tv_season::{NewTvSeason, TvSeason};
 pub use tv_show::{NewTvShow, TvShow};
 pub use user::{NewUser, User};

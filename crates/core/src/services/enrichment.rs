@@ -22,13 +22,14 @@ use crate::parental::ContentRestriction;
 use crate::services::parental::assert_item_viewable;
 use sqlx::SqlitePool;
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use thiserror::Error;
 
 use super::probe::{ProbeFailure, ProbeInput, ProbeService};
+use super::trickplay::{TrickplayFailure, TrickplayInput, TrickplayService};
 
 // ---------------------------------------------------------------------------
 // Error type
@@ -87,6 +88,16 @@ pub struct EnrichmentReport {
     pub probe_failures: Vec<ProbeFailure>,
     /// Wall-clock time spent in the parallel batch-probe phase.
     pub probe_elapsed: std::time::Duration,
+    /// Items that got fresh trickplay sprite data after this run.
+    pub items_trickplay_generated: usize,
+    /// Items whose trickplay data was still fresh (source file unchanged).
+    pub trickplay_already_fresh: usize,
+    /// Items whose trickplay generation failed.
+    pub trickplay_failed: usize,
+    /// Per-item trickplay failure details.
+    pub trickplay_failures: Vec<TrickplayFailure>,
+    /// Wall-clock time spent in the batch trickplay phase.
+    pub trickplay_elapsed: std::time::Duration,
     /// Per-item failure details.
     pub failures: Vec<EnrichmentFailure>,
 }
@@ -157,6 +168,7 @@ pub struct EnrichmentService {
     queue: Arc<EnrichmentQueue>,
     events: EventBus,
     probe_service: ProbeService,
+    trickplay_service: Option<TrickplayService>,
 }
 
 impl EnrichmentService {
@@ -173,12 +185,20 @@ impl EnrichmentService {
             queue: Arc::new(EnrichmentQueue::new(1)),
             events,
             probe_service,
+            trickplay_service: None,
         }
     }
 
     /// Override the probe service (e.g. a mock in tests).
     pub fn with_probe_service(mut self, svc: ProbeService) -> Self {
         self.probe_service = svc;
+        self
+    }
+
+    /// Inject a trickplay service (MAR-044). When set, enrichment also
+    /// generates trickplay sprite sheets as Phase 3 after probing.
+    pub fn with_trickplay_service(mut self, svc: TrickplayService) -> Self {
+        self.trickplay_service = Some(svc);
         self
     }
 
@@ -300,6 +320,11 @@ impl EnrichmentService {
             probe_failed: 0,
             probe_failures: Vec::new(),
             probe_elapsed: std::time::Duration::ZERO,
+            items_trickplay_generated: 0,
+            trickplay_already_fresh: 0,
+            trickplay_failed: 0,
+            trickplay_failures: Vec::new(),
+            trickplay_elapsed: std::time::Duration::ZERO,
             failures: Vec::new(),
         };
 
@@ -307,6 +332,7 @@ impl EnrichmentService {
         // probe inputs for every item — probing runs as a parallel batch
         // afterward so unchanged files skip ffprobe via the freshness guard.
         let mut probe_inputs: Vec<ProbeInput> = Vec::with_capacity(total);
+        let mut trickplay_inputs: Vec<TrickplayInput> = Vec::with_capacity(total);
 
         // Progress logging interval: every 100 items or every item for small libs.
         let log_interval = if total <= 100 { 1 } else { 100 };
@@ -330,6 +356,16 @@ impl EnrichmentService {
                 path: item.path.clone(),
                 mtime: item.mtime,
             });
+
+            // Collect for batch trickplay generation (Phase 3) — runs after
+            // probing so duration is available in media_technical_info.
+            if self.trickplay_service.is_some() {
+                trickplay_inputs.push(TrickplayInput {
+                    item_id: item.id,
+                    path: PathBuf::from(&item.path),
+                    mtime: item.mtime,
+                });
+            }
 
             // Per-item pre-check: skip items that were enriched between the
             // pre-filter and now (rare race, but cheap to catch).
@@ -412,6 +448,21 @@ impl EnrichmentService {
         report.items_probed = probe_report.probed + probe_report.already_fresh;
         report.probe_failed = probe_report.failed;
         report.probe_failures = probe_report.failures;
+
+        // Phase 3: trickplay sprite generation (batch, parallel).
+        // Runs after probing so duration_seconds is available in
+        // media_technical_info. Only runs if a trickplay service is
+        // configured (it's optional).
+        if let Some(ref trickplay_svc) = self.trickplay_service {
+            let trickplay_start = std::time::Instant::now();
+            let trickplay_report = trickplay_svc.generate_batch(&trickplay_inputs).await;
+            report.trickplay_elapsed = trickplay_start.elapsed();
+            report.items_trickplay_generated =
+                trickplay_report.generated + trickplay_report.already_fresh;
+            report.trickplay_already_fresh = trickplay_report.already_fresh;
+            report.trickplay_failed = trickplay_report.failed;
+            report.trickplay_failures = trickplay_report.failures;
+        }
 
         Ok(report)
     }

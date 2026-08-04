@@ -21,7 +21,7 @@ use thiserror::Error;
 ///
 /// | Tool | Used by |
 /// |---|---|
-/// | `ffmpeg` | software transcoding (MAR-028/029), subtitle extraction + WebVTT conversion (MAR-030), HLS segmentation (MAR-031) |
+/// | `ffmpeg` | software transcoding (MAR-028/029), subtitle extraction + WebVTT conversion (MAR-030), HLS segmentation (MAR-031), trickplay sprite generation (MAR-044) |
 /// | `ffprobe` | technical probing (MAR-021), embedded-subtitle discovery (MAR-030) |
 pub const REQUIRED_EXTERNAL_TOOLS: &[&str] = &["ffmpeg", "ffprobe"];
 
