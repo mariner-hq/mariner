@@ -4,140 +4,6 @@
 
 ## Backlog
 
-## MAR-044: Trickplay scrubbing thumbnails
-
-### Context
-
-Seek-bar thumbnail previews -- generated once per item, served on demand
-during seeking. Complements the existing technical-probe (MAR-021) and
-subtitle (MAR-030) on-demand-generation-then-cache pattern this project
-already uses consistently.
-
-### Description
-
-1. Thumbnail sprite generation via ffmpeg: sample frames at a fixed
-   interval (e.g. every 10s of runtime), composited into a sprite sheet
-   or stored as individual small images, plus a manifest mapping
-   timestamp → sprite position.
-2. Generation trigger and caching strategy consistent with the project's
-   established pattern (MAR-021's probe, MAR-030's subtitle extraction):
-   on-demand at first request, or as part of enrichment (MAR-024) --
-   decided explicitly below.
-3. Serving endpoint returning the sprite sheet/manifest for a given
-   `media_item_id`, consumable by a seek-bar UI.
-
-### Design decisions -- stated explicitly
-
-- **Generated during enrichment (MAR-024), not purely on-demand**,
-  unlike subtitles/probing. Rationale: unlike a subtitle track a user
-  might never touch, trickplay data has near-100% eventual use -- anyone
-  who seeks at all triggers it -- so deferring generation to first-seek
-  produces a visible stall in the seek bar the first time, which is
-  worse UX than a slightly longer enrichment pass. This is a deliberate
-  divergence from the project's usual on-demand-then-cache pattern,
-  flagged explicitly so it doesn't read as inconsistency.
-- **Fixed sampling interval (e.g. 10s), no adaptive interval based on
-  content length** -- v1 simplicity; a 3-hour movie and a 20-minute
-  episode use the same interval, accepting a larger sprite sheet for
-  longer content rather than variable logic.
-
-### Out of scope
-
-- Adaptive/variable sampling intervals
-- Re-generation on file changes beyond what MAR-005's freshness check
-  already triggers for other probed data
-
-### Acceptance criteria
-
-- [x] Standard build/lint/fmt gate passes
-- [x] Named tests: sprite generation produces the expected frame count
-      for a known-duration test file, manifest correctly maps timestamp
-      to sprite position, an item without generated trickplay data
-      returns a clean 404 rather than erroring, freshness/re-generation
-      respects the same probe-if-missing guard pattern as MAR-021
-- [x] `.agents/context.md` updated with the during-enrichment decision
-      and rationale (explicitly noting the divergence from the
-      on-demand pattern)
-
-### Key constraints from existing ADRs
-
-- ADR-006, ADR-009 (perf -- this adds to enrichment's per-item cost,
-  should be measured), ADR-012, ADR-013, ADR-014
-
-### Dependencies
-
-- MAR-024 (enrichment pipeline -- generation hooks in here)
-- MAR-021 (ffprobe/ffmpeg usage pattern this follows)
-
----
-
-## MAR-045: Skip intro/credits (chapter/marker-based)
-
-### Context
-
-Chapter/marker-based, not fingerprint-based -- a meaningfully smaller
-scope than Jellyfin's intro-skip plugin (which can use audio
-fingerprinting against a shared database). This task uses only markers
-Mariner can derive locally: embedded chapter data or manually-set
-markers, not cross-library fingerprint matching.
-
-### Description
-
-1. **Embedded chapter detection** via ffprobe (extending the existing
-   MAR-021 probe) -- many files, especially TV rips, already carry
-   chapter markers that can identify intro/credits boundaries by
-   position/naming convention (e.g. a chapter literally named "Intro").
-2. **Manual marker override**: since not every file has usable embedded
-   chapters, allow an admin/user to manually set intro-start/intro-end/
-   credits-start timestamps for an item, stored alongside the probed
-   data -- following the same override-doesn't-get-silently-clobbered
-   principle as MAR-012's metadata overrides.
-3. **Player-facing endpoint** returning the skip-relevant timestamps for
-   an item, consumed by a "Skip Intro" / "Skip Credits" UI button.
-
-### Design decisions -- stated explicitly
-
-- **No audio/video fingerprinting in v1.** This is explicitly a smaller
-  bet than Jellyfin's plugin -- no shared fingerprint database, no
-  cross-library "this is definitely the same intro as episode 2"
-  matching. Only embedded chapter markers and manual overrides. Flagged
-  explicitly so it reads as a deliberate scope decision, not a missed
-  opportunity to match Jellyfin's plugin capability.
-- **Manual markers follow the override precedent (ADR-011)**: a manually
-  set marker is never silently overwritten by a later re-probe that
-  finds embedded chapter data -- same non-destructive principle as
-  MAR-012.
-
-### Out of scope
-
-- Audio/video fingerprinting-based intro detection
-- A shared community fingerprint database
-- Automatic detection heuristics beyond named/positioned chapter markers
-
-### Acceptance criteria
-
-- [ ] Standard build/lint/fmt gate passes
-- [ ] Named tests: embedded chapter data correctly identifies intro/
-      credits boundaries when present and named/positioned
-      unambiguously, a manual override is never clobbered by a
-      subsequent automated probe, an item with neither embedded nor
-      manual markers returns a clean "no skip data" response rather
-      than a guess
-- [ ] `.agents/context.md` updated with the no-fingerprinting scope
-      decision and the override-precedence rule
-
-### Key constraints from existing ADRs
-
-- ADR-006, ADR-011 (override non-destructiveness), ADR-012, ADR-013,
-  ADR-014
-
-### Dependencies
-
-- MAR-021 (ffprobe chapter extraction)
-- MAR-012 (override pattern being extended here)
-
----
-
 ## MAR-046: Offline downloads / mobile sync
 
 ### Context
@@ -421,6 +287,72 @@ event infrastructure.
 ## Release tooling (infra, no UI surface)
 
 - MAR-100: GPG signing of release artifacts -- SHA-256 checksums shipped since MAR-040 (ADR-029); signing waits on a release-key decision first
+__
+
+## MAR-045: Skip intro/credits (chapter/marker-based)
+
+### Context
+
+Chapter/marker-based, not fingerprint-based -- a meaningfully smaller
+scope than Jellyfin's intro-skip plugin (which can use audio
+fingerprinting against a shared database). This task uses only markers
+Mariner can derive locally: embedded chapter data or manually-set
+markers, not cross-library fingerprint matching.
+
+### Description
+
+1. **Embedded chapter detection** via ffprobe (extending the existing
+   MAR-021 probe) -- many files, especially TV rips, already carry
+   chapter markers that can identify intro/credits boundaries by
+   position/naming convention (e.g. a chapter literally named "Intro").
+2. **Manual marker override**: since not every file has usable embedded
+   chapters, allow an admin/user to manually set intro-start/intro-end/
+   credits-start timestamps for an item, stored alongside the probed
+   data -- following the same override-doesn't-get-silently-clobbered
+   principle as MAR-012's metadata overrides.
+3. **Player-facing endpoint** returning the skip-relevant timestamps for
+   an item, consumed by a "Skip Intro" / "Skip Credits" UI button.
+
+### Design decisions -- stated explicitly
+
+- **No audio/video fingerprinting in v1.** This is explicitly a smaller
+  bet than Jellyfin's plugin -- no shared fingerprint database, no
+  cross-library "this is definitely the same intro as episode 2"
+  matching. Only embedded chapter markers and manual overrides. Flagged
+  explicitly so it reads as a deliberate scope decision, not a missed
+  opportunity to match Jellyfin's plugin capability.
+- **Manual markers follow the override precedent (ADR-011)**: a manually
+  set marker is never silently overwritten by a later re-probe that
+  finds embedded chapter data -- same non-destructive principle as
+  MAR-012.
+
+### Out of scope
+
+- Audio/video fingerprinting-based intro detection
+- A shared community fingerprint database
+- Automatic detection heuristics beyond named/positioned chapter markers
+
+### Acceptance criteria
+
+- [ ] Standard build/lint/fmt gate passes
+- [ ] Named tests: embedded chapter data correctly identifies intro/
+      credits boundaries when present and named/positioned
+      unambiguously, a manual override is never clobbered by a
+      subsequent automated probe, an item with neither embedded nor
+      manual markers returns a clean "no skip data" response rather
+      than a guess
+- [ ] `.agents/context.md` updated with the no-fingerprinting scope
+      decision and the override-precedence rule
+
+### Key constraints from existing ADRs
+
+- ADR-006, ADR-011 (override non-destructiveness), ADR-012, ADR-013,
+  ADR-014
+
+### Dependencies
+
+- MAR-021 (ffprobe chapter extraction)
+- MAR-012 (override pattern being extended here)
 
 __
 
@@ -602,3 +534,4 @@ Mariner-only.
 - MAR-039: Docker packaging
 - MAR-040: Single-binary build pipeline
 - MAR-042: Contribution guidelines + open source licensing setup
+- MAR-044: Trickplay scrubbing thumbnails
