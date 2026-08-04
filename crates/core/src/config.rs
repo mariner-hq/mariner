@@ -306,6 +306,45 @@ impl Default for LoggingConfig {
     }
 }
 
+/// Offline download configuration (MAR-046).
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct DownloadsConfig {
+    /// Directory where transcoded download files are cached.
+    ///
+    /// Each download gets its own file under this root (`{download_id}.mp4`).
+    /// Files are cleaned up when the TTL expires.
+    ///
+    /// Default: `./data/downloads`.
+    #[serde(default = "default_downloads_cache_dir")]
+    pub cache_dir: PathBuf,
+
+    /// Time-to-live for cached download files in seconds.
+    ///
+    /// After this many seconds, the download record and its cached file
+    /// are eligible for cleanup. The default is 24 hours (86400 seconds).
+    ///
+    /// Default: `86400` (24 hours).
+    #[serde(default = "default_downloads_ttl")]
+    pub ttl_seconds: u64,
+}
+
+impl Default for DownloadsConfig {
+    fn default() -> Self {
+        Self {
+            cache_dir: default_downloads_cache_dir(),
+            ttl_seconds: default_downloads_ttl(),
+        }
+    }
+}
+
+fn default_downloads_cache_dir() -> PathBuf {
+    PathBuf::from("./data/downloads")
+}
+
+const fn default_downloads_ttl() -> u64 {
+    86400
+}
+
 /// Subtitle configuration (MAR-030).
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct SubtitlesConfig {
@@ -542,6 +581,10 @@ pub struct Config {
     /// Log output configuration — format and optional file sink.
     #[serde(default)]
     pub logging: LoggingConfig,
+
+    /// Offline download caching (MAR-046).
+    #[serde(default)]
+    pub downloads: DownloadsConfig,
 
     /// Subtitle extraction/conversion caching (MAR-030).
     #[serde(default)]
@@ -888,6 +931,20 @@ impl Config {
             self.logging.file = Some(PathBuf::from(val));
         }
 
+        // ── downloads (MAR-046) ──
+        if let Ok(val) = std::env::var("MARINER_DOWNLOADS__CACHE_DIR") {
+            self.downloads.cache_dir = PathBuf::from(val);
+        }
+
+        if let Ok(val) = std::env::var("MARINER_DOWNLOADS__TTL_SECONDS") {
+            let ttl: u64 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_DOWNLOADS__TTL_SECONDS".into(),
+                value: val,
+                detail: "expected a non-negative integer (seconds)".into(),
+            })?;
+            self.downloads.ttl_seconds = ttl;
+        }
+
         // ── subtitles ──
         if let Ok(val) = std::env::var("MARINER_SUBTITLES__CACHE_DIR") {
             self.subtitles.cache_dir = PathBuf::from(val);
@@ -1037,6 +1094,8 @@ mod tests {
         "MARINER_LOG_LEVEL",
         "MARINER_LOGGING__FORMAT",
         "MARINER_LOGGING__FILE",
+        "MARINER_DOWNLOADS__CACHE_DIR",
+        "MARINER_DOWNLOADS__TTL_SECONDS",
         "MARINER_SUBTITLES__CACHE_DIR",
         "MARINER_PROVIDERS__TMDB__KEY",
         "MARINER_PROVIDERS__TVDB__KEY",
@@ -1361,6 +1420,32 @@ port = 8080
         );
     }
 
+    // ── 6c2. Downloads env vars (MAR-046) ──
+
+    #[test]
+    fn test_downloads_env_vars() {
+        with_env_var(
+            "MARINER_DOWNLOADS__CACHE_DIR",
+            "/var/cache/mariner/downloads",
+            || {
+                let config = Config::load(None).expect("load should succeed");
+                assert_eq!(
+                    config.downloads.cache_dir,
+                    PathBuf::from("/var/cache/mariner/downloads"),
+                    "MARINER_DOWNLOADS__CACHE_DIR should set downloads.cache_dir"
+                );
+            },
+        );
+
+        with_env_var("MARINER_DOWNLOADS__TTL_SECONDS", "43200", || {
+            let config = Config::load(None).expect("load should succeed");
+            assert_eq!(
+                config.downloads.ttl_seconds, 43200,
+                "MARINER_DOWNLOADS__TTL_SECONDS should set downloads.ttl_seconds"
+            );
+        });
+    }
+
     // ── 6d. HLS env vars ──
 
     #[test]
@@ -1523,6 +1608,10 @@ path = "./data/mariner.db"
 format = "json"
 file = "./data/mariner.log"
 
+[downloads]
+cache_dir = "./data/downloads"
+ttl_seconds = 86400
+
 [subtitles]
 cache_dir = "./data/subtitles"
 
@@ -1621,6 +1710,17 @@ field_enrichers = [{ name = "wikipedia" }]
                 config.logging.file.as_deref(),
                 Some(Path::new("./data/mariner.log")),
                 "logging.file should come from the [logging] section"
+            );
+
+            // [downloads] fields (MAR-046).
+            assert_eq!(
+                config.downloads.cache_dir,
+                PathBuf::from("./data/downloads"),
+                "downloads.cache_dir should come from the [downloads] section"
+            );
+            assert_eq!(
+                config.downloads.ttl_seconds, 86400,
+                "downloads.ttl_seconds should come from the [downloads] section"
             );
 
             // [subtitles] fields.

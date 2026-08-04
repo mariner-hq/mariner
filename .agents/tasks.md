@@ -4,78 +4,6 @@
 
 ## Backlog
 
-## MAR-046: Offline downloads / mobile sync
-
-### Context
-
-Flagged earlier as a real differentiator by omission -- Plex Pass gates
-this, Jellyfin's app support is inconsistent. Since the project's stance
-is "no paywalled features ever," shipping this free is a direct,
-intentional contrast with Plex specifically.
-
-### Description
-
-1. **Download-eligible rendition selection**: reuses MAR-028/029's
-   transcode decision logic to produce a client-appropriate file for
-   offline storage -- likely a fixed, lower-bitrate rendition rather than
-   the original file, to keep mobile storage reasonable (a decision
-   point, see below).
-2. **Download manifest/tracking**: server-side record of what's been
-   downloaded to which device/user, to support the device-management
-   screen (MAR-073 in the backlog) showing "3 downloads on this device."
-3. **Sync-back of playback position** once a device reconnects -- a
-   downloaded-and-watched-offline item's resume position (MAR-025)
-   should reconcile with the server on next connection, not silently
-   lose progress.
-4. **Expiry/cleanup policy** for stale downloads (a device that
-   downloaded something and never reconnected shouldn't hold a
-   server-side allocation forever -- mirrors MAR-031's segment-TTL
-   precedent).
-
-### Design decisions -- stated explicitly
-
-- **Downloads use a fixed lower-bitrate rendition, not the original
-  file**, by default -- consistent with the "fixed rendition ladder, not
-  dynamic" philosophy already established in MAR-031/032. A future
-  quality picker is possible but not v1.
-- **Position sync is last-write-wins on reconnect**, consistent with the
-  same reasoning already applied to MAR-025 (no cross-device merge
-  logic) -- the most recent position update wins, whether it came from
-  online or offline playback.
-- **No DRM/encryption on downloaded files in v1.** Flagged explicitly:
-  this is a self-hosted personal-library tool, not a licensed-content
-  platform: a downloaded file is a normal file on the device.
-
-### Out of scope
-
-- DRM-protected downloads
-- User-selectable download quality (fixed rendition only, v1)
-- Background/scheduled auto-downloads (explicit user-initiated only)
-
-### Acceptance criteria
-
-- [ ] Standard build/lint/fmt gate passes
-- [ ] Named tests: a download request produces the fixed-rendition file
-      correctly, download tracking records device/user/item, playback
-      position from offline use reconciles correctly on reconnect
-      (last-write-wins verified), stale/expired download records are
-      cleaned up per the TTL policy
-- [ ] `.agents/context.md` updated with the fixed-rendition and
-      last-write-wins decisions
-
-### Key constraints from existing ADRs
-
-- ADR-006, ADR-011 (cleanup policy stated explicitly, same spirit as
-  MAR-031/032), ADR-013, ADR-014
-
-### Dependencies
-
-- MAR-025 (playback state, for sync-back)
-- MAR-028/029 (transcode rendition production)
-- MAR-034 (multi-user, for per-device/per-user download tracking)
-
----
-
 ## MAR-047: Cross-server watch-state sync
 
 ### Context
@@ -535,3 +463,4 @@ Mariner-only.
 - MAR-040: Single-binary build pipeline
 - MAR-042: Contribution guidelines + open source licensing setup
 - MAR-044: Trickplay scrubbing thumbnails
+- MAR-046: Offline downloads / mobile sync

@@ -71,6 +71,10 @@ pub enum ModelError {
     #[error("trickplay data not found for item: {0}")]
     TrickplayNotFound(i64),
 
+    /// A download record with the given identifier was not found.
+    #[error("download not found: {0}")]
+    DownloadNotFound(i64),
+
     /// The provided library type string is invalid.
     #[error("invalid library type: {0}")]
     InvalidLibraryType(String),

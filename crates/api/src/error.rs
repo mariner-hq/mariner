@@ -14,7 +14,8 @@ use mariner_core::models::ModelError;
 use mariner_core::scanner::ScanError;
 use mariner_core::services::transcode::TranscodeServiceError;
 use mariner_core::services::{
-    HlsServiceError, ServiceError, StreamError, SubtitleServiceError, TrickplayServiceError,
+    DownloadServiceError, HlsServiceError, ServiceError, StreamError, SubtitleServiceError,
+    TrickplayServiceError,
 };
 use mariner_core::transcode::TranscodeError;
 use serde::Serialize;
@@ -193,6 +194,27 @@ impl From<TrickplayServiceError> for ApiError {
     }
 }
 
+impl From<DownloadServiceError> for ApiError {
+    fn from(e: DownloadServiceError) -> Self {
+        match e {
+            DownloadServiceError::ItemNotFound(msg) | DownloadServiceError::FileMissing(msg) => {
+                ApiError::Model(ModelError::MediaItemNotFound(msg))
+            }
+            DownloadServiceError::DownloadNotFound(id) => {
+                ApiError::Model(ModelError::DownloadNotFound(id))
+            }
+            DownloadServiceError::DownloadExpired(id) => {
+                ApiError::Model(ModelError::DownloadNotFound(id))
+            }
+            DownloadServiceError::TranscodeFailed(_)
+            | DownloadServiceError::TranscoderNotFound
+            | DownloadServiceError::IoError(_)
+            | DownloadServiceError::DatabaseError(_)
+            | DownloadServiceError::Internal(_) => ApiError::Internal(e.to_string()),
+        }
+    }
+}
+
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         let (status, code) = match &self {
@@ -214,7 +236,8 @@ impl IntoResponse for ApiError {
                 | ModelError::SmartPlaylistNotFound(_)
                 | ModelError::PlaybackStateNotFound(_)
                 | ModelError::SubtitleNotFound(_)
-                | ModelError::TrickplayNotFound(_) => (StatusCode::NOT_FOUND, "not_found"),
+                | ModelError::TrickplayNotFound(_)
+                | ModelError::DownloadNotFound(_) => (StatusCode::NOT_FOUND, "not_found"),
                 ModelError::InvalidLibraryType(_)
                 | ModelError::InvalidFieldName(_)
                 | ModelError::InvalidFieldValue { .. }
