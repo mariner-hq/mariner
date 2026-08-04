@@ -6,10 +6,10 @@ Run `cargo fmt --all` before every commit.
 
 ## ADR-001: Workspace structure
 Cargo workspace, three crates:
-  crates/core    — package `mariner-core`, scanning, metadata, library domain model
-  crates/api     — Axum HTTP layer, streaming, OpenAPI
-  crates/mariner — binary crate, wires everything into one executable
-Single binary output is the north star — `cargo build --release` at the
+  crates/core    -- package `mariner-core`, scanning, metadata, library domain model
+  crates/api     -- Axum HTTP layer, streaming, OpenAPI
+  crates/mariner -- binary crate, wires everything into one executable
+Single binary output is the north star -- `cargo build --release` at the
 workspace root must produce one runnable artifact. Nothing gets a second
 binary target without a new ADR.
 
@@ -20,18 +20,18 @@ binary target without a new ADR.
 > this crate as `mariner-core` in dependency declarations.
 
 
-## ADR-002: Web framework — Axum
+## ADR-002: Web framework -- Axum
 Chosen over Actix-web for tighter tokio/tower integration (needed for
 streaming middleware and range-request handling) and a smaller macro
 surface area to reason about. Revisit only via a new ADR, not ad hoc
 inside a task.
 
-## ADR-003: Database — SQLite via sqlx
+## ADR-003: Database -- SQLite via sqlx
 - Metadata store: SQLite (single-file, matches the single-binary /
   low-footprint goal)
 - Query layer: sqlx, compile-time checked queries where the query is static
 - Migrations: sqlx-cli migrations in `migrations/`, applied on startup
-- No ORM (Diesel, SeaORM) — sqlx's macro-checked raw SQL keeps `core`
+- No ORM (Diesel, SeaORM) -- sqlx's macro-checked raw SQL keeps `core`
   lightweight and avoids introducing a second query DSL
 
 ## ADR-004: Direct-play-first scope
@@ -58,31 +58,31 @@ a uniform JSON body:
 {"code": "not_found", "message": "library not found: movies"}
 ```
 
-- **4xx (client errors):** expose the full error detail in `message` —
+- **4xx (client errors):** expose the full error detail in `message` --
   it's actionable and safe to share.
 - **5xx (server errors):** log the full detail server-side, return a
-  generic `"internal server error"` message — never leak SQL strings,
+  generic `"internal server error"` message -- never leak SQL strings,
   filesystem paths, or schema details over the wire.
 - **No handler invents its own error response.** Every handler returns
-  `Result<Json<T>, ApiError>` — the `#[from]` derives on `ApiError`
+  `Result<Json<T>, ApiError>` -- the `#[from]` derives on `ApiError`
   automatically convert `ModelError`, `ProviderError`, `ScanError`,
   `ConfigError` without per-handler mapping code.
 - **Compile-time exhaustiveness guard.** Adding a new error variant to
   any mapped type (`ModelError`, etc.) produces a compile-time
   exhaustiveness error in `ApiError::into_response`, catching missing
-  mappings before runtime. Trust this — do not add a wildcard arm.
+  mappings before runtime. Trust this -- do not add a wildcard arm.
 
 See `.agents/context.md` for the full HTTP-status-to-error-code mapping
 table. The table must be kept in sync with the enum match arms.
 
-## ADR-007: Licensing — dual MIT / Apache-2.0
+## ADR-007: Licensing -- dual MIT / Apache-2.0
 Standard Rust ecosystem convention. Keeps the project maximally reusable
 and signals real open source, not source-available-with-strings.
 `LICENSE-MIT` and `LICENSE-APACHE` both live at repo root.
 
 ## ADR-008: Donations, not paywalls
 No feature ever sits behind a paywall in the core project. A donations
-link (GitHub Sponsors or Open Collective — pick one before Phase 1 ships)
+link (GitHub Sponsors or Open Collective -- pick one before Phase 1 ships)
 is the only monetization surface. This is a product-philosophy
 constraint, not a style preference.
 
@@ -97,7 +97,7 @@ DeepSeek via an OpenAI-compatible endpoint. `deepseek-v4-flash` is the
 default model for routine tasks; `deepseek-v4-pro` is reserved for
 architecturally tricky work (streaming protocol design, the transcoding
 pipeline, subtitle sync logic). The model choice is a local convention,
-not a hard dependency — swap the endpoint and model name in whatever
+not a hard dependency -- swap the endpoint and model name in whatever
 tool you use to interact with the project.
 
 ## ADR-011: Human-in-the-loop
@@ -111,7 +111,7 @@ Such actions include (and are not limited to):
 Keep in-code comments short and to the point without losing context. It
 is acceptable to write longer in-code comments if needed, but prefer
 shorter versions of descriptions. Refrain from mentioning other brands
-(tools and services) unless 100% necessary — even then, mention them in
+(tools and services) unless 100% necessary -- even then, mention them in
 docs (`.md` files), not in-code comments, unless truly needed.
 
 Later on, all written comments will be used to generate our docs, so
@@ -120,7 +120,7 @@ all documentation points are updated (rust files, and markdown files).
 
 ### `docs/architecture.md` must stay in sync
 
-`docs/architecture.md` is the living architecture reference — it contains
+`docs/architecture.md` is the living architecture reference -- it contains
 ERDs, sequence diagrams, data-flow diagrams, and layer descriptions that
 reflect the **current** state of the system. Any task that touches one of
 these areas must update the corresponding diagram or section:
@@ -137,13 +137,13 @@ these areas must update the corresponding diagram or section:
 | Deferred gaps are closed or new ones introduced | §11 Current Gaps |
 | Repository function signatures or module structure | §10 Repository Pattern |
 
-This is not optional — an outdated diagram is worse than no diagram.
+This is not optional -- an outdated diagram is worse than no diagram.
 Treat it the same way you treat `mariner.toml.example`: if the real
 system changed, the doc must change with it.
 
 ## ADR-013: Testing is mandatory
 Even when a task doesn't strictly mention testing, write solid test cases
-for all happy flows and edge cases with proper titles — unless there's a
+for all happy flows and edge cases with proper titles -- unless there's a
 strong reason tests aren't needed, in which case request permission to
 drop them and only do so once approved.
 
@@ -152,25 +152,25 @@ No ORM (ADR-003 stands), but no raw `sqlx::query!`/`sqlx::query_as!`
 calls scattered outside `crates/core/src/models/` either. Every table
 gets exactly one module in `crates/core/src/models/` (e.g.
 `models/library.rs`) that owns both the struct definition *and* every
-typed async function that touches that table — insert, find-by-x,
-update, etc. — each built on `sqlx::query_as!` for compile-time
+typed async function that touches that table -- insert, find-by-x,
+update, etc. -- each built on `sqlx::query_as!` for compile-time
 verification. Callers (scanner, API handlers, admin tools, anything)
 call these repository functions; they never write SQL directly, and
 never reach into another table's module to hand-roll a query themselves.
 
 This exists so that the business rules already embedded in a table's
-queries — e.g. the `ON DELETE RESTRICT` decision and the no-silent-
-metadata-overwrite design from MAR-003 — live in exactly one place and
+queries -- e.g. the `ON DELETE RESTRICT` decision and the no-silent-
+metadata-overwrite design from MAR-003 -- live in exactly one place and
 are inherited automatically by every future caller, instead of being
 re-implemented (and potentially re-broken) differently by each new
 task that touches the table. Apply this from the very first model
-module onward — do not treat it as a refactor to do later.
+module onward -- do not treat it as a refactor to do later.
 
-## ADR-015: Maintining config integrity
-Open creating, updating, or removing any of our config, we need to carefully
-check and update every single reference to those config, between context.md,
-all the crates, and the documentations, being in-code comments, or documentation files.
-This includes all the codebase, test cases, config templates, etc..
+## ADR-015: Maintaining config integrity
+When creating, updating, or removing any config, carefully check and
+update every reference to that config across context.md, all crates,
+and documentation -- in-code comments and documentation files alike.
+This includes all code, test cases, config templates, etc.
 
 Start by searching for existing use cases of current config keys, and then ensure
 that the updates (addition, alteration, or deletion) reflects in all places.
@@ -181,7 +181,7 @@ Any handler that performs blocking work (filesystem I/O, CPU-bound
 computation, synchronous library calls) must wrap it in
 `tokio::task::spawn_blocking`. A direct synchronous call inside an `async`
 handler stalls that async worker thread for *every* concurrent request, not
-just the one that issued the call — degrading the entire server under load.
+just the one that issued the call -- degrading the entire server under load.
 
 - **File I/O:** use `tokio::fs` where available; if `std::fs` is the only
   option, wrap the call in `spawn_blocking`.
@@ -205,7 +205,7 @@ just the one that issued the call — degrading the entire server under load.
 
 Every API response type (`LibraryResponse`, `ItemResponse`,
 `PaginatedItemsResponse`, etc.) is defined in a `dto.rs` module under
-`crates/api/src/routes/` — flat for now, per-group subdirectories as the
+`crates/api/src/routes/` -- flat for now, per-group subdirectories as the
 route surface grows. Handlers import DTOs from the `dto` module, never
 from each other's handler modules.
 
@@ -214,7 +214,7 @@ cross-module re-imports guarded by `#[allow(unused_imports)]` (which
 silence real dead-import warnings and mask utoipa macro hygiene changes).
 
 When a new endpoint returns a DTO that already exists, import it from
-`dto` — do not duplicate the struct or re-import through another handler
+`dto` -- do not duplicate the struct or re-import through another handler
 module.
 
 ## ADR-018: Cross-crate test infrastructure via `test-utils` feature
@@ -235,8 +235,8 @@ And wraps the module:
 pub mod test_support;
 ```
 
-Crate A enables it in `[dev-dependencies]` only — never in
-`[dependencies]` — so production builds never compile test code:
+Crate A enables it in `[dev-dependencies]` only -- never in
+`[dependencies]` -- so production builds never compile test code:
 
 ```toml
 [dev-dependencies]
@@ -253,32 +253,32 @@ script that copies helpers).
 Every API response DTO in `crates/api/src/routes/dto.rs` that is built
 from domain types must expose a named constructor (e.g. `from_item`,
 `from_library`) that takes references to the domain types and produces
-the DTO. Handlers call these constructors — they never hand-roll the
+the DTO. Handlers call these constructors -- they never hand-roll the
 struct literal field by field.
 
 This prevents three problems:
 
-1. **Duplicate mapping** — the same DTO built in two endpoints diverges
+1. **Duplicate mapping** -- the same DTO built in two endpoints diverges
    because one handler maps a field differently than the other.
-2. **Schema drift** — adding a field to a DTO silently misses one of the
+2. **Schema drift** -- adding a field to a DTO silently misses one of the
    three call sites that build it manually.
-3. **Handler bloat** — a 20-line struct literal buried inside a handler
+3. **Handler bloat** -- a 20-line struct literal buried inside a handler
    obscures the actual request/response flow.
 
 ### Constructor shape
 
-- Lives on the DTO struct in `dto.rs` — never in a handler module.
+- Lives on the DTO struct in `dto.rs` -- never in a handler module.
 - Takes domain types by reference (no ownership transfer unless
   necessary).
 - Accepts any cross-cutting data that isn't strictly a domain field
   (e.g. `item_count` for `LibraryResponse`) as a separate parameter.
-- Is a plain synchronous function — no async, no DB access. If the
+- Is a plain synchronous function -- no async, no DB access. If the
   constructor genuinely needs an async call, that logic stays in the
   handler (or a route-module helper like `item_with_metadata`) and the
   constructor is called with the already-resolved data.
 
 New DTOs added in future tasks must follow this pattern from their first
-commit — do not treat it as a refactor to do later.
+commit -- do not treat it as a refactor to do later.
 
 ## ADR-020: Prefer cohesive parameter objects over long parameter lists
 
@@ -311,7 +311,7 @@ when those values collectively represent one business concept.
 - Do not introduce "parameter bag" structs solely to reduce parameter count. Every new type should model a meaningful concept in the domain.
 - Prefer domain-specific types (`LibraryId`, `LibraryPath`, `ScanOptions`) over generic primitives (`String`, `PathBuf`, `bool`) whenever practical.
 
-The goal is not to minimize parameter count—it is to maximize readability, type safety, and maintainability.
+The goal is not to minimize parameter count--it is to maximize readability, type safety, and maintainability.
 
 ## ADR-021: Dependency direction
 
@@ -503,55 +503,55 @@ third-party clients. They must never drift from the real router.
 
 ### When you add or change a route handler
 
-1. **`#[utoipa::path]` annotation** — Every handler exposed via a router
+1. **`#[utoipa::path]` annotation** -- Every handler exposed via a router
    MUST carry a non-stub `#[utoipa::path]` attribute with real status
    codes, response body schemas, and path/query parameters.
-2. **`ApiDoc` registration** — The new handler MUST appear in the
+2. **`ApiDoc` registration** -- The new handler MUST appear in the
    `paths(...)` list of `ApiDoc` in `crates/api/src/lib.rs`. Any new
    request/response schema MUST appear in `components(schemas(...))`.
    New tag groups MUST appear in `tags(...)` in **user-journey order**
    (system → auth → users → libraries → items → search → genres → people
    → shows → music → streaming → subtitles → playback → favorites →
    collections → smart-playlists → metadata → enrichment → share-tokens
-   → share — this order is the reading order in the Scalar UI sidebar).
-3. **Sub-router convention** — Every route module exposes `pub fn
+   → share -- this order is the reading order in the Scalar UI sidebar).
+3. **Sub-router convention** -- Every route module exposes `pub fn
    router() -> Router<AppState>` registering its full paths. `routes/mod.rs`
    composes via `Router::merge`. The `#[utoipa::path]` path string and
-   the router registration MUST match exactly — drift is a bug.
+   the router registration MUST match exactly -- drift is a bug.
 
 ### When you change the client-facing API surface
 
-- **`docs/api-getting-started.md`** — If the change affects the worked
+- **`docs/api-getting-started.md`** -- If the change affects the worked
   example (list → browse → stream), the session/auth lifecycle, the
   pagination contract, or the versioning stance, update the guide.
 
 ### When you change DTOs, error responses, or status codes
 
-- **`.agents/context.md` Router table** — Every endpoint must appear
+- **`.agents/context.md` Router table** -- Every endpoint must appear
   in the router table with its prefix, route, method, handler, and
   OpenAPI tag.
-- **`.agents/context.md` DTO list** — Every response DTO must be listed.
-- **`.agents/context.md` Error-to-HTTP mapping** — Every new error variant
+- **`.agents/context.md` DTO list** -- Every response DTO must be listed.
+- **`.agents/context.md` Error-to-HTTP mapping** -- Every new error variant
   must be documented in the mapping table.
 
 ### Tags order is intentional
 
 The tags list in `ApiDoc` determines the order of groups in the Scalar
-UI sidebar. Do not reorder casually — the current order follows a
+UI sidebar. Do not reorder casually -- the current order follows a
 logical user journey. If a new tag is needed, place it where it fits in
 that journey, not at the end.
 
 ---
 
-## ADR-029: Release & packaging — two deliberate distribution paths
+## ADR-029: Release & packaging -- two deliberate distribution paths
 
 Mariner ships through **two distribution paths, deliberately split by who
 supplies the external binaries** (ffmpeg/ffprobe):
 
 | Path | ffmpeg/ffprobe | Since |
 |---|---|---|
-| Docker image (`Dockerfile`, `docs/docker.md`) | **Bundled** — Debian's `ffmpeg` package | MAR-039 |
-| Single binary (`scripts/release.sh`, `docs/single-binary.md`) | **Required separate install** — never vendored | MAR-040 |
+| Docker image (`Dockerfile`, `docs/docker.md`) | **Bundled** -- Debian's `ffmpeg` package | MAR-039 |
+| Single binary (`scripts/release.sh`, `docs/single-binary.md`) | **Required separate install** -- never vendored | MAR-040 |
 
 ### Decisions
 
@@ -565,10 +565,10 @@ supplies the external binaries** (ffmpeg/ffprobe):
    The binary checks PATH before serving (`mariner_core::external`,
    MAR-040) and exits with a plain-language banner. No panics, no cryptic
    subprocess errors.
-3. **musl static linking where the target supports it** — the Rust side
+3. **musl static linking where the target supports it** -- the Rust side
    (SQLite included) is a true zero-dependency static binary on
    `*-linux-musl` targets; that never covers ffmpeg (decision 1).
-4. **Every release is produced only by `scripts/release.sh`** — versioned
+4. **Every release is produced only by `scripts/release.sh`** -- versioned
    artifacts (`mariner-v<V>-<T>.tar.gz`), licenses in every tarball,
    SHA-256 checksums (`SHA256SUMS.txt` + per-artifact `.sha256`), release
    notes from git history, and host smoke tests that actually run the
@@ -588,7 +588,7 @@ supplies the external binaries** (ffmpeg/ffprobe):
   `mariner_core::external::REQUIRED_EXTERNAL_TOOLS` so the startup check
   covers them.
 - Any deployment-affecting change (ports, proxies, volumes, config
-  surface) must land in BOTH deployment docs — a fix in one path alone is
+  surface) must land in BOTH deployment docs -- a fix in one path alone is
   incomplete.
 - Standing non-goals unless a future ADR overrides them: no vendored
   ffmpeg, no auto-update mechanism, no apt/homebrew/package-manager

@@ -22,21 +22,21 @@ Filename parsing, NFO-first check, provider search/fetch, metadata write,
 linked-table population (genres, cast/crew, show/season, artist/album),
 and technical probing. Two modes:
 
-- **Stub mode** (`--enrich`, default): Uses `StubProvider` — zero network
+- **Stub mode** (`--enrich`, default): Uses `StubProvider` -- zero network
   cost, measures pure pipeline overhead (SQLite writes, filename parsing,
   NFO checks). Items that don't match a stub record fail fast with
-  `NotFound` — the benchmark measures attempt throughput, not success rate.
+  `NotFound` -- the benchmark measures attempt throughput, not success rate.
 - **Live mode** (`--enrich --live`): Uses real providers (TMDb, TVDb,
   MusicBrainz) from `mariner.toml`. Measures real-world enrichment
   throughput including network latency and provider rate limits.
 
 The benchmark validates two scan behaviours:
 
-1. **Cold start** — first scan of a directory tree: every matching file is new.
-2. **Incremental (change detection)** — second scan against the same database:
+1. **Cold start** -- first scan of a directory tree: every matching file is new.
+2. **Incremental (change detection)** -- second scan against the same database:
    every file should be skipped (MAR-005), proving no unnecessary DB writes.
 
-RAM measurements are not yet recorded — deferred to MAR-048 (benchmark suite task).
+RAM measurements are not yet recorded -- deferred to MAR-048 (benchmark suite task).
 The bench binary exists and is functional; measuring idle RSS requires running
 separately from the scanner bench and sampling `/proc/self/status`.
 
@@ -51,25 +51,24 @@ separately from the scanner bench and sampling `/proc/self/status`.
 
 ## Environment
 
-- **Machine:** Local NAS (hostname: `mariner-hq`)
-- **Storage:** HDD-backed share mounted at `/mnt/nas_disk1/media/`
+- **Machine:** Local NAS (Linux, HDD-backed storage)
 - **OS:** Linux (exact distro not recorded)
 - **Bench binary:** statically linked release build from `cargo build --release --bin mariner-bench`
 - **Dataset:**
-  - `Movies/` — 1066 media files across a flat directory tree
-  - `TV Shows/` — 5127 media files across a multi-series directory tree
+  - `Movies/` -- 1066 media files across a flat directory tree
+  - `TV Shows/` -- 5127 media files across a multi-series directory tree
   - Total: 6 193 files
   - Media types: `.mp4`, `.mkv`, `.avi`, `.mov` (extension-filtered per library type)
 
 ## Recorded runs
 
-### Run 1 — Cold start (full insert)
+### Run 1 -- Cold start (full insert)
 
 ```
 $ ./mariner-bench --movies ./Movies/ --tv ./TV\ Shows/ -d ./test.db
 
   ╔══════════════════════════════════════════════════════════════╗
-  ║              MARINER SCANNER — REAL-WORLD BENCH              ║
+  ║              MARINER SCANNER -- REAL-WORLD BENCH              ║
   ╚══════════════════════════════════════════════════════════════╝
 
   CFG   Libraries to scan: 2
@@ -82,7 +81,7 @@ $ ./mariner-bench --movies ./Movies/ --tv ./TV\ Shows/ -d ./test.db
   Files found:                  1066
   Files inserted:               1066
   Files skipped:                   0
-  Issues:            0 — clean scan
+  Issues:            0 -- clean scan
 
   ── Scanning: TV Shows ────────────────────────────────────────
   Duration:                    31 ms
@@ -90,7 +89,7 @@ $ ./mariner-bench --movies ./Movies/ --tv ./TV\ Shows/ -d ./test.db
   Files found:                  5127
   Files inserted:               5127
   Files skipped:                   0
-  Issues:            0 — clean scan
+  Issues:            0 -- clean scan
 
   ╔══════════════════════════════════════════════════════════════╗
   ║                      BENCHMARK SUMMARY                       ║
@@ -105,9 +104,9 @@ $ ./mariner-bench --movies ./Movies/ --tv ./TV\ Shows/ -d ./test.db
     Issues:                          0
 ```
 
-### Run 2 — Incremental (change detection)
+### Run 2 -- Incremental (change detection)
 
-Same command, same database. All files unchanged — proves MAR-005 skips
+Same command, same database. All files unchanged -- proves MAR-005 skips
 every already-known file.
 
 ```
@@ -119,7 +118,7 @@ $ ./mariner-bench --movies ./Movies/ --tv ./TV\ Shows/ -d ./test.db
   Files found:                  1066
   Files inserted:                  0
   Files skipped:                1066
-  Issues:            0 — clean scan
+  Issues:            0 -- clean scan
 
   ── Scanning: TV Shows ────────────────────────────────────────
   Duration:                    27 ms
@@ -127,7 +126,7 @@ $ ./mariner-bench --movies ./Movies/ --tv ./TV\ Shows/ -d ./test.db
   Files found:                  5127
   Files inserted:                  0
   Files skipped:                5127
-  Issues:            0 — clean scan
+  Issues:            0 -- clean scan
 
   ╔══════════════════════════════════════════════════════════════╗
   ║                      BENCHMARK SUMMARY                       ║
@@ -142,7 +141,7 @@ $ ./mariner-bench --movies ./Movies/ --tv ./TV\ Shows/ -d ./test.db
     Issues:                          0
 ```
 
-Change-detection overhead is negligible — runs 1 and 2 are within ~4 ms of
+Change-detection overhead is negligible -- runs 1 and 2 are within ~4 ms of
 each other. Every existing file was correctly skipped, and no false-positive
 inserts occurred.
 
@@ -155,16 +154,16 @@ inserts occurred.
 - **Per-library throughput:** The smaller movie library (1066 files) saw lower
   throughput (63k vs 165k files/sec) due to fixed overhead (DB init, path
   validation) dominating a short run.
-- **Idle RAM:** Not yet measured — requires running separately from the bench
+- **Idle RAM:** Not yet measured -- requires running separately from the bench
   binary and sampling RSS.
 
 ## Enrichment benchmarks (MAR-024)
 
-### Stub mode — pipeline overhead
+### Stub mode -- pipeline overhead
 
 The stub mode uses `StubProvider` (in-memory canned data) and measures the
 enrichment pipeline's per-item overhead without network calls. Most items
-will fail with `NotFound` since real filenames don't match stub records —
+will fail with `NotFound` since real filenames don't match stub records --
 this is expected and measures the full attempt path (filename parse → NFO
 check → provider search → error).
 
@@ -172,7 +171,7 @@ check → provider search → error).
 $ ./mariner-bench --movies ./Movies/ --tv ./TV\ Shows/ -d ./test.db --enrich
 
   ── Running metadata enrichment ────────────────────────────────
-  ENR   Using StubProvider (zero network — pipeline overhead only)
+  ENR   Using StubProvider (zero network -- pipeline overhead only)
   ENR   [Movies] 100/1066 (9%)  enriched=0  failed=100  skipped=0
   ENR   [Movies] 200/1066 (19%)  enriched=0  failed=200  skipped=0
   ...
@@ -186,7 +185,7 @@ $ ./mariner-bench --movies ./Movies/ --tv ./TV\ Shows/ -d ./test.db --enrich
        Skipped:                    0
 ```
 
-### Live mode — real providers
+### Live mode -- real providers
 
 Live mode requires valid API keys in `mariner.toml` (`MARINER_PROVIDERS__TMDB__KEY`,
 `MARINER_PROVIDERS__TVDB__KEY`) or env vars. Each item makes at least one HTTP call to a
@@ -199,11 +198,11 @@ soft ceiling) are respected.
 > with `not found: provider not configured`. MusicBrainz needs no key, so
 > music libraries still work.
 
-### Recorded run — 6 193 files, live mode without credentials (2026-08-01)
+### Recorded run -- 6 193 files, live mode without credentials (2026-08-01)
 
 Same 6 193-file library as the scan runs above. Every metadata lookup failed
 instantly (`provider not configured`), so **the enrichment elapsed time is
-~100% technical probing** — this measures first-run probe cost and the
+~100% technical probing** -- this measures first-run probe cost and the
 probe-if-missing re-run guard, not provider throughput.
 
 **Cold run (fresh DB, 8 concurrent probes):**
@@ -216,9 +215,9 @@ probe-if-missing re-run guard, not provider throughput.
 
 Probe cost is **file-size dependent, not library-count dependent**: the
 main library (larger movie files, more streams) costs 82 ms/item for movies
-and 35 ms/item for TV episodes, vs 9–13 ms/item on the small Arabic test
-library (93/812 files). ffprobe header reads over the NAS at 8-way
-concurrency are the bottleneck — Mariner's orchestration is negligible.
+and 35 ms/item for TV episodes, vs 9–13 ms/item on a smaller
+test library (93/812 files). ffprobe header reads over the NAS at 8-way
+concurrency are the bottleneck; Mariner's orchestration is negligible.
 
 **Incremental run (same DB, unchanged files):**
 
@@ -232,7 +231,7 @@ The probe-if-missing guard works exactly as designed: the cold run spawned
 6 188 ffprobe processes; the incremental run spawned **zero** and marked all
 files covered in 193 ms. Daily re-run cost is effectively nothing.
 
-Probe failures (1 movie + 4 TV) repeat every run — a failed probe stores
+Probe failures (1 movie + 4 TV) repeat every run -- a failed probe stores
 nothing, so the freshness guard correctly retries. The per-library summary
 now prints the failing file paths and reasons (`Probe failures:` block).
 
@@ -243,8 +242,8 @@ $ ./mariner-bench --movies ./Movies/ -d ./test.db --enrich --live
   WARN  --live selected but NO provider credentials found in config.
         Provide MARINER_PROVIDERS__TMDB__KEY / MARINER_PROVIDERS__TVDB__KEY in mariner.toml,
         or pass -c /path/to/mariner.toml. Movie/TV items will all fail.
-  WARN  No MARINER_PROVIDERS__TMDB__KEY in config — movie/TV enrichment will fail
-  WARN  No MARINER_PROVIDERS__TVDB__KEY in config — TV enrichment will fall back to TMDb
+  WARN  No MARINER_PROVIDERS__TMDB__KEY in config -- movie/TV enrichment will fail
+  WARN  No MARINER_PROVIDERS__TVDB__KEY in config -- TV enrichment will fall back to TMDb
   ENR   [Movies] 100/1066 (9%)  enriched=0  failed=100  skipped=0
   ...
 
@@ -262,7 +261,7 @@ $ ./mariner-bench --movies ./Movies/ -d ./test.db --enrich --live
 ### Scanner-only
 - **Command:** `./mariner-bench --movies /path/to/Movies --tv /path/to/TV_Shows -d ./results.db`
 - **First run (cold):** full insert of all files into an empty database.
-- **Second run (incremental):** same command, same DB — all files should be skipped.
+- **Second run (incremental):** same command, same DB -- all files should be skipped.
 - **Dataset:** Real media library on HDD-backed storage. File counts are exact
   counts of extension-matched media files in each directory tree.
 
@@ -271,7 +270,7 @@ $ ./mariner-bench --movies ./Movies/ -d ./test.db --enrich --live
 - Measures pipeline overhead: filename parsing, NFO checks, provider stubs,
   SQLite writes (genres, cast/crew, metadata). Zero network.
 - **Technical probes run for every processed item regardless of metadata
-  outcome** (2026-08-01 follow-up) — ffprobe is local, so a metadata miss
+  outcome** (2026-08-01 follow-up) -- ffprobe is local, so a metadata miss
   doesn't skip the probe. Probe-if-missing: items with fresh probe data
   (stored `updated_at` ≥ file `mtime`) are not re-probed on re-runs. The
   per-library summary prints `Probed` and `Probe failed` counts;
@@ -291,7 +290,7 @@ $ ./mariner-bench --movies ./Movies/ -d ./test.db --enrich --live
   enriched / failed / skipped / probed / probe-failed + duration + items/sec,
   and an aggregate block with items/sec and probe throughput).
   `Total benchmark wall-clock` is the true run time
-  — scan + enrichment — instead of the scan-only number.
+  -- scan + enrichment -- instead of the scan-only number.
 - Progress events print live to stderr, throttled to roughly one line per
   5% of progress (always the final line) so small libraries don't spam.
 

@@ -1,31 +1,30 @@
-# Mariner — Agent Instructions
+# Mariner -- Agent Instructions
 
 ## Repo structure
 ```
 crates/
-  core/         — scanning, metadata providers, library domain model
+  core/         -- scanning, metadata providers, library domain model
                   (runtime-agnostic where possible, no HTTP)
-  api/          — Axum HTTP layer: streaming endpoints, OpenAPI spec
-  mariner/      — the binary crate; wires core + api into one executable
-  mariner-bench/— benchmark harness for scanner throughput (ADR-009)
-migrations/     — sqlx migrations (SQLite schema)
+  api/          -- Axum HTTP layer: streaming endpoints, OpenAPI spec
+  mariner/      -- the binary crate; wires core + api into one executable
+  mariner-bench/  benchmark harness for scanner throughput (ADR-009)
+migrations/     -- sqlx migrations (SQLite schema)
 docs/
-  benchmarks.md — scan-speed / idle-RAM results vs Jellyfin, updated per ADR-009
+  benchmarks.md -- scan-speed / idle-RAM results vs Jellyfin, updated per ADR-009
 .agents/
-  context.md    — living codebase state, updated after every task
-  decisions.md  — architecture decisions (ADRs), read before every task
-  tasks.md      — task queue, the only file you update day-to-day
-  skills/       — reusable agent skills (e.g. quality-review)
+  context.md    -- living codebase state, updated after every task
+  decisions.md  -- architecture decisions (ADRs), read before every task
+  tasks.md      -- task queue, the only file you update day-to-day
+  skills/       -- reusable agent skills (e.g. quality-review)
 scripts/
-  run.sh        — pre-flight automation + hands off to the agent
-  verify.sh     — post-task verification gate
-  critic.sh     — DeepSeek-driven convention reviewer
+  run.sh        -- pre-flight automation + hands off to the agent
+  verify.sh     -- post-task verification gate
 LICENSE-MIT
 LICENSE-APACHE
 ```
 
 ## Toolchain
-Cargo only, stable Rust channel. No pnpm/npm-equivalent confusion here —
+Cargo only, stable Rust channel. No pnpm/npm-equivalent confusion here;
 just don't reach for nightly features without an ADR justifying it.
 - Build: `cargo build --workspace`
 - Test: `cargo test --workspace`
@@ -36,35 +35,35 @@ just don't reach for nightly features without an ADR justifying it.
 DeepSeek is the default model provider. Use `deepseek-v4-flash` for
 routine tasks and `deepseek-v4-pro` for anything genuinely architecturally
 tricky (streaming protocol design, the transcoding pipeline, subtitle sync
-logic). This is configurable — see ADR-010.
+logic). This is configurable.
 
 ## Before writing any code
-1. Read `.agents/context.md` — current codebase state
-2. Read `.agents/decisions.md` — architecture decisions, follow without exception
-3. Read `.agents/tasks.md` — identify the first pending task under `## Active`
+1. Read `.agents/context.md` -- current codebase state
+2. Read `.agents/decisions.md` -- architecture decisions, follow without exception
+3. Read `.agents/tasks.md` -- identify the first pending task under `## Active`
 4. For any API/streaming/metadata task, check `docs/` for existing notes
    before inventing a protocol or provider shape
 5. Read `docs/architecture.md` if your task touches schema, scanning,
-   providers, error mapping, config, or data flow — it describes the
+   providers, error mapping, config, or data flow -- it describes the
    current state you're building on
-6. Check `mariner.toml.example` when adding new config fields — the example
+6. Check `mariner.toml.example` when adding new config fields -- the example
    must reflect every field the `Config` struct supports
 
-## Conventions — non-negotiable
+## Conventions -- non-negotiable
 
 ### Core (crates/core)
-- Runtime-agnostic where possible — no `tokio` types leaking into public
+Runtime-agnostic where possible. No `tokio` types leaking into public
   signatures unless genuinely required.
 - Errors: `thiserror`-derived enums per module. No `anyhow` in `core`.
 - No `unwrap()`/`expect()` outside `#[cfg(test)]` code.
-- Every metadata provider (TMDb, TVDb, MusicBrainz, ...) implements one
-  common provider trait. New providers are additive — never special-case
+Every metadata provider (TMDb, TVDb, MusicBrainz, ...) implements one
+  common provider trait. New providers are additive. Never special-case
   one provider's response shape into shared scan/library logic.
 
 ### API (crates/api)
 - Axum only. No Actix, no Rocket, no raw hyper server setup.
-- `anyhow` is allowed at this boundary, converted to proper HTTP error
-  responses — never leaked as a raw 500 with a debug string.
+`anyhow` is allowed at this boundary, converted to proper HTTP error
+  responses. Never leaked as a raw 500 with a debug string.
 - Streaming/range-request handling goes through tower middleware, not
   hand-rolled per-endpoint.
 
@@ -75,14 +74,14 @@ logic). This is configurable — see ADR-010.
 
 ### General
 - No `unsafe` without a comment justifying it and a linked issue.
-- No `.clone()`-to-satisfy-the-borrow-checker without a comment — try
+No `.clone()`-to-satisfy-the-borrow-checker without a comment. Try
   references/lifetimes first.
 
 ## Anti-fabrication rule
 Never invent a value (API shape, ffmpeg flag, metadata provider field, HTTP
 header, CLI flag) and present it as verified.
 - Can't find it in real source/docs? Write
-  `// NOT FOUND — needs human confirmation` and stop, or ask.
+  `// NOT FOUND; needs human confirmation` and stop, or ask.
 - When copying an external API shape (TMDb, TVDb, MusicBrainz, DeepSeek),
   cite the exact doc page it came from.
 
@@ -102,24 +101,22 @@ until it passes.
 
 When adding or changing a config field:
 
-1. **TOML placement** — In `mariner.toml.example`, top-level fields
+1. **TOML placement** -- In `mariner.toml.example`, top-level fields
    (`libraries`, `log_level`, …)
    MUST appear **before** the first `[section]` header. Provider keys
    belong in the `[providers]` section (see MAR-037). Fields that belong
    in a section (`[server]`, `[database]`, …) MUST go inside it. Naming
    the wrong section or nesting a top-level key under a section causes
    serde to silently drop it.
-2. **Env-var cleanup list** — In `crates/core/src/config.rs`, the
+2. **Env-var cleanup list** -- In `crates/core/src/config.rs`, the
    `MARINER_ENV_VARS` constant (used by `with_clean_env` / `with_env_var`
    to save/restore state in parallel tests) MUST include every env var
    that `apply_env_overrides()` reads. Adding a `std::env::var("MARINER_…")`
    call there without adding a matching entry to `MARINER_ENV_VARS` will
    cause test pollution (env var bleeds between tests).
-3. **Test coverage** — The test `test_example_toml_structure` in
+3. **Test coverage** -- The test `test_example_toml_structure` in
    `config.rs` must be updated or extended to cover the new field. This
    proves the field lands in the correct struct field through the TOML
    parser, not just through env-var override. If both a top-level and
    a nested-section path exist for the same field (impossible in the
-   current schema — don't introduce it), test each path explicitly.
-
-- Run `bash scripts/critic.sh` for a second opinion before committing
+   current schema; don't introduce it), test each path explicitly.

@@ -2,6 +2,7 @@
 name = "mariner-core"
 version = "0.1.0"
 edition = "2021"
+license.workspace = true
 
 [features]
 # Enable this feature when depending on mariner-core from test code in another

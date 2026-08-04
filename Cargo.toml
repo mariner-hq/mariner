@@ -7,6 +7,11 @@ members = [
     "crates/mariner-bench",
 ]
 
+[workspace.package]
+# Dual MIT/Apache-2.0 (ADR-007). Every workspace crate inherits this via
+# `license.workspace = true` so the statement can never drift per-crate.
+license = "MIT OR Apache-2.0"
+
 [workspace.dependencies]
 sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "sqlite", "derive"] }
 tower-http = { version = "0.6", default-features = false, features = [] }

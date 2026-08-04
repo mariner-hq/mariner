@@ -2,6 +2,7 @@
 name = "mariner-bench"
 version = "0.1.0"
 edition = "2021"
+license.workspace = true
 
 [dependencies]
 # The benchmark harness is dev infrastructure (not shipped): it seeds and

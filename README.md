@@ -29,7 +29,7 @@ and streams everything back to any screen in your house, or anywhere in
 the world, no vendor login required. No subscription. No "Pro" tier. No
 company standing between you and the files you already own.
 
-If you've used Jellyfin or Plex, Mariner will feel instantly familiar, 
+If you've used Jellyfin or Plex, Mariner will feel instantly familiar --
 that's on purpose. What's different is what's under the hood: Mariner
 is built to be small, fast, and honest about what it costs to run.
 
@@ -88,7 +88,7 @@ The server binds to the address and port configured in `mariner.toml`
 
 ### Docker
 
-Mariner ships as a single Docker image (multi-stage build — Rust build
+Mariner ships as a single Docker image (multi-stage build -- Rust build
 stage, slim Debian runtime). The image bundles **ffmpeg/ffprobe** (the
 external binaries Mariner shells out to for probing, transcoding,
 subtitles, and HLS) and runs as a non-root user.
@@ -97,7 +97,7 @@ subtitles, and HLS) and runs as a non-root user.
 # Build
 docker build -t mariner .
 
-# Run — config comes from MARINER_* env vars, media read-only, data persisted
+# Run -- config comes from MARINER_* env vars, media read-only, data persisted
 docker run -d \
   --name mariner \
   -p 7797:7797 \
@@ -108,7 +108,7 @@ docker run -d \
   mariner
 ```
 
-A ready-to-edit `docker-compose.yml` is included in the repo — it wires
+A ready-to-edit `docker-compose.yml` is included in the repo -- it wires
 ports, media + data volumes, JSON logs, and the Docker bridge gateway
 `trusted_proxies` value, with a commented GPU block for hardware
 transcoding (NVENC, requires the NVIDIA Container Toolkit).
@@ -125,7 +125,7 @@ size): → **[docs/docker.md](docs/docker.md)**
 Prefer one file over containers? Release builds ship as statically-linked
 binaries per target (`mariner-v<VERSION>-<TARGET>.tar.gz` + SHA-256
 checksums). **One requirement:** ffmpeg and ffprobe are a required
-separate install on this path — they are deliberately not bundled (a GPL
+separate install on this path -- they are deliberately not bundled (a GPL
 ffmpeg build would be incompatible with Mariner's MIT/Apache-2.0 dual
 license; the Docker image is the batteries-included path). The server
 refuses to start without them, with a plain-language message.
@@ -149,9 +149,9 @@ curl -X POST http://127.0.0.1:7797/api/v1/auth/register \
   -d '{"username": "admin", "password": "your-secure-password", "display_name": "Admin"}'
 ```
 
-This endpoint only works once — after the first admin exists, further
+This endpoint only works once -- after the first admin exists, further
 user creation is gated behind an admin session (POST `/api/v1/users`).
-The response includes a session token and sets a cookie — use either for
+The response includes a session token and sets a cookie -- use either for
 subsequent requests.
 
 Login for existing accounts:
@@ -180,7 +180,7 @@ auto_provision = true
 With OIDC configured, `GET /api/v1/auth/oidc/login` redirects users to
 the IdP. On first login, a standard Mariner account is created
 automatically (`auto_provision = true`). Password and OIDC login coexist
-— users can authenticate via either path.
+-- users can authenticate via either path.
 
 ### Interacting with the API
 
@@ -188,29 +188,29 @@ Once the server is running, you can reach these endpoints:
 
 | Endpoint | Description |
 |---|---|
-| `GET /api/v1/health` | Health check — returns `{"status": "ok"}` |
+| `GET /api/v1/health` | Health check -- returns `{"status": "ok"}` |
 | `GET /api/v1/openapi.json` | OpenAPI 3.1.0 spec (auto-generated from route annotations) |
 | `GET /api/v1/docs` | Interactive API browser (Scalar UI) |
 
 Resource families (full route list in the OpenAPI spec):
 
-- **auth / users** — first-run admin registration, login/logout, user CRUD, per-user library grants, parental controls (per-user max content rating, PIN override with brute-force lockout), OIDC SSO
-- **libraries / items** — library listing, paginated items, item detail
-- **genres / people** — genre and cast/crew browsing with item counts
-- **search** — title substring search across all libraries
-- **collections** — curated, ordered item groups (full CRUD + membership)
-- **favorites** — per-user watchlist (add/remove/list)
-- **smart-playlists** — rule-based saved queries evaluated at read time
-- **shows / seasons** — TV browse: shows → seasons → episodes
-- **artists / albums** — music browse: artists → albums → tracks
-- **metadata** — manual metadata overrides on top of provider values
-- **technical-info** — probed container/codec/track data per item
-- **playback** — resume positions, continue-watching, next-up
-- **enrichment** — trigger single-item metadata enrichment
-- **share-tokens / share** — guest sharing (MAR-036): admins issue
+- **auth / users** -- first-run admin registration, login/logout, user CRUD, per-user library grants, parental controls (per-user max content rating, PIN override with brute-force lockout), OIDC SSO
+- **libraries / items** -- library listing, paginated items, item detail
+- **genres / people** -- genre and cast/crew browsing with item counts
+- **search** -- title substring search across all libraries
+- **collections** -- curated, ordered item groups (full CRUD + membership)
+- **favorites** -- per-user watchlist (add/remove/list)
+- **smart-playlists** -- rule-based saved queries evaluated at read time
+- **shows / seasons** -- TV browse: shows → seasons → episodes
+- **artists / albums** -- music browse: artists → albums → tracks
+- **metadata** -- manual metadata overrides on top of provider values
+- **technical-info** -- probed container/codec/track data per item
+- **playback** -- resume positions, continue-watching, next-up
+- **enrichment** -- trigger single-item metadata enrichment
+- **share-tokens / share** -- guest sharing (MAR-036): admins issue
   time-limited share tokens scoped to one library or one item; guests read
   and stream exactly the shared scope via `/api/v1/share/{token}/…`
-  (the only unauthenticated content routes — the token itself is the
+  (the only unauthenticated content routes -- the token itself is the
   credential)
 
 Quick smoke test:
@@ -223,7 +223,7 @@ $ curl http://127.0.0.1:7797/api/v1/health
 Open `http://127.0.0.1:7797/api/v1/docs` in a browser for a
 clickable API reference (powered by Scalar).
 
-> **Note:** Content endpoints require authentication — requests without a
+> **Note:** Content endpoints require authentication -- requests without a
 > valid session get 401. Register the first admin (see First-run setup
 > above) or configure OIDC to get started. The one exception is guest
 > sharing (MAR-036): `GET /api/v1/share/{token}/…` routes validate the
@@ -237,18 +237,18 @@ interactive API browser (Scalar UI), or read the getting-started guide:
 ### Remote access
 
 Mariner supports remote access via reverse proxy (nginx, Caddy, Traefik)
-or Cloudflare Tunnel — no built-in relay service required.  Pick the path
+or Cloudflare Tunnel -- no built-in relay service required.  Pick the path
 that matches your network:
 
 → **[docs/remote-access.md](docs/remote-access.md)**
 
-See `.agents/tasks.md` for what's built so far and what's next.
+See the project task board for what's built so far and what's next.
 
 ## Benchmarking
 
 Mariner includes a dedicated benchmark harness for both the filesystem
 scanner and the metadata enrichment pipeline (MAR-024). It measures
-real-world throughput without mocking — point it at your actual library.
+real-world throughput without mocking -- point it at your actual library.
 
 ```bash
 # Build
@@ -257,14 +257,14 @@ cargo build --release --bin mariner-bench
 # Scanner only (cold start)
 ./mariner-bench --movies /path/to/Movies --tv /path/to/TV_Shows -d ./results.db
 
-# Scanner + enrichment (stub mode — pipeline overhead, zero network)
+# Scanner + enrichment (stub mode -- pipeline overhead, zero network)
 ./mariner-bench --movies /path/to/Movies -d ./results.db --enrich
 
-# Scanner + enrichment (live — real TMDb/TVDb/MusicBrainz, needs config)
+# Scanner + enrichment (live -- real TMDb/TVDb/MusicBrainz, needs config)
 ./mariner-bench --movies /path/to/Movies -d ./results.db --enrich --live
 ```
 
-Run it twice to confirm change detection works — the second run should
+Run it twice to confirm change detection works -- the second run should
 skip nearly everything. Enrichment mode prints live progress during the
 run via domain events.
 
@@ -274,8 +274,16 @@ Full documentation, flags reference, recorded runs, and methodology:
 ## Support the project
 
 Mariner will always be free. If you want to help it grow, a donations
-link is coming soon (evaluating GitHub Sponsors and Open Collective —
-see ADR-008).
+link is coming soon.
+
+## Contributing
+
+Mariner is a single-maintainer project opening up to outside
+contributions. If you want to help, read
+**[CONTRIBUTING.md](CONTRIBUTING.md)** first. It covers the licensing
+posture (dual MIT/Apache-2.0, no CLA), the ADR process, the mandatory
+tests convention, and the doc-sync rules that keep this project honest.
+Please also read our **[Code of Conduct](CODE_OF_CONDUCT.md)**.
 
 ## License
 
@@ -284,4 +292,4 @@ Dual-licensed under [![License: MIT](https://img.shields.io/badge/License-MIT-bl
 
 ---
 
-*Built by one mariner, for everyone else's living room.*
+*Built by one mariner, for the rest of us.*
