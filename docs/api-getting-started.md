@@ -1,7 +1,7 @@
-# Mariner API — Getting Started for Third-Party Clients
+# Mariner API -- Getting Started for Third-Party Clients
 
 Mariner exposes a versioned REST API at `/api/v1` that lets you build
-your own client — a mobile app, a TV app, a custom frontend, or an
+your own client -- a mobile app, a TV app, a custom frontend, or an
 automation script. This guide walks through authentication, browsing,
 and streaming so you can go from zero to a working client without
 reading the full OpenAPI spec line by line.
@@ -10,7 +10,7 @@ reading the full OpenAPI spec line by line.
 
 | What | Where |
 |---|---|
-| Interactive API browser | `GET /api/v1/docs` (Scalar UI — try it in your browser!) |
+| Interactive API browser | `GET /api/v1/docs` (Scalar UI -- try it in your browser!) |
 | Raw OpenAPI 3.1 spec | `GET /api/v1/openapi.json` |
 | Server health | `GET /api/v1/health` → `{"status": "ok"}` |
 
@@ -59,10 +59,10 @@ Content-Type: application/json
 
 The session cookie (`mariner_session`) is:
 
-- **HttpOnly** — not accessible from JavaScript
-- **Secure** — only sent over HTTPS
-- **SameSite=Lax** — sent on same-site requests
-- **Path=/** — sent to all endpoints
+- **HttpOnly** -- not accessible from JavaScript
+- **Secure** -- only sent over HTTPS
+- **SameSite=Lax** -- sent on same-site requests
+- **Path=/** -- sent to all endpoints
 - Expires after the server-configured duration (default: 7 days of
   inactivity)
 
@@ -86,9 +86,9 @@ Cookie: mariner_session=<token>
 
 ### 401 vs 403
 
-- **401 Unauthorized** — no valid session (login needed, or session
+- **401 Unauthorized** -- no valid session (login needed, or session
   expired).
-- **403 Forbidden** — you're authenticated but don't have permission
+- **403 Forbidden** -- you're authenticated but don't have permission
   (e.g., a standard user trying to list all users, or a guest token
   trying to browse outside its scope).
 
@@ -97,7 +97,7 @@ Cookie: mariner_session=<token>
 If the admin configured an OpenID Connect provider, clients can use
 `GET /api/v1/auth/oidc/login` (redirects to the provider) and
 `GET /api/v1/auth/oidc/callback` (handles the authorization code).
-This is a browser-based flow — non-browser clients should use
+This is a browser-based flow -- non-browser clients should use
 username/password login.
 
 ## 2. Pagination
@@ -124,7 +124,7 @@ items are available and where you are:
 This convention is applied uniformly everywhere: libraries, genres,
 people, shows, music, favorites, collections, playlists, search, and
 guest shares. The same `PaginationParams` struct is extracted in
-`routes/pagination.rs` — there's one implementation, not per-endpoint
+`routes/pagination.rs` -- there's one implementation, not per-endpoint
 duplication.
 
 ## 3. Walkthrough: list → browse → stream
@@ -274,7 +274,7 @@ third-party clients building against v1 is:
 
 - **Additive changes are allowed without a version bump.** New endpoints,
   new optional fields on existing response objects, and new query
-  parameters are safe — your client won't break when Mariner adds
+  parameters are safe -- your client won't break when Mariner adds
   features.
 
 - **Breaking changes require a new version prefix** (`/api/v2`).
@@ -288,7 +288,7 @@ third-party clients building against v1 is:
 
 - **Streaming endpoints** (`/stream`, `/hls`) are considered stable in
   their URL shape and response contract, but the internal transcode
-  pipeline may change across releases — clients should not depend on
+  pipeline may change across releases -- clients should not depend on
   undocumented ffmpeg flags or segment naming conventions.
 
 This stance is stated explicitly so you know what's safe to assume won't
@@ -302,7 +302,7 @@ change under you.
 - **Subtitle tracks**: `GET /api/v1/items/{id}/subtitles` lists
   available tracks; `GET /api/v1/items/{id}/subtitles/{track_id}`
   serves them as WebVTT.
-- **Search**: `GET /api/v1/search?q=inception&type=movie` — case-
+- **Search**: `GET /api/v1/search?q=inception&type=movie` -- case-
   insensitive substring matching across the scanned library.
 - **Favorites, collections, smart playlists**: all available under the
   tags listed in the OpenAPI spec.

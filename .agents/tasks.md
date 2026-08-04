@@ -4,211 +4,11 @@
 
 ## Backlog
 
-## MAR-041: Donation/support page setup
-
-### Context
-
-Consistent with the project's "no paywalled features ever" stance —
-donations fund the project without gating any functionality behind them.
-This is a small, standalone task.
-
-### Description
-
-1. A simple donation/support page (static content, likely folded into
-   the eventual web UI's about/settings area, or a standalone page
-   pre-Web-UI).
-2. Links to whichever donation platform(s) are chosen (GitHub Sponsors,
-   Open Collective, Ko-fi, etc. — platform choice is a product decision
-   outside this task's scope to make on the user's behalf).
-3. Clear, explicit statement on the page itself that donations never
-   unlock features — consistent with, and reinforcing, the project's
-   stated positioning against Plex Pass-gated features.
-
-### Design decisions — stated explicitly
-
-- **No in-app payment processing.** Links out to external donation
-  platforms only — Mariner never handles payment data directly. This
-  keeps PCI/compliance scope at zero and is consistent with a
-  self-hosted project having no reason to touch financial data.
-- **The "donations never gate features" statement is explicit copy on
-  the page**, not just an implicit policy — stated as a trust-building
-  signal, not left for users to infer.
-
-### Out of scope
-
-- In-app payment processing of any kind
-- Donor recognition/perks systems
-- Choosing the specific donation platform(s) — a product decision, not
-  an engineering one
-
-### Acceptance criteria
-
-- [ ] Standard build/lint/fmt gate passes (if implemented as a served
-      route rather than pure static content)
-- [ ] Page renders correctly and links resolve
-- [ ] Explicit "no paywalled features" statement present on the page
-- [ ] `.agents/context.md` updated noting where the page lives (standalone
-      vs. folded into MAR-074's web UI)
-
-### Key constraints from existing ADRs
-
-- None beyond general doc-sync (ADR-012) if content changes later
-
-### Dependencies
-
-- None (can ship before or independent of MAR-074's web UI)
-
----
-
-## MAR-042: Contribution guidelines + open source licensing setup
-
-### Context
-
-The project is dual-licensed MIT/Apache-2.0 (noted in the tech-stack
-conventions) but that needs to actually be codified in the repo, and a
-solo project accepting outside contributions for the first time needs
-guardrails written down before the first external PR arrives, not
-improvised in the moment.
-
-### Description
-
-1. `LICENSE-MIT` and `LICENSE-APACHE` files at the repo root, with the
-   dual-license statement correctly reflected in `Cargo.toml`
-   (`license = "MIT OR Apache-2.0"`) across every workspace crate.
-2. `CONTRIBUTING.md` covering: the ADR process (how a contributor
-   proposes a design decision, referencing `.agents/decisions.md`'s
-   existing convention), the repository-pattern convention (ADR-014) and
-   other structural ADRs a contributor needs to know before their first
-   PR, the mandatory-tests convention (ADR-013), and the doc-sync
-   requirement (ADR-012).
-3. A `CODE_OF_CONDUCT.md` (standard template, e.g. Contributor Covenant —
-   not something to author from scratch).
-4. PR template and issue templates reflecting the project's actual
-   conventions (e.g. a PR touching config fields should be reminded of
-   the config-field checklist referenced in MAR-037's provider gateway
-   task).
-
-### Design decisions — stated explicitly
-
-- **Dual MIT/Apache-2.0, no CLA.** Consistent with a huge portion of the
-  Rust ecosystem's default licensing convention; a Contributor License
-  Agreement is explicitly not adopted — flagged so it doesn't get added
-  later without a deliberate reason, since CLAs are a meaningfully
-  different (and more friction-heavy) posture for contributors.
-- **ffmpeg/GPL licensing boundary documented in CONTRIBUTING.md**,
-  referencing the MAR-040 decision not to vendor ffmpeg — a contributor
-  proposing to bundle a GPL dependency needs to know that's a rejected
-  pattern before proposing it.
-
-### Out of scope
-
-- Actually recruiting/onboarding contributors — this task only prepares
-  the guardrails
-- A formal governance model (single-maintainer project for now — no
-  need to invent a committee structure this doesn't have)
-
-### Acceptance criteria
-
-- [ ] License files present and `Cargo.toml` license fields correct
-      across every workspace crate
-- [ ] `CONTRIBUTING.md` references the actual existing ADR/testing/
-      doc-sync conventions by name, not generic boilerplate
-- [ ] PR/issue templates committed
-- [ ] `.agents/context.md` updated noting the no-CLA decision
-
-### Key constraints from existing ADRs
-
-- ADR-012 (doc sync), ADR-013, ADR-014 — all referenced from
-  `CONTRIBUTING.md`, not restated differently
-
-### Dependencies
-
-- None — can be done any time, though logically before actively seeking
-  outside contributors
-
----
-
-## MAR-043: Benchmark suite (scan speed, idle RAM) vs Jellyfin
-
-### Context
-
-`benchmarks.md` already has a working `mariner-bench` harness and real
-scan-speed numbers (6,193 files in 48ms) against Mariner's own north
-star. What's explicitly still missing, per that doc: idle RAM
-measurement (flagged ⏳, deferred to this task) and any actual
-side-by-side comparison against Jellyfin — everything recorded so far is
-Mariner-only.
-
-### Description
-
-1. **Idle RAM measurement**, closing the gap `benchmarks.md` names
-   directly: sample `/proc/self/status` RSS for the running server
-   process at idle, separate from the scan-bench binary's own
-   measurement (the doc notes these need to run separately).
-2. **A real Jellyfin-comparison harness**: same dataset (the existing
-   6,193-file Movies/TV Shows library), same hardware, run against a
-   comparably-configured Jellyfin instance for scan time and idle RAM.
-3. **Fair-comparison methodology stated up front** — the existing bench
-   doc already flags that Mariner's 48ms is filesystem-scan-only and
-   explicitly "not comparable to Jellyfin/Plex's scan time which
-   includes metadata/ffprobe work Mariner hasn't added yet at that
-   point." This task must compare like-for-like: either both tools'
-   pure filesystem scan (if Jellyfin's can be isolated) or both tools'
-   full scan+enrichment path, not Mariner's fast path against Jellyfin's
-   slow path.
-4. Publish results in the same `benchmarks.md` format/rigor already
-   established — recorded runs with real commands and output, not
-   summarized claims.
-
-### Design decisions — stated explicitly
-
-- **Comparison must be like-for-like or explicitly caveated when it
-  can't be**, following the existing document's own precedent of
-  flagging what's and isn't comparable rather than letting a favorable
-  number stand unqualified. If Jellyfin's scan can't be cleanly isolated
-  from its metadata fetching, the doc says so explicitly rather than
-  publishing a misleading headline number.
-- **Same hardware, same dataset, documented environment** — reusing the
-  existing `nouralhadi` NAS environment and the same 6,193-file dataset
-  already benchmarked, so results are directly comparable to Mariner's
-  own existing numbers, not a new dataset that can't be cross-referenced.
-
-### Out of scope
-
-- Streaming/transcoding throughput comparison (a different, harder
-  benchmark — separate future task if pursued)
-- Comparison against Plex/Emby (Jellyfin only, per the task title)
-- Continuous/automated regression benchmarking in CI — this is a
-  point-in-time comparative measurement
-
-### Acceptance criteria
-
-- [ ] Standard build/lint/fmt gate passes
-- [ ] Idle RAM measured and recorded against the ~20MB north star,
-      closing the ⏳ gap in `benchmarks.md`
-- [ ] Jellyfin comparison run recorded with the same rigor (real
-      commands, real output, environment documented) as existing runs
-- [ ] Any non-like-for-like aspect of the comparison explicitly flagged
-      in the write-up, not glossed over
-- [ ] `benchmarks.md` updated in place, preserving its existing format
-
-### Key constraints from existing ADRs
-
-- ADR-009 (perf-sensitive tasks checked against north-star numbers)
-
-### Dependencies
-
-- MAR-004/005 (scanner), MAR-024 (enrichment, for full-path comparison
-  if pursued)
-- Existing `mariner-bench` harness and dataset
-
----
-
 ## MAR-044: Trickplay scrubbing thumbnails
 
 ### Context
 
-Seek-bar thumbnail previews — generated once per item, served on demand
+Seek-bar thumbnail previews -- generated once per item, served on demand
 during seeking. Complements the existing technical-probe (MAR-021) and
 subtitle (MAR-030) on-demand-generation-then-cache pattern this project
 already uses consistently.
@@ -221,23 +21,23 @@ already uses consistently.
    timestamp → sprite position.
 2. Generation trigger and caching strategy consistent with the project's
    established pattern (MAR-021's probe, MAR-030's subtitle extraction):
-   on-demand at first request, or as part of enrichment (MAR-024) —
+   on-demand at first request, or as part of enrichment (MAR-024) --
    decided explicitly below.
 3. Serving endpoint returning the sprite sheet/manifest for a given
    `media_item_id`, consumable by a seek-bar UI.
 
-### Design decisions — stated explicitly
+### Design decisions -- stated explicitly
 
 - **Generated during enrichment (MAR-024), not purely on-demand**,
   unlike subtitles/probing. Rationale: unlike a subtitle track a user
-  might never touch, trickplay data has near-100% eventual use — anyone
-  who seeks at all triggers it — so deferring generation to first-seek
+  might never touch, trickplay data has near-100% eventual use -- anyone
+  who seeks at all triggers it -- so deferring generation to first-seek
   produces a visible stall in the seek bar the first time, which is
   worse UX than a slightly longer enrichment pass. This is a deliberate
   divergence from the project's usual on-demand-then-cache pattern,
   flagged explicitly so it doesn't read as inconsistency.
 - **Fixed sampling interval (e.g. 10s), no adaptive interval based on
-  content length** — v1 simplicity; a 3-hour movie and a 20-minute
+  content length** -- v1 simplicity; a 3-hour movie and a 20-minute
   episode use the same interval, accepting a larger sprite sheet for
   longer content rather than variable logic.
 
@@ -261,12 +61,12 @@ already uses consistently.
 
 ### Key constraints from existing ADRs
 
-- ADR-006, ADR-009 (perf — this adds to enrichment's per-item cost,
+- ADR-006, ADR-009 (perf -- this adds to enrichment's per-item cost,
   should be measured), ADR-012, ADR-013, ADR-014
 
 ### Dependencies
 
-- MAR-024 (enrichment pipeline — generation hooks in here)
+- MAR-024 (enrichment pipeline -- generation hooks in here)
 - MAR-021 (ffprobe/ffmpeg usage pattern this follows)
 
 ---
@@ -275,7 +75,7 @@ already uses consistently.
 
 ### Context
 
-Chapter/marker-based, not fingerprint-based — a meaningfully smaller
+Chapter/marker-based, not fingerprint-based -- a meaningfully smaller
 scope than Jellyfin's intro-skip plugin (which can use audio
 fingerprinting against a shared database). This task uses only markers
 Mariner can derive locally: embedded chapter data or manually-set
@@ -284,28 +84,28 @@ markers, not cross-library fingerprint matching.
 ### Description
 
 1. **Embedded chapter detection** via ffprobe (extending the existing
-   MAR-021 probe) — many files, especially TV rips, already carry
+   MAR-021 probe) -- many files, especially TV rips, already carry
    chapter markers that can identify intro/credits boundaries by
    position/naming convention (e.g. a chapter literally named "Intro").
 2. **Manual marker override**: since not every file has usable embedded
    chapters, allow an admin/user to manually set intro-start/intro-end/
    credits-start timestamps for an item, stored alongside the probed
-   data — following the same override-doesn't-get-silently-clobbered
+   data -- following the same override-doesn't-get-silently-clobbered
    principle as MAR-012's metadata overrides.
 3. **Player-facing endpoint** returning the skip-relevant timestamps for
    an item, consumed by a "Skip Intro" / "Skip Credits" UI button.
 
-### Design decisions — stated explicitly
+### Design decisions -- stated explicitly
 
 - **No audio/video fingerprinting in v1.** This is explicitly a smaller
-  bet than Jellyfin's plugin — no shared fingerprint database, no
+  bet than Jellyfin's plugin -- no shared fingerprint database, no
   cross-library "this is definitely the same intro as episode 2"
   matching. Only embedded chapter markers and manual overrides. Flagged
   explicitly so it reads as a deliberate scope decision, not a missed
   opportunity to match Jellyfin's plugin capability.
 - **Manual markers follow the override precedent (ADR-011)**: a manually
   set marker is never silently overwritten by a later re-probe that
-  finds embedded chapter data — same non-destructive principle as
+  finds embedded chapter data -- same non-destructive principle as
   MAR-012.
 
 ### Out of scope
@@ -342,7 +142,7 @@ markers, not cross-library fingerprint matching.
 
 ### Context
 
-Flagged earlier as a real differentiator by omission — Plex Pass gates
+Flagged earlier as a real differentiator by omission -- Plex Pass gates
 this, Jellyfin's app support is inconsistent. Since the project's stance
 is "no paywalled features ever," shipping this free is a direct,
 intentional contrast with Plex specifically.
@@ -351,30 +151,30 @@ intentional contrast with Plex specifically.
 
 1. **Download-eligible rendition selection**: reuses MAR-028/029's
    transcode decision logic to produce a client-appropriate file for
-   offline storage — likely a fixed, lower-bitrate rendition rather than
+   offline storage -- likely a fixed, lower-bitrate rendition rather than
    the original file, to keep mobile storage reasonable (a decision
    point, see below).
 2. **Download manifest/tracking**: server-side record of what's been
    downloaded to which device/user, to support the device-management
    screen (MAR-073 in the backlog) showing "3 downloads on this device."
-3. **Sync-back of playback position** once a device reconnects — a
+3. **Sync-back of playback position** once a device reconnects -- a
    downloaded-and-watched-offline item's resume position (MAR-025)
    should reconcile with the server on next connection, not silently
    lose progress.
 4. **Expiry/cleanup policy** for stale downloads (a device that
    downloaded something and never reconnected shouldn't hold a
-   server-side allocation forever — mirrors MAR-031's segment-TTL
+   server-side allocation forever -- mirrors MAR-031's segment-TTL
    precedent).
 
-### Design decisions — stated explicitly
+### Design decisions -- stated explicitly
 
 - **Downloads use a fixed lower-bitrate rendition, not the original
-  file**, by default — consistent with the "fixed rendition ladder, not
+  file**, by default -- consistent with the "fixed rendition ladder, not
   dynamic" philosophy already established in MAR-031/032. A future
   quality picker is possible but not v1.
 - **Position sync is last-write-wins on reconnect**, consistent with the
   same reasoning already applied to MAR-025 (no cross-device merge
-  logic) — the most recent position update wins, whether it came from
+  logic) -- the most recent position update wins, whether it came from
   online or offline playback.
 - **No DRM/encryption on downloaded files in v1.** Flagged explicitly:
   this is a self-hosted personal-library tool, not a licensed-content
@@ -415,39 +215,39 @@ intentional contrast with Plex specifically.
 ### Context
 
 Smaller-scope, Trakt-style: syncing watch state (not full libraries)
-across two separate Mariner instances — e.g. a home server and a
-travel/secondary server — rather than any kind of clustering or shared
+across two separate Mariner instances -- e.g. a home server and a
+travel/secondary server -- rather than any kind of clustering or shared
 storage.
 
 ### Description
 
-1. **Pairing mechanism** between two Mariner instances — likely reusing
+1. **Pairing mechanism** between two Mariner instances -- likely reusing
    the token-based approach already established for guest sharing
    (MAR-037/036), scoped instead to server-to-server sync rather than
    guest access.
 2. **Sync payload**: playback state (MAR-025) and favorites (MAR-022)
-   for matching items — matching is the hard part, see design decision
+   for matching items -- matching is the hard part, see design decision
    below.
-3. **Periodic or triggered sync**, not necessarily real-time — a
+3. **Periodic or triggered sync**, not necessarily real-time -- a
    background job or an on-connect reconciliation, not a persistent
    live link between servers.
 
-### Design decisions — stated explicitly
+### Design decisions -- stated explicitly
 
 - **Item matching across servers uses external provider IDs (TMDb/TVDb/
   MusicBrainz IDs already stored via MAR-024's enrichment), not
   filenames or local database IDs.** Local IDs are meaningless across
   two independent databases; provider IDs are the only stable
   cross-server identity a matched, enriched item has. An unmatched
-  (never-enriched) item on either side simply can't sync — stated
+  (never-enriched) item on either side simply can't sync -- stated
   explicitly rather than attempting fuzzy filename matching, which
   would be unreliable.
 - **Sync is watch-state only, not library/file sync.** This task does
-  not move media files or metadata between servers — only playback
+  not move media files or metadata between servers -- only playback
   position and favorite status for items that independently exist
   (and are independently enriched) on both.
 - **Last-write-wins on conflicting state**, consistent with MAR-025/048's
-  established precedent — no merge logic for a position update that
+  established precedent -- no merge logic for a position update that
   happened on both servers before a sync ran.
 
 ### Out of scope
@@ -475,7 +275,7 @@ storage.
 
 ### Dependencies
 
-- MAR-024 (enrichment — provider IDs are the matching key)
+- MAR-024 (enrichment -- provider IDs are the matching key)
 - MAR-025 (playback state), MAR-022 (favorites)
 - MAR-037 (token model being reused for pairing)
 
@@ -487,7 +287,7 @@ storage.
 
 Per the API roadmap's cross-cutting infrastructure notes, `EventBus`
 already exists in the codebase with only `LoggingSubscriber` registered
-— this task is explicitly named there as "a single SSE bridge over the
+-- this task is explicitly named there as "a single SSE bridge over the
 existing `EventBus`" serving multiple backlog features (party mode
 MAR-049, presence MAR-058, activity feed itself). This task builds that
 bridge and the webhook delivery on top of it, rather than inventing new
@@ -498,29 +298,29 @@ event infrastructure.
 1. **New `EventBus` subscribers**: a webhook-dispatch subscriber
    (delivers configured events to admin-configured URLs) and an
    activity-feed subscriber (persists recent events for in-app display),
-   alongside the existing `LoggingSubscriber` — not replacing it.
+   alongside the existing `LoggingSubscriber` -- not replacing it.
 2. **SSE endpoint** (`GET /events`, per the roadmap doc's naming) as the
-   shared real-time bridge multiple future features build on — this
+   shared real-time bridge multiple future features build on -- this
    task builds the bridge itself; consuming features (party mode,
    presence) are separate tasks that plug into it.
 3. **Webhook configuration**: admin-defined webhook URLs + event-type
    subscriptions (new item added, enrichment complete, etc.), with
    delivery retry/failure handling.
 4. **Activity feed persistence and query endpoint**: a bounded,
-   queryable log of recent events for display (not unbounded — a
+   queryable log of recent events for display (not unbounded -- a
    retention/pruning policy, see below).
 
-### Design decisions — stated explicitly
+### Design decisions -- stated explicitly
 
 - **Additive subscriber, `LoggingSubscriber` stays.** New subscribers
   attach to the existing `EventBus` without touching what's already
-  wired — this task is purely additive to working infrastructure.
+  wired -- this task is purely additive to working infrastructure.
 - **Webhook delivery is fire-and-forget with bounded retry**, not a
-  guaranteed-delivery queue — an admin's webhook endpoint being down
+  guaranteed-delivery queue -- an admin's webhook endpoint being down
   doesn't block or degrade the server; failed deliveries are logged and
   retried a bounded number of times, then dropped. Stated explicitly so
   it's clear this isn't a durable message queue.
-- **Activity feed has a retention window/cap**, not unbounded growth —
+- **Activity feed has a retention window/cap**, not unbounded growth --
   consistent with the project's general instinct (segment TTL in
   MAR-031, download expiry in MAR-046) toward explicit cleanup policies
   rather than silently accumulating data forever.
@@ -528,7 +328,7 @@ event infrastructure.
 ### Out of scope
 
 - Guaranteed-delivery/durable webhook queueing
-- Party mode, presence, or any other specific SSE-consuming feature —
+- Party mode, presence, or any other specific SSE-consuming feature --
   this task only builds the shared bridge those depend on
 - Configurable per-event webhook payload templating (fixed payload
   shape per event type, v1)
@@ -548,7 +348,7 @@ event infrastructure.
 
 ### Key constraints from existing ADRs
 
-- ADR-002 (Axum/tokio — SSE), ADR-006, ADR-011 (retention policy stated
+- ADR-002 (Axum/tokio -- SSE), ADR-006, ADR-011 (retention policy stated
   explicitly), ADR-013, ADR-014
 
 ### Dependencies
@@ -558,11 +358,11 @@ event infrastructure.
 - MAR-034 (admin role, to gate webhook configuration)
 ---
  
-## Phase 1 — Pure backend (no UI surface)
+## Phase 1 -- Pure backend (no UI surface)
 
 - MAR-049: Server-authoritative party mode (shared playback sessions, with watch-together ready-check start gate)
 - MAR-050: Transcode-reason transparency (why this file is transcoding)
-- MAR-051: Live TV / DVR (tuner + EPG) — flagged v2, not v1
+- MAR-051: Live TV / DVR (tuner + EPG) -- flagged v2, not v1
 - MAR-052: QR-code device pairing
 - MAR-053: Per-profile automatic subtitle language memory
 - MAR-054: Smart unconfigured home screen ordering
@@ -585,11 +385,11 @@ event infrastructure.
 - MAR-071: Configurable default subtitle/audio track rules
 - MAR-072: Storage location move/migrate helper
 - MAR-073: Simple bandwidth cap setting for remote streams
-## Phase 2 — Scaffolding UIs (baseline UI shell/framework needed before anything else can build on it)
+## Phase 2 -- Scaffolding UIs (baseline UI shell/framework needed before anything else can build on it)
  
 - MAR-074: Web UI
 - MAR-075: Chromecast casting support
-## Phase 3 — Mixed backend + frontend (meaningful work on both sides in the same task)
+## Phase 3 -- Mixed backend + frontend (meaningful work on both sides in the same task)
  
 - MAR-076: Metadata match confidence UI (surfacing needs_review)
 - MAR-077: One-click setup wizard with auto-detected folders
@@ -613,14 +413,150 @@ event infrastructure.
 - MAR-095: Media file health check (flags surfaced in UI)
 - MAR-096: Client device management screen
 - MAR-097: First-run guided tour / onboarding checklist
-## Phase 4 — Fully frontend (polish on top of already-existing backend capability)
+## Phase 4 -- Fully frontend (polish on top of already-existing backend capability)
  
 - MAR-098: Plain-language roadmap/changelog screen
 - MAR-099: Custom home screen row builder
 
 ## Release tooling (infra, no UI surface)
 
-- MAR-100: GPG signing of release artifacts — SHA-256 checksums shipped since MAR-040 (ADR-029); signing waits on a release-key decision first
+- MAR-100: GPG signing of release artifacts -- SHA-256 checksums shipped since MAR-040 (ADR-029); signing waits on a release-key decision first
+
+__
+
+## MAR-041: Donation/support page setup
+
+### Context
+
+Consistent with the project's "no paywalled features ever" stance --
+donations fund the project without gating any functionality behind them.
+This is a small, standalone task.
+
+### Description
+
+1. A simple donation/support page (static content, likely folded into
+   the eventual web UI's about/settings area, or a standalone page
+   pre-Web-UI).
+2. Links to whichever donation platform(s) are chosen (GitHub Sponsors,
+   Open Collective, Ko-fi, etc. -- platform choice is a product decision
+   outside this task's scope to make on the user's behalf).
+3. Clear, explicit statement on the page itself that donations never
+   unlock features -- consistent with, and reinforcing, the project's
+   stated positioning against Plex Pass-gated features.
+
+### Design decisions -- stated explicitly
+
+- **No in-app payment processing.** Links out to external donation
+  platforms only -- Mariner never handles payment data directly. This
+  keeps PCI/compliance scope at zero and is consistent with a
+  self-hosted project having no reason to touch financial data.
+- **The "donations never gate features" statement is explicit copy on
+  the page**, not just an implicit policy -- stated as a trust-building
+  signal, not left for users to infer.
+
+### Out of scope
+
+- In-app payment processing of any kind
+- Donor recognition/perks systems
+- Choosing the specific donation platform(s) -- a product decision, not
+  an engineering one
+
+### Acceptance criteria
+
+- [ ] Standard build/lint/fmt gate passes (if implemented as a served
+      route rather than pure static content)
+- [ ] Page renders correctly and links resolve
+- [ ] Explicit "no paywalled features" statement present on the page
+- [ ] `.agents/context.md` updated noting where the page lives (standalone
+      vs. folded into MAR-074's web UI)
+
+### Key constraints from existing ADRs
+
+- None beyond general doc-sync (ADR-012) if content changes later
+
+### Dependencies
+
+- None (can ship before or independent of MAR-074's web UI)
+
+---
+
+
+## MAR-043: Benchmark suite (scan speed, idle RAM) vs Jellyfin
+
+### Context
+
+`benchmarks.md` already has a working `mariner-bench` harness and real
+scan-speed numbers (6,193 files in 48ms) against Mariner's own north
+star. What's explicitly still missing, per that doc: idle RAM
+measurement (flagged ⏳, deferred to this task) and any actual
+side-by-side comparison against Jellyfin -- everything recorded so far is
+Mariner-only.
+
+### Description
+
+1. **Idle RAM measurement**, closing the gap `benchmarks.md` names
+   directly: sample `/proc/self/status` RSS for the running server
+   process at idle, separate from the scan-bench binary's own
+   measurement (the doc notes these need to run separately).
+2. **A real Jellyfin-comparison harness**: same dataset (the existing
+   6,193-file Movies/TV Shows library), same hardware, run against a
+   comparably-configured Jellyfin instance for scan time and idle RAM.
+3. **Fair-comparison methodology stated up front** -- the existing bench
+   doc already flags that Mariner's 48ms is filesystem-scan-only and
+   explicitly "not comparable to Jellyfin/Plex's scan time which
+   includes metadata/ffprobe work Mariner hasn't added yet at that
+   point." This task must compare like-for-like: either both tools'
+   pure filesystem scan (if Jellyfin's can be isolated) or both tools'
+   full scan+enrichment path, not Mariner's fast path against Jellyfin's
+   slow path.
+4. Publish results in the same `benchmarks.md` format/rigor already
+   established -- recorded runs with real commands and output, not
+   summarized claims.
+
+### Design decisions -- stated explicitly
+
+- **Comparison must be like-for-like or explicitly caveated when it
+  can't be**, following the existing document's own precedent of
+  flagging what's and isn't comparable rather than letting a favorable
+  number stand unqualified. If Jellyfin's scan can't be cleanly isolated
+  from its metadata fetching, the doc says so explicitly rather than
+  publishing a misleading headline number.
+- **Same hardware, same dataset, documented environment** -- reusing the
+  existing NAS environment and the same 6,193-file dataset
+  already benchmarked, so results are directly comparable to Mariner's
+  own existing numbers, not a new dataset that can't be cross-referenced.
+
+### Out of scope
+
+- Streaming/transcoding throughput comparison (a different, harder
+  benchmark -- separate future task if pursued)
+- Comparison against Plex/Emby (Jellyfin only, per the task title)
+- Continuous/automated regression benchmarking in CI -- this is a
+  point-in-time comparative measurement
+
+### Acceptance criteria
+
+- [ ] Standard build/lint/fmt gate passes
+- [ ] Idle RAM measured and recorded against the ~20MB north star,
+      closing the ⏳ gap in `benchmarks.md`
+- [ ] Jellyfin comparison run recorded with the same rigor (real
+      commands, real output, environment documented) as existing runs
+- [ ] Any non-like-for-like aspect of the comparison explicitly flagged
+      in the write-up, not glossed over
+- [ ] `benchmarks.md` updated in place, preserving its existing format
+
+### Key constraints from existing ADRs
+
+- ADR-009 (perf-sensitive tasks checked against north-star numbers)
+
+### Dependencies
+
+- MAR-004/005 (scanner), MAR-024 (enrichment, for full-path comparison
+  if pursued)
+- Existing `mariner-bench` harness and dataset
+
+---
+
  
 
 ## Done
@@ -664,4 +600,5 @@ event infrastructure.
 - MAR-037: Metadata provider gateway
 - MAR-038: Public API documentation for third-party clients
 - MAR-039: Docker packaging
--MAR-040: Single-binary build pipeline
+- MAR-040: Single-binary build pipeline
+- MAR-042: Contribution guidelines + open source licensing setup

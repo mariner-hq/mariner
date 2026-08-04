@@ -16,3 +16,6 @@ Thumbs.db
 # Local testing
 data/
 docs/plans/
+
+# Agent state (local only)
+.agents/context.md

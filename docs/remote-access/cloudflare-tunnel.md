@@ -1,9 +1,9 @@
-# Cloudflare Tunnel — Remote Access Without Port Forwarding
+# Cloudflare Tunnel -- Remote Access Without Port Forwarding
 
 If you're behind CGNAT or can't open ports on your router, Cloudflare
 Tunnel (via `cloudflared`) is the simplest way to expose Mariner to the
 internet.  It creates a secure tunnel from your server to Cloudflare's
-edge — no port forwarding, no dynamic DNS, no TLS configuration on the
+edge -- no port forwarding, no dynamic DNS, no TLS configuration on the
 Mariner side.
 
 This is the setup you'd use with Dokploy, Docker Compose, or a bare-metal
@@ -159,5 +159,5 @@ Set `trusted_proxies = ["172.17.0.1"]` in Mariner's config.  Without this,
 Mariner ignores the `X-Forwarded-For` header from cloudflared.
 
 **"too many redirects":**
-Cloudflare SSL/TLS mode must be **Full** or **Full (Strict)** — not
+Cloudflare SSL/TLS mode must be **Full** or **Full (Strict)** -- not
 "Flexible".  In Cloudflare dashboard: SSL/TLS → Overview → set to Full.

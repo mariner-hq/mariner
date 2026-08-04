@@ -1,4 +1,4 @@
-# Remote Access — Making Mariner Reachable Outside Your Network
+# Remote Access -- Making Mariner Reachable Outside Your Network
 
 Mariner v1 supports two remote-access models, depending on your network
 situation.  Pick the path that matches your setup.
@@ -24,7 +24,7 @@ Can you open a port on your router (port forwarding)?
 └─ NO (CGNAT, ISP blocks ports, etc.)
    │
    ├─ Using Tailscale / WireGuard already?
-   │  └─ You're done — no changes needed. The server is reachable
+   │  └─ You're done -- no changes needed. The server is reachable
    │     via your VPN overlay. Just set `bind_address = "0.0.0.0"`
    │     and access it via the Tailscale/WireGuard IP.
    │
@@ -42,7 +42,7 @@ came from the proxy itself.
 
 | Proxy type | `trusted_proxies` value | Why |
 |---|---|---|
-| Caddy / nginx on same machine | Usually not needed — the connection is local | The server sees your real IP directly |
+| Caddy / nginx on same machine | Usually not needed -- the connection is local | The server sees your real IP directly |
 | Docker with bridge network | `["172.17.0.1"]` (Docker's default gateway) | Requests appear to come from the Docker host |
 | Cloudflare Tunnel (`cloudflared`) | Docker: `["172.17.0.1"]` or the cloudflared container's IP | Same as above |
 | Tailscale / WireGuard | Not needed | VPN overlay already preserves real IPs |
