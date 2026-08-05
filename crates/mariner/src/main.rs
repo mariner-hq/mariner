@@ -23,6 +23,22 @@ mod db;
 
 #[tokio::main]
 async fn main() {
+    // MAR-074: dump the compile-time OpenAPI spec and exit. No config load,
+    // no database, no external-tools check — the spec is a compile-time
+    // constant, so this works on any machine that can build the binary.
+    if std::env::args().any(|a| a == "--dump-openapi") {
+        match api::openapi_json() {
+            Ok(json) => {
+                println!("{json}");
+                std::process::exit(0);
+            }
+            Err(e) => {
+                eprintln!("failed to serialize OpenAPI spec: {e}");
+                std::process::exit(1);
+            }
+        }
+    }
+
     let config_path = std::env::args().nth(1).filter(|a| !a.starts_with("--"));
 
     let config =
@@ -33,6 +49,16 @@ async fn main() {
 
     // Initialise tracing.
     init_tracing(&config);
+
+    // MAR-074: warn (not fail) when the built SPA is missing — a dev workflow
+    // runs the Vite dev server instead and never builds web/dist.
+    let spa_index = std::path::Path::new(api::SPA_STATIC_DIR).join("index.html");
+    if !spa_index.is_file() {
+        tracing::warn!(
+            "web UI not built ({} missing) — / will return 404. Build it with `cd web && pnpm install && pnpm run build`",
+            spa_index.display()
+        );
+    }
 
     // MAR-040: ffmpeg/ffprobe are a required separate install for the
     // single-binary distribution — deliberately NOT vendored (a GPL ffmpeg

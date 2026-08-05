@@ -50,7 +50,21 @@ COPY migrations/ ./migrations/
 # --bin mariner: only the server binary, not the bench harness.
 RUN cargo build --release --locked --bin mariner
 
-# ── Stage 2: runtime ─────────────────────────────────────────────────────────
+# ── Stage 2: web builder (MAR-074) ────────────────────────────────────────────
+# Node LTS builds the React SPA into static assets that the runtime stage
+# copies into /app/web/dist — the mariner binary serves them at `/` with an
+# index.html fallback. --frozen-lockfile mirrors cargo's --locked.
+FROM node:22-bookworm-slim AS web-builder
+
+WORKDIR /build
+
+COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml ./
+RUN corepack enable && pnpm install --frozen-lockfile
+
+COPY web/ ./
+RUN pnpm run build
+
+# ── Stage 3: runtime ─────────────────────────────────────────────────────────
 FROM debian:bookworm-slim AS runtime
 
 # ffmpeg (which also provides ffprobe) — the required host dependency.
@@ -76,6 +90,8 @@ RUN apt-get update \
 WORKDIR /app
 
 COPY --from=builder /build/target/release/mariner /usr/local/bin/mariner
+# Built SPA (MAR-074): served at `/`; relative to /app so web/dist resolves.
+COPY --from=web-builder /build/dist /app/web/dist
 
 # Non-root runtime user (uid 1000). /app is writable so the relative ./data
 # defaults work out of the box; bind-mounted data dirs must be writable by

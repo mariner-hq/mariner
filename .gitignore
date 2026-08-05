@@ -17,5 +17,9 @@ Thumbs.db
 data/
 docs/plans/
 
+# Web UI (MAR-074)
+web/node_modules/
+web/dist/
+
 # Agent state (local only)
 .agents/context.md

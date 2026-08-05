@@ -2,6 +2,165 @@
 
 ## Active
 
+## MAR-074: Web UI
+
+### Context
+
+39 backend tasks have shipped (~90 REST endpoints, SSE events, HLS,
+subtitles, trickplay, downloads, auth/OIDC, multi-user, parental controls,
+guest sharing). The backend is functionally rich but has zero user-facing
+surface — the entire product is invisible. This task creates the baseline
+web UI shell, framework, and conventions that all of Phase 3 (MAR-076 →
+MAR-097) builds on.
+
+### Description
+
+Add a `web/` directory at the repo root containing a **Vite + React +
+TypeScript + Tailwind + shadcn/ui** SPA, served by the `mariner` binary in
+production and proxied through Vite's dev server in development. The API
+client is generated from the existing compile-time OpenAPI spec
+(`openapi-typescript` + `openapi-fetch`) — no hand-written API types.
+Server state sits in TanStack Query (React Query v5), routing in TanStack
+Router.
+
+### Design decisions — stated explicitly
+
+1. **Mono-repo.** `web/` lives alongside `crates/` in the same repo. The
+   `Cargo.toml` workspace does not touch `web/`; the Rust toolchain rule
+   ("Cargo only") remains scoped to `crates/`. `web/` gets its own
+   `package.json` / `pnpm-lock.yaml` / `tsconfig.json` with comparable
+   discipline (strict TypeScript, `pnpm run lint` / `pnpm run test`, no
+   `any` without a comment).
+
+2. **React, not a Rust-UI framework.** React + React DOM, no Next.js /
+   Remix (SSR adds complexity with no benefit — this is a self-hosted
+   single-page media server, not a public website needing SEO).
+
+3. **OpenAPI-generated API client, no hand-written types.**
+   `bin/gen-openapi.sh` dumps the compile-time utoipa spec (via the binary's
+   `--dump-openapi` flag) into `openapi/spec.json` (checked in).
+   `openapi-typescript` regenerates `web/src/types/api.ts` from it — no URL
+   fetching, no running server. `openapi-fetch` provides the typed `fetch()`
+   wrapper. TanStack Query wraps it for caching, refetching, and mutation
+   invalidation.
+
+4. **Production serving.** The `mariner` binary serves `web/dist/` at
+   `GET /` with a fallback SPA handler (any unmatched non-API route serves
+   `index.html`). Tower's `ServeDir` handles this. The binary warns (doesn't
+   fail) if `dist/` is missing so dev workflows still work. `Dockerfile`
+   gets a multi-stage build: `node:lts` builds `web/`, then copies `dist/`
+   into the runtime image. `release.sh` runs `cd web && pnpm run build`
+   before packaging.
+
+5. **Same harness, extended.** One `.agents/` directory, one ADR sequence,
+   one task list. Frontend-specific conventions (component structure, state
+   management, testing) become a new ADR in the same sequence — not a
+   parallel doc set. `.agents/context.md` gains a `## Frontend` section.
+
+6. **Session model (httpOnly cookie, no client-side tokens).** The SPA does
+   not store or manage a token. Authentication rides entirely on the
+   httpOnly session cookie set by `POST /auth/login` — the cookie is
+   included automatically on every same-origin `fetch()` call (credentials:
+   "same-origin" is the browser default for same-origin requests, no
+   explicit config needed). `GET /auth/me` on mount determines the
+   logged-in user; a 401 response triggers the login screen. There is no
+   token in memory, localStorage, or sessionStorage. This is not a frontend
+   decision — it's a direct consequence of MAR-032's server-side session
+   model and the SPA being same-origin-served from the `mariner` binary.
+
+7. **Shared real-time.** `GET /api/v1/events` (SSE, MAR-048) is consumed
+   by the UI via `EventSource` + a TanStack Query integration that patches
+   the cache on incoming events rather than polling — this is how party
+   mode (MAR-049) and activity feed updates reach the client without a
+   refresh.
+
+### Out of scope
+
+- Mobile app (React Native or otherwise)
+- PWA offline support (beyond what the browser cache provides natively)
+- Chromecast casting (MAR-075 — builds on this)
+- Any Phase 3 UI feature (MAR-076 → MAR-097 — they land on this shell)
+- Server-side rendering / static generation
+- Internationalization framework (MAR-088 — but the shell shouldn't block
+  it: put user-facing strings in a single module, even if English-only for
+  now)
+
+### Acceptance criteria
+
+> **Status (2026-08-05): pipeline-first scope SHIPPED.** Items marked ✅ are
+> done; ⬜ items are deferred to follow-up tasks pending designer layouts
+> (see "Deferred follow-ups" below). The full pipeline — dev proxy, codegen,
+> binary serving, Docker, release tarball, verify gate — is proven end to end.
+
+- [x] `web/` directory exists with `pnpm install && pnpm run dev` producing
+      a dev server on `localhost:5173` that proxies `/api` to the mariner
+      binary
+- [x] `pnpm run build` produces `web/dist/` that the mariner binary serves
+      at `/` with SPA fallback (any unmatched non-API route returns
+      `index.html`; unmatched `/api/*` paths return JSON 404)
+- [x] Login flow works end-to-end (session cookie,
+      `/auth/login` → `/auth/me` → protected routes; verified via curl)
+- [x] Home screen renders the authenticated shell with an empty-state
+      placeholder (library grid deferred — the endpoints exist)
+- [ ] Item detail page renders metadata, cast, genres from
+      `/items/{id}` + `/items/{id}/metadata` — deferred
+- [ ] Search works from a search bar → `/search?q=...` — deferred
+- [ ] Video playback works: `<video>` element with direct-play stream
+      (`/items/{id}/stream`), HLS fallback (hls.js), and WebVTT subtitles
+      (`/items/{id}/subtitles/{track_id}`) — using the browser-native
+      `<track>` element — deferred
+- [ ] Trickplay seek-bar previews work from `/items/{id}/trickplay`
+      manifest + `/items/{id}/trickplay/sprite.jpg` — deferred
+- [ ] Continue-watching row renders from `/continue-watching` with resume
+      positions — deferred
+- [ ] Activity feed live-updates via `EventSource` on `/api/v1/events`
+      (SSE) — deferred
+- [x] All TanStack Query calls use the generated OpenAPI types — no
+      hand-written `interface` for API shapes
+- [x] `scripts/verify.sh` runs `cd web && pnpm run lint && pnpm run test`
+      when `web/` exists
+- [x] `Dockerfile` builds the frontend and serves it (`docker-compose.yml`
+      needs no change — `/app` volume conventions unchanged)
+- [x] AGENTS.md toolchain section updated: Cargo-only rule scoped to
+      `crates/`, `web/` conventions added
+- [x] `.agents/context.md` gains a `## Frontend` section
+- [x] `.agents/decisions.md` records an ADR for every decision under
+      "Design decisions" above — one ADR (ADR-031), not one per bullet
+- [x] `docs/architecture.md` updated: request lifecycle → static serving
+      path; deployment docs updated for the new build step
+- [x] `mariner.toml.example` — N/A: no `[web]` config field added
+      (deliberately, per design decision §4; `web/dist` is a fixed convention)
+
+### Deferred follow-ups (awaiting designer layouts)
+
+- Library grid + item detail (metadata/cast/genres)
+- Search UI
+- Video player: direct-play stream, HLS fallback (hls.js), WebVTT subtitles
+- Trickplay seek-bar previews
+- Continue-watching row
+- Activity feed (SSE `/events` cache-patching)
+- Admin surfaces (users, webhooks, settings)
+- Playwright e2e suite (login → browse → play)
+
+Each becomes its own task entry under Phase 3 when the designs land.
+
+### Key constraints from existing ADRs
+
+- **ADR-028:** OpenAPI spec is the public contract — the generated
+  TypeScript types must be regenerated when backend endpoints change,
+  checked in, and never hand-edited
+- **ADR-018:** Test coverage is mandatory — Vitest for unit/component
+  tests, Playwright for e2e smoke (login → browse → stream)
+- **ADR-029:** The Docker image must remain dual-license compatible — no
+  GPL-licensed npm packages
+
+### Dependencies
+
+- MAR-048 (SSE `/events` — needed for live activity feed)
+- None of the Phase 1 backend tasks block this — the API surface
+  already exists
+
+
 ## Backlog
  
 ## Phase 1 -- Pure backend (no UI surface)
@@ -33,7 +192,6 @@
 - MAR-073: Simple bandwidth cap setting for remote streams
 ## Phase 2 -- Scaffolding UIs (baseline UI shell/framework needed before anything else can build on it)
  
-- MAR-074: Web UI
 - MAR-075: Chromecast casting support
 ## Phase 3 -- Mixed backend + frontend (meaningful work on both sides in the same task)
  
@@ -389,3 +547,4 @@ storage.
 - MAR-044: Trickplay scrubbing thumbnails
 - MAR-046: Offline downloads / mobile sync
 - MAR-048: Webhooks / activity feed (SSE bridge + webhook dispatch + activity feed)
+- MAR-074: Web UI pipeline + scaffold (pipeline-first scope; feature pages deferred — see task section)

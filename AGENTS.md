@@ -8,6 +8,12 @@ crates/
   api/          -- Axum HTTP layer: streaming endpoints, OpenAPI spec
   mariner/      -- the binary crate; wires core + api into one executable
   mariner-bench/  benchmark harness for scanner throughput (ADR-009)
+web/            -- React SPA (MAR-074, ADR-031): Vite + TypeScript + Tailwind;
+                  built to web/dist, served by the binary at /
+bin/
+  gen-openapi.sh  -- regenerates openapi/spec.json from the binary (ADR-028/031)
+openapi/
+  spec.json       -- checked-in OpenAPI spec, source for the web API client
 migrations/     -- sqlx migrations (SQLite schema)
 docs/
   README.md        -- doc index (map by reader role -- run it / build a client / contribute)
@@ -31,12 +37,23 @@ LICENSE-APACHE
 ```
 
 ## Toolchain
-Cargo only, stable Rust channel. No pnpm/npm-equivalent confusion here;
-just don't reach for nightly features without an ADR justifying it.
+Stable Rust channel for the Rust workspace (`crates/`). Cargo only there —
+no JS tooling inside the Rust crates. The web UI (`web/`, MAR-074 / ADR-031)
+is a separate pnpm-managed TypeScript package that the Cargo workspace does
+not touch. Don't reach for nightly features without an ADR justifying it.
 - Build: `cargo build --workspace`
 - Test: `cargo test --workspace`
 - Format: `cargo fmt --all`
 - Lint: `cargo clippy --workspace --all-targets -- -D warnings`
+- Web install: `cd web && pnpm install`
+- Web dev server: `cd web && pnpm run dev` (proxies `/api` to the binary on :7797)
+- Web test: `cd web && pnpm run test`
+- Web lint: `cd web && pnpm run lint`
+- Web build: `cd web && pnpm run build` (produces `web/dist/`, served at `/`)
+- API client regen after backend API changes: `bash bin/gen-openapi.sh && cd web && pnpm run codegen`
+
+`scripts/verify.sh` gates both packages: the four cargo checks plus web
+typecheck + lint + test + build.
 
 ## Before writing any code
 1. Read `.agents/context.md` -- current codebase state

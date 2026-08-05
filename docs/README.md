@@ -15,7 +15,9 @@ Pick your role:
 
 **First run:** start the server (see Deployment), then create the admin
 account with `POST /api/v1/auth/register` -- the exact curl is in the
-[README quickstart](../README.md).
+[README quickstart](../README.md). Then open `http://localhost:7797/` and
+sign in with the web UI (MAR-074 -- login shell; feature pages pending
+design).
 
 ## 🧑‍💻 I'm building a client
 

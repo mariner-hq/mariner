@@ -1,0 +1,7 @@
+allowBuilds:
+  esbuild: set this to true or false
+# pnpm 11 blocks dependency postinstall scripts by default; esbuild needs its
+# own to install its platform binary. Approved here so `pnpm install` works
+# out of the box.
+onlyBuiltDependencies:
+  - esbuild
