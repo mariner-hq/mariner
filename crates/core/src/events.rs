@@ -81,7 +81,7 @@ impl EventBus {
 }
 
 /// Emitted after a library scan completes (MAR-004/005).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct LibraryScanned {
     /// The library that was scanned.
     pub library_id: LibraryId,
@@ -108,7 +108,7 @@ impl DomainEvent for LibraryScanned {
 ///
 /// Published by [`EnrichmentService::enrich_item`](crate::services::EnrichmentService::enrich_item)
 /// after a successful enrichment commit (MAR-024).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct ItemMetadataUpdated {
     /// The media item whose metadata changed.
     pub item_id: ItemId,
@@ -135,7 +135,7 @@ impl DomainEvent for ItemMetadataUpdated {
 ///
 /// Subscribers (logging, metrics, UI) receive progress updates without
 /// polling. Published every N items (N=1 for small libraries, N=100 for large).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct BulkEnrichmentProgress {
     /// The library being enriched.
     pub library_id: LibraryId,
@@ -171,7 +171,7 @@ impl DomainEvent for BulkEnrichmentProgress {
 ///
 /// Published from the batch collector as each probe task completes, so
 /// subscribers see live progress during the otherwise-silent probe phase.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct ProbeBatchProgress {
     /// The library being probed.
     pub library_id: LibraryId,
@@ -207,7 +207,7 @@ impl DomainEvent for ProbeBatchProgress {
 /// Published by the streaming handler after the playback session row is
 /// created. Subscribers (analytics, WebSocket notifications, …) can react
 /// without the streaming handler knowing about them.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct StreamStarted {
     /// The user who started the stream (default owner until MAR-033/034).
     pub user_id: UserId,

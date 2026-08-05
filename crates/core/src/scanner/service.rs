@@ -56,7 +56,7 @@ pub enum ScanError {
 }
 
 /// A single recoverable issue encountered during a scan.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct ScanIssue {
     /// The filesystem path (or directory) that triggered the issue.
     pub path: String,
@@ -65,7 +65,7 @@ pub struct ScanIssue {
 }
 
 /// Summary of a library scan operation.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct ScanReport {
     /// Total files found on disk whose extension matches the library type.
     pub files_found: usize,

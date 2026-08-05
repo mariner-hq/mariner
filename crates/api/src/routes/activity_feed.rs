@@ -1,0 +1,194 @@
+//! Activity-feed endpoint (MAR-048).
+//!
+//! `GET /api/v1/activity-feed` returns the persisted log of recent domain
+//! events, newest first, paginated. History for clients that connected to
+//! the live SSE stream (`/api/v1/events`) after the event happened.
+
+use crate::error::ApiError;
+use crate::error::ErrorBody;
+use crate::middleware::auth::AuthUser;
+use crate::routes::dto::{ActivityFeedEntryDto, ActivityFeedResponse};
+use axum::extract::{Query, State};
+use axum::{Json, Router};
+use mariner_core::services::ActivityFeedService;
+use serde::Deserialize;
+
+pub fn router() -> Router<crate::AppState> {
+    Router::new().route("/api/v1/activity-feed", axum::routing::get(list_activity))
+}
+
+#[derive(Debug, Deserialize)]
+struct ActivityFeedQuery {
+    /// 0-based page number.
+    page: Option<u64>,
+    /// Page size (default 50, max 100).
+    per_page: Option<u64>,
+}
+
+/// List recent activity-feed entries, newest first.
+#[utoipa::path(
+    get,
+    path = "/api/v1/activity-feed",
+    tag = "events",
+    params(
+        ("page" = Option<u64>, Query, description = "0-based page number"),
+        ("per_page" = Option<u64>, Query, description = "Page size, default 50, max 100"),
+    ),
+    responses(
+        (status = 200, description = "Paginated activity feed", body = ActivityFeedResponse),
+        (status = 401, description = "Unauthorized", body = ErrorBody),
+    )
+)]
+async fn list_activity(
+    State(service): State<ActivityFeedService>,
+    _auth: AuthUser,
+    Query(query): Query<ActivityFeedQuery>,
+) -> Result<Json<ActivityFeedResponse>, ApiError> {
+    let (entries, total) = service
+        .list(query.page.unwrap_or(0), query.per_page.unwrap_or(50))
+        .await?;
+    Ok(Json(ActivityFeedResponse {
+        items: entries
+            .iter()
+            .map(ActivityFeedEntryDto::from_entry)
+            .collect(),
+        total,
+    }))
+}
+
+// ── Tests ──────────────────────────────────────────────────────────────────
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::body::Body;
+    use axum::http::{Request, StatusCode};
+    use http_body_util::BodyExt;
+    use mariner_core::event_subscribers::ActivityFeedSubscriber;
+    use mariner_core::events::{LibraryScanned, StreamStarted};
+    use mariner_core::scanner::ScanReport;
+    use tower::util::ServiceExt;
+
+    async fn test_state_with_subscriber() -> (crate::AppState, String) {
+        let pool = mariner_core::test_support::test_pool().await;
+        let mut state = crate::AppState::new(pool, None);
+        // Register the activity-feed subscriber on the same bus the router
+        // serves, mirroring the binary crate's wiring.
+        state.events.subscribe(ActivityFeedSubscriber::new(
+            state.activity_feed_service.clone(),
+        ));
+
+        let user = state
+            .user_service
+            .register_first_admin("admin", "password", None)
+            .await
+            .expect("register admin");
+        let token = state
+            .auth_service
+            .create_session(user.id)
+            .await
+            .expect("create session");
+
+        (state, token)
+    }
+
+    fn test_app(state: crate::AppState) -> axum::Router {
+        router().with_state(state)
+    }
+
+    #[tokio::test]
+    async fn published_events_appear_in_the_feed() {
+        let (state, token) = test_state_with_subscriber().await;
+        let app = test_app(state.clone());
+
+        state
+            .events
+            .publish(&StreamStarted {
+                user_id: mariner_core::UserId::new(),
+                item_id: mariner_core::ItemId::new(),
+                position_seconds: 0.0,
+            })
+            .await;
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri("/api/v1/activity-feed")
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+
+        let body = res.into_body().collect().await.unwrap().to_bytes();
+        let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(json["total"], 1);
+        assert_eq!(json["items"][0]["event_name"], "stream.started");
+        assert_eq!(json["items"][0]["event_data"]["event"], "stream.started");
+    }
+
+    #[tokio::test]
+    async fn feed_is_paginated_newest_first() {
+        let (state, token) = test_state_with_subscriber().await;
+        let app = test_app(state.clone());
+
+        for i in 0..3 {
+            state
+                .events
+                .publish(&LibraryScanned {
+                    library_id: mariner_core::LibraryId::new(),
+                    report: ScanReport {
+                        files_found: i,
+                        files_inserted: i,
+                        files_skipped: 0,
+                        files_updated: 0,
+                        files_marked_missing: 0,
+                        files_reappeared: 0,
+                        issues: Vec::new(),
+                    },
+                })
+                .await;
+        }
+
+        // Page 0 with per_page=2: newest two entries.
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri("/api/v1/activity-feed?page=0&per_page=2")
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let body = res.into_body().collect().await.unwrap().to_bytes();
+        let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(json["total"], 3);
+        assert_eq!(json["items"].as_array().unwrap().len(), 2);
+        assert_eq!(json["items"][0]["event_data"]["report"]["files_found"], 2);
+        assert_eq!(json["items"][1]["event_data"]["report"]["files_found"], 1);
+    }
+
+    #[tokio::test]
+    async fn unauthenticated_feed_request_is_rejected() {
+        let (state, _token) = test_state_with_subscriber().await;
+        let app = test_app(state);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri("/api/v1/activity-feed")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+    }
+}

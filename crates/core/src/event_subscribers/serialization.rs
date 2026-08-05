@@ -1,0 +1,147 @@
+//! JSON serialization of domain events (MAR-048).
+//!
+//! The webhook, activity-feed, and SSE subscribers all need the event as a
+//! JSON value. `DomainEvent` deliberately has no `Serialize` supertrait
+//! (`as_any` stays object-safe), so the concrete types are downcast here —
+//! the same linear-chain pattern `LoggingSubscriber` uses for logging.
+
+use crate::events::{
+    BulkEnrichmentProgress, DomainEvent, ItemMetadataUpdated, LibraryScanned, ProbeBatchProgress,
+    StreamStarted,
+};
+
+/// Serialize any known event to a JSON object.
+///
+/// The stable event name is inserted into the object under `event`, so the
+/// payload is self-describing everywhere it travels (SSE data, webhook body,
+/// activity-feed row). Unknown event types return `None` — subscribers skip
+/// them rather than inventing a shape.
+pub fn serialize_event(event: &dyn DomainEvent) -> Option<serde_json::Value> {
+    let mut value = match_event(event)?;
+    if let Some(obj) = value.as_object_mut() {
+        obj.insert(
+            "event".to_owned(),
+            serde_json::Value::String(event.event_name().to_owned()),
+        );
+    }
+    Some(value)
+}
+
+/// Downcast `event` to each known concrete type and serialize it.
+fn match_event(event: &dyn DomainEvent) -> Option<serde_json::Value> {
+    if let Some(e) = event.as_any().downcast_ref::<LibraryScanned>() {
+        return serde_json::to_value(e).ok();
+    }
+    if let Some(e) = event.as_any().downcast_ref::<ItemMetadataUpdated>() {
+        return serde_json::to_value(e).ok();
+    }
+    if let Some(e) = event.as_any().downcast_ref::<BulkEnrichmentProgress>() {
+        return serde_json::to_value(e).ok();
+    }
+    if let Some(e) = event.as_any().downcast_ref::<ProbeBatchProgress>() {
+        return serde_json::to_value(e).ok();
+    }
+    if let Some(e) = event.as_any().downcast_ref::<StreamStarted>() {
+        return serde_json::to_value(e).ok();
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::{ItemId, LibraryId, UserId};
+    use crate::scanner::{ScanIssue, ScanReport};
+
+    fn scan_report() -> ScanReport {
+        ScanReport {
+            files_found: 3,
+            files_inserted: 2,
+            files_skipped: 1,
+            files_updated: 0,
+            files_marked_missing: 0,
+            files_reappeared: 0,
+            issues: vec![ScanIssue {
+                path: "/mnt/broken.mkv".to_owned(),
+                message: "permission denied".to_owned(),
+            }],
+        }
+    }
+
+    #[test]
+    fn serialize_library_scanned_includes_event_name_and_report() {
+        let event = LibraryScanned {
+            library_id: LibraryId::parse_str("11111111-1111-4111-8111-111111111111").unwrap(),
+            report: scan_report(),
+        };
+
+        let value = serialize_event(&event).expect("known event serializes");
+        assert_eq!(value["event"], "library.scanned");
+        assert_eq!(value["library_id"], "11111111-1111-4111-8111-111111111111");
+        assert_eq!(value["report"]["files_inserted"], 2);
+        assert_eq!(value["report"]["issues"][0]["path"], "/mnt/broken.mkv");
+    }
+
+    #[test]
+    fn serialize_all_five_known_events() {
+        let events: Vec<Box<dyn DomainEvent>> = vec![
+            Box::new(LibraryScanned {
+                library_id: LibraryId::new(),
+                report: scan_report(),
+            }),
+            Box::new(ItemMetadataUpdated {
+                item_id: ItemId::new(),
+                provider: "tmdb".to_owned(),
+            }),
+            Box::new(BulkEnrichmentProgress {
+                library_id: LibraryId::new(),
+                done: 1,
+                total: 2,
+                enriched: 1,
+                skipped: 0,
+                failed: 0,
+            }),
+            Box::new(ProbeBatchProgress {
+                library_id: LibraryId::new(),
+                done: 3,
+                total: 3,
+                probed: 2,
+                already_fresh: 0,
+                failed: 1,
+            }),
+            Box::new(StreamStarted {
+                user_id: UserId::new(),
+                item_id: ItemId::new(),
+                position_seconds: 0.0,
+            }),
+        ];
+
+        for event in &events {
+            let value = serialize_event(event.as_ref()).expect("known event serializes");
+            assert_eq!(
+                value["event"],
+                event.event_name(),
+                "payload must be self-describing"
+            );
+        }
+    }
+
+    /// A future, unknown event type — subscribers must skip it, not crash.
+    #[derive(Debug)]
+    struct MysteryEvent;
+
+    impl DomainEvent for MysteryEvent {
+        fn event_name(&self) -> &'static str {
+            "mystery.event"
+        }
+
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+    }
+
+    #[test]
+    fn unknown_event_returns_none() {
+        assert!(serialize_event(&MysteryEvent).is_none());
+    }
+}

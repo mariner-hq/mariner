@@ -1123,3 +1123,69 @@ impl DownloadResponse {
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// Events & webhooks (MAR-048)
+// ---------------------------------------------------------------------------
+
+/// One activity-feed entry as exposed over the API.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ActivityFeedEntryDto {
+    pub id: String,
+    /// The event's stable name (e.g. `library.scanned`).
+    pub event_name: String,
+    /// The serialized event object, including its `event` field.
+    pub event_data: serde_json::Value,
+    pub created_at: i64,
+}
+
+impl ActivityFeedEntryDto {
+    /// Build an entry DTO from a stored feed row.
+    pub fn from_entry(e: &mariner_core::models::activity_feed::ActivityFeedEntry) -> Self {
+        ActivityFeedEntryDto {
+            id: e.id.to_string(),
+            event_name: e.event_name.clone(),
+            event_data: serde_json::from_str(&e.event_data).unwrap_or(serde_json::Value::Null),
+            created_at: e.created_at,
+        }
+    }
+}
+
+/// Paginated activity feed.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ActivityFeedResponse {
+    pub items: Vec<ActivityFeedEntryDto>,
+    /// Total number of stored entries (for pagination metadata).
+    pub total: i64,
+}
+
+/// One webhook config as exposed over the API.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct WebhookConfigResponse {
+    pub id: String,
+    pub url: String,
+    pub event_types: Vec<String>,
+    pub created_by: String,
+    pub created_at: i64,
+    pub enabled: bool,
+}
+
+impl WebhookConfigResponse {
+    /// Build a config DTO from a stored webhook config row.
+    pub fn from_config(c: &mariner_core::models::webhook_config::WebhookConfig) -> Self {
+        WebhookConfigResponse {
+            id: c.id.to_string(),
+            url: c.url.clone(),
+            event_types: c.parsed_event_types(),
+            created_by: c.created_by.to_string(),
+            created_at: c.created_at,
+            enabled: c.enabled,
+        }
+    }
+}
+
+/// All webhook configs.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct WebhookConfigsResponse {
+    pub items: Vec<WebhookConfigResponse>,
+}

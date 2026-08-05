@@ -1,0 +1,378 @@
+//! Webhook service (MAR-048) — admin-managed webhook configs and bounded-retry
+//! HTTP delivery.
+//!
+//! Delivery is fire-and-forget with bounded retry (ADR-011: stated
+//! explicitly): a down webhook endpoint never blocks or degrades the server.
+//! The [`WebhookSubscriber`](crate::event_subscribers::WebhookSubscriber)
+//! queries configs and spawns one delivery task per matching URL.
+
+use crate::domain::{UserId, WebhookConfigId};
+use crate::models::webhook_config::{NewWebhookConfig, WebhookConfig};
+use crate::models::ModelError;
+use crate::util;
+use reqwest::Url;
+use sqlx::SqlitePool;
+use thiserror::Error;
+
+/// Maximum delivery attempts per event (initial + up to 3 retries).
+pub const WEBHOOK_MAX_RETRIES: u32 = 3;
+/// First retry delay (seconds). Backoff multiplies by 4 per retry: 1s → 4s → 16s.
+pub const WEBHOOK_RETRY_BASE_DELAY_SECS: u64 = 1;
+
+/// Errors from the webhook service.
+#[derive(Error, Debug)]
+pub enum WebhookError {
+    /// A repository error surfaced by the underlying query.
+    #[error(transparent)]
+    Repository(#[from] ModelError),
+
+    /// The supplied URL is not a valid http(s) destination.
+    #[error("invalid webhook url: {0}")]
+    InvalidUrl(String),
+
+    /// The event_types list must not be empty.
+    #[error("webhook event_types must not be empty")]
+    InvalidEventTypes,
+}
+
+/// Manages webhook configs and delivers event payloads (ADR-027).
+#[derive(Clone)]
+pub struct WebhookService {
+    pool: SqlitePool,
+    client: reqwest::Client,
+    max_retries: u32,
+    base_delay_secs: u64,
+}
+
+impl WebhookService {
+    /// Create the service with the default delivery policy (3 retries, 1s base).
+    pub fn new(pool: SqlitePool) -> Self {
+        Self {
+            pool,
+            client: reqwest::Client::new(),
+            max_retries: WEBHOOK_MAX_RETRIES,
+            base_delay_secs: WEBHOOK_RETRY_BASE_DELAY_SECS,
+        }
+    }
+
+    /// Override the retry policy — used by tests to keep retry loops fast.
+    pub fn with_backoff(mut self, max_retries: u32, base_delay_secs: u64) -> Self {
+        self.max_retries = max_retries;
+        self.base_delay_secs = base_delay_secs;
+        self
+    }
+
+    /// Create a webhook config for `created_by` (an admin — enforced by the
+    /// route layer). Rejects URLs that are not valid http(s) destinations.
+    pub async fn create(
+        &self,
+        url: String,
+        event_types: Vec<String>,
+        created_by: UserId,
+    ) -> Result<WebhookConfig, WebhookError> {
+        if Url::parse(&url).is_err() || !(url.starts_with("http://") || url.starts_with("https://"))
+        {
+            return Err(WebhookError::InvalidUrl(url));
+        }
+        if event_types.is_empty() {
+            return Err(WebhookError::InvalidEventTypes);
+        }
+        let config = NewWebhookConfig::from_event_types(
+            WebhookConfigId::new(),
+            url,
+            event_types,
+            created_by,
+            util::now_secs()?,
+        );
+        Ok(crate::models::webhook_config::insert(&self.pool, &config).await?)
+    }
+
+    /// List all configs, newest first (includes disabled ones — admins need
+    /// to see what exists even if it is not currently firing).
+    pub async fn list(&self) -> Result<Vec<WebhookConfig>, WebhookError> {
+        Ok(crate::models::webhook_config::find_all(&self.pool).await?)
+    }
+
+    /// Delete a config by id. Deleting a nonexistent config is an error so
+    /// stale client state is surfaced (404) rather than silently ignored.
+    pub async fn delete(&self, id: WebhookConfigId) -> Result<(), WebhookError> {
+        let deleted = crate::models::webhook_config::delete_by_id(&self.pool, id.clone()).await?;
+        if !deleted {
+            return Err(ModelError::WebhookConfigNotFound(id.to_string()).into());
+        }
+        Ok(())
+    }
+
+    /// Find enabled configs subscribed to `event_name` (used by the subscriber).
+    pub(crate) async fn find_enabled_for_event(
+        &self,
+        event_name: &str,
+    ) -> Result<Vec<WebhookConfig>, WebhookError> {
+        Ok(crate::models::webhook_config::find_enabled_for_event(&self.pool, event_name).await?)
+    }
+
+    /// Deliver `payload_json` (already serialized and self-describing — includes
+    /// its `event` field) to `config.url`, retrying with exponential backoff.
+    ///
+    /// Returns `true` on first success, `false` if every attempt failed.
+    /// Runs inside a `tokio::spawn`'d task so the publisher never waits on
+    /// outbound HTTP.  The payload is a pre-serialized JSON string so the
+    /// subscriber serializes once per event (not once per config) and delivery
+    /// avoids a second serde round-trip.
+    pub async fn deliver(&self, config: &WebhookConfig, payload_json: &str) -> bool {
+        let mut delay_secs = self.base_delay_secs;
+        for attempt in 1..=self.max_retries.saturating_add(1) {
+            match self.post(config, payload_json).await {
+                Ok(()) => return true,
+                Err(err) => tracing::warn!(
+                    event = "webhook.delivery_failed",
+                    url = %config.url,
+                    attempt,
+                    error = %err,
+                    "webhook delivery attempt failed"
+                ),
+            }
+            if attempt <= self.max_retries {
+                tokio::time::sleep(std::time::Duration::from_secs(delay_secs)).await;
+                delay_secs = delay_secs.saturating_mul(4);
+            }
+        }
+        tracing::warn!(
+            event = "webhook.delivery_gave_up",
+            url = %config.url,
+            "webhook delivery failed after {} attempts",
+            self.max_retries.saturating_add(1)
+        );
+        false
+    }
+
+    /// One POST attempt with a pre-serialized JSON body.
+    async fn post(&self, config: &WebhookConfig, payload_json: &str) -> Result<(), String> {
+        let resp = self
+            .client
+            .post(&config.url)
+            .header("content-type", "application/json")
+            .body(payload_json.to_owned())
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        if resp.status().is_success() {
+            Ok(())
+        } else {
+            Err(format!("http {}", resp.status()))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support;
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    fn config_with_url(url: &str) -> WebhookConfig {
+        WebhookConfig {
+            id: WebhookConfigId::new(),
+            url: url.to_owned(),
+            event_types: "[\"library.scanned\"]".to_owned(),
+            created_by: UserId::new(),
+            created_at: 1000,
+            enabled: true,
+        }
+    }
+
+    #[tokio::test]
+    async fn create_rejects_invalid_urls() {
+        let pool = test_support::test_pool().await;
+        let service = WebhookService::new(pool);
+
+        for bad in ["not-a-url", "ftp://example.com/hook", "http://"] {
+            let err = service
+                .create(
+                    bad.to_owned(),
+                    vec!["library.scanned".to_owned()],
+                    UserId::new(),
+                )
+                .await
+                .unwrap_err();
+            assert!(matches!(err, WebhookError::InvalidUrl(_)), "got: {err}");
+        }
+
+        // Empty event_types is also rejected.
+        let err = service
+            .create("https://example.com/hook".to_owned(), vec![], UserId::new())
+            .await
+            .unwrap_err();
+        assert!(matches!(err, WebhookError::InvalidEventTypes), "got: {err}");
+    }
+
+    #[tokio::test]
+    async fn create_accepts_http_and_https() {
+        let pool = test_support::test_pool().await;
+        let service = WebhookService::new(pool);
+
+        let user_id = UserId::new();
+        sqlx::query(
+            "INSERT INTO users (id, username, password_hash, is_admin, created_at, updated_at)
+             VALUES (?1, 'admin', 'hash', 1, 1000, 1000)",
+        )
+        .bind(&user_id)
+        .execute(&service.pool)
+        .await
+        .unwrap();
+
+        for url in ["https://example.com/hook", "http://localhost:8080/hook"] {
+            let created = service
+                .create(
+                    url.to_owned(),
+                    vec!["library.scanned".to_owned()],
+                    user_id.clone(),
+                )
+                .await
+                .expect("valid url accepted");
+            assert_eq!(created.url, url);
+            assert!(created.enabled);
+        }
+    }
+
+    #[tokio::test]
+    async fn deliver_posts_json_and_succeeds_on_2xx() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/hook"))
+            .respond_with(ResponseTemplate::new(200))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let pool = test_support::test_pool().await;
+        // 0s base delay + 1 retry keeps the test fast even on the failure path.
+        let service = WebhookService::new(pool).with_backoff(1, 0);
+        let payload_json = r#"{"event":"library.scanned"}"#;
+
+        let ok = service
+            .deliver(&config_with_url(&(server.uri() + "/hook")), payload_json)
+            .await;
+        assert!(ok, "2xx response must count as delivered");
+    }
+
+    #[tokio::test]
+    async fn deliver_retries_up_to_limit_then_gives_up() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/hook"))
+            .respond_with(ResponseTemplate::new(500))
+            .expect(4) // initial + 3 retries
+            .mount(&server)
+            .await;
+
+        let pool = test_support::test_pool().await;
+        // Default policy: 3 retries. 0s base delay keeps the test instant.
+        let service = WebhookService::new(pool).with_backoff(3, 0);
+        let payload_json = r#"{"event":"library.scanned"}"#;
+
+        let ok = service
+            .deliver(&config_with_url(&(server.uri() + "/hook")), payload_json)
+            .await;
+        assert!(!ok, "persistent 5xx must eventually give up");
+    }
+
+    #[tokio::test]
+    async fn deliver_stops_retrying_after_first_success() {
+        let server = MockServer::start().await;
+        // Fail exactly once, then succeed — the loop must stop at the success.
+        // Two stacked mocks: the 500 expires after one hit, the 200 takes over.
+        Mock::given(method("POST"))
+            .and(path("/hook"))
+            .respond_with(ResponseTemplate::new(500))
+            .up_to_n_times(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/hook"))
+            .respond_with(ResponseTemplate::new(200))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let pool = test_support::test_pool().await;
+        let service = WebhookService::new(pool).with_backoff(3, 0);
+        let payload_json = r#"{"event":"library.scanned"}"#;
+
+        let ok = service
+            .deliver(&config_with_url(&(server.uri() + "/hook")), payload_json)
+            .await;
+        assert!(ok, "success on the second attempt must end the loop");
+    }
+
+    #[tokio::test]
+    async fn find_enabled_for_event_filters_by_event_name() {
+        let pool = test_support::test_pool().await;
+        let service = WebhookService::new(pool);
+
+        let user_id = UserId::new();
+        sqlx::query(
+            "INSERT INTO users (id, username, password_hash, is_admin, created_at, updated_at)
+             VALUES (?1, 'admin', 'hash', 1, 1000, 1000)",
+        )
+        .bind(&user_id)
+        .execute(&service.pool)
+        .await
+        .unwrap();
+
+        // Three configs, each watching different events.
+        service
+            .create(
+                "https://a.example.com".to_owned(),
+                vec!["library.scanned".to_owned()],
+                user_id.clone(),
+            )
+            .await
+            .unwrap();
+        service
+            .create(
+                "https://b.example.com".to_owned(),
+                vec!["stream.started".to_owned()],
+                user_id.clone(),
+            )
+            .await
+            .unwrap();
+        service
+            .create(
+                "https://ab.example.com".to_owned(),
+                vec!["library.scanned".to_owned(), "stream.started".to_owned()],
+                user_id,
+            )
+            .await
+            .unwrap();
+
+        let scan_configs = service
+            .find_enabled_for_event("library.scanned")
+            .await
+            .unwrap();
+        let scan_urls: Vec<&str> = scan_configs.iter().map(|c| c.url.as_str()).collect();
+        assert_eq!(
+            scan_urls,
+            vec!["https://a.example.com", "https://ab.example.com"],
+            "library.scanned must only match configs subscribed to it"
+        );
+
+        let stream_configs = service
+            .find_enabled_for_event("stream.started")
+            .await
+            .unwrap();
+        let stream_urls: Vec<&str> = stream_configs.iter().map(|c| c.url.as_str()).collect();
+        assert_eq!(
+            stream_urls,
+            vec!["https://b.example.com", "https://ab.example.com"],
+            "stream.started must only match configs subscribed to it"
+        );
+
+        let no_configs = service
+            .find_enabled_for_event("no.such.event")
+            .await
+            .unwrap();
+        assert!(no_configs.is_empty(), "unknown event must return empty");
+    }
+}

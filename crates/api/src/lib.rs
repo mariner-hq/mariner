@@ -34,11 +34,11 @@ use axum::http::{Request, Response};
 use axum::Router;
 use mariner_core::events::EventBus;
 use mariner_core::services::{
-    AuthService, BrowseService, CollectionService, DownloadService, EnrichmentService,
-    FavoriteService, GenreService, HlsService, LibraryService, MusicService, OidcService,
-    OverrideService, PersonService, PlaybackService, SearchService, ShareService, ShowService,
-    SmartPlaylistService, StreamService, SubtitleService, TranscodeService, TrickplayService,
-    UserService,
+    ActivityFeedService, AuthService, BrowseService, CollectionService, DownloadService,
+    EnrichmentService, FavoriteService, GenreService, HlsService, LibraryService, MusicService,
+    OidcService, OverrideService, PersonService, PlaybackService, SearchService, ShareService,
+    ShowService, SmartPlaylistService, StreamService, SubtitleService, TranscodeService,
+    TrickplayService, UserService, WebhookService,
 };
 use sqlx::SqlitePool;
 use std::net::{IpAddr, SocketAddr};
@@ -148,6 +148,11 @@ use utoipa_scalar::{Scalar, Servable};
         routes::downloads::serve_download,
         routes::downloads::delete_download,
         routes::downloads::list_downloads,
+        routes::events::events,
+        routes::activity_feed::list_activity,
+        routes::webhooks::create_webhook,
+        routes::webhooks::list_webhooks,
+        routes::webhooks::delete_webhook,
     ),
     components(
         schemas(
@@ -204,6 +209,11 @@ use utoipa_scalar::{Scalar, Servable};
             routes::hls::HlsSessionResponse,
             routes::dto::DownloadResponse,
             routes::downloads::DownloadRequest,
+            routes::dto::ActivityFeedEntryDto,
+            routes::dto::ActivityFeedResponse,
+            routes::dto::WebhookConfigResponse,
+            routes::dto::WebhookConfigsResponse,
+            routes::webhooks::CreateWebhookRequest,
             ErrorBody
         )
     ),
@@ -229,6 +239,8 @@ use utoipa_scalar::{Scalar, Servable};
         (name = "share-tokens", description = "Guest share token management — issue, list, and revoke time-limited share links (MAR-036)"),
         (name = "share", description = "Guest access — token-scoped browse and stream via a share link (MAR-036)"),
         (name = "downloads", description = "Offline downloads — request, serve, and manage cached download files (MAR-046)"),
+        (name = "events", description = "Real-time domain events — SSE stream and the persisted activity feed (MAR-048)"),
+        (name = "webhooks", description = "Admin-managed webhook destinations for domain events (MAR-048)"),
     )
 )]
 pub struct ApiDoc;
@@ -287,6 +299,10 @@ pub struct AppState {
     pub hls_service: HlsService,
     /// Offline download orchestration (MAR-046): transcode, cache, track, serve.
     pub download_service: DownloadService,
+    /// Webhook configuration + delivery (MAR-048).
+    pub webhook_service: WebhookService,
+    /// Activity-feed persistence + pruning (MAR-048).
+    pub activity_feed_service: ActivityFeedService,
     /// Metadata enrichment (MAR-024). Optional — set via [`AppState::with_enrichment`].
     pub enrichment_service: Option<EnrichmentService>,
     /// Trickplay thumbnail generation (MAR-044). Optional — set via
@@ -297,6 +313,10 @@ pub struct AppState {
     /// [`AppState::new`] — today that is the logging subscriber; future
     /// subscribers (search index, websockets, …) register here too.
     pub events: EventBus,
+    /// Broadcast channel carrying serialized domain events for SSE clients
+    /// (MAR-048). The [`SseSubscriber`](mariner_core::event_subscribers::SseSubscriber)
+    /// pushes onto it; `GET /api/v1/events` fans out to one receiver per client.
+    pub event_broadcast: tokio::sync::broadcast::Sender<String>,
     /// Externally-visible base URL of this server (MAR-035).
     ///
     /// When set, handlers should use this to construct absolute URLs
@@ -317,6 +337,8 @@ impl AppState {
     pub fn new(pool: SqlitePool, session_expiry_seconds: Option<i64>) -> Self {
         let mut events = EventBus::new();
         events.subscribe(LoggingSubscriber);
+        let (event_broadcast, _) =
+            tokio::sync::broadcast::channel(mariner_core::event_subscribers::SSE_CHANNEL_CAPACITY);
 
         let expiry = session_expiry_seconds
             .unwrap_or(mariner_core::services::auth::DEFAULT_SESSION_EXPIRY_SECONDS);
@@ -346,10 +368,13 @@ impl AppState {
                 std::path::PathBuf::from("./data/downloads"),
                 86400,
             ),
+            webhook_service: WebhookService::new(pool.clone()),
+            activity_feed_service: ActivityFeedService::new(pool.clone()),
             enrichment_service: None,
             trickplay_service: None,
             oidc_service: None,
             events,
+            event_broadcast,
             public_url: None,
         }
     }
@@ -561,9 +586,27 @@ impl axum::extract::FromRef<AppState> for DownloadService {
     }
 }
 
+impl axum::extract::FromRef<AppState> for WebhookService {
+    fn from_ref(state: &AppState) -> Self {
+        state.webhook_service.clone()
+    }
+}
+
+impl axum::extract::FromRef<AppState> for ActivityFeedService {
+    fn from_ref(state: &AppState) -> Self {
+        state.activity_feed_service.clone()
+    }
+}
+
 impl axum::extract::FromRef<AppState> for EventBus {
     fn from_ref(state: &AppState) -> Self {
         state.events.clone()
+    }
+}
+
+impl axum::extract::FromRef<AppState> for tokio::sync::broadcast::Sender<String> {
+    fn from_ref(state: &AppState) -> Self {
+        state.event_broadcast.clone()
     }
 }
 
