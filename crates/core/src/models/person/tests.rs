@@ -1,5 +1,6 @@
 use crate::models::error::ModelError;
 use sqlx::SqlitePool;
+use uuid::Uuid;
 
 use super::*;
 use crate::domain::{LibraryId, PersonId};
@@ -76,19 +77,22 @@ async fn insert_and_find_person() {
 
     assert_eq!(person.name, "Keanu Reeves");
     assert_eq!(person.provider_id.as_deref(), Some("tmdb-6384"));
-    assert!(person.id > PersonId(0));
+    assert!(Uuid::parse_str(person.id.as_str()).is_ok());
 
-    let found = find_by_id(&pool, person.id).await.expect("find by id");
+    let found = find_by_id(&pool, person.id.clone())
+        .await
+        .expect("find by id");
     assert_eq!(found, person);
 }
 
 #[tokio::test]
 async fn find_by_id_returns_not_found_for_nonexistent_id() {
     let pool = test_pool().await;
-    let result = find_by_id(&pool, PersonId(9999)).await;
+    let missing = PersonId::new();
+    let result = find_by_id(&pool, missing.clone()).await;
     assert!(result.is_err());
     match result.unwrap_err() {
-        ModelError::PersonNotFound(msg) => assert!(msg.contains("9999")),
+        ModelError::PersonNotFound(msg) => assert!(msg.contains(&missing.to_string())),
         e => panic!("expected PersonNotFound, got {e:?}"),
     }
 }
@@ -182,7 +186,7 @@ async fn delete_person_succeeds() {
     .await
     .expect("insert");
 
-    delete(&pool, person.id).await.expect("delete");
+    delete(&pool, person.id.clone()).await.expect("delete");
     let result = find_by_id(&pool, person.id).await;
     assert!(result.is_err());
 }
@@ -190,7 +194,7 @@ async fn delete_person_succeeds() {
 #[tokio::test]
 async fn delete_nonexistent_person_is_noop() {
     let pool = test_pool().await;
-    delete(&pool, PersonId(9999))
+    delete(&pool, PersonId::new())
         .await
         .expect("delete nonexistent");
 }
@@ -222,8 +226,8 @@ async fn credit_person_as_cast_with_character() {
     let cast = credit_as_cast(
         &pool,
         &NewMediaItemCast {
-            media_item_id: item.id,
-            person_id: person.id,
+            media_item_id: item.id.clone(),
+            person_id: person.id.clone(),
             character_name: Some("Neo".to_owned()),
             billing_order: Some(1),
             created_at: t,
@@ -266,8 +270,8 @@ async fn credit_person_as_cast_without_character_name() {
     credit_as_cast(
         &pool,
         &NewMediaItemCast {
-            media_item_id: item.id,
-            person_id: person.id,
+            media_item_id: item.id.clone(),
+            person_id: person.id.clone(),
             character_name: None,
             billing_order: Some(5),
             created_at: t,
@@ -318,7 +322,7 @@ async fn cast_ordered_by_billing_order() {
     credit_as_cast(
         &pool,
         &NewMediaItemCast {
-            media_item_id: item.id,
+            media_item_id: item.id.clone(),
             person_id: person2.id,
             character_name: Some("Trinity".to_owned()),
             billing_order: Some(2),
@@ -331,7 +335,7 @@ async fn cast_ordered_by_billing_order() {
     credit_as_cast(
         &pool,
         &NewMediaItemCast {
-            media_item_id: item.id,
+            media_item_id: item.id.clone(),
             person_id: person1.id,
             character_name: Some("Neo".to_owned()),
             billing_order: Some(1),
@@ -370,8 +374,8 @@ async fn same_actor_different_characters_on_same_item() {
     credit_as_cast(
         &pool,
         &NewMediaItemCast {
-            media_item_id: item.id,
-            person_id: person.id,
+            media_item_id: item.id.clone(),
+            person_id: person.id.clone(),
             character_name: Some("Sherman Klump".to_owned()),
             billing_order: Some(1),
             created_at: t,
@@ -383,8 +387,8 @@ async fn same_actor_different_characters_on_same_item() {
     credit_as_cast(
         &pool,
         &NewMediaItemCast {
-            media_item_id: item.id,
-            person_id: person.id,
+            media_item_id: item.id.clone(),
+            person_id: person.id.clone(),
             character_name: Some("Buddy Love".to_owned()),
             billing_order: Some(2),
             created_at: t,
@@ -420,8 +424,8 @@ async fn duplicate_cast_credit_rejected() {
     credit_as_cast(
         &pool,
         &NewMediaItemCast {
-            media_item_id: item.id,
-            person_id: person.id,
+            media_item_id: item.id.clone(),
+            person_id: person.id.clone(),
             character_name: Some("Neo".to_owned()),
             billing_order: Some(1),
             created_at: t,
@@ -433,8 +437,8 @@ async fn duplicate_cast_credit_rejected() {
     let result = credit_as_cast(
         &pool,
         &NewMediaItemCast {
-            media_item_id: item.id,
-            person_id: person.id,
+            media_item_id: item.id.clone(),
+            person_id: person.id.clone(),
             character_name: Some("Neo".to_owned()),
             billing_order: Some(1),
             created_at: t,
@@ -468,8 +472,8 @@ async fn credit_as_cast_rejects_negative_billing_order() {
     let result = credit_as_cast(
         &pool,
         &NewMediaItemCast {
-            media_item_id: item.id,
-            person_id: person.id,
+            media_item_id: item.id.clone(),
+            person_id: person.id.clone(),
             character_name: Some("Neo".to_owned()),
             billing_order: Some(-1),
             created_at: t,
@@ -517,7 +521,7 @@ async fn null_billing_order_sorts_last() {
     credit_as_cast(
         &pool,
         &NewMediaItemCast {
-            media_item_id: item.id,
+            media_item_id: item.id.clone(),
             person_id: person1.id,
             character_name: Some("Background #3".to_owned()),
             billing_order: None,
@@ -531,7 +535,7 @@ async fn null_billing_order_sorts_last() {
     credit_as_cast(
         &pool,
         &NewMediaItemCast {
-            media_item_id: item.id,
+            media_item_id: item.id.clone(),
             person_id: person2.id,
             character_name: Some("Neo".to_owned()),
             billing_order: Some(1),
@@ -572,8 +576,8 @@ async fn uncredit_cast_removes_existing_credit() {
     credit_as_cast(
         &pool,
         &NewMediaItemCast {
-            media_item_id: item.id,
-            person_id: person.id,
+            media_item_id: item.id.clone(),
+            person_id: person.id.clone(),
             character_name: Some("Neo".to_owned()),
             billing_order: Some(1),
             created_at: t,
@@ -585,8 +589,8 @@ async fn uncredit_cast_removes_existing_credit() {
     let removed = uncredit_cast(
         &pool,
         &UncreditCastParams {
-            media_item_id: item.id,
-            person_id: person.id,
+            media_item_id: item.id.clone(),
+            person_id: person.id.clone(),
             character_name: Some("Neo"),
         },
     )
@@ -607,8 +611,8 @@ async fn uncredit_cast_returns_false_for_nonexistent_credit() {
     let removed = uncredit_cast(
         &pool,
         &UncreditCastParams {
-            media_item_id: item.id,
-            person_id: PersonId(9999),
+            media_item_id: item.id.clone(),
+            person_id: PersonId::new(),
             character_name: Some("Nobody"),
         },
     )
@@ -641,8 +645,8 @@ async fn uncredit_cast_with_null_character_name() {
     credit_as_cast(
         &pool,
         &NewMediaItemCast {
-            media_item_id: item.id,
-            person_id: person.id,
+            media_item_id: item.id.clone(),
+            person_id: person.id.clone(),
             character_name: None,
             billing_order: Some(1),
             created_at: t,
@@ -654,8 +658,8 @@ async fn uncredit_cast_with_null_character_name() {
     let removed = uncredit_cast(
         &pool,
         &UncreditCastParams {
-            media_item_id: item.id,
-            person_id: person.id,
+            media_item_id: item.id.clone(),
+            person_id: person.id.clone(),
             character_name: None,
         },
     )
@@ -692,8 +696,8 @@ async fn uncredit_cast_with_null_only_removes_one_when_duplicates_exist() {
     credit_as_cast(
         &pool,
         &NewMediaItemCast {
-            media_item_id: item.id,
-            person_id: person.id,
+            media_item_id: item.id.clone(),
+            person_id: person.id.clone(),
             character_name: None,
             billing_order: Some(1),
             created_at: t,
@@ -705,8 +709,8 @@ async fn uncredit_cast_with_null_only_removes_one_when_duplicates_exist() {
     credit_as_cast(
         &pool,
         &NewMediaItemCast {
-            media_item_id: item.id,
-            person_id: person.id,
+            media_item_id: item.id.clone(),
+            person_id: person.id.clone(),
             character_name: None,
             billing_order: Some(2),
             created_at: t,
@@ -715,7 +719,9 @@ async fn uncredit_cast_with_null_only_removes_one_when_duplicates_exist() {
     .await
     .expect("second credit");
 
-    let cast_before = find_cast_for_item(&pool, item.id).await.expect("find cast");
+    let cast_before = find_cast_for_item(&pool, item.id.clone())
+        .await
+        .expect("find cast");
     assert_eq!(
         cast_before.len(),
         2,
@@ -726,8 +732,8 @@ async fn uncredit_cast_with_null_only_removes_one_when_duplicates_exist() {
     let removed = uncredit_cast(
         &pool,
         &UncreditCastParams {
-            media_item_id: item.id,
-            person_id: person.id,
+            media_item_id: item.id.clone(),
+            person_id: person.id.clone(),
             character_name: None,
         },
     )
@@ -735,7 +741,9 @@ async fn uncredit_cast_with_null_only_removes_one_when_duplicates_exist() {
     .expect("uncredit");
 
     assert!(removed);
-    let cast_after = find_cast_for_item(&pool, item.id).await.expect("find cast");
+    let cast_after = find_cast_for_item(&pool, item.id.clone())
+        .await
+        .expect("find cast");
     assert_eq!(
         cast_after.len(),
         1,
@@ -770,8 +778,8 @@ async fn credit_person_as_crew_with_job() {
     let crew = credit_as_crew(
         &pool,
         &NewMediaItemCrew {
-            media_item_id: item.id,
-            person_id: person.id,
+            media_item_id: item.id.clone(),
+            person_id: person.id.clone(),
             job: "Director".to_owned(),
             created_at: t,
         },
@@ -810,8 +818,8 @@ async fn same_person_multiple_crew_roles_on_same_item() {
     credit_as_crew(
         &pool,
         &NewMediaItemCrew {
-            media_item_id: item.id,
-            person_id: person.id,
+            media_item_id: item.id.clone(),
+            person_id: person.id.clone(),
             job: "Director".to_owned(),
             created_at: t,
         },
@@ -822,8 +830,8 @@ async fn same_person_multiple_crew_roles_on_same_item() {
     credit_as_crew(
         &pool,
         &NewMediaItemCrew {
-            media_item_id: item.id,
-            person_id: person.id,
+            media_item_id: item.id.clone(),
+            person_id: person.id.clone(),
             job: "Writer".to_owned(),
             created_at: t,
         },
@@ -861,8 +869,8 @@ async fn duplicate_crew_credit_rejected() {
     credit_as_crew(
         &pool,
         &NewMediaItemCrew {
-            media_item_id: item.id,
-            person_id: person.id,
+            media_item_id: item.id.clone(),
+            person_id: person.id.clone(),
             job: "Director".to_owned(),
             created_at: t,
         },
@@ -873,8 +881,8 @@ async fn duplicate_crew_credit_rejected() {
     let result = credit_as_crew(
         &pool,
         &NewMediaItemCrew {
-            media_item_id: item.id,
-            person_id: person.id,
+            media_item_id: item.id.clone(),
+            person_id: person.id.clone(),
             job: "Director".to_owned(),
             created_at: t,
         },
@@ -907,8 +915,8 @@ async fn uncredit_crew_removes_existing_credit() {
     credit_as_crew(
         &pool,
         &NewMediaItemCrew {
-            media_item_id: item.id,
-            person_id: person.id,
+            media_item_id: item.id.clone(),
+            person_id: person.id.clone(),
             job: "Director".to_owned(),
             created_at: t,
         },
@@ -919,8 +927,8 @@ async fn uncredit_crew_removes_existing_credit() {
     let removed = uncredit_crew(
         &pool,
         &UncreditCrewParams {
-            media_item_id: item.id,
-            person_id: person.id,
+            media_item_id: item.id.clone(),
+            person_id: person.id.clone(),
             job: "Director",
         },
     )
@@ -941,8 +949,8 @@ async fn uncredit_crew_returns_false_for_nonexistent_credit() {
     let removed = uncredit_crew(
         &pool,
         &UncreditCrewParams {
-            media_item_id: item.id,
-            person_id: PersonId(9999),
+            media_item_id: item.id.clone(),
+            person_id: PersonId::new(),
             job: "Gaffer",
         },
     )
@@ -979,8 +987,8 @@ async fn deleting_media_item_removes_cast_credits_but_not_person() {
     credit_as_cast(
         &pool,
         &NewMediaItemCast {
-            media_item_id: item.id,
-            person_id: person.id,
+            media_item_id: item.id.clone(),
+            person_id: person.id.clone(),
             character_name: Some("Neo".to_owned()),
             billing_order: Some(1),
             created_at: t,
@@ -990,7 +998,7 @@ async fn deleting_media_item_removes_cast_credits_but_not_person() {
     .expect("credit");
 
     // Delete the media item.
-    media_item::delete(&pool, item.id)
+    media_item::delete(&pool, item.id.clone())
         .await
         .expect("delete item");
 
@@ -1026,8 +1034,8 @@ async fn deleting_person_cascades_cast_and_crew_credits() {
     credit_as_cast(
         &pool,
         &NewMediaItemCast {
-            media_item_id: item.id,
-            person_id: person.id,
+            media_item_id: item.id.clone(),
+            person_id: person.id.clone(),
             character_name: Some("Neo".to_owned()),
             billing_order: Some(1),
             created_at: t,
@@ -1039,8 +1047,8 @@ async fn deleting_person_cascades_cast_and_crew_credits() {
     credit_as_crew(
         &pool,
         &NewMediaItemCrew {
-            media_item_id: item.id,
-            person_id: person.id,
+            media_item_id: item.id.clone(),
+            person_id: person.id.clone(),
             job: "Stunt Coordinator".to_owned(),
             created_at: t,
         },
@@ -1051,7 +1059,7 @@ async fn deleting_person_cascades_cast_and_crew_credits() {
     delete(&pool, person.id).await.expect("delete person");
 
     // Item should still exist.
-    let found_item = media_item::find_by_id(&pool, item.id).await;
+    let found_item = media_item::find_by_id(&pool, item.id.clone()).await;
     assert!(found_item.is_ok());
 
     // Cast should be gone.
@@ -1063,7 +1071,7 @@ async fn deleting_person_cascades_cast_and_crew_credits() {
 async fn batch_fetch_cast_for_multiple_items() {
     let pool = test_pool().await;
     let lib = insert_test_library(&pool).await;
-    let item1 = insert_test_item(&pool, lib.id, "/movies/example_title.mkv").await;
+    let item1 = insert_test_item(&pool, lib.id.clone(), "/movies/example_title.mkv").await;
     let item2 = insert_test_item(&pool, lib.id, "/movies/john_wick.mkv").await;
     let t = now();
 
@@ -1083,8 +1091,8 @@ async fn batch_fetch_cast_for_multiple_items() {
     credit_as_cast(
         &pool,
         &NewMediaItemCast {
-            media_item_id: item1.id,
-            person_id: keanu.id,
+            media_item_id: item1.id.clone(),
+            person_id: keanu.id.clone(),
             character_name: Some("Neo".to_owned()),
             billing_order: Some(1),
             created_at: t,
@@ -1096,8 +1104,8 @@ async fn batch_fetch_cast_for_multiple_items() {
     credit_as_cast(
         &pool,
         &NewMediaItemCast {
-            media_item_id: item2.id,
-            person_id: keanu.id,
+            media_item_id: item2.id.clone(),
+            person_id: keanu.id.clone(),
             character_name: Some("John Wick".to_owned()),
             billing_order: Some(1),
             created_at: t,
@@ -1106,7 +1114,7 @@ async fn batch_fetch_cast_for_multiple_items() {
     .await
     .expect("credit wick");
 
-    let map = find_cast_for_items_batch(&pool, &[item1.id, item2.id])
+    let map = find_cast_for_items_batch(&pool, &[item1.id.clone(), item2.id.clone()])
         .await
         .expect("batch fetch");
 
@@ -1141,8 +1149,8 @@ async fn count_credits_by_person_counts_both_cast_and_crew() {
     credit_as_cast(
         &pool,
         &NewMediaItemCast {
-            media_item_id: item.id,
-            person_id: person.id,
+            media_item_id: item.id.clone(),
+            person_id: person.id.clone(),
             character_name: Some("Neo".to_owned()),
             billing_order: Some(1),
             created_at: t,
@@ -1154,8 +1162,8 @@ async fn count_credits_by_person_counts_both_cast_and_crew() {
     credit_as_crew(
         &pool,
         &NewMediaItemCrew {
-            media_item_id: item.id,
-            person_id: person.id,
+            media_item_id: item.id.clone(),
+            person_id: person.id.clone(),
             job: "Producer".to_owned(),
             created_at: t,
         },
@@ -1229,8 +1237,8 @@ async fn count_credits_by_people_batch_works() {
     credit_as_cast(
         &pool,
         &NewMediaItemCast {
-            media_item_id: item.id,
-            person_id: keanu.id,
+            media_item_id: item.id.clone(),
+            person_id: keanu.id.clone(),
             character_name: Some("Neo".to_owned()),
             billing_order: Some(1),
             created_at: t,
@@ -1239,7 +1247,7 @@ async fn count_credits_by_people_batch_works() {
     .await
     .expect("credit");
 
-    let counts = count_credits_by_people_batch(&pool, &[keanu.id, moss.id])
+    let counts = count_credits_by_people_batch(&pool, &[keanu.id.clone(), moss.id.clone()])
         .await
         .expect("batch count");
 
@@ -1271,8 +1279,8 @@ async fn count_items_by_person_deduplicates_cast_and_crew() {
     credit_as_cast(
         &pool,
         &NewMediaItemCast {
-            media_item_id: item.id,
-            person_id: person.id,
+            media_item_id: item.id.clone(),
+            person_id: person.id.clone(),
             character_name: Some("Neo".to_owned()),
             billing_order: Some(1),
             created_at: t,
@@ -1284,8 +1292,8 @@ async fn count_items_by_person_deduplicates_cast_and_crew() {
     credit_as_crew(
         &pool,
         &NewMediaItemCrew {
-            media_item_id: item.id,
-            person_id: person.id,
+            media_item_id: item.id.clone(),
+            person_id: person.id.clone(),
             job: "Producer".to_owned(),
             created_at: t,
         },
@@ -1304,7 +1312,7 @@ async fn count_items_by_person_deduplicates_cast_and_crew() {
 async fn count_items_by_person_respects_content_restriction() {
     let pool = test_pool().await;
     let lib = insert_test_library(&pool).await;
-    let allowed = insert_test_item(&pool, lib.id, "/movies/good.mkv").await;
+    let allowed = insert_test_item(&pool, lib.id.clone(), "/movies/good.mkv").await;
     let restricted = insert_test_item(&pool, lib.id, "/movies/scary.mkv").await;
     let t = now();
 
@@ -1321,12 +1329,12 @@ async fn count_items_by_person_respects_content_restriction() {
     .await
     .expect("insert");
 
-    for item_id in [allowed.id, restricted.id] {
+    for item_id in [allowed.id, restricted.id.clone()] {
         credit_as_cast(
             &pool,
             &NewMediaItemCast {
                 media_item_id: item_id,
-                person_id: person.id,
+                person_id: person.id.clone(),
                 character_name: Some("Role".to_owned()),
                 billing_order: Some(1),
                 created_at: t,
@@ -1352,7 +1360,7 @@ async fn count_items_by_person_respects_content_restriction() {
     .expect("insert metadata");
 
     let restriction = crate::parental::ContentRestriction::from_max_rating("PG-13");
-    let filtered = count_items_by_person(&pool, person.id, Some(&restriction))
+    let filtered = count_items_by_person(&pool, person.id.clone(), Some(&restriction))
         .await
         .expect("filtered count");
     assert_eq!(
@@ -1485,8 +1493,8 @@ async fn cast_and_crew_batch_credits_work() {
 
     // Batch cast credit.
     let cast_credits = vec![NewMediaItemCast {
-        media_item_id: item.id,
-        person_id: person.id,
+        media_item_id: item.id.clone(),
+        person_id: person.id.clone(),
         character_name: Some("Hero".into()),
         billing_order: Some(0),
         created_at: t,
@@ -1497,8 +1505,8 @@ async fn cast_and_crew_batch_credits_work() {
 
     // Batch crew credit.
     let crew_credits = vec![NewMediaItemCrew {
-        media_item_id: item.id,
-        person_id: person.id,
+        media_item_id: item.id.clone(),
+        person_id: person.id.clone(),
         job: "Director".into(),
         created_at: t,
     }];
@@ -1507,7 +1515,9 @@ async fn cast_and_crew_batch_credits_work() {
         .expect("batch crew");
 
     // Verify cast.
-    let cast = find_cast_for_item(&pool, item.id).await.expect("find cast");
+    let cast = find_cast_for_item(&pool, item.id.clone())
+        .await
+        .expect("find cast");
     assert_eq!(cast.len(), 1);
     assert_eq!(cast[0].character_name.as_deref(), Some("Hero"));
 

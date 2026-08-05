@@ -81,8 +81,9 @@ impl BrowseService {
         restriction: Option<&ContentRestriction>,
     ) -> Result<PaginatedItemsResult, ServiceError> {
         // Verify the library exists first (404 for a bad id, not an empty list).
-        library::find_by_id(&self.pool, library_id).await?;
-        let total = media_item::count_by_library_id(&self.pool, library_id, restriction).await?;
+        library::find_by_id(&self.pool, library_id.clone()).await?;
+        let total =
+            media_item::count_by_library_id(&self.pool, library_id.clone(), restriction).await?;
         let items = media_item::find_by_library_id_paginated(
             &self.pool,
             &media_item::FindPaginated {
@@ -111,8 +112,8 @@ impl BrowseService {
         limit: i64,
         restriction: Option<&ContentRestriction>,
     ) -> Result<PaginatedItemsResult, ServiceError> {
-        genre::find_by_id(&self.pool, genre_id).await?;
-        let total = genre::count_items_by_genre(&self.pool, genre_id, restriction).await?;
+        genre::find_by_id(&self.pool, genre_id.clone()).await?;
+        let total = genre::count_items_by_genre(&self.pool, genre_id.clone(), restriction).await?;
         let items = media_item::find_by_genre_id_paginated(
             &self.pool,
             &media_item::FindByGenrePaginated {
@@ -141,8 +142,9 @@ impl BrowseService {
         limit: i64,
         restriction: Option<&ContentRestriction>,
     ) -> Result<PaginatedItemsResult, ServiceError> {
-        person::find_by_id(&self.pool, person_id).await?;
-        let total = person::count_items_by_person(&self.pool, person_id, restriction).await?;
+        person::find_by_id(&self.pool, person_id.clone()).await?;
+        let total =
+            person::count_items_by_person(&self.pool, person_id.clone(), restriction).await?;
         let items = media_item::find_by_person_id_paginated(
             &self.pool,
             &media_item::FindByPersonPaginated {
@@ -172,7 +174,7 @@ impl BrowseService {
         item_id: ItemId,
         restriction: Option<&ContentRestriction>,
     ) -> Result<EnrichedItem, ServiceError> {
-        let item = media_item::find_by_id(&self.pool, item_id).await?;
+        let item = media_item::find_by_id(&self.pool, item_id.clone()).await?;
         let mut enriched = self.enrich_batch(vec![item]).await?;
         // The batch is guaranteed to have exactly one element.
         let enriched = enriched.remove(0);
@@ -201,7 +203,7 @@ impl BrowseService {
     ) -> Result<Vec<EnrichedItem>, ServiceError> {
         let items = media_item::find_by_ids(&self.pool, &item_ids).await?;
         let mut by_id: std::collections::HashMap<ItemId, MediaItem> =
-            items.into_iter().map(|i| (i.id, i)).collect();
+            items.into_iter().map(|i| (i.id.clone(), i)).collect();
         let ordered: Vec<MediaItem> = item_ids.iter().filter_map(|id| by_id.remove(id)).collect();
         enrich_items(&self.pool, ordered).await
     }
@@ -218,12 +220,12 @@ impl BrowseService {
         item_id: ItemId,
         restriction: Option<&ContentRestriction>,
     ) -> Result<Option<TechnicalInfoDetail>, ServiceError> {
-        assert_item_viewable(&self.pool, restriction, item_id).await?;
-        media_item::find_by_id(&self.pool, item_id).await?;
+        assert_item_viewable(&self.pool, restriction, item_id.clone()).await?;
+        media_item::find_by_id(&self.pool, item_id.clone()).await?;
 
         let (summary, audio_tracks, subtitle_tracks) = tokio::try_join!(
-            technical_info::find_optional_by_media_item_id(&self.pool, item_id),
-            technical_info::find_audio_tracks_by_media_item_id(&self.pool, item_id),
+            technical_info::find_optional_by_media_item_id(&self.pool, item_id.clone()),
+            technical_info::find_audio_tracks_by_media_item_id(&self.pool, item_id.clone()),
             technical_info::find_subtitle_tracks_by_media_item_id(&self.pool, item_id),
         )?;
 
@@ -270,7 +272,7 @@ pub(crate) async fn enrich_items(
     pool: &SqlitePool,
     items: Vec<MediaItem>,
 ) -> Result<Vec<EnrichedItem>, ServiceError> {
-    let item_ids: Vec<ItemId> = items.iter().map(|i| i.id).collect();
+    let item_ids: Vec<ItemId> = items.iter().map(|i| i.id.clone()).collect();
     let (metadata_map, genre_map, cast_map, crew_map) = tokio::try_join!(
         metadata_override::effective_metadata_batch(pool, &item_ids),
         genre::find_genres_for_items_batch(pool, &item_ids),

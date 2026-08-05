@@ -49,11 +49,14 @@ impl OverrideService {
         item_id: ItemId,
         restriction: Option<&ContentRestriction>,
     ) -> Result<OverrideDetail, ServiceError> {
-        assert_item_viewable(&self.pool, restriction, item_id).await?;
-        media_item::find_by_id(&self.pool, item_id).await?;
+        assert_item_viewable(&self.pool, restriction, item_id.clone()).await?;
+        media_item::find_by_id(&self.pool, item_id.clone()).await?;
 
         let (provider, overrides) = tokio::try_join!(
-            crate::models::media_metadata::find_optional_by_media_item_id(&self.pool, item_id),
+            crate::models::media_metadata::find_optional_by_media_item_id(
+                &self.pool,
+                item_id.clone()
+            ),
             metadata_override::find_by_media_item_id(&self.pool, item_id),
         )?;
 
@@ -75,13 +78,13 @@ impl OverrideService {
         value: &str,
         restriction: Option<&ContentRestriction>,
     ) -> Result<MetadataOverride, ServiceError> {
-        assert_item_viewable(&self.pool, restriction, item_id).await?;
-        media_item::find_by_id(&self.pool, item_id).await?;
+        assert_item_viewable(&self.pool, restriction, item_id.clone()).await?;
+        media_item::find_by_id(&self.pool, item_id.clone()).await?;
 
         let override_row = metadata_override::apply_override(
             &self.pool,
             &ApplyOverride {
-                media_item_id: item_id,
+                media_item_id: item_id.clone(),
                 field_name: field_name.to_owned(),
                 override_value: value.to_owned(),
             },
@@ -108,9 +111,9 @@ impl OverrideService {
         field_name: &str,
         restriction: Option<&ContentRestriction>,
     ) -> Result<(), ServiceError> {
-        assert_item_viewable(&self.pool, restriction, item_id).await?;
-        media_item::find_by_id(&self.pool, item_id).await?;
-        metadata_override::clear_override(&self.pool, item_id, field_name).await?;
+        assert_item_viewable(&self.pool, restriction, item_id.clone()).await?;
+        media_item::find_by_id(&self.pool, item_id.clone()).await?;
+        metadata_override::clear_override(&self.pool, item_id.clone(), field_name).await?;
         tracing::info!(
             item_id = %item_id,
             field = %field_name,

@@ -24,13 +24,15 @@ const BATCH_CHUNK_SIZE: usize = 2_000;
 
 /// Insert a new media item and return the full row with its generated id.
 pub async fn insert(pool: &SqlitePool, new: &NewMediaItem) -> Result<MediaItem, ModelError> {
+    let id = ItemId::new();
     sqlx::query_as::<_, MediaItem>(
-        "INSERT INTO media_items (library_id, path, size, mtime, created_at, updated_at, \
+        "INSERT INTO media_items (id, library_id, path, size, mtime, created_at, updated_at, \
                                    season_id, episode_number, album_id, track_number) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11) \
              RETURNING id, library_id, path, size, mtime, missing_since, season_id, \
                        episode_number, album_id, track_number, created_at, updated_at",
     )
+    .bind(id)
     .bind(new.library_id())
     .bind(new.path())
     .bind(new.size())
@@ -53,7 +55,7 @@ pub async fn find_by_id(pool: &SqlitePool, id: ItemId) -> Result<MediaItem, Mode
                     episode_number, album_id, track_number, created_at, updated_at \
              FROM media_items WHERE id = ?1",
     )
-    .bind(id)
+    .bind(id.clone())
     .fetch_optional(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))?
@@ -65,7 +67,7 @@ pub async fn find_by_id(pool: &SqlitePool, id: ItemId) -> Result<MediaItem, Mode
 /// Returns `MediaItemNotFound` when the item does not exist.
 pub async fn find_library_id(pool: &SqlitePool, id: ItemId) -> Result<LibraryId, ModelError> {
     sqlx::query_as::<_, (LibraryId,)>("SELECT library_id FROM media_items WHERE id = ?1")
-        .bind(id)
+        .bind(id.clone())
         .fetch_optional(pool)
         .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?
@@ -85,7 +87,7 @@ pub async fn find_by_path_and_library(
              FROM media_items WHERE path = ?1 AND library_id = ?2",
     )
     .bind(path)
-    .bind(library_id)
+    .bind(library_id.clone())
     .fetch_optional(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))?
@@ -155,7 +157,7 @@ pub async fn find_by_library_id_paginated(
     );
     push_content_rating_join(&mut builder, restriction, "mi.id");
     builder.push(" WHERE mi.library_id = ");
-    builder.push_bind(params.library_id);
+    builder.push_bind(params.library_id.clone());
     push_content_rating_filter(&mut builder, restriction);
     builder.push(" ORDER BY mi.path LIMIT ");
     builder.push_bind(params.limit);
@@ -188,7 +190,7 @@ pub async fn find_by_genre_id_paginated(
     );
     push_content_rating_join(&mut builder, restriction, "mi.id");
     builder.push(" WHERE mig.genre_id = ");
-    builder.push_bind(params.genre_id);
+    builder.push_bind(params.genre_id.clone());
     push_content_rating_filter(&mut builder, restriction);
     builder.push(" ORDER BY mi.path LIMIT ");
     builder.push_bind(params.limit);
@@ -223,12 +225,12 @@ pub async fn find_by_person_id_paginated(
         " WHERE mi.id IN ( \
                  SELECT media_item_id FROM media_item_cast WHERE person_id = ",
     );
-    builder.push_bind(params.person_id);
+    builder.push_bind(params.person_id.clone());
     builder.push(
         " UNION \
                  SELECT media_item_id FROM media_item_crew WHERE person_id = ",
     );
-    builder.push_bind(params.person_id);
+    builder.push_bind(params.person_id.clone());
     builder.push(" )");
     push_content_rating_filter(&mut builder, restriction);
     builder.push(" ORDER BY mi.path LIMIT ");
@@ -283,7 +285,7 @@ pub async fn counts_by_library_ids(
     );
     let mut separated = builder.separated(", ");
     for id in library_ids {
-        separated.push_bind(*id);
+        separated.push_bind(id.clone());
     }
     separated.push_unseparated(") GROUP BY library_id");
 
@@ -421,7 +423,7 @@ pub async fn find_with_library_by_id(
              JOIN libraries l ON l.id = mi.library_id \
              WHERE mi.id = ?1",
     )
-    .bind(id)
+    .bind(id.clone())
     .fetch_optional(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))?
@@ -449,7 +451,7 @@ pub async fn update_size_mtime(
             .bind(params.size)
             .bind(params.mtime)
             .bind(now)
-            .bind(params.id)
+            .bind(params.id.clone())
             .execute(pool)
             .await
             .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
@@ -458,7 +460,7 @@ pub async fn update_size_mtime(
         return Err(ModelError::MediaItemNotFound(params.id.to_string()));
     }
 
-    find_by_id(pool, params.id).await
+    find_by_id(pool, params.id.clone()).await
 }
 
 /// Set `missing_since` on a media item. Called by the scanner when a
@@ -472,7 +474,7 @@ pub async fn mark_missing(
         sqlx::query("UPDATE media_items SET missing_since = ?1, updated_at = ?2 WHERE id = ?3")
             .bind(missing_since)
             .bind(missing_since)
-            .bind(id)
+            .bind(id.clone())
             .execute(pool)
             .await
             .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
@@ -496,7 +498,7 @@ pub async fn clear_missing(pool: &SqlitePool, id: ItemId) -> Result<MediaItem, M
     let result =
         sqlx::query("UPDATE media_items SET missing_since = NULL, updated_at = ?1 WHERE id = ?2")
             .bind(now)
-            .bind(id)
+            .bind(id.clone())
             .execute(pool)
             .await
             .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
@@ -521,7 +523,7 @@ pub async fn update(pool: &SqlitePool, params: &UpdateMediaItem) -> Result<Media
             .bind(params.size)
             .bind(params.mtime)
             .bind(now)
-            .bind(params.id)
+            .bind(params.id.clone())
             .execute(pool)
             .await
             .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
@@ -530,7 +532,7 @@ pub async fn update(pool: &SqlitePool, params: &UpdateMediaItem) -> Result<Media
         return Err(ModelError::MediaItemNotFound(params.id.to_string()));
     }
 
-    find_by_id(pool, params.id).await
+    find_by_id(pool, params.id.clone()).await
 }
 
 /// Delete a media item by its id.
@@ -560,7 +562,7 @@ pub async fn link_to_season(
     params: &LinkToSeasonParams,
 ) -> Result<MediaItem, ModelError> {
     // Validate that the season exists before touching media_items.
-    tv_season::find_by_id(&mut **tx, params.season_id).await?;
+    tv_season::find_by_id(&mut **tx, params.season_id.clone()).await?;
 
     let now = crate::util::now_secs()?;
 
@@ -571,10 +573,10 @@ pub async fn link_to_season(
                        season_id, episode_number, album_id, track_number, \
                        created_at, updated_at",
     )
-    .bind(params.season_id)
+    .bind(params.season_id.clone())
     .bind(params.episode_number)
     .bind(now)
-    .bind(params.id)
+    .bind(params.id.clone())
     .fetch_optional(&mut **tx)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))?
@@ -590,7 +592,7 @@ pub async fn link_to_album(
     params: &LinkToAlbumParams,
 ) -> Result<MediaItem, ModelError> {
     // Validate that the album exists before touching media_items.
-    crate::models::album::find_by_id(&mut **tx, params.album_id).await?;
+    crate::models::album::find_by_id(&mut **tx, params.album_id.clone()).await?;
 
     let now = crate::util::now_secs()?;
 
@@ -601,10 +603,10 @@ pub async fn link_to_album(
                        season_id, episode_number, album_id, track_number, \
                        created_at, updated_at",
     )
-    .bind(params.album_id)
+    .bind(params.album_id.clone())
     .bind(params.track_number)
     .bind(now)
-    .bind(params.id)
+    .bind(params.id.clone())
     .fetch_optional(&mut **tx)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))?
@@ -725,7 +727,7 @@ pub async fn find_next_after_episode(
          ORDER BY ts.season_number, mi.episode_number \
          LIMIT 1",
     )
-    .bind(params.show_id)
+    .bind(params.show_id.clone())
     .bind(params.season_number)
     .bind(params.episode_number)
     .fetch_optional(pool)
@@ -750,7 +752,7 @@ pub async fn find_by_season_id_paginated(
     );
     push_content_rating_join(&mut builder, restriction, "mi.id");
     builder.push(" WHERE mi.season_id = ");
-    builder.push_bind(params.season_id);
+    builder.push_bind(params.season_id.clone());
     push_content_rating_filter(&mut builder, restriction);
     builder.push(" ORDER BY mi.episode_number LIMIT ");
     builder.push_bind(params.limit);
@@ -804,7 +806,7 @@ pub async fn find_by_show_id_paginated(
     );
     push_content_rating_join(&mut builder, restriction, "mi.id");
     builder.push(" WHERE ts.show_id = ");
-    builder.push_bind(params.show_id);
+    builder.push_bind(params.show_id.clone());
     push_content_rating_filter(&mut builder, restriction);
     builder.push(" ORDER BY ts.season_number, mi.episode_number LIMIT ");
     builder.push_bind(params.limit);
@@ -860,7 +862,7 @@ pub async fn counts_by_show_ids(
     );
     let mut separated = builder.separated(", ");
     for id in show_ids {
-        separated.push_bind(*id);
+        separated.push_bind(id.clone());
     }
     separated.push_unseparated(") GROUP BY ts.show_id");
 
@@ -890,7 +892,7 @@ pub async fn find_by_album_id_paginated(
     );
     push_content_rating_join(&mut builder, restriction, "mi.id");
     builder.push(" WHERE mi.album_id = ");
-    builder.push_bind(params.album_id);
+    builder.push_bind(params.album_id.clone());
     push_content_rating_filter(&mut builder, restriction);
     builder.push(" ORDER BY mi.track_number LIMIT ");
     builder.push_bind(params.limit);
@@ -943,7 +945,7 @@ pub async fn find_by_artist_id_paginated(
     );
     push_content_rating_join(&mut builder, restriction, "mi.id");
     builder.push(" WHERE a.artist_id = ");
-    builder.push_bind(params.artist_id);
+    builder.push_bind(params.artist_id.clone());
     push_content_rating_filter(&mut builder, restriction);
     builder.push(" ORDER BY a.title, mi.track_number LIMIT ");
     builder.push_bind(params.limit);
@@ -998,7 +1000,7 @@ pub async fn find_by_ids(pool: &SqlitePool, ids: &[ItemId]) -> Result<Vec<MediaI
     );
     let mut separated = builder.separated(", ");
     for id in ids {
-        separated.push_bind(*id);
+        separated.push_bind(id.clone());
     }
     separated.push_unseparated(")");
 
@@ -1039,12 +1041,13 @@ pub async fn insert_batch(pool: &SqlitePool, items: &[NewMediaItem]) -> Result<u
     for chunk in items.chunks(BATCH_CHUNK_SIZE) {
         let mut qb: QueryBuilder<sqlx::Sqlite> = QueryBuilder::new(
             "INSERT OR IGNORE INTO media_items \
-                 (library_id, path, size, mtime, created_at, updated_at, \
+                 (id, library_id, path, size, mtime, created_at, updated_at, \
                   season_id, episode_number, album_id, track_number) ",
         );
 
         qb.push_values(chunk, |mut b, item| {
-            b.push_bind(item.library_id())
+            b.push_bind(ItemId::new())
+                .push_bind(item.library_id())
                 .push_bind(item.path())
                 .push_bind(item.size())
                 .push_bind(item.mtime())

@@ -17,11 +17,13 @@ pub async fn insert(
 ) -> Result<Album, ModelError> {
     crate::models::artist::find_by_id(&mut **tx, new.artist_id()).await?;
 
+    let id = AlbumId::new();
     sqlx::query_as::<_, Album>(
-        "INSERT INTO albums (artist_id, title, year, provider_id, created_at, updated_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6) \
+        "INSERT INTO albums (id, artist_id, title, year, provider_id, created_at, updated_at) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) \
              RETURNING id, artist_id, title, year, provider_id, created_at, updated_at",
     )
+    .bind(id)
     .bind(new.artist_id())
     .bind(new.title())
     .bind(new.year())
@@ -42,7 +44,7 @@ pub async fn find_by_id(
         "SELECT id, artist_id, title, year, provider_id, created_at, updated_at \
              FROM albums WHERE id = ?1",
     )
-    .bind(id)
+    .bind(&id)
     .fetch_optional(executor)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))?
@@ -80,7 +82,7 @@ pub async fn counts_by_artist_ids(
         sqlx::QueryBuilder::new("SELECT artist_id, COUNT(*) FROM albums WHERE artist_id IN (");
     let mut separated = builder.separated(", ");
     for id in artist_ids {
-        separated.push_bind(*id);
+        separated.push_bind(id);
     }
     separated.push_unseparated(") GROUP BY artist_id");
 

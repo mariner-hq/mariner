@@ -84,13 +84,16 @@ async fn add_favorite_round_trips() {
     let ctx = setup().await;
     let media_item_id = insert_test_media_item(&ctx.pool, ctx.t, "roundtrip").await;
 
-    let fav = add(&ctx.pool, ctx.user_id, media_item_id)
+    let fav = add(&ctx.pool, ctx.user_id.clone(), media_item_id.clone())
         .await
         .expect("add favorite");
 
     assert_eq!(fav.user_id, ctx.user_id);
     assert_eq!(fav.media_item_id, media_item_id);
-    assert!(fav.id > 0, "favorite should get a generated id");
+    assert!(
+        !fav.id.as_str().is_empty(),
+        "favorite should get a generated id"
+    );
     // created_at is bound by the repository — assert it is a recent
     // timestamp rather than an exact value (a test may straddle a second
     // boundary between setup and add).
@@ -113,12 +116,12 @@ async fn add_duplicate_favorite_is_noop() {
     let ctx = setup().await;
     let media_item_id = insert_test_media_item(&ctx.pool, ctx.t, "dup").await;
 
-    let first = add(&ctx.pool, ctx.user_id, media_item_id)
+    let first = add(&ctx.pool, ctx.user_id.clone(), media_item_id.clone())
         .await
         .expect("first add");
 
     // MAR-022 chose the no-op: adding something twice is not an error.
-    let second = add(&ctx.pool, ctx.user_id, media_item_id)
+    let second = add(&ctx.pool, ctx.user_id.clone(), media_item_id.clone())
         .await
         .expect("duplicate add must not error");
 
@@ -137,20 +140,24 @@ async fn remove_favorite_removes_row() {
     let ctx = setup().await;
     let media_item_id = insert_test_media_item(&ctx.pool, ctx.t, "remove").await;
 
-    add(&ctx.pool, ctx.user_id, media_item_id)
+    add(&ctx.pool, ctx.user_id.clone(), media_item_id.clone())
         .await
         .expect("add");
-    assert!(is_favorited(&ctx.pool, ctx.user_id, media_item_id)
-        .await
-        .expect("favorited"));
+    assert!(
+        is_favorited(&ctx.pool, ctx.user_id.clone(), media_item_id.clone())
+            .await
+            .expect("favorited")
+    );
 
-    remove(&ctx.pool, ctx.user_id, media_item_id)
+    remove(&ctx.pool, ctx.user_id.clone(), media_item_id.clone())
         .await
         .expect("remove");
 
-    assert!(!is_favorited(&ctx.pool, ctx.user_id, media_item_id)
-        .await
-        .expect("not favorited"));
+    assert!(
+        !is_favorited(&ctx.pool, ctx.user_id.clone(), media_item_id.clone())
+            .await
+            .expect("not favorited")
+    );
     let all = list_for_user(&ctx.pool, ctx.user_id)
         .await
         .expect("list_for_user");
@@ -163,15 +170,15 @@ async fn remove_favorite_is_idempotent() {
     let media_item_id = insert_test_media_item(&ctx.pool, ctx.t, "idem").await;
 
     // Removing a pair that was never favorited must not error.
-    remove(&ctx.pool, ctx.user_id, media_item_id)
+    remove(&ctx.pool, ctx.user_id.clone(), media_item_id.clone())
         .await
         .expect("removing a non-existent favorite is idempotent");
 
     // Removing twice must also succeed.
-    add(&ctx.pool, ctx.user_id, media_item_id)
+    add(&ctx.pool, ctx.user_id.clone(), media_item_id.clone())
         .await
         .expect("add");
-    remove(&ctx.pool, ctx.user_id, media_item_id)
+    remove(&ctx.pool, ctx.user_id.clone(), media_item_id.clone())
         .await
         .expect("remove 1");
     remove(&ctx.pool, ctx.user_id, media_item_id)
@@ -198,21 +205,21 @@ async fn list_for_user_returns_only_that_users_favorites() {
     let item_b = insert_test_media_item(&ctx.pool, ctx.t, "user_b").await;
 
     // Alice favorites A; Bob favorites B.
-    add(&ctx.pool, ctx.user_id, item_a)
+    add(&ctx.pool, ctx.user_id.clone(), item_a.clone())
         .await
         .expect("alice add");
-    add(&ctx.pool, other_user_id, item_b)
+    add(&ctx.pool, other_user_id.clone(), item_b.clone())
         .await
         .expect("bob add");
 
-    let alice_favs = list_for_user(&ctx.pool, ctx.user_id)
+    let alice_favs = list_for_user(&ctx.pool, ctx.user_id.clone())
         .await
         .expect("alice list");
     assert_eq!(alice_favs.len(), 1);
     assert_eq!(alice_favs[0].user_id, ctx.user_id);
     assert_eq!(alice_favs[0].media_item_id, item_a);
 
-    let bob_favs = list_for_user(&ctx.pool, other_user_id)
+    let bob_favs = list_for_user(&ctx.pool, other_user_id.clone())
         .await
         .expect("bob list");
     assert_eq!(bob_favs.len(), 1);
@@ -236,16 +243,27 @@ async fn list_for_user_orders_newest_first() {
     let item_a = insert_test_media_item(&ctx.pool, ctx.t, "order_a").await;
     let item_b = insert_test_media_item(&ctx.pool, ctx.t, "order_b").await;
 
-    add(&ctx.pool, ctx.user_id, item_a).await.expect("add A");
-    add(&ctx.pool, ctx.user_id, item_b).await.expect("add B");
+    add(&ctx.pool, ctx.user_id.clone(), item_a.clone())
+        .await
+        .expect("add A");
+    add(&ctx.pool, ctx.user_id.clone(), item_b.clone())
+        .await
+        .expect("add B");
 
-    let all = list_for_user(&ctx.pool, ctx.user_id)
+    let all = list_for_user(&ctx.pool, ctx.user_id.clone())
         .await
         .expect("list_for_user");
     assert_eq!(all.len(), 2);
-    // Most recently added first — id DESC breaks same-second ties.
-    assert_eq!(all[0].media_item_id, item_b);
-    assert_eq!(all[1].media_item_id, item_a);
+    // Newest first: timestamps never increase down the list. Both rows were
+    // created within the same second here, so their relative order is
+    // unspecified — the old `id DESC` tiebreak used to be insertion order
+    // (AUTOINCREMENT); UUID row ids have no ordering.
+    assert!(all[0].created_at >= all[1].created_at);
+    let mut items: Vec<ItemId> = all.into_iter().map(|f| f.media_item_id).collect();
+    items.sort();
+    let mut expected = vec![item_a, item_b];
+    expected.sort();
+    assert_eq!(items, expected);
 }
 
 // -----------------------------------------------------------------------
@@ -257,19 +275,19 @@ async fn deleting_user_cascades_favorite_rows() {
     let ctx = setup().await;
     let media_item_id = insert_test_media_item(&ctx.pool, ctx.t, "user_cascade").await;
 
-    add(&ctx.pool, ctx.user_id, media_item_id)
+    add(&ctx.pool, ctx.user_id.clone(), media_item_id.clone())
         .await
         .expect("add");
 
     // Deleting the user must remove the favorite row without erroring
     // (ON DELETE CASCADE — deliberately unlike collections' RESTRICT).
-    crate::models::user::delete(&ctx.pool, ctx.user_id)
+    crate::models::user::delete(&ctx.pool, ctx.user_id.clone())
         .await
         .expect("delete user");
 
     // The favorite row is gone — list_for_user reads by the (now orphaned)
     // id value and returns nothing.
-    let favs = list_for_user(&ctx.pool, ctx.user_id)
+    let favs = list_for_user(&ctx.pool, ctx.user_id.clone())
         .await
         .expect("list after cascade");
     assert!(
@@ -278,7 +296,7 @@ async fn deleting_user_cascades_favorite_rows() {
     );
 
     // The media item is independent of the user and survives.
-    let item = crate::models::media_item::find_by_id(&ctx.pool, media_item_id)
+    let item = crate::models::media_item::find_by_id(&ctx.pool, media_item_id.clone())
         .await
         .expect("media item survives");
     assert_eq!(item.id, media_item_id);
@@ -289,19 +307,21 @@ async fn deleting_media_item_cascades_favorite_rows() {
     let ctx = setup().await;
     let media_item_id = insert_test_media_item(&ctx.pool, ctx.t, "item_cascade").await;
 
-    add(&ctx.pool, ctx.user_id, media_item_id)
+    add(&ctx.pool, ctx.user_id.clone(), media_item_id.clone())
         .await
         .expect("add");
 
     // Deleting the media item must remove the favorite row without erroring.
-    crate::models::media_item::delete(&ctx.pool, media_item_id)
+    crate::models::media_item::delete(&ctx.pool, media_item_id.clone())
         .await
         .expect("delete media item");
 
-    assert!(!is_favorited(&ctx.pool, ctx.user_id, media_item_id)
-        .await
-        .expect("is_favorited after cascade"));
-    let favs = list_for_user(&ctx.pool, ctx.user_id)
+    assert!(
+        !is_favorited(&ctx.pool, ctx.user_id.clone(), media_item_id.clone())
+            .await
+            .expect("is_favorited after cascade")
+    );
+    let favs = list_for_user(&ctx.pool, ctx.user_id.clone())
         .await
         .expect("list after cascade");
     assert!(
@@ -310,7 +330,7 @@ async fn deleting_media_item_cascades_favorite_rows() {
     );
 
     // The user is independent of the media item and survives.
-    let user = crate::models::user::find_by_id(&ctx.pool, ctx.user_id)
+    let user = crate::models::user::find_by_id(&ctx.pool, ctx.user_id.clone())
         .await
         .expect("user survives");
     assert_eq!(user.id, ctx.user_id);
@@ -325,7 +345,7 @@ async fn add_favorite_for_nonexistent_user_rejected() {
     let ctx = setup().await;
     let media_item_id = insert_test_media_item(&ctx.pool, ctx.t, "bad_user").await;
 
-    let err = add(&ctx.pool, UserId(9999), media_item_id)
+    let err = add(&ctx.pool, UserId::new(), media_item_id)
         .await
         .expect_err("nonexistent user must be rejected");
 
@@ -340,7 +360,7 @@ async fn add_favorite_for_nonexistent_user_rejected() {
 async fn add_favorite_for_nonexistent_item_rejected() {
     let ctx = setup().await;
 
-    let err = add(&ctx.pool, ctx.user_id, ItemId(9999))
+    let err = add(&ctx.pool, ctx.user_id, ItemId::new())
         .await
         .expect_err("nonexistent media item must be rejected");
 

@@ -253,7 +253,7 @@ impl OidcService {
             )
             .await?;
 
-            user::link_oidc(&pool, user.id, &issuer, &subject).await?;
+            user::link_oidc(&pool, user.id.clone(), &issuer, &subject).await?;
 
             tracing::info!(
                 user_id = %user.id,
@@ -394,9 +394,14 @@ mod tests {
         .expect("insert user");
 
         // Link OIDC identity.
-        crate::models::user::link_oidc(&pool, user.id, "https://example.com", "subject-123")
-            .await
-            .expect("link oidc");
+        crate::models::user::link_oidc(
+            &pool,
+            user.id.clone(),
+            "https://example.com",
+            "subject-123",
+        )
+        .await
+        .expect("link oidc");
 
         // Find by OIDC identity.
         let found = crate::models::user::find_by_oidc(&pool, "https://example.com", "subject-123")

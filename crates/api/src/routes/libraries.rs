@@ -71,6 +71,7 @@ pub async fn list_libraries(
     responses(
         (status = 200, description = "Library details", body = LibraryResponse),
         (status = 404, description = "Library not found", body = ErrorBody),
+        (status = 422, description = "Invalid id", body = ErrorBody),
         (status = 500, description = "Internal server error", body = ErrorBody),
     ),
     tag = "libraries"
@@ -78,7 +79,7 @@ pub async fn list_libraries(
 pub async fn get_library(
     State(service): State<LibraryService>,
     auth: AuthUser,
-    Path(id): Path<i64>,
+    Path(id): Path<String>,
 ) -> Result<Json<LibraryResponse>, ApiError> {
     let restriction = ContentRestriction::for_session(
         auth.is_admin(),
@@ -86,7 +87,7 @@ pub async fn get_library(
         auth.pin_override_active,
     );
     let lib = service
-        .get_by_id(LibraryId(id), restriction.as_ref())
+        .get_by_id(LibraryId::parse_str(&id)?, restriction.as_ref())
         .await?;
 
     Ok(Json(LibraryResponse::from_library(
@@ -103,13 +104,14 @@ pub async fn get_library(
     get,
     path = "/api/v1/libraries/{id}/items",
     params(
-        ("id" = i64, Path, description = "Library id"),
+        ("id" = String, Path, description = "Library id"),
         ("offset" = Option<i64>, Query, description = "Number of items to skip (default: 0)"),
         ("limit" = Option<i64>, Query, description = "Maximum items to return (default: 20, max: 100)"),
     ),
     responses(
         (status = 200, description = "Paginated items with effective metadata", body = PaginatedItemsResponse),
         (status = 404, description = "Library not found", body = ErrorBody),
+        (status = 422, description = "Invalid id", body = ErrorBody),
         (status = 500, description = "Internal server error", body = ErrorBody),
     ),
     tag = "libraries"
@@ -117,7 +119,7 @@ pub async fn get_library(
 pub async fn get_library_items(
     State(service): State<BrowseService>,
     auth: AuthUser,
-    Path(library_id): Path<i64>,
+    Path(library_id): Path<String>,
     Query(params): Query<PaginationParams>,
 ) -> Result<Json<PaginatedItemsResponse>, ApiError> {
     let (offset, limit) = clamp_pagination(params);
@@ -127,7 +129,12 @@ pub async fn get_library_items(
         auth.pin_override_active,
     );
     let result = service
-        .list_library_items(LibraryId(library_id), offset, limit, restriction.as_ref())
+        .list_library_items(
+            LibraryId::parse_str(&library_id)?,
+            offset,
+            limit,
+            restriction.as_ref(),
+        )
         .await?;
 
     Ok(Json(PaginatedItemsResponse::from_result(result)))
@@ -325,7 +332,7 @@ mod tests {
 
         assert_eq!(res.status(), StatusCode::OK);
         let body = body_json(res).await;
-        assert_eq!(body["id"], lib.id.as_i64());
+        assert_eq!(body["id"], lib.id.to_string());
         assert_eq!(body["name"], "Movies");
         assert_eq!(body["type"], "movie");
         assert_eq!(body["item_count"], 0);
@@ -339,7 +346,7 @@ mod tests {
         let res = app
             .oneshot(
                 Request::builder()
-                    .uri("/api/v1/libraries/9999")
+                    .uri("/api/v1/libraries/00000000-0000-4000-8000-000000000000")
                     .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
@@ -350,7 +357,10 @@ mod tests {
         assert_eq!(res.status(), StatusCode::NOT_FOUND);
         let body = body_json(res).await;
         assert_eq!(body["code"], "not_found");
-        assert!(body["message"].as_str().unwrap().contains("9999"));
+        assert!(body["message"]
+            .as_str()
+            .unwrap()
+            .contains("00000000-0000-4000-8000-000000000000"));
     }
 
     #[tokio::test]
@@ -363,7 +373,7 @@ mod tests {
         for i in 0..3 {
             let item = seed_item(
                 &pool,
-                lib.id,
+                lib.id.clone(),
                 &format!("/movies/movie_{}.mkv", i),
                 1_000_000 * (i + 1),
             )
@@ -425,7 +435,7 @@ mod tests {
         for i in 0..5 {
             let item = seed_item(
                 &pool,
-                lib.id,
+                lib.id.clone(),
                 &format!("/music/track_{}.flac", i),
                 10_000_000,
             )
@@ -476,7 +486,7 @@ mod tests {
         let pool = test_pool().await;
 
         let lib = seed_library(&pool, "Movies", LibraryType::Movie).await;
-        seed_item(&pool, lib.id, "/movies/one.mkv", 1_000_000).await;
+        seed_item(&pool, lib.id.clone(), "/movies/one.mkv", 1_000_000).await;
 
         let state = crate::AppState::new(pool, None);
         let user = state
@@ -520,7 +530,7 @@ mod tests {
         let res = app
             .oneshot(
                 Request::builder()
-                    .uri("/api/v1/libraries/9999/items")
+                    .uri("/api/v1/libraries/00000000-0000-4000-8000-000000000000/items")
                     .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
@@ -543,7 +553,7 @@ mod tests {
         for i in 0..25 {
             let item = seed_item(
                 &pool,
-                lib.id,
+                lib.id.clone(),
                 &format!("/movies/movie_{}.mkv", i),
                 1_000_000,
             )
@@ -588,7 +598,7 @@ mod tests {
         let pool = test_pool().await;
 
         let lib = seed_library(&pool, "Movies", LibraryType::Movie).await;
-        let item = seed_item(&pool, lib.id, "/movies/test.mkv", 1_000_000).await;
+        let item = seed_item(&pool, lib.id.clone(), "/movies/test.mkv", 1_000_000).await;
         seed_metadata(&pool, item.id, "Example Title", Some(2010)).await;
 
         let state = crate::AppState::new(pool, None);
@@ -639,7 +649,7 @@ mod tests {
         let pool = test_pool().await;
 
         let lib = seed_library(&pool, "Movies", LibraryType::Movie).await;
-        seed_item(&pool, lib.id, "/movies/no_meta.mkv", 1_000_000).await;
+        seed_item(&pool, lib.id.clone(), "/movies/no_meta.mkv", 1_000_000).await;
 
         let state = crate::AppState::new(pool, None);
         let user = state

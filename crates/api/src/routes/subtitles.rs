@@ -19,7 +19,7 @@ use axum::http::{header, StatusCode};
 use axum::response::Response;
 use axum::routing::get;
 use axum::{Json, Router};
-use mariner_core::domain::ItemId;
+use mariner_core::domain::{ItemId, SubtitleId};
 use mariner_core::parental::ContentRestriction;
 use mariner_core::services::SubtitleService;
 
@@ -44,10 +44,11 @@ pub fn router() -> Router<crate::AppState> {
 #[utoipa::path(
     get,
     path = "/api/v1/items/{id}/subtitles",
-    params(("id" = i64, Path, description = "Media item id")),
+    params(("id" = String, Path, description = "Media item id")),
     responses(
         (status = 200, description = "Discoverable subtitle tracks", body = [SubtitleResponse]),
         (status = 404, description = "Item not found", body = ErrorBody),
+        (status = 422, description = "Invalid id", body = ErrorBody),
         (status = 500, description = "Internal server error", body = ErrorBody),
     ),
     tag = "subtitles"
@@ -55,14 +56,16 @@ pub fn router() -> Router<crate::AppState> {
 pub async fn list_subtitles(
     State(service): State<SubtitleService>,
     auth: AuthUser,
-    Path(id): Path<i64>,
+    Path(id): Path<String>,
 ) -> Result<Json<Vec<SubtitleResponse>>, ApiError> {
     let restriction = ContentRestriction::for_session(
         auth.is_admin(),
         auth.user.max_content_rating.as_deref(),
         auth.pin_override_active,
     );
-    let tracks = service.list(ItemId(id), restriction.as_ref()).await?;
+    let tracks = service
+        .list(ItemId::parse_str(&id)?, restriction.as_ref())
+        .await?;
     Ok(Json(
         tracks.iter().map(SubtitleResponse::from_subtitle).collect(),
     ))
@@ -79,8 +82,8 @@ pub async fn list_subtitles(
     get,
     path = "/api/v1/items/{id}/subtitles/{track_id}",
     params(
-        ("id" = i64, Path, description = "Media item id"),
-        ("track_id" = i64, Path, description = "Subtitle track id from the listing"),
+        ("id" = String, Path, description = "Media item id"),
+        ("track_id" = String, Path, description = "Subtitle track id from the listing"),
     ),
     responses(
         (status = 200, description = "WebVTT subtitle file", content_type = "text/vtt"),
@@ -93,7 +96,7 @@ pub async fn list_subtitles(
 pub async fn serve_subtitle(
     State(service): State<SubtitleService>,
     auth: AuthUser,
-    Path((id, track_id)): Path<(i64, i64)>,
+    Path((id, track_id)): Path<(String, String)>,
 ) -> Result<Response, ApiError> {
     let restriction = ContentRestriction::for_session(
         auth.is_admin(),
@@ -101,7 +104,11 @@ pub async fn serve_subtitle(
         auth.pin_override_active,
     );
     let served = service
-        .serve(ItemId(id), track_id, restriction.as_ref())
+        .serve(
+            ItemId::parse_str(&id)?,
+            SubtitleId::parse_str(&track_id)?,
+            restriction.as_ref(),
+        )
         .await?;
 
     let bytes = tokio::fs::read(&served.path)
@@ -225,7 +232,7 @@ mod tests {
         let response = app
             .oneshot(
                 Request::builder()
-                    .uri(format!("/api/v1/items/{}/subtitles", item_id.as_i64()))
+                    .uri(format!("/api/v1/items/{}/subtitles", item_id))
                     .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
@@ -327,7 +334,7 @@ mod tests {
         let response = app
             .oneshot(
                 Request::builder()
-                    .uri(format!("/api/v1/items/{}/subtitles", item.id.as_i64()))
+                    .uri(format!("/api/v1/items/{}/subtitles", item.id))
                     .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
@@ -367,7 +374,7 @@ mod tests {
         let response = app
             .oneshot(
                 Request::builder()
-                    .uri("/api/v1/items/99999/subtitles")
+                    .uri("/api/v1/items/00000000-0000-4000-8000-000000000000/subtitles")
                     .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
@@ -380,7 +387,7 @@ mod tests {
     #[tokio::test]
     async fn serve_sidecar_vtt_returns_webvtt_bytes() {
         let (app, item_id, token, _dir) = test_app().await;
-        let tracks = list_tracks(&app, item_id, &token).await;
+        let tracks = list_tracks(&app, &item_id, &token).await;
         let vtt = tracks
             .iter()
             .find(|t| t["format"] == "vtt")
@@ -392,8 +399,8 @@ mod tests {
                 Request::builder()
                     .uri(format!(
                         "/api/v1/items/{}/subtitles/{}",
-                        item_id.as_i64(),
-                        vtt["id"].as_i64().unwrap()
+                        item_id,
+                        vtt["id"].as_str().unwrap().to_owned()
                     ))
                     .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
@@ -418,7 +425,7 @@ mod tests {
     #[tokio::test]
     async fn serve_sidecar_srt_converts_to_webvtt() {
         let (app, item_id, token, _dir) = test_app().await;
-        let tracks = list_tracks(&app, item_id, &token).await;
+        let tracks = list_tracks(&app, &item_id, &token).await;
         // The .en.srt sidecar (language en) — must be converted on serve.
         let srt = tracks
             .iter()
@@ -431,8 +438,8 @@ mod tests {
                 Request::builder()
                     .uri(format!(
                         "/api/v1/items/{}/subtitles/{}",
-                        item_id.as_i64(),
-                        srt["id"].as_i64().unwrap()
+                        item_id,
+                        srt["id"].as_str().unwrap().to_owned()
                     ))
                     .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
@@ -454,7 +461,7 @@ mod tests {
     #[tokio::test]
     async fn serve_embedded_track_extracts_and_converts() {
         let (app, item_id, token, _dir) = test_app().await;
-        let tracks = list_tracks(&app, item_id, &token).await;
+        let tracks = list_tracks(&app, &item_id, &token).await;
         let embedded = tracks
             .iter()
             .find(|t| t["source"] == "embedded")
@@ -466,8 +473,8 @@ mod tests {
                 Request::builder()
                     .uri(format!(
                         "/api/v1/items/{}/subtitles/{}",
-                        item_id.as_i64(),
-                        embedded["id"].as_i64().unwrap()
+                        item_id,
+                        embedded["id"].as_str().unwrap().to_owned()
                     ))
                     .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
@@ -495,8 +502,8 @@ mod tests {
             .oneshot(
                 Request::builder()
                     .uri(format!(
-                        "/api/v1/items/{}/subtitles/999999",
-                        item_id.as_i64()
+                        "/api/v1/items/{}/subtitles/00000000-0000-4000-8000-000000000000",
+                        item_id
                     ))
                     .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
@@ -509,14 +516,14 @@ mod tests {
 
     async fn list_tracks(
         app: &axum::Router,
-        item_id: ItemId,
+        item_id: &ItemId,
         token: &str,
     ) -> Vec<serde_json::Value> {
         let response = app
             .clone()
             .oneshot(
                 Request::builder()
-                    .uri(format!("/api/v1/items/{}/subtitles", item_id.as_i64()))
+                    .uri(format!("/api/v1/items/{item_id}/subtitles"))
                     .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),

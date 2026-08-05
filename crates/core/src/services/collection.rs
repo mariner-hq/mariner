@@ -45,7 +45,7 @@ impl CollectionService {
     pub async fn list(&self) -> Result<Vec<CollectionWithCount>, ServiceError> {
         let owner = default_owner_id(&self.pool).await?;
         let collections = collection::find_by_owner_id(&self.pool, owner).await?;
-        let ids: Vec<CollectionId> = collections.iter().map(|c| c.id).collect();
+        let ids: Vec<CollectionId> = collections.iter().map(|c| c.id.clone()).collect();
         let counts = collection::count_items_by_collection_ids(&self.pool, &ids).await?;
 
         Ok(collections
@@ -61,7 +61,7 @@ impl CollectionService {
     ///
     /// Returns `ModelError::CollectionNotFound` for a nonexistent id.
     pub async fn get(&self, id: CollectionId) -> Result<CollectionWithCount, ServiceError> {
-        let collection = collection::find_by_id(&self.pool, id).await?;
+        let collection = collection::find_by_id(&self.pool, id.clone()).await?;
         let item_count = collection::count_items_by_collection_id(&self.pool, id, None).await?;
         Ok(CollectionWithCount {
             collection,
@@ -106,7 +106,7 @@ impl CollectionService {
         if name.trim().is_empty() {
             return Err(ModelError::InvalidModel("name must not be empty").into());
         }
-        let collection = collection::update_name(&self.pool, id, name).await?;
+        let collection = collection::update_name(&self.pool, id.clone(), name).await?;
         tracing::info!(
             collection_id = %id,
             name = %collection.name,
@@ -122,7 +122,7 @@ impl CollectionService {
     /// Delete a collection. Idempotent — deleting a nonexistent collection
     /// succeeds (membership rows cascade away with the parent).
     pub async fn delete(&self, id: CollectionId) -> Result<(), ServiceError> {
-        collection::delete(&self.pool, id).await?;
+        collection::delete(&self.pool, id.clone()).await?;
         tracing::info!(collection_id = %id, "collection deleted");
         Ok(())
     }
@@ -139,8 +139,9 @@ impl CollectionService {
         limit: i64,
         restriction: Option<&ContentRestriction>,
     ) -> Result<PaginatedItemsResult, ServiceError> {
-        collection::find_by_id(&self.pool, id).await?;
-        let total = collection::count_items_by_collection_id(&self.pool, id, restriction).await?;
+        collection::find_by_id(&self.pool, id.clone()).await?;
+        let total =
+            collection::count_items_by_collection_id(&self.pool, id.clone(), restriction).await?;
         let rows = collection::find_items_by_collection_id_paginated(
             &self.pool,
             id,
@@ -152,10 +153,10 @@ impl CollectionService {
 
         // Batch-load the page's items, then reorder to the membership
         // (position) order — `find_by_ids` returns rows in no particular order.
-        let item_ids: Vec<ItemId> = rows.iter().map(|r| r.media_item_id).collect();
+        let item_ids: Vec<ItemId> = rows.iter().map(|r| r.media_item_id.clone()).collect();
         let items = media_item::find_by_ids(&self.pool, &item_ids).await?;
         let mut by_id: HashMap<ItemId, media_item::MediaItem> =
-            items.into_iter().map(|i| (i.id, i)).collect();
+            items.into_iter().map(|i| (i.id.clone(), i)).collect();
         let ordered: Vec<media_item::MediaItem> = rows
             .iter()
             .filter_map(|r| by_id.remove(&r.media_item_id))
@@ -185,11 +186,11 @@ impl CollectionService {
         position: Option<i64>,
         restriction: Option<&ContentRestriction>,
     ) -> Result<(), ServiceError> {
-        collection::find_by_id(&self.pool, id).await?;
-        assert_item_viewable(&self.pool, restriction, media_item_id).await?;
-        media_item::find_by_id(&self.pool, media_item_id).await?;
+        collection::find_by_id(&self.pool, id.clone()).await?;
+        assert_item_viewable(&self.pool, restriction, media_item_id.clone()).await?;
+        media_item::find_by_id(&self.pool, media_item_id.clone()).await?;
 
-        if collection::is_item_in_collection(&self.pool, id, media_item_id).await? {
+        if collection::is_item_in_collection(&self.pool, id.clone(), media_item_id.clone()).await? {
             tracing::debug!(
                 collection_id = %id,
                 item_id = %media_item_id,
@@ -203,15 +204,15 @@ impl CollectionService {
             Some(_) => {
                 return Err(ModelError::InvalidModel("position must be non-negative").into());
             }
-            None => collection::count_items_by_collection_id(&self.pool, id, None).await?,
+            None => collection::count_items_by_collection_id(&self.pool, id.clone(), None).await?,
         };
         let now = util::now_secs()?;
 
         collection::add_item(
             &self.pool,
             &NewCollectionItem {
-                collection_id: id,
-                media_item_id,
+                collection_id: id.clone(),
+                media_item_id: media_item_id.clone(),
                 position,
                 created_at: now,
             },
@@ -232,8 +233,8 @@ impl CollectionService {
         id: CollectionId,
         media_item_id: ItemId,
     ) -> Result<(), ServiceError> {
-        collection::find_by_id(&self.pool, id).await?;
-        collection::remove_item(&self.pool, id, media_item_id).await?;
+        collection::find_by_id(&self.pool, id.clone()).await?;
+        collection::remove_item(&self.pool, id.clone(), media_item_id.clone()).await?;
         tracing::info!(
             collection_id = %id,
             item_id = %media_item_id,
@@ -252,11 +253,11 @@ impl CollectionService {
         id: CollectionId,
         ordering: &[(ItemId, i64)],
     ) -> Result<(), ServiceError> {
-        collection::find_by_id(&self.pool, id).await?;
+        collection::find_by_id(&self.pool, id.clone()).await?;
         if ordering.iter().any(|(_, position)| *position < 0) {
             return Err(ModelError::InvalidModel("positions must be non-negative").into());
         }
-        collection::reorder_items(&self.pool, id, ordering).await?;
+        collection::reorder_items(&self.pool, id.clone(), ordering).await?;
         tracing::info!(
             collection_id = %id,
             items = ordering.len(),

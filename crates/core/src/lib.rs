@@ -18,7 +18,10 @@ pub mod trickplay;
 pub mod util;
 
 pub use domain::{
-    AlbumId, ArtistId, CollectionId, GenreId, ItemId, LibraryId, PersonId, SeasonId, ShowId, UserId,
+    AlbumId, ArtistId, CollectionId, CollectionItemId, DownloadId, GenreId, ItemId, LibraryId,
+    MediaAudioTrackId, MediaItemCastId, MediaItemCrewId, MediaItemGenreId, MediaMetadataId,
+    MediaSubtitleTrackId, MediaTechnicalInfoId, MetadataOverrideId, PersonId, PlaybackStateId,
+    SeasonId, ShowId, SmartPlaylistId, SubtitleId, TrickplayId, UserFavoriteId, UserId,
 };
 pub use parental::ContentRestriction;
 pub use services::{

@@ -57,7 +57,7 @@ async fn insert_and_find_override_by_media_item_id() {
     let ov = insert(
         &pool,
         &NewMetadataOverride {
-            media_item_id,
+            media_item_id: media_item_id.clone(),
             field_name: "title".to_owned(),
             override_value: "Edited Title".to_owned(),
             created_at: t,
@@ -87,7 +87,7 @@ async fn duplicate_field_name_rejected() {
     insert(
         &pool,
         &NewMetadataOverride {
-            media_item_id,
+            media_item_id: media_item_id.clone(),
             field_name: "title".to_owned(),
             override_value: "First".to_owned(),
             created_at: t,
@@ -141,7 +141,7 @@ async fn find_override_by_media_item_id_and_field_happy() {
     insert(
         &pool,
         &NewMetadataOverride {
-            media_item_id,
+            media_item_id: media_item_id.clone(),
             field_name: "title".to_owned(),
             override_value: "Custom Title".to_owned(),
             created_at: t,
@@ -185,7 +185,7 @@ async fn update_override_happy() {
     insert(
         &pool,
         &NewMetadataOverride {
-            media_item_id,
+            media_item_id: media_item_id.clone(),
             field_name: "title".to_owned(),
             override_value: "Original Title".to_owned(),
             created_at: t,
@@ -250,7 +250,7 @@ async fn delete_override_happy() {
     insert(
         &pool,
         &NewMetadataOverride {
-            media_item_id,
+            media_item_id: media_item_id.clone(),
             field_name: "title".to_owned(),
             override_value: "To Be Deleted".to_owned(),
             created_at: t,
@@ -260,7 +260,7 @@ async fn delete_override_happy() {
     .await
     .expect("insert override");
 
-    delete(&pool, media_item_id, "title")
+    delete(&pool, media_item_id.clone(), "title")
         .await
         .expect("delete should succeed");
 
@@ -295,7 +295,7 @@ async fn seed_media_item_with_metadata(
     let meta = media_metadata::insert(
         pool,
         &NewMediaMetadata::builder()
-            .media_item_id(media_item_id)
+            .media_item_id(media_item_id.clone())
             .title("Original Title".to_owned())
             .year(Some(2020))
             .runtime(Some(148))
@@ -328,7 +328,7 @@ async fn apply_override_inserts_new_override() {
     let ov = apply_override(
         &pool,
         &ApplyOverride {
-            media_item_id,
+            media_item_id: media_item_id.clone(),
             field_name: "title".to_owned(),
             override_value: "Manual Title".to_owned(),
         },
@@ -355,7 +355,7 @@ async fn apply_override_updates_existing_override() {
     insert(
         &pool,
         &NewMetadataOverride {
-            media_item_id,
+            media_item_id: media_item_id.clone(),
             field_name: "title".to_owned(),
             override_value: "Original Override".to_owned(),
             created_at: t,
@@ -417,7 +417,7 @@ async fn clear_override_removes_override_and_reverts_to_provider_value() {
     insert(
         &pool,
         &NewMetadataOverride {
-            media_item_id,
+            media_item_id: media_item_id.clone(),
             field_name: "title".to_owned(),
             override_value: "Overridden Title".to_owned(),
             created_at: t,
@@ -428,13 +428,13 @@ async fn clear_override_removes_override_and_reverts_to_provider_value() {
     .expect("insert override");
 
     // Verify override is present.
-    let found = find_by_media_item_id_and_field(&pool, media_item_id, "title")
+    let found = find_by_media_item_id_and_field(&pool, media_item_id.clone(), "title")
         .await
         .expect("should find override");
     assert_eq!(found.override_value, "Overridden Title");
 
     // Clear the override.
-    clear_override(&pool, media_item_id, "title")
+    clear_override(&pool, media_item_id.clone(), "title")
         .await
         .expect("clear_override should succeed");
 
@@ -485,7 +485,7 @@ async fn apply_override_changes_effective_value() {
     apply_override(
         &pool,
         &ApplyOverride {
-            media_item_id,
+            media_item_id: media_item_id.clone(),
             field_name: "title".to_owned(),
             override_value: "Overridden Title".to_owned(),
         },
@@ -497,7 +497,7 @@ async fn apply_override_changes_effective_value() {
     apply_override(
         &pool,
         &ApplyOverride {
-            media_item_id,
+            media_item_id: media_item_id.clone(),
             field_name: "year".to_owned(),
             override_value: "1999".to_owned(),
         },
@@ -584,7 +584,7 @@ async fn clear_override_reverts_to_provider_value() {
     apply_override(
         &pool,
         &ApplyOverride {
-            media_item_id,
+            media_item_id: media_item_id.clone(),
             field_name: "title".to_owned(),
             override_value: "Temporary Title".to_owned(),
         },
@@ -593,7 +593,7 @@ async fn clear_override_reverts_to_provider_value() {
     .expect("apply title override");
 
     // Verify override is active.
-    let before = effective_metadata(&pool, media_item_id)
+    let before = effective_metadata(&pool, media_item_id.clone())
         .await
         .expect("effective_metadata should succeed")
         .expect("should have metadata");
@@ -603,7 +603,7 @@ async fn clear_override_reverts_to_provider_value() {
     );
 
     // Clear the override.
-    clear_override(&pool, media_item_id, "title")
+    clear_override(&pool, media_item_id.clone(), "title")
         .await
         .expect("clear_override should succeed");
 
@@ -644,7 +644,7 @@ async fn effective_metadata_layers_only_specified_fields() {
     apply_override(
         &pool,
         &ApplyOverride {
-            media_item_id,
+            media_item_id: media_item_id.clone(),
             field_name: "title".to_owned(),
             override_value: "New Title".to_owned(),
         },
@@ -654,7 +654,7 @@ async fn effective_metadata_layers_only_specified_fields() {
     apply_override(
         &pool,
         &ApplyOverride {
-            media_item_id,
+            media_item_id: media_item_id.clone(),
             field_name: "poster_url".to_owned(),
             override_value: "http://new-poster.jpg".to_owned(),
         },
@@ -734,7 +734,7 @@ async fn all_override_fields_are_accepted_and_survive_roundtrip() {
         apply_override(
             &pool,
             &ApplyOverride {
-                media_item_id,
+                media_item_id: media_item_id.clone(),
                 field_name: field.to_string(),
                 override_value: value.to_string(),
             },
@@ -743,7 +743,7 @@ async fn all_override_fields_are_accepted_and_survive_roundtrip() {
         .unwrap_or_else(|e| panic!("field '{field}' should be accepted, got {e:?}"));
     }
 
-    let all = find_by_media_item_id(&pool, media_item_id)
+    let all = find_by_media_item_id(&pool, media_item_id.clone())
         .await
         .expect("find overrides");
     assert_eq!(
@@ -901,7 +901,7 @@ async fn apply_override_accepts_valid_numeric_values() {
     apply_override(
         &pool,
         &ApplyOverride {
-            media_item_id,
+            media_item_id: media_item_id.clone(),
             field_name: "year".to_owned(),
             override_value: "1999".to_owned(),
         },
@@ -911,7 +911,7 @@ async fn apply_override_accepts_valid_numeric_values() {
     apply_override(
         &pool,
         &ApplyOverride {
-            media_item_id,
+            media_item_id: media_item_id.clone(),
             field_name: "runtime".to_owned(),
             override_value: "0".to_owned(),
         },
@@ -942,7 +942,7 @@ async fn apply_override_accepts_valid_numeric_values() {
 #[test]
 fn effective_metadata_builder_rejects_empty_title() {
     let err = EffectiveMetadata::builder()
-        .media_item_id(ItemId(1))
+        .media_item_id(ItemId::new())
         .title("")
         .build()
         .expect_err("empty title must be rejected");
@@ -960,8 +960,9 @@ fn effective_metadata_builder_requires_media_item_id() {
 
 #[test]
 fn effective_metadata_builder_builds_valid_value() {
+    let item_id = ItemId::new();
     let effective = EffectiveMetadata::builder()
-        .media_item_id(ItemId(1))
+        .media_item_id(item_id.clone())
         .title("Example Title")
         .year(Some(2010))
         .provider(Some("tmdb".to_owned()))
@@ -969,7 +970,7 @@ fn effective_metadata_builder_builds_valid_value() {
         .build()
         .expect("valid effective metadata");
 
-    assert_eq!(effective.media_item_id, ItemId(1));
+    assert_eq!(effective.media_item_id, item_id);
     assert_eq!(effective.title, "Example Title");
     assert_eq!(effective.year, Some(2010));
     assert_eq!(effective.provider.as_deref(), Some("tmdb"));

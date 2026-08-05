@@ -22,10 +22,10 @@ async fn insert_and_query_library() {
     assert_eq!(lib.r#type, LibraryType::Movie);
     assert_eq!(lib.created_at, t);
     assert_eq!(lib.updated_at, t);
-    assert!(lib.id > LibraryId(0), "should have a generated id");
+    assert!(!lib.id.as_str().is_empty(), "should have a generated id");
 
     // Verify find_by_id round-trips.
-    let found = find_by_id(&pool, lib.id).await.expect("find_by_id");
+    let found = find_by_id(&pool, lib.id.clone()).await.expect("find_by_id");
     assert_eq!(found.id, lib.id);
 }
 
@@ -67,14 +67,15 @@ async fn insert_duplicate_name_is_rejected() {
 #[tokio::test]
 async fn find_by_id_returns_not_found_for_nonexistent_id() {
     let pool = test_support::test_pool().await;
+    let missing = LibraryId::new();
 
-    let err = find_by_id(&pool, LibraryId(9999))
+    let err = find_by_id(&pool, missing.clone())
         .await
         .expect_err("should fail");
 
     assert!(
-        matches!(&err, ModelError::LibraryNotFound(id) if id == "9999"),
-        "expected LibraryNotFound(\"9999\"), got: {err}"
+        matches!(&err, ModelError::LibraryNotFound(id) if id == missing.as_str()),
+        "expected LibraryNotFound, got: {err}"
     );
 }
 
@@ -157,7 +158,7 @@ async fn update_library_name_and_type() {
     let updated = update(
         &pool,
         &UpdateLibrary {
-            id: lib.id,
+            id: lib.id.clone(),
             name: "Films".to_owned(),
             r#type: LibraryType::Other,
         },
@@ -180,11 +181,12 @@ async fn update_library_name_and_type() {
 #[tokio::test]
 async fn update_nonexistent_library_returns_not_found() {
     let pool = test_support::test_pool().await;
+    let missing = LibraryId::new();
 
     let err = update(
         &pool,
         &UpdateLibrary {
-            id: LibraryId(9999),
+            id: missing.clone(),
             name: "Ghost".to_owned(),
             r#type: LibraryType::Music,
         },
@@ -193,8 +195,8 @@ async fn update_nonexistent_library_returns_not_found() {
     .expect_err("should fail");
 
     assert!(
-        matches!(&err, ModelError::LibraryNotFound(id) if id == "9999"),
-        "expected LibraryNotFound(\"9999\"), got: {err}"
+        matches!(&err, ModelError::LibraryNotFound(id) if id == missing.as_str()),
+        "expected LibraryNotFound, got: {err}"
     );
 }
 
@@ -215,7 +217,9 @@ async fn delete_library_without_media_succeeds() {
     .await
     .expect("insert library");
 
-    delete(&pool, lib.id).await.expect("delete should succeed");
+    delete(&pool, lib.id.clone())
+        .await
+        .expect("delete should succeed");
 
     // Verify it's actually gone.
     let err = find_by_id(&pool, lib.id).await.expect_err("should be gone");
@@ -227,7 +231,7 @@ async fn delete_nonexistent_library_is_noop() {
     let pool = test_support::test_pool().await;
 
     // Deleting a non-existent id is not an error — DELETE matches zero rows.
-    delete(&pool, LibraryId(9999))
+    delete(&pool, LibraryId::new())
         .await
         .expect("delete of missing id should be Ok");
 }
@@ -253,7 +257,7 @@ async fn delete_library_with_media_items_fails() {
     let _item = crate::models::media_item::insert(
         &pool,
         &NewMediaItem::builder()
-            .library_id(lib.id)
+            .library_id(lib.id.clone())
             .path("/movies/test.mkv".to_owned())
             .size(1_000_000_000)
             .mtime(t)
@@ -270,7 +274,9 @@ async fn delete_library_with_media_items_fails() {
     .expect("insert media item");
 
     // Attempt to delete the library — should fail with FK constraint.
-    let err = delete(&pool, lib.id).await.expect_err("delete should fail");
+    let err = delete(&pool, lib.id.clone())
+        .await
+        .expect_err("delete should fail");
 
     let msg = err.to_string().to_lowercase();
     assert!(

@@ -98,7 +98,7 @@ impl SmartPlaylistService {
 
         let playlist = smart_playlist::update(
             &self.pool,
-            id,
+            id.clone(),
             name,
             &Json(rules),
             sort_order.map(SmartPlaylistSort::as_str),
@@ -115,7 +115,7 @@ impl SmartPlaylistService {
 
     /// Delete a playlist by id.
     pub async fn delete(&self, id: SmartPlaylistId) -> Result<(), ServiceError> {
-        smart_playlist::delete(&self.pool, id).await?;
+        smart_playlist::delete(&self.pool, id.clone()).await?;
         tracing::info!(playlist_id = %id, "smart playlist deleted");
         Ok(())
     }

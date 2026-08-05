@@ -32,7 +32,7 @@ impl GenreService {
     /// Return all genres ordered by name, each with its item count.
     pub async fn list_all(&self) -> Result<Vec<GenreWithCount>, ServiceError> {
         let genres = genre::find_all(&self.pool).await?;
-        let ids: Vec<GenreId> = genres.iter().map(|g| g.id).collect();
+        let ids: Vec<GenreId> = genres.iter().map(|g| g.id.clone()).collect();
         let counts = genre::count_items_by_genres_batch(&self.pool, &ids).await?;
 
         Ok(genres
@@ -50,7 +50,7 @@ impl GenreService {
         id: GenreId,
         restriction: Option<&ContentRestriction>,
     ) -> Result<GenreWithCount, ServiceError> {
-        let genre = genre::find_by_id(&self.pool, id).await?;
+        let genre = genre::find_by_id(&self.pool, id.clone()).await?;
         let item_count = genre::count_items_by_genre(&self.pool, id, restriction).await?;
         Ok(GenreWithCount { genre, item_count })
     }

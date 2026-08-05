@@ -1,5 +1,5 @@
 use super::model::{MediaAudioTrack, MediaSubtitleTrack, MediaTechnicalInfo};
-use crate::domain::ItemId;
+use crate::domain::{ItemId, MediaAudioTrackId, MediaSubtitleTrackId, MediaTechnicalInfoId};
 use crate::models::error::ModelError;
 use crate::probe::ProbedTechnicalInfo;
 use sqlx::SqlitePool;
@@ -30,12 +30,13 @@ pub async fn store_probe_result(
         .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
 
+    let id = MediaTechnicalInfoId::new();
     let info = sqlx::query_as::<_, MediaTechnicalInfo>(
         "INSERT INTO media_technical_info \
-             (media_item_id, container, video_codec, audio_codec, \
+             (id, media_item_id, container, video_codec, audio_codec, \
               resolution_width, resolution_height, duration_seconds, \
               created_at, updated_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10) \
              ON CONFLICT(media_item_id) DO UPDATE SET \
              container = excluded.container, \
              video_codec = excluded.video_codec, \
@@ -48,7 +49,8 @@ pub async fn store_probe_result(
                        resolution_width, resolution_height, duration_seconds, \
                        created_at, updated_at",
     )
-    .bind(media_item_id)
+    .bind(id)
+    .bind(&media_item_id)
     .bind(&probed.container)
     .bind(&probed.video_codec)
     .bind(&probed.audio_codec)
@@ -66,7 +68,7 @@ pub async fn store_probe_result(
     // upsert keeps its created_at; track rows carry no identity beyond the
     // probe itself, so delete-and-reinsert loses nothing.
     sqlx::query("DELETE FROM media_audio_tracks WHERE media_item_id = ?1")
-        .bind(media_item_id)
+        .bind(&media_item_id)
         .execute(&mut *tx)
         .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
@@ -74,10 +76,11 @@ pub async fn store_probe_result(
     for track in &probed.audio_tracks {
         sqlx::query(
             "INSERT INTO media_audio_tracks \
-                 (media_item_id, track_index, codec, language, channels, created_at) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                 (id, media_item_id, track_index, codec, language, channels, created_at) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
         )
-        .bind(media_item_id)
+        .bind(MediaAudioTrackId::new())
+        .bind(&media_item_id)
         .bind(track.track_index)
         .bind(&track.codec)
         .bind(&track.language)
@@ -89,7 +92,7 @@ pub async fn store_probe_result(
     }
 
     sqlx::query("DELETE FROM media_subtitle_tracks WHERE media_item_id = ?1")
-        .bind(media_item_id)
+        .bind(&media_item_id)
         .execute(&mut *tx)
         .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
@@ -97,10 +100,11 @@ pub async fn store_probe_result(
     for track in &probed.subtitle_tracks {
         sqlx::query(
             "INSERT INTO media_subtitle_tracks \
-                 (media_item_id, track_index, codec, language, created_at) \
-                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                 (id, media_item_id, track_index, codec, language, created_at) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
         )
-        .bind(media_item_id)
+        .bind(MediaSubtitleTrackId::new())
+        .bind(&media_item_id)
         .bind(track.track_index)
         .bind(&track.codec)
         .bind(&track.language)

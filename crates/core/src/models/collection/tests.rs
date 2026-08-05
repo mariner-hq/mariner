@@ -88,7 +88,7 @@ async fn create_collection_round_trips() {
         &ctx.pool,
         &NewCollection::builder()
             .name("Favorites".to_owned())
-            .owner_user_id(ctx.user_id)
+            .owner_user_id(ctx.user_id.clone())
             .created_at(ctx.t)
             .updated_at(ctx.t)
             .build()
@@ -101,10 +101,12 @@ async fn create_collection_round_trips() {
     assert_eq!(col.owner_user_id, ctx.user_id);
     assert_eq!(col.created_at, ctx.t);
     assert_eq!(col.updated_at, ctx.t);
-    assert!(col.id > CollectionId(0));
+    assert!(!col.id.as_str().is_empty());
 
     // Verify find_by_id round-trips.
-    let found = find_by_id(&ctx.pool, col.id).await.expect("find_by_id");
+    let found = find_by_id(&ctx.pool, col.id.clone())
+        .await
+        .expect("find_by_id");
     assert_eq!(found.id, col.id);
     assert_eq!(found.name, "Favorites");
 }
@@ -112,14 +114,15 @@ async fn create_collection_round_trips() {
 #[tokio::test]
 async fn find_collection_by_id_not_found() {
     let ctx = setup().await;
+    let missing = CollectionId::new();
 
-    let err = find_by_id(&ctx.pool, CollectionId(9999))
+    let err = find_by_id(&ctx.pool, missing.clone())
         .await
         .expect_err("should fail");
 
     assert!(
-        matches!(&err, ModelError::CollectionNotFound(id) if id == "9999"),
-        "expected CollectionNotFound(\"9999\"), got: {err:?}"
+        matches!(&err, ModelError::CollectionNotFound(id) if id == missing.as_str()),
+        "expected CollectionNotFound, got: {err:?}"
     );
 }
 
@@ -131,7 +134,7 @@ async fn find_collections_by_owner_id() {
         &ctx.pool,
         &NewCollection::builder()
             .name("B List".to_owned())
-            .owner_user_id(ctx.user_id)
+            .owner_user_id(ctx.user_id.clone())
             .created_at(ctx.t)
             .updated_at(ctx.t)
             .build()
@@ -144,7 +147,7 @@ async fn find_collections_by_owner_id() {
         &ctx.pool,
         &NewCollection::builder()
             .name("A List".to_owned())
-            .owner_user_id(ctx.user_id)
+            .owner_user_id(ctx.user_id.clone())
             .created_at(ctx.t)
             .updated_at(ctx.t)
             .build()
@@ -182,7 +185,7 @@ async fn update_collection_name() {
         &ctx.pool,
         &NewCollection::builder()
             .name("Old Name".to_owned())
-            .owner_user_id(ctx.user_id)
+            .owner_user_id(ctx.user_id.clone())
             .created_at(ctx.t)
             .updated_at(ctx.t)
             .build()
@@ -193,7 +196,7 @@ async fn update_collection_name() {
 
     tokio::time::sleep(std::time::Duration::from_secs(1)).await;
 
-    let updated = update_name(&ctx.pool, col.id, "New Name")
+    let updated = update_name(&ctx.pool, col.id.clone(), "New Name")
         .await
         .expect("update_name");
 
@@ -212,14 +215,15 @@ async fn update_collection_name() {
 #[tokio::test]
 async fn update_nonexistent_collection_returns_not_found() {
     let ctx = setup().await;
+    let missing = CollectionId::new();
 
-    let err = update_name(&ctx.pool, CollectionId(9999), "Ghost")
+    let err = update_name(&ctx.pool, missing.clone(), "Ghost")
         .await
         .expect_err("should fail");
 
     assert!(
-        matches!(&err, ModelError::CollectionNotFound(id) if id == "9999"),
-        "expected CollectionNotFound(\"9999\"), got: {err:?}"
+        matches!(&err, ModelError::CollectionNotFound(id) if id == missing.as_str()),
+        "expected CollectionNotFound, got: {err:?}"
     );
 }
 
@@ -240,7 +244,7 @@ async fn delete_collection_succeeds() {
     .await
     .expect("insert collection");
 
-    delete(&ctx.pool, col.id)
+    delete(&ctx.pool, col.id.clone())
         .await
         .expect("delete should succeed");
 
@@ -255,7 +259,7 @@ async fn delete_collection_succeeds() {
 async fn delete_nonexistent_collection_is_idempotent() {
     let ctx = setup().await;
 
-    let result = delete(&ctx.pool, CollectionId(9999)).await;
+    let result = delete(&ctx.pool, CollectionId::new()).await;
     assert!(
         result.is_ok(),
         "deleting a non-existent collection is idempotent"
@@ -266,7 +270,7 @@ async fn delete_nonexistent_collection_is_idempotent() {
 async fn count_collections_by_owner() {
     let ctx = setup().await;
 
-    let cnt = count_by_owner_id(&ctx.pool, ctx.user_id)
+    let cnt = count_by_owner_id(&ctx.pool, ctx.user_id.clone())
         .await
         .expect("count");
     assert_eq!(cnt, 0);
@@ -275,7 +279,7 @@ async fn count_collections_by_owner() {
         &ctx.pool,
         &NewCollection::builder()
             .name("Only One".to_owned())
-            .owner_user_id(ctx.user_id)
+            .owner_user_id(ctx.user_id.clone())
             .created_at(ctx.t)
             .updated_at(ctx.t)
             .build()
@@ -315,8 +319,8 @@ async fn add_item_to_collection() {
     let item = add_item(
         &ctx.pool,
         &NewCollectionItem {
-            collection_id: col.id,
-            media_item_id,
+            collection_id: col.id.clone(),
+            media_item_id: media_item_id.clone(),
             position: 0,
             created_at: ctx.t,
         },
@@ -327,7 +331,7 @@ async fn add_item_to_collection() {
     assert_eq!(item.collection_id, col.id);
     assert_eq!(item.media_item_id, media_item_id);
     assert_eq!(item.position, 0);
-    assert!(item.id > 0);
+    assert!(!item.id.as_str().is_empty());
 }
 
 #[tokio::test]
@@ -351,8 +355,8 @@ async fn add_duplicate_item_to_collection_rejected() {
     add_item(
         &ctx.pool,
         &NewCollectionItem {
-            collection_id: col.id,
-            media_item_id,
+            collection_id: col.id.clone(),
+            media_item_id: media_item_id.clone(),
             position: 0,
             created_at: ctx.t,
         },
@@ -399,8 +403,8 @@ async fn remove_item_from_collection() {
     add_item(
         &ctx.pool,
         &NewCollectionItem {
-            collection_id: col.id,
-            media_item_id,
+            collection_id: col.id.clone(),
+            media_item_id: media_item_id.clone(),
             position: 0,
             created_at: ctx.t,
         },
@@ -409,7 +413,7 @@ async fn remove_item_from_collection() {
     .expect("add item");
 
     // Remove the item.
-    remove_item(&ctx.pool, col.id, media_item_id)
+    remove_item(&ctx.pool, col.id.clone(), media_item_id.clone())
         .await
         .expect("remove item");
 
@@ -438,7 +442,7 @@ async fn remove_item_idempotent() {
     .expect("insert collection");
 
     // Removing a non-existent item should not error.
-    let result = remove_item(&ctx.pool, col.id, ItemId(9999)).await;
+    let result = remove_item(&ctx.pool, col.id, ItemId::new()).await;
     assert!(
         result.is_ok(),
         "removing a non-existent item should be idempotent"
@@ -467,7 +471,7 @@ async fn update_item_position_idempotent_on_nonexistent_row() {
         &ctx.pool,
         &UpdateItemPosition {
             collection_id: col.id,
-            media_item_id: ItemId(9999),
+            media_item_id: ItemId::new(),
             position: 42,
         },
     )
@@ -500,8 +504,8 @@ async fn update_item_position_works() {
     add_item(
         &ctx.pool,
         &NewCollectionItem {
-            collection_id: col.id,
-            media_item_id: item_a,
+            collection_id: col.id.clone(),
+            media_item_id: item_a.clone(),
             position: 0,
             created_at: ctx.t,
         },
@@ -512,8 +516,8 @@ async fn update_item_position_works() {
     add_item(
         &ctx.pool,
         &NewCollectionItem {
-            collection_id: col.id,
-            media_item_id: item_b,
+            collection_id: col.id.clone(),
+            media_item_id: item_b.clone(),
             position: 1,
             created_at: ctx.t,
         },
@@ -525,8 +529,8 @@ async fn update_item_position_works() {
     update_item_position(
         &ctx.pool,
         &UpdateItemPosition {
-            collection_id: col.id,
-            media_item_id: item_a,
+            collection_id: col.id.clone(),
+            media_item_id: item_a.clone(),
             position: 1,
         },
     )
@@ -535,8 +539,8 @@ async fn update_item_position_works() {
     update_item_position(
         &ctx.pool,
         &UpdateItemPosition {
-            collection_id: col.id,
-            media_item_id: item_b,
+            collection_id: col.id.clone(),
+            media_item_id: item_b.clone(),
             position: 0,
         },
     )
@@ -578,8 +582,8 @@ async fn reorder_items_in_transaction() {
     add_item(
         &ctx.pool,
         &NewCollectionItem {
-            collection_id: col.id,
-            media_item_id: item_a,
+            collection_id: col.id.clone(),
+            media_item_id: item_a.clone(),
             position: 0,
             created_at: ctx.t,
         },
@@ -590,8 +594,8 @@ async fn reorder_items_in_transaction() {
     add_item(
         &ctx.pool,
         &NewCollectionItem {
-            collection_id: col.id,
-            media_item_id: item_b,
+            collection_id: col.id.clone(),
+            media_item_id: item_b.clone(),
             position: 1,
             created_at: ctx.t,
         },
@@ -602,8 +606,8 @@ async fn reorder_items_in_transaction() {
     add_item(
         &ctx.pool,
         &NewCollectionItem {
-            collection_id: col.id,
-            media_item_id: item_c,
+            collection_id: col.id.clone(),
+            media_item_id: item_c.clone(),
             position: 2,
             created_at: ctx.t,
         },
@@ -612,9 +616,17 @@ async fn reorder_items_in_transaction() {
     .expect("add C");
 
     // Reverse order: C→0, B→1, A→2.
-    reorder_items(&ctx.pool, col.id, &[(item_c, 0), (item_b, 1), (item_a, 2)])
-        .await
-        .expect("reorder items");
+    reorder_items(
+        &ctx.pool,
+        col.id.clone(),
+        &[
+            (item_c.clone(), 0),
+            (item_b.clone(), 1),
+            (item_a.clone(), 2),
+        ],
+    )
+    .await
+    .expect("reorder items");
 
     let items = find_items_by_collection_id(&ctx.pool, col.id)
         .await
@@ -672,7 +684,7 @@ async fn count_items_by_collection_id_works() {
     .expect("insert collection");
 
     assert_eq!(
-        count_items_by_collection_id(&ctx.pool, col.id, None)
+        count_items_by_collection_id(&ctx.pool, col.id.clone(), None)
             .await
             .expect("count"),
         0
@@ -681,8 +693,8 @@ async fn count_items_by_collection_id_works() {
     add_item(
         &ctx.pool,
         &NewCollectionItem {
-            collection_id: col.id,
-            media_item_id: item_a,
+            collection_id: col.id.clone(),
+            media_item_id: item_a.clone(),
             position: 0,
             created_at: ctx.t,
         },
@@ -693,8 +705,8 @@ async fn count_items_by_collection_id_works() {
     add_item(
         &ctx.pool,
         &NewCollectionItem {
-            collection_id: col.id,
-            media_item_id: item_b,
+            collection_id: col.id.clone(),
+            media_item_id: item_b.clone(),
             position: 1,
             created_at: ctx.t,
         },
@@ -729,11 +741,14 @@ async fn collection_items_respect_content_restriction() {
     .await
     .expect("insert collection");
 
-    for (index, item_id) in [allowed, restricted].into_iter().enumerate() {
+    for (index, item_id) in [allowed.clone(), restricted.clone()]
+        .into_iter()
+        .enumerate()
+    {
         add_item(
             &ctx.pool,
             &NewCollectionItem {
-                collection_id: col.id,
+                collection_id: col.id.clone(),
                 media_item_id: item_id,
                 position: index as i64,
                 created_at: ctx.t,
@@ -747,7 +762,7 @@ async fn collection_items_respect_content_restriction() {
     crate::models::media_metadata::insert(
         &ctx.pool,
         &crate::models::NewMediaMetadata::builder()
-            .media_item_id(restricted)
+            .media_item_id(restricted.clone())
             .title("Scary".to_owned())
             .content_rating(Some("R".to_owned()))
             .created_at(ctx.t)
@@ -760,13 +775,14 @@ async fn collection_items_respect_content_restriction() {
 
     let restriction = crate::parental::ContentRestriction::from_max_rating("PG-13");
 
-    let rows = find_items_by_collection_id_paginated(&ctx.pool, col.id, 0, 20, Some(&restriction))
-        .await
-        .expect("paginated items");
+    let rows =
+        find_items_by_collection_id_paginated(&ctx.pool, col.id.clone(), 0, 20, Some(&restriction))
+            .await
+            .expect("paginated items");
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].media_item_id, allowed);
 
-    let count = count_items_by_collection_id(&ctx.pool, col.id, Some(&restriction))
+    let count = count_items_by_collection_id(&ctx.pool, col.id.clone(), Some(&restriction))
         .await
         .expect("filtered count");
     assert_eq!(count, 1);
@@ -802,8 +818,8 @@ async fn deleting_media_item_cascades_from_collection_items() {
     add_item(
         &ctx.pool,
         &NewCollectionItem {
-            collection_id: col.id,
-            media_item_id,
+            collection_id: col.id.clone(),
+            media_item_id: media_item_id.clone(),
             position: 0,
             created_at: ctx.t,
         },
@@ -812,12 +828,12 @@ async fn deleting_media_item_cascades_from_collection_items() {
     .expect("add item");
 
     // Delete the media item — the membership row should cascade.
-    crate::models::media_item::delete(&ctx.pool, media_item_id)
+    crate::models::media_item::delete(&ctx.pool, media_item_id.clone())
         .await
         .expect("delete media item");
 
     // The collection should still exist.
-    let found = find_by_id(&ctx.pool, col.id)
+    let found = find_by_id(&ctx.pool, col.id.clone())
         .await
         .expect("collection should survive");
     assert_eq!(found.name, "Cascade Test");
@@ -853,8 +869,8 @@ async fn deleting_collection_cascades_its_items() {
     add_item(
         &ctx.pool,
         &NewCollectionItem {
-            collection_id: col.id,
-            media_item_id,
+            collection_id: col.id.clone(),
+            media_item_id: media_item_id.clone(),
             position: 0,
             created_at: ctx.t,
         },
@@ -863,10 +879,12 @@ async fn deleting_collection_cascades_its_items() {
     .expect("add item");
 
     // Delete the collection — its items should cascade away.
-    delete(&ctx.pool, col.id).await.expect("delete collection");
+    delete(&ctx.pool, col.id.clone())
+        .await
+        .expect("delete collection");
 
     // The media item should still exist (independent of the collection).
-    let item = crate::models::media_item::find_by_id(&ctx.pool, media_item_id)
+    let item = crate::models::media_item::find_by_id(&ctx.pool, media_item_id.clone())
         .await
         .expect("media item should survive");
     assert_eq!(item.id, media_item_id);
@@ -880,7 +898,7 @@ async fn deleting_user_with_collections_rejected() {
         &ctx.pool,
         &NewCollection::builder()
             .name("User Dep".to_owned())
-            .owner_user_id(ctx.user_id)
+            .owner_user_id(ctx.user_id.clone())
             .created_at(ctx.t)
             .updated_at(ctx.t)
             .build()
@@ -914,16 +932,17 @@ async fn deleting_user_with_collections_rejected() {
 #[test]
 fn new_collection_builder_builds_valid_collection() {
     let t = test_support::now_secs();
+    let owner = UserId::new();
     let col = NewCollection::builder()
         .name("Favorites")
-        .owner_user_id(UserId(1))
+        .owner_user_id(owner.clone())
         .created_at(t)
         .updated_at(t)
         .build()
         .expect("valid collection");
 
     assert_eq!(col.name(), "Favorites");
-    assert_eq!(col.owner_user_id(), UserId(1));
+    assert_eq!(col.owner_user_id(), owner);
     assert_eq!(col.created_at(), t);
     assert_eq!(col.updated_at(), t);
 }
@@ -933,7 +952,7 @@ fn new_collection_builder_rejects_empty_name() {
     let t = test_support::now_secs();
     let err = NewCollection::builder()
         .name("")
-        .owner_user_id(UserId(1))
+        .owner_user_id(UserId::new())
         .created_at(t)
         .updated_at(t)
         .build()

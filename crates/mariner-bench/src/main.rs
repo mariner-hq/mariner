@@ -831,7 +831,7 @@ async fn main() {
     for target in &targets {
         match ensure_library(&pool, target).await {
             Ok(lib) => {
-                let count = count_media_items(&pool, lib.id).await.unwrap_or(0);
+                let count = count_media_items(&pool, lib.id.clone()).await.unwrap_or(0);
                 library_map.push((
                     LibraryTarget {
                         name: target.name.clone(),
@@ -902,7 +902,7 @@ async fn main() {
             };
             let start = Instant::now();
             let result = enrichment_service
-                .enrich_library(lib.id, Arc::new(AtomicBool::new(false)))
+                .enrich_library(lib.id.clone(), Arc::new(AtomicBool::new(false)))
                 .await;
             let elapsed = start.elapsed();
 

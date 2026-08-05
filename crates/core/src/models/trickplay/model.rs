@@ -4,7 +4,7 @@
 //! manifest stored inline. Generation runs during enrichment, not on-demand
 //! (see the MAR-044 design decision for rationale).
 
-use crate::domain::ItemId;
+use crate::domain::{ItemId, TrickplayId};
 
 /// One trickplay sprite sheet entry for a media item.
 ///
@@ -14,7 +14,7 @@ use crate::domain::ItemId;
 /// endpoint returns it without a second filesystem read.
 #[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
 pub struct TrickplayData {
-    pub id: i64,
+    pub id: TrickplayId,
     pub media_item_id: ItemId,
     /// Total thumbnail frames in the sprite sheet.
     pub frame_count: i64,

@@ -17,12 +17,14 @@ fn now_or_err() -> Result<i64, ModelError> {
 pub async fn insert(pool: &SqlitePool, new: &NewLibrary) -> Result<Library, ModelError> {
     let now = new.created_at;
     let type_str = new.r#type.as_str();
+    let id = LibraryId::new();
 
     sqlx::query_as::<_, Library>(
-        "INSERT INTO libraries (name, type, created_at, updated_at) \
-             VALUES (?1, ?2, ?3, ?4) \
+        "INSERT INTO libraries (id, name, type, created_at, updated_at) \
+             VALUES (?1, ?2, ?3, ?4, ?5) \
              RETURNING id, name, type, created_at, updated_at",
     )
+    .bind(id)
     .bind(&new.name)
     .bind(type_str)
     .bind(now)
@@ -37,7 +39,7 @@ pub async fn find_by_id(pool: &SqlitePool, id: LibraryId) -> Result<Library, Mod
     sqlx::query_as::<_, Library>(
         "SELECT id, name, type, created_at, updated_at FROM libraries WHERE id = ?1",
     )
-    .bind(id)
+    .bind(id.clone())
     .fetch_optional(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))?
@@ -90,7 +92,7 @@ pub async fn update(pool: &SqlitePool, params: &UpdateLibrary) -> Result<Library
             .bind(&params.name)
             .bind(type_str)
             .bind(now)
-            .bind(params.id)
+            .bind(params.id.clone())
             .execute(pool)
             .await
             .map_err(|e| ModelError::DatabaseError(e.to_string()))?
@@ -100,7 +102,7 @@ pub async fn update(pool: &SqlitePool, params: &UpdateLibrary) -> Result<Library
         return Err(ModelError::LibraryNotFound(params.id.to_string()));
     }
 
-    find_by_id(pool, params.id).await
+    find_by_id(pool, params.id.clone()).await
 }
 
 /// Delete a library by its id.

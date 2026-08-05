@@ -595,3 +595,91 @@ supplies the external binaries** (ffmpeg/ffprobe):
   distribution.
 
 ---
+
+## ADR-030: UUID identifiers everywhere
+
+All entity ids are **UUID v7 strings** (`TEXT PRIMARY KEY`, RFC 9562),
+generated application-side and bound into every INSERT — SQLite never
+mints ids. Security-sensitive tokens (sessions, share tokens, HLS
+session keys) use **UUID v4** for maximum randomness — they are never
+range-scanned and don't benefit from time-ordering.
+`INTEGER PRIMARY KEY AUTOINCREMENT` is gone from the schema.
+
+### Rationale
+
+1. **No race conditions on id generation.** AUTOINCREMENT relies on the
+   database connection to mint ids; concurrent writers and cache/db
+   splits can collide or corrupt relationships (the downloads table's
+   old `MAX(id)+1` trick was a textbook example). UUIDs are minted
+   client-side, collision-free across processes and restarts.
+2. **Unguessable, non-enumerable ids.** Sequential ids leak library size
+   and enable id-walking attacks on unauthenticated or token-scoped
+   endpoints (guest shares, downloads).
+3. **Pre-alpha timing.** No deployed databases existed, so migrations
+   were rewritten in place (no data-migration burden). This window closes
+   once a release ships.
+4. **B-tree write locality (v7 over v4).** UUID v7 is time-ordered
+   (millisecond timestamp + monotonic counter). In SQLite TEXT PKs, v7
+   appends near the B-tree tail during bulk scanner inserts — reducing
+   page splits and write amplification vs. randomly-distributed v4 PKs.
+   `ORDER BY id` also becomes creation order for free, so "recently
+   added" browsing needs no extra sort column. The v7-created timestamp
+   is not considered sensitive for a personal media server.
+5. **Security tokens stay v4.** Session tokens, share tokens, and HLS
+   session keys are pure-random UUID v4 (`uuid::Uuid::new_v4()`). They
+   are never used as table primary keys in range scans (lookups are
+   always exact-match by token string), so v7's time-ordering gives no
+   benefit. v4's full 122-bit randomness is the right choice for
+   unguessable bearer credentials.
+
+### Decisions
+
+1. **25 id newtypes** (see `domain.rs`), each wrapping `String`,
+   generated via `XxxId::new()` (`uuid::Uuid::now_v7`). `parse_str()`
+   validates **and canonicalizes to hyphenated lowercase** UUID format
+   (`ModelError::InvalidId`, 422 at the API) — input like
+   `urn:uuid:...`, `{braced}`, or simple (no-hyphen) forms is accepted
+   by the uuid crate's parser but is normalized before storage so
+   equality comparisons and foreign-key lookups always match.
+2. **Every repo INSERT binds `XxxId::new()` as `?1`** with `id` in the
+   column list; `RETURNING id` returns the bound value. Tables without
+   an id column (sessions, share_tokens — token PKs; user_libraries —
+   composite PK) are unchanged.
+3. **API surface**: ids serialize as strings. Handlers use
+   `Path(id): Path<String>` + `XxxId::parse_str(&id)?` (validates +
+   canonicalizes — malformed ids get 422, not a misleading 404). DTO
+   id fields are `String`.
+4. **Id newtypes are opaque** (ADR-026): the inner `String` is private;
+   construction is only via `XxxId::new()` or validated `parse_str()`/
+   `FromStr`.
+5. **Newtypes are non-Copy** (they wrap `String`) — reuse sites use
+   `.clone()` or references.
+6. **Ordering**: `ORDER BY <id>` is time-ordered (v7 timestamp +
+   counter). Same-second ties on `created_at DESC, id DESC` (favorites,
+   smart playlists) now list newest-inserted-first within a same-second
+   bucket. Tests still pin timestamp ordering only. `users` lists order
+   by `username` instead of id.
+7. **Cache layout**: trickplay sprite dirs, subtitle cache dirs, and
+   download cache files are keyed by the UUID string (paths are stored
+   in the DB, so serving/cleanup are unaffected).
+8. **v7 vs v4 split**: every **entity id** (25 newtypes in `domain.rs`)
+   uses v7 via `XxxId::new()` → `Uuid::now_v7()`. Security **tokens**
+   (sessions, share tokens, HLS keys) use v4 via bare
+   `Uuid::new_v4().to_string()` — they live in tables without an `id`
+   column (token is the PK), are never foreign-keyed by an entity, and
+   benefit from maximum randomness.
+
+### Implications for future tasks
+
+- New tables MUST use `TEXT PRIMARY KEY` + app-generated UUID v7; never
+  add an AUTOINCREMENT id.
+- Security-sensitive tokens (sessions, share tokens, HLS keys, future
+  bearer credentials) MUST use UUID v4 for maximum randomness.
+- New id fields MUST be newtypes from `domain.rs` (ADR-024) — never bare
+  `String` or `i64`.
+- Do not reintroduce numeric ordering assumptions on ids in tests or
+  queries; order by a real timestamp/name column when ordering matters.
+  `ORDER BY id` is creation order (v7 time-ordering) and may be relied
+  on where that semantic is appropriate.
+
+---

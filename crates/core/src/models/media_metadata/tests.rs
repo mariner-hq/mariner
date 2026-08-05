@@ -1,7 +1,7 @@
 use crate::models::error::ModelError;
 
 use super::*;
-use crate::domain::ItemId;
+use crate::domain::{ItemId, MediaMetadataId};
 use crate::metadata::{ProviderMediaType, ProviderMetadata};
 use crate::models::{
     library, media_item, metadata_override, LibraryType, NewLibrary, NewMediaItem,
@@ -88,7 +88,7 @@ async fn insert_and_find_metadata_by_media_item_id() {
     let _meta = insert(
         &pool,
         &NewMediaMetadata::builder()
-            .media_item_id(item.id)
+            .media_item_id(item.id.clone())
             .title("Original Title".to_owned())
             .year(Some(2020))
             .runtime(Some(7200))
@@ -171,7 +171,7 @@ async fn insert_minimal_fields() {
 async fn find_by_media_item_id_nonexistent_returns_not_found() {
     let pool = test_support::test_pool().await;
 
-    let err = find_by_media_item_id(&pool, ItemId(999))
+    let err = find_by_media_item_id(&pool, ItemId::new())
         .await
         .expect_err("should return error for nonexistent id");
 
@@ -189,7 +189,7 @@ async fn update_changes_title_and_year_and_bumps_updated_at() {
     let original = insert(
         &pool,
         &NewMediaMetadata::builder()
-            .media_item_id(item_id)
+            .media_item_id(item_id.clone())
             .title("Old Title".to_owned())
             .year(Some(2020))
             .runtime(Some(7200))
@@ -261,7 +261,7 @@ async fn update_partial_fields_preserve_unchanged_values() {
     let original = insert(
         &pool,
         &NewMediaMetadata::builder()
-            .media_item_id(item_id)
+            .media_item_id(item_id.clone())
             .title("Original".to_owned())
             .year(Some(1999))
             .runtime(Some(5400))
@@ -351,7 +351,7 @@ async fn update_nonexistent_returns_not_found() {
     let err = update(
         &pool,
         &UpdateMediaMetadata {
-            media_item_id: ItemId(999),
+            media_item_id: ItemId::new(),
             title: "No Title".to_owned(),
             year: None,
             runtime: None,
@@ -382,7 +382,7 @@ async fn insert_with_content_rating_round_trips() {
     let meta = insert(
         &pool,
         &NewMediaMetadata::builder()
-            .media_item_id(item_id)
+            .media_item_id(item_id.clone())
             .title("Rated Movie".to_owned())
             .content_rating(Some("PG-13".to_owned()))
             .created_at(t)
@@ -409,7 +409,7 @@ async fn insert_without_content_rating_stores_null() {
     let meta = insert(
         &pool,
         &NewMediaMetadata::builder()
-            .media_item_id(item_id)
+            .media_item_id(item_id.clone())
             .title("Unrated Movie".to_owned())
             .created_at(t)
             .updated_at(t)
@@ -438,7 +438,7 @@ async fn update_carries_content_rating() {
     let original = insert(
         &pool,
         &NewMediaMetadata::builder()
-            .media_item_id(item_id)
+            .media_item_id(item_id.clone())
             .title("Before".to_owned())
             .created_at(t)
             .updated_at(t)
@@ -451,7 +451,7 @@ async fn update_carries_content_rating() {
     let updated = update(
         &pool,
         &UpdateMediaMetadata {
-            media_item_id: item_id,
+            media_item_id: item_id.clone(),
             title: original.title.clone(),
             year: original.year,
             runtime: original.runtime,
@@ -487,7 +487,7 @@ async fn delete_removes_metadata_then_find_returns_not_found() {
     insert(
         &pool,
         &NewMediaMetadata::builder()
-            .media_item_id(item_id)
+            .media_item_id(item_id.clone())
             .title("To Delete".to_owned())
             .year(None)
             .runtime(None)
@@ -506,7 +506,9 @@ async fn delete_removes_metadata_then_find_returns_not_found() {
     .await
     .expect("insert metadata");
 
-    delete(&pool, item_id).await.expect("delete metadata");
+    delete(&pool, item_id.clone())
+        .await
+        .expect("delete metadata");
 
     let err = find_by_media_item_id(&pool, item_id)
         .await
@@ -546,7 +548,7 @@ async fn upsert_creates_new_row() {
         &pool,
         UpsertMetadata {
             needs_review: false,
-            media_item_id: item_id,
+            media_item_id: item_id.clone(),
             metadata: &metadata,
         },
     )
@@ -589,7 +591,7 @@ async fn upsert_replaces_existing_provider_row() {
         &pool,
         UpsertMetadata {
             needs_review: false,
-            media_item_id: item_id,
+            media_item_id: item_id.clone(),
             metadata: &ProviderMetadata {
                 provider_id: "tmdb-550".to_owned(),
                 title: "Example Title".to_owned(),
@@ -689,7 +691,7 @@ async fn upsert_writes_and_replaces_content_rating() {
         &pool,
         UpsertMetadata {
             needs_review: false,
-            media_item_id: item_id,
+            media_item_id: item_id.clone(),
             metadata: &ProviderMetadata {
                 provider_id: "tmdb-550".to_owned(),
                 title: "Example Title".to_owned(),
@@ -721,7 +723,7 @@ async fn upsert_writes_and_replaces_content_rating() {
         &pool,
         UpsertMetadata {
             needs_review: false,
-            media_item_id: item_id,
+            media_item_id: item_id.clone(),
             metadata: &ProviderMetadata {
                 provider_id: "tmdb-550".to_owned(),
                 title: "Example Title".to_owned(),
@@ -795,7 +797,7 @@ async fn upsert_does_not_touch_existing_overrides() {
         &pool,
         UpsertMetadata {
             needs_review: false,
-            media_item_id: item_id,
+            media_item_id: item_id.clone(),
             metadata: &ProviderMetadata {
                 provider_id: "tmdb-550".to_owned(),
                 title: "Example Title".to_owned(),
@@ -825,7 +827,7 @@ async fn upsert_does_not_touch_existing_overrides() {
     metadata_override::insert(
         &pool,
         &NewMetadataOverride {
-            media_item_id: item_id,
+            media_item_id: item_id.clone(),
             field_name: "title".to_owned(),
             override_value: "User's Custom Title".to_owned(),
             created_at: override_t,
@@ -842,7 +844,7 @@ async fn upsert_does_not_touch_existing_overrides() {
         &pool,
         UpsertMetadata {
             needs_review: false,
-            media_item_id: item_id,
+            media_item_id: item_id.clone(),
             metadata: &ProviderMetadata {
                 provider_id: "tvdb-999".to_owned(),
                 title: "Example Title (Re-fetched)".to_owned(),
@@ -868,7 +870,7 @@ async fn upsert_does_not_touch_existing_overrides() {
     .expect("second upsert should succeed");
 
     // Step 4: Verify the override survived untouched.
-    let overrides = metadata_override::find_by_media_item_id(&pool, item_id)
+    let overrides = metadata_override::find_by_media_item_id(&pool, item_id.clone())
         .await
         .expect("find overrides should succeed");
 
@@ -888,7 +890,7 @@ async fn upsert_does_not_touch_existing_overrides() {
     );
 
     // Also verify the provider row was updated.
-    let meta = find_by_media_item_id(&pool, item_id)
+    let meta = find_by_media_item_id(&pool, item_id.clone())
         .await
         .expect("metadata should exist after re-upsert");
     assert_eq!(
@@ -903,7 +905,7 @@ async fn upsert_does_not_touch_existing_overrides() {
 async fn find_optional_by_media_item_id_returns_none_when_absent() {
     let pool = test_support::test_pool().await;
 
-    let result = find_optional_by_media_item_id(&pool, ItemId(999))
+    let result = find_optional_by_media_item_id(&pool, ItemId::new())
         .await
         .expect("find_optional should not error on absent id");
 
@@ -919,7 +921,7 @@ async fn find_optional_by_media_item_id_returns_some_when_present() {
     insert(
         &pool,
         &NewMediaMetadata::builder()
-            .media_item_id(item_id)
+            .media_item_id(item_id.clone())
             .title("Found".to_owned())
             .year(None)
             .runtime(None)
@@ -951,7 +953,7 @@ async fn delete_nonexistent_returns_ok() {
     let pool = test_support::test_pool().await;
 
     // Should not error even though no row exists.
-    delete(&pool, ItemId(999))
+    delete(&pool, ItemId::new())
         .await
         .expect("delete on nonexistent id should return Ok");
 }
@@ -963,8 +965,9 @@ async fn delete_nonexistent_returns_ok() {
 #[test]
 fn new_media_metadata_builder_builds_valid_value() {
     let t = test_support::now_secs();
+    let item_id = ItemId::new();
     let meta = NewMediaMetadata::builder()
-        .media_item_id(ItemId(1))
+        .media_item_id(item_id.clone())
         .title("Example Title")
         .year(Some(2010))
         .runtime(Some(148))
@@ -975,7 +978,7 @@ fn new_media_metadata_builder_builds_valid_value() {
         .build()
         .expect("valid metadata");
 
-    assert_eq!(meta.media_item_id(), ItemId(1));
+    assert_eq!(meta.media_item_id(), item_id);
     assert_eq!(meta.title(), "Example Title");
     assert_eq!(meta.year(), Some(2010));
     assert_eq!(meta.runtime(), Some(148));
@@ -990,7 +993,7 @@ fn new_media_metadata_builder_builds_valid_value() {
 fn new_media_metadata_builder_rejects_empty_title() {
     let t = test_support::now_secs();
     let err = NewMediaMetadata::builder()
-        .media_item_id(ItemId(1))
+        .media_item_id(ItemId::new())
         .title("")
         .created_at(t)
         .updated_at(t)
@@ -1003,8 +1006,8 @@ fn new_media_metadata_builder_rejects_empty_title() {
 fn media_metadata_builder_builds_valid_row() {
     let t = test_support::now_secs();
     let meta = MediaMetadata::builder()
-        .id(1)
-        .media_item_id(ItemId(1))
+        .id(MediaMetadataId::new())
+        .media_item_id(ItemId::new())
         .title("Example Title")
         .year(Some(2010))
         .poster_url(Some("http://example.com/p.jpg".to_owned()))

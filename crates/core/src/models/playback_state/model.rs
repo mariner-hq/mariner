@@ -1,7 +1,7 @@
 //! Data types for playback resume state (ADR-023: this module holds types
 //! only; the repository lives in the sibling [`repo`] module).
 
-use crate::domain::{ItemId, UserId};
+use crate::domain::{ItemId, PlaybackStateId, UserId};
 
 /// One resume row per (user, media item) pair — MAR-025.
 ///
@@ -10,7 +10,7 @@ use crate::domain::{ItemId, UserId};
 /// keys cascade on delete (same reasoning as MAR-022's favorites).
 #[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
 pub struct PlaybackState {
-    pub id: i64,
+    pub id: PlaybackStateId,
     pub user_id: UserId,
     pub media_item_id: ItemId,
     /// Resume position in seconds, fractional.

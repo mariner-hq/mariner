@@ -6,7 +6,7 @@
 //! items. Both use the same `media_item_id`-level convention as genres
 //! (MAR-019).
 
-use crate::domain::{ItemId, PersonId};
+use crate::domain::{ItemId, MediaItemCastId, MediaItemCrewId, PersonId};
 
 // ---------------------------------------------------------------------------
 // People
@@ -40,7 +40,7 @@ pub struct NewPerson {
 /// A join-row linking a media item to an actor via a cast role.
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
 pub struct MediaItemCast {
-    pub id: i64,
+    pub id: MediaItemCastId,
     pub media_item_id: ItemId,
     pub person_id: PersonId,
     pub character_name: Option<String>,
@@ -65,7 +65,7 @@ pub struct NewMediaItemCast {
 /// A join-row linking a media item to a crew member.
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
 pub struct MediaItemCrew {
-    pub id: i64,
+    pub id: MediaItemCrewId,
     pub media_item_id: ItemId,
     pub person_id: PersonId,
     pub job: String,
@@ -100,7 +100,7 @@ pub struct UncreditCrewParams<'a> {
 /// A cast row joined with the person's name for embedding in item responses.
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct CastWithPerson {
-    pub id: i64,
+    pub id: MediaItemCastId,
     pub media_item_id: ItemId,
     pub person_id: PersonId,
     pub name: String,
@@ -113,7 +113,7 @@ pub struct CastWithPerson {
 /// A crew row joined with the person's name for embedding in item responses.
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct CrewWithPerson {
-    pub id: i64,
+    pub id: MediaItemCrewId,
     pub media_item_id: ItemId,
     pub person_id: PersonId,
     pub name: String,

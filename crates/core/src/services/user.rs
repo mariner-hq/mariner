@@ -187,34 +187,32 @@ impl UserService {
         const DUMMY_HASH: &str =
             "$argon2id$v=19$m=65536,t=3,p=4$MDAwMDAwMDAwMDAwMDAwMA$MDAwMDAwMDAwMDAwMDAwMA";
 
-        let (user_found, user) = match user::find_by_username(&self.pool, username).await {
-            Ok(u) => (true, Some(u)),
-            Err(ModelError::UserNotFound(_)) => (false, None),
+        let user = match user::find_by_username(&self.pool, username).await {
+            Ok(u) => Some(u),
+            Err(ModelError::UserNotFound(_)) => None,
             Err(e) => return Err(e.into()),
         };
 
         // OIDC-only accounts have an empty password_hash — reject them
         // with InvalidCredentials rather than letting PasswordHash::new("")
         // fail with a 500.
-        if user_found && user.as_ref().is_some_and(|u| u.password_hash.is_empty()) {
+        if user.as_ref().is_some_and(|u| u.password_hash.is_empty()) {
             return Err(ServiceError::Repository(ModelError::InvalidCredentials));
         }
 
         // Always run Argon2id verification — against the real hash if the
         // user was found, or against a dummy hash if not. Both paths take
         // the same wall-clock time, closing the timing side-channel.
-        let hash = if user_found {
-            user.as_ref().unwrap().password_hash.as_str()
-        } else {
-            DUMMY_HASH
+        let hash = match user.as_ref() {
+            Some(u) => u.password_hash.as_str(),
+            None => DUMMY_HASH,
         };
 
         let valid = Self::verify_password(password, hash)?;
-        if !valid || !user_found {
-            return Err(ServiceError::Repository(ModelError::InvalidCredentials));
+        match user {
+            Some(u) if valid => Ok(u),
+            _ => Err(ServiceError::Repository(ModelError::InvalidCredentials)),
         }
-
-        Ok(user.unwrap())
     }
 
     // ------------------------------------------------------------------
@@ -282,8 +280,8 @@ impl UserService {
     pub async fn delete_user(&self, id: UserId) -> Result<(), ServiceError> {
         // Verify the user exists before deleting (UserNotFound is a better
         // error than a FK constraint failure).
-        user::find_by_id(&self.pool, id).await?;
-        user::delete(&self.pool, id).await?;
+        user::find_by_id(&self.pool, id.clone()).await?;
+        user::delete(&self.pool, id.clone()).await?;
 
         tracing::info!(user_id = %id, "user account deleted");
         Ok(())
@@ -313,7 +311,7 @@ impl UserService {
     ) -> Result<User, ServiceError> {
         // Verify the user exists before writing (UserNotFound is a better
         // error than an UPDATE affecting zero rows).
-        user::find_by_id(&self.pool, id).await?;
+        user::find_by_id(&self.pool, id.clone()).await?;
 
         let max_content_rating = match max_content_rating {
             Some(raw) => {
@@ -353,7 +351,7 @@ impl UserService {
         let user = user::update(
             &self.pool,
             &UpdateUser {
-                id,
+                id: id.clone(),
                 display_name: display_name.map(str::to_owned),
                 is_admin,
                 max_content_rating,
@@ -377,7 +375,7 @@ impl UserService {
     /// configured (the caller distinguishes via `user.pin_hash`).
     pub async fn verify_pin(&self, user: &User, pin: &str) -> Result<PinCheck, ServiceError> {
         let now = util::now_secs()?;
-        let fresh = user::find_by_id(&self.pool, user.id).await?;
+        let fresh = user::find_by_id(&self.pool, user.id.clone()).await?;
 
         if let Some(until) = fresh.pin_locked_until {
             if until > now {
@@ -386,7 +384,7 @@ impl UserService {
                 });
             }
             // Lock expired — clear it and start a fresh attempt window.
-            user::clear_pin_failures(&self.pool, fresh.id).await?;
+            user::clear_pin_failures(&self.pool, fresh.id.clone()).await?;
         }
 
         let Some(hash) = fresh.pin_hash.as_deref() else {
@@ -394,11 +392,11 @@ impl UserService {
         };
 
         if Self::verify_password(pin, hash)? {
-            user::clear_pin_failures(&self.pool, fresh.id).await?;
+            user::clear_pin_failures(&self.pool, fresh.id.clone()).await?;
             return Ok(PinCheck::Valid);
         }
 
-        let attempts = user::record_pin_failure(&self.pool, fresh.id).await?;
+        let attempts = user::record_pin_failure(&self.pool, fresh.id.clone()).await?;
         if attempts >= MAX_PIN_ATTEMPTS {
             user::set_pin_locked(&self.pool, fresh.id, Some(now + self.pin_lockout_seconds))
                 .await?;
@@ -420,7 +418,7 @@ impl UserService {
         library_id: LibraryId,
     ) -> Result<(), ServiceError> {
         // Verify the user exists.
-        user::find_by_id(&self.pool, user_id).await?;
+        user::find_by_id(&self.pool, user_id.clone()).await?;
         Ok(user_library::grant(&self.pool, user_id, library_id).await?)
     }
 
@@ -439,7 +437,7 @@ impl UserService {
         user_id: UserId,
         library_ids: &[LibraryId],
     ) -> Result<(), ServiceError> {
-        user::find_by_id(&self.pool, user_id).await?;
+        user::find_by_id(&self.pool, user_id.clone()).await?;
         Ok(user_library::set_libraries(&self.pool, user_id, library_ids).await?)
     }
 
@@ -679,7 +677,7 @@ mod tests {
         .await
         .expect("insert library");
 
-        svc.grant_library(user.id, lib.id)
+        svc.grant_library(user.id.clone(), lib.id.clone())
             .await
             .expect("grant library");
 
@@ -710,9 +708,13 @@ mod tests {
         .await
         .expect("insert library");
 
-        svc.grant_library(user.id, lib.id).await.expect("grant");
+        svc.grant_library(user.id.clone(), lib.id.clone())
+            .await
+            .expect("grant");
 
-        svc.revoke_library(user.id, lib.id).await.expect("revoke");
+        svc.revoke_library(user.id.clone(), lib.id.clone())
+            .await
+            .expect("revoke");
 
         let libs = svc.user_libraries(user.id).await.expect("list");
         assert!(libs.is_empty(), "library access should be revoked");
@@ -730,7 +732,7 @@ mod tests {
             .await
             .expect("create user");
 
-        svc.delete_user(user.id).await.expect("delete user");
+        svc.delete_user(user.id.clone()).await.expect("delete user");
 
         let err = svc
             .find_by_id(user.id)
@@ -760,7 +762,7 @@ mod tests {
             .expect("create kid");
 
         let updated = svc
-            .update_user(user.id, None, false, Some("PG-13"), Some("1234"))
+            .update_user(user.id.clone(), None, false, Some("PG-13"), Some("1234"))
             .await
             .expect("update should succeed");
 
@@ -794,7 +796,7 @@ mod tests {
             .await
             .expect("create kid");
 
-        svc.update_user(user.id, None, false, Some("PG"), Some("1234"))
+        svc.update_user(user.id.clone(), None, false, Some("PG"), Some("1234"))
             .await
             .expect("set restriction");
 
@@ -850,7 +852,7 @@ mod tests {
 
         for bad in ["123", "123456789", "12ab", ""] {
             let err = svc
-                .update_user(user.id, None, false, None, Some(bad))
+                .update_user(user.id.clone(), None, false, None, Some(bad))
                 .await
                 .expect_err("invalid pin should be rejected");
             assert!(
@@ -870,7 +872,7 @@ mod tests {
         let svc = UserService::new(pool);
 
         let err = svc
-            .update_user(crate::domain::UserId(99999), None, false, None, None)
+            .update_user(UserId::new(), None, false, None, None)
             .await
             .expect_err("should fail");
         assert!(matches!(
@@ -891,7 +893,7 @@ mod tests {
             .create_user("kid", "kidpass1", None, false)
             .await
             .expect("create kid");
-        svc.update_user(user.id, None, false, Some("PG"), Some("4321"))
+        svc.update_user(user.id.clone(), None, false, Some("PG"), Some("4321"))
             .await
             .expect("set pin");
         let fetched = svc.find_by_id(user.id).await.expect("fetch");
@@ -937,7 +939,7 @@ mod tests {
             .create_user("kid", "kidpass1", None, false)
             .await
             .expect("create kid");
-        svc.update_user(user.id, None, false, Some("PG"), Some("1234"))
+        svc.update_user(user.id.clone(), None, false, Some("PG"), Some("1234"))
             .await
             .expect("set pin");
         let fetched = svc.find_by_id(user.id).await.expect("fetch");
@@ -981,10 +983,10 @@ mod tests {
             .create_user("kid", "kidpass1", None, false)
             .await
             .expect("create kid");
-        svc.update_user(user.id, None, false, Some("PG"), Some("1234"))
+        svc.update_user(user.id.clone(), None, false, Some("PG"), Some("1234"))
             .await
             .expect("set pin");
-        let fetched = svc.find_by_id(user.id).await.expect("fetch");
+        let fetched = svc.find_by_id(user.id.clone()).await.expect("fetch");
 
         // Two wrong attempts, then a correct one — the counter must reset.
         assert_eq!(
@@ -1023,7 +1025,7 @@ mod tests {
             .create_user("kid", "kidpass1", None, false)
             .await
             .expect("create kid");
-        svc.update_user(user.id, None, false, Some("PG"), Some("1234"))
+        svc.update_user(user.id.clone(), None, false, Some("PG"), Some("1234"))
             .await
             .expect("set pin");
         let fetched = svc.find_by_id(user.id).await.expect("fetch");

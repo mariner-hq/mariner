@@ -197,7 +197,10 @@ mod tests {
             .await
             .expect("register admin");
 
-        let token = auth.create_session(user.id).await.expect("create session");
+        let token = auth
+            .create_session(user.id.clone())
+            .await
+            .expect("create session");
 
         let validated = auth
             .validate_session(&token)
@@ -263,7 +266,10 @@ mod tests {
             .register_first_admin("pinuser", "hunter22", None)
             .await
             .expect("register");
-        let token = auth.create_session(user.id).await.expect("create session");
+        let token = auth
+            .create_session(user.id.clone())
+            .await
+            .expect("create session");
 
         // No override before PIN entry.
         let before = auth.validate_session(&token).await.expect("validate");
@@ -328,7 +334,7 @@ mod tests {
             &pool,
             &NewSession {
                 token: expired_token.clone(),
-                user_id: user.id,
+                user_id: user.id.clone(),
                 created_at: t - 7200,
                 expires_at: t - 1,
             },

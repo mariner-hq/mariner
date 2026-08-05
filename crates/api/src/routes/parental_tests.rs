@@ -49,7 +49,7 @@ async fn seed_item(
     library_id: LibraryId,
     path: &str,
     rating: Option<&str>,
-) -> i64 {
+) -> String {
     let t = now_secs();
     let item = media_item::insert(
         pool,
@@ -73,7 +73,7 @@ async fn seed_item(
     media_metadata::insert(
         pool,
         &NewMediaMetadata::builder()
-            .media_item_id(item.id)
+            .media_item_id(item.id.clone())
             .title(path.to_owned())
             .year(None)
             .runtime(None)
@@ -93,14 +93,14 @@ async fn seed_item(
     .await
     .expect("seed metadata");
 
-    item.id.as_i64()
+    item.id.to_string()
 }
 
 /// Create the fixture: an admin, a restricted kid (max "PG-13", PIN "1234"),
 /// and a library with three items — a G-rated movie, an R-rated movie
 /// (restricted, backed by a real temp file so streaming works once allowed),
 /// and an unrated movie (no rating data to enforce).
-async fn restricted_fixture() -> (AppState, String, String, i64, LibraryId) {
+async fn restricted_fixture() -> (AppState, String, String, String, LibraryId) {
     let pool = test_pool().await;
     let state = AppState::new(pool.clone(), None);
 
@@ -125,7 +125,7 @@ async fn restricted_fixture() -> (AppState, String, String, i64, LibraryId) {
     // is covered by `admin_can_set_restriction_via_users_endpoint`).
     state
         .user_service
-        .update_user(kid.id, None, false, Some("PG-13"), Some("1234"))
+        .update_user(kid.id.clone(), None, false, Some("PG-13"), Some("1234"))
         .await
         .expect("set restriction + pin");
 
@@ -136,9 +136,9 @@ async fn restricted_fixture() -> (AppState, String, String, i64, LibraryId) {
         .expect("kid session");
 
     let library = seed_library(&pool).await;
-    let _g = seed_item(&pool, library.id, "/movies/g_rated.mkv", Some("G")).await;
-    let restricted = seed_item(&pool, library.id, "/movies/r_rated.mkv", Some("R")).await;
-    let _unrated = seed_item(&pool, library.id, "/movies/unrated.mkv", None).await;
+    let _g = seed_item(&pool, library.id.clone(), "/movies/g_rated.mkv", Some("G")).await;
+    let restricted = seed_item(&pool, library.id.clone(), "/movies/r_rated.mkv", Some("R")).await;
+    let _unrated = seed_item(&pool, library.id.clone(), "/movies/unrated.mkv", None).await;
 
     (state, admin_token, kid_token, restricted, library.id)
 }
@@ -150,12 +150,12 @@ async fn body_json(res: axum::response::Response) -> Value {
 }
 
 /// The ids returned by a paginated `/items`-style response.
-fn item_ids(body: &Value) -> Vec<i64> {
+fn item_ids(body: &Value) -> Vec<String> {
     body["items"]
         .as_array()
         .expect("items array")
         .iter()
-        .map(|item| item["id"].as_i64().expect("item id"))
+        .map(|item| item["id"].as_str().expect("item id").to_owned())
         .collect()
 }
 
@@ -201,12 +201,12 @@ async fn login(app: &axum::Router, username: &str, password: &str) -> String {
 }
 
 /// The item ids returned by a library-items browse for `token`.
-async fn browse_library(app: &axum::Router, token: &str, library_id: LibraryId) -> Vec<i64> {
+async fn browse_library(app: &axum::Router, token: &str, library_id: LibraryId) -> Vec<String> {
     let res = app
         .clone()
         .oneshot(request(
             "GET",
-            &format!("/api/v1/libraries/{}/items", library_id.as_i64()),
+            &format!("/api/v1/libraries/{}/items", library_id),
             token,
         ))
         .await
@@ -299,7 +299,10 @@ async fn restricted_item_absent_from_browse_search_and_playlist_results() {
         .await
         .unwrap();
     assert_eq!(res.status(), StatusCode::CREATED);
-    let playlist_id = body_json(res).await["id"].as_i64().expect("playlist id");
+    let playlist_id = body_json(res).await["id"]
+        .as_str()
+        .expect("playlist id")
+        .to_owned();
 
     let res = app
         .clone()
@@ -347,7 +350,7 @@ async fn correct_pin_lifts_restriction_for_the_session() {
     let app = app(state);
 
     // Before the PIN: restricted.
-    let ids = browse_library(&app, &kid_token, library_id).await;
+    let ids = browse_library(&app, &kid_token, library_id.clone()).await;
     assert!(!ids.contains(&restricted_id));
 
     // Wrong PIN: 401, restriction stays.
@@ -362,7 +365,7 @@ async fn correct_pin_lifts_restriction_for_the_session() {
         .await
         .unwrap();
     assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
-    let ids = browse_library(&app, &kid_token, library_id).await;
+    let ids = browse_library(&app, &kid_token, library_id.clone()).await;
     assert!(
         !ids.contains(&restricted_id),
         "wrong PIN must not lift the restriction"
@@ -413,7 +416,7 @@ async fn restriction_returns_on_a_new_session_after_override() {
     assert_eq!(res.status(), StatusCode::OK);
 
     // Session 1: restriction lifted.
-    let ids = browse_library(&app, &token, library_id).await;
+    let ids = browse_library(&app, &token, library_id.clone()).await;
     assert!(ids.contains(&restricted_id), "override should be active");
 
     // Session 2 (fresh login): the restriction is back — the override is
@@ -447,7 +450,7 @@ async fn pin_override_rejected_when_account_unrestricted_or_pin_unset() {
         .expect("create kid");
     let kid_token = state
         .auth_service
-        .create_session(kid.id)
+        .create_session(kid.id.clone())
         .await
         .expect("kid session");
 
@@ -513,7 +516,7 @@ async fn admin_can_set_restriction_via_users_endpoint() {
         .clone()
         .oneshot(request_json(
             "PUT",
-            &format!("/api/v1/users/{}", kid.id.as_i64()),
+            &format!("/api/v1/users/{}", kid.id),
             &admin_token,
             json!({
                 "display_name": "Little One",
@@ -534,7 +537,7 @@ async fn admin_can_set_restriction_via_users_endpoint() {
         .clone()
         .oneshot(request_json(
             "PUT",
-            &format!("/api/v1/users/{}", kid.id.as_i64()),
+            &format!("/api/v1/users/{}", kid.id),
             &admin_token,
             json!({
                 "display_name": null,
@@ -551,7 +554,7 @@ async fn admin_can_set_restriction_via_users_endpoint() {
         .clone()
         .oneshot(request_json(
             "PUT",
-            &format!("/api/v1/users/{}", kid.id.as_i64()),
+            &format!("/api/v1/users/{}", kid.id),
             &admin_token,
             json!({
                 "display_name": null,
@@ -570,7 +573,7 @@ async fn admin_can_set_restriction_via_users_endpoint() {
         .clone()
         .oneshot(request_json(
             "PUT",
-            &format!("/api/v1/users/{}", kid.id.as_i64()),
+            &format!("/api/v1/users/{}", kid.id),
             &kid_token,
             json!({
                 "display_name": null,
@@ -591,7 +594,7 @@ async fn admin_can_set_restriction_via_users_endpoint() {
 /// Fixture for the streaming test: a restricted kid, a real media file on
 /// disk, and an R-rated item pointing at it. The tempdir is leaked so the
 /// file survives for the whole test process.
-async fn streaming_fixture() -> (AppState, String, i64) {
+async fn streaming_fixture() -> (AppState, String, String) {
     let pool = test_pool().await;
     let state = AppState::new(pool.clone(), None);
 
@@ -613,7 +616,7 @@ async fn streaming_fixture() -> (AppState, String, i64) {
         .expect("create kid");
     state
         .user_service
-        .update_user(kid.id, None, false, Some("PG-13"), Some("1234"))
+        .update_user(kid.id.clone(), None, false, Some("PG-13"), Some("1234"))
         .await
         .expect("set restriction + pin");
     let kid_token = state
@@ -770,12 +773,13 @@ async fn restricted_item_playback_state_is_blocked() {
 // ---------------------------------------------------------------------------
 
 /// The id of the fixture's non-restricted (G-rated) item.
-fn allowed_item_id(items: &[mariner_core::models::MediaItem], restricted_id: i64) -> ItemId {
+fn allowed_item_id(items: &[mariner_core::models::MediaItem], restricted_id: String) -> ItemId {
     items
         .iter()
-        .find(|i| i.id.as_i64() != restricted_id)
+        .find(|i| i.id.as_str() != restricted_id)
         .expect("allowed item")
         .id
+        .clone()
 }
 
 #[tokio::test]
@@ -792,19 +796,25 @@ async fn continue_watching_excludes_restricted_items() {
         &media_item::find_by_library_id(&pool, library_id)
             .await
             .expect("items"),
-        restricted_id,
+        restricted_id.clone(),
     );
 
     // Seed in-progress rows for the kid on both items (direct service calls
     // with no restriction — seeding, not use).
     state
         .playback_service
-        .update_position(kid.id, ItemId(restricted_id), 100.0, 1000.0, None)
+        .update_position(
+            kid.id.clone(),
+            ItemId::parse_str(&restricted_id).unwrap(),
+            100.0,
+            1000.0,
+            None,
+        )
         .await
         .expect("seed restricted row");
     state
         .playback_service
-        .update_position(kid.id, allowed, 200.0, 1000.0, None)
+        .update_position(kid.id, allowed.clone(), 200.0, 1000.0, None)
         .await
         .expect("seed allowed row");
 
@@ -818,13 +828,13 @@ async fn continue_watching_excludes_restricted_items() {
         .unwrap();
     assert_eq!(res.status(), StatusCode::OK);
     let body = body_json(res).await;
-    let ids: Vec<i64> = body
+    let ids: Vec<String> = body
         .as_array()
         .expect("continue-watching returns a bare array")
         .iter()
-        .map(|i| i["id"].as_i64().expect("item id"))
+        .map(|i| i["id"].as_str().expect("item id").to_owned())
         .collect();
-    assert!(ids.contains(&allowed.as_i64()));
+    assert!(ids.contains(&allowed.to_string()));
     assert!(
         !ids.contains(&restricted_id),
         "restricted item must not appear in continue-watching: {ids:?}"
@@ -848,12 +858,12 @@ async fn continue_watching_excludes_restricted_items() {
         .oneshot(request("GET", "/api/v1/continue-watching", &kid_token))
         .await
         .unwrap();
-    let ids: Vec<i64> = body_json(res)
+    let ids: Vec<String> = body_json(res)
         .await
         .as_array()
         .expect("array")
         .iter()
-        .map(|i| i["id"].as_i64().expect("item id"))
+        .map(|i| i["id"].as_str().expect("item id").to_owned())
         .collect();
     assert!(
         ids.contains(&restricted_id),
@@ -883,7 +893,7 @@ async fn next_up_suppresses_restricted_episode() {
         .expect("create kid");
     state
         .user_service
-        .update_user(kid.id, None, false, Some("PG-13"), Some("1234"))
+        .update_user(kid.id.clone(), None, false, Some("PG-13"), Some("1234"))
         .await
         .expect("set restriction");
     let kid_token = state
@@ -907,7 +917,7 @@ async fn next_up_suppresses_restricted_episode() {
     let show = tv_show::insert(
         &pool,
         &NewTvShow {
-            library_id: lib.id,
+            library_id: lib.id.clone(),
             title: "Show".to_owned(),
             provider_id: None,
             provider: None,
@@ -934,11 +944,11 @@ async fn next_up_suppresses_restricted_episode() {
     let e1 = media_item::insert(
         &pool,
         &NewMediaItem::builder()
-            .library_id(lib.id)
+            .library_id(lib.id.clone())
             .path("/tv/show/s01e01.mkv".to_owned())
             .size(1024)
             .mtime(t)
-            .season_id(Some(season.id))
+            .season_id(Some(season.id.clone()))
             .episode_number(Some(1))
             .album_id(None)
             .track_number(None)
@@ -952,11 +962,11 @@ async fn next_up_suppresses_restricted_episode() {
     let e2 = media_item::insert(
         &pool,
         &NewMediaItem::builder()
-            .library_id(lib.id)
+            .library_id(lib.id.clone())
             .path("/tv/show/s01e02.mkv".to_owned())
             .size(1024)
             .mtime(t)
-            .season_id(Some(season.id))
+            .season_id(Some(season.id.clone()))
             .episode_number(Some(2))
             .album_id(None)
             .track_number(None)
@@ -968,7 +978,10 @@ async fn next_up_suppresses_restricted_episode() {
     .await
     .expect("seed e2");
 
-    for (item_id, title, rating) in [(e1.id, "S01E01", Some("PG")), (e2.id, "S01E02", Some("R"))] {
+    for (item_id, title, rating) in [
+        (e1.id.clone(), "S01E01", Some("PG")),
+        (e2.id.clone(), "S01E02", Some("R")),
+    ] {
         media_metadata::insert(
             &pool,
             &NewMediaMetadata::builder()
@@ -992,7 +1005,7 @@ async fn next_up_suppresses_restricted_episode() {
         .clone()
         .oneshot(request(
             "GET",
-            &format!("/api/v1/items/{}/next-up", e1.id.as_i64()),
+            &format!("/api/v1/items/{}/next-up", e1.id),
             &kid_token,
         ))
         .await
@@ -1004,14 +1017,14 @@ async fn next_up_suppresses_restricted_episode() {
         .clone()
         .oneshot(request(
             "GET",
-            &format!("/api/v1/items/{}/next-up", e1.id.as_i64()),
+            &format!("/api/v1/items/{}/next-up", e1.id),
             &admin_token,
         ))
         .await
         .unwrap();
     assert_eq!(res.status(), StatusCode::OK);
     let body = body_json(res).await;
-    assert_eq!(body["id"], e2.id.as_i64());
+    assert_eq!(body["id"], e2.id.to_string());
 }
 
 #[tokio::test]
@@ -1022,7 +1035,7 @@ async fn collection_items_exclude_restricted_items() {
         &media_item::find_by_library_id(&pool, library_id)
             .await
             .expect("items"),
-        restricted_id,
+        restricted_id.clone(),
     );
 
     let collection = state
@@ -1032,12 +1045,17 @@ async fn collection_items_exclude_restricted_items() {
         .expect("create collection");
     state
         .collection_service
-        .add_item(collection.id, allowed, None, None)
+        .add_item(collection.id.clone(), allowed.clone(), None, None)
         .await
         .expect("add allowed");
     state
         .collection_service
-        .add_item(collection.id, ItemId(restricted_id), None, None)
+        .add_item(
+            collection.id.clone(),
+            ItemId::parse_str(&restricted_id).unwrap(),
+            None,
+            None,
+        )
         .await
         .expect("add restricted");
 
@@ -1046,13 +1064,13 @@ async fn collection_items_exclude_restricted_items() {
         .clone()
         .oneshot(request(
             "GET",
-            &format!("/api/v1/collections/{}/items", collection.id.as_i64()),
+            &format!("/api/v1/collections/{}/items", collection.id),
             &kid_token,
         ))
         .await
         .unwrap();
     let ids = item_ids(&body_json(res).await);
-    assert!(ids.contains(&allowed.as_i64()));
+    assert!(ids.contains(&allowed.to_string()));
     assert!(
         !ids.contains(&restricted_id),
         "restricted item must be absent from collection items: {ids:?}"
@@ -1067,17 +1085,17 @@ async fn favorites_exclude_restricted_items() {
         &media_item::find_by_library_id(&pool, library_id)
             .await
             .expect("items"),
-        restricted_id,
+        restricted_id.clone(),
     );
 
     state
         .favorite_service
-        .add(allowed, None)
+        .add(allowed.clone(), None)
         .await
         .expect("favorite allowed");
     state
         .favorite_service
-        .add(ItemId(restricted_id), None)
+        .add(ItemId::parse_str(&restricted_id).unwrap(), None)
         .await
         .expect("favorite restricted");
 
@@ -1088,7 +1106,7 @@ async fn favorites_exclude_restricted_items() {
         .await
         .unwrap();
     let ids = item_ids(&body_json(res).await);
-    assert!(ids.contains(&allowed.as_i64()));
+    assert!(ids.contains(&allowed.to_string()));
     assert!(
         !ids.contains(&restricted_id),
         "restricted item must be absent from favorites: {ids:?}"
@@ -1175,7 +1193,7 @@ async fn membership_endpoints_cannot_enumerate_restricted_items() {
         .clone()
         .oneshot(request_json(
             "POST",
-            &format!("/api/v1/collections/{}/items", collection.id.as_i64()),
+            &format!("/api/v1/collections/{}/items", collection.id),
             &kid_token,
             json!({"media_item_id": restricted_id}),
         ))

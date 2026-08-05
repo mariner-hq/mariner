@@ -39,7 +39,7 @@ async fn setup(pool: &sqlx::SqlitePool) -> (crate::domain::UserId, LibraryId, It
     let item = media_item::insert(
         pool,
         &NewMediaItem::builder()
-            .library_id(lib.id)
+            .library_id(lib.id.clone())
             .path("/media/shared.mp4".to_owned())
             .size(1024)
             .mtime(t)
@@ -71,9 +71,9 @@ async fn insert_and_find_round_trips() {
     let pool = test_support::test_pool().await;
     let (user_id, lib_id, _) = setup(&pool).await;
 
-    let mut new = new_token(user_id);
+    let mut new = new_token(user_id.clone());
     new.scope = ShareScope::Library;
-    new.library_id = Some(lib_id);
+    new.library_id = Some(lib_id.clone());
 
     let inserted = insert(&pool, &new).await.expect("insert token");
     assert_eq!(inserted.token, new.token);
@@ -96,9 +96,9 @@ async fn item_token_round_trips_with_item_scope() {
     let pool = test_support::test_pool().await;
     let (user_id, _, item_id) = setup(&pool).await;
 
-    let mut new = new_token(user_id);
+    let mut new = new_token(user_id.clone());
     new.scope = ShareScope::Item;
-    new.item_id = Some(item_id);
+    new.item_id = Some(item_id.clone());
 
     let inserted = insert(&pool, &new).await.expect("insert item token");
     assert_eq!(inserted.scope, ShareScope::Item);
@@ -135,11 +135,11 @@ async fn list_by_creator_returns_only_own_tokens_newest_first() {
     .expect("insert other admin");
 
     // Two tokens for our admin — the second created later.
-    let mut older = new_token(user_id);
-    older.library_id = Some(lib_id);
+    let mut older = new_token(user_id.clone());
+    older.library_id = Some(lib_id.clone());
     older.created_at -= 100;
-    let mut newer = new_token(user_id);
-    newer.library_id = Some(lib_id);
+    let mut newer = new_token(user_id.clone());
+    newer.library_id = Some(lib_id.clone());
 
     insert(&pool, &older).await.expect("insert older");
     insert(&pool, &newer).await.expect("insert newer");

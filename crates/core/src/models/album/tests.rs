@@ -1,4 +1,5 @@
 use crate::models::error::ModelError;
+use uuid::Uuid;
 
 use super::*;
 use crate::domain::{AlbumId, ArtistId};
@@ -36,7 +37,7 @@ async fn insert_and_query_album() {
     let album = insert_via_pool(
         &pool,
         &NewAlbum::builder()
-            .artist_id(artist_id)
+            .artist_id(artist_id.clone())
             .title("OK Computer")
             .year(Some(1997))
             .provider_id(Some("mb-456".to_owned()))
@@ -51,9 +52,11 @@ async fn insert_and_query_album() {
     assert_eq!(album.artist_id, artist_id);
     assert_eq!(album.title, "OK Computer");
     assert_eq!(album.year, Some(1997));
-    assert!(album.id > AlbumId(0));
+    assert!(Uuid::parse_str(album.id.as_str()).is_ok());
 
-    let found = find_by_id(&pool, album.id).await.expect("find_by_id");
+    let found = find_by_id(&pool, album.id.clone())
+        .await
+        .expect("find_by_id");
     assert_eq!(found.id, album.id);
     assert_eq!(found.title, "OK Computer");
 }
@@ -62,12 +65,13 @@ async fn insert_and_query_album() {
 async fn find_by_id_returns_not_found_for_nonexistent_id() {
     let pool = test_support::test_pool().await;
 
-    let err = find_by_id(&pool, AlbumId(9999))
+    let missing = AlbumId::new();
+    let err = find_by_id(&pool, missing.clone())
         .await
         .expect_err("should fail");
     assert!(
-        matches!(&err, ModelError::AlbumNotFound(id) if id == "9999"),
-        "expected AlbumNotFound(\"9999\"), got: {err}"
+        matches!(&err, ModelError::AlbumNotFound(id) if id == &missing.to_string()),
+        "expected AlbumNotFound, got: {err}"
     );
 }
 
@@ -80,7 +84,7 @@ async fn find_by_artist_id_returns_albums_ordered() {
     insert_via_pool(
         &pool,
         &NewAlbum::builder()
-            .artist_id(artist_id)
+            .artist_id(artist_id.clone())
             .title("In Rainbows")
             .year(Some(2007))
             .provider_id(None)
@@ -95,7 +99,7 @@ async fn find_by_artist_id_returns_albums_ordered() {
     insert_via_pool(
         &pool,
         &NewAlbum::builder()
-            .artist_id(artist_id)
+            .artist_id(artist_id.clone())
             .title("Kid A")
             .year(Some(2000))
             .provider_id(None)
@@ -147,7 +151,7 @@ async fn delete_album_succeeds_when_no_media_items() {
     .await
     .expect("insert album");
 
-    delete(&pool, album.id)
+    delete(&pool, album.id.clone())
         .await
         .expect("delete should succeed");
 
@@ -160,7 +164,7 @@ async fn delete_album_succeeds_when_no_media_items() {
 #[tokio::test]
 async fn delete_nonexistent_album_is_noop() {
     let pool = test_support::test_pool().await;
-    delete(&pool, AlbumId(9999))
+    delete(&pool, AlbumId::new())
         .await
         .expect("delete of missing id should be Ok");
 }
@@ -211,7 +215,7 @@ async fn delete_album_with_linked_media_items_fails() {
             .updated_at(t)
             .season_id(None)
             .episode_number(None)
-            .album_id(Some(album.id))
+            .album_id(Some(album.id.clone()))
             .track_number(Some(1))
             .build()
             .expect("valid NewMediaItem"),
@@ -220,7 +224,7 @@ async fn delete_album_with_linked_media_items_fails() {
     .expect("insert media item");
 
     // Attempt to delete the album — should fail with FK constraint.
-    let err = delete(&pool, album.id)
+    let err = delete(&pool, album.id.clone())
         .await
         .expect_err("delete should fail");
 

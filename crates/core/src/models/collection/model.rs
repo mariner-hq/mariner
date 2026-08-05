@@ -1,7 +1,7 @@
 //! Data types for collections (ADR-023: this module holds types only; the
 //! repository lives in the sibling [`repo`] module).
 
-use crate::domain::{CollectionId, ItemId, UserId};
+use crate::domain::{CollectionId, CollectionItemId, ItemId, UserId};
 use crate::models::error::ModelError;
 
 /// A user-owned collection (playlist) of media items.
@@ -39,7 +39,7 @@ impl NewCollection {
         &self.name
     }
     pub(crate) fn owner_user_id(&self) -> UserId {
-        self.owner_user_id
+        self.owner_user_id.clone()
     }
     pub(crate) fn created_at(&self) -> i64 {
         self.created_at
@@ -105,7 +105,7 @@ impl NewCollectionBuilder {
 /// A single membership row linking a media item to a collection.
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
 pub struct CollectionItem {
-    pub id: i64,
+    pub id: CollectionItemId,
     pub collection_id: CollectionId,
     pub media_item_id: ItemId,
     pub position: i64,

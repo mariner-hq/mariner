@@ -1,5 +1,5 @@
 use super::model::{Collection, CollectionItem, NewCollection, NewCollectionItem};
-use crate::domain::{CollectionId, ItemId, UserId};
+use crate::domain::{CollectionId, CollectionItemId, ItemId, UserId};
 use crate::models::error::ModelError;
 use crate::models::media_metadata::{push_content_rating_filter, push_content_rating_join};
 use crate::parental::ContentRestriction;
@@ -11,11 +11,13 @@ use sqlx::{QueryBuilder, Sqlite, SqlitePool};
 
 /// Insert a new collection and return the full row with its generated id.
 pub async fn insert(pool: &SqlitePool, new: &NewCollection) -> Result<Collection, ModelError> {
+    let id = CollectionId::new();
     sqlx::query_as::<_, Collection>(
-        "INSERT INTO collections (name, owner_user_id, created_at, updated_at) \
-         VALUES (?1, ?2, ?3, ?4) \
+        "INSERT INTO collections (id, name, owner_user_id, created_at, updated_at) \
+         VALUES (?1, ?2, ?3, ?4, ?5) \
          RETURNING id, name, owner_user_id, created_at, updated_at",
     )
+    .bind(id)
     .bind(new.name())
     .bind(new.owner_user_id())
     .bind(new.created_at())
@@ -30,7 +32,7 @@ pub async fn find_by_id(pool: &SqlitePool, id: CollectionId) -> Result<Collectio
     sqlx::query_as::<_, Collection>(
         "SELECT id, name, owner_user_id, created_at, updated_at FROM collections WHERE id = ?1",
     )
-    .bind(id)
+    .bind(id.clone())
     .fetch_optional(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))?
@@ -65,7 +67,7 @@ pub async fn update_name(
     let rows = sqlx::query("UPDATE collections SET name = ?1, updated_at = ?2 WHERE id = ?3")
         .bind(name)
         .bind(now)
-        .bind(id)
+        .bind(id.clone())
         .execute(pool)
         .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?
@@ -117,13 +119,15 @@ pub async fn add_item(
     pool: &SqlitePool,
     new: &NewCollectionItem,
 ) -> Result<CollectionItem, ModelError> {
+    let id = CollectionItemId::new();
     sqlx::query_as::<_, CollectionItem>(
-        "INSERT INTO collection_items (collection_id, media_item_id, position, created_at) \
-         VALUES (?1, ?2, ?3, ?4) \
+        "INSERT INTO collection_items (id, collection_id, media_item_id, position, created_at) \
+         VALUES (?1, ?2, ?3, ?4, ?5) \
          RETURNING id, collection_id, media_item_id, position, created_at",
     )
-    .bind(new.collection_id)
-    .bind(new.media_item_id)
+    .bind(id)
+    .bind(new.collection_id.clone())
+    .bind(new.media_item_id.clone())
     .bind(new.position)
     .bind(new.created_at)
     .fetch_one(pool)
@@ -169,8 +173,8 @@ pub async fn update_item_position(
          WHERE collection_id = ?2 AND media_item_id = ?3",
     )
     .bind(params.position)
-    .bind(params.collection_id)
-    .bind(params.media_item_id)
+    .bind(params.collection_id.clone())
+    .bind(params.media_item_id.clone())
     .execute(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
@@ -284,7 +288,7 @@ pub async fn count_items_by_collection_ids(
     );
     let mut separated = builder.separated(", ");
     for id in collection_ids {
-        separated.push_bind(*id);
+        separated.push_bind(id.clone());
     }
     separated.push_unseparated(") GROUP BY collection_id");
 
@@ -328,7 +332,7 @@ pub async fn reorder_items(
              WHERE collection_id = ?2 AND media_item_id = ?3",
         )
         .bind(position)
-        .bind(collection_id)
+        .bind(collection_id.clone())
         .bind(media_item_id)
         .execute(&mut *tx)
         .await

@@ -40,17 +40,17 @@ impl FavoriteService {
         restriction: Option<&ContentRestriction>,
     ) -> Result<PaginatedItemsResult, ServiceError> {
         let owner = default_owner_id(&self.pool).await?;
-        let total = favorite::count_by_user_id(&self.pool, owner, restriction).await?;
+        let total = favorite::count_by_user_id(&self.pool, owner.clone(), restriction).await?;
         let page = favorite::list_for_user_paginated(&self.pool, owner, offset, limit, restriction)
             .await?;
 
-        let item_ids: Vec<ItemId> = page.iter().map(|f| f.media_item_id).collect();
+        let item_ids: Vec<ItemId> = page.iter().map(|f| f.media_item_id.clone()).collect();
 
         // Batch-load the page's items, then reorder to favorite recency
         // (`find_by_ids` returns rows in no particular order).
         let items = media_item::find_by_ids(&self.pool, &item_ids).await?;
         let mut by_id: HashMap<ItemId, media_item::MediaItem> =
-            items.into_iter().map(|i| (i.id, i)).collect();
+            items.into_iter().map(|i| (i.id.clone(), i)).collect();
         let ordered: Vec<media_item::MediaItem> = page
             .iter()
             .filter_map(|f| by_id.remove(&f.media_item_id))
@@ -76,10 +76,10 @@ impl FavoriteService {
         media_item_id: ItemId,
         restriction: Option<&ContentRestriction>,
     ) -> Result<(), ServiceError> {
-        assert_item_viewable(&self.pool, restriction, media_item_id).await?;
-        media_item::find_by_id(&self.pool, media_item_id).await?;
+        assert_item_viewable(&self.pool, restriction, media_item_id.clone()).await?;
+        media_item::find_by_id(&self.pool, media_item_id.clone()).await?;
         let owner = default_owner_id(&self.pool).await?;
-        favorite::add(&self.pool, owner, media_item_id).await?;
+        favorite::add(&self.pool, owner, media_item_id.clone()).await?;
         tracing::info!(item_id = %media_item_id, "favorite added");
         Ok(())
     }
@@ -88,7 +88,7 @@ impl FavoriteService {
     /// never-favorited item succeeds.
     pub async fn remove(&self, media_item_id: ItemId) -> Result<(), ServiceError> {
         let owner = default_owner_id(&self.pool).await?;
-        favorite::remove(&self.pool, owner, media_item_id).await?;
+        favorite::remove(&self.pool, owner, media_item_id.clone()).await?;
         tracing::info!(item_id = %media_item_id, "favorite removed");
         Ok(())
     }

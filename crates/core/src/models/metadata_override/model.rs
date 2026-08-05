@@ -1,11 +1,11 @@
-use crate::domain::ItemId;
+use crate::domain::{ItemId, MetadataOverrideId};
 use crate::models::error::ModelError;
 
 /// A manual override layered on top of provider-sourced metadata.
 /// This preserves the original provider values (in `media_metadata`) intact.
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
 pub struct MetadataOverride {
-    pub id: i64,
+    pub id: MetadataOverrideId,
     pub media_item_id: ItemId,
     pub field_name: String,
     pub override_value: String,

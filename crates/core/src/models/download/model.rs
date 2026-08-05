@@ -5,7 +5,7 @@
 /// after expiry are normal).
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct Download {
-    pub id: i64,
+    pub id: crate::DownloadId,
     pub user_id: crate::UserId,
     pub media_item_id: crate::ItemId,
     pub device_id: String,

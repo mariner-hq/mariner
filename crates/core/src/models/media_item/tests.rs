@@ -110,7 +110,7 @@ async fn nonexistent_library_id_is_rejected() {
     let err = insert(
         &pool,
         &NewMediaItem::builder()
-            .library_id(LibraryId(999))
+            .library_id(LibraryId::new())
             .path("/some/path.mkv".to_owned())
             .size(100_000_000)
             .mtime(t)
@@ -169,7 +169,7 @@ async fn same_path_different_libraries_dont_conflict() {
     let item_a = insert(
         &pool,
         &NewMediaItem::builder()
-            .library_id(lib_a.id)
+            .library_id(lib_a.id.clone())
             .path("/movies/the_movie.mkv".to_owned())
             .size(1_000_000_000)
             .mtime(t)
@@ -188,7 +188,7 @@ async fn same_path_different_libraries_dont_conflict() {
     let item_b = insert(
         &pool,
         &NewMediaItem::builder()
-            .library_id(lib_b.id)
+            .library_id(lib_b.id.clone())
             .path("/movies/the_movie.mkv".to_owned())
             .size(1_000_000_000)
             .mtime(t)
@@ -236,7 +236,7 @@ async fn same_path_different_libraries_dont_conflict() {
 async fn find_by_id_sad_not_found() {
     let pool = test_support::test_pool().await;
 
-    let err = find_by_id(&pool, ItemId(99999))
+    let err = find_by_id(&pool, ItemId::new())
         .await
         .expect_err("should return MediaItemNotFound");
 
@@ -270,7 +270,7 @@ async fn find_library_id_returns_items_library() {
     let item = insert(
         &pool,
         &NewMediaItem::builder()
-            .library_id(lib.id)
+            .library_id(lib.id.clone())
             .path("/media/find-lib.mp4".to_owned())
             .size(1024)
             .mtime(t)
@@ -292,7 +292,7 @@ async fn find_library_id_returns_items_library() {
 async fn find_library_id_missing_item_is_not_found() {
     let pool = test_support::test_pool().await;
 
-    let err = find_library_id(&pool, ItemId(99999))
+    let err = find_library_id(&pool, ItemId::new())
         .await
         .expect_err("missing item must be MediaItemNotFound");
     assert!(
@@ -325,7 +325,7 @@ async fn find_by_path_and_library_happy() {
     let item = insert(
         &pool,
         &NewMediaItem::builder()
-            .library_id(lib.id)
+            .library_id(lib.id.clone())
             .path("/movies/test.mkv".to_owned())
             .size(1_000_000_000)
             .mtime(t)
@@ -341,7 +341,7 @@ async fn find_by_path_and_library_happy() {
     .await
     .expect("insert media item");
 
-    let found = find_by_path_and_library(&pool, "/movies/test.mkv", lib.id)
+    let found = find_by_path_and_library(&pool, "/movies/test.mkv", lib.id.clone())
         .await
         .expect("should find by path and library");
 
@@ -354,7 +354,7 @@ async fn find_by_path_and_library_happy() {
 async fn find_by_path_and_library_sad_not_found() {
     let pool = test_support::test_pool().await;
 
-    let err = find_by_path_and_library(&pool, "/nonexistent/path.mkv", LibraryId(999))
+    let err = find_by_path_and_library(&pool, "/nonexistent/path.mkv", LibraryId::new())
         .await
         .expect_err("should return MediaItemNotFound");
 
@@ -389,7 +389,7 @@ async fn find_by_library_id_happy() {
     insert(
         &pool,
         &NewMediaItem::builder()
-            .library_id(lib.id)
+            .library_id(lib.id.clone())
             .path("/music/a_track.flac".to_owned())
             .size(10_000_000)
             .mtime(t)
@@ -408,7 +408,7 @@ async fn find_by_library_id_happy() {
     insert(
         &pool,
         &NewMediaItem::builder()
-            .library_id(lib.id)
+            .library_id(lib.id.clone())
             .path("/music/b_track.flac".to_owned())
             .size(20_000_000)
             .mtime(t)
@@ -504,7 +504,7 @@ async fn update_happy() {
     let updated = update(
         &pool,
         &UpdateMediaItem {
-            id: item.id,
+            id: item.id.clone(),
             path: item.path.clone(),
             size: new_size,
             mtime: new_mtime,
@@ -527,7 +527,7 @@ async fn update_sad_not_found() {
     let err = update(
         &pool,
         &UpdateMediaItem {
-            id: ItemId(99999),
+            id: ItemId::new(),
             path: String::new(),
             size: 100,
             mtime: t,
@@ -582,7 +582,9 @@ async fn delete_happy() {
     .await
     .expect("insert media item");
 
-    delete(&pool, item.id).await.expect("delete should succeed");
+    delete(&pool, item.id.clone())
+        .await
+        .expect("delete should succeed");
 
     // Verify it's gone.
     let err = find_by_id(&pool, item.id)
@@ -600,7 +602,7 @@ async fn delete_sad_nonexistent() {
     let pool = test_support::test_pool().await;
 
     // Deleting an id that never existed should still return Ok(()).
-    delete(&pool, ItemId(99999))
+    delete(&pool, ItemId::new())
         .await
         .expect("delete of nonexistent id should return Ok");
 }
@@ -648,7 +650,7 @@ async fn search_by_title_finds_substring_match() {
     crate::models::media_metadata::insert(
         &pool,
         &crate::models::NewMediaMetadata::builder()
-            .media_item_id(item.id)
+            .media_item_id(item.id.clone())
             .title("Example Title".to_owned())
             .year(Some(2010))
             .runtime(Some(148))
@@ -771,7 +773,7 @@ async fn search_by_title_respects_type_filter() {
     crate::models::media_metadata::insert(
         &pool,
         &crate::models::NewMediaMetadata::builder()
-            .media_item_id(movie_item.id)
+            .media_item_id(movie_item.id.clone())
             .title("Shared Title".to_owned())
             .year(Some(2020))
             .runtime(Some(120))
@@ -793,7 +795,7 @@ async fn search_by_title_respects_type_filter() {
     crate::models::media_metadata::insert(
         &pool,
         &crate::models::NewMediaMetadata::builder()
-            .media_item_id(tv_item.id)
+            .media_item_id(tv_item.id.clone())
             .title("Shared Title".to_owned())
             .year(Some(2021))
             .runtime(Some(45))
@@ -882,7 +884,7 @@ async fn search_by_title_respects_pagination() {
         let item = insert(
             &pool,
             &NewMediaItem::builder()
-                .library_id(lib.id)
+                .library_id(lib.id.clone())
                 .path(format!("/movies/page_{i}.mkv"))
                 .size(1_000_000_000)
                 .mtime(t)
@@ -974,7 +976,7 @@ async fn count_search_by_title_returns_correct_total() {
         let item = insert(
             &pool,
             &NewMediaItem::builder()
-                .library_id(lib.id)
+                .library_id(lib.id.clone())
                 .path(format!("/movies/count_{i}.mkv"))
                 .size(1_000_000_000)
                 .mtime(t)
@@ -1040,7 +1042,7 @@ async fn seed_item_with_rating(
     let item = insert(
         pool,
         &NewMediaItem::builder()
-            .library_id(lib.id)
+            .library_id(lib.id.clone())
             .path(path.to_owned())
             .size(1_000_000_000)
             .mtime(t)
@@ -1059,7 +1061,7 @@ async fn seed_item_with_rating(
     crate::models::media_metadata::insert(
         pool,
         &crate::models::NewMediaMetadata::builder()
-            .media_item_id(item.id)
+            .media_item_id(item.id.clone())
             .title(path.to_owned())
             .year(None)
             .runtime(None)
@@ -1108,14 +1110,14 @@ async fn restriction_filter_excludes_rated_items_from_library_listing_and_count(
 
     let restriction = ContentRestriction::from_max_rating("PG-13");
     let params = FindPaginated {
-        library_id: lib.id,
+        library_id: lib.id.clone(),
         offset: 0,
         limit: 20,
     };
     let items = find_by_library_id_paginated(&pool, &params, Some(&restriction))
         .await
         .expect("listing");
-    let ids: Vec<ItemId> = items.iter().map(|i| i.id).collect();
+    let ids: Vec<ItemId> = items.iter().map(|i| i.id.clone()).collect();
     assert!(ids.contains(&allowed), "G <= PG-13 must be listed: {ids:?}");
     assert!(
         ids.contains(&unrated),
@@ -1150,14 +1152,14 @@ async fn unknown_rating_is_treated_as_exceeding_the_max() {
 
     let restriction = ContentRestriction::from_max_rating("PG-13");
     let params = FindPaginated {
-        library_id: lib.id,
+        library_id: lib.id.clone(),
         offset: 0,
         limit: 20,
     };
     let items = find_by_library_id_paginated(&pool, &params, Some(&restriction))
         .await
         .expect("listing");
-    let ids: Vec<ItemId> = items.iter().map(|i| i.id).collect();
+    let ids: Vec<ItemId> = items.iter().map(|i| i.id.clone()).collect();
     assert!(ids.contains(&pg));
     assert!(
         !ids.contains(&regional),
@@ -1206,7 +1208,7 @@ async fn restriction_filter_applies_to_search_and_count() {
     let items = search_by_title(&pool, &params, Some(&restriction))
         .await
         .expect("search");
-    let ids: Vec<ItemId> = items.iter().map(|i| i.id).collect();
+    let ids: Vec<ItemId> = items.iter().map(|i| i.id.clone()).collect();
     assert!(ids.contains(&allowed));
     assert!(
         !ids.contains(&restricted),
@@ -1239,7 +1241,7 @@ async fn restriction_filter_applies_to_show_and_season_items() {
     let show = tv_show::insert(
         &pool,
         &NewTvShow {
-            library_id: lib.id,
+            library_id: lib.id.clone(),
             title: "Parental Show".to_owned(),
             provider_id: None,
             provider: None,
@@ -1252,7 +1254,7 @@ async fn restriction_filter_applies_to_show_and_season_items() {
     let season = tv_season::insert(
         &pool,
         &NewTvSeason {
-            show_id: show.id,
+            show_id: show.id.clone(),
             season_number: 1,
             provider_id: None,
             created_at: t,
@@ -1289,13 +1291,29 @@ async fn restriction_filter_applies_to_show_and_season_items() {
         .await
         .expect("insert episode")
     }
-    let e1 = seed_episode(&pool, lib.id, season.id, t, "/tv/show/s01e01.mkv", 1).await;
-    let e2 = seed_episode(&pool, lib.id, season.id, t, "/tv/show/s01e02.mkv", 2).await;
+    let e1 = seed_episode(
+        &pool,
+        lib.id.clone(),
+        season.id.clone(),
+        t,
+        "/tv/show/s01e01.mkv",
+        1,
+    )
+    .await;
+    let e2 = seed_episode(
+        &pool,
+        lib.id,
+        season.id.clone(),
+        t,
+        "/tv/show/s01e02.mkv",
+        2,
+    )
+    .await;
 
     crate::models::media_metadata::insert(
         &pool,
         &crate::models::NewMediaMetadata::builder()
-            .media_item_id(e2.id)
+            .media_item_id(e2.id.clone())
             .title("S01E02".to_owned())
             .content_rating(Some("TV-MA".to_owned()))
             .created_at(t)
@@ -1311,7 +1329,7 @@ async fn restriction_filter_applies_to_show_and_season_items() {
     let show_items = find_by_show_id_paginated(
         &pool,
         &FindByShowIdPaginated {
-            show_id: show.id,
+            show_id: show.id.clone(),
             offset: 0,
             limit: 20,
         },
@@ -1319,7 +1337,7 @@ async fn restriction_filter_applies_to_show_and_season_items() {
     )
     .await
     .expect("show items");
-    let ids: Vec<ItemId> = show_items.iter().map(|i| i.id).collect();
+    let ids: Vec<ItemId> = show_items.iter().map(|i| i.id.clone()).collect();
     assert!(ids.contains(&e1.id));
     assert!(
         !ids.contains(&e2.id),
@@ -1334,7 +1352,7 @@ async fn restriction_filter_applies_to_show_and_season_items() {
     let season_items = find_by_season_id_paginated(
         &pool,
         &FindBySeasonIdPaginated {
-            season_id: season.id,
+            season_id: season.id.clone(),
             offset: 0,
             limit: 20,
         },
@@ -1375,7 +1393,7 @@ async fn seed_tv_hierarchy(pool: &SqlitePool) -> TvTestContext {
     let show = tv_show::insert(
         pool,
         &NewTvShow {
-            library_id: lib.id,
+            library_id: lib.id.clone(),
             title: "Test Show".to_owned(),
             provider_id: None,
             provider: None,
@@ -1389,7 +1407,7 @@ async fn seed_tv_hierarchy(pool: &SqlitePool) -> TvTestContext {
     let season = tv_season::insert(
         pool,
         &NewTvSeason {
-            show_id: show.id,
+            show_id: show.id.clone(),
             season_number: 1,
             provider_id: None,
             created_at: t,
@@ -1415,7 +1433,7 @@ async fn link_to_season_sets_season_id_and_episode_number() {
     let item = insert(
         &pool,
         &NewMediaItem::builder()
-            .library_id(ctx.library_id)
+            .library_id(ctx.library_id.clone())
             .path("/tv/test_show/s01e03.mkv".to_owned())
             .size(500_000_000)
             .mtime(ctx.t)
@@ -1439,8 +1457,8 @@ async fn link_to_season_sets_season_id_and_episode_number() {
     let linked = link_to_season_via_pool(
         &pool,
         &LinkToSeasonParams {
-            id: item.id,
-            season_id: ctx.season_id,
+            id: item.id.clone(),
+            season_id: ctx.season_id.clone(),
             episode_number: 3,
         },
     )
@@ -1459,11 +1477,12 @@ async fn link_to_season_sets_season_id_and_episode_number() {
 async fn link_to_season_nonexistent_item_returns_not_found() {
     let pool = test_support::test_pool().await;
     let ctx = seed_tv_hierarchy(&pool).await;
+    let missing = ItemId::new();
 
     let err = link_to_season_via_pool(
         &pool,
         &LinkToSeasonParams {
-            id: ItemId(99999),
+            id: missing.clone(),
             season_id: ctx.season_id,
             episode_number: 1,
         },
@@ -1471,7 +1490,7 @@ async fn link_to_season_nonexistent_item_returns_not_found() {
     .await
     .expect_err("should fail");
     assert!(
-        matches!(&err, ModelError::MediaItemNotFound(id) if id == "99999"),
+        matches!(&err, ModelError::MediaItemNotFound(id) if id == missing.as_str()),
         "expected MediaItemNotFound, got: {err}"
     );
 }
@@ -1485,11 +1504,11 @@ async fn duplicate_season_episode_is_rejected() {
     let episode_a = insert(
         &pool,
         &NewMediaItem::builder()
-            .library_id(ctx.library_id)
+            .library_id(ctx.library_id.clone())
             .path("/tv/test_show/s01e05.mkv".to_owned())
             .size(500_000_000)
             .mtime(ctx.t)
-            .season_id(Some(ctx.season_id))
+            .season_id(Some(ctx.season_id.clone()))
             .episode_number(Some(5))
             .album_id(None)
             .track_number(None)
@@ -1506,7 +1525,7 @@ async fn duplicate_season_episode_is_rejected() {
     let episode_b = insert(
         &pool,
         &NewMediaItem::builder()
-            .library_id(ctx.library_id)
+            .library_id(ctx.library_id.clone())
             .path("/tv/test_show/s01e05_alt.mkv".to_owned())
             .size(600_000_000)
             .mtime(ctx.t)
@@ -1527,7 +1546,7 @@ async fn duplicate_season_episode_is_rejected() {
         &pool,
         &LinkToSeasonParams {
             id: episode_b.id,
-            season_id: ctx.season_id,
+            season_id: ctx.season_id.clone(),
             episode_number: 5,
         },
     )
@@ -1590,7 +1609,9 @@ async fn movie_round_trips_with_null_season_id() {
     );
 
     // Round-trip through find_by_id.
-    let found = find_by_id(&pool, item.id).await.expect("find_by_id");
+    let found = find_by_id(&pool, item.id.clone())
+        .await
+        .expect("find_by_id");
     assert!(found.season_id.is_none());
     assert!(found.episode_number.is_none());
 
@@ -1613,11 +1634,11 @@ async fn find_by_season_id_returns_episodes_ordered() {
     let _e2 = insert(
         &pool,
         &NewMediaItem::builder()
-            .library_id(ctx.library_id)
+            .library_id(ctx.library_id.clone())
             .path("/tv/test_show/s01e02.mkv".to_owned())
             .size(500_000_000)
             .mtime(ctx.t)
-            .season_id(Some(ctx.season_id))
+            .season_id(Some(ctx.season_id.clone()))
             .episode_number(Some(2))
             .album_id(None)
             .track_number(None)
@@ -1632,11 +1653,11 @@ async fn find_by_season_id_returns_episodes_ordered() {
     let _e1 = insert(
         &pool,
         &NewMediaItem::builder()
-            .library_id(ctx.library_id)
+            .library_id(ctx.library_id.clone())
             .path("/tv/test_show/s01e01.mkv".to_owned())
             .size(500_000_000)
             .mtime(ctx.t)
-            .season_id(Some(ctx.season_id))
+            .season_id(Some(ctx.season_id.clone()))
             .episode_number(Some(1))
             .album_id(None)
             .track_number(None)
@@ -1665,7 +1686,7 @@ async fn find_by_show_id_returns_episodes_across_seasons() {
     let season2 = tv_season::insert(
         &pool,
         &NewTvSeason {
-            show_id: ctx.show_id,
+            show_id: ctx.show_id.clone(),
             season_number: 2,
             provider_id: None,
             created_at: ctx.t,
@@ -1679,11 +1700,11 @@ async fn find_by_show_id_returns_episodes_across_seasons() {
     let _e_s1e5 = insert(
         &pool,
         &NewMediaItem::builder()
-            .library_id(ctx.library_id)
+            .library_id(ctx.library_id.clone())
             .path("/tv/test_show/s01e05.mkv".to_owned())
             .size(500_000_000)
             .mtime(ctx.t)
-            .season_id(Some(ctx.season_id))
+            .season_id(Some(ctx.season_id.clone()))
             .episode_number(Some(5))
             .album_id(None)
             .track_number(None)
@@ -1699,11 +1720,11 @@ async fn find_by_show_id_returns_episodes_across_seasons() {
     let _e_s2e1 = insert(
         &pool,
         &NewMediaItem::builder()
-            .library_id(ctx.library_id)
+            .library_id(ctx.library_id.clone())
             .path("/tv/test_show/s02e01.mkv".to_owned())
             .size(500_000_000)
             .mtime(ctx.t)
-            .season_id(Some(season2.id))
+            .season_id(Some(season2.id.clone()))
             .episode_number(Some(1))
             .album_id(None)
             .track_number(None)
@@ -1715,7 +1736,7 @@ async fn find_by_show_id_returns_episodes_across_seasons() {
     .await
     .expect("insert s02e01");
 
-    let episodes = find_by_show_id(&pool, ctx.show_id)
+    let episodes = find_by_show_id(&pool, ctx.show_id.clone())
         .await
         .expect("find_by_show_id");
 
@@ -1748,7 +1769,7 @@ async fn insert_episode(
             // (UNIQUE(library_id, path)).
             .path(format!(
                 "/tv/test_show/s{}e{episode_number:02}.mkv",
-                season_id.as_i64()
+                season_id
             ))
             .size(500_000_000)
             .mtime(t)
@@ -1772,9 +1793,23 @@ async fn find_next_after_episode_returns_next_episode_in_same_season() {
     let ctx = seed_tv_hierarchy(&pool).await;
 
     // s01e01 and s01e02 in season 1.
-    insert_episode(&pool, ctx.library_id, ctx.season_id, 1, ctx.t).await;
-    let _e2 = insert_episode(&pool, ctx.library_id, ctx.season_id, 2, ctx.t).await;
-    insert_episode(&pool, ctx.library_id, ctx.season_id, 3, ctx.t).await;
+    insert_episode(
+        &pool,
+        ctx.library_id.clone(),
+        ctx.season_id.clone(),
+        1,
+        ctx.t,
+    )
+    .await;
+    let _e2 = insert_episode(
+        &pool,
+        ctx.library_id.clone(),
+        ctx.season_id.clone(),
+        2,
+        ctx.t,
+    )
+    .await;
+    insert_episode(&pool, ctx.library_id, ctx.season_id.clone(), 3, ctx.t).await;
 
     // After s01e02: the next episode in the same season is s01e03.
     let next = find_next_after_episode(
@@ -1802,7 +1837,7 @@ async fn find_next_after_episode_falls_back_to_next_season() {
     let season2 = tv_season::insert(
         &pool,
         &NewTvSeason {
-            show_id: ctx.show_id,
+            show_id: ctx.show_id.clone(),
             season_number: 2,
             provider_id: None,
             created_at: ctx.t,
@@ -1813,9 +1848,16 @@ async fn find_next_after_episode_falls_back_to_next_season() {
     .expect("insert season 2");
 
     // s01e01 is the only episode of season 1; season 2 has s02e01 and s02e02.
-    insert_episode(&pool, ctx.library_id, ctx.season_id, 1, ctx.t).await;
-    let _s2e1 = insert_episode(&pool, ctx.library_id, season2.id, 1, ctx.t).await;
-    insert_episode(&pool, ctx.library_id, season2.id, 2, ctx.t).await;
+    insert_episode(
+        &pool,
+        ctx.library_id.clone(),
+        ctx.season_id.clone(),
+        1,
+        ctx.t,
+    )
+    .await;
+    let _s2e1 = insert_episode(&pool, ctx.library_id.clone(), season2.id.clone(), 1, ctx.t).await;
+    insert_episode(&pool, ctx.library_id, season2.id.clone(), 2, ctx.t).await;
 
     // After s01e01: season 1 has nothing left, so next is s02e01.
     let next = find_next_after_episode(
@@ -1839,7 +1881,14 @@ async fn find_next_after_episode_returns_none_after_last_episode() {
     let pool = test_support::test_pool().await;
     let ctx = seed_tv_hierarchy(&pool).await;
 
-    insert_episode(&pool, ctx.library_id, ctx.season_id, 1, ctx.t).await;
+    insert_episode(
+        &pool,
+        ctx.library_id.clone(),
+        ctx.season_id.clone(),
+        1,
+        ctx.t,
+    )
+    .await;
     insert_episode(&pool, ctx.library_id, ctx.season_id, 2, ctx.t).await;
 
     // s01e02 is the last episode of the show — nothing follows.
@@ -1865,7 +1914,7 @@ async fn find_next_after_episode_ignores_other_shows() {
     let other_show = tv_show::insert(
         &pool,
         &NewTvShow {
-            library_id: ctx.library_id,
+            library_id: ctx.library_id.clone(),
             title: "Other Show".to_owned(),
             provider_id: None,
             provider: None,
@@ -1908,12 +1957,13 @@ async fn find_next_after_episode_ignores_other_shows() {
 #[tokio::test]
 async fn link_to_album_nonexistent_album_returns_album_not_found() {
     let pool = test_support::test_pool().await;
+    let missing_album = AlbumId::new();
 
     let err = link_to_album_via_pool(
         &pool,
         &LinkToAlbumParams {
-            id: ItemId(1),
-            album_id: AlbumId(9999),
+            id: ItemId::new(),
+            album_id: missing_album.clone(),
             track_number: 1,
         },
     )
@@ -1921,8 +1971,8 @@ async fn link_to_album_nonexistent_album_returns_album_not_found() {
     .expect_err("should fail");
 
     assert!(
-        matches!(&err, ModelError::AlbumNotFound(id) if id == "9999"),
-        "expected AlbumNotFound(\"9999\"), got: {err}"
+        matches!(&err, ModelError::AlbumNotFound(id) if id == missing_album.as_str()),
+        "expected AlbumNotFound, got: {err}"
     );
 }
 
@@ -1984,7 +2034,7 @@ async fn insert_media_item_with_album_id_and_track_number_round_trips() {
             .mtime(t)
             .season_id(None)
             .episode_number(None)
-            .album_id(Some(album.id))
+            .album_id(Some(album.id.clone()))
             .track_number(Some(1))
             .created_at(t)
             .updated_at(t)
@@ -1994,7 +2044,7 @@ async fn insert_media_item_with_album_id_and_track_number_round_trips() {
     .await
     .expect("insert media item");
 
-    assert_eq!(item.album_id, Some(album.id));
+    assert_eq!(item.album_id, Some(album.id.clone()));
     assert_eq!(item.track_number, Some(1));
 
     // Round-trip through find_by_id.
@@ -2045,27 +2095,30 @@ async fn insert_media_item_with_album_id_and_track_number_round_trips() {
 #[test]
 fn new_media_item_builder_builds_valid_item() {
     let t = test_support::now_secs();
+    let library_id = LibraryId::new();
+    let season_id = SeasonId::new();
+    let album_id = AlbumId::new();
     let item = NewMediaItem::builder()
-        .library_id(LibraryId(1))
+        .library_id(library_id.clone())
         .path("/movies/example_title.mkv")
         .size(1_000_000_000)
         .mtime(t)
-        .season_id(Some(SeasonId(7)))
+        .season_id(Some(season_id.clone()))
         .episode_number(Some(3))
-        .album_id(Some(AlbumId(9)))
+        .album_id(Some(album_id.clone()))
         .track_number(Some(2))
         .created_at(t)
         .updated_at(t)
         .build()
         .expect("valid item");
 
-    assert_eq!(item.library_id(), LibraryId(1));
+    assert_eq!(item.library_id(), library_id);
     assert_eq!(item.path(), "/movies/example_title.mkv");
     assert_eq!(item.size(), 1_000_000_000);
     assert_eq!(item.mtime(), t);
-    assert_eq!(item.season_id(), Some(SeasonId(7)));
+    assert_eq!(item.season_id(), Some(season_id));
     assert_eq!(item.episode_number(), Some(3));
-    assert_eq!(item.album_id(), Some(AlbumId(9)));
+    assert_eq!(item.album_id(), Some(album_id));
     assert_eq!(item.track_number(), Some(2));
     assert_eq!(item.created_at(), t);
     assert_eq!(item.updated_at(), t);
@@ -2075,7 +2128,7 @@ fn new_media_item_builder_builds_valid_item() {
 fn new_media_item_builder_rejects_empty_path() {
     let t = test_support::now_secs();
     let err = NewMediaItem::builder()
-        .library_id(LibraryId(1))
+        .library_id(LibraryId::new())
         .path("")
         .size(1)
         .mtime(t)

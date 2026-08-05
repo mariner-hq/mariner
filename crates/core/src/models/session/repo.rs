@@ -15,7 +15,7 @@ pub async fn insert(pool: &SqlitePool, new: &NewSession) -> Result<Session, Mode
          RETURNING token, user_id, created_at, expires_at, pin_override_expires_at",
     )
     .bind(&new.token)
-    .bind(new.user_id)
+    .bind(new.user_id.clone())
     .bind(new.created_at)
     .bind(new.expires_at)
     .fetch_one(pool)

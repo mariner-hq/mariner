@@ -110,7 +110,7 @@ graph TD
 ```mermaid
 erDiagram
     LIBRARIES {
-        INTEGER id PK
+        TEXT id PK "UUID v7"
         TEXT name UK "unique, human-facing"
         TEXT type "movie | tv | music | other"
         INTEGER created_at
@@ -118,8 +118,8 @@ erDiagram
     }
 
     MEDIA_ITEMS {
-        INTEGER id PK
-        INTEGER library_id FK
+        TEXT id PK "UUID v7"
+        TEXT library_id FK
         TEXT path
         INTEGER size
         INTEGER mtime
@@ -129,8 +129,8 @@ erDiagram
     }
 
     MEDIA_METADATA {
-        INTEGER id PK
-        INTEGER media_item_id FK "1:1, unique"
+        TEXT id PK "UUID v7"
+        TEXT media_item_id FK "1:1, unique"
         TEXT title
         INTEGER year
         INTEGER runtime
@@ -148,8 +148,8 @@ erDiagram
     }
 
     METADATA_OVERRIDES {
-        INTEGER id PK
-        INTEGER media_item_id FK
+        TEXT id PK "UUID v7"
+        TEXT media_item_id FK
         TEXT field_name
         TEXT override_value
         INTEGER created_at
@@ -157,7 +157,7 @@ erDiagram
     }
 
     USERS {
-        INTEGER id PK
+        TEXT id PK "UUID v7"
         TEXT username UK
         TEXT password_hash "PHC format, Argon2id"
         TEXT oidc_subject "OIDC sub claim, nullable"
@@ -169,9 +169,9 @@ erDiagram
     }
 
     USER_FAVORITES {
-        INTEGER id PK
-        INTEGER user_id FK
-        INTEGER media_item_id FK
+        TEXT id PK "UUID v7"
+        TEXT user_id FK
+        TEXT media_item_id FK
         INTEGER created_at
         UNIQUE "(user_id, media_item_id)"
     }
@@ -180,9 +180,9 @@ erDiagram
     MEDIA_ITEMS ||--o{ USER_FAVORITES : "ON DELETE CASCADE"
 
     PLAYBACK_STATE {
-        INTEGER id PK
-        INTEGER user_id FK
-        INTEGER media_item_id FK
+        TEXT id PK "UUID v7"
+        TEXT user_id FK
+        TEXT media_item_id FK
         REAL position_seconds "fractional"
         REAL duration_seconds "fractional"
         INTEGER completed "≥95% of duration (MAR-025)"
@@ -195,8 +195,8 @@ erDiagram
     MEDIA_ITEMS ||--o{ PLAYBACK_STATE : "ON DELETE CASCADE"
 
     SMART_PLAYLISTS {
-        INTEGER id PK
-        INTEGER owner_user_id FK
+        TEXT id PK "UUID v7"
+        TEXT owner_user_id FK
         TEXT name
         TEXT rules "JSON: [{field, operator, value}], CHECK json_valid"
         TEXT sort_order "bare enum string, NULL = added_desc"
@@ -208,8 +208,8 @@ erDiagram
 
     LIBRARIES ||--o{ MEDIA_ITEMS : "ON DELETE RESTRICT"
     TV_SHOWS {
-        INTEGER id PK
-        INTEGER library_id FK
+        TEXT id PK "UUID v7"
+        TEXT library_id FK
         TEXT title
         TEXT provider_id
         TEXT provider
@@ -218,8 +218,8 @@ erDiagram
     }
 
     TV_SEASONS {
-        INTEGER id PK
-        INTEGER show_id FK
+        TEXT id PK "UUID v7"
+        TEXT show_id FK
         INTEGER season_number
         TEXT provider_id
         INTEGER created_at
@@ -233,7 +233,7 @@ erDiagram
     TV_SEASONS ||--o{ MEDIA_ITEMS : "ON DELETE RESTRICT, season_id FK"
 
     ARTISTS {
-        INTEGER id PK
+        TEXT id PK "UUID v7"
         TEXT name
         TEXT provider_id
         TEXT provider
@@ -242,8 +242,8 @@ erDiagram
     }
 
     ALBUMS {
-        INTEGER id PK
-        INTEGER artist_id FK
+        TEXT id PK "UUID v7"
+        TEXT artist_id FK
         TEXT title
         INTEGER year
         TEXT provider_id
@@ -255,16 +255,16 @@ erDiagram
     ALBUMS ||--o{ MEDIA_ITEMS : "ON DELETE RESTRICT, album_id FK"
 
     GENRES {
-        INTEGER id PK
+        TEXT id PK "UUID v7"
         TEXT name UK "unique genre name"
         INTEGER created_at
         INTEGER updated_at
     }
 
     MEDIA_ITEM_GENRES {
-        INTEGER id PK
-        INTEGER media_item_id FK
-        INTEGER genre_id FK
+        TEXT id PK "UUID v7"
+        TEXT media_item_id FK
+        TEXT genre_id FK
         INTEGER created_at
         UNIQUE "(media_item_id, genre_id)"
     }
@@ -273,7 +273,7 @@ erDiagram
     MEDIA_ITEMS ||--o{ MEDIA_ITEM_GENRES : "ON DELETE CASCADE"
 
     PEOPLE {
-        INTEGER id PK
+        TEXT id PK "UUID v7"
         TEXT name "not unique, duplicates possible"
         TEXT provider_id
         TEXT headshot_url
@@ -282,9 +282,9 @@ erDiagram
     }
 
     MEDIA_ITEM_CAST {
-        INTEGER id PK
-        INTEGER media_item_id FK
-        INTEGER person_id FK
+        TEXT id PK "UUID v7"
+        TEXT media_item_id FK
+        TEXT person_id FK
         TEXT character_name "nullable"
         INTEGER billing_order
         INTEGER created_at
@@ -292,9 +292,9 @@ erDiagram
     }
 
     MEDIA_ITEM_CREW {
-        INTEGER id PK
-        INTEGER media_item_id FK
-        INTEGER person_id FK
+        TEXT id PK "UUID v7"
+        TEXT media_item_id FK
+        TEXT person_id FK
         TEXT job "e.g. Director, Writer"
         INTEGER created_at
         UNIQUE "(media_item_id, person_id, job)"
@@ -306,8 +306,8 @@ erDiagram
     MEDIA_ITEMS ||--o{ MEDIA_ITEM_CREW : "ON DELETE CASCADE"
 
     MEDIA_TECHNICAL_INFO {
-        INTEGER id PK
-        INTEGER media_item_id FK "1:1, unique"
+        TEXT id PK "UUID v7"
+        TEXT media_item_id FK "1:1, unique"
         TEXT container
         TEXT video_codec
         TEXT audio_codec
@@ -319,8 +319,8 @@ erDiagram
     }
 
     MEDIA_AUDIO_TRACKS {
-        INTEGER id PK
-        INTEGER media_item_id FK
+        TEXT id PK "UUID v7"
+        TEXT media_item_id FK
         INTEGER track_index
         TEXT codec
         TEXT language "nullable"
@@ -330,8 +330,8 @@ erDiagram
     }
 
     MEDIA_SUBTITLE_TRACKS {
-        INTEGER id PK
-        INTEGER media_item_id FK
+        TEXT id PK "UUID v7"
+        TEXT media_item_id FK
         INTEGER track_index
         TEXT codec
         TEXT language "nullable"
@@ -340,8 +340,8 @@ erDiagram
     }
 
     SUBTITLES {
-        INTEGER id PK
-        INTEGER media_item_id FK
+        TEXT id PK "UUID v7"
+        TEXT media_item_id FK
         TEXT language "nullable"
         TEXT format "srt|ass|vtt|raw codec"
         TEXT source "embedded|external"
@@ -361,8 +361,8 @@ erDiagram
     MEDIA_ITEMS ||--o{ SUBTITLES : "ON DELETE CASCADE"
 
     TRICKPLAY_DATA {
-        INTEGER id PK
-        INTEGER media_item_id FK "1:1, unique"
+        TEXT id PK "UUID v7"
+        TEXT media_item_id FK "1:1, unique"
         INTEGER frame_count
         INTEGER interval_seconds
         INTEGER thumb_width
@@ -381,9 +381,9 @@ erDiagram
     SHARE_TOKENS {
         TEXT token PK "UUID v4, unguessable"
         TEXT scope_type "library | item (CHECK)"
-        INTEGER library_id FK "scope = library (exactly one of pair)"
-        INTEGER item_id FK "scope = item (exactly one of pair)"
-        INTEGER created_by FK "admin that issued the token"
+        TEXT library_id FK "scope = library (exactly one of pair)"
+        TEXT item_id FK "scope = item (exactly one of pair)"
+        TEXT created_by FK "admin that issued the token"
         INTEGER created_at
         INTEGER expires_at "NULL = never expires"
         INTEGER revoked_at "NULL = active; set = dead immediately"
@@ -396,6 +396,7 @@ erDiagram
 ```
 
 **Key schema decisions:**
+- **Every id is a UUID v7** (`TEXT`), generated application-side and bound into every `INSERT` — SQLite never mints ids. UUIDs are unguessable and collision-free across concurrent writers and restarts, eliminating the enumeration and race-condition surface of AUTOINCREMENT integers.
 - All timestamps are Unix epoch seconds (`INTEGER`), not ISO 8601 strings.
 - `ON DELETE RESTRICT` everywhere -- no silent cascading deletes.
 - `metadata_overrides` stores manual edits in a **separate table** from provider data. Overriding a field never overwrites the provider's original value -- it layers on top.

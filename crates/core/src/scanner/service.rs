@@ -195,7 +195,7 @@ impl ScannerService {
         }
 
         let extensions = walker::matching_extensions(library.r#type);
-        let preloaded = preload_scan_data(&self.pool, library.id).await?;
+        let preloaded = preload_scan_data(&self.pool, library.id.clone()).await?;
         let estimated_capacity = preloaded.len().max(512);
 
         let mut report = ScanReport {
@@ -233,11 +233,11 @@ impl ScannerService {
             if let Some(preload) = preloaded.get(&sf.db_path) {
                 // Known file — reappeared?
                 if preload.missing_since.is_some() {
-                    reappeared_ids.push(preload.id);
+                    reappeared_ids.push(preload.id.clone());
                 }
                 // Changed?
                 if preload.size != sf.size || preload.mtime != sf.mtime {
-                    to_update.push((preload.id, sf.size, sf.mtime));
+                    to_update.push((preload.id.clone(), sf.size, sf.mtime));
                 } else {
                     report.files_skipped += 1;
                 }
@@ -245,7 +245,7 @@ impl ScannerService {
                 // New file.
                 to_insert.push(
                     NewMediaItem::builder()
-                        .library_id(library.id)
+                        .library_id(library.id.clone())
                         .path(sf.db_path.clone())
                         .size(sf.size)
                         .mtime(sf.mtime)
@@ -286,7 +286,7 @@ impl ScannerService {
         let mut missing_ids: Vec<ItemId> = Vec::new();
         for (path, preload) in &preloaded {
             if !seen.contains(path) && preload.missing_since.is_none() {
-                missing_ids.push(preload.id);
+                missing_ids.push(preload.id.clone());
             }
         }
 
@@ -300,7 +300,7 @@ impl ScannerService {
         // without the scanner knowing them.
         self.events
             .publish(&LibraryScanned {
-                library_id: library.id,
+                library_id: library.id.clone(),
                 report: report.clone(),
             })
             .await;
@@ -570,7 +570,7 @@ mod tests {
         let item = crate::models::media_item::find_by_path_and_library(
             &pool,
             &movie_path.to_string_lossy(),
-            lib.id,
+            lib.id.clone(),
         )
         .await
         .expect("find item");
@@ -627,7 +627,7 @@ mod tests {
         let item = crate::models::media_item::find_by_path_and_library(
             &pool,
             &movie_path.to_string_lossy(),
-            lib.id,
+            lib.id.clone(),
         )
         .await
         .expect("find item");
@@ -637,7 +637,7 @@ mod tests {
         let meta = media_metadata::insert(
             &pool,
             &NewMediaMetadata::builder()
-                .media_item_id(item.id)
+                .media_item_id(item.id.clone())
                 .title("Example Title".to_owned())
                 .year(Some(1999))
                 .runtime(Some(136))
@@ -676,7 +676,7 @@ mod tests {
         assert_eq!(report2.files_inserted, 0, "no inserts");
 
         // Verify the metadata row was not deleted or altered.
-        let meta_after = media_metadata::find_by_media_item_id(&pool, item.id)
+        let meta_after = media_metadata::find_by_media_item_id(&pool, item.id.clone())
             .await
             .expect("find metadata after update");
         assert_eq!(meta_after.id, meta.id, "metadata id unchanged");
@@ -812,7 +812,7 @@ mod tests {
         let item = crate::models::media_item::find_by_path_and_library(
             &pool,
             &movie_path.to_string_lossy(),
-            lib.id,
+            lib.id.clone(),
         )
         .await
         .expect("find item");
@@ -822,7 +822,7 @@ mod tests {
         media_metadata::insert(
             &pool,
             &NewMediaMetadata::builder()
-                .media_item_id(item.id)
+                .media_item_id(item.id.clone())
                 .title("Deleted Movie".to_owned())
                 .year(Some(2000))
                 .runtime(None)
@@ -854,7 +854,7 @@ mod tests {
         assert_eq!(report2.files_skipped, 0, "no skips");
 
         // Verify the media_item row is NOT deleted.
-        let item_after = crate::models::media_item::find_by_id(&pool, item.id)
+        let item_after = crate::models::media_item::find_by_id(&pool, item.id.clone())
             .await
             .expect("item should still exist (not deleted)");
         assert!(

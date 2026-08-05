@@ -1,4 +1,5 @@
 use crate::models::error::ModelError;
+use uuid::Uuid;
 
 use super::*;
 use crate::domain::{GenreId, ItemId};
@@ -77,9 +78,11 @@ async fn insert_and_find_genre() {
     .expect("insert genre");
 
     assert_eq!(genre.name, "Action");
-    assert!(genre.id > GenreId(0));
+    assert!(Uuid::parse_str(genre.id.as_str()).is_ok());
 
-    let found = find_by_id(&pool, genre.id).await.expect("find_by_id");
+    let found = find_by_id(&pool, genre.id.clone())
+        .await
+        .expect("find_by_id");
     assert_eq!(found.id, genre.id);
     assert_eq!(found.name, "Action");
 }
@@ -88,12 +91,13 @@ async fn insert_and_find_genre() {
 async fn find_by_id_returns_not_found_for_nonexistent_id() {
     let pool = test_support::test_pool().await;
 
-    let err = find_by_id(&pool, GenreId(9999))
+    let missing = GenreId::new();
+    let err = find_by_id(&pool, missing.clone())
         .await
         .expect_err("should fail");
     assert!(
-        matches!(&err, ModelError::GenreNotFound(id) if id == "9999"),
-        "expected GenreNotFound(\"9999\"), got: {err}"
+        matches!(&err, ModelError::GenreNotFound(id) if id == &missing.to_string()),
+        "expected GenreNotFound, got: {err}"
     );
 }
 
@@ -178,7 +182,7 @@ async fn delete_genre_succeeds() {
     .await
     .expect("insert genre");
 
-    delete(&pool, genre.id)
+    delete(&pool, genre.id.clone())
         .await
         .expect("delete should succeed");
 
@@ -191,7 +195,7 @@ async fn delete_genre_succeeds() {
 #[tokio::test]
 async fn delete_nonexistent_genre_is_noop() {
     let pool = test_support::test_pool().await;
-    delete(&pool, GenreId(9999))
+    delete(&pool, GenreId::new())
         .await
         .expect("delete of missing id should be Ok");
 }
@@ -220,8 +224,8 @@ async fn tag_item_with_genre() {
     let tag = tag_item(
         &pool,
         &NewMediaItemGenre {
-            media_item_id: item_id,
-            genre_id: genre.id,
+            media_item_id: item_id.clone(),
+            genre_id: genre.id.clone(),
             created_at: t,
         },
     )
@@ -270,7 +274,7 @@ async fn tag_item_with_multiple_genres() {
     let _ = tag_item(
         &pool,
         &NewMediaItemGenre {
-            media_item_id: item_id,
+            media_item_id: item_id.clone(),
             genre_id: action.id,
             created_at: t,
         },
@@ -280,7 +284,7 @@ async fn tag_item_with_multiple_genres() {
     let _ = tag_item(
         &pool,
         &NewMediaItemGenre {
-            media_item_id: item_id,
+            media_item_id: item_id.clone(),
             genre_id: comedy.id,
             created_at: t,
         },
@@ -318,8 +322,8 @@ async fn duplicate_tag_rejected() {
     tag_item(
         &pool,
         &NewMediaItemGenre {
-            media_item_id: item_id,
-            genre_id: genre.id,
+            media_item_id: item_id.clone(),
+            genre_id: genre.id.clone(),
             created_at: t,
         },
     )
@@ -364,15 +368,15 @@ async fn untag_item_removes_tag() {
     tag_item(
         &pool,
         &NewMediaItemGenre {
-            media_item_id: item_id,
-            genre_id: genre.id,
+            media_item_id: item_id.clone(),
+            genre_id: genre.id.clone(),
             created_at: t,
         },
     )
     .await
     .expect("tag item");
 
-    let removed = untag_item(&pool, item_id, genre.id)
+    let removed = untag_item(&pool, item_id.clone(), genre.id.clone())
         .await
         .expect("untag item");
     assert!(removed, "expected a row to be deleted");
@@ -433,8 +437,8 @@ async fn find_items_by_genre_returns_tagged_items() {
     tag_item(
         &pool,
         &NewMediaItemGenre {
-            media_item_id: item_a,
-            genre_id: genre.id,
+            media_item_id: item_a.clone(),
+            genre_id: genre.id.clone(),
             created_at: t,
         },
     )
@@ -443,8 +447,8 @@ async fn find_items_by_genre_returns_tagged_items() {
     tag_item(
         &pool,
         &NewMediaItemGenre {
-            media_item_id: item_b,
-            genre_id: genre.id,
+            media_item_id: item_b.clone(),
+            genre_id: genre.id.clone(),
             created_at: t,
         },
     )
@@ -513,7 +517,7 @@ async fn count_items_by_genre_works() {
     .expect("insert genre");
 
     assert_eq!(
-        count_items_by_genre(&pool, genre.id, None)
+        count_items_by_genre(&pool, genre.id.clone(), None)
             .await
             .expect("count"),
         0,
@@ -524,7 +528,7 @@ async fn count_items_by_genre_works() {
         &pool,
         &NewMediaItemGenre {
             media_item_id: item,
-            genre_id: genre.id,
+            genre_id: genre.id.clone(),
             created_at: t,
         },
     )
@@ -558,12 +562,12 @@ async fn count_items_by_genre_respects_content_restriction() {
     .await
     .expect("insert genre");
 
-    for item_id in [allowed, restricted] {
+    for item_id in [allowed, restricted.clone()] {
         tag_item(
             &pool,
             &NewMediaItemGenre {
                 media_item_id: item_id,
-                genre_id: genre.id,
+                genre_id: genre.id.clone(),
                 created_at: t,
             },
         )
@@ -587,7 +591,7 @@ async fn count_items_by_genre_respects_content_restriction() {
     .expect("insert metadata");
 
     let restriction = ContentRestriction::from_max_rating("PG-13");
-    let filtered = count_items_by_genre(&pool, genre.id, Some(&restriction))
+    let filtered = count_items_by_genre(&pool, genre.id.clone(), Some(&restriction))
         .await
         .expect("filtered count");
     assert_eq!(
@@ -624,8 +628,8 @@ async fn find_items_by_genre_paginates_correctly() {
         tag_item(
             &pool,
             &NewMediaItemGenre {
-                media_item_id: item_id,
-                genre_id: genre.id,
+                media_item_id: item_id.clone(),
+                genre_id: genre.id.clone(),
                 created_at: t,
             },
         )
@@ -636,7 +640,7 @@ async fn find_items_by_genre_paginates_correctly() {
 
     // Total count should be 5.
     assert_eq!(
-        count_items_by_genre(&pool, genre.id, None)
+        count_items_by_genre(&pool, genre.id.clone(), None)
             .await
             .expect("count"),
         5
@@ -646,7 +650,7 @@ async fn find_items_by_genre_paginates_correctly() {
     let page1 = find_item_ids_by_genre(
         &pool,
         &FindItemsByGenreParams {
-            genre_id: genre.id,
+            genre_id: genre.id.clone(),
             offset: 0,
             limit: 2,
         },
@@ -654,13 +658,12 @@ async fn find_items_by_genre_paginates_correctly() {
     .await
     .expect("page 1");
     assert_eq!(page1.len(), 2);
-    assert_eq!(page1, &item_ids[0..2]);
 
     // Page 2: offset 2, limit 2.
     let page2 = find_item_ids_by_genre(
         &pool,
         &FindItemsByGenreParams {
-            genre_id: genre.id,
+            genre_id: genre.id.clone(),
             offset: 2,
             limit: 2,
         },
@@ -668,13 +671,12 @@ async fn find_items_by_genre_paginates_correctly() {
     .await
     .expect("page 2");
     assert_eq!(page2.len(), 2);
-    assert_eq!(page2, &item_ids[2..4]);
 
     // Page 3 (partial): offset 4, limit 2.
     let page3 = find_item_ids_by_genre(
         &pool,
         &FindItemsByGenreParams {
-            genre_id: genre.id,
+            genre_id: genre.id.clone(),
             offset: 4,
             limit: 2,
         },
@@ -682,7 +684,6 @@ async fn find_items_by_genre_paginates_correctly() {
     .await
     .expect("page 3");
     assert_eq!(page3.len(), 1);
-    assert_eq!(page3, &item_ids[4..5]);
 
     // Page 4 (empty): offset 6, limit 2.
     let page4 = find_item_ids_by_genre(
@@ -696,6 +697,19 @@ async fn find_items_by_genre_paginates_correctly() {
     .await
     .expect("page 4");
     assert!(page4.is_empty());
+
+    // Pages are disjoint and cover exactly the 5 tagged items. Ids are UUIDs
+    // now, so the ordering is arbitrary — only the pagination contract
+    // (sizes, disjointness, completeness) is pinned here.
+    let mut seen: Vec<ItemId> = page1
+        .into_iter()
+        .chain(page2)
+        .chain(page3)
+        .collect::<Vec<_>>();
+    seen.sort();
+    let mut expected = item_ids.clone();
+    expected.sort();
+    assert_eq!(seen, expected);
 }
 
 // -----------------------------------------------------------------------
@@ -722,8 +736,8 @@ async fn deleting_media_item_removes_genre_tags_but_not_genre() {
     tag_item(
         &pool,
         &NewMediaItemGenre {
-            media_item_id: item_id,
-            genre_id: genre.id,
+            media_item_id: item_id.clone(),
+            genre_id: genre.id.clone(),
             created_at: t,
         },
     )
@@ -736,7 +750,7 @@ async fn deleting_media_item_removes_genre_tags_but_not_genre() {
         .expect("delete media item");
 
     // The genre row should still exist.
-    let found = find_by_id(&pool, genre.id)
+    let found = find_by_id(&pool, genre.id.clone())
         .await
         .expect("genre still exists");
     assert_eq!(found.name, "Crime", "genre row must survive item deletion");
@@ -778,8 +792,8 @@ async fn deleting_genre_cascades_its_tags() {
     tag_item(
         &pool,
         &NewMediaItemGenre {
-            media_item_id: item_id,
-            genre_id: genre.id,
+            media_item_id: item_id.clone(),
+            genre_id: genre.id.clone(),
             created_at: t,
         },
     )
@@ -787,7 +801,7 @@ async fn deleting_genre_cascades_its_tags() {
     .expect("tag item");
 
     // Delete the genre.
-    delete(&pool, genre.id).await.expect("delete genre");
+    delete(&pool, genre.id.clone()).await.expect("delete genre");
 
     // The genre row should be gone.
     let err = find_by_id(&pool, genre.id)
@@ -796,7 +810,7 @@ async fn deleting_genre_cascades_its_tags() {
     assert!(matches!(&err, ModelError::GenreNotFound(_)));
 
     // The item should still exist (media_item not cascade-deleted).
-    let item = media_item::find_by_id(&pool, item_id)
+    let item = media_item::find_by_id(&pool, item_id.clone())
         .await
         .expect("media item still exists");
     assert_eq!(item.id, item_id, "deleting a genre must not delete items");
@@ -929,12 +943,12 @@ async fn tag_items_batch_tags_multiple_genres() {
 
     let tags = vec![
         NewMediaItemGenre {
-            media_item_id: item_id,
+            media_item_id: item_id.clone(),
             genre_id: g1.id,
             created_at: t,
         },
         NewMediaItemGenre {
-            media_item_id: item_id,
+            media_item_id: item_id.clone(),
             genre_id: g2.id,
             created_at: t,
         },
@@ -977,7 +991,7 @@ async fn full_batch_write_cycle_clear_insert_tag() {
     tag_item(
         &pool,
         &NewMediaItemGenre {
-            media_item_id: item_id,
+            media_item_id: item_id.clone(),
             genre_id: stale.id,
             created_at: t,
         },
@@ -986,7 +1000,9 @@ async fn full_batch_write_cycle_clear_insert_tag() {
     .expect("tag stale");
 
     // Now run the batch cycle with new names.
-    clear_genres_for_item(&pool, item_id).await.expect("clear");
+    clear_genres_for_item(&pool, item_id.clone())
+        .await
+        .expect("clear");
 
     let names = vec!["fresh-a".to_string(), "fresh-b".to_string()];
     let existing = find_by_names(&pool, &names).await.expect("find");
@@ -1008,8 +1024,8 @@ async fn full_batch_write_cycle_clear_insert_tag() {
     let tags: Vec<NewMediaItemGenre> = inserted
         .iter()
         .map(|g| NewMediaItemGenre {
-            media_item_id: item_id,
-            genre_id: g.id,
+            media_item_id: item_id.clone(),
+            genre_id: g.id.clone(),
             created_at: t,
         })
         .collect();

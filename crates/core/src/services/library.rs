@@ -33,7 +33,7 @@ impl LibraryService {
     /// Return all libraries ordered by name, each with its item count.
     pub async fn list_all(&self) -> Result<Vec<LibraryWithCount>, ServiceError> {
         let libraries = library::find_all(&self.pool).await?;
-        let ids: Vec<LibraryId> = libraries.iter().map(|l| l.id).collect();
+        let ids: Vec<LibraryId> = libraries.iter().map(|l| l.id.clone()).collect();
         let counts = media_item::counts_by_library_ids(&self.pool, &ids).await?;
 
         Ok(libraries
@@ -51,7 +51,7 @@ impl LibraryService {
         id: LibraryId,
         restriction: Option<&ContentRestriction>,
     ) -> Result<LibraryWithCount, ServiceError> {
-        let library = library::find_by_id(&self.pool, id).await?;
+        let library = library::find_by_id(&self.pool, id.clone()).await?;
         let item_count = media_item::count_by_library_id(&self.pool, id, restriction).await?;
         Ok(LibraryWithCount {
             library,

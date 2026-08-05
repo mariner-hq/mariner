@@ -42,11 +42,11 @@ pub enum TrickplayServiceError {
 
     /// Trickplay data has not been generated for this item yet.
     #[error("trickplay data not found for item: {0}")]
-    TrickplayNotFound(i64),
+    TrickplayNotFound(String),
 
     /// Duration is not available — item must be probed first.
     #[error("duration not available for item {0} — probe it first")]
-    NoDuration(i64),
+    NoDuration(String),
 
     /// The subprocess runner encountered an error.
     #[error("runner error: {0}")]
@@ -117,7 +117,7 @@ pub struct TrickplayService {
     semaphore: Arc<Semaphore>,
     /// Per-item locks for on-demand generation — prevents concurrent spawns
     /// for the same item (same pattern as SubtitleService discovery_locks).
-    generation_locks: Arc<std::sync::Mutex<HashMap<i64, Arc<tokio::sync::Mutex<()>>>>>,
+    generation_locks: Arc<std::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>>,
 }
 
 impl TrickplayService {
@@ -161,7 +161,7 @@ impl TrickplayService {
         source_mtime: i64,
     ) -> Result<Option<TrickplayData>, TrickplayServiceError> {
         // Freshness check.
-        match trickplay_repo::find_optional_by_media_item_id(&self.pool, item_id).await {
+        match trickplay_repo::find_optional_by_media_item_id(&self.pool, item_id.clone()).await {
             Ok(Some(existing)) if existing.source_mtime == source_mtime => {
                 tracing::debug!(
                     item_id = %item_id,
@@ -174,16 +174,16 @@ impl TrickplayService {
         }
 
         // Read duration from technical_info (must be probed first).
-        let tech = technical_info::find_optional_by_media_item_id(&self.pool, item_id)
+        let tech = technical_info::find_optional_by_media_item_id(&self.pool, item_id.clone())
             .await?
-            .ok_or_else(|| TrickplayServiceError::NoDuration(item_id.as_i64()))?;
+            .ok_or_else(|| TrickplayServiceError::NoDuration(item_id.to_string()))?;
 
         let duration = tech
             .duration_seconds
-            .ok_or_else(|| TrickplayServiceError::NoDuration(item_id.as_i64()))?;
+            .ok_or_else(|| TrickplayServiceError::NoDuration(item_id.to_string()))?;
 
         if duration <= 0.0 {
-            return Err(TrickplayServiceError::NoDuration(item_id.as_i64()));
+            return Err(TrickplayServiceError::NoDuration(item_id.to_string()));
         }
 
         // Compute frame count and tile rows.
@@ -191,7 +191,7 @@ impl TrickplayService {
         let tile_rows = trickplay_mod::tile_rows(frame_count, self.tile_columns);
 
         // Build the sprite output path.
-        let item_dir = self.cache_dir.join(format!("{}", item_id.as_i64()));
+        let item_dir = self.cache_dir.join(item_id.to_string());
         tokio::fs::create_dir_all(&item_dir)
             .await
             .map_err(|e| TrickplayServiceError::Io(e.to_string()))?;
@@ -200,7 +200,7 @@ impl TrickplayService {
         let sprite_path = item_dir.join(&sprite_filename);
 
         // The path stored in the DB is relative to cache_dir: "{item_id}/sprite.jpg".
-        let relative_sprite_path = format!("{}/sprite.jpg", item_id.as_i64());
+        let relative_sprite_path = format!("{}/sprite.jpg", item_id);
 
         // Build the manifest.
         let frames: Vec<TrickplayFrame> = trickplay_mod::build_manifest(
@@ -289,13 +289,15 @@ impl TrickplayService {
     pub async fn generate_on_demand(&self, item_id: ItemId) {
         // Quick pre-check: if trickplay already exists, skip.
         if let Ok(Some(_)) =
-            trickplay_repo::find_optional_by_media_item_id(&self.pool, item_id).await
+            trickplay_repo::find_optional_by_media_item_id(&self.pool, item_id.clone()).await
         {
             return;
         }
 
         // Quick pre-check: need duration to generate; skip if not probed.
-        let tech = match technical_info::find_optional_by_media_item_id(&self.pool, item_id).await {
+        let tech = match technical_info::find_optional_by_media_item_id(&self.pool, item_id.clone())
+            .await
+        {
             Ok(Some(t)) => t,
             _ => return,
         };
@@ -304,22 +306,22 @@ impl TrickplayService {
         }
 
         // Look up the item's filesystem path and mtime.
-        let item = match media_item::find_by_id(&self.pool, item_id).await {
+        let item = match media_item::find_by_id(&self.pool, item_id.clone()).await {
             Ok(i) => i,
             Err(_) => return,
         };
 
         let svc = self.clone();
         tokio::spawn(async move {
-            let _lock = svc.acquire_generation_lock(item_id).await;
+            let _lock = svc.acquire_generation_lock(item_id.clone()).await;
             // Double-check: another task may have generated it while we waited.
             if let Ok(Some(_)) =
-                trickplay_repo::find_optional_by_media_item_id(&svc.pool, item_id).await
+                trickplay_repo::find_optional_by_media_item_id(&svc.pool, item_id.clone()).await
             {
                 return;
             }
             match svc
-                .generate_if_needed(item_id, Path::new(&item.path), item.mtime)
+                .generate_if_needed(item_id.clone(), Path::new(&item.path), item.mtime)
                 .await
             {
                 Ok(Some(_)) => {
@@ -345,7 +347,7 @@ impl TrickplayService {
                 .generation_locks
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            map.entry(item_id.as_i64())
+            map.entry(item_id.to_string())
                 .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
                 .clone()
         };
@@ -358,7 +360,7 @@ impl TrickplayService {
 
         for input in inputs {
             match self
-                .generate_if_needed(input.item_id, &input.path, input.mtime)
+                .generate_if_needed(input.item_id.clone(), &input.path, input.mtime)
                 .await
             {
                 Ok(Some(_)) => report.generated += 1,
@@ -372,7 +374,7 @@ impl TrickplayService {
                         "trickplay generation failed"
                     );
                     report.failures.push(TrickplayFailure {
-                        item_id: input.item_id,
+                        item_id: input.item_id.clone(),
                         path: input.path.display().to_string(),
                         reason: e.to_string(),
                     });
@@ -531,7 +533,7 @@ mod tests {
         let lib = insert_test_library(&pool).await;
         let item = insert_test_item(&pool, lib).await;
         // 125 seconds at 10s interval → 13 frames.
-        insert_tech_info(&pool, item, 125.0).await;
+        insert_tech_info(&pool, item.clone(), 125.0).await;
         let cache = TempDir::new().expect("tempdir");
         let svc = make_service(pool.clone(), &cache);
 
@@ -556,7 +558,7 @@ mod tests {
         let lib = insert_test_library(&pool).await;
         let item = insert_test_item(&pool, lib).await;
         // 25 seconds at 10s interval → 3 frames.
-        insert_tech_info(&pool, item, 25.0).await;
+        insert_tech_info(&pool, item.clone(), 25.0).await;
         let cache = TempDir::new().expect("tempdir");
         let svc = make_service(pool.clone(), &cache);
 
@@ -585,13 +587,13 @@ mod tests {
         let pool = test_pool().await;
         let lib = insert_test_library(&pool).await;
         let item = insert_test_item(&pool, lib).await;
-        insert_tech_info(&pool, item, 125.0).await;
+        insert_tech_info(&pool, item.clone(), 125.0).await;
         let cache = TempDir::new().expect("tempdir");
         let svc = make_service(pool.clone(), &cache);
 
         // First run: generates.
         let r1 = svc
-            .generate_if_needed(item, Path::new("/v/test.mkv"), 100)
+            .generate_if_needed(item.clone(), Path::new("/v/test.mkv"), 100)
             .await
             .expect("generate");
         assert!(r1.is_some());
@@ -609,13 +611,13 @@ mod tests {
         let pool = test_pool().await;
         let lib = insert_test_library(&pool).await;
         let item = insert_test_item(&pool, lib).await;
-        insert_tech_info(&pool, item, 125.0).await;
+        insert_tech_info(&pool, item.clone(), 125.0).await;
         let cache = TempDir::new().expect("tempdir");
         let svc = make_service(pool.clone(), &cache);
 
         // First run.
         let r1 = svc
-            .generate_if_needed(item, Path::new("/v/test.mkv"), 100)
+            .generate_if_needed(item.clone(), Path::new("/v/test.mkv"), 100)
             .await
             .expect("generate");
         assert!(r1.is_some());
@@ -649,11 +651,11 @@ mod tests {
         let pool = test_pool().await;
         let lib = insert_test_library(&pool).await;
         let item = insert_test_item(&pool, lib).await;
-        insert_tech_info(&pool, item, 125.0).await;
+        insert_tech_info(&pool, item.clone(), 125.0).await;
         let cache = TempDir::new().expect("tempdir");
         let svc = make_service(pool.clone(), &cache);
 
-        svc.generate_if_needed(item, Path::new("/v/test.mkv"), 100)
+        svc.generate_if_needed(item.clone(), Path::new("/v/test.mkv"), 100)
             .await
             .expect("generate");
 
@@ -666,7 +668,7 @@ mod tests {
         let pool = test_pool().await;
         let cache = TempDir::new().expect("tempdir");
         let svc = make_service(pool.clone(), &cache);
-        let missing = ItemId::from(99999i64);
+        let missing = ItemId::new();
 
         let err = svc
             .get_sprite_path(missing)
@@ -680,19 +682,19 @@ mod tests {
         let pool = test_pool().await;
         let lib = insert_test_library(&pool).await;
         let item = insert_test_item(&pool, lib).await;
-        insert_tech_info(&pool, item, 125.0).await;
+        insert_tech_info(&pool, item.clone(), 125.0).await;
         let cache = TempDir::new().expect("tempdir");
         let svc = make_service(pool.clone(), &cache);
 
         // Verify no trickplay data exists yet.
         let err = svc
-            .get_metadata(item)
+            .get_metadata(item.clone())
             .await
             .expect_err("should be not found before generation");
         assert!(matches!(err, TrickplayServiceError::TrickplayNotFound(_)));
 
         // Trigger on-demand generation (this spawns a background task).
-        svc.generate_on_demand(item).await;
+        svc.generate_on_demand(item.clone()).await;
 
         // Give the background task time to complete (it runs in a spawned task).
         tokio::time::sleep(std::time::Duration::from_millis(200)).await;

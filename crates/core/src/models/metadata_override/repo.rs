@@ -2,7 +2,7 @@ use super::model::{
     ApplyOverride, EffectiveMetadata, MetadataOverride, NewMetadataOverride, UpdateOverrideParams,
     OVERRIDE_FIELDS,
 };
-use crate::domain::ItemId;
+use crate::domain::{ItemId, MetadataOverrideId};
 use crate::models::error::ModelError;
 use sqlx::SqlitePool;
 
@@ -124,12 +124,14 @@ pub async fn insert(
     pool: &SqlitePool,
     new: &NewMetadataOverride,
 ) -> Result<MetadataOverride, ModelError> {
+    let id = MetadataOverrideId::new();
     sqlx::query_as::<_, MetadataOverride>(
-            "INSERT INTO metadata_overrides (media_item_id, field_name, override_value, created_at, updated_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5) \
+            "INSERT INTO metadata_overrides (id, media_item_id, field_name, override_value, created_at, updated_at) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6) \
              RETURNING id, media_item_id, field_name, override_value, created_at, updated_at",
         )
-        .bind(new.media_item_id)
+        .bind(id)
+        .bind(new.media_item_id.clone())
         .bind(&new.field_name)
         .bind(&new.override_value)
         .bind(new.created_at)
@@ -150,7 +152,7 @@ pub async fn find_by_media_item_id_and_field(
              FROM metadata_overrides \
              WHERE media_item_id = ?1 AND field_name = ?2",
     )
-    .bind(media_item_id)
+    .bind(media_item_id.clone())
     .bind(field_name)
     .fetch_optional(pool)
     .await
@@ -192,7 +194,7 @@ pub async fn find_by_media_item_ids(
     );
     let mut separated = builder.separated(", ");
     for id in ids {
-        separated.push_bind(*id);
+        separated.push_bind(id.clone());
     }
     separated.push_unseparated(")");
 
@@ -219,7 +221,7 @@ pub async fn update(
     )
     .bind(&params.override_value)
     .bind(now)
-    .bind(params.media_item_id)
+    .bind(params.media_item_id.clone())
     .bind(&params.field_name)
     .execute(pool)
     .await
@@ -232,7 +234,7 @@ pub async fn update(
         )));
     }
 
-    find_by_media_item_id_and_field(pool, params.media_item_id, &params.field_name).await
+    find_by_media_item_id_and_field(pool, params.media_item_id.clone(), &params.field_name).await
 }
 
 /// Apply a manual metadata override for a single field.
@@ -253,7 +255,7 @@ pub async fn apply_override(
     match update(
         pool,
         &UpdateOverrideParams {
-            media_item_id: params.media_item_id,
+            media_item_id: params.media_item_id.clone(),
             field_name: params.field_name.clone(),
             override_value: params.override_value.clone(),
         },
@@ -267,7 +269,7 @@ pub async fn apply_override(
             insert(
                 pool,
                 &NewMetadataOverride {
-                    media_item_id: params.media_item_id,
+                    media_item_id: params.media_item_id.clone(),
                     field_name: params.field_name.clone(),
                     override_value: params.override_value.clone(),
                     created_at: now,
@@ -307,14 +309,15 @@ pub async fn effective_metadata(
     media_item_id: ItemId,
 ) -> Result<Option<EffectiveMetadata>, ModelError> {
     let provider =
-        crate::models::media_metadata::find_optional_by_media_item_id(pool, media_item_id).await?;
+        crate::models::media_metadata::find_optional_by_media_item_id(pool, media_item_id.clone())
+            .await?;
 
     let provider = match provider {
         Some(p) => p,
         None => return Ok(None),
     };
 
-    let overrides = find_by_media_item_id(pool, media_item_id).await?;
+    let overrides = find_by_media_item_id(pool, media_item_id.clone()).await?;
 
     Ok(Some(build_effective(media_item_id, provider, &overrides)?))
 }
@@ -342,16 +345,16 @@ pub async fn effective_metadata_batch(
         std::collections::HashMap::new();
     for ov in override_rows {
         overrides_by_item
-            .entry(ov.media_item_id)
+            .entry(ov.media_item_id.clone())
             .or_default()
             .push(ov);
     }
 
     let mut result = std::collections::HashMap::with_capacity(metadata_rows.len());
     for meta in metadata_rows {
-        let item_id = meta.media_item_id;
+        let item_id = meta.media_item_id.clone();
         let item_overrides = overrides_by_item.remove(&item_id).unwrap_or_default();
-        let effective = build_effective(item_id, meta, &item_overrides)?;
+        let effective = build_effective(item_id.clone(), meta, &item_overrides)?;
         result.insert(item_id, effective);
     }
 

@@ -6,7 +6,7 @@
 //! `SubtitleService` on the first `GET /items/{id}/subtitles` request —
 //! never during scanning or enrichment (see the MAR-030 design decision).
 
-use crate::domain::ItemId;
+use crate::domain::{ItemId, SubtitleId};
 use crate::models::error::ModelError;
 use std::str::FromStr;
 
@@ -61,7 +61,7 @@ impl FromStr for SubtitleSource {
 /// One discoverable subtitle track for a media item (MAR-030).
 #[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
 pub struct Subtitle {
-    pub id: i64,
+    pub id: SubtitleId,
     pub media_item_id: ItemId,
     /// ISO 639 code (lowercased); `None` when unknown or unrecognized.
     pub language: Option<String>,

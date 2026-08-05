@@ -49,7 +49,7 @@ pub fn router() -> Router<crate::AppState> {
 #[utoipa::path(
     put,
     path = "/api/v1/items/{id}/playback-state",
-    params(("id" = i64, Path, description = "Media item id")),
+    params(("id" = String, Path, description = "Media item id")),
     request_body = PlaybackUpdateRequest,
     responses(
         (status = 200, description = "Resume state saved", body = PlaybackStateResponse),
@@ -62,13 +62,13 @@ pub fn router() -> Router<crate::AppState> {
 pub async fn update_playback_state(
     State(playback): State<PlaybackService>,
     auth: AuthUser,
-    Path(id): Path<i64>,
+    Path(id): Path<String>,
     Json(body): Json<PlaybackUpdateRequest>,
 ) -> Result<impl axum::response::IntoResponse, ApiError> {
     match playback
         .update_position(
             auth.id(),
-            ItemId(id),
+            ItemId::parse_str(&id)?,
             body.position_seconds,
             body.duration_seconds,
             restriction(&auth).as_ref(),
@@ -86,10 +86,11 @@ pub async fn update_playback_state(
 #[utoipa::path(
     get,
     path = "/api/v1/items/{id}/playback-state",
-    params(("id" = i64, Path, description = "Media item id")),
+    params(("id" = String, Path, description = "Media item id")),
     responses(
         (status = 200, description = "Saved resume state", body = PlaybackStateResponse),
         (status = 404, description = "Item or resume state not found", body = ErrorBody),
+        (status = 422, description = "Invalid id", body = ErrorBody),
         (status = 500, description = "Internal server error", body = ErrorBody),
     ),
     tag = "playback"
@@ -97,15 +98,19 @@ pub async fn update_playback_state(
 pub async fn get_playback_state(
     State(playback): State<PlaybackService>,
     auth: AuthUser,
-    Path(id): Path<i64>,
+    Path(id): Path<String>,
 ) -> Result<Json<PlaybackStateResponse>, ApiError> {
     let state = playback
-        .get_state(auth.id(), ItemId(id), restriction(&auth).as_ref())
+        .get_state(
+            auth.id(),
+            ItemId::parse_str(&id)?,
+            restriction(&auth).as_ref(),
+        )
         .await?
         .ok_or_else(|| {
             mariner_core::models::ModelError::PlaybackStateNotFound(format!(
                 "user {}, item {id}",
-                auth.id().as_i64()
+                auth.id()
             ))
         })?;
     Ok(Json(PlaybackStateResponse::from_state(&state)))
@@ -131,7 +136,7 @@ pub async fn get_continue_watching(
     let states = playback
         .continue_watching(auth.id(), restriction.as_ref())
         .await?;
-    let item_ids: Vec<ItemId> = states.iter().map(|s| s.media_item_id).collect();
+    let item_ids: Vec<ItemId> = states.iter().map(|s| s.media_item_id.clone()).collect();
     let items = browse.get_items_in_order(item_ids).await?;
     let result: Vec<ItemResponse> = items.iter().map(ItemResponse::from_enriched).collect();
     Ok(Json(result))
@@ -143,11 +148,12 @@ pub async fn get_continue_watching(
 #[utoipa::path(
     get,
     path = "/api/v1/items/{id}/next-up",
-    params(("id" = i64, Path, description = "Media item id")),
+    params(("id" = String, Path, description = "Media item id")),
     responses(
         (status = 200, description = "The next episode", body = ItemResponse),
         (status = 204, description = "No next episode"),
         (status = 404, description = "Item not found", body = ErrorBody),
+        (status = 422, description = "Invalid id", body = ErrorBody),
         (status = 500, description = "Internal server error", body = ErrorBody),
     ),
     tag = "playback"
@@ -156,10 +162,13 @@ pub async fn get_next_up(
     State(playback): State<PlaybackService>,
     State(browse): State<BrowseService>,
     auth: AuthUser,
-    Path(id): Path<i64>,
+    Path(id): Path<String>,
 ) -> Result<impl axum::response::IntoResponse, ApiError> {
     let restriction = restriction(&auth);
-    match playback.next_up(ItemId(id), restriction.as_ref()).await? {
+    match playback
+        .next_up(ItemId::parse_str(&id)?, restriction.as_ref())
+        .await?
+    {
         Some(next) => {
             let enriched = browse.get_item(next.id, restriction.as_ref()).await?;
             Ok(Json(ItemResponse::from_enriched(&enriched)).into_response())
@@ -239,7 +248,7 @@ mod tests {
     async fn update_position_then_get_state_and_continue_watching() {
         let pool = test_pool().await;
         let item = seed_item(&pool, "movie_a").await;
-        let item_id = item.as_i64();
+        let item_id = item;
 
         let state = crate::AppState::new(pool, None);
         let user = state
@@ -306,14 +315,14 @@ mod tests {
         assert_eq!(res.status(), StatusCode::OK);
         let body = body_json(res).await;
         assert_eq!(body.as_array().unwrap().len(), 1);
-        assert_eq!(body[0]["id"], item_id);
+        assert_eq!(body[0]["id"], item_id.to_string());
     }
 
     #[tokio::test]
     async fn position_below_ignore_floor_is_noop() {
         let pool = test_pool().await;
         let item = seed_item(&pool, "movie_b").await;
-        let item_id = item.as_i64();
+        let item_id = item;
 
         let state = crate::AppState::new(pool, None);
         let user = state
@@ -364,7 +373,7 @@ mod tests {
     async fn completion_threshold_flips_completed_and_drops_from_continue_watching() {
         let pool = test_pool().await;
         let item = seed_item(&pool, "movie_c").await;
-        let item_id = item.as_i64();
+        let item_id = item;
 
         let state = crate::AppState::new(pool, None);
         let user = state
@@ -433,7 +442,7 @@ mod tests {
         let show = tv_show::insert(
             &pool,
             &NewTvShow {
-                library_id: lib.id,
+                library_id: lib.id.clone(),
                 title: "Serial".to_owned(),
                 provider_id: None,
                 provider: None,
@@ -459,11 +468,11 @@ mod tests {
         let ep1 = media_item::insert(
             &pool,
             &NewMediaItem::builder()
-                .library_id(lib.id)
+                .library_id(lib.id.clone())
                 .path("/tv/serial/s01e01.mkv".to_owned())
                 .size(1_000)
                 .mtime(t)
-                .season_id(Some(season.id))
+                .season_id(Some(season.id.clone()))
                 .episode_number(Some(1))
                 .album_id(None)
                 .track_number(None)
@@ -511,7 +520,7 @@ mod tests {
             .clone()
             .oneshot(
                 Request::builder()
-                    .uri(format!("/api/v1/items/{}/next-up", ep1.id.as_i64()))
+                    .uri(format!("/api/v1/items/{}/next-up", ep1.id))
                     .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
@@ -520,14 +529,14 @@ mod tests {
             .unwrap();
         assert_eq!(res.status(), StatusCode::OK);
         let body = body_json(res).await;
-        assert_eq!(body["id"], ep2.id.as_i64());
+        assert_eq!(body["id"], ep2.id.to_string());
         assert_eq!(body["episode_number"], 2);
 
         // Next up after ep2 (last episode) is 204.
         let res = app
             .oneshot(
                 Request::builder()
-                    .uri(format!("/api/v1/items/{}/next-up", ep2.id.as_i64()))
+                    .uri(format!("/api/v1/items/{}/next-up", ep2.id))
                     .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),

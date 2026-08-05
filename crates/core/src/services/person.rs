@@ -31,7 +31,7 @@ impl PersonService {
     /// Return all people ordered by name, each with their credit count.
     pub async fn list_all(&self) -> Result<Vec<PersonWithCount>, ServiceError> {
         let people = person::find_all(&self.pool).await?;
-        let ids: Vec<PersonId> = people.iter().map(|p| p.id).collect();
+        let ids: Vec<PersonId> = people.iter().map(|p| p.id.clone()).collect();
         let counts = person::count_credits_by_people_batch(&self.pool, &ids).await?;
 
         Ok(people
@@ -45,7 +45,7 @@ impl PersonService {
 
     /// Fetch a single person with their credit count.
     pub async fn get_by_id(&self, id: PersonId) -> Result<PersonWithCount, ServiceError> {
-        let person = person::find_by_id(&self.pool, id).await?;
+        let person = person::find_by_id(&self.pool, id.clone()).await?;
         let credit_count = person::count_credits_by_person(&self.pool, id).await?;
         Ok(PersonWithCount {
             person,

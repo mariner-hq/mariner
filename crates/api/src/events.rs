@@ -212,7 +212,7 @@ mod tests {
 
     fn scanned_event() -> LibraryScanned {
         LibraryScanned {
-            library_id: LibraryId(7),
+            library_id: LibraryId::parse_str("11111111-1111-4111-8111-111111111111").unwrap(),
             report: ScanReport {
                 files_found: 5,
                 files_inserted: 3,
@@ -240,7 +240,10 @@ mod tests {
 
         let out = cap.output();
         assert!(out.contains("library scanned"), "missing scan log: {out}");
-        assert!(out.contains("library_id=7"), "missing library id: {out}");
+        assert!(
+            out.contains("library_id=11111111-1111-4111-8111-111111111111"),
+            "missing library id: {out}"
+        );
         assert!(out.contains("files_found=5"), "missing files_found: {out}");
         assert!(
             out.contains("files_inserted=3"),
@@ -278,14 +281,17 @@ mod tests {
         let cap = Capture::install(tracing::Level::INFO);
         bus_with_logging_subscriber()
             .publish(&ItemMetadataUpdated {
-                item_id: ItemId(3),
+                item_id: ItemId::parse_str("22222222-2222-4222-8222-222222222222").unwrap(),
                 provider: "tmdb".to_owned(),
             })
             .await;
 
         let out = cap.output();
         assert!(out.contains("metadata updated"), "missing log: {out}");
-        assert!(out.contains("item_id=3"), "missing item id: {out}");
+        assert!(
+            out.contains("item_id=22222222-2222-4222-8222-222222222222"),
+            "missing item id: {out}"
+        );
         assert!(out.contains("provider=tmdb"), "missing provider: {out}");
     }
 
@@ -294,16 +300,22 @@ mod tests {
         let cap = Capture::install(tracing::Level::INFO);
         bus_with_logging_subscriber()
             .publish(&StreamStarted {
-                user_id: UserId(1),
-                item_id: ItemId(2),
+                user_id: UserId::parse_str("33333333-3333-4333-8333-333333333333").unwrap(),
+                item_id: ItemId::parse_str("44444444-4444-4444-8444-444444444444").unwrap(),
                 position_seconds: 0.0,
             })
             .await;
 
         let out = cap.output();
         assert!(out.contains("stream started"), "missing log: {out}");
-        assert!(out.contains("user_id=1"), "missing user id: {out}");
-        assert!(out.contains("item_id=2"), "missing item id: {out}");
+        assert!(
+            out.contains("user_id=33333333-3333-4333-8333-333333333333"),
+            "missing user id: {out}"
+        );
+        assert!(
+            out.contains("item_id=44444444-4444-4444-8444-444444444444"),
+            "missing item id: {out}"
+        );
         assert!(
             out.contains("position_seconds=0"),
             "missing position_seconds: {out}"
@@ -317,7 +329,7 @@ mod tests {
 
         // Intermediate tick (done < total) must be invisible at the info level.
         bus.publish(&BulkEnrichmentProgress {
-            library_id: LibraryId(1),
+            library_id: LibraryId::parse_str("55555555-5555-4555-8555-555555555555").unwrap(),
             done: 1,
             total: 5,
             enriched: 1,
@@ -332,7 +344,7 @@ mod tests {
 
         // Final tick (done == total) must log at info with the summary.
         bus.publish(&BulkEnrichmentProgress {
-            library_id: LibraryId(1),
+            library_id: LibraryId::parse_str("55555555-5555-4555-8555-555555555555").unwrap(),
             done: 5,
             total: 5,
             enriched: 4,
@@ -355,7 +367,7 @@ mod tests {
         let cap = Capture::install(tracing::Level::DEBUG);
         bus_with_logging_subscriber()
             .publish(&BulkEnrichmentProgress {
-                library_id: LibraryId(1),
+                library_id: LibraryId::parse_str("55555555-5555-4555-8555-555555555555").unwrap(),
                 done: 1,
                 total: 5,
                 enriched: 1,
@@ -373,7 +385,7 @@ mod tests {
         let cap = Capture::install(tracing::Level::INFO);
         bus_with_logging_subscriber()
             .publish(&ProbeBatchProgress {
-                library_id: LibraryId(1),
+                library_id: LibraryId::parse_str("55555555-5555-4555-8555-555555555555").unwrap(),
                 done: 3,
                 total: 3,
                 probed: 2,

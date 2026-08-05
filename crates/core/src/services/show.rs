@@ -56,7 +56,7 @@ impl ShowService {
             Some(lib) => tv_show::find_by_library_id(&self.pool, lib).await?,
             None => tv_show::find_all(&self.pool).await?,
         };
-        let ids: Vec<ShowId> = shows.iter().map(|s| s.id).collect();
+        let ids: Vec<ShowId> = shows.iter().map(|s| s.id.clone()).collect();
         let counts = media_item::counts_by_show_ids(&self.pool, &ids).await?;
 
         Ok(shows
@@ -79,8 +79,8 @@ impl ShowService {
         id: ShowId,
         restriction: Option<&ContentRestriction>,
     ) -> Result<ShowDetail, ServiceError> {
-        let show = tv_show::find_by_id(&self.pool, id).await?;
-        let seasons = tv_season::find_by_show_id(&self.pool, id).await?;
+        let show = tv_show::find_by_id(&self.pool, id.clone()).await?;
+        let seasons = tv_season::find_by_show_id(&self.pool, id.clone()).await?;
         let episode_count = media_item::count_by_show_id(&self.pool, id, restriction).await?;
         Ok(ShowDetail {
             show,
@@ -94,7 +94,7 @@ impl ShowService {
     /// Returns `ModelError::TvSeasonNotFound` for a nonexistent season.
     pub async fn get_season(&self, id: SeasonId) -> Result<(TvSeason, TvShow), ServiceError> {
         let season = tv_season::find_by_id(&self.pool, id).await?;
-        let show = tv_show::find_by_id(&self.pool, season.show_id).await?;
+        let show = tv_show::find_by_id(&self.pool, season.show_id.clone()).await?;
         Ok((season, show))
     }
 
@@ -108,8 +108,8 @@ impl ShowService {
         limit: i64,
         restriction: Option<&ContentRestriction>,
     ) -> Result<PaginatedItemsResult, ServiceError> {
-        tv_show::find_by_id(&self.pool, show_id).await?;
-        let total = media_item::count_by_show_id(&self.pool, show_id, restriction).await?;
+        tv_show::find_by_id(&self.pool, show_id.clone()).await?;
+        let total = media_item::count_by_show_id(&self.pool, show_id.clone(), restriction).await?;
         let items = media_item::find_by_show_id_paginated(
             &self.pool,
             &FindByShowIdPaginated {
@@ -139,8 +139,9 @@ impl ShowService {
         limit: i64,
         restriction: Option<&ContentRestriction>,
     ) -> Result<PaginatedItemsResult, ServiceError> {
-        tv_season::find_by_id(&self.pool, season_id).await?;
-        let total = media_item::count_by_season_id(&self.pool, season_id, restriction).await?;
+        tv_season::find_by_id(&self.pool, season_id.clone()).await?;
+        let total =
+            media_item::count_by_season_id(&self.pool, season_id.clone(), restriction).await?;
         let items = media_item::find_by_season_id_paginated(
             &self.pool,
             &FindBySeasonIdPaginated {

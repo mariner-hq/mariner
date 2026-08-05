@@ -64,10 +64,11 @@ pub async fn list_favorites(
 #[utoipa::path(
     put,
     path = "/api/v1/favorites/{itemId}",
-    params(("itemId" = i64, Path, description = "Media item id")),
+    params(("itemId" = String, Path, description = "Media item id")),
     responses(
         (status = 204, description = "Item favorited (or already favorited)"),
         (status = 404, description = "Media item not found", body = ErrorBody),
+        (status = 422, description = "Invalid id", body = ErrorBody),
         (status = 500, description = "Internal server error", body = ErrorBody),
     ),
     tag = "favorites"
@@ -75,14 +76,16 @@ pub async fn list_favorites(
 pub async fn add_favorite(
     State(service): State<FavoriteService>,
     auth: AuthUser,
-    Path(item_id): Path<i64>,
+    Path(item_id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
     let restriction = ContentRestriction::for_session(
         auth.is_admin(),
         auth.user.max_content_rating.as_deref(),
         auth.pin_override_active,
     );
-    service.add(ItemId(item_id), restriction.as_ref()).await?;
+    service
+        .add(ItemId::parse_str(&item_id)?, restriction.as_ref())
+        .await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -90,9 +93,10 @@ pub async fn add_favorite(
 #[utoipa::path(
     delete,
     path = "/api/v1/favorites/{itemId}",
-    params(("itemId" = i64, Path, description = "Media item id")),
+    params(("itemId" = String, Path, description = "Media item id")),
     responses(
         (status = 204, description = "Item unfavorited (or was never favorited)"),
+        (status = 422, description = "Invalid id", body = ErrorBody),
         (status = 500, description = "Internal server error", body = ErrorBody),
     ),
     tag = "favorites"
@@ -100,9 +104,9 @@ pub async fn add_favorite(
 pub async fn remove_favorite(
     State(service): State<FavoriteService>,
     _auth: AuthUser,
-    Path(item_id): Path<i64>,
+    Path(item_id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
-    service.remove(ItemId(item_id)).await?;
+    service.remove(ItemId::parse_str(&item_id)?).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -183,13 +187,13 @@ mod tests {
         let app = router().with_state(state);
 
         // Add both.
-        for item in [item_a, item_b] {
+        for item in [item_a.clone(), item_b.clone()] {
             let res = app
                 .clone()
                 .oneshot(
                     Request::builder()
                         .method("PUT")
-                        .uri(format!("/api/v1/favorites/{}", item.as_i64()))
+                        .uri(format!("/api/v1/favorites/{item}"))
                         .header("cookie", format!("mariner_session={token}"))
                         .body(Body::empty())
                         .unwrap(),
@@ -205,7 +209,7 @@ mod tests {
             .oneshot(
                 Request::builder()
                     .method("PUT")
-                    .uri(format!("/api/v1/favorites/{}", item_a.as_i64()))
+                    .uri(format!("/api/v1/favorites/{item_a}"))
                     .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
@@ -230,10 +234,20 @@ mod tests {
         let body = body_json(res).await;
         assert_eq!(body["total"], 2);
         assert!(body["items"][0]["favorited"].as_bool().unwrap());
-        assert!(body["items"][0]["path"]
-            .as_str()
+        let paths: Vec<_> = body["items"]
+            .as_array()
             .unwrap()
-            .contains("movie_b"));
+            .iter()
+            .map(|i| i["path"].as_str().unwrap())
+            .collect();
+        assert!(
+            paths.iter().any(|p| p.contains("movie_a")),
+            "movie_a must be in the favorites list: {paths:?}"
+        );
+        assert!(
+            paths.iter().any(|p| p.contains("movie_b")),
+            "movie_b must be in the favorites list: {paths:?}"
+        );
 
         // Remove one.
         let res = app
@@ -241,7 +255,7 @@ mod tests {
             .oneshot(
                 Request::builder()
                     .method("DELETE")
-                    .uri(format!("/api/v1/favorites/{}", item_a.as_i64()))
+                    .uri(format!("/api/v1/favorites/{item_a}"))
                     .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
@@ -273,7 +287,7 @@ mod tests {
             .oneshot(
                 Request::builder()
                     .method("PUT")
-                    .uri("/api/v1/favorites/9999")
+                    .uri("/api/v1/favorites/00000000-0000-4000-8000-000000000000")
                     .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),

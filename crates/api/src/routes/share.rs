@@ -63,7 +63,7 @@ pub struct CreateShareTokenRequest {
     /// `"library"` or `"item"` — what the token grants access to.
     pub scope_type: String,
     /// The library or item id, matching `scope_type`.
-    pub scope_id: i64,
+    pub scope_id: String,
     /// Optional token lifetime in seconds from creation; null = never expires.
     /// Must be at least 60 seconds when present.
     #[serde(default)]
@@ -138,13 +138,21 @@ async fn create_share_token(
         "library" => {
             state
                 .share_service
-                .create_library_token(auth.id(), LibraryId(req.scope_id), req.expires_in_seconds)
+                .create_library_token(
+                    auth.id(),
+                    LibraryId::parse_str(&req.scope_id)?,
+                    req.expires_in_seconds,
+                )
                 .await?
         }
         "item" => {
             state
                 .share_service
-                .create_item_token(auth.id(), ItemId(req.scope_id), req.expires_in_seconds)
+                .create_item_token(
+                    auth.id(),
+                    ItemId::parse_str(&req.scope_id)?,
+                    req.expires_in_seconds,
+                )
                 .await?
         }
         other => {
@@ -303,7 +311,7 @@ async fn get_share_library_items(
     path = "/api/v1/share/{token}/items/{id}",
     params(
         ("token" = String, Path, description = "The share token from the share link"),
-        ("id" = i64, Path, description = "Media item id"),
+        ("id" = String, Path, description = "Media item id"),
     ),
     responses(
         (status = 200, description = "Item detail with effective metadata", body = ItemResponse),
@@ -316,12 +324,12 @@ async fn get_share_library_items(
 )]
 async fn get_share_item(
     State(state): State<crate::AppState>,
-    Path((token, id)): Path<(String, i64)>,
+    Path((token, id)): Path<(String, String)>,
 ) -> Result<Json<ItemResponse>, ApiError> {
-    let item_id = ItemId(id);
+    let item_id = ItemId::parse_str(&id)?;
     state
         .share_service
-        .validate_scope_for_item(&token, item_id)
+        .validate_scope_for_item(&token, item_id.clone())
         .await?;
 
     let item = state.browse_service.get_item(item_id, None).await?;
@@ -341,7 +349,7 @@ async fn get_share_item(
     path = "/api/v1/share/{token}/items/{id}/stream",
     params(
         ("token" = String, Path, description = "The share token from the share link"),
-        ("id" = i64, Path, description = "Media item id"),
+        ("id" = String, Path, description = "Media item id"),
         ("container" = Option<String>, Query, description = "Target container, e.g. mp4 (transcode)"),
         ("video_codec" = Option<String>, Query, description = "Target video codec, e.g. h264 (transcode)"),
         ("audio_codec" = Option<String>, Query, description = "Target audio codec, e.g. aac (transcode)"),
@@ -359,19 +367,21 @@ async fn guest_stream(
     State(stream): State<StreamService>,
     State(transcode): State<TranscodeService>,
     State(share): State<ShareService>,
-    Path((token, id)): Path<(String, i64)>,
+    Path((token, id)): Path<(String, String)>,
     method: Method,
     headers: HeaderMap,
     Query(query): Query<TranscodeQuery>,
 ) -> Result<Response, ApiError> {
-    let item_id = ItemId(id);
+    let item_id = ItemId::parse_str(&id)?;
     let range_value = headers.get(header::RANGE).and_then(|v| v.to_str().ok());
 
-    share.validate_scope_for_item(&token, item_id).await?;
+    share
+        .validate_scope_for_item(&token, item_id.clone())
+        .await?;
 
     // Guests carry no per-user content restriction — the token's scope IS the
     // access control (an admin explicitly chose what to share).
-    let meta = stream.resolve_metadata(item_id, None).await?;
+    let meta = stream.resolve_metadata(item_id.clone(), None).await?;
 
     serve_media(
         &stream,
@@ -450,7 +460,13 @@ mod tests {
                 .id
         }
 
-        let item_a = insert_item(&state.stream_service.pool(), "/media/a.mp4", lib_a.id, t).await;
+        let item_a = insert_item(
+            &state.stream_service.pool(),
+            "/media/a.mp4",
+            lib_a.id.clone(),
+            t,
+        )
+        .await;
 
         let lib_b = library::insert(
             &state.stream_service.pool(),
@@ -474,7 +490,9 @@ mod tests {
 
     /// The admin seeded by [`seed`] is always the first user.
     async fn admin_id(state: &crate::AppState) -> mariner_core::domain::UserId {
-        state.user_service.list_users().await.expect("list users")[0].id
+        state.user_service.list_users().await.expect("list users")[0]
+            .id
+            .clone()
     }
 
     async fn body_json(response: axum::response::Response) -> serde_json::Value {
@@ -497,7 +515,7 @@ mod tests {
                     .header("cookie", format!("mariner_session={admin_token}"))
                     .header("content-type", "application/json")
                     .body(Body::from(
-                        json!({"scope_type": "library", "scope_id": library_id.as_i64()})
+                        json!({"scope_type": "library", "scope_id": library_id.to_string()})
                             .to_string(),
                     ))
                     .unwrap(),
@@ -523,7 +541,7 @@ mod tests {
                     .header("cookie", format!("mariner_session={admin_token}"))
                     .header("content-type", "application/json")
                     .body(Body::from(
-                        json!({"scope_type": "library", "scope_id": lib_a.as_i64()}).to_string(),
+                        json!({"scope_type": "library", "scope_id": lib_a.to_string()}).to_string(),
                     ))
                     .unwrap(),
             )
@@ -533,7 +551,7 @@ mod tests {
         assert_eq!(res.status(), StatusCode::CREATED);
         let body = body_json(res).await;
         assert_eq!(body["scope_type"], "library");
-        assert_eq!(body["library_id"], lib_a.as_i64());
+        assert_eq!(body["library_id"], lib_a.to_string());
         assert!(body["expires_at"].is_null(), "no expiry by default");
         assert!(body["revoked_at"].is_null());
         let token = body["token"].as_str().expect("token returned");
@@ -553,7 +571,7 @@ mod tests {
                     .header("cookie", format!("mariner_session={admin_token}"))
                     .header("content-type", "application/json")
                     .body(Body::from(
-                        json!({"scope_type": "item", "scope_id": item_a.as_i64()}).to_string(),
+                        json!({"scope_type": "item", "scope_id": item_a.to_string()}).to_string(),
                     ))
                     .unwrap(),
             )
@@ -563,7 +581,7 @@ mod tests {
         assert_eq!(res.status(), StatusCode::CREATED);
         let body = body_json(res).await;
         assert_eq!(body["scope_type"], "item");
-        assert_eq!(body["item_id"], item_a.as_i64());
+        assert_eq!(body["item_id"], item_a.to_string());
         assert!(body["library_id"].is_null());
     }
 
@@ -590,7 +608,7 @@ mod tests {
                     .header("cookie", format!("mariner_session={bob_token}"))
                     .header("content-type", "application/json")
                     .body(Body::from(
-                        json!({"scope_type": "library", "scope_id": lib_a.as_i64()}).to_string(),
+                        json!({"scope_type": "library", "scope_id": lib_a.to_string()}).to_string(),
                     ))
                     .unwrap(),
             )
@@ -642,7 +660,7 @@ mod tests {
                     .header("cookie", format!("mariner_session={admin_token}"))
                     .header("content-type", "application/json")
                     .body(Body::from(
-                        json!({"scope_type": "collection", "scope_id": 1}).to_string(),
+                        json!({"scope_type": "collection", "scope_id": "1"}).to_string(),
                     ))
                     .unwrap(),
             )
@@ -664,7 +682,7 @@ mod tests {
                     .header("cookie", format!("mariner_session={admin_token}"))
                     .header("content-type", "application/json")
                     .body(Body::from(
-                        json!({"scope_type": "library", "scope_id": 99999}).to_string(),
+                        json!({"scope_type": "library", "scope_id": "00000000-0000-4000-8000-000000000000"}).to_string(),
                     ))
                     .unwrap(),
             )
@@ -759,7 +777,7 @@ mod tests {
     #[tokio::test]
     async fn guest_library_token_resolves_to_library() {
         let (state, admin_token, lib_a, _, _) = seed().await;
-        let token = create_library_token_via_api(&state, &admin_token, lib_a).await;
+        let token = create_library_token_via_api(&state, &admin_token, lib_a.clone()).await;
         let app = test_app(state);
 
         let res = app
@@ -775,7 +793,7 @@ mod tests {
         assert_eq!(res.status(), StatusCode::OK);
         let body = body_json(res).await;
         assert_eq!(body["scope_type"], "library");
-        assert_eq!(body["library"]["id"], lib_a.as_i64());
+        assert_eq!(body["library"]["id"], lib_a.to_string());
         assert!(body["item"].is_null());
     }
 
@@ -784,7 +802,7 @@ mod tests {
         let (state, _admin_token, _, item_a, _) = seed().await;
         let token = state
             .share_service
-            .create_item_token(admin_id(&state).await, item_a, None)
+            .create_item_token(admin_id(&state).await, item_a.clone(), None)
             .await
             .expect("create item token")
             .token;
@@ -803,7 +821,7 @@ mod tests {
         assert_eq!(res.status(), StatusCode::OK);
         let body = body_json(res).await;
         assert_eq!(body["scope_type"], "item");
-        assert_eq!(body["item"]["id"], item_a.as_i64());
+        assert_eq!(body["item"]["id"], item_a.to_string());
         assert!(body["library"].is_null());
     }
 
@@ -829,7 +847,7 @@ mod tests {
         let body = body_json(res).await;
         let items = body["items"].as_array().expect("items array");
         assert_eq!(items.len(), 1);
-        assert_eq!(items[0]["id"], item_a.as_i64());
+        assert_eq!(items[0]["id"], item_a.to_string());
 
         // An item from the other library is outside the scope → 403.
         let res = app
@@ -837,7 +855,7 @@ mod tests {
             .oneshot(
                 Request::builder()
                     .method("GET")
-                    .uri(format!("/api/v1/share/{token}/items/{}", item_b.as_i64()))
+                    .uri(format!("/api/v1/share/{token}/items/{item_b}"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -854,7 +872,7 @@ mod tests {
             .oneshot(
                 Request::builder()
                     .method("GET")
-                    .uri(format!("/api/v1/share/{token}/items/{}", item_a.as_i64()))
+                    .uri(format!("/api/v1/share/{token}/items/{item_a}"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -868,7 +886,7 @@ mod tests {
         let (state, _admin_token, _, item_a, _) = seed().await;
         let token = state
             .share_service
-            .create_item_token(admin_id(&state).await, item_a, None)
+            .create_item_token(admin_id(&state).await, item_a.clone(), None)
             .await
             .expect("create item token")
             .token;
@@ -894,7 +912,7 @@ mod tests {
             .oneshot(
                 Request::builder()
                     .method("GET")
-                    .uri(format!("/api/v1/share/{token}/items/{}", item_a.as_i64()))
+                    .uri(format!("/api/v1/share/{token}/items/{item_a}"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -913,7 +931,9 @@ mod tests {
             .oneshot(
                 Request::builder()
                     .method("GET")
-                    .uri(format!("/api/v1/share/{token}/items/99999"))
+                    .uri(format!(
+                        "/api/v1/share/{token}/items/00000000-0000-4000-8000-000000000000"
+                    ))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -991,7 +1011,7 @@ mod tests {
         std::fs::write(&file_path, vec![0u8; 1024]).expect("write file");
         sqlx::query("UPDATE media_items SET path = ?1 WHERE id = ?2")
             .bind(file_path.to_string_lossy().to_string())
-            .bind(item_a)
+            .bind(item_a.clone())
             .execute(&state.stream_service.pool())
             .await
             .expect("point item_a at a real file");
@@ -1004,10 +1024,7 @@ mod tests {
             .oneshot(
                 Request::builder()
                     .method("GET")
-                    .uri(format!(
-                        "/api/v1/share/{token}/items/{}/stream",
-                        item_a.as_i64()
-                    ))
+                    .uri(format!("/api/v1/share/{token}/items/{}/stream", item_a))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -1021,10 +1038,7 @@ mod tests {
             .oneshot(
                 Request::builder()
                     .method("GET")
-                    .uri(format!(
-                        "/api/v1/share/{token}/items/{}/stream",
-                        item_b.as_i64()
-                    ))
+                    .uri(format!("/api/v1/share/{token}/items/{}/stream", item_b))
                     .body(Body::empty())
                     .unwrap(),
             )

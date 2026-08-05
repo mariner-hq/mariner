@@ -46,9 +46,9 @@ async fn seed_item(pool: &sqlx::SqlitePool, suffix: &str) -> ItemId {
     .id
 }
 
-fn new_embedded(item_id: ItemId, track_index: i64, language: &str) -> NewSubtitle {
+fn new_embedded(item_id: &ItemId, track_index: i64, language: &str) -> NewSubtitle {
     NewSubtitle {
-        media_item_id: item_id,
+        media_item_id: item_id.clone(),
         language: Some(language.to_owned()),
         format: "srt".to_owned(),
         source: SubtitleSource::Embedded,
@@ -62,9 +62,9 @@ fn new_embedded(item_id: ItemId, track_index: i64, language: &str) -> NewSubtitl
     }
 }
 
-fn new_external(item_id: ItemId, path: &str, language: Option<&str>) -> NewSubtitle {
+fn new_external(item_id: &ItemId, path: &str, language: Option<&str>) -> NewSubtitle {
     NewSubtitle {
-        media_item_id: item_id,
+        media_item_id: item_id.clone(),
         language: language.map(str::to_owned),
         format: "vtt".to_owned(),
         source: SubtitleSource::External,
@@ -83,13 +83,13 @@ async fn insert_and_find_round_trip_with_ordering() {
     let pool = test_support::test_pool().await;
     let item_id = seed_item(&pool, "roundtrip").await;
 
-    insert_or_ignore(&pool, &new_external(item_id, "/movies/z.srt", Some("fra")))
+    insert_or_ignore(&pool, &new_external(&item_id, "/movies/z.srt", Some("fra")))
         .await
         .expect("insert external");
-    insert_or_ignore(&pool, &new_embedded(item_id, 2, "eng"))
+    insert_or_ignore(&pool, &new_embedded(&item_id, 2, "eng"))
         .await
         .expect("insert embedded 2");
-    insert_or_ignore(&pool, &new_embedded(item_id, 1, "fra"))
+    insert_or_ignore(&pool, &new_embedded(&item_id, 1, "fra"))
         .await
         .expect("insert embedded 1");
 
@@ -116,10 +116,10 @@ async fn insert_or_ignore_deduplicates_embedded_tracks() {
     let pool = test_support::test_pool().await;
     let item_id = seed_item(&pool, "dedupe").await;
 
-    insert_or_ignore(&pool, &new_embedded(item_id, 1, "eng"))
+    insert_or_ignore(&pool, &new_embedded(&item_id, 1, "eng"))
         .await
         .expect("first insert");
-    insert_or_ignore(&pool, &new_embedded(item_id, 1, "eng"))
+    insert_or_ignore(&pool, &new_embedded(&item_id, 1, "eng"))
         .await
         .expect("second insert");
 
@@ -138,10 +138,10 @@ async fn insert_or_ignore_does_not_dedupe_distinct_external_paths() {
     let pool = test_support::test_pool().await;
     let item_id = seed_item(&pool, "externals").await;
 
-    insert_or_ignore(&pool, &new_external(item_id, "/movies/a.srt", None))
+    insert_or_ignore(&pool, &new_external(&item_id, "/movies/a.srt", None))
         .await
         .expect("a");
-    insert_or_ignore(&pool, &new_external(item_id, "/movies/b.srt", None))
+    insert_or_ignore(&pool, &new_external(&item_id, "/movies/b.srt", None))
         .await
         .expect("b");
 
@@ -157,16 +157,16 @@ async fn find_by_id_and_item_scopes_to_owning_item() {
     let item_a = seed_item(&pool, "owner_a").await;
     let item_b = seed_item(&pool, "owner_b").await;
 
-    insert_or_ignore(&pool, &new_embedded(item_a, 1, "eng"))
+    insert_or_ignore(&pool, &new_embedded(&item_a, 1, "eng"))
         .await
         .expect("insert");
 
-    let rows = find_by_media_item_id(&pool, item_a)
+    let rows = find_by_media_item_id(&pool, item_a.clone())
         .await
         .expect("rows for a");
-    let track_id = rows[0].id;
+    let track_id = rows[0].id.clone();
 
-    let found = find_by_id_and_item(&pool, track_id, item_a)
+    let found = find_by_id_and_item(&pool, track_id.clone(), item_a)
         .await
         .expect("query a");
     assert!(found.is_some(), "owner item must see its own track");
@@ -182,15 +182,17 @@ async fn mark_extracted_and_mark_converted_update_paths() {
     let pool = test_support::test_pool().await;
     let item_id = seed_item(&pool, "paths").await;
 
-    insert_or_ignore(&pool, &new_embedded(item_id, 1, "eng"))
+    insert_or_ignore(&pool, &new_embedded(&item_id, 1, "eng"))
         .await
         .expect("insert");
-    let rows = find_by_media_item_id(&pool, item_id).await.expect("rows");
-    let track_id = rows[0].id;
+    let rows = find_by_media_item_id(&pool, item_id.clone())
+        .await
+        .expect("rows");
+    let track_id = rows[0].id.clone();
     assert!(rows[0].file_path.is_none());
     assert!(rows[0].converted_path.is_none());
 
-    mark_extracted(&pool, track_id, "/cache/1.srt")
+    mark_extracted(&pool, track_id.clone(), "/cache/1.srt")
         .await
         .expect("mark extracted");
     mark_converted(&pool, track_id, "/cache/1.vtt")

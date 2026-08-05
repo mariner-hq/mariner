@@ -13,9 +13,9 @@
 CREATE TABLE IF NOT EXISTS share_tokens (
     token       TEXT PRIMARY KEY NOT NULL,
     scope_type  TEXT NOT NULL CHECK (scope_type IN ('library', 'item')),
-    library_id  INTEGER REFERENCES libraries(id) ON DELETE RESTRICT,
-    item_id     INTEGER REFERENCES media_items(id) ON DELETE RESTRICT,
-    created_by  INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    library_id  TEXT REFERENCES libraries(id) ON DELETE RESTRICT,
+    item_id     TEXT REFERENCES media_items(id) ON DELETE RESTRICT,
+    created_by  TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     created_at  INTEGER NOT NULL,
     expires_at  INTEGER,
     revoked_at  INTEGER,
