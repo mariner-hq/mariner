@@ -62,7 +62,9 @@ client files. `--all` runs the full gate.
 2. Read `.agents/decisions.md` -- architecture decisions, follow without exception
 3. Read `.agents/tasks.md` -- identify the first pending task under `## Active`;
    note its `Scope:` tag (backend / frontend / mixed / infra) — it decides
-   which verification gates and doc-sync checklist apply when you finish
+   which verification gates and doc-sync checklist apply when you finish.
+   (Mapping: backend → rust+bridge, frontend → web, mixed → rust+bridge+web,
+   infra → docs; see ADR-032 for scope classes.)
 4. For any API/streaming/metadata task, check `docs/` for existing notes
    before inventing a protocol or provider shape
 5. Read `docs/architecture.md` if your task touches schema, scanning,
