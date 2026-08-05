@@ -5,7 +5,7 @@
 //! license (ADR-007, MAR-042), and maintaining a custom LGPL-only build is a
 //! real ongoing cost. They are instead a *required separate install* resolved
 //! from `PATH` at runtime — the deliberate split vs the Docker image
-//! (MAR-039), which bundles them. See `docs/single-binary.md`.
+//! (MAR-039), which bundles them. See `docs/deployment.md`.
 //!
 //! [`check_external_tools`] runs once at startup so a machine missing ffmpeg
 //! fails with a single plain-language message instead of panicking later or
@@ -37,7 +37,7 @@ impl std::fmt::Display for ExternalToolsError {
         write!(
             f,
             "missing required external tool(s) on PATH: {} — ffmpeg/ffprobe are a required \
-             separate install for the single-binary distribution (see docs/single-binary.md)",
+             separate install for the single-binary distribution (see docs/deployment.md)",
             self.missing.join(", ")
         )
     }

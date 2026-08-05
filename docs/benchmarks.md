@@ -36,9 +36,11 @@ The benchmark validates two scan behaviours:
 2. **Incremental (change detection)** -- second scan against the same database:
    every file should be skipped (MAR-005), proving no unnecessary DB writes.
 
-RAM measurements are not yet recorded -- deferred to MAR-048 (benchmark suite task).
-The bench binary exists and is functional; measuring idle RSS requires running
-separately from the scanner bench and sampling `/proc/self/status`.
+RAM measurements are not yet recorded. The benchmark-suite task (MAR-043) was
+descoped before a production workload existed -- the bench binary exists and is
+functional, but measuring idle RSS requires running the server separately from
+the scanner bench and sampling `/proc/self/status`. Revisit when a production
+instance exists (see `docs/plans/api-endpoint-roadmap.md`).
 
 ## North-star targets
 
@@ -154,8 +156,9 @@ inserts occurred.
 - **Per-library throughput:** The smaller movie library (1066 files) saw lower
   throughput (63k vs 165k files/sec) due to fixed overhead (DB init, path
   validation) dominating a short run.
-- **Idle RAM:** Not yet measured -- requires running separately from the bench
-  binary and sampling RSS.
+- **Idle RAM:** Not yet measured -- requires running the server separately from
+  the bench binary and sampling RSS (MAR-043 descoped; revisit with a
+  production workload).
 
 ## Enrichment benchmarks (MAR-024)
 

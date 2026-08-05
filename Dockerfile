@@ -5,14 +5,14 @@
 # Design decisions (see .agents/tasks.md MAR-039):
 #   • One image, no variant matrix — software transcoding always available,
 #     hardware transcoding (NVENC, MAR-029) opt-in via GPU passthrough at
-#     runtime (NVIDIA Container Toolkit). Documented in docs/docker.md.
+#     runtime (NVIDIA Container Toolkit). Documented in docs/deployment.md.
 #   • The runtime stage bundles ffmpeg/ffprobe — Mariner shells out to them
 #     from PATH (MAR-021/028/029/030). They are external binaries the image
 #     must carry, never assumed on the host.
 #   • Slim Debian base, not distroless: distroless images have no package
 #     manager to install ffmpeg, and hand-copying ffmpeg's dynamic-library
 #     closure into distroless is more fragile than a slim base. ffmpeg
-#     dominates the image size either way (docs/docker.md §Image size).
+#     dominates the image size either way (docs/deployment.md §Image size).
 #   • Configuration is the standard MARINER_* env-var surface (env var →
 #     file → default, MAR-002) — no Docker-specific config mechanism.
 #
@@ -71,7 +71,7 @@ RUN apt-get update \
 #   ./data/mariner.db   → SQLite database (MAR-003)
 #   ./data/subtitles    → subtitle cache  (MAR-030)
 #   ./data/hls          → HLS segment cache (MAR-031)
-# so a single /app/data volume mount covers all three. See docs/docker.md
+# so a single /app/data volume mount covers all three. See docs/deployment.md
 # §Volume conventions.
 WORKDIR /app
 
@@ -79,7 +79,7 @@ COPY --from=builder /build/target/release/mariner /usr/local/bin/mariner
 
 # Non-root runtime user (uid 1000). /app is writable so the relative ./data
 # defaults work out of the box; bind-mounted data dirs must be writable by
-# this uid (docs/docker.md §Volume conventions).
+# this uid (docs/deployment.md §Volume conventions).
 RUN useradd --uid 1000 --no-create-home mariner \
     && mkdir -p /app/data \
     && chown -R mariner:mariner /app

@@ -1,0 +1,328 @@
+# Deployment
+
+Mariner ships as **one server, two distribution models** (MAR-039 / MAR-040):
+
+| Path | ffmpeg/ffprobe | Best for |
+|---|---|---|
+| **Docker image** | **Bundled** in the image | "Batteries included" -- one command, everything works |
+| **Single binary** | **Required separate install** | Minimal-footprint installs; users who manage their own system packages |
+
+This is a deliberate split, not an oversight. See
+[The ffmpeg decision](#the-ffmpeg-decision-why-it-is-not-bundled).
+
+Both paths share the same first-run flow: migrations run automatically on
+start, then `POST /api/v1/auth/register` creates the admin account.
+
+---
+
+## Path 1: Docker (MAR-039)
+
+One image covers both software and hardware transcoding -- there is no
+`-cpu` / `-nvenc` tag matrix to maintain.
+
+### What the image contains
+
+- **The `mariner` server binary** -- statically links SQLite.
+- **ffmpeg + ffprobe** (Debian bookworm's `ffmpeg` package -- 5.1.x at
+  build time). Mariner resolves both from `PATH` at runtime -- probing,
+  software transcoding, subtitle extraction/conversion, and HLS
+  segmentation all depend on them. Debian's build includes the
+  `h264_nvenc`/`hevc_nvenc` encoders, so GPU passthrough works when the
+  host provides it.
+- **ca-certificates** -- HTTPS to metadata providers.
+- **A non-root user** (`mariner`, uid 1000).
+- **A `HEALTHCHECK`** -- `curl -fsS http://127.0.0.1:7797/api/v1/health`.
+
+### Quick start
+
+```bash
+# Build the image (release build -- give it a few minutes the first time)
+docker build -t mariner .
+
+# Run it -- config comes from MARINER_* env vars (see §Configuration)
+docker run -d \
+  --name mariner \
+  -p 7797:7797 \
+  -e MARINER_SERVER__BIND_ADDRESS=0.0.0.0 \
+  -e "MARINER_LIBRARIES=/media/movies;/media/tv" \
+  -v /path/to/your/media:/media:ro \
+  -v mariner-data:/app/data \
+  mariner
+
+# Smoke test
+curl http://127.0.0.1:7797/api/v1/health
+# → {"status":"ok"}
+```
+
+The repo's `docker-compose.yml` is a working example -- it wires ports,
+media + data volumes, JSON logs, and the Docker bridge gateway
+`trusted_proxies` value, with a commented GPU block:
+
+```bash
+docker compose up -d
+```
+
+### Configuration
+
+**No Docker-specific config mechanism.** The image reads the exact same
+three-layer config system as a host install (defaults → `mariner.toml` →
+`MARINER_*` env vars). Env vars win -- set them in the container. The ones
+a Docker user typically touches:
+
+| Env var | Default | Purpose |
+|---|---|---|
+| `MARINER_SERVER__BIND_ADDRESS` | `127.0.0.1` | **must be `0.0.0.0` in a container** or the port mapping won't be reachable |
+| `MARINER_SERVER__PORT` | `7797` | HTTP port |
+| `MARINER_SERVER__TRUSTED_PROXIES` | *(empty)* | comma-separated proxy IPs whose `X-Forwarded-*` are trusted -- **Docker bridge gateway `172.17.0.1`** |
+| `MARINER_SERVER__PUBLIC_URL` | *(none)* | externally-visible base URL for absolute URLs |
+| `MARINER_LIBRARIES` | *(empty)* | **semicolon-separated** library roots |
+| `MARINER_DATABASE__PATH` | `./data/mariner.db` | SQLite file |
+| `MARINER_SUBTITLES__CACHE_DIR` | `./data/subtitles` | subtitle cache |
+| `MARINER_HLS__CACHE_DIR` | `./data/hls` | HLS segment cache |
+| `MARINER_TRICKPLAY__CACHE_DIR` | `./data/trickplay` | trickplay sprite cache |
+| `MARINER_DOWNLOADS__CACHE_DIR` | `./data/downloads` | download cache |
+| `MARINER_LOGGING__FORMAT` | `text` | `json` recommended for `docker logs` |
+| `MARINER_PROVIDERS__TMDB__KEY` / `__TVDB__KEY` | *(none)* | metadata provider keys |
+
+A config file also works -- mount one at `/app/mariner.toml` (the working
+directory) or pass an explicit path:
+
+```bash
+docker run -d \
+  -v /path/to/mariner.toml:/app/mariner.toml:ro \
+  -v /path/to/your/media:/media:ro \
+  -v mariner-data:/app/data \
+  mariner
+# or, with the file elsewhere:   docker run mariner /config/mariner.toml
+```
+
+An explicit path must exist (error at startup); the default
+`/app/mariner.toml` is silently skipped when absent. Either way, env vars
+still override the file.
+
+### Volume conventions
+
+| Mount | Container path | Purpose |
+|---|---|---|
+| Media library | `/media` (or any path you set in `MARINER_LIBRARIES`) | Scanned read-only -- `:ro`. Mariner never writes into libraries |
+| Data | `/app/data` | **All writable defaults under one mount**: SQLite DB, subtitle cache, HLS cache, trickplay, downloads |
+
+The config defaults already point every writable path under `/app/data`,
+so one mount is enough. If you relocate any of them via env vars, mount
+those paths too.
+
+**Permissions:** the server runs as uid 1000. A **named volume**
+(`mariner-data:/app/data`) needs nothing. A **bind mount** needs the host
+directory writable by uid 1000:
+
+```bash
+sudo chown -R 1000:1000 ./data
+```
+
+### Hardware transcoding (NVENC)
+
+Software transcoding works out of the box in every container. Hardware
+transcoding requires three things on the **host**, none of which the image
+can or should check at build time:
+
+1. An NVIDIA GPU + driver with NVENC support.
+2. The **NVIDIA Container Toolkit** installed and configured as the
+   default runtime.
+3. The GPU passed into the container with the `video` capability.
+
+In compose, uncomment the `deploy:` block in the repo's
+`docker-compose.yml`:
+
+```yaml
+deploy:
+  resources:
+    reservations:
+      devices:
+        - driver: nvidia
+          count: all
+          capabilities: [gpu, video]
+```
+
+With `docker run` instead:
+
+```bash
+docker run -d --gpus all --env NVIDIA_DRIVER_CAPABILITIES=video ...
+```
+
+Then verify the GPU path works from inside the container before blaming
+Mariner:
+
+```bash
+docker exec mariner ffmpeg -hide_banner -encoders | grep -i nvenc
+# → h264_nvenc, hevc_nvenc … (present in the shipped image)
+```
+
+If the encoders don't appear at runtime, the GPU is not being passed
+through -- fix the container runtime, not Mariner. A missing Container
+Toolkit does **not** break the image: `--gpus`/`deploy` fail loudly at
+container start, and Mariner keeps transcoding in software.
+
+### Image size
+
+Measured on bookworm-slim, amd64, ffmpeg 5.1.9: **~797 MB total** --
+Debian base ~85 MB, ffmpeg + codec deps ~477 MB, the `mariner` binary
+22 MB, the rest (non-root user, curl, ca-certificates) a few MB. The
+Rust binary is the small part; ffmpeg and its codec library set are the
+price of bundling a real transcode engine, and it is what the runtime
+needs. Other self-hosted servers shipping their own ffmpeg are in the
+same ballpark.
+
+---
+
+## Path 2: Single binary (MAR-040)
+
+The "download one file, run it" path for self-hosters who don't want
+Docker. Release artifacts are versioned tarballs named
+`mariner-v<VERSION>-<TARGET>.tar.gz`:
+
+```
+mariner-v0.1.0-x86_64-unknown-linux-musl.tar.gz
+```
+
+Each tarball contains: the `mariner` binary, a `README.txt` (quick-start
++ the ffmpeg requirement), and `LICENSE-MIT` / `LICENSE-APACHE` (the dual
+license ships with every artifact).
+
+**Verify checksums before running anything:**
+
+```bash
+curl -LO https://…/mariner-v0.1.0-x86_64-unknown-linux-musl.tar.gz
+curl -LO https://…/SHA256SUMS.txt
+sha256sum -c SHA256SUMS.txt
+# → mariner-v0.1.0-x86_64-unknown-linux-musl.tar.gz: OK
+```
+
+Every artifact also has a sidecar `…tar.gz.sha256` with its individual
+checksum. (GPG signing of artifacts is deferred -- it needs a release-key
+decision; checksums are the v1 baseline.)
+
+### Supported targets
+
+| Target | Type | Notes |
+|---|---|---|
+| `x86_64-unknown-linux-musl` | **static** (true single-file) | primary target -- zero runtime lib deps on the Rust side |
+| `aarch64-unknown-linux-musl` | **static** | ARM64 (Raspberry Pi 4/5, etc.) -- needs a cross toolchain |
+| `x86_64-unknown-linux-gnu` | dynamic | the host build; same target the Docker image uses |
+| `x86_64-apple-darwin` / `aarch64-apple-darwin` | macOS | build on a macOS host (`--targets`); musl does not apply |
+
+The musl builds are statically linked on the Rust side (SQLite included)
+-- the binary itself needs no system libs. They still need ffmpeg/ffprobe
+installed, per the decision below.
+
+### Building a release
+
+```bash
+# Host target + the Linux musl matrix, smoke-tested, checksummed:
+bash scripts/release.sh
+
+# A specific version / targets:
+bash scripts/release.sh --version 0.2.0 --targets x86_64-unknown-linux-musl
+
+# Skip the host smoke tests / release-notes step (CI or iteration):
+bash scripts/release.sh --skip-smoke --skip-notes
+```
+
+What the script does: reads the version from `crates/mariner/Cargo.toml`
+(single source of truth), builds each requested target (auto-`rustup
+target add`), packages the tarball, **smoke-tests the host build by
+actually running it** (serves `/api/v1/health`, scans a fixture library,
+verifies the missing-ffmpeg error fires cleanly), and writes
+`dist/RELEASE_NOTES.md` + `dist/SHA256SUMS.txt`.
+
+**Prerequisites per target:** the host gnu build needs only system gcc;
+`*-musl` targets need `musl-gcc` (Debian/Ubuntu `musl-tools`) **or**
+`cross` (`cargo install cross`, Docker-based -- recommended for
+`aarch64`). Targets whose toolchain is missing are **skipped with a clear
+warning**, not silently misbuilt.
+
+### Running the single binary
+
+```bash
+# ffmpeg/ffprobe must be on PATH (see below)
+./mariner                      # uses ./mariner.toml if present, else defaults
+./mariner /path/to/mariner.toml
+# config also via MARINER_* env vars -- see crates/core/src/config.rs
+```
+
+### Current limits (v1, documented)
+
+- **No auto-update.** Updating = download the new tarball, verify
+  checksums, swap the binary.
+- **No package-manager distribution** (apt/homebrew/…). Possible future
+  task.
+- **No ARM-vendored ffmpeg here** -- the ARM64 *binary* is supported, but
+  ffmpeg on an ARM host is still your install.
+- **Signing**: SHA-256 checksums only in v1; GPG signing needs a
+  release-key decision.
+
+---
+
+## The ffmpeg decision: why it is not bundled
+
+**ffmpeg and ffprobe are a required separate install for the single-binary
+path. Mariner will not start without them, and it tells you so in plain
+language at startup.** The Docker image bundles them.
+
+Why not vendor static ffmpeg builds in the binary? Two reasons, both
+deliberate:
+
+1. **Licensing.** Mariner is dual-licensed MIT / Apache-2.0 (ADR-007,
+   MAR-042). Shipping a GPL ffmpeg build in the same artifact would make
+   the *bundle as a whole* GPL -- incompatible with the project's
+   licensing intent. Maintaining a custom LGPL-only ffmpeg build is a
+   real, ongoing maintenance burden (security releases, build matrix
+   upkeep, feature drift). Both are costs the project chose not to take
+   on.
+2. **It already exists elsewhere.** The Docker image bundles Debian's
+   ffmpeg -- that is the "batteries included" path. The single binary is
+   explicitly the "you manage your own system dependencies" path.
+
+If you want the ffmpeg install handled for you, use the Docker image.
+
+### Installing ffmpeg
+
+FFmpeg publishes source only; prebuilt packages are linked from the
+official [FFmpeg download page](https://ffmpeg.org/download.html)
+(verified 2026-08-04 -- Debian/Ubuntu/Fedora official packages, Windows
+builds from gyan.dev and BtbN, static macOS builds). Most systems:
+
+- **Debian / Ubuntu:** `sudo apt install ffmpeg` (this is the same package
+  the Docker image uses, per its `Dockerfile`)
+- **Any other OS:** follow the links on https://ffmpeg.org/download.html
+
+Install ffprobe too -- on Debian-family systems it ships in the same
+`ffmpeg` package.
+
+### Startup behavior
+
+On every start, Mariner checks that `ffmpeg` and `ffprobe` resolve on
+`PATH` (`mariner_core::external`). If either is missing it prints a
+plain-language banner naming the missing tools and the install options,
+then exits non-zero -- instead of panicking or failing cryptically on the
+first probe/transcode/subtitle request.
+
+---
+
+## Remote access
+
+No built-in relay service. Put Traefik, Caddy, nginx, or cloudflared in
+front of either deployment path exactly as documented in
+[`docs/remote-access.md`](remote-access.md) -- remember
+`MARINER_SERVER__TRUSTED_PROXIES` (Docker bridge gateway `172.17.0.1`
+when proxying from another container) and `MARINER_SERVER__PUBLIC_URL`
+when the proxy terminates TLS.
+
+## Current limits (both paths)
+
+- **No scan trigger in v1.** The server does not scan on startup and has
+  no scan endpoint yet, so a fresh deployment has an empty library until
+  populated externally (the `mariner-bench` harness, future trigger-scan
+  endpoint). The scan → enrich → stream flow is exercised by the test
+  suite and bench on the host. This is a server gap, not a deployment one.
+- **No Kubernetes manifests / Helm charts in v1** -- the image is plain
+  Docker; compose/stack users can wrap it themselves.

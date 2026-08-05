@@ -1,0 +1,56 @@
+# Mariner Documentation
+
+Everything you need to run, build against, and contribute to Mariner.
+Pick your role:
+
+---
+
+## 🖥️ I want to run Mariner
+
+| Doc | What it covers |
+|---|---|
+| [Deployment](deployment.md) | Docker image **or** single binary -- choose your path, config reference, volumes, GPU passthrough, the ffmpeg decision |
+| [Remote access](remote-access.md) | Decision tree: reverse proxy (Caddy/nginx/Traefik), Cloudflare Tunnel, direct TLS, `trusted_proxies` |
+| [Benchmarks](benchmarks.md) | Measured scan/enrichment throughput vs the north-star targets |
+
+**First run:** start the server (see Deployment), then create the admin
+account with `POST /api/v1/auth/register` -- the exact curl is in the
+[README quickstart](../README.md).
+
+## 🧑‍💻 I'm building a client
+
+| Doc | What it covers |
+|---|---|
+| [API getting-started](api-getting-started.md) | Auth (sessions, cookies, OIDC), pagination, list → browse → stream walkthrough, versioning stance |
+| [Endpoint roadmap](plans/api-endpoint-roadmap.md) | Every endpoint, shipped or planned, with its task -- *working document, kept local (`docs/plans/` is gitignored)* |
+| OpenAPI spec | The live spec at `GET /api/v1/openapi.json` (interactive: `GET /api/v1/docs`) |
+
+The versioning commitment: **additive changes are safe within `/api/v1`**;
+breaking changes require a version bump.
+
+## 🔧 I'm contributing to the codebase
+
+| Doc | What it covers |
+|---|---|
+| [Architecture](architecture.md) | The system's stable shape: crate layout, ERD, data flows, config resolution, error mapping, repository pattern |
+| [Metadata providers](metadata-provider.md) | The provider universe -- verified limits, what ships, what's deferred, and why |
+| [Features](features/) | Deep-dives that go beyond the API spec: [parental controls](features/parental-controls.md), [guest sharing](features/guest-sharing.md) |
+| [CONTRIBUTING](../CONTRIBUTING.md) | Licensing, the ADR process, mandatory tests, doc-sync rules |
+
+Task history lives in `.agents/context.md` (current state) and
+`.agents/decisions.md` (ADRs). Working plans (gitignored, local only) live in
+[`plans/`](plans/); plans of shipped tasks are in
+[`plans/archive/`](plans/archive/).
+
+---
+
+## How this tree stays unbloated (ADR-012)
+
+- `architecture.md` documents the system's **stable shape** -- schema,
+  flows, config, errors, repos. It does **not** accumulate feature-history
+  sections.
+- A feature gets prose only where its readers look: API surface → OpenAPI +
+  the getting-started guide; deployment → `deployment.md`; config →
+  `mariner.toml.example`; deep technical write-ups → a doc in
+  [`features/`](features/), linked from this index.
+- **Ship a feature → update this index** if you added or moved any doc.

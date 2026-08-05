@@ -1,7 +1,7 @@
 # Mariner — Docker Compose example (MAR-039)
 #
 # Copy this file into your own compose project and adjust the volumes and
-# environment to match your setup. Full guide: docs/docker.md.
+# environment to match your setup. Full guide: docs/deployment.md.
 #
 # Configuration is the standard MARINER_* env-var surface — the same layering
 # as a mariner.toml file (env var → file → default, MAR-002). No Docker-specific

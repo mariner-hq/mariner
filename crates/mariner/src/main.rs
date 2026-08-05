@@ -37,7 +37,7 @@ async fn main() {
     // MAR-040: ffmpeg/ffprobe are a required separate install for the
     // single-binary distribution — deliberately NOT vendored (a GPL ffmpeg
     // build would be incompatible with the MIT/Apache-2.0 dual license; see
-    // docs/single-binary.md). Fail fast with a plain-language message instead
+    // docs/deployment.md). Fail fast with a plain-language message instead
     // of a panic or a cryptic subprocess error on the first transcode/probe.
     if let Err(e) = mariner_core::external::check_external_tools() {
         print_external_tools_error(&e);
@@ -178,13 +178,13 @@ fn print_external_tools_error(err: &mariner_core::external::ExternalToolsError) 
     eprintln!();
     eprintln!("They are deliberately NOT bundled with the single-binary release:");
     eprintln!("a GPL ffmpeg build would be incompatible with Mariner's MIT/Apache-2.0");
-    eprintln!("dual license (see docs/single-binary.md for the full rationale).");
+    eprintln!("dual license (see docs/deployment.md for the full rationale).");
     eprintln!();
     eprintln!("Install them with your system package manager (e.g. `sudo apt install");
     eprintln!("ffmpeg` on Debian/Ubuntu), or see https://ffmpeg.org/download.html");
     eprintln!("for prebuilt binaries for every platform.");
     eprintln!();
-    eprintln!("Full install guide: docs/single-binary.md");
+    eprintln!("Full install guide: docs/deployment.md");
     eprintln!();
 }
 

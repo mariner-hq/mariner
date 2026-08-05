@@ -1,0 +1,95 @@
+# Guest Sharing (MAR-036)
+
+A lighter-weight sharing mechanism than MAR-033 accounts: an admin issues a
+signed, time-limited token scoped to **exactly one library or one media item**,
+and a guest consumes it through unauthenticated endpoints that serve nothing
+outside the token's scope.
+
+## Token model -- scope, expiry, revocation
+
+- **Scope is exactly one library or one item per token** (schema `CHECK` in
+  `share_tokens`). An admin wanting to share several things issues several
+  tokens. A library token grants read/stream access to every item in that
+  library; an item token grants access to exactly that item -- it can never be
+  used to browse the containing library (403 `ShareTokenScopeMismatch`).
+- **Revocation is independent of expiry.** `expires_at` (NULL = never) sets the
+  natural lifetime; `revoked_at` kills the token immediately -- the "oops,
+  shared the wrong thing" case -- even when `expires_at` is still in the
+  future. `DELETE /share-tokens/{token}` is idempotent for already-revoked
+  tokens.
+- **No guest accounts.** Tokens carry no user identity; per-user tables
+  (`playback_state`, `smart_playlists`, favorites, …) never apply to guest
+  access. Guest streams create **no playback session and publish no
+  `StreamStarted` event** (the authenticated stream route owns those).
+- **Stateless validation.** Every guest request validates the token fresh:
+  unknown / expired / revoked → 401 `unauthorized` with a distinct message
+  (the guest UI can tell "link expired" from "link revoked"); a valid token
+  used outside its scope → 403 `forbidden`. `find_by_token` deliberately
+  returns rows regardless of expiry/revocation -- `ShareService::validate`
+  applies the checks so the two rejection reasons stay distinguishable.
+
+## Token lifecycle
+
+```mermaid
+sequenceDiagram
+    participant Admin as Admin (session)
+    participant API as API
+    participant DB as SQLite
+    participant Guest as Guest (no session)
+
+    Admin->>API: POST /api/v1/share-tokens {scope_type, scope_id, expires_in_seconds?}
+    API->>DB: INSERT share_tokens (UUID token, scope, created_by, expires_at)
+    API-->>Admin: ShareTokenResponse {token, scope, expires_at}
+    Note over Admin: shares link: {base}/api/v1/share/{token}
+
+    Guest->>API: GET /api/v1/share/{token}
+    API->>DB: SELECT share_tokens WHERE token = ?
+    API-->>Guest: 200 {scope_type, library|item, expires_at}
+
+    Guest->>API: GET /api/v1/share/{token}/items/{id}/stream
+    API->>API: validate (revoked_at NULL && not expired) + scope-check item
+    API-->>Guest: 200 media bytes (direct play / transcode)
+
+    Admin->>API: DELETE /api/v1/share-tokens/{token}
+    API->>DB: UPDATE share_tokens SET revoked_at = now
+    API-->>Admin: 200 revoked
+    Note over Guest,API: next guest request → 401 (revoked, even if not expired)
+```
+
+## Guest scope resolution
+
+`ShareService::validate_scope_for_item(token, item_id)` enforces the only
+rule that matters: a library token covers items whose `library_id` matches
+(resolved via the single-column `media_item::find_library_id`); an item token
+covers exactly its own `item_id` -- compared by id, no item fetch. Item detail
+and stream endpoints call the no-fetch variant before serving, then fetch the
+row themselves (`browse_service.get_item` / `StreamService::resolve_metadata`)
+-- the round-2 review finding that the original `resolve_item` fetched the bare
+row twice per request; `resolve_item` now composes `validate_scope_for_item`
+plus the fetch for callers that genuinely need the row. The guest library
+listing rejects item tokens upfront (`ShareTokenScopeMismatch`). Guests carry
+no per-user content restriction -- the token's scope *is* the access control
+(an admin explicitly chose what to share).
+
+Consequence of the `ON DELETE RESTRICT` scope FKs: an item or library that a
+share token references cannot be hard-deleted while the token lives. The
+realistic "gone" state for a shared item is the scanner's soft-delete
+(`missing_since`), which the guest stream path rejects via
+`resolve_metadata`'s file-missing check and the guest detail path serves as
+usual -- scope checks deliberately do not encode existence.
+
+## Admin surface
+
+`GET/POST /api/v1/share-tokens` and `DELETE /api/v1/share-tokens/{token}`
+are admin-only (MAR-033's admin role gates issuance). `expires_in_seconds`
+must be ≥ 60 when present (422 otherwise); the library/item must exist (404).
+`list_by_creator` returns the admin's own tokens newest-first, including
+revoked and expired ones -- the oversight view of outstanding share links.
+
+## Known v1 limits
+
+- No guest HLS sessions and no guest subtitle endpoints yet -- guests get item
+  detail + direct-play/transcode streams only (MAR-036 out of scope).
+- Share tokens travel in the URL path by design (share links); request logs
+  therefore record them -- same property as any token-in-URL access model.
+- A guest landing page UI is deferred (MAR-061).
