@@ -2,6 +2,11 @@
 target/
 dist/
 
+# Web UI (MAR-074) — node_modules is huge and must never enter the context;
+# web/dist is rebuilt inside the web-builder stage.
+web/node_modules/
+web/dist/
+
 # Local state, secrets, env
 data/
 mariner.toml
@@ -14,9 +19,11 @@ mariner.toml
 
 # Docs / agent files — not part of the build context (the image embeds
 # migrations at compile time, so only Cargo.toml, Cargo.lock,
-# rust-toolchain.toml, crates/ and migrations/ are needed).
+# rust-toolchain.toml, crates/, migrations/ and web/ are needed).
 docs/
 .agents/
+bin/
+openapi/
 README.md
 LICENSE-MIT
 LICENSE-APACHE

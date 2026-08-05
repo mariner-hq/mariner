@@ -30,7 +30,8 @@ use crate::error::ErrorBody;
 use crate::events::LoggingSubscriber;
 use crate::middleware::ForwardedHeadersLayer;
 use axum::body::Body;
-use axum::http::{Request, Response};
+use axum::http::{Request, Response, StatusCode};
+use axum::Json;
 use axum::Router;
 use mariner_core::events::EventBus;
 use mariner_core::services::{
@@ -42,12 +43,14 @@ use mariner_core::services::{
 };
 use sqlx::SqlitePool;
 use std::net::{IpAddr, SocketAddr};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 use tower::ServiceBuilder;
 use tower_http::classify::ServerErrorsFailureClass;
 use tower_http::cors::CorsLayer;
 use tower_http::request_id::{MakeRequestUuid, RequestId};
+use tower_http::services::{ServeDir, ServeFile};
 use tower_http::trace::TraceLayer;
 use tower_http::ServiceBuilderExt;
 use tracing::{info_span, Span};
@@ -633,6 +636,18 @@ impl axum::extract::FromRef<AppState> for tokio::sync::broadcast::Sender<String>
 /// `on_response` — the completion line is suppressed for 5xx below so a
 /// server error surfaces as a single warn + the error detail from the error
 /// mapping, not as both an info "completed" and a warn.
+/// Serialize the compile-time OpenAPI spec to pretty JSON (MAR-074).
+/// Used by the binary's `--dump-openapi` flag — keeps utoipa knowledge
+/// inside the api crate.
+pub fn openapi_json() -> Result<String, serde_json::Error> {
+    ApiDoc::openapi().to_json()
+}
+
+/// Directory (relative to the process working directory) containing the built
+/// SPA. Served at `/` with an index.html fallback (MAR-074). Fixed convention
+/// — deliberately not configurable (docs/plans/mar-074-web-ui.md §8.3).
+pub const SPA_STATIC_DIR: &str = "web/dist";
+
 /// Build the full Axum router for the Mariner API.
 ///
 /// `trusted_proxies` is the list of reverse-proxy IPs whose
@@ -691,6 +706,12 @@ pub fn create_router(state: AppState, trusted_proxies: Vec<IpAddr>) -> Router {
         .propagate_x_request_id()
         .layer(CorsLayer::permissive());
 
+    // ── SPA static serving (MAR-074) ─────────────────────────────────────────
+    // Serve the built web UI at `/` with an index.html fallback so client-side
+    // routes (e.g. `/login`) work on refresh. The API wildcard below runs
+    // before this fallback, so unmatched `/api/*` paths get a JSON 404, never
+    // index.html. `web/dist` is deliberately a fixed convention — no config
+    // field (see docs/plans/mar-074-web-ui.md §8.3).
     Router::new()
         // Scalar UI — embeds the spec in the HTML page using the
         // embedded `ApiDoc::openapi()` constant. No state needed.
@@ -700,9 +721,35 @@ pub fn create_router(state: AppState, trusted_proxies: Vec<IpAddr>) -> Router {
         // annotations), so routes merge rather than nest — nesting would
         // double the prefix.
         .merge(routes::router())
+        // Catch-all for unmatched API paths — must return the standard JSON
+        // error shape, not the SPA fallback (which would mask API 404s as
+        // 200 HTML).
+        .route("/api/*path", axum::routing::any(api_not_found))
+        // Everything else goes to the SPA. ServeDir falls back to index.html
+        // for unknown paths; assets not in dist/ 404 via ServeFile.
+        .fallback_service(spa_service(Path::new(SPA_STATIC_DIR)))
         // Global middleware as a single layer (see the doc comment above).
         .layer(middleware)
         .with_state(state)
+}
+
+/// Build the SPA static-serving service (MAR-074): serve files from
+/// `static_dir`, falling back to `index.html` so client-side routes work on
+/// refresh. A separate fn so tests can exercise it against a temp directory.
+fn spa_service(static_dir: &Path) -> ServeDir<ServeFile> {
+    ServeDir::new(static_dir).fallback(ServeFile::new(static_dir.join("index.html")))
+}
+
+/// JSON 404 for unmatched `/api/*` paths (MAR-074). Kept out of the OpenAPI
+/// spec — it is a catch-all, not a documented endpoint.
+async fn api_not_found() -> (StatusCode, Json<ErrorBody>) {
+    (
+        StatusCode::NOT_FOUND,
+        Json(ErrorBody {
+            code: "not_found".into(),
+            message: "endpoint not found".into(),
+        }),
+    )
 }
 
 /// Bind to `addr` and serve the Mariner API over plain HTTP.
@@ -943,6 +990,61 @@ mod tests {
         assert!(
             text.contains("scalar"),
             "response should contain Scalar UI HTML"
+        );
+    }
+
+    /// MAR-074: unmatched /api/* paths must return the standard JSON 404
+    /// shape — never the SPA fallback (which would mask API errors as 200 HTML).
+    #[tokio::test]
+    async fn unmatched_api_paths_return_json_404() {
+        let app = create_router(test_state().await, Vec::new());
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/does-not-exist")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(res.status(), StatusCode::NOT_FOUND);
+        let text = body_text(res).await;
+        assert!(
+            text.contains("not_found"),
+            "API 404 must use the standard error shape, got: {text}"
+        );
+        assert!(
+            text.contains("endpoint not found"),
+            "API 404 must carry a human-readable message, got: {text}"
+        );
+    }
+
+    /// MAR-074: the SPA fallback serves index.html for client-side routes so
+    /// deep links (e.g. /login) work on refresh.
+    #[tokio::test]
+    async fn spa_fallback_serves_index_html_for_client_routes() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("index.html"), "<html>mariner-spa</html>").unwrap();
+
+        let app = Router::new().fallback_service(spa_service(dir.path()));
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri("/login")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(res.status(), StatusCode::OK);
+        let text = body_text(res).await;
+        assert!(
+            text.contains("mariner-spa"),
+            "SPA fallback should serve index.html for client routes, got: {text}"
         );
     }
 }

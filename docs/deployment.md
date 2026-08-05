@@ -23,6 +23,9 @@ One image covers both software and hardware transcoding -- there is no
 ### What the image contains
 
 - **The `mariner` server binary** -- statically links SQLite.
+- **The built web UI** (MAR-074 / ADR-031) -- the React SPA at `/app/web/dist`,
+  served by the binary at `/` (login, home shell; feature pages pending
+  design). Built by a `node:22-bookworm-slim` stage in the Dockerfile.
 - **ffmpeg + ffprobe** (Debian bookworm's `ffmpeg` package -- 5.1.x at
   build time). Mariner resolves both from `PATH` at runtime -- probing,
   software transcoding, subtitle extraction/conversion, and HLS
@@ -184,9 +187,11 @@ Docker. Release artifacts are versioned tarballs named
 mariner-v0.1.0-x86_64-unknown-linux-musl.tar.gz
 ```
 
-Each tarball contains: the `mariner` binary, a `README.txt` (quick-start
-+ the ffmpeg requirement), and `LICENSE-MIT` / `LICENSE-APACHE` (the dual
-license ships with every artifact).
+Each tarball contains: the `mariner` binary, `web/dist/` (the built web UI
+-- served at `/` when the binary runs from the extraction directory),
+`openapi/spec.json` (the machine-readable API contract, ADR-028), a
+`README.txt` (quick-start + the ffmpeg requirement), and `LICENSE-MIT` /
+`LICENSE-APACHE` (the dual license ships with every artifact).
 
 **Verify checksums before running anything:**
 
@@ -248,6 +253,12 @@ warning**, not silently misbuilt.
 ./mariner /path/to/mariner.toml
 # config also via MARINER_* env vars -- see crates/core/src/config.rs
 ```
+
+The web UI is served at `/` automatically when `web/dist/` sits next to the
+binary (it does, inside the release tarball). When the directory is missing
+the server logs a warning at startup and `/` 404s -- a source build that
+skips the frontend gets this warning until `cd web && pnpm install && pnpm
+run build` is run.
 
 ### Current limits (v1, documented)
 

@@ -152,6 +152,12 @@ package_target() {
     cp "$bin" "$stage/mariner"
     # Licenses travel with every artifact (MAR-042: MIT OR Apache-2.0).
     cp LICENSE-MIT LICENSE-APACHE "$stage/"
+    # Built web UI (MAR-074): extracted next to the binary as ./web/dist so
+    # `./mariner` serves it at / without further setup.
+    mkdir -p "$stage/web/dist"
+    cp -r web/dist/* "$stage/web/dist/"
+    # The OpenAPI contract (ADR-028) — machine-readable API surface.
+    cp openapi/spec.json "$stage/"
     cat > "$stage/README.txt" <<EOF
 Mariner v$VERSION — $target
 
@@ -163,6 +169,8 @@ with Mariner's MIT/Apache-2.0 dual license). The server refuses to start
 without them. Install guide: https://ffmpeg.org/download.html
 
 Run:  ./mariner [path-to-mariner.toml]
+Web UI: built-in at http://localhost:7797/ (login with your Mariner account).
+API spec: openapi/spec.json in this archive (served live at /api/v1/openapi.json).
 Config via MARINER_* env vars or a mariner.toml — see the docs in the repo.
 
 License: MIT OR Apache-2.0 (see LICENSE-MIT, LICENSE-APACHE).
@@ -205,6 +213,11 @@ port = $port
 path = "$work/mariner.db"
 EOF
 
+    # MAR-074: the packaged tarball places the built SPA at ./web/dist next
+    # to the binary — mirror that so the smoke test covers the real layout.
+    mkdir -p "$work/web/dist"
+    cp -r web/dist/* "$work/web/dist/"
+
     (cd "$work" && "$bin" "$cfg") >"$work/serve.log" 2>&1 &
     local pid=$!
     local body=""
@@ -213,6 +226,10 @@ EOF
         [ -n "$body" ] && break
         sleep 0.25
     done
+
+    local spa
+    spa="$(curl -fsS "http://127.0.0.1:$port/" 2>/dev/null || true)"
+
     kill "$pid" 2>/dev/null || true
     wait "$pid" 2>/dev/null || true
 
@@ -222,6 +239,12 @@ EOF
         return 1
     fi
     echo "  OK    serve /api/v1/health -> $body"
+    if [[ "$spa" != *'<div id="root"></div>'* ]]; then
+        echo "  FAIL  / did not serve the SPA index.html: ${spa:-<no response>}"
+        sed -n '1,20p' "$work/serve.log"
+        return 1
+    fi
+    echo "  OK    serve / -> SPA index.html"
 }
 
 smoke_missing_ffmpeg() {
@@ -328,6 +351,16 @@ generate_checksums() {
 }
 
 # ── Main ─────────────────────────────────────────────────────────────────────
+
+# MAR-074: regenerate the OpenAPI spec from a fresh build (safety net — the
+# checked-in openapi/spec.json must match the binary exactly, ADR-028), then
+# build the web UI into web/dist for packaging.
+echo "── Regenerating OpenAPI spec"
+bash bin/gen-openapi.sh
+
+echo "── Building web UI (MAR-074)"
+( cd web && pnpm install --frozen-lockfile && pnpm run build )
+
 built=0
 for target in $TARGETS; do
     echo "── $target"

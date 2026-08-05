@@ -716,3 +716,57 @@ range-scanned and don't benefit from time-ordering.
   on where that semantic is appropriate.
 
 ---
+
+## ADR-031: Web UI — mono-repo React SPA, OpenAPI-generated client
+
+The web UI (MAR-074) is a **React single-page app in the same repo** under
+`web/`, served by the mariner binary in production and proxied through Vite's
+dev server in development. Decisions, in the order they were made:
+
+1. **Mono-repo.** `web/` lives alongside `crates/` in this repository. The
+   `Cargo.toml` workspace does not touch `web/`; the Rust toolchain rule
+   ("Cargo only") is scoped to `crates/`. `web/` gets its own pnpm-managed
+   package with comparable discipline: strict TypeScript, ESLint, Vitest.
+2. **React, not a Rust-UI framework.** React + React DOM on Vite. No
+   Next.js/Remix (SSR buys nothing for a self-hosted single-page media
+   server), no React Native yet. Rust-UI frameworks (Leptos/Dioxus/Yew)
+   were rejected: less mature ecosystems, a second Rust learning curve, no
+   user-facing benefit.
+3. **OpenAPI-generated client, no hand-written API types.**
+   `bin/gen-openapi.sh` dumps the compile-time utoipa spec (via the binary's
+   `--dump-openapi` flag) into `openapi/spec.json` (checked in).
+   `openapi-typescript` regenerates `web/src/types/api.ts` from it. This
+   extends ADR-028's never-drift guarantee to the frontend: one spec, two
+   consumers. Generated files are never hand-edited.
+4. **Binary serves the SPA.** The binary serves `web/dist/` at `/` with an
+   index.html fallback for client-side routes. An `/api/*` catch-all runs
+   before the fallback so unmatched API paths return the standard JSON 404
+   (never index.html). `web/dist` is a fixed convention — no config field
+   (see the plan's §8.3). A missing build is a startup warning, not a
+   failure (dev workflows run Vite instead).
+5. **Same harness, extended.** One `.agents/` directory, one ADR sequence,
+   one task list. Frontend conventions (component structure, codegen
+   workflow, testing) live in this ADR and the MAR-074 plan — not a
+   parallel doc set.
+6. **Session model: httpOnly cookie, no client-side tokens.** The SPA rides
+   entirely on the MAR-032 session cookie. `GET /auth/me` on mount decides
+   login vs. home; 401 redirects to /login. No token in memory,
+   localStorage, or sessionStorage. This is a consequence of the server-side
+   session model, not a frontend invention.
+7. **Real-time via SSE.** `GET /api/v1/events` (MAR-048) is the live bridge;
+   the UI patches TanStack Query caches on incoming events instead of
+   polling. Wiring the feed UI is deferred with the feature pages.
+
+### Implications for future tasks
+
+- A backend change that alters routes, DTOs, or error variants MUST run
+  `bash bin/gen-openapi.sh` and `cd web && pnpm run codegen` and commit
+  both regenerated files — same discipline as `mariner.toml.example` sync
+  (ADR-015) and the router table in `.agents/context.md` (ADR-028).
+- New frontend pages follow the existing `web/src/routes/` + `hooks/` +
+  `lib/api.ts` pattern and must keep TypeScript strict and lint-clean
+  (`scripts/verify.sh` gates the web package).
+- The Docker image and single-binary tarball both ship `web/dist/`; a
+  feature that changes the frontend must keep both build paths green.
+
+---
