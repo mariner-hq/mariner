@@ -43,7 +43,7 @@ fi
 
 # --- change detection -------------------------------------------------------
 # Staged + unstaged vs BASE, plus untracked files (e.g. a brand-new web/).
-changed=$( { git diff --name-only "$BASE" || true; git ls-files --others --exclude-standard || true; } | sort -u )
+changed=$( { git diff --name-only "$BASE" || true; git diff --cached --name-only "$BASE" || true; git ls-files --others --exclude-standard || true; } | sort -u )
 
 # --- path -> scope mapping --------------------------------------------------
 to_scope() {
@@ -63,7 +63,7 @@ for f in $changed; do
   case "$(to_scope "$f")" in
     rust) has_rust=1 ;;
     web) has_web=1 ;;
-    bridge) has_bridge=1 ;;
+    bridge) has_bridge=1; has_rust=1 ;;  # bridge implies rust — the API crate is Rust code
   esac
 done
 
