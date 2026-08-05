@@ -33,8 +33,12 @@ pub mod trickplay;
 pub mod auth;
 pub mod user;
 
+pub mod activity_feed;
+pub mod webhook;
+
 pub mod oidc;
 
+pub use activity_feed::{ActivityFeedError, ActivityFeedService};
 pub use auth::AuthService;
 pub use browse::{BrowseService, EnrichedItem, PaginatedItemsResult, TechnicalInfoDetail};
 pub use collection::{CollectionService, CollectionWithCount};
@@ -64,3 +68,4 @@ pub use trickplay::{
     TrickplayBatchReport, TrickplayFailure, TrickplayInput, TrickplayService, TrickplayServiceError,
 };
 pub use user::{PinCheck, UserService};
+pub use webhook::{WebhookError, WebhookService};

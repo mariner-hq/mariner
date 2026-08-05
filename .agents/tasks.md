@@ -3,154 +3,6 @@
 ## Active
 
 ## Backlog
-
-## MAR-047: Cross-server watch-state sync
-
-### Context
-
-Smaller-scope, Trakt-style: syncing watch state (not full libraries)
-across two separate Mariner instances -- e.g. a home server and a
-travel/secondary server -- rather than any kind of clustering or shared
-storage.
-
-### Description
-
-1. **Pairing mechanism** between two Mariner instances -- likely reusing
-   the token-based approach already established for guest sharing
-   (MAR-037/036), scoped instead to server-to-server sync rather than
-   guest access.
-2. **Sync payload**: playback state (MAR-025) and favorites (MAR-022)
-   for matching items -- matching is the hard part, see design decision
-   below.
-3. **Periodic or triggered sync**, not necessarily real-time -- a
-   background job or an on-connect reconciliation, not a persistent
-   live link between servers.
-
-### Design decisions -- stated explicitly
-
-- **Item matching across servers uses external provider IDs (TMDb/TVDb/
-  MusicBrainz IDs already stored via MAR-024's enrichment), not
-  filenames or local database IDs.** Local IDs are meaningless across
-  two independent databases; provider IDs are the only stable
-  cross-server identity a matched, enriched item has. An unmatched
-  (never-enriched) item on either side simply can't sync -- stated
-  explicitly rather than attempting fuzzy filename matching, which
-  would be unreliable.
-- **Sync is watch-state only, not library/file sync.** This task does
-  not move media files or metadata between servers -- only playback
-  position and favorite status for items that independently exist
-  (and are independently enriched) on both.
-- **Last-write-wins on conflicting state**, consistent with MAR-025/048's
-  established precedent -- no merge logic for a position update that
-  happened on both servers before a sync ran.
-
-### Out of scope
-
-- Any form of media file transfer between servers
-- Real-time/live sync (this is periodic/triggered reconciliation)
-- Syncing anything beyond playback state and favorites (no collections,
-  no smart playlists, no user accounts)
-
-### Acceptance criteria
-
-- [ ] Standard build/lint/fmt gate passes
-- [ ] Named tests: two servers with the same item (matched via shared
-      provider ID) correctly sync playback state, items unmatched
-      between servers (different provider ID or unenriched) are
-      correctly skipped rather than mismatched, conflicting state
-      resolves last-write-wins, pairing token follows the same
-      revocation/expiry model as MAR-037's guest tokens
-- [ ] `.agents/context.md` updated with the provider-ID matching decision
-      and its "unenriched items can't sync" consequence
-
-### Key constraints from existing ADRs
-
-- ADR-006, ADR-011, ADR-013, ADR-014
-
-### Dependencies
-
-- MAR-024 (enrichment -- provider IDs are the matching key)
-- MAR-025 (playback state), MAR-022 (favorites)
-- MAR-037 (token model being reused for pairing)
-
----
-
-## MAR-048: Webhooks / activity feed
-
-### Context
-
-Per the API roadmap's cross-cutting infrastructure notes, `EventBus`
-already exists in the codebase with only `LoggingSubscriber` registered
--- this task is explicitly named there as "a single SSE bridge over the
-existing `EventBus`" serving multiple backlog features (party mode
-MAR-049, presence MAR-058, activity feed itself). This task builds that
-bridge and the webhook delivery on top of it, rather than inventing new
-event infrastructure.
-
-### Description
-
-1. **New `EventBus` subscribers**: a webhook-dispatch subscriber
-   (delivers configured events to admin-configured URLs) and an
-   activity-feed subscriber (persists recent events for in-app display),
-   alongside the existing `LoggingSubscriber` -- not replacing it.
-2. **SSE endpoint** (`GET /events`, per the roadmap doc's naming) as the
-   shared real-time bridge multiple future features build on -- this
-   task builds the bridge itself; consuming features (party mode,
-   presence) are separate tasks that plug into it.
-3. **Webhook configuration**: admin-defined webhook URLs + event-type
-   subscriptions (new item added, enrichment complete, etc.), with
-   delivery retry/failure handling.
-4. **Activity feed persistence and query endpoint**: a bounded,
-   queryable log of recent events for display (not unbounded -- a
-   retention/pruning policy, see below).
-
-### Design decisions -- stated explicitly
-
-- **Additive subscriber, `LoggingSubscriber` stays.** New subscribers
-  attach to the existing `EventBus` without touching what's already
-  wired -- this task is purely additive to working infrastructure.
-- **Webhook delivery is fire-and-forget with bounded retry**, not a
-  guaranteed-delivery queue -- an admin's webhook endpoint being down
-  doesn't block or degrade the server; failed deliveries are logged and
-  retried a bounded number of times, then dropped. Stated explicitly so
-  it's clear this isn't a durable message queue.
-- **Activity feed has a retention window/cap**, not unbounded growth --
-  consistent with the project's general instinct (segment TTL in
-  MAR-031, download expiry in MAR-046) toward explicit cleanup policies
-  rather than silently accumulating data forever.
-
-### Out of scope
-
-- Guaranteed-delivery/durable webhook queueing
-- Party mode, presence, or any other specific SSE-consuming feature --
-  this task only builds the shared bridge those depend on
-- Configurable per-event webhook payload templating (fixed payload
-  shape per event type, v1)
-
-### Acceptance criteria
-
-- [ ] Standard build/lint/fmt gate passes
-- [ ] Named tests: SSE endpoint delivers a published event to a
-      connected client, webhook subscriber delivers to a configured URL
-      and retries on failure up to the bounded limit then stops,
-      activity feed persists and correctly prunes beyond its retention
-      window, `LoggingSubscriber` continues functioning unaffected by
-      the new subscribers
-- [ ] `.agents/context.md` updated noting this is the shared SSE bridge
-      MAR-049/075/086 build on, plus the retry-bound and retention-window
-      values
-
-### Key constraints from existing ADRs
-
-- ADR-002 (Axum/tokio -- SSE), ADR-006, ADR-011 (retention policy stated
-  explicitly), ADR-013, ADR-014
-
-### Dependencies
-
-- Existing `EventBus` infrastructure (`LoggingSubscriber` already
-  registered)
-- MAR-034 (admin role, to gate webhook configuration)
----
  
 ## Phase 1 -- Pure backend (no UI surface)
 
@@ -215,7 +67,10 @@ event infrastructure.
 ## Release tooling (infra, no UI surface)
 
 - MAR-100: GPG signing of release artifacts -- SHA-256 checksums shipped since MAR-040 (ADR-029); signing waits on a release-key decision first
-__
+
+---
+## DE-SCOPED
+
 
 ## MAR-045: Skip intro/credits (chapter/marker-based)
 
@@ -417,7 +272,76 @@ Mariner-only.
 
 ---
 
- 
+## MAR-047: Cross-server watch-state sync
+
+### Context
+
+Smaller-scope, Trakt-style: syncing watch state (not full libraries)
+across two separate Mariner instances -- e.g. a home server and a
+travel/secondary server -- rather than any kind of clustering or shared
+storage.
+
+### Description
+
+1. **Pairing mechanism** between two Mariner instances -- likely reusing
+   the token-based approach already established for guest sharing
+   (MAR-037/036), scoped instead to server-to-server sync rather than
+   guest access.
+2. **Sync payload**: playback state (MAR-025) and favorites (MAR-022)
+   for matching items -- matching is the hard part, see design decision
+   below.
+3. **Periodic or triggered sync**, not necessarily real-time -- a
+   background job or an on-connect reconciliation, not a persistent
+   live link between servers.
+
+### Design decisions -- stated explicitly
+
+- **Item matching across servers uses external provider IDs (TMDb/TVDb/
+  MusicBrainz IDs already stored via MAR-024's enrichment), not
+  filenames or local database IDs.** Local IDs are meaningless across
+  two independent databases; provider IDs are the only stable
+  cross-server identity a matched, enriched item has. An unmatched
+  (never-enriched) item on either side simply can't sync -- stated
+  explicitly rather than attempting fuzzy filename matching, which
+  would be unreliable.
+- **Sync is watch-state only, not library/file sync.** This task does
+  not move media files or metadata between servers -- only playback
+  position and favorite status for items that independently exist
+  (and are independently enriched) on both.
+- **Last-write-wins on conflicting state**, consistent with MAR-025/048's
+  established precedent -- no merge logic for a position update that
+  happened on both servers before a sync ran.
+
+### Out of scope
+
+- Any form of media file transfer between servers
+- Real-time/live sync (this is periodic/triggered reconciliation)
+- Syncing anything beyond playback state and favorites (no collections,
+  no smart playlists, no user accounts)
+
+### Acceptance criteria
+
+- [ ] Standard build/lint/fmt gate passes
+- [ ] Named tests: two servers with the same item (matched via shared
+      provider ID) correctly sync playback state, items unmatched
+      between servers (different provider ID or unenriched) are
+      correctly skipped rather than mismatched, conflicting state
+      resolves last-write-wins, pairing token follows the same
+      revocation/expiry model as MAR-037's guest tokens
+- [ ] `.agents/context.md` updated with the provider-ID matching decision
+      and its "unenriched items can't sync" consequence
+
+### Key constraints from existing ADRs
+
+- ADR-006, ADR-011, ADR-013, ADR-014
+
+### Dependencies
+
+- MAR-024 (enrichment -- provider IDs are the matching key)
+- MAR-025 (playback state), MAR-022 (favorites)
+- MAR-037 (token model being reused for pairing)
+
+---
 
 ## Done
 - MAR-001: Project scaffolding and repo structure
@@ -464,3 +388,4 @@ Mariner-only.
 - MAR-042: Contribution guidelines + open source licensing setup
 - MAR-044: Trickplay scrubbing thumbnails
 - MAR-046: Offline downloads / mobile sync
+- MAR-048: Webhooks / activity feed (SSE bridge + webhook dispatch + activity feed)

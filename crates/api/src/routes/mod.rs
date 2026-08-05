@@ -39,6 +39,10 @@ pub mod trickplay;
 pub mod auth;
 pub mod users;
 
+pub mod activity_feed;
+pub mod events;
+pub mod webhooks;
+
 #[cfg(test)]
 mod parental_tests;
 
@@ -71,4 +75,7 @@ pub fn router() -> Router<crate::AppState> {
         .merge(downloads::router())
         .merge(auth::router())
         .merge(users::router())
+        .merge(activity_feed::router())
+        .merge(events::router())
+        .merge(webhooks::router())
 }

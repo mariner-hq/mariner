@@ -195,6 +195,14 @@ id_type!(PlaybackStateId, "A playback state row's unique identifier.");
 id_type!(SubtitleId, "A subtitle track row's unique identifier.");
 id_type!(TrickplayId, "A trickplay data row's unique identifier.");
 id_type!(DownloadId, "A download record's unique identifier.");
+id_type!(
+    ActivityFeedId,
+    "An activity-feed entry row's unique identifier (MAR-048)."
+);
+id_type!(
+    WebhookConfigId,
+    "A webhook configuration row's unique identifier (MAR-048)."
+);
 
 #[cfg(test)]
 mod tests {

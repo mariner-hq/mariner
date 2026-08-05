@@ -3,12 +3,16 @@
 //! Wires core + api into one executable: parses config, opens the database,
 //! runs migrations, builds the Axum router, and starts the server.
 
+use api::events::LoggingSubscriber;
 use api::{create_router, AppState};
 use mariner_core::config::Config;
+use mariner_core::event_subscribers::{
+    ActivityFeedSubscriber, SseSubscriber, WebhookSubscriber, SSE_CHANNEL_CAPACITY,
+};
 use mariner_core::events::EventBus;
-use mariner_core::services::DownloadService;
-use mariner_core::services::EnrichmentService;
-use mariner_core::services::TrickplayService;
+use mariner_core::services::{
+    ActivityFeedService, DownloadService, EnrichmentService, TrickplayService, WebhookService,
+};
 use std::net::SocketAddr;
 use std::sync::Arc;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
@@ -50,8 +54,18 @@ async fn main() {
             std::process::exit(1);
         });
 
-    // Build the event bus.
-    let events = EventBus::new();
+    // Build the event bus and register every subscriber (MAR-048). The bus
+    // must be fully populated BEFORE the enrichment service is constructed —
+    // enrichment clones the bus, and clones taken earlier would miss
+    // subscribers registered later.
+    let (event_tx, _) = tokio::sync::broadcast::channel(SSE_CHANNEL_CAPACITY);
+    let webhook_service = WebhookService::new(pool.clone());
+    let activity_feed_service = ActivityFeedService::new(pool.clone());
+    let mut events = EventBus::new();
+    events.subscribe(LoggingSubscriber);
+    events.subscribe(SseSubscriber::new(event_tx.clone()));
+    events.subscribe(WebhookSubscriber::new(webhook_service.clone()));
+    events.subscribe(ActivityFeedSubscriber::new(activity_feed_service.clone()));
 
     // Build optional enrichment service.
     let enrichment = build_enrichment_service(pool.clone(), &config, &events);
@@ -81,6 +95,11 @@ async fn main() {
     // Wire download service with configured cache dir + TTL (MAR-046).
     state = state.with_downloads(wire_download_service(pool.clone(), &config));
 
+    // Wire the shared webhook + activity-feed services into app state so the
+    // route handlers and the subscribers operate on the same instances.
+    state.webhook_service = webhook_service;
+    state.activity_feed_service = activity_feed_service;
+
     // Start background download cleanup task.
     let dl_service = state.download_service.clone();
     tokio::spawn(async move {
@@ -95,7 +114,25 @@ async fn main() {
         }
     });
 
+    // Start background activity-feed cleanup task (MAR-048): hourly prune of
+    // entries past the retention window or the row cap.
+    let feed_service = state.activity_feed_service.clone();
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(3600)).await;
+            match feed_service
+                .prune_expired(mariner_core::util::now_secs().unwrap_or(0))
+                .await
+            {
+                Ok(0) => {}
+                Ok(n) => tracing::debug!("pruned {n} expired activity-feed entr(ies)"),
+                Err(e) => tracing::warn!("activity-feed cleanup error: {e}"),
+            }
+        }
+    });
+
     state.events = events;
+    state.event_broadcast = event_tx;
 
     // Build router.
     let router = create_router(state, vec![]);

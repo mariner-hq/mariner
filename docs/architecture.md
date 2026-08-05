@@ -421,6 +421,8 @@ erDiagram
 - **Technical probing (MAR-021):** `media_technical_info` (1:1 with `media_items`) plus `media_audio_tracks`/`media_subtitle_tracks` hold ffprobe probe results -- file-level summary fields (container, primary video/audio codec, resolution, fractional duration) and one row per audio/subtitle stream, stored relationally so track queries don't require JSON deserialization. CASCADE on all three FKs -- probe data is derived from the file and meaningless without it (same exception pattern as MAR-016/019/020). Re-probing upserts the summary row and replaces track rows -- never duplicates. Summary/track columns are nullable (music has no video stream; ffprobe may omit fields). **Probing is not inline with scanning** -- it runs as a step of MAR-024's enrichment pipeline, keeping the fast local scan (MAR-004/005) untouched. **Probing is decoupled from metadata success (2026-08-01):** `enrich_library` probes every processed item regardless of whether provider metadata succeeded -- ffprobe is local and a metadata miss must not leave an item unprobed. The probe runner is injectable (`ProbeRunner` trait, default `FfprobeRunner`); probe outcomes are counted in `EnrichmentReport` (`items_probed` / `probe_failed`). A probe-if-missing guard skips unchanged files (stored probe `updated_at` ≥ file `mtime`), so bulk re-runs do not re-spawn ffprobe per item.
 - **Subtitles (MAR-030):** `subtitles` holds one row per servable subtitle track -- embedded streams (probed via ffprobe, with `forced`/`is_default` from the stream disposition) and co-located sidecar files (`.srt`/`.ass`/`.vtt` matching the media stem, optional language suffix like `Movie.en.srt`, optional `forced` marker). CASCADE on the FK -- a track row is derived from a specific file. **Discovery, extraction, and conversion are all on-demand** (first `GET /items/{id}/subtitles` triggers discovery, cached in the table; first serve extracts embedded tracks and converts SRT/ASS → WebVTT via ffmpeg, cached under `subtitles.cache_dir` -- default `./data/subtitles`, never in the media directory) -- kept out of scanning/enrichment for the same reason as probing: most tracks are never requested. Native-VTT sources pass through without invoking ffmpeg. `format` stores the normalized name (`srt`/`ass`/`vtt`) or the raw codec for non-convertible formats (`hdmv_pgs_subtitle` bitmap subs -- listed but rejected at serve time with 422). Sidecar language parsing is best-effort (full ISO 639-1 two-letter + curated common three-letter codes, lowercased; unrecognized suffixes store `NULL`, never a guess). **ASS styling is lossy-converted** to plain WebVTT cues -- a documented v1 limitation.
 - **Trickplay thumbnails (MAR-044):** `trickplay_data` holds one row per media item (1:1) -- the sprite sheet JPEG path (relative to the configured `[trickplay] cache_dir`) and an inline JSON manifest mapping frame timestamp to grid position. CASCADE on the FK -- sprite data is derived from the file and meaningless without it. **Generation runs during enrichment, not on-demand** -- a deliberate divergence from the MAR-021/030 on-demand pattern (rationale: near-100% eventual use; first-seek stall is worse UX than a slightly longer enrichment pass). The freshness guard compares `source_mtime` against the source file's mtime, same pattern as probing. Generation reads `duration_seconds` from `media_technical_info` (must be probed first), computes frame count and grid layout, then spawns ffmpeg with the `fps` + `scale` + `tile` filter. The manifest is built mathematically from the generation parameters -- no separate manifest file. Configurable via `[trickplay]`: `cache_dir`, `interval_seconds` (default 10), `thumb_width`/`thumb_height` (320×180), `tile_columns` (10). Served via `GET /items/:id/trickplay` (manifest JSON) and `GET /items/:id/trickplay/sprite.jpg` (JPEG sprite with 24h cache). 404 when not generated, 503 when the service is not configured.
+- **Activity feed (MAR-048):** `activity_feed` is an append-only log of domain events -- `event_name` (stable name), `event_data` (the JSON-serialized event, self-describing via its `event` field), and `created_at`. No FKs (events reference items/users that may be soft-deleted) and no updates, ever. Retention is enforced by the background prune task, not by the write path: entries older than 30 days OR beyond the newest 10 000 rows are deleted hourly (ADR-011 -- window and cap stated explicitly).
+- **Webhook configs (MAR-048):** `webhook_configs` holds one row per admin-defined webhook destination -- `url`, `event_types` (JSON array of event-name strings; the catalog grows over time so unknown names are stored, not rejected), `created_by` (FK to `users`, `ON DELETE CASCADE` -- configs die with the admin who created them), and an `enabled` flag. The event-type filter runs in Rust after fetching enabled rows (admin-sized table, a SQL `json_each` join would be premature). `created_by` CASCADE is the same exception pattern as sessions/share tokens (an admin's configs are meaningless without them).
 
 ---
 
@@ -529,6 +531,8 @@ sequenceDiagram
 - `GET /api/v1/auth/oidc/callback` -- Handles the callback: verifies the ID token, looks up or auto-provisions a user, creates a Mariner session, and redirects to `/`.
 
 **Services:** Application services in `crates/core/src/services/` each own one business capability per ADR-027, including `OidcService` which manages the OIDC Authorization Code flow (provider discovery, auth URL construction, callback verification, and user auto-provisioning).
+
+**Domain-event fan-out (MAR-048):** every publisher (scanner, enrichment, stream routes) emits events onto the shared `EventBus`. Four subscribers run in registration order: `LoggingSubscriber` (structured logs), `SseSubscriber` (serializes the event and pushes it onto a `tokio::sync::broadcast` channel, capacity 1024), `WebhookSubscriber` (queries enabled webhook configs for the event name and spawns one fire-and-forget delivery task per URL -- bounded retry: 3 retries, 1s → 4s → 16s backoff, then dropped), and `ActivityFeedSubscriber` (persists the serialized event into `activity_feed`; failures are logged, never propagated to the publisher). Subscribers are registered in `main.rs` **before** the enrichment service is constructed, because enrichment clones the bus and an earlier clone would miss later registrations. The SSE endpoint (`GET /api/v1/events`) subscribes one receiver per connected client to the broadcast channel; a client that lags beyond the buffer receives an `error` event and the stream closes (reconnect to resume). The broadcast channel is the shared real-time bridge that MAR-049 (party mode), MAR-058 (presence), and MAR-075 (Chromecast) build on.
 
 ---
 
@@ -814,6 +818,9 @@ graph TD
 | `InsufficientPermissions` | 403 | `forbidden` |
 | `ShareTokenNotFound`, `ShareTokenExpired`, `ShareTokenRevoked` (MAR-036) | 401 | `unauthorized` |
 | `ShareTokenScopeMismatch` (MAR-036 -- valid token used outside its scope) | 403 | `forbidden` |
+| `WebhookConfigNotFound` (MAR-048) | 404 | `not_found` |
+| `WebhookError::InvalidUrl` (MAR-048) | 422 | `unprocessable_entity` |
+| `WebhookError::InvalidEventTypes` (MAR-048) | 422 | `unprocessable_entity` |
 
 **Startup dependency check (MAR-040):** before the server starts, the
 binary verifies `ffmpeg` and `ffprobe` resolve on `PATH`
@@ -843,7 +850,7 @@ crates/core/src/models/<name>/
 
 ```mermaid
 graph LR
-    subgraph "crates/core/src/models/ -- 19 entity modules"
+    subgraph "crates/core/src/models/ -- 24 entity modules"
         L[library/<br/>model.rs + repo.rs]
         MI[media_item/<br/>model.rs + repo.rs]
         MM[media_metadata/<br/>model.rs + repo.rs]
@@ -863,6 +870,11 @@ graph LR
         SES[session/<br/>model.rs + repo.rs]
         UL[user_library/<br/>model.rs + repo.rs]
         ST[share_token/<br/>model.rs + repo.rs]
+        PB[playback_state/<br/>model.rs + repo.rs]
+        TP[trickplay/<br/>model.rs + repo.rs]
+        DL[download/<br/>model.rs + repo.rs]
+        AF[activity_feed/<br/>model.rs + repo.rs]
+        WC[webhook_config/<br/>model.rs + repo.rs]
     end
 
     SCANNER[Scanner] --> MI
@@ -887,6 +899,11 @@ graph LR
     style SES fill:#1565c0,color:#fff
     style UL fill:#1565c0,color:#fff
     style ST fill:#1565c0,color:#fff
+    style PB fill:#1565c0,color:#fff
+    style TP fill:#1565c0,color:#fff
+    style DL fill:#1565c0,color:#fff
+    style AF fill:#1565c0,color:#fff
+    style WC fill:#1565c0,color:#fff
 ```
 
 **Visibility rules (ADR-023):**
@@ -908,6 +925,13 @@ write SQL themselves and never reach into another table's module.
 - `person::find_by_name_case_insensitive(pool, name)` -- `LOWER(name) = LOWER(?)`
 - `media_metadata::model` -- `UpsertMetadata` gained `needs_review: bool`
 - `media_metadata::repo` -- all queries include `needs_review` column
+
+**MAR-048 additions:** two new repository modules:
+- `activity_feed/` -- `insert`, `find_recent` (paginated, newest first via
+  `created_at DESC, id DESC`), `count`, `delete_older_than` (retention window),
+  `delete_beyond_newest` (row cap)
+- `webhook_config/` -- `insert`, `find_by_id`, `find_all`, `find_enabled_for_event`
+  (enabled rows filtered in Rust), `delete_by_id`
 
 ---
 

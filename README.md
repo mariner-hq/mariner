@@ -210,6 +210,10 @@ Resource families (full route list in the OpenAPI spec):
   and stream exactly the shared scope via `/api/v1/share/{token}/…`
   (the only unauthenticated content routes -- the token itself is the
   credential)
+- **events / webhooks** -- real-time domain-event stream over SSE
+  (`GET /api/v1/events`), the persisted activity feed
+  (`GET /api/v1/activity-feed`), and admin-managed webhook destinations
+  (`POST/GET/DELETE /api/v1/webhooks`) (MAR-048)
 
 Quick smoke test:
 

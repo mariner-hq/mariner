@@ -75,6 +75,10 @@ pub enum ModelError {
     #[error("download not found: {0}")]
     DownloadNotFound(String),
 
+    /// A webhook configuration with the given identifier was not found (MAR-048).
+    #[error("webhook config not found: {0}")]
+    WebhookConfigNotFound(String),
+
     /// The provided string is not a valid UUID identifier (MAR-UUID).
     ///
     /// The stored value is truncated to 100 characters to bound error

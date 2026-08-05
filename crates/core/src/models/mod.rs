@@ -4,6 +4,7 @@
 //! and every typed async function (insert, find-by-x, update) for that table.
 //! No raw `sqlx::query`/`sqlx::query_as` call lives outside these files.
 
+pub mod activity_feed;
 pub mod album;
 pub mod artist;
 pub mod collection;
@@ -27,7 +28,9 @@ pub mod tv_season;
 pub mod tv_show;
 pub mod user;
 pub mod user_library;
+pub mod webhook_config;
 
+pub use activity_feed::ActivityFeedEntry;
 pub use album::{Album, NewAlbum};
 pub use artist::{Artist, NewArtist};
 pub use collection::{Collection, CollectionItem, NewCollection, NewCollectionItem};
@@ -63,3 +66,4 @@ pub use tv_season::{NewTvSeason, TvSeason};
 pub use tv_show::{NewTvShow, TvShow};
 pub use user::{NewUser, User};
 pub use user_library::UserLibrary;
+pub use webhook_config::{NewWebhookConfig, WebhookConfig};

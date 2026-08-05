@@ -14,8 +14,8 @@ use mariner_core::models::ModelError;
 use mariner_core::scanner::ScanError;
 use mariner_core::services::transcode::TranscodeServiceError;
 use mariner_core::services::{
-    DownloadServiceError, HlsServiceError, ServiceError, StreamError, SubtitleServiceError,
-    TrickplayServiceError,
+    ActivityFeedError, DownloadServiceError, HlsServiceError, ServiceError, StreamError,
+    SubtitleServiceError, TrickplayServiceError, WebhookError,
 };
 use mariner_core::transcode::TranscodeError;
 use serde::Serialize;
@@ -215,6 +215,24 @@ impl From<DownloadServiceError> for ApiError {
     }
 }
 
+impl From<WebhookError> for ApiError {
+    fn from(e: WebhookError) -> Self {
+        match e {
+            WebhookError::InvalidUrl(_) => ApiError::UnprocessableEntity(e.to_string()),
+            WebhookError::InvalidEventTypes => ApiError::UnprocessableEntity(e.to_string()),
+            WebhookError::Repository(inner) => ApiError::Model(inner),
+        }
+    }
+}
+
+impl From<ActivityFeedError> for ApiError {
+    fn from(e: ActivityFeedError) -> Self {
+        match e {
+            ActivityFeedError::Repository(inner) => ApiError::Model(inner),
+        }
+    }
+}
+
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         let (status, code) = match &self {
@@ -237,7 +255,8 @@ impl IntoResponse for ApiError {
                 | ModelError::PlaybackStateNotFound(_)
                 | ModelError::SubtitleNotFound(_)
                 | ModelError::TrickplayNotFound(_)
-                | ModelError::DownloadNotFound(_) => (StatusCode::NOT_FOUND, "not_found"),
+                | ModelError::DownloadNotFound(_)
+                | ModelError::WebhookConfigNotFound(_) => (StatusCode::NOT_FOUND, "not_found"),
                 ModelError::InvalidLibraryType(_)
                 | ModelError::InvalidFieldName(_)
                 | ModelError::InvalidFieldValue { .. }

@@ -2,6 +2,7 @@
 
 pub mod config;
 pub mod domain;
+pub mod event_subscribers;
 pub mod events;
 pub mod external;
 pub mod filename_parser;
@@ -18,20 +19,22 @@ pub mod trickplay;
 pub mod util;
 
 pub use domain::{
-    AlbumId, ArtistId, CollectionId, CollectionItemId, DownloadId, GenreId, ItemId, LibraryId,
-    MediaAudioTrackId, MediaItemCastId, MediaItemCrewId, MediaItemGenreId, MediaMetadataId,
-    MediaSubtitleTrackId, MediaTechnicalInfoId, MetadataOverrideId, PersonId, PlaybackStateId,
-    SeasonId, ShowId, SmartPlaylistId, SubtitleId, TrickplayId, UserFavoriteId, UserId,
+    ActivityFeedId, AlbumId, ArtistId, CollectionId, CollectionItemId, DownloadId, GenreId, ItemId,
+    LibraryId, MediaAudioTrackId, MediaItemCastId, MediaItemCrewId, MediaItemGenreId,
+    MediaMetadataId, MediaSubtitleTrackId, MediaTechnicalInfoId, MetadataOverrideId, PersonId,
+    PlaybackStateId, SeasonId, ShowId, SmartPlaylistId, SubtitleId, TrickplayId, UserFavoriteId,
+    UserId, WebhookConfigId,
 };
 pub use parental::ContentRestriction;
 pub use services::{
-    BrowseService, ByteRange, EnrichedItem, EnrichmentError, EnrichmentFailure, EnrichmentQueue,
-    EnrichmentReport, EnrichmentService, GenreService, GenreWithCount, HlsService, HlsServiceError,
-    HlsSessionInfo, LibraryService, LibraryWithCount, PaginatedItemsResult, ParseRangeResult,
-    PersonService, PersonWithCount, PlaybackService, PositionUpdate, SearchService, ServiceError,
-    StreamError, StreamMetadata, StreamService, SubtitleService, SubtitleServiceError,
-    TranscodeProfile, TranscodeService, TrickplayBatchReport, TrickplayFailure, TrickplayInput,
-    TrickplayService, TrickplayServiceError,
+    ActivityFeedError, ActivityFeedService, BrowseService, ByteRange, EnrichedItem,
+    EnrichmentError, EnrichmentFailure, EnrichmentQueue, EnrichmentReport, EnrichmentService,
+    GenreService, GenreWithCount, HlsService, HlsServiceError, HlsSessionInfo, LibraryService,
+    LibraryWithCount, PaginatedItemsResult, ParseRangeResult, PersonService, PersonWithCount,
+    PlaybackService, PositionUpdate, SearchService, ServiceError, StreamError, StreamMetadata,
+    StreamService, SubtitleService, SubtitleServiceError, TranscodeProfile, TranscodeService,
+    TrickplayBatchReport, TrickplayFailure, TrickplayInput, TrickplayService,
+    TrickplayServiceError, WebhookError, WebhookService,
 };
 
 /// Shared test helpers — in-memory SQLite pool with migrations, `now_secs()`, etc.
