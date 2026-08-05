@@ -1,6 +1,6 @@
 import { Outlet, useNavigate } from "@tanstack/react-router";
 import { useEffect } from "react";
-import { useCurrentUser } from "../hooks/use-auth";
+import { useCurrentUser } from "@/hooks/use-auth";
 
 /**
  * Renders the protected subtree only when a session exists; redirects to
@@ -13,7 +13,7 @@ export function AuthGuard() {
 
   useEffect(() => {
     if (!isLoading && error) {
-      navigate({ to: "/login" });
+      void navigate({ to: "/login" });
     }
   }, [isLoading, error, navigate]);
 

@@ -9,10 +9,10 @@ import {
   Outlet,
   RouterProvider,
 } from "@tanstack/react-router";
-import { LoginPage } from "../src/routes/LoginPage";
+import { LoginPage } from "@/routes/LoginPage";
 
 // No network: the page's auth hooks are replaced so /auth/me never fires.
-vi.mock("../src/hooks/use-auth", () => ({
+vi.mock("@/hooks/use-auth", () => ({
   useCurrentUser: () => ({ data: undefined, error: undefined, isLoading: false }),
   useLogin: () => ({ mutateAsync: vi.fn(), isPending: false, error: null }),
 }));

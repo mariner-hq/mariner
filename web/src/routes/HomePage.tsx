@@ -1,5 +1,5 @@
-import { Button } from "../components/ui/button";
-import { useCurrentUser, useLogout } from "../hooks/use-auth";
+import { Button } from "@/components/ui/button";
+import { useCurrentUser, useLogout } from "@/hooks/use-auth";
 
 export function HomePage() {
   const { data: user } = useCurrentUser();

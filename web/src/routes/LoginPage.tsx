@@ -1,17 +1,17 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { useNavigate } from "@tanstack/react-router";
-import { Button } from "../components/ui/button";
+import { Button } from "@/components/ui/button";
 import {
   Card,
   CardContent,
   CardDescription,
   CardHeader,
   CardTitle,
-} from "../components/ui/card";
-import { Input } from "../components/ui/input";
-import { Label } from "../components/ui/label";
-import { isApiError } from "../lib/api";
-import { useCurrentUser, useLogin } from "../hooks/use-auth";
+} from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { isApiError } from "@/lib/api";
+import { useCurrentUser, useLogin } from "@/hooks/use-auth";
 
 export function LoginPage() {
   const [username, setUsername] = useState("");
@@ -23,7 +23,7 @@ export function LoginPage() {
   // Already signed in (e.g. revisited /login with a live session) — go home.
   useEffect(() => {
     if (!isLoading && user && !error) {
-      navigate({ to: "/" });
+      void navigate({ to: "/" });
     }
   }, [isLoading, user, error, navigate]);
 
@@ -31,7 +31,7 @@ export function LoginPage() {
     event.preventDefault();
     try {
       await login.mutateAsync({ username, password });
-      navigate({ to: "/" });
+      await navigate({ to: "/" });
     } catch {
       // error surfaced below
     }
@@ -45,7 +45,12 @@ export function LoginPage() {
           <CardDescription>Use your Mariner account credentials.</CardDescription>
         </CardHeader>
         <CardContent>
-          <form onSubmit={onSubmit} className="space-y-4">
+          <form
+            onSubmit={(event) => {
+              void onSubmit(event);
+            }}
+            className="space-y-4"
+          >
             <div className="space-y-2">
               <Label htmlFor="username">Username</Label>
               <Input
