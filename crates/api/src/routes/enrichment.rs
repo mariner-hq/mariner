@@ -3,7 +3,7 @@
 //!
 //! The bulk library-wide variant is deferred: it is a long-running operation
 //! with cancellation and progress events that needs an async job/progress
-//! channel (see `docs/api-endpoint-roadmap.md` §3).
+//! channel (see `docs/plans/api-endpoint-roadmap.md` §3).
 
 use crate::error::ApiError;
 use crate::middleware::AuthUser;

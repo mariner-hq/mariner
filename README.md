@@ -84,59 +84,6 @@ cargo run --bin mariner
 The server binds to the address and port configured in `mariner.toml`
 (default: `127.0.0.1:7797`).
 
-### Docker
-
-Mariner ships as a single Docker image (multi-stage build -- Rust build
-stage, slim Debian runtime). The image bundles **ffmpeg/ffprobe** (the
-external binaries Mariner shells out to for probing, transcoding,
-subtitles, and HLS) and runs as a non-root user.
-
-```bash
-# Build
-docker build -t mariner .
-
-# Run -- config comes from MARINER_* env vars, media read-only, data persisted
-docker run -d \
-  --name mariner \
-  -p 7797:7797 \
-  -e MARINER_SERVER__BIND_ADDRESS=0.0.0.0 \
-  -e "MARINER_LIBRARIES=/media/movies;/media/tv" \
-  -v /path/to/your/media:/media:ro \
-  -v mariner-data:/app/data \
-  mariner
-```
-
-A ready-to-edit `docker-compose.yml` is included in the repo -- it wires
-ports, media + data volumes, JSON logs, and the Docker bridge gateway
-`trusted_proxies` value, with a commented GPU block for hardware
-transcoding (NVENC, requires the NVIDIA Container Toolkit).
-
-```bash
-docker compose up -d
-```
-
-Full deployment guide (volumes, config surface, GPU passthrough, image
-size): → **[docs/docker.md](docs/docker.md)**
-
-### Single binary (no Docker)
-
-Prefer one file over containers? Release builds ship as statically-linked
-binaries per target (`mariner-v<VERSION>-<TARGET>.tar.gz` + SHA-256
-checksums). **One requirement:** ffmpeg and ffprobe are a required
-separate install on this path -- they are deliberately not bundled (a GPL
-ffmpeg build would be incompatible with Mariner's MIT/Apache-2.0 dual
-license; the Docker image is the batteries-included path). The server
-refuses to start without them, with a plain-language message.
-
-```bash
-tar xzf mariner-v0.1.0-x86_64-unknown-linux-musl.tar.gz
-./mariner /path/to/mariner.toml
-```
-
-Build releases yourself with `bash scripts/release.sh` (builds, packages,
-smoke-tests, release notes, checksums). Full guide:
-→ **[docs/single-binary.md](docs/single-binary.md)**
-
 ### First-run setup
 
 On first start, Mariner has no users. Create the admin account:
@@ -180,9 +127,24 @@ the IdP. On first login, a standard Mariner account is created
 automatically (`auto_provision = true`). Password and OIDC login coexist
 -- users can authenticate via either path.
 
+### Deploying for real
+
+Two distribution paths, one server:
+
+- **Docker** -- one image, ffmpeg bundled, GPU passthrough optional.
+- **Single binary** -- static tarball, ffmpeg is your install.
+
+Full guide (config reference, volumes, hardware transcoding, release
+builds, checksums, the ffmpeg licensing decision):
+→ **[docs/deployment.md](docs/deployment.md)**
+
+Need it reachable outside your network? Reverse proxy (Caddy/nginx/
+Traefik), Cloudflare Tunnel, or direct TLS:
+→ **[docs/remote-access.md](docs/remote-access.md)**
+
 ### Interacting with the API
 
-Once the server is running, you can reach these endpoints:
+Once the server is running:
 
 | Endpoint | Description |
 |---|---|
@@ -190,30 +152,13 @@ Once the server is running, you can reach these endpoints:
 | `GET /api/v1/openapi.json` | OpenAPI 3.1.0 spec (auto-generated from route annotations) |
 | `GET /api/v1/docs` | Interactive API browser (Scalar UI) |
 
-Resource families (full route list in the OpenAPI spec):
-
-- **auth / users** -- first-run admin registration, login/logout, user CRUD, per-user library grants, parental controls (per-user max content rating, PIN override with brute-force lockout), OIDC SSO
-- **libraries / items** -- library listing, paginated items, item detail
-- **genres / people** -- genre and cast/crew browsing with item counts
-- **search** -- title substring search across all libraries
-- **collections** -- curated, ordered item groups (full CRUD + membership)
-- **favorites** -- per-user watchlist (add/remove/list)
-- **smart-playlists** -- rule-based saved queries evaluated at read time
-- **shows / seasons** -- TV browse: shows → seasons → episodes
-- **artists / albums** -- music browse: artists → albums → tracks
-- **metadata** -- manual metadata overrides on top of provider values
-- **technical-info** -- probed container/codec/track data per item
-- **playback** -- resume positions, continue-watching, next-up
-- **enrichment** -- trigger single-item metadata enrichment
-- **share-tokens / share** -- guest sharing (MAR-036): admins issue
-  time-limited share tokens scoped to one library or one item; guests read
-  and stream exactly the shared scope via `/api/v1/share/{token}/…`
-  (the only unauthenticated content routes -- the token itself is the
-  credential)
-- **events / webhooks** -- real-time domain-event stream over SSE
-  (`GET /api/v1/events`), the persisted activity feed
-  (`GET /api/v1/activity-feed`), and admin-managed webhook destinations
-  (`POST/GET/DELETE /api/v1/webhooks`) (MAR-048)
+Resource families (full route list in the OpenAPI spec): auth / users
+(registration, login, parental controls, OIDC), libraries / items,
+genres / people, search, collections, favorites, smart-playlists,
+shows / seasons, artists / albums, metadata overrides, technical-info,
+playback (resume, continue-watching), enrichment, guest sharing
+(`/api/v1/share/{token}/…`), and real-time events (SSE stream,
+activity feed, webhooks).
 
 Quick smoke test:
 
@@ -222,56 +167,29 @@ $ curl http://127.0.0.1:7797/api/v1/health
 {"status":"ok"}
 ```
 
-Open `http://127.0.0.1:7797/api/v1/docs` in a browser for a
-clickable API reference (powered by Scalar).
-
 > **Note:** Content endpoints require authentication -- requests without a
 > valid session get 401. Register the first admin (see First-run setup
 > above) or configure OIDC to get started. The one exception is guest
-> sharing (MAR-036): `GET /api/v1/share/{token}/…` routes validate the
-> share token itself (unknown/expired/revoked → 401) and serve exactly the
-> token's scope.
+> sharing: `GET /api/v1/share/{token}/…` routes validate the share token
+> itself and serve exactly the token's scope.
 
-**Building a client?** Open `http://127.0.0.1:7797/api/v1/docs` for an
-interactive API browser (Scalar UI), or read the getting-started guide:
+**Building a client?** Read the full walkthrough (auth, pagination,
+browsing, streaming, versioning stance):
 → **[docs/api-getting-started.md](docs/api-getting-started.md)**
-
-### Remote access
-
-Mariner supports remote access via reverse proxy (nginx, Caddy, Traefik)
-or Cloudflare Tunnel -- no built-in relay service required.  Pick the path
-that matches your network:
-
-→ **[docs/remote-access.md](docs/remote-access.md)**
-
-See the project task board for what's built so far and what's next.
 
 ## Benchmarking
 
-Mariner includes a dedicated benchmark harness for both the filesystem
-scanner and the metadata enrichment pipeline (MAR-024). It measures
-real-world throughput without mocking -- point it at your actual library.
-
-```bash
-# Build
-cargo build --release --bin mariner-bench
-
-# Scanner only (cold start)
-./mariner-bench --movies /path/to/Movies --tv /path/to/TV_Shows -d ./results.db
-
-# Scanner + enrichment (stub mode -- pipeline overhead, zero network)
-./mariner-bench --movies /path/to/Movies -d ./results.db --enrich
-
-# Scanner + enrichment (live -- real TMDb/TVDb/MusicBrainz, needs config)
-./mariner-bench --movies /path/to/Movies -d ./results.db --enrich --live
-```
-
-Run it twice to confirm change detection works -- the second run should
-skip nearly everything. Enrichment mode prints live progress during the
-run via domain events.
-
-Full documentation, flags reference, recorded runs, and methodology:
+Mariner includes a dedicated benchmark harness (`mariner-bench`) that
+measures real scan and enrichment throughput -- no mocking, point it at
+your actual library. Recorded results, methodology, and the CLI
+reference:
 → **[docs/benchmarks.md](docs/benchmarks.md)**
+
+## Documentation
+
+The docs are organized by reader role -- running it, building a client,
+or contributing. Start at the map:
+→ **[docs/README.md](docs/README.md)**
 
 ## Support the project
 

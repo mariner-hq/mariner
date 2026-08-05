@@ -831,7 +831,7 @@ subprocess failure later. This is a process-level check, not an HTTP
 error: the binary refuses to boot on a misconfigured host. The two
 binaries are required (probing MAR-021, transcoding MAR-028/029,
 subtitles MAR-030, HLS MAR-031) and deliberately not vendored in the
-single-binary distribution -- see `docs/single-binary.md` for the
+single-binary distribution -- see `docs/deployment.md` for the
 licensing rationale.
 
 ---
@@ -939,15 +939,15 @@ write SQL themselves and never reach into another table's module.
 
 | Gap | Deferred to | Why |
 |-----|-------------|-----|
-| Automatic scan-on-startup | Not yet assigned | Fresh instance has empty DB until scan triggered externally (bench binary, future trigger-scan endpoint -- blocked on the library↔path model, see `docs/api-endpoint-roadmap.md` §3) |
+| Automatic scan-on-startup | Not yet assigned | Fresh instance has empty DB until scan triggered externally (bench binary, future trigger-scan endpoint -- blocked on the library↔path model, see `docs/plans/api-endpoint-roadmap.md` §3) |
 | FTS5 full-text search | MAR-015 | v1 uses `LIKE '%query%'` substring matching |
 | Transcoding | MAR-028 (shipped) | Software transcoding (ffmpeg) with capability-decision layer -- direct play when compatible, transcode when not |
 | HLS adaptive-bitrate | MAR-031 (shipped) | Fixed 1080p/720p/480p ladder, TTL-based segment cleanup, single-ffmpeg multi-rendition transcode |
 | Subtitle extraction | MAR-030 (shipped) / MAR-031 | Discovery + on-demand extraction + WebVTT conversion shipped (MAR-030); HLS subtitles and track-selection UI deferred |
-| Idle RAM measurement | MAR-048 | Scanner throughput measured; RSS deferred |
+| Idle RAM measurement | MAR-043 (descoped) | Scanner throughput measured; RSS deferred. Benchmark-suite task descoped -- revisit when a production workload exists |
 | Remote access | MAR-035 (shipped) | TLS, trusted proxies, forwarded headers, reverse proxy docs shipped |
 
-Shipped 2026-08-02 (see `docs/api-endpoint-roadmap.md`): collections CRUD
+Shipped 2026-08-02 (see `docs/plans/api-endpoint-roadmap.md`): collections CRUD
 (MAR-016), favorites/watchlist (MAR-022), playback-state / continue-watching /
 next-up endpoints (MAR-025), TV show/season browse (MAR-017), artist/album
 browse (MAR-018), technical-info reads (MAR-021), metadata override endpoints
@@ -955,282 +955,17 @@ browse (MAR-018), technical-info reads (MAR-021), metadata override endpoints
 
 ---
 
-## 12. Remote Access (MAR-035)
+## 12. Feature deep-dives
 
-Mariner supports two deployment modes for remote access:
+Per ADR-012, this document keeps the system's *stable shape* (schema, flows,
+config, errors, repos). Features that need prose beyond the OpenAPI spec live
+in their own docs:
 
-```mermaid
-flowchart TD
-    TUNNEL["Cloudflare Tunnel<br/>(no port forwarding)"]
-    PROXY["Reverse proxy<br/>(nginx / Caddy)"]
-    DIRECT["Direct TLS<br/>(Mariner serves HTTPS)"]
-
-    INTERNET["Client (internet)"]
-
-    INTERNET -->|TLS at Cloudflare edge| TUNNEL
-    INTERNET -->|TLS at proxy| PROXY
-    INTERNET -->|TLS at server| DIRECT
-
-    TUNNEL -->|"cloudflared → HTTP"| MARINER["Mariner<br/>0.0.0.0:7797"]
-    PROXY -->|"reverse proxy → HTTP"| MARINER
-    DIRECT -->|"HTTPS"| MTS["Mariner + TLS<br/>0.0.0.0:7797"]
-
-    style TUNNEL fill:#f57c00,color:#000
-    style PROXY fill:#1976d2,color:#fff
-    style DIRECT fill:#388e3c,color:#fff
-    style MARINER fill:#4a90d9,color:#fff
-```
-
-### Configuration
-
-New `[server]` fields (all optional -- omitting them keeps the simple
-plain-HTTP loopback default):
-
-| Field | Type | Default | Description |
-|---|---|---|---|
-| `tls_cert_path` | `PathBuf?` | `None` | PEM-encoded TLS certificate |
-| `tls_key_path` | `PathBuf?` | `None` | PEM-encoded TLS private key |
-| `trusted_proxies` | `[IpAddr]` | `[]` | Proxy IPs whose `X-Forwarded-*` headers are trusted |
-| `public_url` | `String?` | `None` | Externally-visible base URL for absolute URL construction |
-
-Env vars: `MARINER_SERVER__TLS_CERT_PATH`, `MARINER_SERVER__TLS_KEY_PATH`,
-`MARINER_SERVER__TRUSTED_PROXIES` (comma-separated),
-`MARINER_SERVER__PUBLIC_URL`.
-
-### Forwarded headers middleware
-
-A Tower layer (`ForwardedHeadersLayer`) resolves `X-Forwarded-For`,
-`X-Forwarded-Proto`, and `X-Forwarded-Host` -- but **only** when the peer
-IP matches an entry in `trusted_proxies`. Headers from arbitrary IPs are
-silently ignored (secure-by-default). Resolved values are stored in request
-extensions (`ClientIp`, `ClientScheme`, `ClientHost`).
-
-### Middleware stack (updated)
-
-```
-Request → CORS → RequestId propagation → Trace → RequestId generation
-           → ForwardedHeaders → Handler
-```
-
-The `ForwardedHeadersLayer` is the innermost layer (runs first on the
-request path) so trace logging sees the resolved client IP, not the
-proxy's.
-
-### TLS binding
-
-When both `tls_cert_path` and `tls_key_path` are set, the `mariner`
-binary binds with `axum_server::bind_rustls` (rustls).  When unset,
-plain HTTP via `axum::serve` is used.  Setting only one of the pair
-is a config error caught at startup.
-
-### Reverse proxy documentation
-
-Shipped in `docs/remote-access/`:
-- `nginx.example` -- full nginx reverse proxy config with TLS termination
-- `Caddyfile.example` -- Caddy with automatic Let's Encrypt
-- `traefik.example` -- Traefik with Docker labels + Let's Encrypt (ideal for Dokploy)
-- `cloudflare-tunnel.md` -- step-by-step Cloudflare Tunnel setup (for
-  users behind CGNAT)
-
-The main guide (`docs/remote-access.md`) includes a decision tree so
-users can find the right path for their network situation.
-
-### Docker deployment (MAR-039)
-
-Mariner ships as a single Docker image (`Dockerfile` + `docker-compose.yml`
-at the repo root) -- full guide in `docs/docker.md`. The compose example
-uses the **Docker bridge gateway `172.17.0.1`** as the `trusted_proxies`
-value, matching the guidance in the remote-access docs above. The image
-bundles ffmpeg/ffprobe and documents the NVIDIA Container Toolkit
-requirement for hardware transcoding (NVENC passthrough) rather than
-silently failing on it.
-
----
-
-## 13. Parental Controls (MAR-034)
-
-Per-user content restriction built on MAR-023's free-text `content_rating`
-column and MAR-033's per-user accounts.
-
-### Rating ordering
-
-`content_rating` is free text, so enforcement needs an ordering. The curated
-severity table lives in `crates/core/src/parental.rs` -- the **single source of
-truth** for rating levels (SQL filters are built from its allow-list, never
-from a second copy of the table):
-
-| Level | MPAA (movies) | US TV guidelines |
-|---|---|---|
-| 1 | G | TV-Y, TV-Y7, TV-G |
-| 2 | PG | TV-PG |
-| 3 | PG-13 | TV-14 |
-| 4 | R | TV-MA |
-| 5 | NC-17 | -- |
-
-Ratings outside the table (regional systems, provider variants) are treated
-as **exceeding any configured maximum** (conservative: hide content whose
-rating we cannot interpret). Items with **no rating data** (`NULL`) pass --
-enforcement requires data, and blocking every un-enriched item would empty
-restricted accounts. Both policies are documented v1 decisions.
-
-### Enforcement -- at the query layer, not the UI
-
-A restricted item never appears in any API response the restricted account is
-entitled to. Two enforcement shapes, sharing one predicate builder
-(`media_metadata::push_content_rating_filter`, ADR-014 -- it filters on that
-table's column):
-
-**Listings -- SQL pushdown** (`(mm.content_rating IS NULL OR
-UPPER(mm.content_rating) IN (…))` in the query):
-
-| Surface | Repo functions |
+| Feature | Doc |
 |---|---|
-| Browse -- library items | `media_item::find_by_library_id_paginated` / `count_by_library_id` |
-| Browse -- genre items | `media_item::find_by_genre_id_paginated` / `genre::count_items_by_genre` |
-| Browse -- person credits | `media_item::find_by_person_id_paginated` / `person::count_items_by_person` |
-| Search (MAR-015) | `media_item::search_by_title` / `count_search_by_title` |
-| Smart playlists (MAR-026) | `smart_playlist::find_matching_items` / `count_matching_items` |
-| Collections (MAR-016) | `collection::find_items_by_collection_id_paginated` / `count_items_by_collection_id` |
-| Favorites (MAR-022) | `favorite::list_for_user_paginated` / `count_by_user_id` |
-| Continue-watching (MAR-025) | `playback_state::find_continue_watching` |
-| Shows / seasons (MAR-017) | `media_item::find_by_show_id_paginated` / `count_by_show_id` / season twins |
-| Artists / albums (MAR-018) | `media_item::find_by_artist_id_paginated` / `count_by_artist_id` / album twins |
+| Remote access / TLS / proxies | [`docs/remote-access.md`](remote-access.md) -- decision tree, TLS config, reverse-proxy + Cloudflare Tunnel walkthroughs |
+| Parental controls (MAR-034) | [`docs/features/parental-controls.md`](features/parental-controls.md) -- rating ordering, enforcement surfaces, PIN override |
+| Guest sharing (MAR-036) | [`docs/features/guest-sharing.md`](features/guest-sharing.md) -- token model, scope resolution, lifecycle |
+| Deployment (Docker / single binary) | [`docs/deployment.md`](deployment.md) -- the two distribution paths and the ffmpeg decision |
 
-**Single-item surfaces -- shared check** (`services/parental.rs`
-`assert_item_viewable` → `ContentRestriction::allows(rating)`, 404 semantics):
-item detail, direct-play streaming, HLS session start, subtitles (list +
-serve), technical-info, playback-state (GET/PUT), next-up (restricted next
-episode is suppressed as if the show ended), the enrichment trigger, the
-metadata-override read/apply/clear endpoints, and the favorite/collection
-**add** membership endpoints (closes the sequential-ID enumeration vector -- a
-404, not a confirming success). Both shapes apply identical allow-list
-semantics -- NULL passes, known ≤ max passes, unknown/above-max blocked
-(conservative).
-
-The handler resolves the effective restriction per request via
-`ContentRestriction::for_session(user, pin_override_active)`: admins are never
-restricted, and an active session override lifts the restriction. Detail-page
-counts (library/genre/show) reflect the filtered totals; aggregate LIST-page
-counts (`/libraries`, `/genres`, `/people`, all-shows, all-artists) are
-deliberately unfiltered -- aggregate metadata, not content.
-
-### PIN-gated session override
-
-`POST /api/v1/auth/pin-override` verifies a short numeric PIN (4–8 digits,
-Argon2id-hashed in `users.pin_hash`, separate from the account password) and
-sets `sessions.pin_override_expires_at = sessions.expires_at` -- the override
-lasts for the **remainder of the current session only** and never changes the
-stored max rating. The middleware's session validation carries the derived
-`pin_override_active` flag into every handler, so enforcement needs no extra
-query per request. Wrong PIN → 401; no restriction/PIN configured → 422.
-
-**Brute-force protection:** after 5 consecutive wrong attempts the PIN is
-locked per-account (not per-session, so re-login cannot reset it) for 5
-minutes (`users.pin_locked_until`) → 429 `too_many_requests` with the
-retry window; a successful entry resets the counter and an expired lock is
-cleared on the next attempt.
-
-### Admin surface
-
-`PUT /api/v1/users/{id}` (admin-only) sets `display_name`, `is_admin`,
-`max_content_rating` (validated against the rating table, unknown → 422), and
-`pin` (hashed; null clears). `UserResponse` exposes `max_content_rating`;
-password and PIN hashes are never exposed.
-
----
-
-## 14. Guest Sharing (MAR-036)
-
-A lighter-weight sharing mechanism than MAR-033 accounts: an admin issues a
-signed, time-limited token scoped to **exactly one library or one media item**,
-and a guest consumes it through unauthenticated endpoints that serve nothing
-outside the token's scope.
-
-### Token model -- scope, expiry, revocation
-
-- **Scope is exactly one library or one item per token** (schema `CHECK` in
-  `share_tokens`). An admin wanting to share several things issues several
-  tokens. A library token grants read/stream access to every item in that
-  library; an item token grants access to exactly that item -- it can never be
-  used to browse the containing library (403 `ShareTokenScopeMismatch`).
-- **Revocation is independent of expiry.** `expires_at` (NULL = never) sets the
-  natural lifetime; `revoked_at` kills the token immediately -- the "oops,
-  shared the wrong thing" case -- even when `expires_at` is still in the
-  future. `DELETE /share-tokens/{token}` is idempotent for already-revoked
-  tokens.
-- **No guest accounts.** Tokens carry no user identity; per-user tables
-  (`playback_state`, `smart_playlists`, favorites, …) never apply to guest
-  access. Guest streams create **no playback session and publish no
-  `StreamStarted` event** (the authenticated stream route owns those).
-- **Stateless validation.** Every guest request validates the token fresh:
-  unknown / expired / revoked → 401 `unauthorized` with a distinct message
-  (the guest UI can tell "link expired" from "link revoked"); a valid token
-  used outside its scope → 403 `forbidden`. `find_by_token` deliberately
-  returns rows regardless of expiry/revocation -- `ShareService::validate`
-  applies the checks so the two rejection reasons stay distinguishable.
-
-### Token lifecycle
-
-```mermaid
-sequenceDiagram
-    participant Admin as Admin (session)
-    participant API as API
-    participant DB as SQLite
-    participant Guest as Guest (no session)
-
-    Admin->>API: POST /api/v1/share-tokens {scope_type, scope_id, expires_in_seconds?}
-    API->>DB: INSERT share_tokens (UUID token, scope, created_by, expires_at)
-    API-->>Admin: ShareTokenResponse {token, scope, expires_at}
-    Note over Admin: shares link: {base}/api/v1/share/{token}
-
-    Guest->>API: GET /api/v1/share/{token}
-    API->>DB: SELECT share_tokens WHERE token = ?
-    API-->>Guest: 200 {scope_type, library|item, expires_at}
-
-    Guest->>API: GET /api/v1/share/{token}/items/{id}/stream
-    API->>API: validate (revoked_at NULL && not expired) + scope-check item
-    API-->>Guest: 200 media bytes (direct play / transcode)
-
-    Admin->>API: DELETE /api/v1/share-tokens/{token}
-    API->>DB: UPDATE share_tokens SET revoked_at = now
-    API-->>Admin: 200 revoked
-    Note over Guest,API: next guest request → 401 (revoked, even if not expired)
-```
-
-### Guest scope resolution
-
-`ShareService::validate_scope_for_item(token, item_id)` enforces the only
-rule that matters: a library token covers items whose `library_id` matches
-(resolved via the single-column `media_item::find_library_id`); an item token
-covers exactly its own `item_id` -- compared by id, no item fetch. Item detail
-and stream endpoints call the no-fetch variant before serving, then fetch the
-row themselves (`browse_service.get_item` / `StreamService::resolve_metadata`)
--- the round-2 review finding that the original `resolve_item` fetched the bare
-row twice per request; `resolve_item` now composes `validate_scope_for_item`
-plus the fetch for callers that genuinely need the row. The guest library
-listing rejects item tokens upfront (`ShareTokenScopeMismatch`). Guests carry
-no per-user content restriction -- the token's scope *is* the access control
-(an admin explicitly chose what to share).
-
-Consequence of the `ON DELETE RESTRICT` scope FKs: an item or library that a
-share token references cannot be hard-deleted while the token lives. The
-realistic "gone" state for a shared item is the scanner's soft-delete
-(`missing_since`), which the guest stream path rejects via
-`resolve_metadata`'s file-missing check and the guest detail path serves as
-usual -- scope checks deliberately do not encode existence.
-
-### Admin surface
-
-`GET/POST /api/v1/share-tokens` and `DELETE /api/v1/share-tokens/{token}`
-are admin-only (MAR-033's admin role gates issuance). `expires_in_seconds`
-must be ≥ 60 when present (422 otherwise); the library/item must exist (404).
-`list_by_creator` returns the admin's own tokens newest-first, including
-revoked and expired ones -- the oversight view of outstanding share links.
-
-### Known v1 limits
-
-- No guest HLS sessions and no guest subtitle endpoints yet -- guests get item
-  detail + direct-play/transcode streams only (MAR-036 out of scope).
-- Share tokens travel in the URL path by design (share links); request logs
-  therefore record them -- same property as any token-in-URL access model.
-- A guest landing page UI is deferred (MAR-061).
+See [`docs/README.md`](README.md) for the full map.

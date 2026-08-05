@@ -10,7 +10,14 @@ crates/
   mariner-bench/  benchmark harness for scanner throughput (ADR-009)
 migrations/     -- sqlx migrations (SQLite schema)
 docs/
-  benchmarks.md -- scan-speed / idle-RAM results vs Jellyfin, updated per ADR-009
+  README.md        -- doc index (map by reader role -- run it / build a client / contribute)
+  architecture.md  -- system's stable shape: crates, schema, flows, config, errors, repos
+  deployment.md    -- Docker + single-binary distribution paths, ffmpeg decision
+  remote-access.md -- TLS, reverse proxies, Cloudflare Tunnel
+  benchmarks.md    -- scan-speed / idle-RAM results vs Jellyfin, updated per ADR-009
+  api-getting-started.md -- client-facing API guide
+  features/        -- feature deep-dives (parental-controls, guest-sharing, ...)
+  plans/           -- active plans; shipped plans go to plans/archive/
 .agents/
   context.md    -- living codebase state, updated after every task
   decisions.md  -- architecture decisions (ADRs), read before every task

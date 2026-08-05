@@ -178,12 +178,16 @@ must leave all documentation points updated. In practice:
 - **`mariner.toml.example`** must reflect every field the `Config`
   struct supports. Adding a config field without updating the example is
   a CI-rejectable miss.
-- **`docs/architecture.md`** is the living architecture reference. If
+- **`docs/architecture.md`** is the system's stable-shape reference. If
   your change touches schema, scanning, metadata providers, error
   types/status mapping, crate structure, config resolution, data flow,
   or the repository layer, update the corresponding section -- the ADR-012
   checklist table names exactly which section covers what. An outdated
-  diagram is worse than no diagram.
+  diagram is worse than no diagram. Do **not** append feature-recap
+  sections to it -- a feature that needs prose goes in
+  `docs/features/<name>.md` (ADR-012 no-bloat rule).
+- **`docs/README.md`** is the doc index. Any task that adds or moves a doc
+  updates the index in the same change.
 - **`.agents/context.md`** is updated after every task with the new
   state, terse and factual.
 - **In-code comments** stay short and to the point; other brands and
