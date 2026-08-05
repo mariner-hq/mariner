@@ -170,10 +170,9 @@ erDiagram
 
     USER_FAVORITES {
         TEXT id PK "UUID v7"
-        TEXT user_id FK
+        TEXT user_id FK "UNIQUE (user_id, media_item_id)"
         TEXT media_item_id FK
         INTEGER created_at
-        UNIQUE "(user_id, media_item_id)"
     }
 
     USERS ||--o{ USER_FAVORITES : "ON DELETE CASCADE"
@@ -181,14 +180,13 @@ erDiagram
 
     PLAYBACK_STATE {
         TEXT id PK "UUID v7"
-        TEXT user_id FK
+        TEXT user_id FK "UNIQUE (user_id, media_item_id)"
         TEXT media_item_id FK
         REAL position_seconds "fractional"
         REAL duration_seconds "fractional"
         INTEGER completed "≥95% of duration (MAR-025)"
         INTEGER created_at "first-seen, preserved on upsert"
         INTEGER updated_at
-        UNIQUE "(user_id, media_item_id)"
     }
 
     USERS ||--o{ PLAYBACK_STATE : "ON DELETE CASCADE"
@@ -263,10 +261,9 @@ erDiagram
 
     MEDIA_ITEM_GENRES {
         TEXT id PK "UUID v7"
-        TEXT media_item_id FK
+        TEXT media_item_id FK "UNIQUE (media_item_id, genre_id)"
         TEXT genre_id FK
         INTEGER created_at
-        UNIQUE "(media_item_id, genre_id)"
     }
 
     GENRES ||--o{ MEDIA_ITEM_GENRES : "ON DELETE CASCADE"
@@ -283,21 +280,19 @@ erDiagram
 
     MEDIA_ITEM_CAST {
         TEXT id PK "UUID v7"
-        TEXT media_item_id FK
+        TEXT media_item_id FK "UNIQUE (media_item_id, person_id, character_name)"
         TEXT person_id FK
         TEXT character_name "nullable"
         INTEGER billing_order
         INTEGER created_at
-        UNIQUE "(media_item_id, person_id, character_name)"
     }
 
     MEDIA_ITEM_CREW {
         TEXT id PK "UUID v7"
-        TEXT media_item_id FK
+        TEXT media_item_id FK "UNIQUE (media_item_id, person_id, job)"
         TEXT person_id FK
         TEXT job "e.g. Director, Writer"
         INTEGER created_at
-        UNIQUE "(media_item_id, person_id, job)"
     }
 
     PEOPLE ||--o{ MEDIA_ITEM_CAST : "ON DELETE CASCADE"
@@ -320,28 +315,26 @@ erDiagram
 
     MEDIA_AUDIO_TRACKS {
         TEXT id PK "UUID v7"
-        TEXT media_item_id FK
+        TEXT media_item_id FK "UNIQUE (media_item_id, track_index)"
         INTEGER track_index
         TEXT codec
         TEXT language "nullable"
         INTEGER channels
         INTEGER created_at
-        UNIQUE "(media_item_id, track_index)"
     }
 
     MEDIA_SUBTITLE_TRACKS {
         TEXT id PK "UUID v7"
-        TEXT media_item_id FK
+        TEXT media_item_id FK "UNIQUE (media_item_id, track_index)"
         INTEGER track_index
         TEXT codec
         TEXT language "nullable"
         INTEGER created_at
-        UNIQUE "(media_item_id, track_index)"
     }
 
     SUBTITLES {
         TEXT id PK "UUID v7"
-        TEXT media_item_id FK
+        TEXT media_item_id FK "UNIQUE (media_item_id, source, track_index)"
         TEXT language "nullable"
         TEXT format "srt|ass|vtt|raw codec"
         TEXT source "embedded|external"
@@ -352,7 +345,6 @@ erDiagram
         TEXT converted_path "WebVTT cache, nullable"
         INTEGER created_at
         INTEGER updated_at
-        UNIQUE "(media_item_id, source, track_index)"
     }
 
     MEDIA_ITEMS ||--o| MEDIA_TECHNICAL_INFO : "ON DELETE CASCADE, 1:1"
@@ -380,14 +372,13 @@ erDiagram
 
     SHARE_TOKENS {
         TEXT token PK "UUID v4, unguessable"
-        TEXT scope_type "library | item (CHECK)"
+        TEXT scope_type "library | item (CHECK); exactly one of library_id/item_id"
         TEXT library_id FK "scope = library (exactly one of pair)"
         TEXT item_id FK "scope = item (exactly one of pair)"
         TEXT created_by FK "admin that issued the token"
         INTEGER created_at
         INTEGER expires_at "NULL = never expires"
         INTEGER revoked_at "NULL = active; set = dead immediately"
-        CHECK "scope_type ↔ exactly one of library_id/item_id"
     }
 
     USERS ||--o{ SHARE_TOKENS : "ON DELETE CASCADE, created_by"
