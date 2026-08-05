@@ -66,6 +66,7 @@ pub async fn list_genres(
     responses(
         (status = 200, description = "Genre details", body = GenreResponse),
         (status = 404, description = "Genre not found", body = ErrorBody),
+        (status = 422, description = "Invalid id", body = ErrorBody),
         (status = 500, description = "Internal server error", body = ErrorBody),
     ),
     tag = "genres"
@@ -73,14 +74,16 @@ pub async fn list_genres(
 pub async fn get_genre(
     State(service): State<GenreService>,
     auth: AuthUser,
-    Path(id): Path<i64>,
+    Path(id): Path<String>,
 ) -> Result<Json<GenreResponse>, ApiError> {
     let restriction = ContentRestriction::for_session(
         auth.is_admin(),
         auth.user.max_content_rating.as_deref(),
         auth.pin_override_active,
     );
-    let g = service.get_by_id(GenreId(id), restriction.as_ref()).await?;
+    let g = service
+        .get_by_id(GenreId::parse_str(&id)?, restriction.as_ref())
+        .await?;
 
     Ok(Json(GenreResponse::from_genre(&g.genre, g.item_count)))
 }
@@ -93,13 +96,14 @@ pub async fn get_genre(
     get,
     path = "/api/v1/genres/{id}/items",
     params(
-        ("id" = i64, Path, description = "Genre id"),
+        ("id" = String, Path, description = "Genre id"),
         ("offset" = Option<i64>, Query, description = "Number of items to skip (default: 0)"),
         ("limit" = Option<i64>, Query, description = "Maximum items to return (default: 20, max: 100)"),
     ),
     responses(
         (status = 200, description = "Paginated items with effective metadata", body = PaginatedItemsResponse),
         (status = 404, description = "Genre not found", body = ErrorBody),
+        (status = 422, description = "Invalid id", body = ErrorBody),
         (status = 500, description = "Internal server error", body = ErrorBody),
     ),
     tag = "genres"
@@ -107,7 +111,7 @@ pub async fn get_genre(
 pub async fn get_genre_items(
     State(service): State<BrowseService>,
     auth: AuthUser,
-    Path(genre_id): Path<i64>,
+    Path(genre_id): Path<String>,
     Query(params): Query<PaginationParams>,
 ) -> Result<Json<PaginatedItemsResponse>, ApiError> {
     let (offset, limit) = clamp_pagination(params);
@@ -117,7 +121,12 @@ pub async fn get_genre_items(
         auth.pin_override_active,
     );
     let result = service
-        .list_genre_items(GenreId(genre_id), offset, limit, restriction.as_ref())
+        .list_genre_items(
+            GenreId::parse_str(&genre_id)?,
+            offset,
+            limit,
+            restriction.as_ref(),
+        )
         .await?;
 
     Ok(Json(PaginatedItemsResponse::from_result(result)))
@@ -266,7 +275,7 @@ mod tests {
         genre_repo::tag_item(
             &pool,
             &NewMediaItemGenre {
-                media_item_id: item_id,
+                media_item_id: item_id.clone(),
                 genre_id: action.id,
                 created_at: t,
             },
@@ -336,7 +345,7 @@ mod tests {
             &pool,
             &NewMediaItemGenre {
                 media_item_id: item_id,
-                genre_id: genre.id,
+                genre_id: genre.id.clone(),
                 created_at: t,
             },
         )
@@ -369,7 +378,7 @@ mod tests {
 
         assert_eq!(res.status(), StatusCode::OK);
         let body = body_json(res).await;
-        assert_eq!(body["id"], genre.id.as_i64());
+        assert_eq!(body["id"], genre.id.to_string());
         assert_eq!(body["name"], "Sci-Fi");
         assert_eq!(body["item_count"], 1);
     }
@@ -382,7 +391,7 @@ mod tests {
         let res = app
             .oneshot(
                 Request::builder()
-                    .uri("/api/v1/genres/9999")
+                    .uri("/api/v1/genres/00000000-0000-4000-8000-000000000000")
                     .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
@@ -404,7 +413,7 @@ mod tests {
         let pool = test_pool().await;
         let lib = seed_library(&pool).await;
         let item_id = seed_item(&pool, lib.id).await;
-        seed_metadata(&pool, item_id, "The Matrix").await;
+        seed_metadata(&pool, item_id.clone(), "The Matrix").await;
 
         let genre = seed_genre(&pool, "Action").await;
         let t = now_secs();
@@ -412,7 +421,7 @@ mod tests {
             &pool,
             &NewMediaItemGenre {
                 media_item_id: item_id,
-                genre_id: genre.id,
+                genre_id: genre.id.clone(),
                 created_at: t,
             },
         )
@@ -461,7 +470,7 @@ mod tests {
         let res = app
             .oneshot(
                 Request::builder()
-                    .uri("/api/v1/genres/9999/items")
+                    .uri("/api/v1/genres/00000000-0000-4000-8000-000000000000/items")
                     .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),

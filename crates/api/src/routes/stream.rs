@@ -76,7 +76,7 @@ impl TranscodeQuery {
     get,
     path = "/api/v1/items/{id}/stream",
     params(
-        ("id" = i64, Path, description = "Media item ID"),
+        ("id" = String, Path, description = "Media item ID"),
         ("container" = Option<String>, Query, description = "Target container (e.g. mp4)"),
         ("video_codec" = Option<String>, Query, description = "Target video codec (e.g. h264)"),
         ("audio_codec" = Option<String>, Query, description = "Target audio codec (e.g. aac)")
@@ -99,12 +99,12 @@ pub async fn stream_item(
     State(playback): State<PlaybackService>,
     State(events): State<EventBus>,
     auth: AuthUser,
-    Path(id): Path<i64>,
+    Path(id): Path<String>,
     method: Method,
     headers: HeaderMap,
     Query(query): Query<TranscodeQuery>,
 ) -> Result<Response, ApiError> {
-    let item_id = ItemId(id);
+    let item_id = ItemId::parse_str(&id)?;
     let range_value = headers.get(header::RANGE).and_then(|v| v.to_str().ok());
     let restriction = ContentRestriction::for_session(
         auth.is_admin(),
@@ -114,7 +114,7 @@ pub async fn stream_item(
 
     // 1. Resolve item metadata + content-type (DB only, no FS I/O).
     let meta: StreamMetadata = stream
-        .resolve_metadata(item_id, restriction.as_ref())
+        .resolve_metadata(item_id.clone(), restriction.as_ref())
         .await?;
 
     // 3. Create playback session + publish event (GET only — HEAD is a probe).
@@ -122,7 +122,7 @@ pub async fn stream_item(
         let _session = playback
             .start_session(
                 auth.id(),
-                item_id,
+                item_id.clone(),
                 meta.duration_seconds,
                 restriction.as_ref(),
             )
@@ -131,7 +131,7 @@ pub async fn stream_item(
         let _ = events
             .publish(&StreamStarted {
                 user_id: auth.id(),
-                item_id,
+                item_id: item_id.clone(),
                 position_seconds: 0.0,
             })
             .await;
@@ -188,7 +188,7 @@ pub(crate) async fn serve_media(
     // 5. Decision layer: direct play or transcode?
     if let Some(ref profile) = profile {
         let tech_info: Option<mariner_core::models::technical_info::MediaTechnicalInfo> =
-            match stream.technical_info(item_id).await {
+            match stream.technical_info(item_id.clone()).await {
                 Ok(ti) => ti,
                 Err(e) => {
                     tracing::warn!(error = %e, item_id = %item_id, "failed to fetch probe data; falling back to direct play");
@@ -566,7 +566,7 @@ mod tests {
         let response = app
             .oneshot(
                 Request::builder()
-                    .uri("/api/v1/items/99999/stream")
+                    .uri("/api/v1/items/00000000-0000-4000-8000-000000000000/stream")
                     .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
@@ -699,7 +699,7 @@ mod tests {
             audio_tracks: vec![],
             subtitle_tracks: vec![],
         };
-        mariner_core::models::technical_info::store_probe_result(&pool, item.id, &probe)
+        mariner_core::models::technical_info::store_probe_result(&pool, item.id.clone(), &probe)
             .await
             .expect("store probe");
 
@@ -722,7 +722,7 @@ mod tests {
                 Request::builder()
                     .uri(format!(
                         "/api/v1/items/{}/stream?container=webm&video_codec=vp9&audio_codec=opus",
-                        item.id.as_i64()
+                        item.id
                     ))
                     .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
@@ -789,7 +789,7 @@ mod tests {
             audio_tracks: vec![],
             subtitle_tracks: vec![],
         };
-        mariner_core::models::technical_info::store_probe_result(&pool, item.id, &probe)
+        mariner_core::models::technical_info::store_probe_result(&pool, item.id.clone(), &probe)
             .await
             .expect("store probe");
 
@@ -801,7 +801,7 @@ mod tests {
             .expect("register admin");
         let token = state
             .auth_service
-            .create_session(user.id)
+            .create_session(user.id.clone())
             .await
             .expect("create session");
         let app = crate::create_router(state, Vec::new());
@@ -811,7 +811,7 @@ mod tests {
                 Request::builder()
                     .uri(format!(
                         "/api/v1/items/{}/stream?container=webm&video_codec=vp9&audio_codec=opus",
-                        item.id.as_i64()
+                        item.id
                     ))
                     .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
@@ -875,7 +875,7 @@ mod tests {
             audio_tracks: vec![],
             subtitle_tracks: vec![],
         };
-        mariner_core::models::technical_info::store_probe_result(&pool, item.id, &probe)
+        mariner_core::models::technical_info::store_probe_result(&pool, item.id.clone(), &probe)
             .await
             .expect("store probe");
 
@@ -898,7 +898,7 @@ mod tests {
                     .method("HEAD")
                     .uri(format!(
                         "/api/v1/items/{}/stream?container=webm&video_codec=vp9&audio_codec=opus",
-                        item.id.as_i64()
+                        item.id
                     ))
                     .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())

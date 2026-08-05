@@ -44,7 +44,7 @@ pub async fn assert_item_viewable(
     restriction: Option<&ContentRestriction>,
     item_id: ItemId,
 ) -> Result<(), ModelError> {
-    if !item_is_viewable(pool, restriction, item_id).await? {
+    if !item_is_viewable(pool, restriction, item_id.clone()).await? {
         // A restricted item and a genuinely missing one both surface as 404
         // (no existence leak by design). Debug-log the restriction so
         // operators can tell the two apart.
@@ -110,7 +110,7 @@ mod tests {
         media_metadata::insert(
             pool,
             &NewMediaMetadata::builder()
-                .media_item_id(item.id)
+                .media_item_id(item.id.clone())
                 .title(path.to_owned())
                 .content_rating(rating.map(str::to_owned))
                 .created_at(t)
@@ -128,7 +128,7 @@ mod tests {
         let pool = test_support::test_pool().await;
         // A nonexistent item id still passes when there is no restriction —
         // the caller's own item lookup reports the 404.
-        assert!(item_is_viewable(&pool, None, ItemId(99999))
+        assert!(item_is_viewable(&pool, None, ItemId::new())
             .await
             .expect("no restriction"));
     }
@@ -158,7 +158,7 @@ mod tests {
         let restricted = seed_item_with_rating(&pool, "/movies/scary.mkv", Some("R")).await;
         let restriction = ContentRestriction::from_max_rating("PG-13");
 
-        let err = assert_item_viewable(&pool, Some(&restriction), restricted)
+        let err = assert_item_viewable(&pool, Some(&restriction), restricted.clone())
             .await
             .expect_err("restricted");
         assert!(matches!(

@@ -1,5 +1,5 @@
 use super::model::{PlaybackState, UpsertPlaybackState};
-use crate::domain::{ItemId, UserId};
+use crate::domain::{ItemId, PlaybackStateId, UserId};
 use crate::models::error::ModelError;
 use crate::models::media_metadata::{push_content_rating_filter, push_content_rating_join};
 use crate::parental::ContentRestriction;
@@ -21,10 +21,12 @@ pub async fn upsert(
 ) -> Result<PlaybackState, ModelError> {
     let completed: i64 = if params.completed { 1 } else { 0 };
 
+    let id = PlaybackStateId::new();
+
     sqlx::query_as::<_, PlaybackState>(
         "INSERT INTO playback_state \
-             (user_id, media_item_id, position_seconds, duration_seconds, completed, created_at, updated_at) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6) \
+             (id, user_id, media_item_id, position_seconds, duration_seconds, completed, created_at, updated_at) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7) \
          ON CONFLICT(user_id, media_item_id) DO UPDATE SET \
              position_seconds = excluded.position_seconds, \
              duration_seconds = excluded.duration_seconds, \
@@ -33,8 +35,9 @@ pub async fn upsert(
          RETURNING id, user_id, media_item_id, position_seconds, duration_seconds, \
                    completed, created_at, updated_at",
     )
-    .bind(params.user_id)
-    .bind(params.media_item_id)
+    .bind(id)
+    .bind(&params.user_id)
+    .bind(&params.media_item_id)
     .bind(params.position_seconds)
     .bind(params.duration_seconds)
     .bind(completed)
@@ -92,6 +95,8 @@ pub async fn find_continue_watching(
     builder.push_bind(ignore_floor);
     builder.push(" * ps.duration_seconds");
     push_content_rating_filter(&mut builder, restriction);
+    // `ps.id DESC` relies on UUID v7 time-ordering to list newest-first
+    // within the same `updated_at` second (ADR-030 decision 6).
     builder.push(" ORDER BY ps.updated_at DESC, ps.id DESC");
 
     builder

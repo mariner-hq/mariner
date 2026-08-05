@@ -46,7 +46,7 @@ impl NewAlbum {
 
     // Accessors used by the repository layer when binding INSERT parameters.
     pub(crate) fn artist_id(&self) -> ArtistId {
-        self.artist_id
+        self.artist_id.clone()
     }
     pub(crate) fn title(&self) -> &str {
         &self.title

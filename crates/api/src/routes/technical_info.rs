@@ -31,10 +31,11 @@ pub fn router() -> Router<crate::AppState> {
 #[utoipa::path(
     get,
     path = "/api/v1/items/{id}/technical-info",
-    params(("id" = i64, Path, description = "Media item id")),
+    params(("id" = String, Path, description = "Media item id")),
     responses(
         (status = 200, description = "Probed technical data", body = TechnicalInfoResponse),
         (status = 404, description = "Item not found", body = ErrorBody),
+        (status = 422, description = "Invalid id", body = ErrorBody),
         (status = 500, description = "Internal server error", body = ErrorBody),
     ),
     tag = "items"
@@ -42,7 +43,7 @@ pub fn router() -> Router<crate::AppState> {
 pub async fn get_technical_info(
     State(service): State<BrowseService>,
     auth: AuthUser,
-    Path(id): Path<i64>,
+    Path(id): Path<String>,
 ) -> Result<Json<TechnicalInfoResponse>, ApiError> {
     let restriction = ContentRestriction::for_session(
         auth.is_admin(),
@@ -50,7 +51,7 @@ pub async fn get_technical_info(
         auth.pin_override_active,
     );
     let detail = service
-        .get_technical_info(ItemId(id), restriction.as_ref())
+        .get_technical_info(ItemId::parse_str(&id)?, restriction.as_ref())
         .await?;
     match detail {
         Some(detail) => Ok(Json(TechnicalInfoResponse::from_detail(&detail))),
@@ -123,7 +124,7 @@ mod tests {
 
         technical_info::store_probe_result(
             &pool,
-            item.id,
+            item.id.clone(),
             &ProbedTechnicalInfo {
                 container: Some("matroska".to_owned()),
                 video_codec: Some("h264".to_owned()),
@@ -171,7 +172,7 @@ mod tests {
         let res = app
             .oneshot(
                 Request::builder()
-                    .uri(format!("/api/v1/items/{}/technical-info", item.id.as_i64()))
+                    .uri(format!("/api/v1/items/{}/technical-info", item.id))
                     .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
@@ -239,7 +240,7 @@ mod tests {
         let res = app
             .oneshot(
                 Request::builder()
-                    .uri(format!("/api/v1/items/{}/technical-info", item.id.as_i64()))
+                    .uri(format!("/api/v1/items/{}/technical-info", item.id))
                     .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
@@ -260,7 +261,7 @@ mod tests {
         let res = app
             .oneshot(
                 Request::builder()
-                    .uri("/api/v1/items/9999/technical-info")
+                    .uri("/api/v1/items/00000000-0000-4000-8000-000000000000/technical-info")
                     .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),

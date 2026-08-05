@@ -67,6 +67,7 @@ pub async fn list_people(
     responses(
         (status = 200, description = "Person details", body = PersonResponse),
         (status = 404, description = "Person not found", body = ErrorBody),
+        (status = 422, description = "Invalid id", body = ErrorBody),
         (status = 500, description = "Internal server error", body = ErrorBody),
     ),
     tag = "people"
@@ -74,9 +75,9 @@ pub async fn list_people(
 pub async fn get_person(
     State(service): State<PersonService>,
     _auth: AuthUser,
-    Path(id): Path<i64>,
+    Path(id): Path<String>,
 ) -> Result<Json<PersonResponse>, ApiError> {
-    let p = service.get_by_id(PersonId(id)).await?;
+    let p = service.get_by_id(PersonId::parse_str(&id)?).await?;
 
     Ok(Json(PersonResponse::from_person(&p.person, p.credit_count)))
 }
@@ -89,13 +90,14 @@ pub async fn get_person(
     get,
     path = "/api/v1/people/{id}/credits",
     params(
-        ("id" = i64, Path, description = "Person id"),
+        ("id" = String, Path, description = "Person id"),
         ("offset" = Option<i64>, Query, description = "Number of items to skip (default: 0)"),
         ("limit" = Option<i64>, Query, description = "Maximum items to return (default: 20, max: 100)"),
     ),
     responses(
         (status = 200, description = "Paginated items with effective metadata", body = PaginatedItemsResponse),
         (status = 404, description = "Person not found", body = ErrorBody),
+        (status = 422, description = "Invalid id", body = ErrorBody),
         (status = 500, description = "Internal server error", body = ErrorBody),
     ),
     tag = "people"
@@ -103,7 +105,7 @@ pub async fn get_person(
 pub async fn get_person_credits(
     State(service): State<BrowseService>,
     auth: AuthUser,
-    Path(person_id): Path<i64>,
+    Path(person_id): Path<String>,
     Query(params): Query<PaginationParams>,
 ) -> Result<Json<PaginatedItemsResponse>, ApiError> {
     let (offset, limit) = clamp_pagination(params);
@@ -113,7 +115,12 @@ pub async fn get_person_credits(
         auth.pin_override_active,
     );
     let result = service
-        .list_person_items(PersonId(person_id), offset, limit, restriction.as_ref())
+        .list_person_items(
+            PersonId::parse_str(&person_id)?,
+            offset,
+            limit,
+            restriction.as_ref(),
+        )
         .await?;
 
     Ok(Json(PaginatedItemsResponse::from_result(result)))
@@ -265,7 +272,7 @@ mod tests {
         person_repo::credit_as_cast(
             &pool,
             &NewMediaItemCast {
-                media_item_id: item_id,
+                media_item_id: item_id.clone(),
                 person_id: keanu.id,
                 character_name: Some("Neo".to_owned()),
                 billing_order: Some(1),
@@ -340,7 +347,7 @@ mod tests {
             &pool,
             &NewMediaItemCast {
                 media_item_id: item_id,
-                person_id: person.id,
+                person_id: person.id.clone(),
                 character_name: Some("Neo".to_owned()),
                 billing_order: Some(1),
                 created_at: t,
@@ -375,7 +382,7 @@ mod tests {
 
         assert_eq!(res.status(), StatusCode::OK);
         let body = body_json(res).await;
-        assert_eq!(body["id"], person.id.as_i64());
+        assert_eq!(body["id"], person.id.to_string());
         assert_eq!(body["name"], "Keanu Reeves");
         assert_eq!(body["credit_count"], 1);
     }
@@ -388,7 +395,7 @@ mod tests {
         let res = app
             .oneshot(
                 Request::builder()
-                    .uri("/api/v1/people/9999")
+                    .uri("/api/v1/people/00000000-0000-4000-8000-000000000000")
                     .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
@@ -410,7 +417,7 @@ mod tests {
         let pool = test_pool().await;
         let lib = seed_library(&pool).await;
         let item_id = seed_item(&pool, lib.id).await;
-        seed_metadata(&pool, item_id, "The Matrix").await;
+        seed_metadata(&pool, item_id.clone(), "The Matrix").await;
 
         let keanu = seed_person(&pool, "Keanu Reeves").await;
         let t = now_secs();
@@ -418,7 +425,7 @@ mod tests {
             &pool,
             &NewMediaItemCast {
                 media_item_id: item_id,
-                person_id: keanu.id,
+                person_id: keanu.id.clone(),
                 character_name: Some("Neo".to_owned()),
                 billing_order: Some(1),
                 created_at: t,
@@ -469,7 +476,7 @@ mod tests {
         let res = app
             .oneshot(
                 Request::builder()
-                    .uri("/api/v1/people/9999/credits")
+                    .uri("/api/v1/people/00000000-0000-4000-8000-000000000000/credits")
                     .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
@@ -522,7 +529,7 @@ mod tests {
         let pool = test_pool().await;
         let lib = seed_library(&pool).await;
         let item_id = seed_item(&pool, lib.id).await;
-        seed_metadata(&pool, item_id, "Inception").await;
+        seed_metadata(&pool, item_id.clone(), "Inception").await;
 
         let nolan = seed_person(&pool, "Christopher Nolan").await;
         let t = now_secs();
@@ -530,7 +537,7 @@ mod tests {
             &pool,
             &person_repo::NewMediaItemCrew {
                 media_item_id: item_id,
-                person_id: nolan.id,
+                person_id: nolan.id.clone(),
                 job: "Director".to_owned(),
                 created_at: t,
             },
@@ -580,7 +587,7 @@ mod tests {
         let pool = test_pool().await;
         let lib = seed_library(&pool).await;
         let item_id = seed_item(&pool, lib.id).await;
-        seed_metadata(&pool, item_id, "The Matrix").await;
+        seed_metadata(&pool, item_id.clone(), "The Matrix").await;
 
         let keanu = seed_person(&pool, "Keanu Reeves").await;
         let t = now_secs();
@@ -589,8 +596,8 @@ mod tests {
         person_repo::credit_as_cast(
             &pool,
             &person_repo::NewMediaItemCast {
-                media_item_id: item_id,
-                person_id: keanu.id,
+                media_item_id: item_id.clone(),
+                person_id: keanu.id.clone(),
                 character_name: Some("Neo".to_owned()),
                 billing_order: Some(1),
                 created_at: t,
@@ -603,8 +610,8 @@ mod tests {
         person_repo::credit_as_crew(
             &pool,
             &person_repo::NewMediaItemCrew {
-                media_item_id: item_id,
-                person_id: keanu.id,
+                media_item_id: item_id.clone(),
+                person_id: keanu.id.clone(),
                 job: "Producer".to_owned(),
                 created_at: t,
             },

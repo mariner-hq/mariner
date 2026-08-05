@@ -241,7 +241,8 @@ impl IntoResponse for ApiError {
                 ModelError::InvalidLibraryType(_)
                 | ModelError::InvalidFieldName(_)
                 | ModelError::InvalidFieldValue { .. }
-                | ModelError::InvalidSubtitleSource(_) => {
+                | ModelError::InvalidSubtitleSource(_)
+                | ModelError::InvalidId(_) => {
                     (StatusCode::UNPROCESSABLE_ENTITY, "unprocessable_entity")
                 }
                 ModelError::InvalidModel(_) => {

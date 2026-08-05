@@ -1,5 +1,5 @@
 use super::model::{TrickplayData, TrickplaySpriteResult};
-use crate::domain::ItemId;
+use crate::domain::{ItemId, TrickplayId};
 use crate::models::error::ModelError;
 use sqlx::SqlitePool;
 
@@ -20,12 +20,13 @@ pub async fn store_trickplay_data(
 ) -> Result<TrickplayData, ModelError> {
     let now = crate::util::now_secs()?;
 
+    let id = TrickplayId::new();
     let row = sqlx::query_as::<_, TrickplayData>(
         "INSERT INTO trickplay_data \
-             (media_item_id, frame_count, interval_seconds, thumb_width, thumb_height, \
+             (id, media_item_id, frame_count, interval_seconds, thumb_width, thumb_height, \
               tile_columns, tile_rows, sprite_path, manifest_json, source_mtime, \
               created_at, updated_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13) \
              ON CONFLICT(media_item_id) DO UPDATE SET \
              frame_count = excluded.frame_count, \
              interval_seconds = excluded.interval_seconds, \
@@ -42,6 +43,7 @@ pub async fn store_trickplay_data(
                        sprite_path, manifest_json, source_mtime, \
                        created_at, updated_at",
     )
+    .bind(id)
     .bind(media_item_id)
     .bind(result.frame_count)
     .bind(result.interval_seconds)
@@ -90,7 +92,8 @@ pub async fn find_by_media_item_id(
     pool: &SqlitePool,
     media_item_id: ItemId,
 ) -> Result<TrickplayData, ModelError> {
+    let missing_id = media_item_id.to_string();
     find_optional_by_media_item_id(pool, media_item_id)
         .await?
-        .ok_or(ModelError::TrickplayNotFound(media_item_id.as_i64()))
+        .ok_or(ModelError::TrickplayNotFound(missing_id))
 }

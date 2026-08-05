@@ -53,11 +53,13 @@ pub async fn insert(
     pool: &SqlitePool,
     new: &NewSmartPlaylist,
 ) -> Result<SmartPlaylist, ModelError> {
+    let id = SmartPlaylistId::new();
     sqlx::query_as::<_, SmartPlaylist>(
-        "INSERT INTO smart_playlists (owner_user_id, name, rules, sort_order, created_at, updated_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6) \
+        "INSERT INTO smart_playlists (id, owner_user_id, name, rules, sort_order, created_at, updated_at) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) \
              RETURNING id, owner_user_id, name, rules, sort_order, created_at, updated_at",
     )
+    .bind(id)
     .bind(new.owner_user_id())
     .bind(new.name())
     .bind(new.rules())
@@ -78,7 +80,7 @@ pub async fn find_by_id(
         "SELECT id, owner_user_id, name, rules, sort_order, created_at, updated_at \
              FROM smart_playlists WHERE id = ?1",
     )
-    .bind(id)
+    .bind(&id)
     .fetch_optional(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))?
@@ -86,6 +88,9 @@ pub async fn find_by_id(
 }
 
 /// Find all smart playlists owned by a user, newest first.
+///
+/// Playlists created within the same second are ordered by their (arbitrary)
+/// UUID — the relative order of same-second creations is unspecified.
 pub async fn find_by_owner_id(
     pool: &SqlitePool,
     owner_user_id: UserId,
@@ -121,7 +126,7 @@ pub async fn update(
     .bind(rules)
     .bind(sort_order)
     .bind(updated_at)
-    .bind(id)
+    .bind(&id)
     .fetch_optional(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))?
@@ -131,7 +136,7 @@ pub async fn update(
 /// Delete a smart playlist. Returns `SmartPlaylistNotFound` if it does not exist.
 pub async fn delete(pool: &SqlitePool, id: SmartPlaylistId) -> Result<(), ModelError> {
     let result = sqlx::query("DELETE FROM smart_playlists WHERE id = ?1")
-        .bind(id)
+        .bind(&id)
         .execute(pool)
         .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
@@ -252,7 +257,7 @@ fn push_where(
                     "EXISTS (SELECT 1 FROM playback_state ps \
                               WHERE ps.media_item_id = mi.id AND ps.user_id = ",
                 );
-                builder.push_bind(filter.owner_user_id);
+                builder.push_bind(&filter.owner_user_id);
                 builder.push(" AND ps.completed = 1)");
             }
             SmartPlaylistRule::LibraryType { operator, value } => {

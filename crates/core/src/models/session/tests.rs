@@ -28,7 +28,7 @@ async fn insert_and_find_session_round_trips() {
         &pool,
         &NewSession {
             token: token.clone(),
-            user_id: user.id,
+            user_id: user.id.clone(),
             created_at: t,
             expires_at: expires,
         },
@@ -259,7 +259,7 @@ async fn delete_expired_cleans_up() {
         &pool,
         &NewSession {
             token: active.clone(),
-            user_id: user.id,
+            user_id: user.id.clone(),
             created_at: t,
             expires_at: t + 3600,
         },
@@ -273,7 +273,7 @@ async fn delete_expired_cleans_up() {
         &pool,
         &NewSession {
             token: expired.clone(),
-            user_id: user.id,
+            user_id: user.id.clone(),
             created_at: t - 7200,
             expires_at: t - 1,
         },
@@ -316,7 +316,7 @@ async fn delete_by_user_cleans_all_sessions_for_user() {
         &pool,
         &NewSession {
             token: tok1.clone(),
-            user_id: user.id,
+            user_id: user.id.clone(),
             created_at: t,
             expires_at: t + 3600,
         },
@@ -328,7 +328,7 @@ async fn delete_by_user_cleans_all_sessions_for_user() {
         &pool,
         &NewSession {
             token: tok2.clone(),
-            user_id: user.id,
+            user_id: user.id.clone(),
             created_at: t,
             expires_at: t + 7200,
         },

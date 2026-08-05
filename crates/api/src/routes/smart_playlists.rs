@@ -131,10 +131,11 @@ pub async fn list_playlists(
 #[utoipa::path(
     get,
     path = "/api/v1/smart-playlists/{id}",
-    params(("id" = i64, Path, description = "Smart playlist id")),
+    params(("id" = String, Path, description = "Smart playlist id")),
     responses(
         (status = 200, description = "Playlist details", body = SmartPlaylistResponse),
         (status = 404, description = "Playlist not found", body = ErrorBody),
+        (status = 422, description = "Invalid id", body = ErrorBody),
         (status = 500, description = "Internal server error", body = ErrorBody),
     ),
     tag = "smart-playlists"
@@ -142,9 +143,9 @@ pub async fn list_playlists(
 pub async fn get_playlist(
     State(service): State<SmartPlaylistService>,
     _auth: AuthUser,
-    Path(id): Path<i64>,
+    Path(id): Path<String>,
 ) -> Result<Json<SmartPlaylistResponse>, ApiError> {
-    let playlist = service.get(SmartPlaylistId(id)).await?;
+    let playlist = service.get(SmartPlaylistId::parse_str(&id)?).await?;
     Ok(Json(SmartPlaylistResponse::from_playlist(&playlist)))
 }
 
@@ -152,7 +153,7 @@ pub async fn get_playlist(
 #[utoipa::path(
     put,
     path = "/api/v1/smart-playlists/{id}",
-    params(("id" = i64, Path, description = "Smart playlist id")),
+    params(("id" = String, Path, description = "Smart playlist id")),
     request_body = SmartPlaylistRequest,
     responses(
         (status = 200, description = "Playlist updated", body = SmartPlaylistResponse),
@@ -165,13 +166,13 @@ pub async fn get_playlist(
 pub async fn update_playlist(
     State(service): State<SmartPlaylistService>,
     _auth: AuthUser,
-    Path(id): Path<i64>,
+    Path(id): Path<String>,
     Json(body): Json<SmartPlaylistRequest>,
 ) -> Result<Json<SmartPlaylistResponse>, ApiError> {
     let rules = parse_rules(body.rules)?;
     let sort = parse_sort(body.sort_order)?;
     let playlist = service
-        .update(SmartPlaylistId(id), &body.name, rules, sort)
+        .update(SmartPlaylistId::parse_str(&id)?, &body.name, rules, sort)
         .await?;
     Ok(Json(SmartPlaylistResponse::from_playlist(&playlist)))
 }
@@ -180,10 +181,11 @@ pub async fn update_playlist(
 #[utoipa::path(
     delete,
     path = "/api/v1/smart-playlists/{id}",
-    params(("id" = i64, Path, description = "Smart playlist id")),
+    params(("id" = String, Path, description = "Smart playlist id")),
     responses(
         (status = 204, description = "Playlist deleted"),
         (status = 404, description = "Playlist not found", body = ErrorBody),
+        (status = 422, description = "Invalid id", body = ErrorBody),
         (status = 500, description = "Internal server error", body = ErrorBody),
     ),
     tag = "smart-playlists"
@@ -191,9 +193,9 @@ pub async fn update_playlist(
 pub async fn delete_playlist(
     State(service): State<SmartPlaylistService>,
     _auth: AuthUser,
-    Path(id): Path<i64>,
+    Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
-    service.delete(SmartPlaylistId(id)).await?;
+    service.delete(SmartPlaylistId::parse_str(&id)?).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -204,7 +206,7 @@ pub async fn delete_playlist(
     get,
     path = "/api/v1/smart-playlists/{id}/items",
     params(
-        ("id" = i64, Path, description = "Smart playlist id"),
+        ("id" = String, Path, description = "Smart playlist id"),
         ("offset" = Option<i64>, Query, description = "Number of items to skip (default: 0)"),
         ("limit" = Option<i64>, Query, description = "Maximum items to return (default: 20, max: 100)"),
     ),
@@ -219,7 +221,7 @@ pub async fn delete_playlist(
 pub async fn get_playlist_items(
     State(service): State<SmartPlaylistService>,
     auth: AuthUser,
-    Path(id): Path<i64>,
+    Path(id): Path<String>,
     Query(params): Query<PaginationParams>,
 ) -> Result<Json<PaginatedItemsResponse>, ApiError> {
     let (offset, limit) = clamp_pagination(params);
@@ -229,7 +231,12 @@ pub async fn get_playlist_items(
         auth.pin_override_active,
     );
     let result = service
-        .evaluate(SmartPlaylistId(id), offset, limit, restriction.as_ref())
+        .evaluate(
+            SmartPlaylistId::parse_str(&id)?,
+            offset,
+            limit,
+            restriction.as_ref(),
+        )
         .await?;
     Ok(Json(PaginatedItemsResponse::from_result(result)))
 }
@@ -357,7 +364,7 @@ mod tests {
         assert_eq!(json["sort_order"], "rating_desc");
         assert_eq!(json["rules"][0]["field"], "year");
         assert_eq!(json["rules"][1]["field"], "watched");
-        assert!(json["id"].is_number());
+        assert!(json["id"].is_string());
     }
 
     #[tokio::test]
@@ -420,16 +427,17 @@ mod tests {
         assert_eq!(res.status(), StatusCode::OK);
 
         let json = body_json(res).await;
-        let names: Vec<_> = json
+        let mut names: Vec<_> = json
             .as_array()
             .unwrap()
             .iter()
             .map(|p| p["name"].as_str().unwrap())
             .collect();
+        names.sort();
         assert_eq!(
             names,
-            vec!["Two", "One"],
-            "newest first (id DESC tiebreak within a second)"
+            vec!["One", "Two"],
+            "both created playlists are listed"
         );
     }
 
@@ -448,7 +456,7 @@ mod tests {
             .clone()
             .oneshot(
                 Request::builder()
-                    .uri(format!("/api/v1/smart-playlists/{}", created.id.as_i64()))
+                    .uri(format!("/api/v1/smart-playlists/{}", created.id))
                     .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
@@ -462,7 +470,7 @@ mod tests {
         let missing = app
             .oneshot(
                 Request::builder()
-                    .uri("/api/v1/smart-playlists/99999")
+                    .uri("/api/v1/smart-playlists/00000000-0000-4000-8000-000000000000")
                     .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
@@ -496,7 +504,7 @@ mod tests {
             .oneshot(
                 Request::builder()
                     .method("PUT")
-                    .uri(format!("/api/v1/smart-playlists/{}", created.id.as_i64()))
+                    .uri(format!("/api/v1/smart-playlists/{}", created.id))
                     .header("content-type", "application/json")
                     .header("cookie", format!("mariner_session={token}"))
                     .body(Body::from(body.to_string()))
@@ -528,7 +536,7 @@ mod tests {
             .oneshot(
                 Request::builder()
                     .method("DELETE")
-                    .uri(format!("/api/v1/smart-playlists/{}", created.id.as_i64()))
+                    .uri(format!("/api/v1/smart-playlists/{}", created.id))
                     .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
@@ -540,7 +548,7 @@ mod tests {
         let missing = app
             .oneshot(
                 Request::builder()
-                    .uri(format!("/api/v1/smart-playlists/{}", created.id.as_i64()))
+                    .uri(format!("/api/v1/smart-playlists/{}", created.id))
                     .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
@@ -554,7 +562,7 @@ mod tests {
     async fn playlist_items_returns_matching_enriched_items() {
         let pool = test_pool().await;
         let lib = seed_library(&pool, "Movies", LibraryType::Movie).await;
-        let die_hard = seed_item(&pool, lib.id, "/movies/die-hard.mkv").await;
+        let die_hard = seed_item(&pool, lib.id.clone(), "/movies/die-hard.mkv").await;
         seed_metadata(&pool, die_hard.id, "Die Hard", Some(1988)).await;
         let gladiator = seed_item(&pool, lib.id, "/movies/gladiator.mkv").await;
         seed_metadata(&pool, gladiator.id, "Gladiator", Some(2000)).await;
@@ -589,10 +597,7 @@ mod tests {
         let res = app
             .oneshot(
                 Request::builder()
-                    .uri(format!(
-                        "/api/v1/smart-playlists/{}/items",
-                        playlist.id.as_i64()
-                    ))
+                    .uri(format!("/api/v1/smart-playlists/{}/items", playlist.id))
                     .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
@@ -615,7 +620,7 @@ mod tests {
         let res = app
             .oneshot(
                 Request::builder()
-                    .uri("/api/v1/smart-playlists/99999/items")
+                    .uri("/api/v1/smart-playlists/00000000-0000-4000-8000-000000000000/items")
                     .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),

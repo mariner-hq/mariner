@@ -3,8 +3,7 @@ use crate::models::error::ModelError;
 use crate::models::media_item;
 use crate::services::parental::assert_item_viewable;
 use crate::services::transcode::{audio_encoder_for, container_args, video_encoder_for};
-use crate::ItemId;
-use crate::UserId;
+use crate::{DownloadId, ItemId, UserId};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use thiserror::Error;
@@ -37,10 +36,10 @@ pub enum DownloadServiceError {
     FileMissing(String),
 
     #[error("download not found: {0}")]
-    DownloadNotFound(i64),
+    DownloadNotFound(String),
 
     #[error("download expired")]
-    DownloadExpired(i64),
+    DownloadExpired(String),
 
     #[error("transcode failed: {0}")]
     TranscodeFailed(String),
@@ -97,11 +96,11 @@ impl DownloadService {
         item_id: ItemId,
         device_id: &str,
     ) -> Result<Download, DownloadServiceError> {
-        let item = media_item::find_by_id(&self.pool, item_id)
+        let item = media_item::find_by_id(&self.pool, item_id.clone())
             .await
             .map_err(DownloadServiceError::from)?;
 
-        assert_item_viewable(&self.pool, None, item_id)
+        assert_item_viewable(&self.pool, None, item_id.clone())
             .await
             .map_err(|_| DownloadServiceError::ItemNotFound(item_id.to_string()))?;
 
@@ -126,7 +125,7 @@ impl DownloadService {
 
         let now = now_secs();
         let expires_at = now + self.ttl_seconds as i64;
-        let download_id = self.next_download_id().await?;
+        let download_id = DownloadId::new();
         let output_path = self.cache_dir.join(format!("{}.mp4", download_id));
 
         let file_size = self.transcode_to_file(&source_path, &output_path).await?;
@@ -141,7 +140,7 @@ impl DownloadService {
             expires_at,
         };
 
-        match download::insert(&self.pool, &new_download).await {
+        match download::insert(&self.pool, download_id, &new_download).await {
             Ok(download) => Ok(download),
             Err(e) => {
                 // Clean up the cached file — no DB row references it
@@ -160,14 +159,16 @@ impl DownloadService {
     pub async fn get_download(
         &self,
         user_id: UserId,
-        download_id: i64,
+        download_id: DownloadId,
     ) -> Result<ServedDownload, DownloadServiceError> {
-        let download = download::find_by_id(&self.pool, download_id)
+        let download = download::find_by_id(&self.pool, download_id.clone())
             .await
             .map_err(DownloadServiceError::from)?;
 
         if download.user_id != user_id {
-            return Err(DownloadServiceError::DownloadNotFound(download_id));
+            return Err(DownloadServiceError::DownloadNotFound(
+                download_id.to_string(),
+            ));
         }
 
         let now = now_secs();
@@ -176,17 +177,21 @@ impl DownloadService {
             if path.exists() {
                 let _ = tokio::fs::remove_file(path).await;
             }
-            let _ = download::delete_by_id(&self.pool, download_id).await;
-            return Err(DownloadServiceError::DownloadExpired(download_id));
+            let _ = download::delete_by_id(&self.pool, download_id.clone()).await;
+            return Err(DownloadServiceError::DownloadExpired(
+                download_id.to_string(),
+            ));
         }
 
         let path = PathBuf::from(&download.file_path);
         if !path.exists() {
-            let _ = download::delete_by_id(&self.pool, download_id).await;
-            return Err(DownloadServiceError::DownloadExpired(download_id));
+            let _ = download::delete_by_id(&self.pool, download_id.clone()).await;
+            return Err(DownloadServiceError::DownloadExpired(
+                download_id.to_string(),
+            ));
         }
 
-        let item = media_item::find_by_id(&self.pool, download.media_item_id)
+        let item = media_item::find_by_id(&self.pool, download.media_item_id.clone())
             .await
             .map_err(|_| DownloadServiceError::ItemNotFound(download.media_item_id.to_string()))?;
 
@@ -209,14 +214,16 @@ impl DownloadService {
     pub async fn delete_download(
         &self,
         user_id: UserId,
-        download_id: i64,
+        download_id: DownloadId,
     ) -> Result<bool, DownloadServiceError> {
-        let download = download::find_by_id(&self.pool, download_id)
+        let download = download::find_by_id(&self.pool, download_id.clone())
             .await
             .map_err(DownloadServiceError::from)?;
 
         if download.user_id != user_id {
-            return Err(DownloadServiceError::DownloadNotFound(download_id));
+            return Err(DownloadServiceError::DownloadNotFound(
+                download_id.to_string(),
+            ));
         }
 
         let path = PathBuf::from(&download.file_path);
@@ -276,7 +283,7 @@ impl DownloadService {
             if path.exists() {
                 let _ = tokio::fs::remove_file(path).await;
             }
-            let _ = download::delete_by_id(&self.pool, record.id).await;
+            let _ = download::delete_by_id(&self.pool, record.id.clone()).await;
             cleaned += 1;
         }
 
@@ -287,19 +294,12 @@ impl DownloadService {
     // Internals
     // ------------------------------------------------------------------
 
-    async fn next_download_id(&self) -> Result<i64, DownloadServiceError> {
-        let row = sqlx::query_scalar::<_, i64>("SELECT COALESCE(MAX(id), 0) FROM downloads")
-            .fetch_one(&self.pool)
-            .await
-            .map_err(|e| DownloadServiceError::DatabaseError(e.to_string()))?;
-        Ok(row + 1)
-    }
-
     async fn transcode_to_file(
         &self,
         input: &Path,
         output: &Path,
     ) -> Result<i64, DownloadServiceError> {
+        // Arc::clone is required by acquire_owned() which takes Arc<Self>.
         let _permit =
             self.semaphore.clone().acquire_owned().await.map_err(|_| {
                 DownloadServiceError::Internal("download semaphore closed".to_owned())
@@ -542,7 +542,7 @@ mod tests {
 
         // Request the download.
         let download = service
-            .request_download(user_id, item_id, device_id)
+            .request_download(user_id.clone(), item_id.clone(), device_id)
             .await
             .expect("request_download should succeed");
 
@@ -559,7 +559,18 @@ mod tests {
             "2s 720p video should be under 2MB, got {}",
             download.file_size
         );
-        assert_eq!(download.id, 1, "first download ID should be 1");
+        assert_eq!(
+            download.id.to_string().len(),
+            36,
+            "download ID should be a UUID"
+        );
+        // ADR-030 decision 7: the download id is the cache filename stem.
+        assert!(
+            download.file_path.contains(download.id.as_str()),
+            "cache file path should contain the download UUID, got {}",
+            download.file_path
+        );
+        let download_id = download.id.clone();
 
         // Verify the cached file exists.
         let file_path = std::path::PathBuf::from(&download.file_path);
@@ -579,7 +590,7 @@ mod tests {
 
         // Verify get_download returns correct metadata.
         let served = service
-            .get_download(user_id, download.id)
+            .get_download(user_id.clone(), download_id.clone())
             .await
             .expect("get_download should succeed");
         assert_eq!(served.file_path, file_path);
@@ -595,13 +606,13 @@ mod tests {
         );
 
         // Verify ownership enforcement: wrong user gets DownloadNotFound.
-        let wrong_user = crate::UserId::from(99999);
+        let wrong_user = crate::UserId::new();
         let err = service
-            .get_download(wrong_user, download.id)
+            .get_download(wrong_user, download_id.clone())
             .await
             .expect_err("wrong user should be rejected");
         assert!(
-            matches!(err, DownloadServiceError::DownloadNotFound(id) if id == download.id),
+            matches!(&err, DownloadServiceError::DownloadNotFound(id) if id == &download_id.to_string()),
             "wrong user should get DownloadNotFound, got {:?}",
             err
         );
@@ -609,7 +620,7 @@ mod tests {
         // Verify delete_download removes the file.
         assert!(file_path.exists());
         service
-            .delete_download(user_id, download.id)
+            .delete_download(user_id.clone(), download_id.clone())
             .await
             .expect("delete_download should succeed");
         assert!(
@@ -619,11 +630,11 @@ mod tests {
 
         // Verify subsequent get_download returns DownloadNotFound.
         let err = service
-            .get_download(user_id, download.id)
+            .get_download(user_id, download_id.clone())
             .await
             .expect_err("get after delete should fail");
         assert!(
-            matches!(err, DownloadServiceError::DownloadNotFound(id) if id == download.id),
+            matches!(&err, DownloadServiceError::DownloadNotFound(id) if id == &download_id.to_string()),
             "get after delete should return DownloadNotFound, got {:?}",
             err
         );

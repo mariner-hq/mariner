@@ -2,7 +2,7 @@ use super::model::{
     CastWithPerson, CrewWithPerson, MediaItemCast, MediaItemCrew, NewMediaItemCast,
     NewMediaItemCrew, NewPerson, Person, UncreditCastParams, UncreditCrewParams,
 };
-use crate::domain::{ItemId, PersonId};
+use crate::domain::{ItemId, MediaItemCastId, MediaItemCrewId, PersonId};
 use crate::models::error::ModelError;
 use crate::models::media_metadata::{push_content_rating_filter, push_content_rating_join};
 use crate::parental::ContentRestriction;
@@ -17,11 +17,13 @@ pub async fn insert(
     executor: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
     new: &NewPerson,
 ) -> Result<Person, ModelError> {
+    let id = PersonId::new();
     sqlx::query_as::<_, Person>(
-        "INSERT INTO people (name, provider_id, headshot_url, created_at, updated_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5) \
+        "INSERT INTO people (id, name, provider_id, headshot_url, created_at, updated_at) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6) \
              RETURNING id, name, provider_id, headshot_url, created_at, updated_at",
     )
+    .bind(id)
     .bind(&new.name)
     .bind(&new.provider_id)
     .bind(&new.headshot_url)
@@ -38,7 +40,7 @@ pub async fn find_by_id(pool: &SqlitePool, id: PersonId) -> Result<Person, Model
         "SELECT id, name, provider_id, headshot_url, created_at, updated_at \
              FROM people WHERE id = ?1",
     )
-    .bind(id)
+    .bind(&id)
     .fetch_optional(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))?
@@ -121,9 +123,10 @@ pub async fn insert_batch(
     }
     use sqlx::QueryBuilder;
     let mut qb = QueryBuilder::<sqlx::Sqlite>::new(
-        "INSERT INTO people (name, provider_id, headshot_url, created_at, updated_at) ",
+        "INSERT INTO people (id, name, provider_id, headshot_url, created_at, updated_at) ",
     );
     qb.push_values(persons.iter(), |mut b, p| {
+        b.push_bind(PersonId::new());
         b.push_bind(&p.name);
         b.push_bind(&p.provider_id);
         b.push_bind(&p.headshot_url);
@@ -148,11 +151,13 @@ pub async fn credit_as_cast_batch(
     }
     use sqlx::QueryBuilder;
     let mut qb = QueryBuilder::<sqlx::Sqlite>::new(
-        "INSERT INTO media_item_cast (media_item_id, person_id, character_name, billing_order, created_at) "
+        "INSERT INTO media_item_cast \
+             (id, media_item_id, person_id, character_name, billing_order, created_at) ",
     );
     qb.push_values(credits.iter(), |mut b, c| {
-        b.push_bind(c.media_item_id);
-        b.push_bind(c.person_id);
+        b.push_bind(MediaItemCastId::new());
+        b.push_bind(&c.media_item_id);
+        b.push_bind(&c.person_id);
         b.push_bind(&c.character_name);
         b.push_bind(c.billing_order);
         b.push_bind(c.created_at);
@@ -174,11 +179,12 @@ pub async fn credit_as_crew_batch(
     }
     use sqlx::QueryBuilder;
     let mut qb = QueryBuilder::<sqlx::Sqlite>::new(
-        "INSERT INTO media_item_crew (media_item_id, person_id, job, created_at) ",
+        "INSERT INTO media_item_crew (id, media_item_id, person_id, job, created_at) ",
     );
     qb.push_values(credits.iter(), |mut b, c| {
-        b.push_bind(c.media_item_id);
-        b.push_bind(c.person_id);
+        b.push_bind(MediaItemCrewId::new());
+        b.push_bind(&c.media_item_id);
+        b.push_bind(&c.person_id);
         b.push_bind(&c.job);
         b.push_bind(c.created_at);
     });
@@ -232,14 +238,16 @@ pub async fn credit_as_cast(
         }
     }
 
+    let id = MediaItemCastId::new();
     sqlx::query_as::<_, MediaItemCast>(
         "INSERT INTO media_item_cast \
-             (media_item_id, person_id, character_name, billing_order, created_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5) \
+             (id, media_item_id, person_id, character_name, billing_order, created_at) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6) \
              RETURNING id, media_item_id, person_id, character_name, billing_order, created_at",
     )
-    .bind(new.media_item_id)
-    .bind(new.person_id)
+    .bind(id)
+    .bind(&new.media_item_id)
+    .bind(&new.person_id)
     .bind(&new.character_name)
     .bind(new.billing_order)
     .bind(new.created_at)
@@ -268,8 +276,8 @@ pub async fn uncredit_cast(
              LIMIT 1 \
              )",
     )
-    .bind(params.media_item_id)
-    .bind(params.person_id)
+    .bind(&params.media_item_id)
+    .bind(&params.person_id)
     .bind(params.character_name)
     .execute(pool)
     .await
@@ -339,13 +347,15 @@ pub async fn credit_as_crew(
     executor: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
     new: &NewMediaItemCrew,
 ) -> Result<MediaItemCrew, ModelError> {
+    let id = MediaItemCrewId::new();
     sqlx::query_as::<_, MediaItemCrew>(
-        "INSERT INTO media_item_crew (media_item_id, person_id, job, created_at) \
-             VALUES (?1, ?2, ?3, ?4) \
+        "INSERT INTO media_item_crew (id, media_item_id, person_id, job, created_at) \
+             VALUES (?1, ?2, ?3, ?4, ?5) \
              RETURNING id, media_item_id, person_id, job, created_at",
     )
-    .bind(new.media_item_id)
-    .bind(new.person_id)
+    .bind(id)
+    .bind(&new.media_item_id)
+    .bind(&new.person_id)
     .bind(&new.job)
     .bind(new.created_at)
     .fetch_one(executor)
@@ -362,8 +372,8 @@ pub async fn uncredit_crew(
         "DELETE FROM media_item_crew \
              WHERE media_item_id = ?1 AND person_id = ?2 AND job = ?3",
     )
-    .bind(params.media_item_id)
-    .bind(params.person_id)
+    .bind(&params.media_item_id)
+    .bind(&params.person_id)
     .bind(params.job)
     .execute(pool)
     .await
@@ -433,7 +443,7 @@ pub async fn find_cast_for_items_batch(
     let mut map: std::collections::HashMap<ItemId, Vec<CastWithPerson>> =
         std::collections::HashMap::new();
     for row in rows {
-        map.entry(row.media_item_id).or_default().push(row);
+        map.entry(row.media_item_id.clone()).or_default().push(row);
     }
 
     Ok(map)
@@ -475,7 +485,7 @@ pub async fn find_crew_for_items_batch(
     let mut map: std::collections::HashMap<ItemId, Vec<CrewWithPerson>> =
         std::collections::HashMap::new();
     for row in rows {
-        map.entry(row.media_item_id).or_default().push(row);
+        map.entry(row.media_item_id.clone()).or_default().push(row);
     }
 
     Ok(map)
@@ -572,12 +582,12 @@ pub async fn count_items_by_person(
         " WHERE mi.id IN ( \
              SELECT media_item_id FROM media_item_cast WHERE person_id = ",
     );
-    builder.push_bind(person_id);
+    builder.push_bind(&person_id);
     builder.push(
         " UNION \
              SELECT media_item_id FROM media_item_crew WHERE person_id = ",
     );
-    builder.push_bind(person_id);
+    builder.push_bind(&person_id);
     builder.push(" )");
     push_content_rating_filter(&mut builder, restriction);
 

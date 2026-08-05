@@ -1,5 +1,5 @@
 use super::model::UserFavorite;
-use crate::domain::{ItemId, UserId};
+use crate::domain::{ItemId, UserFavoriteId, UserId};
 use crate::models::error::ModelError;
 use crate::models::media_metadata::{push_content_rating_filter, push_content_rating_join};
 use crate::parental::ContentRestriction;
@@ -47,14 +47,16 @@ pub async fn add(
     media_item_id: ItemId,
 ) -> Result<UserFavorite, ModelError> {
     let now = crate::util::now_secs()?;
+    let id = UserFavoriteId::new();
 
     let inserted = sqlx::query_as::<_, UserFavorite>(
-        "INSERT OR IGNORE INTO user_favorites (user_id, media_item_id, created_at) \
-         VALUES (?1, ?2, ?3) \
+        "INSERT OR IGNORE INTO user_favorites (id, user_id, media_item_id, created_at) \
+         VALUES (?1, ?2, ?3, ?4) \
          RETURNING id, user_id, media_item_id, created_at",
     )
-    .bind(user_id)
-    .bind(media_item_id)
+    .bind(id)
+    .bind(user_id.clone())
+    .bind(media_item_id.clone())
     .bind(now)
     .fetch_optional(pool)
     .await
@@ -67,7 +69,7 @@ pub async fn add(
     // Duplicate pair — `RETURNING` yields no row for the ignored insert, so
     // return the pre-existing row. Absent only in a (theoretical) concurrent
     // remove-between-insert-and-read race.
-    find_by_user_and_item(pool, user_id, media_item_id)
+    find_by_user_and_item(pool, user_id.clone(), media_item_id.clone())
         .await?
         .ok_or_else(|| {
             ModelError::UserFavoriteNotFound(format!("user {user_id}, item {media_item_id}"))
@@ -93,6 +95,9 @@ pub async fn remove(
 }
 
 /// List all of a user's favorites, most recently added first.
+///
+/// Rows created within the same second are ordered by their (arbitrary)
+/// UUID — the relative order of same-second favorites is unspecified.
 pub async fn list_for_user(
     pool: &SqlitePool,
     user_id: UserId,
@@ -190,7 +195,7 @@ pub async fn find_favorited_item_ids(
     builder.push(" AND media_item_id IN (");
     let mut separated = builder.separated(", ");
     for id in item_ids {
-        separated.push_bind(*id);
+        separated.push_bind(id.clone());
     }
     separated.push_unseparated(")");
 

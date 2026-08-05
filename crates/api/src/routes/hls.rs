@@ -73,7 +73,7 @@ impl HlsSessionResponse {
     get,
     path = "/api/v1/items/{id}/hls",
     params(
-        ("id" = i64, Path, description = "Media item ID")
+        ("id" = String, Path, description = "Media item ID")
     ),
     responses(
         (status = 200, description = "HLS session created", body = HlsSessionResponse),
@@ -90,9 +90,9 @@ async fn start_hls_session(
     State(playback): State<PlaybackService>,
     State(events): State<EventBus>,
     auth: AuthUser,
-    Path(id): Path<i64>,
+    Path(id): Path<String>,
 ) -> Result<Response, ApiError> {
-    let item_id = ItemId(id);
+    let item_id = ItemId::parse_str(&id)?;
 
     // Resolve item metadata (validates item exists, file present, and — for
     // restricted sessions — the item is viewable, MAR-034).
@@ -102,14 +102,14 @@ async fn start_hls_session(
         auth.pin_override_active,
     );
     let meta: StreamMetadata = stream
-        .resolve_metadata(item_id, restriction.as_ref())
+        .resolve_metadata(item_id.clone(), restriction.as_ref())
         .await?;
 
     // Create playback session + publish event.
     let _session = playback
         .start_session(
             auth.id(),
-            item_id,
+            item_id.clone(),
             meta.duration_seconds,
             restriction.as_ref(),
         )
@@ -118,7 +118,7 @@ async fn start_hls_session(
     let _ = events
         .publish(&StreamStarted {
             user_id: auth.id(),
-            item_id,
+            item_id: item_id.clone(),
             position_seconds: 0.0,
         })
         .await;

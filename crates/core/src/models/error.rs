@@ -69,11 +69,18 @@ pub enum ModelError {
 
     /// Trickplay thumbnail data for the given media item has not been generated.
     #[error("trickplay data not found for item: {0}")]
-    TrickplayNotFound(i64),
+    TrickplayNotFound(String),
 
     /// A download record with the given identifier was not found.
     #[error("download not found: {0}")]
-    DownloadNotFound(i64),
+    DownloadNotFound(String),
+
+    /// The provided string is not a valid UUID identifier (MAR-UUID).
+    ///
+    /// The stored value is truncated to 100 characters to bound error
+    /// message sizes from path parameters or request bodies.
+    #[error("not a valid UUID identifier: {0}")]
+    InvalidId(String),
 
     /// The provided library type string is invalid.
     #[error("invalid library type: {0}")]

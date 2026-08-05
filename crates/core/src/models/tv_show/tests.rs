@@ -1,5 +1,6 @@
 use crate::models::error::ModelError;
 use sqlx::SqlitePool;
+use uuid::Uuid;
 
 use super::*;
 use crate::domain::{LibraryId, ShowId};
@@ -34,7 +35,7 @@ async fn insert_and_query_tv_show() {
     let show = insert(
         &pool,
         &NewTvShow {
-            library_id: lib_id,
+            library_id: lib_id.clone(),
             title: "Breaking Bad".to_owned(),
             provider_id: Some("tmdb-tv-123".to_owned()),
             provider: Some("tmdb".to_owned()),
@@ -48,9 +49,11 @@ async fn insert_and_query_tv_show() {
     assert_eq!(show.title, "Breaking Bad");
     assert_eq!(show.library_id, lib_id);
     assert_eq!(show.provider_id.as_deref(), Some("tmdb-tv-123"));
-    assert!(show.id > ShowId(0));
+    assert!(Uuid::parse_str(show.id.as_str()).is_ok());
 
-    let found = find_by_id(&pool, show.id).await.expect("find_by_id");
+    let found = find_by_id(&pool, show.id.clone())
+        .await
+        .expect("find_by_id");
     assert_eq!(found.id, show.id);
     assert_eq!(found.title, "Breaking Bad");
 }
@@ -59,12 +62,13 @@ async fn insert_and_query_tv_show() {
 async fn find_by_id_returns_not_found_for_nonexistent_id() {
     let pool = test_support::test_pool().await;
 
-    let err = find_by_id(&pool, ShowId(9999))
+    let missing = ShowId::new();
+    let err = find_by_id(&pool, missing.clone())
         .await
         .expect_err("should fail");
     assert!(
-        matches!(&err, ModelError::TvShowNotFound(id) if id == "9999"),
-        "expected TvShowNotFound(\"9999\"), got: {err}"
+        matches!(&err, ModelError::TvShowNotFound(id) if id == &missing.to_string()),
+        "expected TvShowNotFound, got: {err}"
     );
 }
 
@@ -77,7 +81,7 @@ async fn find_by_library_id_returns_shows() {
     let _show_a = insert(
         &pool,
         &NewTvShow {
-            library_id: lib_id,
+            library_id: lib_id.clone(),
             title: "Better Call Saul".to_owned(),
             provider_id: None,
             provider: None,
@@ -91,7 +95,7 @@ async fn find_by_library_id_returns_shows() {
     let _show_b = insert(
         &pool,
         &NewTvShow {
-            library_id: lib_id,
+            library_id: lib_id.clone(),
             title: "Breaking Bad".to_owned(),
             provider_id: None,
             provider: None,
@@ -141,7 +145,9 @@ async fn delete_show_succeeds_when_no_seasons() {
     .await
     .expect("insert show");
 
-    delete(&pool, show.id).await.expect("delete should succeed");
+    delete(&pool, show.id.clone())
+        .await
+        .expect("delete should succeed");
 
     let err = find_by_id(&pool, show.id)
         .await
@@ -152,7 +158,7 @@ async fn delete_show_succeeds_when_no_seasons() {
 #[tokio::test]
 async fn delete_nonexistent_show_is_noop() {
     let pool = test_support::test_pool().await;
-    delete(&pool, ShowId(9999))
+    delete(&pool, ShowId::new())
         .await
         .expect("delete of missing id should be Ok");
 }
@@ -181,7 +187,7 @@ async fn delete_show_with_seasons_fails() {
     let season = crate::models::tv_season::insert(
         &pool,
         &crate::models::NewTvSeason {
-            show_id: show.id,
+            show_id: show.id.clone(),
             season_number: 1,
             provider_id: None,
             created_at: t,
@@ -192,7 +198,7 @@ async fn delete_show_with_seasons_fails() {
     .expect("insert season");
 
     // Attempt to delete the show — should fail with FK constraint.
-    let err = delete(&pool, show.id)
+    let err = delete(&pool, show.id.clone())
         .await
         .expect_err("delete should fail");
 

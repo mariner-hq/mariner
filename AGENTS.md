@@ -31,12 +31,6 @@ just don't reach for nightly features without an ADR justifying it.
 - Format: `cargo fmt --all`
 - Lint: `cargo clippy --workspace --all-targets -- -D warnings`
 
-## Agent / model
-DeepSeek is the default model provider. Use `deepseek-v4-flash` for
-routine tasks and `deepseek-v4-pro` for anything genuinely architecturally
-tricky (streaming protocol design, the transcoding pipeline, subtitle sync
-logic). This is configurable.
-
 ## Before writing any code
 1. Read `.agents/context.md` -- current codebase state
 2. Read `.agents/decisions.md` -- architecture decisions, follow without exception
@@ -76,6 +70,9 @@ Every metadata provider (TMDb, TVDb, MusicBrainz, ...) implements one
 - No `unsafe` without a comment justifying it and a linked issue.
 No `.clone()`-to-satisfy-the-borrow-checker without a comment. Try
   references/lifetimes first.
+- Exception to the clone rule: entity id newtypes (ADR-030) wrap `String`
+  and are deliberately non-`Copy` — a `.clone()` on an id is required by
+the type, not lazy borrowing, and needs no comment.
 
 ## Anti-fabrication rule
 Never invent a value (API shape, ffmpeg flag, metadata provider field, HTTP

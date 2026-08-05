@@ -59,10 +59,11 @@ pub async fn list_artists(
 #[utoipa::path(
     get,
     path = "/api/v1/artists/{id}",
-    params(("id" = i64, Path, description = "Artist id")),
+    params(("id" = String, Path, description = "Artist id")),
     responses(
         (status = 200, description = "Artist details with albums", body = ArtistDetailResponse),
         (status = 404, description = "Artist not found", body = ErrorBody),
+        (status = 422, description = "Invalid id", body = ErrorBody),
         (status = 500, description = "Internal server error", body = ErrorBody),
     ),
     tag = "music"
@@ -70,9 +71,9 @@ pub async fn list_artists(
 pub async fn get_artist(
     State(service): State<MusicService>,
     _auth: AuthUser,
-    Path(id): Path<i64>,
+    Path(id): Path<String>,
 ) -> Result<Json<ArtistDetailResponse>, ApiError> {
-    let (artist, albums) = service.get_artist(ArtistId(id)).await?;
+    let (artist, albums) = service.get_artist(ArtistId::parse_str(&id)?).await?;
     Ok(Json(ArtistDetailResponse::from_artist_and_albums(
         &artist,
         albums.len() as i64,
@@ -84,10 +85,11 @@ pub async fn get_artist(
 #[utoipa::path(
     get,
     path = "/api/v1/artists/{id}/albums",
-    params(("id" = i64, Path, description = "Artist id")),
+    params(("id" = String, Path, description = "Artist id")),
     responses(
         (status = 200, description = "List of albums", body = Vec<AlbumResponse>),
         (status = 404, description = "Artist not found", body = ErrorBody),
+        (status = 422, description = "Invalid id", body = ErrorBody),
         (status = 500, description = "Internal server error", body = ErrorBody),
     ),
     tag = "music"
@@ -95,9 +97,9 @@ pub async fn get_artist(
 pub async fn get_artist_albums(
     State(service): State<MusicService>,
     _auth: AuthUser,
-    Path(id): Path<i64>,
+    Path(id): Path<String>,
 ) -> Result<Json<Vec<AlbumResponse>>, ApiError> {
-    let (_, albums) = service.get_artist(ArtistId(id)).await?;
+    let (_, albums) = service.get_artist(ArtistId::parse_str(&id)?).await?;
     let result = albums.iter().map(AlbumResponse::from_album).collect();
     Ok(Json(result))
 }
@@ -108,13 +110,14 @@ pub async fn get_artist_albums(
     get,
     path = "/api/v1/artists/{id}/items",
     params(
-        ("id" = i64, Path, description = "Artist id"),
+        ("id" = String, Path, description = "Artist id"),
         ("offset" = Option<i64>, Query, description = "Number of items to skip (default: 0)"),
         ("limit" = Option<i64>, Query, description = "Maximum items to return (default: 20, max: 100)"),
     ),
     responses(
         (status = 200, description = "Paginated tracks with effective metadata", body = PaginatedItemsResponse),
         (status = 404, description = "Artist not found", body = ErrorBody),
+        (status = 422, description = "Invalid id", body = ErrorBody),
         (status = 500, description = "Internal server error", body = ErrorBody),
     ),
     tag = "music"
@@ -122,7 +125,7 @@ pub async fn get_artist_albums(
 pub async fn get_artist_items(
     State(service): State<MusicService>,
     auth: AuthUser,
-    Path(id): Path<i64>,
+    Path(id): Path<String>,
     Query(params): Query<PaginationParams>,
 ) -> Result<Json<PaginatedItemsResponse>, ApiError> {
     let (offset, limit) = clamp_pagination(params);
@@ -132,7 +135,12 @@ pub async fn get_artist_items(
         auth.pin_override_active,
     );
     let result = service
-        .list_artist_items(ArtistId(id), offset, limit, restriction.as_ref())
+        .list_artist_items(
+            ArtistId::parse_str(&id)?,
+            offset,
+            limit,
+            restriction.as_ref(),
+        )
         .await?;
     Ok(Json(PaginatedItemsResponse::from_result(result)))
 }
@@ -141,10 +149,11 @@ pub async fn get_artist_items(
 #[utoipa::path(
     get,
     path = "/api/v1/albums/{id}",
-    params(("id" = i64, Path, description = "Album id")),
+    params(("id" = String, Path, description = "Album id")),
     responses(
         (status = 200, description = "Album details with artist", body = AlbumDetailResponse),
         (status = 404, description = "Album not found", body = ErrorBody),
+        (status = 422, description = "Invalid id", body = ErrorBody),
         (status = 500, description = "Internal server error", body = ErrorBody),
     ),
     tag = "music"
@@ -152,9 +161,9 @@ pub async fn get_artist_items(
 pub async fn get_album(
     State(service): State<MusicService>,
     _auth: AuthUser,
-    Path(id): Path<i64>,
+    Path(id): Path<String>,
 ) -> Result<Json<AlbumDetailResponse>, ApiError> {
-    let (album, artist) = service.get_album(AlbumId(id)).await?;
+    let (album, artist) = service.get_album(AlbumId::parse_str(&id)?).await?;
     Ok(Json(AlbumDetailResponse::from_album_and_artist(
         &album, &artist,
     )))
@@ -166,13 +175,14 @@ pub async fn get_album(
     get,
     path = "/api/v1/albums/{id}/items",
     params(
-        ("id" = i64, Path, description = "Album id"),
+        ("id" = String, Path, description = "Album id"),
         ("offset" = Option<i64>, Query, description = "Number of items to skip (default: 0)"),
         ("limit" = Option<i64>, Query, description = "Maximum items to return (default: 20, max: 100)"),
     ),
     responses(
         (status = 200, description = "Paginated tracks with effective metadata", body = PaginatedItemsResponse),
         (status = 404, description = "Album not found", body = ErrorBody),
+        (status = 422, description = "Invalid id", body = ErrorBody),
         (status = 500, description = "Internal server error", body = ErrorBody),
     ),
     tag = "music"
@@ -180,7 +190,7 @@ pub async fn get_album(
 pub async fn get_album_items(
     State(service): State<MusicService>,
     auth: AuthUser,
-    Path(id): Path<i64>,
+    Path(id): Path<String>,
     Query(params): Query<PaginationParams>,
 ) -> Result<Json<PaginatedItemsResponse>, ApiError> {
     let (offset, limit) = clamp_pagination(params);
@@ -190,7 +200,12 @@ pub async fn get_album_items(
         auth.pin_override_active,
     );
     let result = service
-        .list_album_items(AlbumId(id), offset, limit, restriction.as_ref())
+        .list_album_items(
+            AlbumId::parse_str(&id)?,
+            offset,
+            limit,
+            restriction.as_ref(),
+        )
         .await?;
     Ok(Json(PaginatedItemsResponse::from_result(result)))
 }
@@ -220,7 +235,7 @@ mod tests {
         serde_json::from_slice(&bytes).unwrap()
     }
 
-    async fn seed_artist(pool: &SqlitePool) -> (i64, i64, ItemId) {
+    async fn seed_artist(pool: &SqlitePool) -> (String, String, ItemId) {
         let t = now_secs();
         let artist = artist::insert(
             pool,
@@ -238,7 +253,7 @@ mod tests {
         let album = album::insert_via_pool(
             pool,
             &NewAlbum::builder()
-                .artist_id(artist.id)
+                .artist_id(artist.id.clone())
                 .title("Symphony No. 9".to_owned())
                 .year(Some(1824))
                 .provider_id(Some("mb-a1".to_owned()))
@@ -269,7 +284,7 @@ mod tests {
                 .mtime(t)
                 .season_id(None)
                 .episode_number(None)
-                .album_id(Some(album.id))
+                .album_id(Some(album.id.clone()))
                 .track_number(Some(1))
                 .created_at(t)
                 .updated_at(t)
@@ -278,7 +293,7 @@ mod tests {
         )
         .await
         .expect("seed track");
-        (artist.id.as_i64(), album.id.as_i64(), track.id)
+        (artist.id.to_string(), album.id.to_string(), track.id)
     }
 
     #[tokio::test]
@@ -395,7 +410,7 @@ mod tests {
             .unwrap();
         let body = body_json(res).await;
         assert_eq!(body["total"], 1);
-        assert_eq!(body["items"][0]["id"], track_id.as_i64());
+        assert_eq!(body["items"][0]["id"], track_id.to_string());
     }
 
     #[tokio::test]
@@ -404,11 +419,11 @@ mod tests {
         let app = router().with_state(state);
 
         for path in [
-            "/api/v1/artists/9999",
-            "/api/v1/artists/9999/albums",
-            "/api/v1/artists/9999/items",
-            "/api/v1/albums/9999",
-            "/api/v1/albums/9999/items",
+            "/api/v1/artists/00000000-0000-4000-8000-000000000000",
+            "/api/v1/artists/00000000-0000-4000-8000-000000000000/albums",
+            "/api/v1/artists/00000000-0000-4000-8000-000000000000/items",
+            "/api/v1/albums/00000000-0000-4000-8000-000000000000",
+            "/api/v1/albums/00000000-0000-4000-8000-000000000000/items",
         ] {
             let res = app
                 .clone()

@@ -51,7 +51,7 @@ impl ShareService {
         library_id: LibraryId,
         expires_in_seconds: Option<i64>,
     ) -> Result<ShareToken, ServiceError> {
-        library::find_by_id(&self.pool, library_id).await?;
+        library::find_by_id(&self.pool, library_id.clone()).await?;
         self.create(
             created_by,
             ShareScope::Library,
@@ -71,7 +71,7 @@ impl ShareService {
         item_id: ItemId,
         expires_in_seconds: Option<i64>,
     ) -> Result<ShareToken, ServiceError> {
-        media_item::find_by_id(&self.pool, item_id).await?;
+        media_item::find_by_id(&self.pool, item_id.clone()).await?;
         self.create(
             created_by,
             ShareScope::Item,
@@ -169,6 +169,7 @@ impl ShareService {
         let token = self.validate(token).await?;
         let library_id = token
             .library_id
+            .clone()
             .ok_or(ModelError::ShareTokenScopeMismatch)?;
         let library = library::find_by_id(&self.pool, library_id).await?;
         Ok((token, library))
@@ -223,7 +224,7 @@ impl ShareService {
         token: &str,
         item_id: ItemId,
     ) -> Result<(ShareToken, MediaItem), ServiceError> {
-        let token = self.validate_scope_for_item(token, item_id).await?;
+        let token = self.validate_scope_for_item(token, item_id.clone()).await?;
         let item = media_item::find_by_id(&self.pool, item_id).await?;
         Ok((token, item))
     }
@@ -278,8 +279,8 @@ mod tests {
             media_item::insert(pool, &item).await.expect("insert item")
         }
 
-        let item_a1 = insert_item(pool, "/media/a1.mp4", lib_a.id, t).await;
-        let item_a2 = insert_item(pool, "/media/a2.mp4", lib_a.id, t).await;
+        let item_a1 = insert_item(pool, "/media/a1.mp4", lib_a.id.clone(), t).await;
+        let item_a2 = insert_item(pool, "/media/a2.mp4", lib_a.id.clone(), t).await;
 
         let lib_b = library::insert(
             pool,
@@ -292,7 +293,7 @@ mod tests {
         )
         .await
         .expect("insert lib B");
-        let item_b = insert_item(pool, "/media/b1.mp4", lib_b.id, t).await;
+        let item_b = insert_item(pool, "/media/b1.mp4", lib_b.id.clone(), t).await;
 
         (
             admin.id, lib_a.id, item_a1.id, item_a2.id, lib_b.id, item_b.id,
@@ -306,11 +307,11 @@ mod tests {
         let svc = ShareService::new(pool);
 
         let token = svc
-            .create_library_token(admin, lib_a, None)
+            .create_library_token(admin, lib_a.clone(), None)
             .await
             .expect("create library token");
         assert_eq!(token.scope, ShareScope::Library);
-        assert_eq!(token.library_id, Some(lib_a));
+        assert_eq!(token.library_id, Some(lib_a.clone()));
         assert_eq!(token.expires_at, None, "no expiry by default");
 
         let (validated, library) = svc.resolve_library(&token.token).await.expect("resolve");
@@ -325,15 +326,15 @@ mod tests {
         let svc = ShareService::new(pool);
 
         let token = svc
-            .create_item_token(admin, item_a1, None)
+            .create_item_token(admin, item_a1.clone(), None)
             .await
             .expect("create item token");
         assert_eq!(token.scope, ShareScope::Item);
-        assert_eq!(token.item_id, Some(item_a1));
+        assert_eq!(token.item_id, Some(item_a1.clone()));
 
         // The scoped item resolves.
         let (_, item) = svc
-            .resolve_item(&token.token, item_a1)
+            .resolve_item(&token.token, item_a1.clone())
             .await
             .expect("scoped item resolves");
         assert_eq!(item.id, item_a1);
@@ -411,7 +412,7 @@ mod tests {
             .await
             .expect("create library token");
         let err = svc
-            .validate_scope_for_item(&token.token, ItemId(99999))
+            .validate_scope_for_item(&token.token, ItemId::new())
             .await
             .expect_err("missing item must be 404, not 403");
         assert!(matches!(
@@ -427,7 +428,7 @@ mod tests {
         let svc = ShareService::new(pool);
 
         let token = svc
-            .create_item_token(admin, item_a1, None)
+            .create_item_token(admin, item_a1.clone(), None)
             .await
             .expect("create item token");
         svc.validate_scope_for_item(&token.token, item_a1)
@@ -458,10 +459,10 @@ mod tests {
         let svc = ShareService::new(pool.clone());
 
         let token = svc
-            .create_item_token(admin, item_a1, None)
+            .create_item_token(admin, item_a1.clone(), None)
             .await
             .expect("create item token");
-        media_item::mark_missing(&pool, item_a1, test_support::now_secs())
+        media_item::mark_missing(&pool, item_a1.clone(), test_support::now_secs())
             .await
             .expect("soft-delete the item");
         svc.validate_scope_for_item(&token.token, item_a1)
@@ -607,7 +608,7 @@ mod tests {
         let svc = ShareService::new(pool);
 
         let err = svc
-            .create_library_token(admin, LibraryId(99999), None)
+            .create_library_token(admin.clone(), LibraryId::new(), None)
             .await
             .expect_err("missing library");
         assert!(matches!(
@@ -616,7 +617,7 @@ mod tests {
         ));
 
         let err = svc
-            .create_item_token(admin, ItemId(99999), None)
+            .create_item_token(admin, ItemId::new(), None)
             .await
             .expect_err("missing item");
         assert!(matches!(
@@ -648,11 +649,11 @@ mod tests {
         let svc = ShareService::new(pool);
 
         let active = svc
-            .create_library_token(admin, lib_a, None)
+            .create_library_token(admin.clone(), lib_a.clone(), None)
             .await
             .expect("active token");
         let revoked = svc
-            .create_library_token(admin, lib_a, None)
+            .create_library_token(admin.clone(), lib_a.clone(), None)
             .await
             .expect("revocable token");
         svc.revoke(&revoked.token).await.expect("revoke");

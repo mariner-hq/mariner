@@ -5,23 +5,29 @@
 
 use super::model::{Download, NewDownload};
 use crate::models::error::ModelError;
-use crate::UserId;
+use crate::{DownloadId, UserId};
 use sqlx::Sqlite;
 
-/// Insert a new download record.
+/// Insert a new download record with an explicit caller-supplied id.
+///
+/// The id is minted by the caller (`request_download`) and stored in the
+/// row's `id` column — the same UUID is used as the cache file name stem
+/// (ADR-030 decision 7) so the record id and cache file stay in sync.
 pub async fn insert(
     executor: impl sqlx::Executor<'_, Database = Sqlite>,
+    id: DownloadId,
     download: &NewDownload,
 ) -> Result<Download, ModelError> {
     sqlx::query_as::<_, Download>(
-        "INSERT INTO downloads (user_id, media_item_id, device_id, file_path,
+        "INSERT INTO downloads (id, user_id, media_item_id, device_id, file_path,
                file_size, created_at, expires_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
          RETURNING id, user_id, media_item_id, device_id, file_path,
                    file_size, created_at, expires_at",
     )
-    .bind(download.user_id)
-    .bind(download.media_item_id)
+    .bind(id)
+    .bind(&download.user_id)
+    .bind(&download.media_item_id)
     .bind(&download.device_id)
     .bind(&download.file_path)
     .bind(download.file_size)
@@ -35,18 +41,18 @@ pub async fn insert(
 /// Find a download by its ID.
 pub async fn find_by_id(
     executor: impl sqlx::Executor<'_, Database = Sqlite>,
-    id: i64,
+    id: DownloadId,
 ) -> Result<Download, ModelError> {
     sqlx::query_as::<_, Download>(
         "SELECT id, user_id, media_item_id, device_id, file_path,
                 file_size, created_at, expires_at
          FROM downloads WHERE id = ?1",
     )
-    .bind(id)
+    .bind(&id)
     .fetch_optional(executor)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))?
-    .ok_or(ModelError::DownloadNotFound(id))
+    .ok_or(ModelError::DownloadNotFound(id.to_string()))
 }
 
 /// Find all non-expired downloads for a given user and device.
@@ -115,7 +121,7 @@ pub async fn count_active_by_user_and_device(
 /// Delete a download record by ID (returns true if a row was deleted).
 pub async fn delete_by_id(
     executor: impl sqlx::Executor<'_, Database = Sqlite>,
-    id: i64,
+    id: DownloadId,
 ) -> Result<bool, ModelError> {
     let result = sqlx::query("DELETE FROM downloads WHERE id = ?1")
         .bind(id)

@@ -26,7 +26,7 @@ use crate::error::ErrorBody;
 #[derive(Debug, Deserialize)]
 pub struct ShowsQuery {
     /// Restrict to shows belonging to this library.
-    pub library_id: Option<i64>,
+    pub library_id: Option<String>,
 }
 
 /// Routes for the shows and seasons resources.
@@ -45,7 +45,7 @@ pub fn router() -> Router<crate::AppState> {
 #[utoipa::path(
     get,
     path = "/api/v1/shows",
-    params(("library_id" = Option<i64>, Query, description = "Restrict to shows in this library")),
+    params(("library_id" = Option<String>, Query, description = "Restrict to shows in this library")),
     responses(
         (status = 200, description = "List of shows with episode counts", body = Vec<ShowResponse>),
         (status = 500, description = "Internal server error", body = ErrorBody),
@@ -57,7 +57,11 @@ pub async fn list_shows(
     _auth: AuthUser,
     Query(query): Query<ShowsQuery>,
 ) -> Result<Json<Vec<ShowResponse>>, ApiError> {
-    let library_id = query.library_id.map(LibraryId);
+    let library_id = query
+        .library_id
+        .as_deref()
+        .map(LibraryId::parse_str)
+        .transpose()?;
     let shows = service.list_shows(library_id).await?;
     let result = shows
         .iter()
@@ -70,10 +74,11 @@ pub async fn list_shows(
 #[utoipa::path(
     get,
     path = "/api/v1/shows/{id}",
-    params(("id" = i64, Path, description = "Show id")),
+    params(("id" = String, Path, description = "Show id")),
     responses(
         (status = 200, description = "Show details with seasons", body = ShowDetailResponse),
         (status = 404, description = "Show not found", body = ErrorBody),
+        (status = 422, description = "Invalid id", body = ErrorBody),
         (status = 500, description = "Internal server error", body = ErrorBody),
     ),
     tag = "shows"
@@ -81,14 +86,16 @@ pub async fn list_shows(
 pub async fn get_show(
     State(service): State<ShowService>,
     auth: AuthUser,
-    Path(id): Path<i64>,
+    Path(id): Path<String>,
 ) -> Result<Json<ShowDetailResponse>, ApiError> {
     let restriction = ContentRestriction::for_session(
         auth.is_admin(),
         auth.user.max_content_rating.as_deref(),
         auth.pin_override_active,
     );
-    let detail = service.get_show(ShowId(id), restriction.as_ref()).await?;
+    let detail = service
+        .get_show(ShowId::parse_str(&id)?, restriction.as_ref())
+        .await?;
     Ok(Json(ShowDetailResponse::from_detail(&detail)))
 }
 
@@ -96,10 +103,11 @@ pub async fn get_show(
 #[utoipa::path(
     get,
     path = "/api/v1/shows/{id}/seasons",
-    params(("id" = i64, Path, description = "Show id")),
+    params(("id" = String, Path, description = "Show id")),
     responses(
         (status = 200, description = "List of seasons", body = Vec<SeasonResponse>),
         (status = 404, description = "Show not found", body = ErrorBody),
+        (status = 422, description = "Invalid id", body = ErrorBody),
         (status = 500, description = "Internal server error", body = ErrorBody),
     ),
     tag = "shows"
@@ -107,14 +115,16 @@ pub async fn get_show(
 pub async fn get_show_seasons(
     State(service): State<ShowService>,
     auth: AuthUser,
-    Path(id): Path<i64>,
+    Path(id): Path<String>,
 ) -> Result<Json<Vec<SeasonResponse>>, ApiError> {
     let restriction = ContentRestriction::for_session(
         auth.is_admin(),
         auth.user.max_content_rating.as_deref(),
         auth.pin_override_active,
     );
-    let detail = service.get_show(ShowId(id), restriction.as_ref()).await?;
+    let detail = service
+        .get_show(ShowId::parse_str(&id)?, restriction.as_ref())
+        .await?;
     let result = detail
         .seasons
         .iter()
@@ -129,13 +139,14 @@ pub async fn get_show_seasons(
     get,
     path = "/api/v1/shows/{id}/items",
     params(
-        ("id" = i64, Path, description = "Show id"),
+        ("id" = String, Path, description = "Show id"),
         ("offset" = Option<i64>, Query, description = "Number of items to skip (default: 0)"),
         ("limit" = Option<i64>, Query, description = "Maximum items to return (default: 20, max: 100)"),
     ),
     responses(
         (status = 200, description = "Paginated episodes with effective metadata", body = PaginatedItemsResponse),
         (status = 404, description = "Show not found", body = ErrorBody),
+        (status = 422, description = "Invalid id", body = ErrorBody),
         (status = 500, description = "Internal server error", body = ErrorBody),
     ),
     tag = "shows"
@@ -143,7 +154,7 @@ pub async fn get_show_seasons(
 pub async fn get_show_items(
     State(service): State<ShowService>,
     auth: AuthUser,
-    Path(id): Path<i64>,
+    Path(id): Path<String>,
     Query(params): Query<PaginationParams>,
 ) -> Result<Json<PaginatedItemsResponse>, ApiError> {
     let (offset, limit) = clamp_pagination(params);
@@ -153,7 +164,7 @@ pub async fn get_show_items(
         auth.pin_override_active,
     );
     let result = service
-        .list_show_items(ShowId(id), offset, limit, restriction.as_ref())
+        .list_show_items(ShowId::parse_str(&id)?, offset, limit, restriction.as_ref())
         .await?;
     Ok(Json(PaginatedItemsResponse::from_result(result)))
 }
@@ -162,10 +173,11 @@ pub async fn get_show_items(
 #[utoipa::path(
     get,
     path = "/api/v1/seasons/{id}",
-    params(("id" = i64, Path, description = "Season id")),
+    params(("id" = String, Path, description = "Season id")),
     responses(
         (status = 200, description = "Season details with parent show", body = SeasonDetailResponse),
         (status = 404, description = "Season not found", body = ErrorBody),
+        (status = 422, description = "Invalid id", body = ErrorBody),
         (status = 500, description = "Internal server error", body = ErrorBody),
     ),
     tag = "shows"
@@ -173,9 +185,9 @@ pub async fn get_show_items(
 pub async fn get_season(
     State(service): State<ShowService>,
     _auth: AuthUser,
-    Path(id): Path<i64>,
+    Path(id): Path<String>,
 ) -> Result<Json<SeasonDetailResponse>, ApiError> {
-    let (season, show) = service.get_season(SeasonId(id)).await?;
+    let (season, show) = service.get_season(SeasonId::parse_str(&id)?).await?;
     Ok(Json(SeasonDetailResponse::from_season_and_show(
         &season, &show,
     )))
@@ -187,13 +199,14 @@ pub async fn get_season(
     get,
     path = "/api/v1/seasons/{id}/items",
     params(
-        ("id" = i64, Path, description = "Season id"),
+        ("id" = String, Path, description = "Season id"),
         ("offset" = Option<i64>, Query, description = "Number of items to skip (default: 0)"),
         ("limit" = Option<i64>, Query, description = "Maximum items to return (default: 20, max: 100)"),
     ),
     responses(
         (status = 200, description = "Paginated episodes with effective metadata", body = PaginatedItemsResponse),
         (status = 404, description = "Season not found", body = ErrorBody),
+        (status = 422, description = "Invalid id", body = ErrorBody),
         (status = 500, description = "Internal server error", body = ErrorBody),
     ),
     tag = "shows"
@@ -201,7 +214,7 @@ pub async fn get_season(
 pub async fn get_season_items(
     State(service): State<ShowService>,
     auth: AuthUser,
-    Path(id): Path<i64>,
+    Path(id): Path<String>,
     Query(params): Query<PaginationParams>,
 ) -> Result<Json<PaginatedItemsResponse>, ApiError> {
     let (offset, limit) = clamp_pagination(params);
@@ -211,7 +224,12 @@ pub async fn get_season_items(
         auth.pin_override_active,
     );
     let result = service
-        .list_season_items(SeasonId(id), offset, limit, restriction.as_ref())
+        .list_season_items(
+            SeasonId::parse_str(&id)?,
+            offset,
+            limit,
+            restriction.as_ref(),
+        )
         .await?;
     Ok(Json(PaginatedItemsResponse::from_result(result)))
 }
@@ -241,7 +259,7 @@ mod tests {
         serde_json::from_slice(&bytes).unwrap()
     }
 
-    async fn seed_show(pool: &SqlitePool) -> (i64, i64, ItemId) {
+    async fn seed_show(pool: &SqlitePool) -> (String, String, ItemId) {
         let t = now_secs();
         let lib = insert(
             pool,
@@ -257,7 +275,7 @@ mod tests {
         let show = tv_show::insert(
             pool,
             &NewTvShow {
-                library_id: lib.id,
+                library_id: lib.id.clone(),
                 title: "The Show".to_owned(),
                 provider_id: Some("tvdb-1".to_owned()),
                 provider: Some("tvdb".to_owned()),
@@ -270,7 +288,7 @@ mod tests {
         let season = tv_season::insert(
             pool,
             &NewTvSeason {
-                show_id: show.id,
+                show_id: show.id.clone(),
                 season_number: 1,
                 provider_id: Some("tvdb-s1".to_owned()),
                 created_at: t,
@@ -282,11 +300,11 @@ mod tests {
         let episode = media_item::insert(
             pool,
             &NewMediaItem::builder()
-                .library_id(lib.id)
+                .library_id(lib.id.clone())
                 .path("/tv/the-show/s01e01.mkv".to_owned())
                 .size(1_000)
                 .mtime(t)
-                .season_id(Some(season.id))
+                .season_id(Some(season.id.clone()))
                 .episode_number(Some(1))
                 .album_id(None)
                 .track_number(None)
@@ -297,7 +315,7 @@ mod tests {
         )
         .await
         .expect("seed episode");
-        (show.id.as_i64(), season.id.as_i64(), episode.id)
+        (show.id.to_string(), season.id.to_string(), episode.id)
     }
 
     #[tokio::test]
@@ -413,7 +431,7 @@ mod tests {
             .unwrap();
         let body = body_json(res).await;
         assert_eq!(body["total"], 1);
-        assert_eq!(body["items"][0]["id"], episode_id.as_i64());
+        assert_eq!(body["items"][0]["id"], episode_id.to_string());
     }
 
     #[tokio::test]
@@ -422,11 +440,11 @@ mod tests {
         let app = router().with_state(state);
 
         for path in [
-            "/api/v1/shows/9999",
-            "/api/v1/shows/9999/seasons",
-            "/api/v1/shows/9999/items",
-            "/api/v1/seasons/9999",
-            "/api/v1/seasons/9999/items",
+            "/api/v1/shows/00000000-0000-4000-8000-000000000000",
+            "/api/v1/shows/00000000-0000-4000-8000-000000000000/seasons",
+            "/api/v1/shows/00000000-0000-4000-8000-000000000000/items",
+            "/api/v1/seasons/00000000-0000-4000-8000-000000000000",
+            "/api/v1/seasons/00000000-0000-4000-8000-000000000000/items",
         ] {
             let res = app
                 .clone()

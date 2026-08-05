@@ -132,8 +132,8 @@ impl StreamService {
         item_id: ItemId,
         restriction: Option<&ContentRestriction>,
     ) -> Result<StreamMetadata, StreamError> {
-        let item: MediaItem = media_item::find_by_id(&self.pool, item_id).await?;
-        assert_item_viewable(&self.pool, restriction, item_id).await?;
+        let item: MediaItem = media_item::find_by_id(&self.pool, item_id.clone()).await?;
+        assert_item_viewable(&self.pool, restriction, item_id.clone()).await?;
 
         // Reject items the scanner has already marked as gone.
         if item.missing_since.is_some() {
@@ -391,7 +391,7 @@ mod tests {
         let service = StreamService::new(pool);
 
         let err = service
-            .resolve_metadata(ItemId(9999), None)
+            .resolve_metadata(ItemId::new(), None)
             .await
             .expect_err("non-existent item should fail");
 
@@ -408,7 +408,7 @@ mod tests {
 
         // Manually mark the item as missing.
         sqlx::query("UPDATE media_items SET missing_since = 1 WHERE id = ?1")
-            .bind(item.id)
+            .bind(item.id.clone())
             .execute(&pool)
             .await
             .expect("update missing_since");
@@ -715,9 +715,9 @@ mod tests {
         let service = StreamService::new(pool.clone());
 
         let allowed = seed_movie_item(&pool, "/movies/kid.mkv", 1000).await;
-        seed_metadata(&pool, allowed.id, Some("G")).await;
+        seed_metadata(&pool, allowed.id.clone(), Some("G")).await;
         let restricted = seed_movie_item(&pool, "/movies/scary.mkv", 1000).await;
-        seed_metadata(&pool, restricted.id, Some("R")).await;
+        seed_metadata(&pool, restricted.id.clone(), Some("R")).await;
 
         let restriction = crate::parental::ContentRestriction::from_max_rating("PG-13");
 
@@ -729,7 +729,7 @@ mod tests {
 
         // Restricted item is reported as not found (404 semantics).
         let err = service
-            .resolve_metadata(restricted.id, Some(&restriction))
+            .resolve_metadata(restricted.id.clone(), Some(&restriction))
             .await
             .expect_err("restricted item must be rejected");
         assert!(
@@ -782,7 +782,7 @@ mod tests {
             }],
             subtitle_tracks: vec![],
         };
-        crate::models::technical_info::store_probe_result(&pool, item.id, &probed)
+        crate::models::technical_info::store_probe_result(&pool, item.id.clone(), &probed)
             .await
             .expect("store probe result");
 

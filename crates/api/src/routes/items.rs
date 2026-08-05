@@ -29,6 +29,7 @@ pub fn router() -> Router<crate::AppState> {
     responses(
         (status = 200, description = "Item details with effective metadata", body = ItemResponse),
         (status = 404, description = "Item not found", body = ErrorBody),
+        (status = 422, description = "Invalid id", body = ErrorBody),
         (status = 500, description = "Internal server error", body = ErrorBody),
     ),
     tag = "items"
@@ -36,14 +37,16 @@ pub fn router() -> Router<crate::AppState> {
 pub async fn get_item(
     State(service): State<BrowseService>,
     auth: AuthUser,
-    Path(id): Path<i64>,
+    Path(id): Path<String>,
 ) -> Result<Json<ItemResponse>, ApiError> {
     let restriction = ContentRestriction::for_session(
         auth.is_admin(),
         auth.user.max_content_rating.as_deref(),
         auth.pin_override_active,
     );
-    let enriched = service.get_item(ItemId(id), restriction.as_ref()).await?;
+    let enriched = service
+        .get_item(ItemId::parse_str(&id)?, restriction.as_ref())
+        .await?;
     Ok(Json(ItemResponse::from_enriched(&enriched)))
 }
 
@@ -88,7 +91,7 @@ mod tests {
         let item = media_item::insert(
             &pool,
             &NewMediaItem::builder()
-                .library_id(lib.id)
+                .library_id(lib.id.clone())
                 .path("/movies/inception.mkv".to_owned())
                 .size(2_000_000_000)
                 .mtime(t)
@@ -107,7 +110,7 @@ mod tests {
         media_metadata::insert(
             &pool,
             &NewMediaMetadata::builder()
-                .media_item_id(item.id)
+                .media_item_id(item.id.clone())
                 .title("Inception".to_owned())
                 .year(Some(2010))
                 .runtime(Some(148))
@@ -155,8 +158,8 @@ mod tests {
         let body = body_json(res).await;
 
         // Item fields
-        assert_eq!(body["id"], item.id.as_i64());
-        assert_eq!(body["library_id"], lib.id.as_i64());
+        assert_eq!(body["id"], item.id.to_string());
+        assert_eq!(body["library_id"], lib.id.to_string());
         assert_eq!(body["path"], "/movies/inception.mkv");
         assert_eq!(body["size"], 2_000_000_000);
 
@@ -186,7 +189,7 @@ mod tests {
         let res = app
             .oneshot(
                 Request::builder()
-                    .uri("/api/v1/items/9999")
+                    .uri("/api/v1/items/00000000-0000-4000-8000-000000000000")
                     .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
@@ -197,7 +200,34 @@ mod tests {
         assert_eq!(res.status(), StatusCode::NOT_FOUND);
         let body = body_json(res).await;
         assert_eq!(body["code"], "not_found");
-        assert!(body["message"].as_str().unwrap().contains("9999"));
+        assert!(body["message"]
+            .as_str()
+            .unwrap()
+            .contains("00000000-0000-4000-8000-000000000000"));
+    }
+
+    #[tokio::test]
+    async fn get_item_returns_422_for_malformed_id() {
+        let (state, token) = crate::test_helpers::authenticated_test_state().await;
+        let app = router().with_state(state);
+
+        // A non-UUID path segment is a client error (422), not a missing
+        // item (404) — ids are validated at the boundary (ADR-030).
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/items/not-a-uuid")
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        let body = body_json(res).await;
+        assert_eq!(body["code"], "unprocessable_entity");
+        assert!(body["message"].as_str().unwrap().contains("not-a-uuid"));
     }
 
     #[tokio::test]
@@ -220,7 +250,7 @@ mod tests {
         let item = media_item::insert(
             &pool,
             &NewMediaItem::builder()
-                .library_id(lib.id)
+                .library_id(lib.id.clone())
                 .path("/movies/unknown.mkv".to_owned())
                 .size(500_000_000)
                 .mtime(t)

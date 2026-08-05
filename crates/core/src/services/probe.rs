@@ -72,7 +72,7 @@ pub struct ProbeFailure {
 /// ```ignore
 /// let svc = ProbeService::new(pool, 8);
 /// let report = svc.probe_batch(&[
-///     ProbeInput { item_id: 1, path: "/mnt/media/movie.mkv".into(), mtime: 1722000000 },
+///     ProbeInput { item_id: ItemId::new(), library_id: LibraryId::new(), path: "/mnt/media/movie.mkv".into(), mtime: 1722000000 },
 /// ]).await;
 /// assert_eq!(report.probed + report.already_fresh, 1);
 /// ```
@@ -128,7 +128,7 @@ impl ProbeService {
         if items.is_empty() {
             return ProbeBatchReport::default();
         }
-        let batch_library_id = items[0].library_id;
+        let batch_library_id = items[0].library_id.clone();
 
         let semaphore = Arc::new(Semaphore::new(self.max_concurrent));
         let mut handles = Vec::with_capacity(items.len());
@@ -176,7 +176,7 @@ impl ProbeService {
                         "probe task panicked"
                     );
                     report.failures.push(ProbeFailure {
-                        item_id: input.item_id,
+                        item_id: input.item_id.clone(),
                         path: input.path.clone(),
                         reason: "probe task panicked".into(),
                     });
@@ -187,7 +187,7 @@ impl ProbeService {
             if done.is_multiple_of(progress_interval) || done == items.len() {
                 if let Some(bus) = &self.events {
                     bus.publish(&ProbeBatchProgress {
-                        library_id: batch_library_id,
+                        library_id: batch_library_id.clone(),
                         done: done as u64,
                         total: items.len() as u64,
                         probed: report.probed as u64,
@@ -222,7 +222,7 @@ async fn probe_one(
     // Freshness guard — skip if the stored probe row is newer than the file's
     // mtime, meaning the file hasn't changed since it was last probed.
     if let Ok(Some(existing)) =
-        models::technical_info::find_optional_by_media_item_id(pool, input.item_id).await
+        models::technical_info::find_optional_by_media_item_id(pool, input.item_id.clone()).await
     {
         if input.mtime <= existing.updated_at {
             return ProbeOutcome::AlreadyFresh;
@@ -233,22 +233,24 @@ async fn probe_one(
 
     match probe_result {
         Ok(Ok(probed)) => {
-            match models::technical_info::store_probe_result(pool, input.item_id, &probed).await {
+            match models::technical_info::store_probe_result(pool, input.item_id.clone(), &probed)
+                .await
+            {
                 Ok(_) => ProbeOutcome::Probed,
                 Err(e) => ProbeOutcome::Failed(ProbeFailure {
-                    item_id: input.item_id,
+                    item_id: input.item_id.clone(),
                     path: input.path.clone(),
                     reason: format!("store failed: {e}"),
                 }),
             }
         }
         Ok(Err(e)) => ProbeOutcome::Failed(ProbeFailure {
-            item_id: input.item_id,
+            item_id: input.item_id.clone(),
             path: input.path.clone(),
             reason: e.to_string(),
         }),
         Err(_elapsed) => ProbeOutcome::Failed(ProbeFailure {
-            item_id: input.item_id,
+            item_id: input.item_id.clone(),
             path: input.path.clone(),
             reason: "probe timed out after 30s".into(),
         }),
@@ -349,7 +351,7 @@ mod tests {
         let item = media_item::insert(
             pool,
             &models::NewMediaItem::builder()
-                .library_id(lib.id)
+                .library_id(lib.id.clone())
                 .path(file_path.to_string_lossy().to_string())
                 .size(meta.len() as i64)
                 .mtime(
@@ -398,7 +400,7 @@ mod tests {
         let report = svc
             .probe_batch(&[ProbeInput {
                 library_id: lib_id,
-                item_id: item.id,
+                item_id: item.id.clone(),
                 path: item.path.clone(),
                 mtime: item.mtime,
             }])
@@ -427,8 +429,8 @@ mod tests {
         // First run: probe succeeds.
         let first = svc
             .probe_batch(&[ProbeInput {
-                library_id: lib_id,
-                item_id: item.id,
+                library_id: lib_id.clone(),
+                item_id: item.id.clone(),
                 path: item.path.clone(),
                 mtime: item.mtime,
             }])
@@ -493,7 +495,7 @@ mod tests {
 
         let report = svc
             .probe_batch(&[ProbeInput {
-                library_id: lib_id,
+                library_id: lib_id.clone(),
                 item_id: item.id,
                 path: item.path.clone(),
                 mtime: item.mtime,
@@ -523,8 +525,8 @@ mod tests {
 
         // First run: probe succeeds.
         svc.probe_batch(&[ProbeInput {
-            library_id: lib_id,
-            item_id: item.id,
+            library_id: lib_id.clone(),
+            item_id: item.id.clone(),
             path: item.path.clone(),
             mtime: item.mtime,
         }])
@@ -542,14 +544,14 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_secs() as i64;
-        let item_size = media_item::find_by_id(&pool, item.id)
+        let item_size = media_item::find_by_id(&pool, item.id.clone())
             .await
             .expect("find")
             .size;
         media_item::update_size_mtime(
             &pool,
             &media_item::UpdateSizeMtime {
-                id: item.id,
+                id: item.id.clone(),
                 size: item_size,
                 mtime: new_mtime,
             },
@@ -580,7 +582,7 @@ mod tests {
         let report = svc
             .probe_batch(&[ProbeInput {
                 library_id: lib_id,
-                item_id: item.id,
+                item_id: item.id.clone(),
                 path: item.path.clone(),
                 mtime: item.mtime,
             }])
@@ -619,8 +621,8 @@ mod tests {
             calls: AtomicUsize::new(0),
         }));
         svc.probe_batch(&[ProbeInput {
-            library_id: lib_b,
-            item_id: item_b.id,
+            library_id: lib_b.clone(),
+            item_id: item_b.id.clone(),
             path: item_b.path.clone(),
             mtime: item_b.mtime,
         }])
@@ -656,7 +658,7 @@ mod tests {
         let report_c = failing_svc
             .probe_batch(&[ProbeInput {
                 library_id: lib_c,
-                item_id: item_c.id,
+                item_id: item_c.id.clone(),
                 path: item_c.path.clone(),
                 mtime: item_c.mtime,
             }])

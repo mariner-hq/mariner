@@ -19,7 +19,7 @@
 //! tests can substitute a stub. Cache files live under a configurable cache
 //! directory (`subtitles.cache_dir`, default `./data/subtitles`).
 
-use crate::domain::ItemId;
+use crate::domain::{ItemId, SubtitleId};
 use crate::models::error::ModelError;
 use crate::models::media_item;
 use crate::models::subtitle::{self, NewSubtitle, Subtitle, SubtitleSource};
@@ -124,7 +124,7 @@ pub struct SubtitleService {
     /// Per-item discovery locks — serializes first-request discovery so two
     /// concurrent `list()` calls for the same undiscovered item cannot both
     /// spawn ffprobe. See [`SubtitleService::acquire_discovery_lock`].
-    discovery_locks: Arc<std::sync::Mutex<HashMap<i64, Arc<tokio::sync::Mutex<()>>>>>,
+    discovery_locks: Arc<std::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>>,
 }
 
 impl SubtitleService {
@@ -184,8 +184,8 @@ impl SubtitleService {
         item_id: ItemId,
         restriction: Option<&ContentRestriction>,
     ) -> Result<Vec<Subtitle>, SubtitleServiceError> {
-        assert_item_viewable(&self.pool, restriction, item_id).await?;
-        let item = media_item::find_by_id(&self.pool, item_id).await?;
+        assert_item_viewable(&self.pool, restriction, item_id.clone()).await?;
+        let item = media_item::find_by_id(&self.pool, item_id.clone()).await?;
         if item.missing_since.is_some() {
             return Err(SubtitleServiceError::FileMissing(item_id.to_string()));
         }
@@ -196,9 +196,9 @@ impl SubtitleService {
         // its own ffprobe + sidecar scan. `INSERT OR IGNORE` would dedupe
         // the rows, but the subprocess work — the expensive part — must run
         // exactly once. Already-discovered items pass through uncontended.
-        let _discovery = self.acquire_discovery_lock(item_id).await;
+        let _discovery = self.acquire_discovery_lock(item_id.clone()).await;
 
-        let existing = subtitle::find_by_media_item_id(&self.pool, item_id).await?;
+        let existing = subtitle::find_by_media_item_id(&self.pool, item_id.clone()).await?;
         if !existing.is_empty() {
             return Ok(existing);
         }
@@ -238,7 +238,7 @@ impl SubtitleService {
             subtitle::insert_or_ignore(
                 &mut *tx,
                 &NewSubtitle {
-                    media_item_id: item_id,
+                    media_item_id: item_id.clone(),
                     language: stream.language,
                     format: format_label(format, stream.codec.as_deref()),
                     source: SubtitleSource::Embedded,
@@ -259,7 +259,7 @@ impl SubtitleService {
             subtitle::insert_or_ignore(
                 &mut *tx,
                 &NewSubtitle {
-                    media_item_id: item_id,
+                    media_item_id: item_id.clone(),
                     language: sidecar.language,
                     format: format_label(format, Some(&sidecar.extension)),
                     source: SubtitleSource::External,
@@ -298,16 +298,16 @@ impl SubtitleService {
     pub async fn serve(
         &self,
         item_id: ItemId,
-        track_id: i64,
+        track_id: SubtitleId,
         restriction: Option<&ContentRestriction>,
     ) -> Result<ServedSubtitle, SubtitleServiceError> {
-        assert_item_viewable(&self.pool, restriction, item_id).await?;
-        let item = media_item::find_by_id(&self.pool, item_id).await?;
+        assert_item_viewable(&self.pool, restriction, item_id.clone()).await?;
+        let item = media_item::find_by_id(&self.pool, item_id.clone()).await?;
         if item.missing_since.is_some() {
             return Err(SubtitleServiceError::FileMissing(item_id.to_string()));
         }
 
-        let track = subtitle::find_by_id_and_item(&self.pool, track_id, item_id)
+        let track = subtitle::find_by_id_and_item(&self.pool, track_id.clone(), item_id.clone())
             .await?
             .ok_or_else(|| SubtitleServiceError::TrackNotFound(track_id.to_string()))?;
 
@@ -325,13 +325,14 @@ impl SubtitleService {
                     "embedded subtitle track {track_id} has no track index"
                 ))
             })?;
-            let output = self.extract_path(item_id, track.id, format)?;
-            self.create_cache_dir(item_id).await?;
+            let output = self.extract_path(item_id.clone(), track.id.clone(), format)?;
+            self.create_cache_dir(item_id.clone()).await?;
             let _permit = self.acquire_job().await?;
             self.runner
                 .extract(Path::new(&item.path), track_index, format, &output)
                 .await?;
-            subtitle::mark_extracted(&self.pool, track.id, &output.to_string_lossy()).await?;
+            subtitle::mark_extracted(&self.pool, track.id.clone(), &output.to_string_lossy())
+                .await?;
             source = Some(output);
         }
         let source = match source {
@@ -354,7 +355,7 @@ impl SubtitleService {
                 path: PathBuf::from(cached),
             }),
             None => {
-                let output = self.convert_path(item_id, track.id);
+                let output = self.convert_path(item_id.clone(), track.id.clone());
                 self.create_cache_dir(item_id).await?;
                 let _permit = self.acquire_job().await?;
                 self.runner.convert_to_vtt(&source, &output).await?;
@@ -441,7 +442,7 @@ impl SubtitleService {
     fn extract_path(
         &self,
         item_id: ItemId,
-        track_id: i64,
+        track_id: SubtitleId,
         format: SubtitleFormat,
     ) -> Result<PathBuf, SubtitleServiceError> {
         let ext = native_extension(format).ok_or_else(|| {
@@ -455,7 +456,7 @@ impl SubtitleService {
 
     /// The on-disk path for a converted WebVTT file:
     /// `{cache_dir}/{item_id}/{track_id}.vtt`.
-    fn convert_path(&self, item_id: ItemId, track_id: i64) -> PathBuf {
+    fn convert_path(&self, item_id: ItemId, track_id: SubtitleId) -> PathBuf {
         self.cache_dir
             .join(item_id.to_string())
             .join(format!("{track_id}.vtt"))
@@ -486,7 +487,7 @@ impl SubtitleService {
                 .discovery_locks
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            map.entry(item_id.as_i64())
+            map.entry(item_id.to_string())
                 .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
                 .clone()
         };
@@ -509,7 +510,7 @@ impl SubtitleService {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::ItemId;
+    use crate::domain::{ItemId, SubtitleId};
     use crate::models::library::{self, LibraryType, NewLibrary};
     use crate::models::media_item::{self, NewMediaItem};
     use crate::models::subtitle::{self, SubtitleSource};
@@ -729,7 +730,10 @@ mod tests {
         let service = service_with(&ctx, Arc::new(runner.clone()));
         let item_id = insert_movie(&ctx, "idem").await;
 
-        let first = service.list(item_id, None).await.expect("first list");
+        let first = service
+            .list(item_id.clone(), None)
+            .await
+            .expect("first list");
         let second = service.list(item_id, None).await.expect("second list");
 
         assert_eq!(first.len(), 1);
@@ -763,10 +767,10 @@ mod tests {
         let item_id = insert_movie(&ctx, "concurrent").await;
 
         let (r1, r2, r3, r4, r5) = tokio::join!(
-            service.list(item_id, None),
-            service.list(item_id, None),
-            service.list(item_id, None),
-            service.list(item_id, None),
+            service.list(item_id.clone(), None),
+            service.list(item_id.clone(), None),
+            service.list(item_id.clone(), None),
+            service.list(item_id.clone(), None),
             service.list(item_id, None),
         );
         for result in [r1, r2, r3, r4, r5] {
@@ -785,7 +789,7 @@ mod tests {
         let service = service_with(&ctx, Arc::new(StubSubtitleRunner));
 
         let err = service
-            .list(ItemId(9999), None)
+            .list(ItemId::new(), None)
             .await
             .expect_err("must fail");
         assert!(matches!(err, SubtitleServiceError::ItemNotFound(_)));
@@ -847,10 +851,13 @@ mod tests {
 
         let runner = RecordingSubtitleRunner::default();
         let service = service_with(&ctx, Arc::new(runner.clone()));
-        let rows = service.list(item_id, None).await.expect("list");
+        let rows = service.list(item_id.clone(), None).await.expect("list");
         let track = rows.iter().find(|r| r.format == "vtt").expect("vtt track");
 
-        let served = service.serve(item_id, track.id, None).await.expect("serve");
+        let served = service
+            .serve(item_id, track.id.clone(), None)
+            .await
+            .expect("serve");
 
         assert_eq!(
             served.path,
@@ -874,11 +881,11 @@ mod tests {
 
         let runner = RecordingSubtitleRunner::default();
         let service = service_with(&ctx, Arc::new(runner.clone()));
-        let rows = service.list(item_id, None).await.expect("list");
+        let rows = service.list(item_id.clone(), None).await.expect("list");
         let track = rows.iter().find(|r| r.format == "srt").expect("srt track");
 
         let first = service
-            .serve(item_id, track.id, None)
+            .serve(item_id.clone(), track.id.clone(), None)
             .await
             .expect("first serve");
         let first_bytes = std::fs::read(&first.path).expect("read converted file");
@@ -886,7 +893,7 @@ mod tests {
         assert_eq!(runner.convert_calls(), 1);
 
         let second = service
-            .serve(item_id, track.id, None)
+            .serve(item_id, track.id.clone(), None)
             .await
             .expect("second serve");
         assert_eq!(second.path, first.path, "cached conversion must be reused");
@@ -910,11 +917,11 @@ mod tests {
         let service = service_with(&ctx, Arc::new(runner.clone()));
         let item_id = insert_movie(&ctx, "embedded_serve").await;
 
-        let rows = service.list(item_id, None).await.expect("list");
+        let rows = service.list(item_id.clone(), None).await.expect("list");
         let track = &rows[0];
 
         let first = service
-            .serve(item_id, track.id, None)
+            .serve(item_id.clone(), track.id.clone(), None)
             .await
             .expect("first serve");
         assert_eq!(runner.extract_calls(), 1, "extraction runs on first serve");
@@ -926,7 +933,7 @@ mod tests {
         assert!(first.path.to_string_lossy().ends_with(".vtt"));
 
         let second = service
-            .serve(item_id, track.id, None)
+            .serve(item_id.clone(), track.id.clone(), None)
             .await
             .expect("second serve");
         assert_eq!(second.path, first.path);
@@ -966,11 +973,14 @@ mod tests {
         let service = service_with(&ctx, Arc::new(runner.clone()));
         let item_id = insert_movie(&ctx, "embedded_vtt").await;
 
-        let rows = service.list(item_id, None).await.expect("list");
+        let rows = service.list(item_id.clone(), None).await.expect("list");
         let track = &rows[0];
         assert_eq!(track.format, "vtt");
 
-        let served = service.serve(item_id, track.id, None).await.expect("serve");
+        let served = service
+            .serve(item_id, track.id.clone(), None)
+            .await
+            .expect("serve");
 
         assert_eq!(
             runner.extract_calls(),
@@ -998,14 +1008,14 @@ mod tests {
         let service = service_with(&ctx, Arc::new(runner.clone()));
         let item_id = insert_movie(&ctx, "pgs").await;
 
-        let rows = service.list(item_id, None).await.expect("list");
+        let rows = service.list(item_id.clone(), None).await.expect("list");
         assert_eq!(
             rows[0].format, "hdmv_pgs_subtitle",
             "unsupported codec is listed as-is"
         );
 
         let err = service
-            .serve(item_id, rows[0].id, None)
+            .serve(item_id, rows[0].id.clone(), None)
             .await
             .expect_err("serve must fail");
         assert!(matches!(err, SubtitleServiceError::UnsupportedFormat(_)));
@@ -1028,7 +1038,7 @@ mod tests {
         subtitle::insert_or_ignore(
             &ctx.pool,
             &NewSubtitle {
-                media_item_id: item_a,
+                media_item_id: item_a.clone(),
                 language: None,
                 format: "vtt".to_owned(),
                 source: SubtitleSource::External,
@@ -1046,7 +1056,7 @@ mod tests {
         let rows = subtitle::find_by_media_item_id(&ctx.pool, item_a)
             .await
             .expect("rows");
-        let track_id = rows[0].id;
+        let track_id = rows[0].id.clone();
 
         let err = service
             .serve(item_b, track_id, None)
@@ -1062,7 +1072,7 @@ mod tests {
         let item_id = insert_movie(&ctx, "unknown_track").await;
 
         let err = service
-            .serve(item_id, 424242, None)
+            .serve(item_id, SubtitleId::new(), None)
             .await
             .expect_err("must fail");
         assert!(matches!(err, SubtitleServiceError::TrackNotFound(_)));
@@ -1074,7 +1084,7 @@ mod tests {
         let service = service_with(&ctx, Arc::new(StubSubtitleRunner));
 
         let err = service
-            .serve(ItemId(9999), 1, None)
+            .serve(ItemId::new(), SubtitleId::new(), None)
             .await
             .expect_err("must fail");
         assert!(matches!(err, SubtitleServiceError::ItemNotFound(_)));

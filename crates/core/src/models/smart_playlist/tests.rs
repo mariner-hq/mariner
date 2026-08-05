@@ -119,7 +119,7 @@ async fn tag_genre(pool: &SqlitePool, item_id: ItemId, name: &str) -> Genre {
         pool,
         &NewMediaItemGenre {
             media_item_id: item_id,
-            genre_id: genre.id,
+            genre_id: genre.id.clone(),
             created_at: t,
         },
     )
@@ -238,7 +238,7 @@ async fn insert_and_find_round_trip_preserves_rules_json() {
     ]);
     let playlist = seed_playlist(
         &pool,
-        owner.id,
+        owner.id.clone(),
         "Unwatched 2000s",
         rules.clone(),
         Some("rating_desc"),
@@ -260,7 +260,7 @@ async fn find_by_owner_id_lists_newest_first() {
     let older = insert(
         &pool,
         &NewSmartPlaylist::builder()
-            .owner_user_id(owner.id)
+            .owner_user_id(owner.id.clone())
             .name("Older".to_owned())
             .rules(json!([]))
             .sort_order(None)
@@ -274,7 +274,7 @@ async fn find_by_owner_id_lists_newest_first() {
     let newer = insert(
         &pool,
         &NewSmartPlaylist::builder()
-            .owner_user_id(owner.id)
+            .owner_user_id(owner.id.clone())
             .name("Newer".to_owned())
             .rules(json!([]))
             .sort_order(None)
@@ -286,9 +286,11 @@ async fn find_by_owner_id_lists_newest_first() {
     .await
     .expect("insert newer");
 
-    let list = find_by_owner_id(&pool, owner.id).await.expect("list");
+    let list = find_by_owner_id(&pool, owner.id.clone())
+        .await
+        .expect("list");
     assert_eq!(
-        list.iter().map(|p| p.id).collect::<Vec<_>>(),
+        list.iter().map(|p| p.id.clone()).collect::<Vec<_>>(),
         vec![newer.id, older.id]
     );
 }
@@ -299,7 +301,7 @@ async fn update_replaces_name_rules_and_sort() {
     let owner = seed_owner(&pool).await;
     let playlist = seed_playlist(
         &pool,
-        owner.id,
+        owner.id.clone(),
         "Before",
         json!([{"field":"watched","value":false}]),
         None,
@@ -335,8 +337,8 @@ async fn delete_removes_playlist_and_errors_when_missing() {
     let owner = seed_owner(&pool).await;
     let playlist = seed_playlist(&pool, owner.id, "Doomed", json!([]), None).await;
 
-    delete(&pool, playlist.id).await.expect("delete");
-    let missing = find_by_id(&pool, playlist.id).await;
+    delete(&pool, playlist.id.clone()).await.expect("delete");
+    let missing = find_by_id(&pool, playlist.id.clone()).await;
     assert!(matches!(missing, Err(ModelError::SmartPlaylistNotFound(_))));
 
     let again = delete(&pool, playlist.id).await;
@@ -345,7 +347,7 @@ async fn delete_removes_playlist_and_errors_when_missing() {
 
 #[tokio::test]
 async fn builder_rejects_empty_name() {
-    let owner = UserId(1);
+    let owner = UserId::new();
     let err = NewSmartPlaylist::builder()
         .owner_user_id(owner)
         .name("   ".to_owned())
@@ -368,24 +370,31 @@ async fn multiple_rules_apply_as_and() {
     let t = now_secs();
     let lib = seed_library(&pool, "Movies", LibraryType::Movie).await;
 
-    let die_hard = seed_item(&pool, lib.id, "/movies/die-hard.mkv", t).await;
-    seed_metadata(&pool, die_hard.id, "Die Hard", Some(1988), None).await;
-    tag_genre(&pool, die_hard.id, "action").await;
+    let die_hard = seed_item(&pool, lib.id.clone(), "/movies/die-hard.mkv", t).await;
+    seed_metadata(&pool, die_hard.id.clone(), "Die Hard", Some(1988), None).await;
+    tag_genre(&pool, die_hard.id.clone(), "action").await;
 
-    let gladiator = seed_item(&pool, lib.id, "/movies/gladiator.mkv", t).await;
-    seed_metadata(&pool, gladiator.id, "Gladiator", Some(2000), None).await;
-    tag_genre(&pool, gladiator.id, "action").await;
+    let gladiator = seed_item(&pool, lib.id.clone(), "/movies/gladiator.mkv", t).await;
+    seed_metadata(&pool, gladiator.id.clone(), "Gladiator", Some(2000), None).await;
+    tag_genre(&pool, gladiator.id.clone(), "action").await;
 
-    let titanic = seed_item(&pool, lib.id, "/movies/titanic.mkv", t).await;
-    seed_metadata(&pool, titanic.id, "Titanic", Some(1997), None).await;
-    tag_genre(&pool, titanic.id, "romance").await;
+    let titanic = seed_item(&pool, lib.id.clone(), "/movies/titanic.mkv", t).await;
+    seed_metadata(&pool, titanic.id.clone(), "Titanic", Some(1997), None).await;
+    tag_genre(&pool, titanic.id.clone(), "romance").await;
 
     // genre = action AND year >= 2000 → only Gladiator.
     let rules = [
         genre_in(&["action"]),
         year_rule(ComparisonOperator::Gte, 2000),
     ];
-    let (items, total) = evaluate(&pool, &rules, owner.id, t, SmartPlaylistSort::AddedDesc).await;
+    let (items, total) = evaluate(
+        &pool,
+        &rules,
+        owner.id.clone(),
+        t,
+        SmartPlaylistSort::AddedDesc,
+    )
+    .await;
 
     assert_eq!(total, 1);
     assert_eq!(items.len(), 1);
@@ -398,11 +407,18 @@ async fn empty_result_returns_cleanly_not_an_error() {
     let owner = seed_owner(&pool).await;
     let t = now_secs();
     let lib = seed_library(&pool, "Movies", LibraryType::Movie).await;
-    let item = seed_item(&pool, lib.id, "/movies/one.mkv", t).await;
-    seed_metadata(&pool, item.id, "One", Some(1990), None).await;
+    let item = seed_item(&pool, lib.id.clone(), "/movies/one.mkv", t).await;
+    seed_metadata(&pool, item.id.clone(), "One", Some(1990), None).await;
 
     let rules = [year_rule(ComparisonOperator::Gte, 3000)];
-    let (items, total) = evaluate(&pool, &rules, owner.id, t, SmartPlaylistSort::AddedDesc).await;
+    let (items, total) = evaluate(
+        &pool,
+        &rules,
+        owner.id.clone(),
+        t,
+        SmartPlaylistSort::AddedDesc,
+    )
+    .await;
 
     assert_eq!(total, 0);
     assert!(items.is_empty(), "no-match evaluation must not error");
@@ -415,22 +431,28 @@ async fn watched_state_reflects_update_on_the_very_next_read() {
     let t = now_secs();
     let lib = seed_library(&pool, "Movies", LibraryType::Movie).await;
 
-    let a = seed_item(&pool, lib.id, "/movies/a.mkv", t).await;
-    seed_metadata(&pool, a.id, "Movie A", Some(2000), None).await;
-    let b = seed_item(&pool, lib.id, "/movies/b.mkv", t).await;
-    seed_metadata(&pool, b.id, "Movie B", Some(2001), None).await;
+    let a = seed_item(&pool, lib.id.clone(), "/movies/a.mkv", t).await;
+    seed_metadata(&pool, a.id.clone(), "Movie A", Some(2000), None).await;
+    let b = seed_item(&pool, lib.id.clone(), "/movies/b.mkv", t).await;
+    seed_metadata(&pool, b.id.clone(), "Movie B", Some(2001), None).await;
 
     let unwatched = [SmartPlaylistRule::Watched { value: false }];
-    let (_items, total) =
-        evaluate(&pool, &unwatched, owner.id, t, SmartPlaylistSort::AddedDesc).await;
+    let (_items, total) = evaluate(
+        &pool,
+        &unwatched,
+        owner.id.clone(),
+        t,
+        SmartPlaylistSort::AddedDesc,
+    )
+    .await;
     assert_eq!(total, 2, "both movies start unwatched");
 
     // MAR-025 update: finish Movie A (position >= 95% flips completed).
     playback_state::upsert(
         &pool,
         &UpsertPlaybackState {
-            user_id: owner.id,
-            media_item_id: a.id,
+            user_id: owner.id.clone(),
+            media_item_id: a.id.clone(),
             position_seconds: 114.0,
             duration_seconds: 120.0,
             completed: true,
@@ -444,7 +466,7 @@ async fn watched_state_reflects_update_on_the_very_next_read() {
     let (items, total) = evaluate(
         &pool,
         &unwatched,
-        owner.id,
+        owner.id.clone(),
         t + 1,
         SmartPlaylistSort::AddedDesc,
     )
@@ -457,7 +479,7 @@ async fn watched_state_reflects_update_on_the_very_next_read() {
     let (items, total) = evaluate(
         &pool,
         &watched,
-        owner.id,
+        owner.id.clone(),
         t + 1,
         SmartPlaylistSort::AddedDesc,
     )
@@ -472,14 +494,21 @@ async fn genre_multi_value_returns_each_item_once() {
     let owner = seed_owner(&pool).await;
     let t = now_secs();
     let lib = seed_library(&pool, "Movies", LibraryType::Movie).await;
-    let item = seed_item(&pool, lib.id, "/movies/both.mkv", t).await;
-    seed_metadata(&pool, item.id, "Both", Some(2010), None).await;
-    tag_genre(&pool, item.id, "action").await;
-    tag_genre(&pool, item.id, "comedy").await;
+    let item = seed_item(&pool, lib.id.clone(), "/movies/both.mkv", t).await;
+    seed_metadata(&pool, item.id.clone(), "Both", Some(2010), None).await;
+    tag_genre(&pool, item.id.clone(), "action").await;
+    tag_genre(&pool, item.id.clone(), "comedy").await;
 
     // "Action OR Comedy" via an array value on one field.
     let rules = [genre_in(&["action", "comedy"])];
-    let (items, total) = evaluate(&pool, &rules, owner.id, t, SmartPlaylistSort::AddedDesc).await;
+    let (items, total) = evaluate(
+        &pool,
+        &rules,
+        owner.id.clone(),
+        t,
+        SmartPlaylistSort::AddedDesc,
+    )
+    .await;
 
     assert_eq!(
         total, 1,
@@ -496,15 +525,22 @@ async fn genre_not_in_excludes_matching_items() {
     let t = now_secs();
     let lib = seed_library(&pool, "Movies", LibraryType::Movie).await;
 
-    let action = seed_item(&pool, lib.id, "/movies/action.mkv", t).await;
-    seed_metadata(&pool, action.id, "Action Flick", Some(2005), None).await;
-    tag_genre(&pool, action.id, "action").await;
-    let comedy = seed_item(&pool, lib.id, "/movies/comedy.mkv", t).await;
-    seed_metadata(&pool, comedy.id, "Comedy Flick", Some(2006), None).await;
-    tag_genre(&pool, comedy.id, "comedy").await;
+    let action = seed_item(&pool, lib.id.clone(), "/movies/action.mkv", t).await;
+    seed_metadata(&pool, action.id.clone(), "Action Flick", Some(2005), None).await;
+    tag_genre(&pool, action.id.clone(), "action").await;
+    let comedy = seed_item(&pool, lib.id.clone(), "/movies/comedy.mkv", t).await;
+    seed_metadata(&pool, comedy.id.clone(), "Comedy Flick", Some(2006), None).await;
+    tag_genre(&pool, comedy.id.clone(), "comedy").await;
 
     let rules = [genre_not_in(&["comedy"])];
-    let (items, total) = evaluate(&pool, &rules, owner.id, t, SmartPlaylistSort::AddedDesc).await;
+    let (items, total) = evaluate(
+        &pool,
+        &rules,
+        owner.id.clone(),
+        t,
+        SmartPlaylistSort::AddedDesc,
+    )
+    .await;
 
     assert_eq!(total, 1);
     assert_eq!(items[0].id, action.id);
@@ -517,13 +553,20 @@ async fn added_within_days_is_a_sliding_window() {
     let now = now_secs();
     let lib = seed_library(&pool, "Movies", LibraryType::Movie).await;
 
-    let fresh = seed_item(&pool, lib.id, "/movies/fresh.mkv", now - 29 * DAY).await;
-    seed_metadata(&pool, fresh.id, "Fresh", Some(2024), None).await;
-    let stale = seed_item(&pool, lib.id, "/movies/stale.mkv", now - 31 * DAY).await;
-    seed_metadata(&pool, stale.id, "Stale", Some(2023), None).await;
+    let fresh = seed_item(&pool, lib.id.clone(), "/movies/fresh.mkv", now - 29 * DAY).await;
+    seed_metadata(&pool, fresh.id.clone(), "Fresh", Some(2024), None).await;
+    let stale = seed_item(&pool, lib.id.clone(), "/movies/stale.mkv", now - 31 * DAY).await;
+    seed_metadata(&pool, stale.id.clone(), "Stale", Some(2023), None).await;
 
     let rules = [SmartPlaylistRule::AddedWithinDays { value: 30 }];
-    let (items, total) = evaluate(&pool, &rules, owner.id, now, SmartPlaylistSort::AddedDesc).await;
+    let (items, total) = evaluate(
+        &pool,
+        &rules,
+        owner.id.clone(),
+        now,
+        SmartPlaylistSort::AddedDesc,
+    )
+    .await;
     assert_eq!(
         total, 1,
         "only the item added within the last 30 days matches"
@@ -534,7 +577,7 @@ async fn added_within_days_is_a_sliding_window() {
     let (items, total) = evaluate(
         &pool,
         &rules,
-        owner.id,
+        owner.id.clone(),
         now + 2 * DAY,
         SmartPlaylistSort::AddedDesc,
     )
@@ -553,13 +596,20 @@ async fn null_year_is_excluded_from_year_rules() {
     let t = now_secs();
     let lib = seed_library(&pool, "Movies", LibraryType::Movie).await;
 
-    let no_year = seed_item(&pool, lib.id, "/movies/noyear.mkv", t).await;
-    seed_metadata(&pool, no_year.id, "No Year", None, None).await;
-    let with_year = seed_item(&pool, lib.id, "/movies/withyear.mkv", t).await;
-    seed_metadata(&pool, with_year.id, "With Year", Some(2010), None).await;
+    let no_year = seed_item(&pool, lib.id.clone(), "/movies/noyear.mkv", t).await;
+    seed_metadata(&pool, no_year.id.clone(), "No Year", None, None).await;
+    let with_year = seed_item(&pool, lib.id.clone(), "/movies/withyear.mkv", t).await;
+    seed_metadata(&pool, with_year.id.clone(), "With Year", Some(2010), None).await;
 
     let rules = [year_rule(ComparisonOperator::Gte, 2000)];
-    let (items, total) = evaluate(&pool, &rules, owner.id, t, SmartPlaylistSort::AddedDesc).await;
+    let (items, total) = evaluate(
+        &pool,
+        &rules,
+        owner.id.clone(),
+        t,
+        SmartPlaylistSort::AddedDesc,
+    )
+    .await;
 
     assert_eq!(total, 1, "NULL year never matches a comparison rule");
     assert_eq!(items[0].id, with_year.id);
@@ -574,15 +624,22 @@ async fn library_type_rule_filters_by_library() {
     let music_lib = seed_library(&pool, "Music", LibraryType::Music).await;
 
     let movie = seed_item(&pool, movie_lib.id, "/movies/film.mkv", t).await;
-    seed_metadata(&pool, movie.id, "Film", Some(2010), None).await;
+    seed_metadata(&pool, movie.id.clone(), "Film", Some(2010), None).await;
     let track = seed_item(&pool, music_lib.id, "/music/song.flac", t).await;
-    seed_metadata(&pool, track.id, "Song", Some(2011), None).await;
+    seed_metadata(&pool, track.id.clone(), "Song", Some(2011), None).await;
 
     let rules = [SmartPlaylistRule::LibraryType {
         operator: EqualityOperator::Eq,
         value: "movie".to_owned(),
     }];
-    let (items, total) = evaluate(&pool, &rules, owner.id, t, SmartPlaylistSort::AddedDesc).await;
+    let (items, total) = evaluate(
+        &pool,
+        &rules,
+        owner.id.clone(),
+        t,
+        SmartPlaylistSort::AddedDesc,
+    )
+    .await;
 
     assert_eq!(total, 1);
     assert_eq!(items[0].id, movie.id);
@@ -595,15 +652,22 @@ async fn title_rule_uses_substring_match() {
     let t = now_secs();
     let lib = seed_library(&pool, "Movies", LibraryType::Movie).await;
 
-    let matrix = seed_item(&pool, lib.id, "/movies/matrix.mkv", t).await;
-    seed_metadata(&pool, matrix.id, "The Matrix", Some(1999), None).await;
-    let other = seed_item(&pool, lib.id, "/movies/other.mkv", t).await;
-    seed_metadata(&pool, other.id, "Something Else", Some(2000), None).await;
+    let matrix = seed_item(&pool, lib.id.clone(), "/movies/matrix.mkv", t).await;
+    seed_metadata(&pool, matrix.id.clone(), "The Matrix", Some(1999), None).await;
+    let other = seed_item(&pool, lib.id.clone(), "/movies/other.mkv", t).await;
+    seed_metadata(&pool, other.id.clone(), "Something Else", Some(2000), None).await;
 
     let rules = [SmartPlaylistRule::Title {
         value: "atri".to_owned(),
     }];
-    let (items, total) = evaluate(&pool, &rules, owner.id, t, SmartPlaylistSort::AddedDesc).await;
+    let (items, total) = evaluate(
+        &pool,
+        &rules,
+        owner.id.clone(),
+        t,
+        SmartPlaylistSort::AddedDesc,
+    )
+    .await;
 
     assert_eq!(total, 1);
     assert_eq!(items[0].id, matrix.id);
@@ -615,12 +679,19 @@ async fn empty_rules_match_everything() {
     let owner = seed_owner(&pool).await;
     let t = now_secs();
     let lib = seed_library(&pool, "Movies", LibraryType::Movie).await;
-    let a = seed_item(&pool, lib.id, "/movies/a.mkv", t).await;
-    seed_metadata(&pool, a.id, "A", Some(2000), None).await;
-    let b = seed_item(&pool, lib.id, "/movies/b.mkv", t).await;
-    seed_metadata(&pool, b.id, "B", Some(2001), None).await;
+    let a = seed_item(&pool, lib.id.clone(), "/movies/a.mkv", t).await;
+    seed_metadata(&pool, a.id.clone(), "A", Some(2000), None).await;
+    let b = seed_item(&pool, lib.id.clone(), "/movies/b.mkv", t).await;
+    seed_metadata(&pool, b.id.clone(), "B", Some(2001), None).await;
 
-    let (items, total) = evaluate(&pool, &[], owner.id, t, SmartPlaylistSort::AddedDesc).await;
+    let (items, total) = evaluate(
+        &pool,
+        &[],
+        owner.id.clone(),
+        t,
+        SmartPlaylistSort::AddedDesc,
+    )
+    .await;
     assert_eq!(total, 2);
     assert_eq!(items.len(), 2);
 }
@@ -632,12 +703,19 @@ async fn rating_sort_orders_results() {
     let t = now_secs();
     let lib = seed_library(&pool, "Movies", LibraryType::Movie).await;
 
-    let meh = seed_item(&pool, lib.id, "/movies/meh.mkv", t).await;
-    seed_metadata(&pool, meh.id, "Meh", Some(2000), Some(5.0)).await;
-    let great = seed_item(&pool, lib.id, "/movies/great.mkv", t).await;
-    seed_metadata(&pool, great.id, "Great", Some(2001), Some(8.5)).await;
+    let meh = seed_item(&pool, lib.id.clone(), "/movies/meh.mkv", t).await;
+    seed_metadata(&pool, meh.id.clone(), "Meh", Some(2000), Some(5.0)).await;
+    let great = seed_item(&pool, lib.id.clone(), "/movies/great.mkv", t).await;
+    seed_metadata(&pool, great.id.clone(), "Great", Some(2001), Some(8.5)).await;
 
-    let (items, _) = evaluate(&pool, &[], owner.id, t, SmartPlaylistSort::RatingDesc).await;
+    let (items, _) = evaluate(
+        &pool,
+        &[],
+        owner.id.clone(),
+        t,
+        SmartPlaylistSort::RatingDesc,
+    )
+    .await;
     assert_eq!(
         items[0].id, great.id,
         "rating_desc puts the higher rating first"
@@ -682,17 +760,17 @@ async fn restriction_filter_excludes_restricted_items_from_evaluation() {
     let t = now_secs();
     let lib = seed_library(&pool, "Parental", LibraryType::Movie).await;
 
-    let allowed = seed_item(&pool, lib.id, "/movies/kid.mkv", t).await;
-    seed_metadata(&pool, allowed.id, "Kid", Some(2020), Some(7.0)).await;
-    let restricted = seed_item(&pool, lib.id, "/movies/scary.mkv", t).await;
-    seed_metadata(&pool, restricted.id, "Scary", Some(2021), Some(8.0)).await;
+    let allowed = seed_item(&pool, lib.id.clone(), "/movies/kid.mkv", t).await;
+    seed_metadata(&pool, allowed.id.clone(), "Kid", Some(2020), Some(7.0)).await;
+    let restricted = seed_item(&pool, lib.id.clone(), "/movies/scary.mkv", t).await;
+    seed_metadata(&pool, restricted.id.clone(), "Scary", Some(2021), Some(8.0)).await;
 
     // Give the restricted item an R rating (seed_metadata hardcodes None, so
     // update the stored rating directly).
     media_metadata::update(
         &pool,
         &crate::models::UpdateMediaMetadata {
-            media_item_id: restricted.id,
+            media_item_id: restricted.id.clone(),
             title: "Scary".to_owned(),
             year: Some(2021),
             runtime: Some(120),
@@ -721,7 +799,7 @@ async fn restriction_filter_excludes_restricted_items_from_evaluation() {
     let items = find_matching_items(&pool, &params, Some(&restriction))
         .await
         .expect("matching items");
-    let ids: Vec<ItemId> = items.iter().map(|i| i.id).collect();
+    let ids: Vec<ItemId> = items.iter().map(|i| i.id.clone()).collect();
     assert!(ids.contains(&allowed.id));
     assert!(
         !ids.contains(&restricted.id),

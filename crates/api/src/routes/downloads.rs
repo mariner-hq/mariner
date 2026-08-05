@@ -10,6 +10,7 @@
 //!   user filtered by an optional `device_id` query param.
 
 use crate::error::ApiError;
+use crate::error::ErrorBody;
 use crate::middleware::auth::AuthUser;
 use crate::routes::dto::DownloadResponse;
 use axum::body::Body;
@@ -17,6 +18,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::Response;
 use axum::{Json, Router};
+use mariner_core::domain::{DownloadId, ItemId};
 use mariner_core::services::stream::{ByteRange, ParseRangeResult, StreamService};
 use mariner_core::services::DownloadService;
 use serde::Deserialize;
@@ -68,22 +70,23 @@ struct ListDownloadsQuery {
     path = "/api/v1/items/{id}/download",
     tag = "downloads",
     params(
-        ("id" = i64, Path, description = "Media item ID"),
+        ("id" = String, Path, description = "Media item ID"),
     ),
     request_body = DownloadRequest,
     responses(
         (status = 200, description = "Download ready", body = DownloadResponse),
         (status = 404, description = "Item not found"),
+        (status = 422, description = "Invalid id", body = ErrorBody),
     )
 )]
 async fn request_download(
     State(service): State<DownloadService>,
     auth: AuthUser,
-    Path(id): Path<i64>,
+    Path(id): Path<String>,
     Json(body): Json<DownloadRequest>,
 ) -> Result<Json<DownloadResponse>, ApiError> {
     let download = service
-        .request_download(auth.user.id, id.into(), &body.device_id)
+        .request_download(auth.user.id, ItemId::parse_str(&id)?, &body.device_id)
         .await?;
 
     Ok(Json(DownloadResponse::from_download(&download)))
@@ -99,20 +102,23 @@ async fn request_download(
     path = "/api/v1/downloads/{id}/file",
     tag = "downloads",
     params(
-        ("id" = i64, Path, description = "Download record ID"),
+        ("id" = String, Path, description = "Download record ID"),
     ),
     responses(
         (status = 200, description = "Download file"),
         (status = 404, description = "Download not found or expired"),
+        (status = 422, description = "Invalid id", body = ErrorBody),
     )
 )]
 async fn serve_download(
     State(service): State<DownloadService>,
     auth: AuthUser,
-    Path(id): Path<i64>,
+    Path(id): Path<String>,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
-    let served = service.get_download(auth.user.id, id).await?;
+    let served = service
+        .get_download(auth.user.id, DownloadId::parse_str(&id)?)
+        .await?;
     serve_file(
         &served.file_path,
         &served.filename,
@@ -126,9 +132,11 @@ async fn serve_download(
 async fn serve_download_head(
     State(service): State<DownloadService>,
     auth: AuthUser,
-    Path(id): Path<i64>,
+    Path(id): Path<String>,
 ) -> Result<Response, ApiError> {
-    let served = service.get_download(auth.user.id, id).await?;
+    let served = service
+        .get_download(auth.user.id, DownloadId::parse_str(&id)?)
+        .await?;
 
     Ok(Response::builder()
         .status(StatusCode::OK)
@@ -149,19 +157,22 @@ async fn serve_download_head(
     path = "/api/v1/downloads/{id}",
     tag = "downloads",
     params(
-        ("id" = i64, Path, description = "Download record ID"),
+        ("id" = String, Path, description = "Download record ID"),
     ),
     responses(
         (status = 204, description = "Download deleted"),
         (status = 404, description = "Download not found"),
+        (status = 422, description = "Invalid id", body = ErrorBody),
     )
 )]
 async fn delete_download(
     State(service): State<DownloadService>,
     auth: AuthUser,
-    Path(id): Path<i64>,
+    Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
-    service.delete_download(auth.user.id, id).await?;
+    service
+        .delete_download(auth.user.id, DownloadId::parse_str(&id)?)
+        .await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -331,7 +342,7 @@ mod tests {
         user_id: mariner_core::UserId,
         item_id: mariner_core::ItemId,
         device_id: &str,
-    ) -> (i64, tempfile::TempDir) {
+    ) -> (mariner_core::DownloadId, tempfile::TempDir) {
         let t = now_secs();
         let dir = tempfile::tempdir().expect("tempdir for cached download");
         let dl_path = dir.path().join("cached.mp4");
@@ -339,6 +350,7 @@ mod tests {
 
         let dl = download::insert(
             pool,
+            DownloadId::new(),
             &NewDownload {
                 user_id,
                 media_item_id: item_id,
@@ -365,7 +377,7 @@ mod tests {
             .oneshot(
                 Request::builder()
                     .method("POST")
-                    .uri("/api/v1/items/99999/download")
+                    .uri("/api/v1/items/00000000-0000-4000-8000-000000000000/download")
                     .header("content-type", "application/json")
                     .header("cookie", format!("mariner_session={token}"))
                     .body(Body::from(r#"{"device_id":"phone-1"}"#))
@@ -412,7 +424,7 @@ mod tests {
             .expect("register admin");
         let token = state
             .auth_service
-            .create_session(user.id)
+            .create_session(user.id.clone())
             .await
             .expect("create session");
 
@@ -461,7 +473,7 @@ mod tests {
         let res = app
             .oneshot(
                 Request::builder()
-                    .uri("/api/v1/downloads/99999/file")
+                    .uri("/api/v1/downloads/00000000-0000-4000-8000-000000000000/file")
                     .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
@@ -529,7 +541,7 @@ mod tests {
             .expect("register admin");
         let token = state
             .auth_service
-            .create_session(user.id)
+            .create_session(user.id.clone())
             .await
             .expect("create session");
         let (dl_id, _dl_dir) = seed_download_row(&pool, user.id, item_id, "phone-1").await;
@@ -578,11 +590,11 @@ mod tests {
             .expect("register admin");
         let token = state
             .auth_service
-            .create_session(user.id)
+            .create_session(user.id.clone())
             .await
             .expect("create session");
 
-        seed_download_row(&pool, user.id, item_id, "phone-a").await;
+        seed_download_row(&pool, user.id.clone(), item_id.clone(), "phone-a").await;
         seed_download_row(&pool, user.id, item_id, "phone-b").await;
 
         let app = router().with_state(state);
@@ -617,11 +629,11 @@ mod tests {
             .expect("register admin");
         let token = state
             .auth_service
-            .create_session(user.id)
+            .create_session(user.id.clone())
             .await
             .expect("create session");
 
-        seed_download_row(&pool, user.id, item_id, "phone-a").await;
+        seed_download_row(&pool, user.id.clone(), item_id.clone(), "phone-a").await;
         seed_download_row(&pool, user.id, item_id, "tablet-x").await;
 
         let app = router().with_state(state);

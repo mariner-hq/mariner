@@ -105,7 +105,7 @@ async fn login(
         .verify_credentials(&req.username, &req.password)
         .await?;
 
-    let token = state.auth_service.create_session(user.id).await?;
+    let token = state.auth_service.create_session(user.id.clone()).await?;
 
     tracing::info!(user_id = %user.id, username = %user.username, "user logged in");
 
@@ -197,7 +197,7 @@ async fn register(
         .register_first_admin(&req.username, &req.password, req.display_name.as_deref())
         .await?;
 
-    let token = state.auth_service.create_session(user.id).await?;
+    let token = state.auth_service.create_session(user.id.clone()).await?;
 
     tracing::info!(user_id = %user.id, username = %user.username, "first admin registered");
 
@@ -405,7 +405,7 @@ async fn oidc_callback(
         ApiError::Model(mariner_core::models::ModelError::InvalidCredentials)
     })?;
 
-    let token = auth.create_session(result.user.id).await?;
+    let token = auth.create_session(result.user.id.clone()).await?;
 
     tracing::info!(
         user_id = %result.user.id,

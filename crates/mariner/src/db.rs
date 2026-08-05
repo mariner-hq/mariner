@@ -7,6 +7,7 @@ use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use sqlx::SqlitePool;
 use std::path::Path;
 use thiserror::Error;
+use tracing::warn;
 
 #[cfg(test)]
 use mariner_core::domain::{ArtistId, LibraryId};
@@ -60,12 +61,20 @@ pub async fn init_pool(path: &Path) -> Result<SqlitePool, DbError> {
 
 /// Apply all pending migrations from the embedded migrator.
 async fn run_migrations(pool: &SqlitePool) -> Result<(), DbError> {
-    MIGRATOR
-        .run(pool)
-        .await
-        .map_err(|e| DbError::MigrationError(e.into()))?;
-
-    Ok(())
+    match MIGRATOR.run(pool).await {
+        Ok(()) => Ok(()),
+        Err(e) => {
+            // Detect checksum mismatch from rewrites-in-place (MAR-UUID/ADR-030).
+            // Pre-alpha — no deployed DBs, so the guidance is to delete & recreate.
+            if let sqlx::migrate::MigrateError::VersionMismatch(_) = &e {
+                warn!(
+                    "migration checksum mismatch — the schema was rewritten in place \
+                     (MAR-UUID). Delete the database file and restart to recreate."
+                );
+            }
+            Err(DbError::MigrationError(e.into()))
+        }
+    }
 }
 
 /// Run migrations against an ephemeral in-memory database for testing.
@@ -93,7 +102,7 @@ mod tests {
         assert_eq!(count, 0, "fresh database should have zero libraries");
 
         // Verify MAR-017 tables were created and are queryable.
-        let shows = models::tv_show::find_by_library_id(&pool, LibraryId(999))
+        let shows = models::tv_show::find_by_library_id(&pool, LibraryId::new())
             .await
             .expect("tv_shows table exists and is queryable");
         assert!(shows.is_empty(), "no shows in fresh database");
@@ -104,7 +113,7 @@ mod tests {
             .expect("artists table exists and is queryable");
         assert!(artist.is_none(), "no artists in fresh database");
 
-        let albums = models::album::find_by_artist_id(&pool, ArtistId(9999))
+        let albums = models::album::find_by_artist_id(&pool, ArtistId::new())
             .await
             .expect("albums table exists and is queryable");
         assert!(albums.is_empty(), "no albums in fresh database");
@@ -224,7 +233,7 @@ mod tests {
         let _meta = models::media_metadata::insert(
             &pool,
             &models::NewMediaMetadata::builder()
-                .media_item_id(item.id)
+                .media_item_id(item.id.clone())
                 .title("Original Title".to_owned())
                 .year(Some(2020))
                 .runtime(Some(7200))
@@ -247,7 +256,7 @@ mod tests {
         let _override = models::metadata_override::insert(
             &pool,
             &models::NewMetadataOverride {
-                media_item_id: item.id,
+                media_item_id: item.id.clone(),
                 field_name: "title".to_owned(),
                 override_value: "Edited Title".to_owned(),
                 created_at: t,
@@ -258,7 +267,7 @@ mod tests {
         .expect("insert override");
 
         // Verify the original provider value is still intact.
-        let meta = models::media_metadata::find_by_media_item_id(&pool, item.id)
+        let meta = models::media_metadata::find_by_media_item_id(&pool, item.id.clone())
             .await
             .expect("query original metadata");
 
@@ -310,7 +319,7 @@ mod tests {
         let show = models::tv_show::insert(
             &pool,
             &models::NewTvShow {
-                library_id: lib.id,
+                library_id: lib.id.clone(),
                 title: "Test Show".to_owned(),
                 provider_id: Some("tmdb-tv-42".to_owned()),
                 provider: Some("tmdb".to_owned()),
@@ -320,13 +329,13 @@ mod tests {
         )
         .await
         .expect("insert show");
-        assert_eq!(show.library_id, lib.id);
+        assert_eq!(show.library_id, lib.id.clone());
 
         // Step 3: create two seasons under the show.
         let s1 = models::tv_season::insert(
             &pool,
             &models::NewTvSeason {
-                show_id: show.id,
+                show_id: show.id.clone(),
                 season_number: 1,
                 provider_id: None,
                 created_at: t,
@@ -339,7 +348,7 @@ mod tests {
         let s2 = models::tv_season::insert(
             &pool,
             &models::NewTvSeason {
-                show_id: show.id,
+                show_id: show.id.clone(),
                 season_number: 2,
                 provider_id: None,
                 created_at: t,
@@ -353,11 +362,11 @@ mod tests {
         let _ep1 = models::media_item::insert(
             &pool,
             &models::NewMediaItem::builder()
-                .library_id(lib.id)
+                .library_id(lib.id.clone())
                 .path("/tv/test_show/s01e01.mkv".to_owned())
                 .size(500_000_000)
                 .mtime(t)
-                .season_id(Some(s1.id))
+                .season_id(Some(s1.id.clone()))
                 .episode_number(Some(1))
                 .album_id(None)
                 .track_number(None)
@@ -372,11 +381,11 @@ mod tests {
         let _ep2 = models::media_item::insert(
             &pool,
             &models::NewMediaItem::builder()
-                .library_id(lib.id)
+                .library_id(lib.id.clone())
                 .path("/tv/test_show/s02e01.mkv".to_owned())
                 .size(500_000_000)
                 .mtime(t)
-                .season_id(Some(s2.id))
+                .season_id(Some(s2.id.clone()))
                 .episode_number(Some(1))
                 .album_id(None)
                 .track_number(None)
@@ -389,19 +398,19 @@ mod tests {
         .expect("insert s02e01");
 
         // Step 5: query episodes by show (crosses seasons, ordered).
-        let show_eps = models::media_item::find_by_show_id(&pool, show.id)
+        let show_eps = models::media_item::find_by_show_id(&pool, show.id.clone())
             .await
             .expect("find_by_show_id");
 
         assert_eq!(show_eps.len(), 2, "should find both episodes");
         // Ordered by season_number, then episode_number: s01e01, s02e01.
-        assert_eq!(show_eps[0].season_id, Some(s1.id));
+        assert_eq!(show_eps[0].season_id, Some(s1.id.clone()));
         assert_eq!(show_eps[0].episode_number, Some(1));
-        assert_eq!(show_eps[1].season_id, Some(s2.id));
+        assert_eq!(show_eps[1].season_id, Some(s2.id.clone()));
         assert_eq!(show_eps[1].episode_number, Some(1));
 
         // Step 6: verify seasons are queryable under the show.
-        let seasons = models::tv_season::find_by_show_id(&pool, show.id)
+        let seasons = models::tv_season::find_by_show_id(&pool, show.id.clone())
             .await
             .expect("find_by_show_id");
         assert_eq!(seasons.len(), 2);

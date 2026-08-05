@@ -32,7 +32,7 @@ pub fn router() -> Router<crate::AppState> {
 #[utoipa::path(
     post,
     path = "/api/v1/items/{id}/enrich",
-    params(("id" = i64, Path, description = "Media item id")),
+    params(("id" = String, Path, description = "Media item id")),
     responses(
         (status = 204, description = "Item enriched"),
         (status = 404, description = "Item not found", body = ErrorBody),
@@ -46,7 +46,7 @@ pub fn router() -> Router<crate::AppState> {
 pub async fn enrich_item(
     State(service): State<Option<EnrichmentService>>,
     auth: AuthUser,
-    Path(id): Path<i64>,
+    Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
     let service = service.ok_or_else(|| {
         ApiError::ServiceUnavailable("no metadata providers configured on this server".to_owned())
@@ -57,7 +57,7 @@ pub async fn enrich_item(
         auth.pin_override_active,
     );
     service
-        .enrich_item(ItemId(id), restriction.as_ref())
+        .enrich_item(ItemId::parse_str(&id)?, restriction.as_ref())
         .await
         .map_err(|e| ApiError::from(ServiceError::from(e)))?;
     Ok(StatusCode::NO_CONTENT)

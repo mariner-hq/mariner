@@ -52,14 +52,14 @@ pub async fn set_libraries(
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
 
     sqlx::query("DELETE FROM user_libraries WHERE user_id = ?1")
-        .bind(user_id)
+        .bind(user_id.clone())
         .execute(&mut *tx)
         .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
 
-    for &lib_id in library_ids {
+    for lib_id in library_ids {
         sqlx::query("INSERT OR IGNORE INTO user_libraries (user_id, library_id) VALUES (?1, ?2)")
-            .bind(user_id)
+            .bind(user_id.clone())
             .bind(lib_id)
             .execute(&mut *tx)
             .await

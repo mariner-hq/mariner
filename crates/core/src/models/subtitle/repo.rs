@@ -1,5 +1,5 @@
 use super::model::{NewSubtitle, Subtitle};
-use crate::domain::ItemId;
+use crate::domain::{ItemId, SubtitleId};
 use crate::models::error::ModelError;
 use sqlx::{Executor, Sqlite};
 
@@ -24,11 +24,12 @@ pub async fn insert_or_ignore(
 ) -> Result<(), ModelError> {
     sqlx::query(
         "INSERT OR IGNORE INTO subtitles \
-             (media_item_id, language, format, source, forced, is_default, \
+             (id, media_item_id, language, format, source, forced, is_default, \
               track_index, file_path, converted_path, created_at, updated_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
     )
-    .bind(new.media_item_id)
+    .bind(SubtitleId::new())
+    .bind(&new.media_item_id)
     .bind(&new.language)
     .bind(&new.format)
     .bind(new.source.as_str())
@@ -69,7 +70,7 @@ pub async fn find_by_media_item_id(
 /// different item must not be servable via another item's URL.
 pub async fn find_by_id_and_item(
     pool: &sqlx::SqlitePool,
-    track_id: i64,
+    track_id: SubtitleId,
     media_item_id: ItemId,
 ) -> Result<Option<Subtitle>, ModelError> {
     sqlx::query_as::<_, Subtitle>(
@@ -89,7 +90,7 @@ pub async fn find_by_id_and_item(
 /// in this row so later requests skip extraction).
 pub async fn mark_extracted(
     pool: &sqlx::SqlitePool,
-    track_id: i64,
+    track_id: SubtitleId,
     file_path: &str,
 ) -> Result<(), ModelError> {
     sqlx::query("UPDATE subtitles SET file_path = ?1, updated_at = ?2 WHERE id = ?3")
@@ -107,7 +108,7 @@ pub async fn mark_extracted(
 /// so later requests skip conversion).
 pub async fn mark_converted(
     pool: &sqlx::SqlitePool,
-    track_id: i64,
+    track_id: SubtitleId,
     converted_path: &str,
 ) -> Result<(), ModelError> {
     sqlx::query("UPDATE subtitles SET converted_path = ?1, updated_at = ?2 WHERE id = ?3")

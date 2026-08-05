@@ -1,4 +1,4 @@
-use crate::domain::ItemId;
+use crate::domain::{ItemId, MediaMetadataId};
 use crate::models::error::ModelError;
 
 /// Provider-sourced metadata for a media item.
@@ -10,7 +10,7 @@ use crate::models::error::ModelError;
 /// canonical construction path and rejects an empty title.
 #[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
 pub struct MediaMetadata {
-    pub id: i64,
+    pub id: MediaMetadataId,
     pub media_item_id: ItemId,
     pub title: String,
     pub year: Option<i64>,
@@ -45,7 +45,7 @@ impl MediaMetadata {
 /// optional fields default to `None`. `title` must not be empty.
 #[derive(Debug, Clone, Default)]
 pub struct MediaMetadataBuilder {
-    id: Option<i64>,
+    id: Option<MediaMetadataId>,
     media_item_id: Option<ItemId>,
     title: Option<String>,
     year: Option<i64>,
@@ -64,7 +64,7 @@ pub struct MediaMetadataBuilder {
 }
 
 impl MediaMetadataBuilder {
-    pub fn id(mut self, value: i64) -> Self {
+    pub fn id(mut self, value: MediaMetadataId) -> Self {
         self.id = Some(value);
         self
     }
@@ -199,7 +199,7 @@ impl NewMediaMetadata {
 
     // Accessors used by the repository layer when binding INSERT parameters.
     pub(crate) fn media_item_id(&self) -> ItemId {
-        self.media_item_id
+        self.media_item_id.clone()
     }
     pub(crate) fn title(&self) -> &str {
         &self.title

@@ -75,7 +75,7 @@ async fn store_and_find_trickplay_data() {
     let result = sample_result();
     let mtime = 1234567890;
 
-    let stored = repo::store_trickplay_data(&pool, item, &result, mtime)
+    let stored = repo::store_trickplay_data(&pool, item.clone(), &result, mtime)
         .await
         .expect("store");
     assert_eq!(stored.media_item_id, item);
@@ -92,7 +92,7 @@ async fn store_and_find_trickplay_data() {
 #[tokio::test]
 async fn find_missing_returns_none() {
     let pool = test_pool().await;
-    let missing = ItemId::from(99999i64);
+    let missing = ItemId::new();
     let found = repo::find_optional_by_media_item_id(&pool, missing)
         .await
         .expect("find");
@@ -102,7 +102,7 @@ async fn find_missing_returns_none() {
 #[tokio::test]
 async fn find_by_id_returns_not_found_error() {
     let pool = test_pool().await;
-    let missing = ItemId::from(99999i64);
+    let missing = ItemId::new();
     let err = repo::find_by_media_item_id(&pool, missing)
         .await
         .expect_err("should be not found");
@@ -125,7 +125,7 @@ async fn re_generation_upserts() {
         sprite_path: "v1.jpg".into(),
         manifest_json: r#"[]"#.into(),
     };
-    let stored1 = repo::store_trickplay_data(&pool, item, &first, 100)
+    let stored1 = repo::store_trickplay_data(&pool, item.clone(), &first, 100)
         .await
         .expect("first store");
     assert_eq!(stored1.frame_count, 50);
@@ -140,7 +140,7 @@ async fn re_generation_upserts() {
         sprite_path: "v2.jpg".into(),
         manifest_json: r#"[{"t":0,"x":0,"y":0}]"#.into(),
     };
-    let stored2 = repo::store_trickplay_data(&pool, item, &second, 200)
+    let stored2 = repo::store_trickplay_data(&pool, item.clone(), &second, 200)
         .await
         .expect("second store");
 
@@ -164,7 +164,7 @@ async fn store_preserves_source_mtime() {
     let item = insert_test_item(&pool, lib.id, "/v/test.mkv").await;
 
     let mtime = 9876543210i64;
-    let stored = repo::store_trickplay_data(&pool, item, &sample_result(), mtime)
+    let stored = repo::store_trickplay_data(&pool, item.clone(), &sample_result(), mtime)
         .await
         .expect("store");
     assert_eq!(stored.source_mtime, mtime);
@@ -180,16 +180,16 @@ async fn deleting_media_item_cascades_trickplay_data() {
     let lib = insert_test_library(&pool).await;
     let item = insert_test_item(&pool, lib.id, "/v/test.mkv").await;
 
-    repo::store_trickplay_data(&pool, item, &sample_result(), 100)
+    repo::store_trickplay_data(&pool, item.clone(), &sample_result(), 100)
         .await
         .expect("store");
 
-    media_item::delete(&pool, item)
+    media_item::delete(&pool, item.clone())
         .await
         .expect("delete media item");
 
     assert!(
-        repo::find_optional_by_media_item_id(&pool, item)
+        repo::find_optional_by_media_item_id(&pool, item.clone())
             .await
             .expect("find")
             .is_none(),

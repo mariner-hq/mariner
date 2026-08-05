@@ -1,4 +1,5 @@
 use crate::models::error::ModelError;
+use uuid::Uuid;
 
 use super::*;
 use crate::domain::ArtistId;
@@ -29,9 +30,11 @@ async fn insert_and_query_artist() {
 
     assert_eq!(artist.name, "Radiohead");
     assert_eq!(artist.provider_id.as_deref(), Some("mb-123"));
-    assert!(artist.id > ArtistId(0));
+    assert!(Uuid::parse_str(artist.id.as_str()).is_ok());
 
-    let found = find_by_id(&pool, artist.id).await.expect("find_by_id");
+    let found = find_by_id(&pool, artist.id.clone())
+        .await
+        .expect("find_by_id");
     assert_eq!(found.id, artist.id);
     assert_eq!(found.name, "Radiohead");
 }
@@ -40,12 +43,13 @@ async fn insert_and_query_artist() {
 async fn find_by_id_returns_not_found_for_nonexistent_id() {
     let pool = test_support::test_pool().await;
 
-    let err = find_by_id(&pool, ArtistId(9999))
+    let missing = ArtistId::new();
+    let err = find_by_id(&pool, missing.clone())
         .await
         .expect_err("should fail");
     assert!(
-        matches!(&err, ModelError::ArtistNotFound(id) if id == "9999"),
-        "expected ArtistNotFound(\"9999\"), got: {err}"
+        matches!(&err, ModelError::ArtistNotFound(id) if id == &missing.to_string()),
+        "expected ArtistNotFound, got: {err}"
     );
 }
 
@@ -102,7 +106,7 @@ async fn delete_artist_succeeds_when_no_albums() {
     .await
     .expect("insert artist");
 
-    delete(&pool, artist.id)
+    delete(&pool, artist.id.clone())
         .await
         .expect("delete should succeed");
 
@@ -115,7 +119,7 @@ async fn delete_artist_succeeds_when_no_albums() {
 #[tokio::test]
 async fn delete_nonexistent_artist_is_noop() {
     let pool = test_support::test_pool().await;
-    delete(&pool, ArtistId(9999))
+    delete(&pool, ArtistId::new())
         .await
         .expect("delete of missing id should be Ok");
 }
@@ -143,7 +147,7 @@ async fn delete_artist_with_albums_fails() {
     let _album = crate::models::album::insert_via_pool(
         &pool,
         &crate::models::NewAlbum::builder()
-            .artist_id(artist.id)
+            .artist_id(artist.id.clone())
             .title("Dummy")
             .year(Some(1994))
             .provider_id(None)
@@ -156,7 +160,7 @@ async fn delete_artist_with_albums_fails() {
     .expect("insert album");
 
     // Attempt to delete the artist — should fail with FK constraint.
-    let err = delete(&pool, artist.id)
+    let err = delete(&pool, artist.id.clone())
         .await
         .expect_err("delete should fail");
 

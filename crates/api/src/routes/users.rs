@@ -6,6 +6,7 @@
 //! for all users.
 
 use crate::error::ApiError;
+use crate::error::ErrorBody;
 use crate::middleware::AuthUser;
 use crate::routes::dto;
 use axum::extract::{Path, State};
@@ -62,7 +63,7 @@ pub(crate) struct UpdateUserRequest {
 
 #[derive(Debug, Deserialize, ToSchema)]
 pub(crate) struct SetLibrariesRequest {
-    library_ids: Vec<i64>,
+    library_ids: Vec<String>,
 }
 
 // ── Helpers ────────────────────────────────────────────────────────────────
@@ -144,6 +145,7 @@ async fn create_user(
         (status = 401, description = "Authentication required"),
         (status = 403, description = "Not authorized to view this user"),
         (status = 404, description = "User not found"),
+        (status = 422, description = "Invalid id", body = ErrorBody),
         (status = 500, description = "Internal server error"),
     ),
     tag = "users"
@@ -151,9 +153,9 @@ async fn create_user(
 async fn get_user(
     State(state): State<crate::AppState>,
     auth: AuthUser,
-    Path(id): Path<i64>,
+    Path(id): Path<String>,
 ) -> Result<Json<dto::UserResponse>, ApiError> {
-    let target_id = UserId::from(id);
+    let target_id = UserId::parse_str(&id)?;
 
     // Allow admins to see any user, and users to see themselves.
     if !auth.is_admin() && auth.id() != target_id {
@@ -184,16 +186,16 @@ async fn get_user(
 async fn update_user(
     State(state): State<crate::AppState>,
     auth: AuthUser,
-    Path(id): Path<i64>,
+    Path(id): Path<String>,
     Json(req): Json<UpdateUserRequest>,
 ) -> Result<Json<dto::UserResponse>, ApiError> {
     require_admin(&auth)?;
 
-    let target_id = UserId::from(id);
+    let target_id = UserId::parse_str(&id)?;
     let user = state
         .user_service
         .update_user(
-            target_id,
+            target_id.clone(),
             req.display_name.as_deref(),
             req.is_admin,
             req.max_content_rating.as_deref(),
@@ -219,6 +221,7 @@ async fn update_user(
         (status = 401, description = "Authentication required"),
         (status = 403, description = "Admin only"),
         (status = 404, description = "User not found"),
+        (status = 422, description = "Invalid id", body = ErrorBody),
         (status = 500, description = "Internal server error"),
     ),
     tag = "users"
@@ -226,16 +229,19 @@ async fn update_user(
 async fn delete_user(
     State(state): State<crate::AppState>,
     auth: AuthUser,
-    Path(id): Path<i64>,
+    Path(id): Path<String>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     require_admin(&auth)?;
 
-    let target_id = UserId::from(id);
+    let target_id = UserId::parse_str(&id)?;
 
     // Clean up sessions first (library grants cascade via FK).
-    state.auth_service.destroy_user_sessions(target_id).await?;
+    state
+        .auth_service
+        .destroy_user_sessions(target_id.clone())
+        .await?;
 
-    state.user_service.delete_user(target_id).await?;
+    state.user_service.delete_user(target_id.clone()).await?;
 
     tracing::info!(
         deleted_by = %auth.id(),
@@ -251,10 +257,11 @@ async fn delete_user(
     get,
     path = "/api/v1/users/{id}/libraries",
     responses(
-        (status = 200, description = "Library access list", body = Vec<i64>),
+        (status = 200, description = "Library access list", body = Vec<String>),
         (status = 401, description = "Authentication required"),
         (status = 403, description = "Not authorized"),
         (status = 404, description = "User not found"),
+        (status = 422, description = "Invalid id", body = ErrorBody),
         (status = 500, description = "Internal server error"),
     ),
     tag = "users"
@@ -262,18 +269,18 @@ async fn delete_user(
 async fn get_user_libraries(
     State(state): State<crate::AppState>,
     auth: AuthUser,
-    Path(id): Path<i64>,
-) -> Result<Json<Vec<i64>>, ApiError> {
-    let target_id = UserId::from(id);
+    Path(id): Path<String>,
+) -> Result<Json<Vec<String>>, ApiError> {
+    let target_id = UserId::parse_str(&id)?;
 
     if !auth.is_admin() && auth.id() != target_id {
         return Err(ApiError::Model(ModelError::InsufficientPermissions));
     }
 
-    let _user = state.user_service.find_by_id(target_id).await?;
+    let _user = state.user_service.find_by_id(target_id.clone()).await?;
 
     let libs = state.user_service.user_libraries(target_id).await?;
-    Ok(Json(libs.into_iter().map(|l| l.as_i64()).collect()))
+    Ok(Json(libs.into_iter().map(|l| l.to_string()).collect()))
 }
 
 /// Replace a user's library access list. Admin only.
@@ -285,6 +292,7 @@ async fn get_user_libraries(
         (status = 401, description = "Authentication required"),
         (status = 403, description = "Admin only"),
         (status = 404, description = "User not found"),
+        (status = 422, description = "Invalid id", body = ErrorBody),
         (status = 500, description = "Internal server error"),
     ),
     tag = "users"
@@ -292,13 +300,17 @@ async fn get_user_libraries(
 async fn set_user_libraries(
     State(state): State<crate::AppState>,
     auth: AuthUser,
-    Path(id): Path<i64>,
+    Path(id): Path<String>,
     Json(req): Json<SetLibrariesRequest>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     require_admin(&auth)?;
 
-    let target_id = UserId::from(id);
-    let lib_ids: Vec<LibraryId> = req.library_ids.into_iter().map(LibraryId::from).collect();
+    let target_id = UserId::parse_str(&id)?;
+    let lib_ids: Vec<LibraryId> = req
+        .library_ids
+        .into_iter()
+        .map(|s| LibraryId::parse_str(&s))
+        .collect::<Result<Vec<_>, _>>()?;
 
     state
         .user_service

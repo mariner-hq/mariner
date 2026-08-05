@@ -92,12 +92,12 @@ async fn store_probe_result_populates_all_three_tables() {
     let lib = insert_test_library(&pool).await;
     let item_id = insert_test_item(&pool, lib.id, "/media/movie.mkv").await;
 
-    let info = store_probe_result(&pool, item_id, &movie_probe())
+    let info = store_probe_result(&pool, item_id.clone(), &movie_probe())
         .await
         .expect("store probe result");
 
     // Summary row.
-    let stored = find_optional_by_media_item_id(&pool, item_id)
+    let stored = find_optional_by_media_item_id(&pool, item_id.clone())
         .await
         .expect("find summary")
         .expect("summary row exists");
@@ -111,7 +111,7 @@ async fn store_probe_result_populates_all_three_tables() {
     assert_eq!(stored.created_at, info.created_at);
 
     // Both audio tracks stored, ordered by track index.
-    let audio = find_audio_tracks_by_media_item_id(&pool, item_id)
+    let audio = find_audio_tracks_by_media_item_id(&pool, item_id.clone())
         .await
         .expect("find audio tracks");
     assert_eq!(audio.len(), 2);
@@ -156,11 +156,11 @@ async fn audio_only_file_round_trips_null_video_fields() {
         }],
         subtitle_tracks: vec![],
     };
-    store_probe_result(&pool, item_id, &probed)
+    store_probe_result(&pool, item_id.clone(), &probed)
         .await
         .expect("store probe result");
 
-    let stored = find_optional_by_media_item_id(&pool, item_id)
+    let stored = find_optional_by_media_item_id(&pool, item_id.clone())
         .await
         .expect("find summary")
         .expect("summary row exists");
@@ -170,7 +170,7 @@ async fn audio_only_file_round_trips_null_video_fields() {
     assert_eq!(stored.resolution_height, None);
     assert_eq!(stored.duration_seconds, Some(214.5));
 
-    let audio = find_audio_tracks_by_media_item_id(&pool, item_id)
+    let audio = find_audio_tracks_by_media_item_id(&pool, item_id.clone())
         .await
         .expect("find audio tracks");
     assert_eq!(audio.len(), 1);
@@ -187,7 +187,7 @@ async fn reprobing_updates_instead_of_duplicating_rows() {
     let lib = insert_test_library(&pool).await;
     let item_id = insert_test_item(&pool, lib.id, "/media/movie.mkv").await;
 
-    let first = store_probe_result(&pool, item_id, &movie_probe())
+    let first = store_probe_result(&pool, item_id.clone(), &movie_probe())
         .await
         .expect("first store");
     let first_created_at = first.created_at;
@@ -208,12 +208,12 @@ async fn reprobing_updates_instead_of_duplicating_rows() {
         }],
         subtitle_tracks: vec![],
     };
-    let second = store_probe_result(&pool, item_id, &second_probe)
+    let second = store_probe_result(&pool, item_id.clone(), &second_probe)
         .await
         .expect("second store");
 
     // Exactly one summary row: upserted in place, original created_at preserved.
-    let stored = find_optional_by_media_item_id(&pool, item_id)
+    let stored = find_optional_by_media_item_id(&pool, item_id.clone())
         .await
         .expect("find summary")
         .expect("summary row exists");
@@ -227,7 +227,7 @@ async fn reprobing_updates_instead_of_duplicating_rows() {
     assert_eq!(stored.updated_at, second.updated_at);
 
     // Track rows replaced, not appended: one audio track, no subtitles.
-    let audio = find_audio_tracks_by_media_item_id(&pool, item_id)
+    let audio = find_audio_tracks_by_media_item_id(&pool, item_id.clone())
         .await
         .expect("find audio tracks");
     assert_eq!(audio.len(), 1, "stale audio tracks must be replaced");
@@ -247,7 +247,7 @@ async fn find_optional_returns_none_for_unprobed_item() {
     let lib = insert_test_library(&pool).await;
     let item_id = insert_test_item(&pool, lib.id, "/media/never-probed.mkv").await;
 
-    let stored = find_optional_by_media_item_id(&pool, item_id)
+    let stored = find_optional_by_media_item_id(&pool, item_id.clone())
         .await
         .expect("find summary");
     assert!(stored.is_none(), "unprobed item must have no summary row");
@@ -270,11 +270,11 @@ async fn empty_probe_stores_summary_with_no_tracks() {
         audio_tracks: vec![],
         subtitle_tracks: vec![],
     };
-    store_probe_result(&pool, item_id, &probed)
+    store_probe_result(&pool, item_id.clone(), &probed)
         .await
         .expect("store probe result");
 
-    let stored = find_optional_by_media_item_id(&pool, item_id)
+    let stored = find_optional_by_media_item_id(&pool, item_id.clone())
         .await
         .expect("find summary")
         .expect("summary row exists");
@@ -282,7 +282,7 @@ async fn empty_probe_stores_summary_with_no_tracks() {
     assert_eq!(stored.audio_codec, None);
 
     assert!(
-        find_audio_tracks_by_media_item_id(&pool, item_id)
+        find_audio_tracks_by_media_item_id(&pool, item_id.clone())
             .await
             .expect("find audio tracks")
             .is_empty(),
@@ -307,23 +307,23 @@ async fn deleting_media_item_cascades_technical_info_and_tracks() {
     let lib = insert_test_library(&pool).await;
     let item_id = insert_test_item(&pool, lib.id, "/media/movie.mkv").await;
 
-    store_probe_result(&pool, item_id, &movie_probe())
+    store_probe_result(&pool, item_id.clone(), &movie_probe())
         .await
         .expect("store probe result");
 
-    media_item::delete(&pool, item_id)
+    media_item::delete(&pool, item_id.clone())
         .await
         .expect("delete media item");
 
     assert!(
-        find_optional_by_media_item_id(&pool, item_id)
+        find_optional_by_media_item_id(&pool, item_id.clone())
             .await
             .expect("find summary")
             .is_none(),
         "summary row must be cascade-deleted"
     );
     assert!(
-        find_audio_tracks_by_media_item_id(&pool, item_id)
+        find_audio_tracks_by_media_item_id(&pool, item_id.clone())
             .await
             .expect("find audio tracks")
             .is_empty(),
@@ -362,11 +362,11 @@ async fn probe_and_store_end_to_end_with_mocked_ffprobe() {
         .await
         .expect("probe with mocked ffprobe");
 
-    store_probe_result(&pool, item_id, &probed)
+    store_probe_result(&pool, item_id.clone(), &probed)
         .await
         .expect("store probe result");
 
-    let stored = find_optional_by_media_item_id(&pool, item_id)
+    let stored = find_optional_by_media_item_id(&pool, item_id.clone())
         .await
         .expect("find summary")
         .expect("summary row exists");
@@ -377,7 +377,7 @@ async fn probe_and_store_end_to_end_with_mocked_ffprobe() {
     assert_eq!(stored.resolution_height, Some(1080));
     assert_eq!(stored.duration_seconds, Some(123.456));
 
-    let audio = find_audio_tracks_by_media_item_id(&pool, item_id)
+    let audio = find_audio_tracks_by_media_item_id(&pool, item_id.clone())
         .await
         .expect("find audio tracks");
     assert_eq!(audio.len(), 1);

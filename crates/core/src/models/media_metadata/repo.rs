@@ -1,5 +1,5 @@
 use super::model::{MediaMetadata, NewMediaMetadata, UpdateMediaMetadata, UpsertMetadata};
-use crate::domain::ItemId;
+use crate::domain::{ItemId, MediaMetadataId};
 use crate::models::error::ModelError;
 use crate::parental::ContentRestriction;
 use sqlx::{QueryBuilder, Sqlite, SqlitePool};
@@ -62,16 +62,18 @@ pub async fn insert(
     pool: &SqlitePool,
     new: &NewMediaMetadata,
 ) -> Result<MediaMetadata, ModelError> {
+    let id = MediaMetadataId::new();
     sqlx::query_as::<_, MediaMetadata>(
         "INSERT INTO media_metadata \
-             (media_item_id, title, year, runtime, overview, poster_url, \
+             (id, media_item_id, title, year, runtime, overview, poster_url, \
               provider_id, provider, release_date, vote_average, vote_count, \
               content_rating, needs_review, created_at, updated_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16) \
              RETURNING id, media_item_id, title, year, runtime, overview, poster_url, \
                        provider_id, provider, release_date, vote_average, vote_count, \
                        content_rating, needs_review, created_at, updated_at",
     )
+    .bind(id)
     .bind(new.media_item_id())
     .bind(new.title())
     .bind(new.year())
@@ -103,7 +105,7 @@ pub async fn find_by_media_item_id(
                     content_rating, needs_review, created_at, updated_at \
              FROM media_metadata WHERE media_item_id = ?1",
     )
-    .bind(media_item_id)
+    .bind(media_item_id.clone())
     .fetch_optional(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))?
@@ -138,7 +140,7 @@ pub async fn update(
     .bind(&fields.content_rating)
     .bind(fields.needs_review)
     .bind(now)
-    .bind(fields.media_item_id)
+    .bind(fields.media_item_id.clone())
     .execute(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
@@ -149,7 +151,7 @@ pub async fn update(
         ));
     }
 
-    find_by_media_item_id(pool, fields.media_item_id).await
+    find_by_media_item_id(pool, fields.media_item_id.clone()).await
 }
 
 /// Upsert provider-sourced metadata for a media item.
@@ -172,12 +174,13 @@ pub async fn upsert_from_provider(
 ) -> Result<MediaMetadata, ModelError> {
     let now = crate::util::now_secs()?;
 
+    let id = MediaMetadataId::new();
     sqlx::query_as::<_, MediaMetadata>(
         "INSERT INTO media_metadata \
-             (media_item_id, title, year, runtime, overview, poster_url, \
+             (id, media_item_id, title, year, runtime, overview, poster_url, \
               provider_id, provider, release_date, vote_average, vote_count, \
               content_rating, needs_review, created_at, updated_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16) \
              ON CONFLICT(media_item_id) DO UPDATE SET \
              title = excluded.title, \
              year = excluded.year, \
@@ -196,6 +199,7 @@ pub async fn upsert_from_provider(
                        provider_id, provider, release_date, vote_average, vote_count, \
                        content_rating, needs_review, created_at, updated_at",
     )
+    .bind(id)
     .bind(params.media_item_id)
     .bind(&params.metadata.title)
     .bind(params.metadata.year)
@@ -255,7 +259,7 @@ pub async fn find_by_media_item_ids(
     );
     let mut separated = builder.separated(", ");
     for id in ids {
-        separated.push_bind(*id);
+        separated.push_bind(id.clone());
     }
     separated.push_unseparated(")");
 

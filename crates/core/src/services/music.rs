@@ -38,7 +38,7 @@ impl MusicService {
     /// List all artists, ordered by name, each with its album count.
     pub async fn list_artists(&self) -> Result<Vec<ArtistWithCount>, ServiceError> {
         let artists = artist::find_all(&self.pool).await?;
-        let ids: Vec<ArtistId> = artists.iter().map(|a| a.id).collect();
+        let ids: Vec<ArtistId> = artists.iter().map(|a| a.id.clone()).collect();
         let counts = album::counts_by_artist_ids(&self.pool, &ids).await?;
 
         Ok(artists
@@ -54,7 +54,7 @@ impl MusicService {
     ///
     /// Returns `ModelError::ArtistNotFound` for a nonexistent artist.
     pub async fn get_artist(&self, id: ArtistId) -> Result<(Artist, Vec<Album>), ServiceError> {
-        let artist = artist::find_by_id(&self.pool, id).await?;
+        let artist = artist::find_by_id(&self.pool, id.clone()).await?;
         let albums = album::find_by_artist_id(&self.pool, id).await?;
         Ok((artist, albums))
     }
@@ -70,8 +70,9 @@ impl MusicService {
         limit: i64,
         restriction: Option<&ContentRestriction>,
     ) -> Result<PaginatedItemsResult, ServiceError> {
-        artist::find_by_id(&self.pool, artist_id).await?;
-        let total = media_item::count_by_artist_id(&self.pool, artist_id, restriction).await?;
+        artist::find_by_id(&self.pool, artist_id.clone()).await?;
+        let total =
+            media_item::count_by_artist_id(&self.pool, artist_id.clone(), restriction).await?;
         let items = media_item::find_by_artist_id_paginated(
             &self.pool,
             &FindByArtistIdPaginated {
@@ -96,7 +97,7 @@ impl MusicService {
     /// Returns `ModelError::AlbumNotFound` for a nonexistent album.
     pub async fn get_album(&self, id: AlbumId) -> Result<(Album, Artist), ServiceError> {
         let album = album::find_by_id(&self.pool, id).await?;
-        let artist = artist::find_by_id(&self.pool, album.artist_id).await?;
+        let artist = artist::find_by_id(&self.pool, album.artist_id.clone()).await?;
         Ok((album, artist))
     }
 
@@ -110,8 +111,9 @@ impl MusicService {
         limit: i64,
         restriction: Option<&ContentRestriction>,
     ) -> Result<PaginatedItemsResult, ServiceError> {
-        album::find_by_id(&self.pool, album_id).await?;
-        let total = media_item::count_by_album_id(&self.pool, album_id, restriction).await?;
+        album::find_by_id(&self.pool, album_id.clone()).await?;
+        let total =
+            media_item::count_by_album_id(&self.pool, album_id.clone(), restriction).await?;
         let items = media_item::find_by_album_id_paginated(
             &self.pool,
             &FindByAlbumIdPaginated {

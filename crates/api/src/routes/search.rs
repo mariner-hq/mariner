@@ -137,7 +137,7 @@ mod tests {
         media_metadata::insert(
             pool,
             &NewMediaMetadata::builder()
-                .media_item_id(item.id)
+                .media_item_id(item.id.clone())
                 .title(title.to_owned())
                 .year(year)
                 .runtime(Some(120))
@@ -182,7 +182,7 @@ mod tests {
         let lib = seed_movie_library(&pool).await;
         seed_item_in_library(
             &pool,
-            lib.id,
+            lib.id.clone(),
             "Inception",
             Some(2010),
             "/movies/inception.mkv",
@@ -190,7 +190,7 @@ mod tests {
         .await;
         seed_item_in_library(
             &pool,
-            lib.id,
+            lib.id.clone(),
             "Interstellar",
             Some(2014),
             "/movies/interstellar.mkv",
@@ -198,7 +198,7 @@ mod tests {
         .await;
         seed_item_in_library(
             &pool,
-            lib.id,
+            lib.id.clone(),
             "The Dark Knight",
             Some(2008),
             "/movies/dark_knight.mkv",
@@ -513,7 +513,7 @@ mod tests {
         let lib = seed_movie_library(&pool).await;
         seed_item_in_library(
             &pool,
-            lib.id,
+            lib.id.clone(),
             "The Matrix",
             Some(1999),
             "/movies/matrix.mkv",
@@ -521,7 +521,7 @@ mod tests {
         .await;
         seed_item_in_library(
             &pool,
-            lib.id,
+            lib.id.clone(),
             "The Dark Knight",
             Some(2008),
             "/movies/dark_knight.mkv",
@@ -663,7 +663,7 @@ mod tests {
         media_metadata::insert(
             &pool,
             &NewMediaMetadata::builder()
-                .media_item_id(item.id)
+                .media_item_id(item.id.clone())
                 .title("Inception".to_owned())
                 .year(Some(2010))
                 .runtime(Some(148))
@@ -712,7 +712,7 @@ mod tests {
         let result = &body["items"][0];
 
         // Item fields
-        assert_eq!(result["id"], item.id.as_i64());
+        assert_eq!(result["id"], item.id.to_string());
         assert_eq!(result["path"], "/movies/inception.mkv");
         assert_eq!(result["size"], 2_000_000_000);
 

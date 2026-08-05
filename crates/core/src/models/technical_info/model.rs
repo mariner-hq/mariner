@@ -6,7 +6,7 @@
 //! pipeline (MAR-024) via `repo::store_probe_result` — never inline during
 //! scanning.
 
-use crate::domain::ItemId;
+use crate::domain::{ItemId, MediaAudioTrackId, MediaSubtitleTrackId, MediaTechnicalInfoId};
 
 /// The summary technical row for a media item — 1:1 with `media_items`.
 ///
@@ -15,7 +15,7 @@ use crate::domain::ItemId;
 /// legitimately omit fields for unusual files.
 #[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
 pub struct MediaTechnicalInfo {
-    pub id: i64,
+    pub id: MediaTechnicalInfoId,
     pub media_item_id: ItemId,
     /// Container format as reported by ffprobe's `format.format_name`.
     pub container: Option<String>,
@@ -36,7 +36,7 @@ pub struct MediaTechnicalInfo {
 /// One probed audio stream for a media item.
 #[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
 pub struct MediaAudioTrack {
-    pub id: i64,
+    pub id: MediaAudioTrackId,
     pub media_item_id: ItemId,
     /// The stream index as reported by ffprobe (unique per file).
     pub track_index: i64,
@@ -53,7 +53,7 @@ pub struct MediaAudioTrack {
 /// One probed subtitle stream for a media item.
 #[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
 pub struct MediaSubtitleTrack {
-    pub id: i64,
+    pub id: MediaSubtitleTrackId,
     pub media_item_id: ItemId,
     /// The stream index as reported by ffprobe (unique per file).
     pub track_index: i64,

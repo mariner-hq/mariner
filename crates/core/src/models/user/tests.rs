@@ -105,12 +105,13 @@ async fn find_by_username_nonexistent_returns_not_found() {
 #[tokio::test]
 async fn find_by_id_nonexistent_returns_not_found() {
     let pool = test_support::test_pool().await;
+    let missing = UserId::new();
 
-    let err = find_by_id(&pool, UserId(99999))
+    let err = find_by_id(&pool, missing.clone())
         .await
         .expect_err("expected UserNotFound");
 
-    assert_eq!(err, ModelError::UserNotFound("99999".to_owned()));
+    assert_eq!(err, ModelError::UserNotFound(missing.to_string()));
 }
 
 #[tokio::test]
@@ -138,7 +139,7 @@ async fn update_happy_path() {
     let updated = update(
         &pool,
         &UpdateUser {
-            id: user.id,
+            id: user.id.clone(),
             display_name: Some("Carol Davies".to_owned()),
             is_admin: true,
             max_content_rating: None,
@@ -168,11 +169,12 @@ async fn update_happy_path() {
 #[tokio::test]
 async fn update_nonexistent_returns_not_found() {
     let pool = test_support::test_pool().await;
+    let missing = UserId::new();
 
     let err = update(
         &pool,
         &UpdateUser {
-            id: UserId(99999),
+            id: missing.clone(),
             display_name: None,
             is_admin: false,
             max_content_rating: None,
@@ -182,7 +184,7 @@ async fn update_nonexistent_returns_not_found() {
     .await
     .expect_err("expected UserNotFound");
 
-    assert_eq!(err, ModelError::UserNotFound("99999".to_owned()));
+    assert_eq!(err, ModelError::UserNotFound(missing.to_string()));
 }
 
 #[tokio::test]
@@ -205,10 +207,12 @@ async fn delete_happy_path() {
     .expect("insert user");
 
     // Delete and verify it succeeds.
-    delete(&pool, user.id).await.expect("delete should succeed");
+    delete(&pool, user.id.clone())
+        .await
+        .expect("delete should succeed");
 
     // Verify the user is gone.
-    let err = find_by_id(&pool, user.id)
+    let err = find_by_id(&pool, user.id.clone())
         .await
         .expect_err("user should not exist after delete");
 
@@ -220,7 +224,7 @@ async fn delete_nonexistent_is_idempotent() {
     let pool = test_support::test_pool().await;
 
     // Deleting a non-existent id should return Ok(()).
-    let result = delete(&pool, UserId(99999)).await;
+    let result = delete(&pool, UserId::new()).await;
     assert!(
         result.is_ok(),
         "deleting a non-existent user should be idempotent"

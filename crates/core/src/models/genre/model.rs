@@ -5,7 +5,7 @@
 //! genres for TV). This means a TV show's genre is duplicated across every
 //! one of its episode rows, in exchange for a single uniform join path.
 
-use crate::domain::{GenreId, ItemId};
+use crate::domain::{GenreId, ItemId, MediaItemGenreId};
 
 /// A single genre in the flat taxonomy.
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
@@ -27,7 +27,7 @@ pub struct NewGenre {
 /// A join-row linking a media item to a genre.
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
 pub struct MediaItemGenre {
-    pub id: i64,
+    pub id: MediaItemGenreId,
     pub media_item_id: ItemId,
     pub genre_id: GenreId,
     pub created_at: i64,

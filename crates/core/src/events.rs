@@ -263,7 +263,7 @@ mod tests {
 
     fn scanned_event() -> LibraryScanned {
         LibraryScanned {
-            library_id: LibraryId(7),
+            library_id: LibraryId::new(),
             report: ScanReport {
                 files_found: 3,
                 files_inserted: 3,
@@ -315,7 +315,7 @@ mod tests {
         assert_eq!(scanned_event().event_name(), "library.scanned");
         assert_eq!(
             ItemMetadataUpdated {
-                item_id: ItemId(1),
+                item_id: ItemId::new(),
                 provider: "tmdb".to_owned(),
             }
             .event_name(),
@@ -347,11 +347,12 @@ mod tests {
         let subscriber = DowncastingSubscriber::default();
         bus.subscribe(subscriber.clone());
 
-        bus.publish(&scanned_event()).await;
+        let event = scanned_event();
+        bus.publish(&event).await;
 
         let captured = subscriber.captured.lock().unwrap();
         let captured = captured.as_ref().expect("LibraryScanned captured");
-        assert_eq!(captured.library_id, LibraryId(7));
+        assert_eq!(captured.library_id, event.library_id);
         assert_eq!(captured.report.files_inserted, 3);
     }
 

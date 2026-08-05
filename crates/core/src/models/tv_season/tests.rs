@@ -1,5 +1,6 @@
 use crate::models::error::ModelError;
 use sqlx::SqlitePool;
+use uuid::Uuid;
 
 use super::*;
 use crate::domain::{SeasonId, ShowId};
@@ -48,7 +49,7 @@ async fn insert_and_query_tv_season() {
     let season = insert(
         &pool,
         &NewTvSeason {
-            show_id,
+            show_id: show_id.clone(),
             season_number: 1,
             provider_id: Some("tmdb-tv-123-s1".to_owned()),
             created_at: t,
@@ -60,9 +61,11 @@ async fn insert_and_query_tv_season() {
 
     assert_eq!(season.show_id, show_id);
     assert_eq!(season.season_number, 1);
-    assert!(season.id > SeasonId(0));
+    assert!(Uuid::parse_str(season.id.as_str()).is_ok());
 
-    let found = find_by_id(&pool, season.id).await.expect("find_by_id");
+    let found = find_by_id(&pool, season.id.clone())
+        .await
+        .expect("find_by_id");
     assert_eq!(found.id, season.id);
     assert_eq!(found.season_number, 1);
 }
@@ -76,7 +79,7 @@ async fn duplicate_season_number_in_same_show_is_rejected() {
     insert(
         &pool,
         &NewTvSeason {
-            show_id,
+            show_id: show_id.clone(),
             season_number: 1,
             provider_id: None,
             created_at: t,
@@ -112,7 +115,7 @@ async fn same_season_number_different_shows_is_allowed() {
     let show_a_id = seed_show(&pool).await;
 
     // Get the library_id from the first show and create a second show there.
-    let show_a = tv_show::find_by_id(&pool, show_a_id)
+    let show_a = tv_show::find_by_id(&pool, show_a_id.clone())
         .await
         .expect("find show a");
 
@@ -161,12 +164,13 @@ async fn same_season_number_different_shows_is_allowed() {
 async fn find_by_id_returns_not_found_for_nonexistent_id() {
     let pool = test_support::test_pool().await;
 
-    let err = find_by_id(&pool, SeasonId(9999))
+    let missing = SeasonId::new();
+    let err = find_by_id(&pool, missing.clone())
         .await
         .expect_err("should fail");
     assert!(
-        matches!(&err, ModelError::TvSeasonNotFound(id) if id == "9999"),
-        "expected TvSeasonNotFound(\"9999\"), got: {err}"
+        matches!(&err, ModelError::TvSeasonNotFound(id) if id == &missing.to_string()),
+        "expected TvSeasonNotFound, got: {err}"
     );
 }
 
@@ -179,7 +183,7 @@ async fn find_by_show_id_returns_seasons_ordered() {
     insert(
         &pool,
         &NewTvSeason {
-            show_id,
+            show_id: show_id.clone(),
             season_number: 2,
             provider_id: None,
             created_at: t,
@@ -192,7 +196,7 @@ async fn find_by_show_id_returns_seasons_ordered() {
     insert(
         &pool,
         &NewTvSeason {
-            show_id,
+            show_id: show_id.clone(),
             season_number: 1,
             provider_id: None,
             created_at: t,
@@ -240,7 +244,7 @@ async fn delete_season_succeeds_when_no_media_items() {
     .await
     .expect("insert season");
 
-    delete(&pool, season.id)
+    delete(&pool, season.id.clone())
         .await
         .expect("delete should succeed");
 
@@ -253,7 +257,7 @@ async fn delete_season_succeeds_when_no_media_items() {
 #[tokio::test]
 async fn delete_nonexistent_season_is_noop() {
     let pool = test_support::test_pool().await;
-    delete(&pool, SeasonId(9999))
+    delete(&pool, SeasonId::new())
         .await
         .expect("delete of missing id should be Ok");
 }
@@ -267,7 +271,7 @@ async fn delete_season_with_linked_media_items_fails() {
     let season = insert(
         &pool,
         &NewTvSeason {
-            show_id,
+            show_id: show_id.clone(),
             season_number: 1,
             provider_id: None,
             created_at: t,
@@ -294,7 +298,7 @@ async fn delete_season_with_linked_media_items_fails() {
             .mtime(t)
             .created_at(t)
             .updated_at(t)
-            .season_id(Some(season.id))
+            .season_id(Some(season.id.clone()))
             .episode_number(Some(1))
             .album_id(None)
             .track_number(None)
@@ -305,7 +309,7 @@ async fn delete_season_with_linked_media_items_fails() {
     .expect("insert media item");
 
     // Attempt to delete the season — should fail with FK constraint.
-    let err = delete(&pool, season.id)
+    let err = delete(&pool, season.id.clone())
         .await
         .expect_err("delete should fail");
 

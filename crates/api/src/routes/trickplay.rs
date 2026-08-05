@@ -46,17 +46,18 @@ pub fn router() -> Router<crate::AppState> {
 #[utoipa::path(
     get,
     path = "/api/v1/items/{item_id}/trickplay",
-    params(("item_id" = i64, Path, description = "Media item id")),
+    params(("item_id" = String, Path, description = "Media item id")),
     responses(
         (status = 200, description = "Trickplay manifest", body = TrickplayManifestResponse),
         (status = 404, description = "Trickplay data not found", body = ErrorBody),
+        (status = 422, description = "Invalid id", body = ErrorBody),
         (status = 503, description = "Trickplay not configured", body = ErrorBody),
     ),
     tag = "items"
 )]
 async fn get_trickplay_manifest(
     State(service): State<Option<TrickplayService>>,
-    Path(item_id): Path<i64>,
+    Path(item_id): Path<String>,
     auth: AuthUser,
 ) -> Result<Json<TrickplayManifestResponse>, ApiError> {
     let service = service.ok_or_else(|| {
@@ -64,7 +65,7 @@ async fn get_trickplay_manifest(
             "trickplay thumbnail generation is not configured on this server".into(),
         )
     })?;
-    let item_id = ItemId::from(item_id);
+    let item_id = ItemId::parse_str(&item_id)?;
 
     // Enforce content restrictions (MAR-034).
     let restriction = ContentRestriction::for_session(
@@ -75,17 +76,17 @@ async fn get_trickplay_manifest(
     mariner_core::services::parental::assert_item_viewable(
         service.pool(),
         restriction.as_ref(),
-        item_id,
+        item_id.clone(),
     )
     .await?;
 
-    let data = match service.get_metadata(item_id).await {
+    let data = match service.get_metadata(item_id.clone()).await {
         Ok(d) => d,
         Err(e) => {
             // Self-healing: if data wasn't generated during enrichment,
             // kick off background generation so the next request succeeds.
             if matches!(e, TrickplayServiceError::TrickplayNotFound(_)) {
-                service.generate_on_demand(item_id).await;
+                service.generate_on_demand(item_id.clone()).await;
             }
             return Err(e.into());
         }
@@ -101,17 +102,18 @@ async fn get_trickplay_manifest(
 #[utoipa::path(
     get,
     path = "/api/v1/items/{item_id}/trickplay/sprite.jpg",
-    params(("item_id" = i64, Path, description = "Media item id")),
+    params(("item_id" = String, Path, description = "Media item id")),
     responses(
         (status = 200, description = "Sprite sheet JPEG", content_type = "image/jpeg"),
         (status = 404, description = "Trickplay data not found", body = ErrorBody),
+        (status = 422, description = "Invalid id", body = ErrorBody),
         (status = 503, description = "Trickplay not configured", body = ErrorBody),
     ),
     tag = "items"
 )]
 async fn get_trickplay_sprite(
     State(service): State<Option<TrickplayService>>,
-    Path(item_id): Path<i64>,
+    Path(item_id): Path<String>,
     auth: AuthUser,
 ) -> Result<Response, ApiError> {
     let service = service.ok_or_else(|| {
@@ -119,7 +121,7 @@ async fn get_trickplay_sprite(
             "trickplay thumbnail generation is not configured on this server".into(),
         )
     })?;
-    let item_id = ItemId::from(item_id);
+    let item_id = ItemId::parse_str(&item_id)?;
 
     // Enforce content restrictions (MAR-034).
     let restriction = ContentRestriction::for_session(
@@ -130,11 +132,11 @@ async fn get_trickplay_sprite(
     mariner_core::services::parental::assert_item_viewable(
         service.pool(),
         restriction.as_ref(),
-        item_id,
+        item_id.clone(),
     )
     .await?;
 
-    let path = match service.get_sprite_path(item_id).await {
+    let path = match service.get_sprite_path(item_id.clone()).await {
         Ok(p) => p,
         Err(e) => {
             if matches!(e, TrickplayServiceError::TrickplayNotFound(_)) {

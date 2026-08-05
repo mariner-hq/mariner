@@ -12,12 +12,14 @@ pub async fn insert(
     executor: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
     new: &NewTvSeason,
 ) -> Result<TvSeason, ModelError> {
+    let id = SeasonId::new();
     sqlx::query_as::<_, TvSeason>(
-        "INSERT INTO tv_seasons (show_id, season_number, provider_id, created_at, updated_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5) \
+        "INSERT INTO tv_seasons (id, show_id, season_number, provider_id, created_at, updated_at) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6) \
              RETURNING id, show_id, season_number, provider_id, created_at, updated_at",
     )
-    .bind(new.show_id)
+    .bind(id)
+    .bind(&new.show_id)
     .bind(new.season_number)
     .bind(&new.provider_id)
     .bind(new.created_at)
@@ -36,7 +38,7 @@ pub async fn find_by_id(
         "SELECT id, show_id, season_number, provider_id, created_at, updated_at \
              FROM tv_seasons WHERE id = ?1",
     )
-    .bind(id)
+    .bind(&id)
     .fetch_optional(executor)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))?

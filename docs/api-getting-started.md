@@ -132,6 +132,12 @@ duplication.
 Here's a worked example that takes you from a cold start to streaming a
 file. All requests include the session cookie after login.
 
+> **Ids are UUID v7 strings.** Every entity id in the API (`id`,
+> `library_id`, `media_item_id`, …) is a UUID v7 string — never a
+> sequential integer. Ids are minted by the server and are unguessable;
+> treat them as opaque strings and never assume ordering or
+> predictability.
+
 ### 3.1 List your libraries
 
 ```http
@@ -144,7 +150,7 @@ Cookie: mariner_session=<token>
 ```json
 [
   {
-    "id": 1,
+    "id": "a1b2c3d4-0000-7000-8000-000000000001",
     "name": "Movies",
     "type": "movie",
     "item_count": 42,
@@ -157,7 +163,7 @@ Cookie: mariner_session=<token>
 ### 3.2 Browse items in a library
 
 ```http
-GET /api/v1/libraries/1/items?offset=0&limit=5
+GET /api/v1/libraries/a1b2c3d4-0000-7000-8000-000000000001/items?offset=0&limit=5
 Cookie: mariner_session=<token>
 ```
 
@@ -169,12 +175,12 @@ and a `favorited` boolean:
 {
   "items": [
     {
-      "id": 10,
-      "library_id": 1,
+      "id": "a1b2c3d4-0000-7000-8000-000000000010",
+      "library_id": "a1b2c3d4-0000-7000-8000-000000000001",
       "path": "/media/movies/Inception.mkv",
       "title": "Inception",
       "year": 2010,
-      "genres": [{"id": 3, "name": "Science Fiction"}],
+      "genres": [{"id": "a1b2c3d4-0000-7000-8000-000000000003", "name": "Science Fiction"}],
       "favorited": false,
       ...
     }
@@ -188,7 +194,7 @@ and a `favorited` boolean:
 ### 3.3 Get item detail
 
 ```http
-GET /api/v1/items/10
+GET /api/v1/items/a1b2c3d4-0000-7000-8000-000000000010
 Cookie: mariner_session=<token>
 ```
 
@@ -198,7 +204,7 @@ genres.
 ### 3.4 Get the stream URL
 
 ```http
-GET /api/v1/items/10/stream
+GET /api/v1/items/a1b2c3d4-0000-7000-8000-000000000010/stream
 Cookie: mariner_session=<token>
 ```
 
@@ -209,7 +215,7 @@ probing file size and content type).
 For transcoding, add optional query parameters:
 
 ```http
-GET /api/v1/items/10/stream?container=mp4&video_codec=h264&audio_codec=aac
+GET /api/v1/items/a1b2c3d4-0000-7000-8000-000000000010/stream?container=mp4&video_codec=h264&audio_codec=aac
 Cookie: mariner_session=<token>
 ```
 
@@ -218,7 +224,7 @@ When absent, Mariner direct-plays the source file.
 For HLS adaptive-bitrate streaming:
 
 ```http
-GET /api/v1/items/10/hls
+GET /api/v1/items/a1b2c3d4-0000-7000-8000-000000000010/hls
 Cookie: mariner_session=<token>
 ```
 
@@ -239,7 +245,7 @@ same-origin cookies.
 Get the last-known position:
 
 ```http
-GET /api/v1/items/10/playback-state
+GET /api/v1/items/a1b2c3d4-0000-7000-8000-000000000010/playback-state
 Cookie: mariner_session=<token>
 ```
 
@@ -249,7 +255,7 @@ if never played).
 Update position as the user watches:
 
 ```http
-PUT /api/v1/items/10/playback-state
+PUT /api/v1/items/a1b2c3d4-0000-7000-8000-000000000010/playback-state
 Content-Type: application/json
 Cookie: mariner_session=<token>
 

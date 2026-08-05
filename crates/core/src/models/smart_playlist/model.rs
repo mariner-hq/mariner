@@ -55,7 +55,7 @@ impl NewSmartPlaylist {
 
     // Accessors used by the repository layer when binding INSERT parameters.
     pub(crate) fn owner_user_id(&self) -> UserId {
-        self.owner_user_id
+        self.owner_user_id.clone()
     }
     pub(crate) fn name(&self) -> &str {
         &self.name

@@ -27,7 +27,7 @@ use utoipa::ToSchema;
 /// Lightweight genre reference for embedding in item responses.
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct GenreSummary {
-    pub id: i64,
+    pub id: String,
     pub name: String,
 }
 
@@ -35,7 +35,7 @@ impl GenreSummary {
     /// Build from a domain genre.
     pub fn from_genre(genre: &Genre) -> Self {
         GenreSummary {
-            id: genre.id.as_i64(),
+            id: genre.id.to_string(),
             name: genre.name.clone(),
         }
     }
@@ -48,8 +48,8 @@ impl GenreSummary {
 /// Lightweight cast reference for embedding in item responses.
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct CastSummary {
-    pub id: i64,
-    pub person_id: i64,
+    pub id: String,
+    pub person_id: String,
     pub name: String,
     pub character_name: Option<String>,
     pub headshot_url: Option<String>,
@@ -60,8 +60,8 @@ impl CastSummary {
     /// Build from a domain cast-with-person join row.
     pub fn from_cast_with_person(c: &CastWithPerson) -> Self {
         CastSummary {
-            id: c.id,
-            person_id: c.person_id.as_i64(),
+            id: c.id.to_string(),
+            person_id: c.person_id.to_string(),
             name: c.name.clone(),
             character_name: c.character_name.clone(),
             headshot_url: c.headshot_url.clone(),
@@ -73,8 +73,8 @@ impl CastSummary {
 /// Lightweight crew reference for embedding in item responses.
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct CrewSummary {
-    pub id: i64,
-    pub person_id: i64,
+    pub id: String,
+    pub person_id: String,
     pub name: String,
     pub job: String,
     pub headshot_url: Option<String>,
@@ -84,8 +84,8 @@ impl CrewSummary {
     /// Build from a domain crew-with-person join row.
     pub fn from_crew_with_person(c: &CrewWithPerson) -> Self {
         CrewSummary {
-            id: c.id,
-            person_id: c.person_id.as_i64(),
+            id: c.id.to_string(),
+            person_id: c.person_id.to_string(),
             name: c.name.clone(),
             job: c.job.clone(),
             headshot_url: c.headshot_url.clone(),
@@ -96,7 +96,7 @@ impl CrewSummary {
 /// A library as exposed over the API — does not include internal-only fields.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct LibraryResponse {
-    pub id: i64,
+    pub id: String,
     pub name: String,
     pub r#type: String,
     pub item_count: i64,
@@ -108,8 +108,8 @@ pub struct LibraryResponse {
 #[derive(Debug, Serialize, ToSchema)]
 pub struct ItemResponse {
     // Item fields
-    pub id: i64,
-    pub library_id: i64,
+    pub id: String,
+    pub library_id: String,
     pub path: String,
     pub size: i64,
     pub mtime: i64,
@@ -131,11 +131,11 @@ pub struct ItemResponse {
     /// Content rating (e.g. "PG-13", "TV-MA"); NULL when unknown (MAR-023).
     pub content_rating: Option<String>,
     /// TV season this episode belongs to (MAR-017); NULL for movies/music.
-    pub season_id: Option<i64>,
+    pub season_id: Option<String>,
     /// Episode number within its season (MAR-017); NULL for movies/music.
     pub episode_number: Option<i64>,
     /// Album this track belongs to (MAR-018); NULL for movies/TV.
-    pub album_id: Option<i64>,
+    pub album_id: Option<String>,
     /// Track number within its album (MAR-018); NULL for movies/TV.
     pub track_number: Option<i64>,
     pub has_overrides: bool,
@@ -168,7 +168,7 @@ pub struct PaginatedItemsResponse {
 /// saved-query contract.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct SmartPlaylistResponse {
-    pub id: i64,
+    pub id: String,
     pub name: String,
     pub rules: serde_json::Value,
     /// Result-level ordering; `null` means the default (`added_desc`).
@@ -180,7 +180,7 @@ pub struct SmartPlaylistResponse {
 /// A genre as exposed over the API — includes item count for UI badges.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct GenreResponse {
-    pub id: i64,
+    pub id: String,
     pub name: String,
     pub item_count: i64,
     pub created_at: i64,
@@ -190,7 +190,7 @@ pub struct GenreResponse {
 /// A person as exposed over the API — includes credit count for UI badges.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct PersonResponse {
-    pub id: i64,
+    pub id: String,
     pub name: String,
     pub provider_id: Option<String>,
     pub headshot_url: Option<String>,
@@ -226,7 +226,7 @@ impl HealthResponse {
 /// are never included.
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct UserResponse {
-    pub id: i64,
+    pub id: String,
     pub username: String,
     /// Display name; null when the user hasn't set one.
     pub display_name: Option<String>,
@@ -243,7 +243,7 @@ impl UserResponse {
     /// Build a UserResponse from a domain User.
     pub fn from_user(user: &mariner_core::models::User) -> Self {
         UserResponse {
-            id: user.id.as_i64(),
+            id: user.id.to_string(),
             username: user.username.clone(),
             display_name: user.display_name.clone(),
             is_admin: user.is_admin,
@@ -272,11 +272,11 @@ pub struct ShareTokenResponse {
     /// `"library"` or `"item"` — what the token grants access to.
     pub scope_type: String,
     /// The shared library id (`scope_type == "library"`); null otherwise.
-    pub library_id: Option<i64>,
+    pub library_id: Option<String>,
     /// The shared item id (`scope_type == "item"`); null otherwise.
-    pub item_id: Option<i64>,
+    pub item_id: Option<String>,
     /// The admin account that issued the token.
-    pub created_by: i64,
+    pub created_by: String,
     pub created_at: i64,
     /// Token expiry (Unix seconds); null = never expires.
     pub expires_at: Option<i64>,
@@ -290,9 +290,9 @@ impl ShareTokenResponse {
         ShareTokenResponse {
             token: token.token.clone(),
             scope_type: token.scope.as_str().to_owned(),
-            library_id: token.library_id.map(|id| id.as_i64()),
-            item_id: token.item_id.map(|id| id.as_i64()),
-            created_by: token.created_by.as_i64(),
+            library_id: token.library_id.as_ref().map(|id| id.to_string()),
+            item_id: token.item_id.as_ref().map(|id| id.to_string()),
+            created_by: token.created_by.to_string(),
             created_at: token.created_at,
             expires_at: token.expires_at,
             revoked_at: token.revoked_at,
@@ -345,7 +345,7 @@ impl SmartPlaylistResponse {
     /// Build a `SmartPlaylistResponse` from a domain smart playlist.
     pub fn from_playlist(playlist: &SmartPlaylist) -> Self {
         SmartPlaylistResponse {
-            id: playlist.id.as_i64(),
+            id: playlist.id.to_string(),
             name: playlist.name.clone(),
             // Stored rules are guaranteed valid JSON (create-time validation
             // plus the schema's json_valid CHECK), so decoding them to a
@@ -362,7 +362,7 @@ impl GenreResponse {
     /// Build a `GenreResponse` from a domain genre and its tagged-item count.
     pub fn from_genre(genre: &Genre, item_count: i64) -> Self {
         GenreResponse {
-            id: genre.id.as_i64(),
+            id: genre.id.to_string(),
             name: genre.name.clone(),
             item_count,
             created_at: genre.created_at,
@@ -375,7 +375,7 @@ impl PersonResponse {
     /// Build a `PersonResponse` from a domain person and their credit count.
     pub fn from_person(person: &Person, credit_count: i64) -> Self {
         PersonResponse {
-            id: person.id.as_i64(),
+            id: person.id.to_string(),
             name: person.name.clone(),
             provider_id: person.provider_id.clone(),
             headshot_url: person.headshot_url.clone(),
@@ -397,7 +397,7 @@ impl LibraryResponse {
     /// field-by-field assignment.
     pub fn from_library(lib: &Library, item_count: i64) -> Self {
         LibraryResponse {
-            id: lib.id.as_i64(),
+            id: lib.id.to_string(),
             name: lib.name.clone(),
             r#type: lib.r#type.as_str().to_owned(),
             item_count,
@@ -415,15 +415,15 @@ impl ItemResponse {
     /// handlers don't repeat the field-by-field assignment.
     pub fn from_item(item: &MediaItem, meta: Option<&EffectiveMetadata>) -> Self {
         ItemResponse {
-            id: item.id.as_i64(),
-            library_id: item.library_id.as_i64(),
+            id: item.id.to_string(),
+            library_id: item.library_id.to_string(),
             path: item.path.clone(),
             size: item.size,
             mtime: item.mtime,
             missing_since: item.missing_since,
-            season_id: item.season_id.map(|s| s.as_i64()),
+            season_id: item.season_id.as_ref().map(|s| s.to_string()),
             episode_number: item.episode_number,
-            album_id: item.album_id.map(|a| a.as_i64()),
+            album_id: item.album_id.as_ref().map(|a| a.to_string()),
             track_number: item.track_number,
             created_at: item.created_at,
             updated_at: item.updated_at,
@@ -528,7 +528,7 @@ impl PaginatedItemsResponse {
 /// UI badges.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct CollectionResponse {
-    pub id: i64,
+    pub id: String,
     pub name: String,
     pub item_count: i64,
     pub created_at: i64,
@@ -539,7 +539,7 @@ impl CollectionResponse {
     /// Build a `CollectionResponse` from a domain collection and its item count.
     pub fn from_collection(collection: &Collection, item_count: i64) -> Self {
         CollectionResponse {
-            id: collection.id.as_i64(),
+            id: collection.id.to_string(),
             name: collection.name.clone(),
             item_count,
             created_at: collection.created_at,
@@ -555,8 +555,8 @@ impl CollectionResponse {
 /// A TV show as exposed over the API — includes episode count for UI badges.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct ShowResponse {
-    pub id: i64,
-    pub library_id: i64,
+    pub id: String,
+    pub library_id: String,
     pub title: String,
     pub provider_id: Option<String>,
     pub provider: Option<String>,
@@ -568,8 +568,8 @@ pub struct ShowResponse {
 /// A TV season as exposed over the API.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct SeasonResponse {
-    pub id: i64,
-    pub show_id: i64,
+    pub id: String,
+    pub show_id: String,
     pub season_number: i64,
     pub provider_id: Option<String>,
     pub created_at: i64,
@@ -587,7 +587,7 @@ pub struct ShowDetailResponse {
 /// Lightweight show reference for embedding in season detail.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct ShowSummary {
-    pub id: i64,
+    pub id: String,
     pub title: String,
 }
 
@@ -602,8 +602,8 @@ impl ShowResponse {
     /// Build a `ShowResponse` from a domain show and its episode count.
     pub fn from_show(show: &TvShow, episode_count: i64) -> Self {
         ShowResponse {
-            id: show.id.as_i64(),
-            library_id: show.library_id.as_i64(),
+            id: show.id.to_string(),
+            library_id: show.library_id.to_string(),
             title: show.title.clone(),
             provider_id: show.provider_id.clone(),
             provider: show.provider.clone(),
@@ -618,8 +618,8 @@ impl SeasonResponse {
     /// Build a `SeasonResponse` from a domain season.
     pub fn from_season(season: &TvSeason) -> Self {
         SeasonResponse {
-            id: season.id.as_i64(),
-            show_id: season.show_id.as_i64(),
+            id: season.id.to_string(),
+            show_id: season.show_id.to_string(),
             season_number: season.season_number,
             provider_id: season.provider_id.clone(),
             created_at: season.created_at,
@@ -653,7 +653,7 @@ impl SeasonDetailResponse {
         SeasonDetailResponse {
             season: SeasonResponse::from_season(season),
             show: ShowSummary {
-                id: show.id.as_i64(),
+                id: show.id.to_string(),
                 title: show.title.clone(),
             },
         }
@@ -667,7 +667,7 @@ impl SeasonDetailResponse {
 /// A music artist as exposed over the API — includes album count for UI badges.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct ArtistResponse {
-    pub id: i64,
+    pub id: String,
     pub name: String,
     pub provider_id: Option<String>,
     pub provider: Option<String>,
@@ -679,8 +679,8 @@ pub struct ArtistResponse {
 /// A music album as exposed over the API.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct AlbumResponse {
-    pub id: i64,
-    pub artist_id: i64,
+    pub id: String,
+    pub artist_id: String,
     pub title: String,
     pub year: Option<i64>,
     pub provider_id: Option<String>,
@@ -691,7 +691,7 @@ pub struct AlbumResponse {
 /// Lightweight artist reference for embedding in album detail.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct ArtistSummary {
-    pub id: i64,
+    pub id: String,
     pub name: String,
 }
 
@@ -714,7 +714,7 @@ impl ArtistResponse {
     /// Build an `ArtistResponse` from a domain artist and its album count.
     pub fn from_artist(artist: &Artist, album_count: i64) -> Self {
         ArtistResponse {
-            id: artist.id.as_i64(),
+            id: artist.id.to_string(),
             name: artist.name.clone(),
             provider_id: artist.provider_id.clone(),
             provider: artist.provider.clone(),
@@ -729,8 +729,8 @@ impl AlbumResponse {
     /// Build an `AlbumResponse` from a domain album.
     pub fn from_album(album: &Album) -> Self {
         AlbumResponse {
-            id: album.id.as_i64(),
-            artist_id: album.artist_id.as_i64(),
+            id: album.id.to_string(),
+            artist_id: album.artist_id.to_string(),
             title: album.title.clone(),
             year: album.year,
             provider_id: album.provider_id.clone(),
@@ -756,7 +756,7 @@ impl AlbumDetailResponse {
         AlbumDetailResponse {
             album: AlbumResponse::from_album(album),
             artist: ArtistSummary {
-                id: artist.id.as_i64(),
+                id: artist.id.to_string(),
                 name: artist.name.clone(),
             },
         }
@@ -877,8 +877,8 @@ impl SubtitleTrackResponse {
 /// tracks, then fetch a track's WebVTT via `GET /items/{id}/subtitles/{id}`.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct SubtitleResponse {
-    pub id: i64,
-    pub media_item_id: i64,
+    pub id: String,
+    pub media_item_id: String,
     /// ISO 639 code (lowercased); `null` when unknown or unrecognized.
     pub language: Option<String>,
     /// `srt` / `ass` / `vtt`, or the raw codec for unsupported formats
@@ -900,8 +900,8 @@ impl SubtitleResponse {
     /// Build a `SubtitleResponse` from a domain track row.
     pub fn from_subtitle(track: &Subtitle) -> Self {
         SubtitleResponse {
-            id: track.id,
-            media_item_id: track.media_item_id.as_i64(),
+            id: track.id.to_string(),
+            media_item_id: track.media_item_id.to_string(),
             language: track.language.clone(),
             format: track.format.clone(),
             source: track.source.as_str().to_owned(),
@@ -921,7 +921,7 @@ impl SubtitleResponse {
 /// A playback resume state as exposed over the API.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct PlaybackStateResponse {
-    pub media_item_id: i64,
+    pub media_item_id: String,
     pub position_seconds: f64,
     pub duration_seconds: f64,
     pub completed: bool,
@@ -932,7 +932,7 @@ impl PlaybackStateResponse {
     /// Build a `PlaybackStateResponse` from a domain playback state row.
     pub fn from_state(state: &PlaybackState) -> Self {
         PlaybackStateResponse {
-            media_item_id: state.media_item_id.as_i64(),
+            media_item_id: state.media_item_id.to_string(),
             position_seconds: state.position_seconds,
             duration_seconds: state.duration_seconds,
             completed: state.completed,
@@ -956,8 +956,8 @@ pub struct OverrideResponse {
 /// The raw provider metadata row as exposed over the API.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct ProviderMetadataResponse {
-    pub id: i64,
-    pub media_item_id: i64,
+    pub id: String,
+    pub media_item_id: String,
     pub title: String,
     pub year: Option<i64>,
     pub runtime: Option<i64>,
@@ -998,8 +998,8 @@ impl ProviderMetadataResponse {
     /// Build a `ProviderMetadataResponse` from a domain metadata row.
     pub fn from_metadata(metadata: &MediaMetadata) -> Self {
         ProviderMetadataResponse {
-            id: metadata.id,
-            media_item_id: metadata.media_item_id.as_i64(),
+            id: metadata.id.to_string(),
+            media_item_id: metadata.media_item_id.to_string(),
             title: metadata.title.clone(),
             year: metadata.year,
             runtime: metadata.runtime,
@@ -1081,7 +1081,7 @@ impl TrickplayManifestResponse {
             });
 
         Self {
-            sprite_url: format!("/api/v1/items/{}/trickplay/sprite.jpg", item_id.as_i64()),
+            sprite_url: format!("/api/v1/items/{}/trickplay/sprite.jpg", item_id),
             thumb_width: data.thumb_width,
             thumb_height: data.thumb_height,
             tile_columns: data.tile_columns,
@@ -1100,9 +1100,9 @@ impl TrickplayManifestResponse {
 /// A download record as exposed over the API.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct DownloadResponse {
-    pub id: i64,
-    pub user_id: i64,
-    pub media_item_id: i64,
+    pub id: String,
+    pub user_id: String,
+    pub media_item_id: String,
     pub device_id: String,
     pub file_size: i64,
     pub created_at: i64,
@@ -1113,9 +1113,9 @@ impl DownloadResponse {
     /// Build a `DownloadResponse` from a domain download row.
     pub fn from_download(d: &mariner_core::models::download::Download) -> Self {
         DownloadResponse {
-            id: d.id,
-            user_id: d.user_id.as_i64(),
-            media_item_id: d.media_item_id.as_i64(),
+            id: d.id.to_string(),
+            user_id: d.user_id.to_string(),
+            media_item_id: d.media_item_id.to_string(),
             device_id: d.device_id.clone(),
             file_size: d.file_size,
             created_at: d.created_at,

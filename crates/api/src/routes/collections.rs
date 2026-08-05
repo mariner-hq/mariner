@@ -32,7 +32,7 @@ pub struct CollectionRequest {
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 pub struct AddCollectionItemRequest {
     /// Media item to add.
-    pub media_item_id: i64,
+    pub media_item_id: String,
     /// Optional explicit position; defaults to appending at the end.
     pub position: Option<i64>,
 }
@@ -40,7 +40,7 @@ pub struct AddCollectionItemRequest {
 /// One entry of a reorder request: the item and its new position.
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 pub struct ReorderEntry {
-    pub media_item_id: i64,
+    pub media_item_id: String,
     pub position: i64,
 }
 
@@ -137,10 +137,11 @@ pub async fn create_collection(
 #[utoipa::path(
     get,
     path = "/api/v1/collections/{id}",
-    params(("id" = i64, Path, description = "Collection id")),
+    params(("id" = String, Path, description = "Collection id")),
     responses(
         (status = 200, description = "Collection details", body = CollectionResponse),
         (status = 404, description = "Collection not found", body = ErrorBody),
+        (status = 422, description = "Invalid id", body = ErrorBody),
         (status = 500, description = "Internal server error", body = ErrorBody),
     ),
     tag = "collections"
@@ -148,9 +149,9 @@ pub async fn create_collection(
 pub async fn get_collection(
     State(service): State<CollectionService>,
     _auth: AuthUser,
-    Path(id): Path<i64>,
+    Path(id): Path<String>,
 ) -> Result<Json<CollectionResponse>, ApiError> {
-    let collection = service.get(CollectionId(id)).await?;
+    let collection = service.get(CollectionId::parse_str(&id)?).await?;
     Ok(Json(CollectionResponse::from_collection(
         &collection.collection,
         collection.item_count,
@@ -161,7 +162,7 @@ pub async fn get_collection(
 #[utoipa::path(
     put,
     path = "/api/v1/collections/{id}",
-    params(("id" = i64, Path, description = "Collection id")),
+    params(("id" = String, Path, description = "Collection id")),
     request_body = CollectionRequest,
     responses(
         (status = 200, description = "Collection renamed", body = CollectionResponse),
@@ -174,10 +175,12 @@ pub async fn get_collection(
 pub async fn update_collection(
     State(service): State<CollectionService>,
     _auth: AuthUser,
-    Path(id): Path<i64>,
+    Path(id): Path<String>,
     Json(body): Json<CollectionRequest>,
 ) -> Result<Json<CollectionResponse>, ApiError> {
-    let collection = service.update_name(CollectionId(id), &body.name).await?;
+    let collection = service
+        .update_name(CollectionId::parse_str(&id)?, &body.name)
+        .await?;
     Ok(Json(CollectionResponse::from_collection(
         &collection.collection,
         collection.item_count,
@@ -188,9 +191,10 @@ pub async fn update_collection(
 #[utoipa::path(
     delete,
     path = "/api/v1/collections/{id}",
-    params(("id" = i64, Path, description = "Collection id")),
+    params(("id" = String, Path, description = "Collection id")),
     responses(
         (status = 204, description = "Collection deleted"),
+        (status = 422, description = "Invalid id", body = ErrorBody),
         (status = 500, description = "Internal server error", body = ErrorBody),
     ),
     tag = "collections"
@@ -198,9 +202,9 @@ pub async fn update_collection(
 pub async fn delete_collection(
     State(service): State<CollectionService>,
     _auth: AuthUser,
-    Path(id): Path<i64>,
+    Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
-    service.delete(CollectionId(id)).await?;
+    service.delete(CollectionId::parse_str(&id)?).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -209,13 +213,14 @@ pub async fn delete_collection(
     get,
     path = "/api/v1/collections/{id}/items",
     params(
-        ("id" = i64, Path, description = "Collection id"),
+        ("id" = String, Path, description = "Collection id"),
         ("offset" = Option<i64>, Query, description = "Number of items to skip (default: 0)"),
         ("limit" = Option<i64>, Query, description = "Maximum items to return (default: 20, max: 100)"),
     ),
     responses(
         (status = 200, description = "Paginated items in the collection", body = PaginatedItemsResponse),
         (status = 404, description = "Collection not found", body = ErrorBody),
+        (status = 422, description = "Invalid id", body = ErrorBody),
         (status = 500, description = "Internal server error", body = ErrorBody),
     ),
     tag = "collections"
@@ -223,7 +228,7 @@ pub async fn delete_collection(
 pub async fn get_collection_items(
     State(service): State<CollectionService>,
     auth: AuthUser,
-    Path(id): Path<i64>,
+    Path(id): Path<String>,
     Query(params): Query<PaginationParams>,
 ) -> Result<Json<PaginatedItemsResponse>, ApiError> {
     let (offset, limit) = clamp_pagination(params);
@@ -233,7 +238,12 @@ pub async fn get_collection_items(
         auth.pin_override_active,
     );
     let result = service
-        .list_items(CollectionId(id), offset, limit, restriction.as_ref())
+        .list_items(
+            CollectionId::parse_str(&id)?,
+            offset,
+            limit,
+            restriction.as_ref(),
+        )
         .await?;
     Ok(Json(PaginatedItemsResponse::from_result(result)))
 }
@@ -242,7 +252,7 @@ pub async fn get_collection_items(
 #[utoipa::path(
     post,
     path = "/api/v1/collections/{id}/items",
-    params(("id" = i64, Path, description = "Collection id")),
+    params(("id" = String, Path, description = "Collection id")),
     request_body = AddCollectionItemRequest,
     responses(
         (status = 204, description = "Item added (or already present)"),
@@ -255,7 +265,7 @@ pub async fn get_collection_items(
 pub async fn add_collection_item(
     State(service): State<CollectionService>,
     auth: AuthUser,
-    Path(id): Path<i64>,
+    Path(id): Path<String>,
     Json(body): Json<AddCollectionItemRequest>,
 ) -> Result<StatusCode, ApiError> {
     let restriction = ContentRestriction::for_session(
@@ -265,8 +275,8 @@ pub async fn add_collection_item(
     );
     service
         .add_item(
-            CollectionId(id),
-            ItemId(body.media_item_id),
+            CollectionId::parse_str(&id)?,
+            ItemId::parse_str(&body.media_item_id)?,
             body.position,
             restriction.as_ref(),
         )
@@ -279,12 +289,13 @@ pub async fn add_collection_item(
     delete,
     path = "/api/v1/collections/{id}/items/{itemId}",
     params(
-        ("id" = i64, Path, description = "Collection id"),
-        ("itemId" = i64, Path, description = "Media item id"),
+        ("id" = String, Path, description = "Collection id"),
+        ("itemId" = String, Path, description = "Media item id"),
     ),
     responses(
         (status = 204, description = "Item removed"),
         (status = 404, description = "Collection not found", body = ErrorBody),
+        (status = 422, description = "Invalid id", body = ErrorBody),
         (status = 500, description = "Internal server error", body = ErrorBody),
     ),
     tag = "collections"
@@ -292,10 +303,10 @@ pub async fn add_collection_item(
 pub async fn remove_collection_item(
     State(service): State<CollectionService>,
     _auth: AuthUser,
-    Path((id, item_id)): Path<(i64, i64)>,
+    Path((id, item_id)): Path<(String, String)>,
 ) -> Result<StatusCode, ApiError> {
     service
-        .remove_item(CollectionId(id), ItemId(item_id))
+        .remove_item(CollectionId::parse_str(&id)?, ItemId::parse_str(&item_id)?)
         .await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -304,7 +315,7 @@ pub async fn remove_collection_item(
 #[utoipa::path(
     put,
     path = "/api/v1/collections/{id}/items/order",
-    params(("id" = i64, Path, description = "Collection id")),
+    params(("id" = String, Path, description = "Collection id")),
     request_body = ReorderRequest,
     responses(
         (status = 204, description = "Collection reordered"),
@@ -317,15 +328,16 @@ pub async fn remove_collection_item(
 pub async fn reorder_collection_items(
     State(service): State<CollectionService>,
     _auth: AuthUser,
-    Path(id): Path<i64>,
+    Path(id): Path<String>,
     Json(body): Json<ReorderRequest>,
 ) -> Result<StatusCode, ApiError> {
-    let ordering: Vec<(ItemId, i64)> = body
-        .order
-        .iter()
-        .map(|e| (ItemId(e.media_item_id), e.position))
-        .collect();
-    service.reorder(CollectionId(id), &ordering).await?;
+    let mut ordering: Vec<(ItemId, i64)> = Vec::with_capacity(body.order.len());
+    for e in &body.order {
+        ordering.push((ItemId::parse_str(&e.media_item_id)?, e.position));
+    }
+    service
+        .reorder(CollectionId::parse_str(&id)?, &ordering)
+        .await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -451,7 +463,7 @@ mod tests {
         let res = app
             .oneshot(
                 Request::builder()
-                    .uri("/api/v1/collections/9999")
+                    .uri("/api/v1/collections/00000000-0000-4000-8000-000000000000")
                     .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
@@ -495,7 +507,7 @@ mod tests {
             .await
             .unwrap();
         let collection = body_json(res).await;
-        let collection_id = collection["id"].as_i64().unwrap();
+        let collection_id = collection["id"].as_str().unwrap().to_owned();
 
         // Add the item.
         let res = app
@@ -506,10 +518,7 @@ mod tests {
                     .uri(format!("/api/v1/collections/{collection_id}/items"))
                     .header("content-type", "application/json")
                     .header("cookie", format!("mariner_session={token}"))
-                    .body(Body::from(format!(
-                        r#"{{"media_item_id":{}}}"#,
-                        item_id.as_i64()
-                    )))
+                    .body(Body::from(format!(r#"{{"media_item_id":"{}"}}"#, item_id)))
                     .unwrap(),
             )
             .await
@@ -525,10 +534,7 @@ mod tests {
                     .uri(format!("/api/v1/collections/{collection_id}/items"))
                     .header("content-type", "application/json")
                     .header("cookie", format!("mariner_session={token}"))
-                    .body(Body::from(format!(
-                        r#"{{"media_item_id":{}}}"#,
-                        item_id.as_i64()
-                    )))
+                    .body(Body::from(format!(r#"{{"media_item_id":"{}"}}"#, item_id)))
                     .unwrap(),
             )
             .await
@@ -578,7 +584,7 @@ mod tests {
                     .method("DELETE")
                     .uri(format!(
                         "/api/v1/collections/{collection_id}/items/{}",
-                        item_id.as_i64()
+                        item_id
                     ))
                     .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
@@ -635,7 +641,7 @@ mod tests {
             )
             .await
             .unwrap();
-        let collection_id = body_json(res).await["id"].as_i64().unwrap();
+        let collection_id = body_json(res).await["id"].as_str().unwrap().to_owned();
 
         let res = app
             .oneshot(
@@ -644,7 +650,9 @@ mod tests {
                     .uri(format!("/api/v1/collections/{collection_id}/items"))
                     .header("content-type", "application/json")
                     .header("cookie", format!("mariner_session={token}"))
-                    .body(Body::from(r#"{"media_item_id":9999}"#))
+                    .body(Body::from(
+                        r#"{"media_item_id":"00000000-0000-4000-8000-000000000000"}"#,
+                    ))
                     .unwrap(),
             )
             .await
@@ -686,10 +694,10 @@ mod tests {
             )
             .await
             .unwrap();
-        let collection_id = body_json(res).await["id"].as_i64().unwrap();
+        let collection_id = body_json(res).await["id"].as_str().unwrap().to_owned();
 
         // Add both items with explicit positions (a=0, b=1).
-        for (item, pos) in [(item_a, 0), (item_b, 1)] {
+        for (item, pos) in [(item_a.clone(), 0), (item_b.clone(), 1)] {
             let res = app
                 .clone()
                 .oneshot(
@@ -699,9 +707,8 @@ mod tests {
                         .header("content-type", "application/json")
                         .header("cookie", format!("mariner_session={token}"))
                         .body(Body::from(format!(
-                            r#"{{"media_item_id":{},"position":{}}}"#,
-                            item.as_i64(),
-                            pos
+                            r#"{{"media_item_id":"{}","position":{}}}"#,
+                            item, pos
                         )))
                         .unwrap(),
                 )
@@ -723,14 +730,13 @@ mod tests {
             .await
             .unwrap();
         let body = body_json(res).await;
-        assert_eq!(body["items"][0]["id"], item_a.as_i64());
-        assert_eq!(body["items"][1]["id"], item_b.as_i64());
+        assert_eq!(body["items"][0]["id"], item_a.to_string());
+        assert_eq!(body["items"][1]["id"], item_b.to_string());
 
         // Reorder: swap a and b.
         let reorder_body = format!(
-            r#"{{"order":[{{"media_item_id":{},"position":1}},{{"media_item_id":{},"position":0}}]}}"#,
-            item_a.as_i64(),
-            item_b.as_i64(),
+            r#"{{"order":[{{"media_item_id":"{}","position":1}},{{"media_item_id":"{}","position":0}}]}}"#,
+            item_a, item_b,
         );
         let res = app
             .clone()
@@ -759,7 +765,7 @@ mod tests {
             .await
             .unwrap();
         let body = body_json(res).await;
-        assert_eq!(body["items"][0]["id"], item_b.as_i64());
-        assert_eq!(body["items"][1]["id"], item_a.as_i64());
+        assert_eq!(body["items"][0]["id"], item_b.to_string());
+        assert_eq!(body["items"][1]["id"], item_a.to_string());
     }
 }

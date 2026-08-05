@@ -220,10 +220,10 @@ impl EnrichmentService {
         item_id: ItemId,
         restriction: Option<&ContentRestriction>,
     ) -> Result<(), EnrichmentError> {
-        assert_item_viewable(&self.pool, restriction, item_id).await?;
+        assert_item_viewable(&self.pool, restriction, item_id.clone()).await?;
 
         // 1. Load the media item with library info.
-        let item = media_item::find_with_library_by_id(&self.pool, item_id).await?;
+        let item = media_item::find_with_library_by_id(&self.pool, item_id.clone()).await?;
         let library_id = item.library_id;
         let library_type = LibraryType::from_str(&item.library_type).map_err(|_| {
             EnrichmentError::Repository(ModelError::InvalidLibraryType(item.library_type.clone()))
@@ -258,13 +258,13 @@ impl EnrichmentService {
             })?;
 
         // 5. Write metadata inside the transaction.
-        self.write_metadata_in_tx(&mut tx, item_id, &provider_metadata, needs_review)
+        self.write_metadata_in_tx(&mut tx, item_id.clone(), &provider_metadata, needs_review)
             .await?;
 
         // 6. Write linked tables (TV show/season, artist/album, genres, cast/crew).
         self.write_linked_tables_in_tx(
             &mut tx,
-            item_id,
+            item_id.clone(),
             library_id,
             &provider_metadata,
             &parsed,
@@ -306,9 +306,9 @@ impl EnrichmentService {
         cancel: Arc<AtomicBool>,
     ) -> Result<EnrichmentReport, EnrichmentError> {
         // Verify library exists.
-        models::library::find_by_id(&self.pool, library_id).await?;
+        models::library::find_by_id(&self.pool, library_id.clone()).await?;
 
-        let items = self.find_enrichable_items(library_id).await?;
+        let items = self.find_enrichable_items(library_id.clone()).await?;
         let total = items.len();
 
         let mut report = EnrichmentReport {
@@ -351,8 +351,8 @@ impl EnrichmentService {
             // Collect for batch probe — includes items we skip for metadata
             // (raced enrichment). The freshness guard handles those correctly.
             probe_inputs.push(ProbeInput {
-                library_id,
-                item_id: item.id,
+                library_id: library_id.clone(),
+                item_id: item.id.clone(),
                 path: item.path.clone(),
                 mtime: item.mtime,
             });
@@ -361,7 +361,7 @@ impl EnrichmentService {
             // probing so duration is available in media_technical_info.
             if self.trickplay_service.is_some() {
                 trickplay_inputs.push(TrickplayInput {
-                    item_id: item.id,
+                    item_id: item.id.clone(),
                     path: PathBuf::from(&item.path),
                     mtime: item.mtime,
                 });
@@ -370,7 +370,7 @@ impl EnrichmentService {
             // Per-item pre-check: skip items that were enriched between the
             // pre-filter and now (rare race, but cheap to catch).
             if let Ok(Some(existing)) =
-                media_metadata::find_optional_by_media_item_id(&self.pool, item.id).await
+                media_metadata::find_optional_by_media_item_id(&self.pool, item.id.clone()).await
             {
                 if !existing.needs_review {
                     report.items_skipped += 1;
@@ -379,7 +379,7 @@ impl EnrichmentService {
             }
 
             // enrich_item acquires its own semaphore permit for network I/O.
-            let item_id = item.id;
+            let item_id = item.id.clone();
             let item_path = item.path.clone();
 
             // Per-item timeout: 120s should be ample for metadata provider calls.
@@ -400,7 +400,7 @@ impl EnrichmentService {
                         "item enrichment failed"
                     );
                     report.failures.push(EnrichmentFailure {
-                        item_id: item.id,
+                        item_id: item.id.clone(),
                         path: item_path,
                         reason: e.to_string(),
                     });
@@ -414,7 +414,7 @@ impl EnrichmentService {
                         "item enrichment timed out after 120s"
                     );
                     report.failures.push(EnrichmentFailure {
-                        item_id: item.id,
+                        item_id: item.id.clone(),
                         path: item_path,
                         reason: "enrichment timed out after 120s".into(),
                     });
@@ -427,7 +427,7 @@ impl EnrichmentService {
             if (i + 1) % log_interval == 0 || i + 1 == total {
                 self.events
                     .publish(&BulkEnrichmentProgress {
-                        library_id,
+                        library_id: library_id.clone(),
                         done: (i + 1) as u64,
                         total: total as u64,
                         enriched: report.items_enriched as u64,
@@ -541,19 +541,20 @@ impl EnrichmentService {
     ) -> Result<(), EnrichmentError> {
         match library_type {
             LibraryType::Tv => {
-                self.write_tv_linkage_in_tx(tx, item_id, library_id, metadata, parsed)
+                self.write_tv_linkage_in_tx(tx, item_id.clone(), library_id, metadata, parsed)
                     .await?;
             }
             LibraryType::Music => {
-                self.write_music_linkage_in_tx(tx, item_id, metadata, parsed)
+                self.write_music_linkage_in_tx(tx, item_id.clone(), metadata, parsed)
                     .await?;
             }
             _ => {}
         }
 
-        self.write_genres_in_tx(tx, item_id, &metadata.genres)
+        self.write_genres_in_tx(tx, item_id.clone(), &metadata.genres)
             .await?;
-        self.write_cast_in_tx(tx, item_id, &metadata.cast).await?;
+        self.write_cast_in_tx(tx, item_id.clone(), &metadata.cast)
+            .await?;
         self.write_crew_in_tx(tx, item_id, &metadata.crew).await?;
 
         Ok(())
@@ -595,7 +596,9 @@ impl EnrichmentService {
     ) -> Result<(), EnrichmentError> {
         let show_name = crate::services::enrichment::normalize_name(&parsed.title);
         let show =
-            match tv_show::find_by_title_and_library(&mut **tx, &show_name, library_id).await? {
+            match tv_show::find_by_title_and_library(&mut **tx, &show_name, library_id.clone())
+                .await?
+            {
                 Some(s) => s,
                 None => {
                     let now = crate::util::now_secs()?;
@@ -617,7 +620,7 @@ impl EnrichmentService {
         for season in &metadata.seasons {
             if tv_season::find_by_show_id_and_season_number(
                 &mut **tx,
-                show.id,
+                show.id.clone(),
                 season.season_number,
             )
             .await?
@@ -627,7 +630,7 @@ impl EnrichmentService {
                 tv_season::insert(
                     &mut **tx,
                     &tv_season::NewTvSeason {
-                        show_id: show.id,
+                        show_id: show.id.clone(),
                         season_number: season.season_number,
                         provider_id: season.provider_id.clone(),
                         created_at: now,
@@ -647,8 +650,8 @@ impl EnrichmentService {
                     media_item::link_to_season(
                         tx,
                         &LinkToSeasonParams {
-                            id: item_id,
-                            season_id: season.id,
+                            id: item_id.clone(),
+                            season_id: season.id.clone(),
                             episode_number,
                         },
                     )
@@ -709,8 +712,12 @@ impl EnrichmentService {
                 None => return Ok(()),
             };
 
-            let album = match album::find_by_artist_id_and_title(&mut **tx, artist.id, &album_title)
-                .await?
+            let album = match album::find_by_artist_id_and_title(
+                &mut **tx,
+                artist.id.clone(),
+                &album_title,
+            )
+            .await?
             {
                 Some(a) => a,
                 None => {
@@ -755,7 +762,7 @@ impl EnrichmentService {
     ) -> Result<(), EnrichmentError> {
         // Clear old genre tags before writing new ones — prevents stale
         // entries from accumulating across re-enrichment runs.
-        genre::clear_genres_for_item(&mut **tx, item_id).await?;
+        genre::clear_genres_for_item(&mut **tx, item_id.clone()).await?;
 
         if genres.is_empty() {
             return Ok(());
@@ -773,8 +780,10 @@ impl EnrichmentService {
 
         // 1. Batch-lookup existing genres by exact (lowercase) name.
         let existing = genre::find_by_names(&mut **tx, &names).await?;
-        let existing_map: HashMap<&str, GenreId> =
-            existing.iter().map(|g| (g.name.as_str(), g.id)).collect();
+        let existing_map: HashMap<&str, GenreId> = existing
+            .iter()
+            .map(|g| (g.name.as_str(), g.id.clone()))
+            .collect();
 
         // 2. Determine which are new and batch-insert them.
         let new_names: Vec<&String> = names
@@ -782,7 +791,7 @@ impl EnrichmentService {
             .filter(|n| !existing_map.contains_key(n.as_str()))
             .collect();
 
-        let mut all_genre_ids: Vec<GenreId> = existing.iter().map(|g| g.id).collect();
+        let mut all_genre_ids: Vec<GenreId> = existing.iter().map(|g| g.id.clone()).collect();
 
         if !new_names.is_empty() {
             let new_genres: Vec<NewGenre> = new_names
@@ -794,7 +803,7 @@ impl EnrichmentService {
                 })
                 .collect();
             let inserted = genre::insert_batch(&mut **tx, &new_genres).await?;
-            all_genre_ids.extend(inserted.iter().map(|g| g.id));
+            all_genre_ids.extend(inserted.iter().map(|g| g.id.clone()));
         }
 
         // 3. Batch-tag the item with all genre IDs in one query.
@@ -802,8 +811,8 @@ impl EnrichmentService {
             let tags: Vec<NewMediaItemGenre> = all_genre_ids
                 .iter()
                 .map(|genre_id| NewMediaItemGenre {
-                    media_item_id: item_id,
-                    genre_id: *genre_id,
+                    media_item_id: item_id.clone(),
+                    genre_id: genre_id.clone(),
                     created_at: now,
                 })
                 .collect();
@@ -820,7 +829,7 @@ impl EnrichmentService {
         cast: &[crate::metadata::ProviderCastMember],
     ) -> Result<(), EnrichmentError> {
         // Clear old cast credits before writing new ones.
-        person::clear_cast_for_item(&mut **tx, item_id).await?;
+        person::clear_cast_for_item(&mut **tx, item_id.clone()).await?;
 
         if cast.is_empty() {
             return Ok(());
@@ -838,8 +847,10 @@ impl EnrichmentService {
 
         // 1. Batch-lookup existing persons.
         let existing = person::find_by_names(&mut **tx, &names).await?;
-        let existing_map: HashMap<&str, PersonId> =
-            existing.iter().map(|p| (p.name.as_str(), p.id)).collect();
+        let existing_map: HashMap<&str, PersonId> = existing
+            .iter()
+            .map(|p| (p.name.as_str(), p.id.clone()))
+            .collect();
 
         // 2. Determine which are new and batch-insert them.
         let new_names: Vec<&String> = names
@@ -847,8 +858,10 @@ impl EnrichmentService {
             .filter(|n| !existing_map.contains_key(n.as_str()))
             .collect();
 
-        let mut all_person_ids: HashMap<String, PersonId> =
-            existing.iter().map(|p| (p.name.clone(), p.id)).collect();
+        let mut all_person_ids: HashMap<String, PersonId> = existing
+            .iter()
+            .map(|p| (p.name.clone(), p.id.clone()))
+            .collect();
 
         if !new_names.is_empty() {
             let new_persons: Vec<NewPerson> = new_names
@@ -879,8 +892,8 @@ impl EnrichmentService {
             .filter_map(|member| {
                 let name = normalize_name(&member.name);
                 all_person_ids.get(&name).map(|person_id| NewMediaItemCast {
-                    media_item_id: item_id,
-                    person_id: *person_id,
+                    media_item_id: item_id.clone(),
+                    person_id: person_id.clone(),
                     character_name: member.character.clone(),
                     billing_order: member.order,
                     created_at: now,
@@ -902,7 +915,7 @@ impl EnrichmentService {
         crew: &[crate::metadata::ProviderCrewMember],
     ) -> Result<(), EnrichmentError> {
         // Clear old crew credits before writing new ones.
-        person::clear_crew_for_item(&mut **tx, item_id).await?;
+        person::clear_crew_for_item(&mut **tx, item_id.clone()).await?;
 
         if crew.is_empty() {
             return Ok(());
@@ -920,8 +933,10 @@ impl EnrichmentService {
 
         // 1. Batch-lookup existing persons.
         let existing = person::find_by_names(&mut **tx, &names).await?;
-        let existing_map: HashMap<&str, PersonId> =
-            existing.iter().map(|p| (p.name.as_str(), p.id)).collect();
+        let existing_map: HashMap<&str, PersonId> = existing
+            .iter()
+            .map(|p| (p.name.as_str(), p.id.clone()))
+            .collect();
 
         // 2. Determine which are new and batch-insert them.
         let new_names: Vec<&String> = names
@@ -929,8 +944,10 @@ impl EnrichmentService {
             .filter(|n| !existing_map.contains_key(n.as_str()))
             .collect();
 
-        let mut all_person_ids: HashMap<String, PersonId> =
-            existing.iter().map(|p| (p.name.clone(), p.id)).collect();
+        let mut all_person_ids: HashMap<String, PersonId> = existing
+            .iter()
+            .map(|p| (p.name.clone(), p.id.clone()))
+            .collect();
 
         if !new_names.is_empty() {
             let new_persons: Vec<NewPerson> = new_names
@@ -961,8 +978,8 @@ impl EnrichmentService {
             .filter_map(|member| {
                 let name = normalize_name(&member.name);
                 all_person_ids.get(&name).map(|person_id| NewMediaItemCrew {
-                    media_item_id: item_id,
-                    person_id: *person_id,
+                    media_item_id: item_id.clone(),
+                    person_id: person_id.clone(),
                     job: member.job.clone(),
                     created_at: now,
                 })
@@ -1029,7 +1046,7 @@ mod tests {
         let item = media_item::insert(
             pool,
             &models::NewMediaItem::builder()
-                .library_id(lib.id)
+                .library_id(lib.id.clone())
                 .path(file_path.to_string_lossy().to_string())
                 .size(meta.len() as i64)
                 .mtime(
@@ -1122,7 +1139,7 @@ mod tests {
         let item = media_item::find_by_id(&pool, _item.id)
             .await
             .expect("find item");
-        let result = service.enrich_item(item.id, None).await;
+        let result = service.enrich_item(item.id.clone(), None).await;
         assert!(
             result.is_ok(),
             "enrichment should succeed via NFO: {:?}",
@@ -1151,7 +1168,7 @@ mod tests {
 
         let service = enrichment_service(pool.clone());
         service
-            .enrich_item(item.id, None)
+            .enrich_item(item.id.clone(), None)
             .await
             .expect("enrichment should succeed");
 
@@ -1180,19 +1197,19 @@ mod tests {
 
         let service = enrichment_service(pool.clone());
         service
-            .enrich_item(item.id, None)
+            .enrich_item(item.id.clone(), None)
             .await
             .expect("enrichment should succeed");
 
         // Verify metadata.
-        let meta = media_metadata::find_by_media_item_id(&pool, item.id)
+        let meta = media_metadata::find_by_media_item_id(&pool, item.id.clone())
             .await
             .expect("metadata should exist");
         assert_eq!(meta.title, "Full Test Movie");
         assert_eq!(meta.year, Some(2020));
 
         // Verify genres.
-        let genres = genre::find_genres_for_item(&pool, item.id)
+        let genres = genre::find_genres_for_item(&pool, item.id.clone())
             .await
             .expect("find genres");
         assert!(!genres.is_empty(), "should have genres");
@@ -1201,7 +1218,7 @@ mod tests {
         assert!(genre_names.contains(&"adventure"));
 
         // Verify cast.
-        let cast = person::find_cast_for_item(&pool, item.id)
+        let cast = person::find_cast_for_item(&pool, item.id.clone())
             .await
             .expect("find cast");
         assert!(!cast.is_empty(), "should have cast");
@@ -1340,12 +1357,8 @@ mod tests {
             .with_match_providers(LibraryType::Music, vec![Arc::new(NotFoundProvider)]);
         let service = EnrichmentService::new(pool.clone(), gateway, EventBus::new());
 
-        let result = service.enrich_item(item.id, None).await;
-        assert!(
-            result.is_ok(),
-            "TV enrichment should succeed via TMDb fallback: {:?}",
-            result.err()
-        );
+        let result = service.enrich_item(item.id.clone(), None).await;
+        assert!(result.is_ok(), "fallback to TMDb should succeed");
 
         let meta = media_metadata::find_by_media_item_id(&pool, item.id)
             .await
@@ -1435,7 +1448,7 @@ mod tests {
             let item = media_item::insert(
                 &pool,
                 &models::NewMediaItem::builder()
-                    .library_id(lib.id)
+                    .library_id(lib.id.clone())
                     .path(file_path.to_string_lossy().to_string())
                     .size(meta.len() as i64)
                     .mtime(
@@ -1467,8 +1480,8 @@ mod tests {
 
         let s1 = service.clone();
         let s2 = service.clone();
-        let id1 = item_ids[0];
-        let id2 = item_ids[1];
+        let id1 = item_ids[0].clone();
+        let id2 = item_ids[1].clone();
 
         let start = Instant::now();
 
@@ -1652,7 +1665,7 @@ mod tests {
         media_metadata::upsert_from_provider(
             &pool,
             UpsertMetadata {
-                media_item_id: item.id,
+                media_item_id: item.id.clone(),
                 metadata: &StubProvider::new()
                     .fetch_details("stub-movie-inception")
                     .await
@@ -1666,7 +1679,7 @@ mod tests {
         // Re-run enrichment — should NOT skip the item.
         let service = enrichment_service(pool.clone());
         service
-            .enrich_item(item.id, None)
+            .enrich_item(item.id.clone(), None)
             .await
             .expect("re-enrichment should succeed");
 
@@ -1789,7 +1802,7 @@ mod tests {
             media_item::insert(
                 &pool,
                 &models::NewMediaItem::builder()
-                    .library_id(lib.id)
+                    .library_id(lib.id.clone())
                     .path(file_path.to_string_lossy().to_string())
                     .size(meta.len() as i64)
                     .mtime(
@@ -1857,7 +1870,7 @@ mod tests {
         let item2 = media_item::insert(
             &pool,
             &models::NewMediaItem::builder()
-                .library_id(lib.id)
+                .library_id(lib.id.clone())
                 .path(file_path.to_string_lossy().to_string())
                 .size(meta.len() as i64)
                 .mtime(
@@ -1909,9 +1922,10 @@ mod tests {
 
         // And the rows actually landed in the DB.
         for item in [item1, item2] {
-            let stored = models::technical_info::find_optional_by_media_item_id(&pool, item.id)
-                .await
-                .expect("query probe result");
+            let stored =
+                models::technical_info::find_optional_by_media_item_id(&pool, item.id.clone())
+                    .await
+                    .expect("query probe result");
             assert!(
                 stored.is_some(),
                 "item {} should have a probe row despite failed metadata",
@@ -1962,7 +1976,7 @@ mod tests {
         );
 
         // Metadata is present despite the failed probe.
-        let meta = media_metadata::find_by_media_item_id(&pool, item.id)
+        let meta = media_metadata::find_by_media_item_id(&pool, item.id.clone())
             .await
             .expect("metadata should exist");
         assert_eq!(meta.title, "Full Test Movie");
@@ -1999,7 +2013,7 @@ mod tests {
 
         // First run: metadata fails, probe runs once and stores a row.
         let first = service
-            .enrich_library(lib.id, Arc::new(AtomicBool::new(false)))
+            .enrich_library(lib.id.clone(), Arc::new(AtomicBool::new(false)))
             .await
             .expect("first run");
         assert_eq!(first.items_failed, 1);
@@ -2040,7 +2054,7 @@ mod tests {
 
         // First run: metadata fails, probe runs once and stores a row.
         let first = service
-            .enrich_library(lib.id, Arc::new(AtomicBool::new(false)))
+            .enrich_library(lib.id.clone(), Arc::new(AtomicBool::new(false)))
             .await
             .expect("first run");
         assert_eq!(first.items_probed, 1);
@@ -2064,7 +2078,7 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_secs() as i64;
-        let item_size = media_item::find_by_id(&pool, item.id)
+        let item_size = media_item::find_by_id(&pool, item.id.clone())
             .await
             .expect("find item")
             .size;
@@ -2101,7 +2115,7 @@ mod tests {
         media_metadata::insert(
             &pool,
             &models::NewMediaMetadata::builder()
-                .media_item_id(item.id)
+                .media_item_id(item.id.clone())
                 .title("Inception".to_owned())
                 .content_rating(Some("R".to_owned()))
                 .created_at(test_support::now_secs())
@@ -2116,7 +2130,7 @@ mod tests {
         let restriction = crate::parental::ContentRestriction::from_max_rating("PG-13");
 
         let err = service
-            .enrich_item(item.id, Some(&restriction))
+            .enrich_item(item.id.clone(), Some(&restriction))
             .await
             .expect_err("restricted item must be rejected before any network work");
         assert!(

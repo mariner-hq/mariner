@@ -13,14 +13,16 @@ use sqlx::SqlitePool;
 /// are not part of the insert and default to NULL.
 pub async fn insert(pool: &SqlitePool, new: &NewUser) -> Result<User, ModelError> {
     let is_admin_int: i64 = if new.is_admin { 1 } else { 0 };
+    let id = UserId::new();
 
     sqlx::query_as::<_, User>(
-            "INSERT INTO users (username, password_hash, display_name, is_admin, created_at, updated_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6) \
+            "INSERT INTO users (id, username, password_hash, display_name, is_admin, created_at, updated_at) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) \
              RETURNING id, username, password_hash, display_name, is_admin, \
                        max_content_rating, pin_hash, pin_failed_attempts, pin_locked_until, \
                        created_at, updated_at",
         )
+        .bind(id)
         .bind(&new.username)
         .bind(&new.password_hash)
         .bind(&new.display_name)
@@ -55,7 +57,7 @@ pub async fn find_by_id(pool: &SqlitePool, id: UserId) -> Result<User, ModelErro
                     created_at, updated_at \
              FROM users WHERE id = ?1",
     )
-    .bind(id)
+    .bind(id.clone())
     .fetch_optional(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))?
@@ -94,7 +96,7 @@ pub async fn update(pool: &SqlitePool, params: &UpdateUser) -> Result<User, Mode
     .bind(&params.max_content_rating)
     .bind(&params.pin_hash)
     .bind(now)
-    .bind(params.id)
+    .bind(params.id.clone())
     .execute(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))?
@@ -104,7 +106,7 @@ pub async fn update(pool: &SqlitePool, params: &UpdateUser) -> Result<User, Mode
         return Err(ModelError::UserNotFound(params.id.to_string()));
     }
 
-    find_by_id(pool, params.id).await
+    find_by_id(pool, params.id.clone()).await
 }
 
 /// Count the total number of users. Used by the first-run registration check
@@ -117,13 +119,13 @@ pub async fn count(pool: &SqlitePool) -> Result<i64, ModelError> {
     Ok(row.0)
 }
 
-/// Return every user, ordered by id.
+/// Return every user, ordered by username.
 pub async fn find_all(pool: &SqlitePool) -> Result<Vec<User>, ModelError> {
     sqlx::query_as::<_, User>(
         "SELECT id, username, password_hash, display_name, is_admin, \
                     max_content_rating, pin_hash, pin_failed_attempts, pin_locked_until, \
                     created_at, updated_at \
-         FROM users ORDER BY id",
+         FROM users ORDER BY username",
     )
     .fetch_all(pool)
     .await
@@ -195,7 +197,7 @@ pub async fn record_pin_failure(pool: &SqlitePool, user_id: UserId) -> Result<i6
         "UPDATE users SET pin_failed_attempts = pin_failed_attempts + 1 \
          WHERE id = ?1 RETURNING pin_failed_attempts",
     )
-    .bind(user_id)
+    .bind(user_id.clone())
     .fetch_optional(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))?

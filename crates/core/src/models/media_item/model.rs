@@ -58,7 +58,7 @@ impl NewMediaItem {
 
     // Accessors used by the repository layer when binding INSERT parameters.
     pub(crate) fn library_id(&self) -> LibraryId {
-        self.library_id
+        self.library_id.clone()
     }
     pub(crate) fn path(&self) -> &str {
         &self.path
@@ -70,13 +70,13 @@ impl NewMediaItem {
         self.mtime
     }
     pub(crate) fn season_id(&self) -> Option<SeasonId> {
-        self.season_id
+        self.season_id.clone()
     }
     pub(crate) fn episode_number(&self) -> Option<i64> {
         self.episode_number
     }
     pub(crate) fn album_id(&self) -> Option<AlbumId> {
-        self.album_id
+        self.album_id.clone()
     }
     pub(crate) fn track_number(&self) -> Option<i64> {
         self.track_number

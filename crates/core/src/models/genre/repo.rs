@@ -1,5 +1,5 @@
 use super::model::{FindItemsByGenreParams, Genre, MediaItemGenre, NewGenre, NewMediaItemGenre};
-use crate::domain::{GenreId, ItemId};
+use crate::domain::{GenreId, ItemId, MediaItemGenreId};
 use crate::models::error::ModelError;
 use crate::models::media_metadata::{push_content_rating_filter, push_content_rating_join};
 use crate::parental::ContentRestriction;
@@ -19,11 +19,13 @@ pub async fn insert(
     executor: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
     new: &NewGenre,
 ) -> Result<Genre, ModelError> {
+    let id = GenreId::new();
     sqlx::query_as::<_, Genre>(
-        "INSERT INTO genres (name, created_at, updated_at) \
-             VALUES (?1, ?2, ?3) \
+        "INSERT INTO genres (id, name, created_at, updated_at) \
+             VALUES (?1, ?2, ?3, ?4) \
              RETURNING id, name, created_at, updated_at",
     )
+    .bind(id)
     .bind(&new.name)
     .bind(new.created_at)
     .bind(new.updated_at)
@@ -38,7 +40,7 @@ pub async fn find_by_id(pool: &SqlitePool, id: GenreId) -> Result<Genre, ModelEr
         "SELECT id, name, created_at, updated_at \
              FROM genres WHERE id = ?1",
     )
-    .bind(id)
+    .bind(&id)
     .fetch_optional(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))?
@@ -116,8 +118,9 @@ pub async fn insert_batch(
     }
     use sqlx::QueryBuilder;
     let mut qb =
-        QueryBuilder::<sqlx::Sqlite>::new("INSERT INTO genres (name, created_at, updated_at) ");
+        QueryBuilder::<sqlx::Sqlite>::new("INSERT INTO genres (id, name, created_at, updated_at) ");
     qb.push_values(genres.iter(), |mut b, g| {
+        b.push_bind(GenreId::new());
         b.push_bind(&g.name);
         b.push_bind(g.created_at);
         b.push_bind(g.updated_at);
@@ -140,11 +143,12 @@ pub async fn tag_items_batch(
     }
     use sqlx::QueryBuilder;
     let mut qb = QueryBuilder::<sqlx::Sqlite>::new(
-        "INSERT INTO media_item_genres (media_item_id, genre_id, created_at) ",
+        "INSERT INTO media_item_genres (id, media_item_id, genre_id, created_at) ",
     );
     qb.push_values(tags.iter(), |mut b, t| {
-        b.push_bind(t.media_item_id);
-        b.push_bind(t.genre_id);
+        b.push_bind(MediaItemGenreId::new());
+        b.push_bind(&t.media_item_id);
+        b.push_bind(&t.genre_id);
         b.push_bind(t.created_at);
     });
     qb.build()
@@ -183,13 +187,15 @@ pub async fn tag_item(
     executor: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
     new: &NewMediaItemGenre,
 ) -> Result<MediaItemGenre, ModelError> {
+    let id = MediaItemGenreId::new();
     sqlx::query_as::<_, MediaItemGenre>(
-        "INSERT INTO media_item_genres (media_item_id, genre_id, created_at) \
-             VALUES (?1, ?2, ?3) \
+        "INSERT INTO media_item_genres (id, media_item_id, genre_id, created_at) \
+             VALUES (?1, ?2, ?3, ?4) \
              RETURNING id, media_item_id, genre_id, created_at",
     )
-    .bind(new.media_item_id)
-    .bind(new.genre_id)
+    .bind(id)
+    .bind(&new.media_item_id)
+    .bind(&new.genre_id)
     .bind(new.created_at)
     .fetch_one(executor)
     .await
@@ -307,8 +313,10 @@ pub async fn find_genres_for_items_batch(
 
 /// Find media item ids tagged with a given genre, with pagination.
 ///
-/// Returns the list of `media_item_id` values ordered by id. This is a
-/// reverse-lookup: "which items have this genre?".
+/// Returns the list of `media_item_id` values ordered by id. Ids are UUIDs
+/// with no intrinsic ordering, so this order is deterministic but arbitrary
+/// (lexicographic) — still stable across requests, which is all pagination
+/// needs. This is a reverse-lookup: "which items have this genre?".
 ///
 /// Returns an empty `Vec` if the genre exists but has no tagged items, or
 /// if the genre id does not exist (callers should validate the genre id
@@ -323,7 +331,7 @@ pub async fn find_item_ids_by_genre(
              WHERE genre_id = ?1 ORDER BY media_item_id \
              LIMIT ?2 OFFSET ?3",
     )
-    .bind(params.genre_id)
+    .bind(&params.genre_id)
     .bind(params.limit)
     .bind(params.offset)
     .fetch_all(pool)

@@ -117,7 +117,7 @@ impl PlaybackService {
         duration_seconds: f64,
         restriction: Option<&ContentRestriction>,
     ) -> Result<PositionUpdate, ServiceError> {
-        assert_item_viewable(&self.pool, restriction, media_item_id).await?;
+        assert_item_viewable(&self.pool, restriction, media_item_id.clone()).await?;
 
         if !duration_seconds.is_finite() {
             return Err(ModelError::InvalidModel("duration must be finite").into());
@@ -142,8 +142,8 @@ impl PlaybackService {
         let state = playback_state::upsert(
             &self.pool,
             &UpsertPlaybackState {
-                user_id,
-                media_item_id,
+                user_id: user_id.clone(),
+                media_item_id: media_item_id.clone(),
                 position_seconds,
                 duration_seconds,
                 completed,
@@ -178,7 +178,7 @@ impl PlaybackService {
         media_item_id: ItemId,
         restriction: Option<&ContentRestriction>,
     ) -> Result<Option<PlaybackState>, ServiceError> {
-        assert_item_viewable(&self.pool, restriction, media_item_id).await?;
+        assert_item_viewable(&self.pool, restriction, media_item_id.clone()).await?;
         Ok(playback_state::find_by_user_and_item(&self.pool, user_id, media_item_id).await?)
     }
 
@@ -199,7 +199,7 @@ impl PlaybackService {
         duration_seconds: f64,
         restriction: Option<&ContentRestriction>,
     ) -> Result<PlaybackState, ServiceError> {
-        assert_item_viewable(&self.pool, restriction, media_item_id).await?;
+        assert_item_viewable(&self.pool, restriction, media_item_id.clone()).await?;
         let updated_at = util::now_secs()?;
         let state = playback_state::upsert(
             &self.pool,
@@ -250,7 +250,7 @@ impl PlaybackService {
         media_item_id: ItemId,
         restriction: Option<&ContentRestriction>,
     ) -> Result<Option<MediaItem>, ServiceError> {
-        assert_item_viewable(&self.pool, restriction, media_item_id).await?;
+        assert_item_viewable(&self.pool, restriction, media_item_id.clone()).await?;
         let item = media_item::find_by_id(&self.pool, media_item_id).await?;
         let season_id = match item.season_id {
             Some(season_id) => season_id,
@@ -277,7 +277,7 @@ impl PlaybackService {
         // A restricted next episode is suppressed — same semantics as if the
         // show had ended, no info leak.
         if let Some(next) = next {
-            if !item_is_viewable(&self.pool, restriction, next.id).await? {
+            if !item_is_viewable(&self.pool, restriction, next.id.clone()).await? {
                 return Ok(None);
             }
             Ok(Some(next))
@@ -396,7 +396,7 @@ mod tests {
         let show = tv_show::insert(
             pool,
             &NewTvShow {
-                library_id: lib.id,
+                library_id: lib.id.clone(),
                 title: "Test Show".to_owned(),
                 provider_id: None,
                 provider: None,
@@ -410,7 +410,7 @@ mod tests {
         let season1 = tv_season::insert(
             pool,
             &NewTvSeason {
-                show_id: show.id,
+                show_id: show.id.clone(),
                 season_number: 1,
                 provider_id: None,
                 created_at: t,
@@ -423,7 +423,7 @@ mod tests {
         let season2 = tv_season::insert(
             pool,
             &NewTvSeason {
-                show_id: show.id,
+                show_id: show.id.clone(),
                 season_number: 2,
                 provider_id: None,
                 created_at: t,
@@ -434,10 +434,10 @@ mod tests {
         .expect("insert season 2");
 
         for &ep in season1_episodes {
-            insert_episode(pool, lib.id, season1.id, ep, t).await;
+            insert_episode(pool, lib.id.clone(), season1.id.clone(), ep, t).await;
         }
         for &ep in season2_episodes {
-            insert_episode(pool, lib.id, season2.id, ep, t).await;
+            insert_episode(pool, lib.id.clone(), season2.id.clone(), ep, t).await;
         }
 
         (lib.id, show.id, season1.id, season2.id)
@@ -458,7 +458,7 @@ mod tests {
                 // (UNIQUE(library_id, path)).
                 .path(format!(
                     "/tv/test_show/s{}e{episode_number:02}.mkv",
-                    season_id.as_i64()
+                    season_id
                 ))
                 .size(500_000_000)
                 .mtime(t)
@@ -514,7 +514,7 @@ mod tests {
 
         // 4% of 1000s = 40s — below the 5% floor.
         let outcome = service
-            .update_position(ctx.user_id, item_id, 40.0, DURATION, None)
+            .update_position(ctx.user_id.clone(), item_id.clone(), 40.0, DURATION, None)
             .await
             .expect("update_position");
 
@@ -574,7 +574,7 @@ mod tests {
 
         // 95% of 1000s = 950s — at/above the completion threshold.
         let outcome = service
-            .update_position(ctx.user_id, item_id, 950.0, DURATION, None)
+            .update_position(ctx.user_id.clone(), item_id, 950.0, DURATION, None)
             .await
             .expect("update_position");
 
@@ -602,11 +602,11 @@ mod tests {
         let item_id = insert_movie_item(&ctx.pool, ctx.t, "single_row").await;
 
         service
-            .update_position(ctx.user_id, item_id, 100.0, DURATION, None)
+            .update_position(ctx.user_id.clone(), item_id.clone(), 100.0, DURATION, None)
             .await
             .expect("first update");
         service
-            .update_position(ctx.user_id, item_id, 600.0, DURATION, None)
+            .update_position(ctx.user_id.clone(), item_id.clone(), 600.0, DURATION, None)
             .await
             .expect("second update");
 
@@ -627,7 +627,7 @@ mod tests {
         let item_id = insert_movie_item(&ctx.pool, ctx.t, "bad_duration_nan").await;
 
         let err = service
-            .update_position(ctx.user_id, item_id, 100.0, f64::NAN, None)
+            .update_position(ctx.user_id.clone(), item_id.clone(), 100.0, f64::NAN, None)
             .await
             .expect_err("NaN duration must be rejected");
         assert!(matches!(
@@ -652,7 +652,7 @@ mod tests {
         let item_id = insert_movie_item(&ctx.pool, ctx.t, "bad_duration").await;
 
         let err = service
-            .update_position(ctx.user_id, item_id, 100.0, 0.0, None)
+            .update_position(ctx.user_id.clone(), item_id.clone(), 100.0, 0.0, None)
             .await
             .expect_err("zero duration must be rejected");
         assert!(matches!(
@@ -677,7 +677,13 @@ mod tests {
         let item_id = insert_movie_item(&ctx.pool, ctx.t, "bad_position_nan").await;
 
         let err = service
-            .update_position(ctx.user_id, item_id, f64::NAN, DURATION, None)
+            .update_position(
+                ctx.user_id.clone(),
+                item_id.clone(),
+                f64::NAN,
+                DURATION,
+                None,
+            )
             .await
             .expect_err("NaN position must be rejected");
         assert!(matches!(
@@ -718,7 +724,7 @@ mod tests {
         let item_id = insert_movie_item(&ctx.pool, ctx.t, "get_state").await;
 
         service
-            .update_position(ctx.user_id, item_id, 300.5, DURATION, None)
+            .update_position(ctx.user_id.clone(), item_id.clone(), 300.5, DURATION, None)
             .await
             .expect("update_position");
 
@@ -744,11 +750,11 @@ mod tests {
 
         // A: 10% (in progress). B: 4% (below floor).
         service
-            .update_position(ctx.user_id, item_a, 100.0, DURATION, None)
+            .update_position(ctx.user_id.clone(), item_a.clone(), 100.0, DURATION, None)
             .await
             .expect("update A");
         service
-            .update_position(ctx.user_id, item_b, 40.0, DURATION, None)
+            .update_position(ctx.user_id.clone(), item_b.clone(), 40.0, DURATION, None)
             .await
             .expect("update B");
 
@@ -770,7 +776,7 @@ mod tests {
         let service = PlaybackService::new(ctx.pool.clone());
         let (_lib, _show, season1, _season2) = seed_tv(&ctx.pool, ctx.t, &[1, 2, 3], &[]).await;
 
-        let s1e2 = media_item::find_by_season_id(&ctx.pool, season1)
+        let s1e2 = media_item::find_by_season_id(&ctx.pool, season1.clone())
             .await
             .expect("episodes")
             .into_iter()
@@ -797,7 +803,8 @@ mod tests {
         let s1e1 = media_item::find_by_season_id(&ctx.pool, season1)
             .await
             .expect("episodes")[0]
-            .id;
+            .id
+            .clone();
 
         let next = service
             .next_up(s1e1, None)
@@ -817,7 +824,8 @@ mod tests {
         let s1e1 = media_item::find_by_season_id(&ctx.pool, season1)
             .await
             .expect("episodes")[0]
-            .id;
+            .id
+            .clone();
 
         let next = service.next_up(s1e1, None).await.expect("next_up");
         assert!(next.is_none(), "last episode of the show has no next up");

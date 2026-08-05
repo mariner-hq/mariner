@@ -131,7 +131,7 @@ impl HlsService {
         file_path: &Path,
         restriction: Option<&ContentRestriction>,
     ) -> Result<HlsSessionInfo, HlsServiceError> {
-        assert_item_viewable(pool, restriction, item_id)
+        assert_item_viewable(pool, restriction, item_id.clone())
             .await
             .map_err(|e| match e {
                 ModelError::MediaItemNotFound(_) => HlsServiceError::ItemNotFound(e.to_string()),

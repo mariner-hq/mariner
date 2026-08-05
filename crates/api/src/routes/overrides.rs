@@ -52,10 +52,11 @@ pub fn router() -> Router<crate::AppState> {
 #[utoipa::path(
     get,
     path = "/api/v1/items/{id}/metadata",
-    params(("id" = i64, Path, description = "Media item id")),
+    params(("id" = String, Path, description = "Media item id")),
     responses(
         (status = 200, description = "Provider metadata row and override rows", body = MetadataDetailResponse),
         (status = 404, description = "Item not found", body = ErrorBody),
+        (status = 422, description = "Invalid id", body = ErrorBody),
         (status = 500, description = "Internal server error", body = ErrorBody),
     ),
     tag = "metadata"
@@ -63,14 +64,16 @@ pub fn router() -> Router<crate::AppState> {
 pub async fn get_metadata(
     State(service): State<OverrideService>,
     auth: AuthUser,
-    Path(id): Path<i64>,
+    Path(id): Path<String>,
 ) -> Result<Json<MetadataDetailResponse>, ApiError> {
     let restriction = ContentRestriction::for_session(
         auth.is_admin(),
         auth.user.max_content_rating.as_deref(),
         auth.pin_override_active,
     );
-    let detail = service.get(ItemId(id), restriction.as_ref()).await?;
+    let detail = service
+        .get(ItemId::parse_str(&id)?, restriction.as_ref())
+        .await?;
     Ok(Json(MetadataDetailResponse::from_detail(&detail)))
 }
 
@@ -78,7 +81,7 @@ pub async fn get_metadata(
 #[utoipa::path(
     put,
     path = "/api/v1/items/{id}/metadata",
-    params(("id" = i64, Path, description = "Media item id")),
+    params(("id" = String, Path, description = "Media item id")),
     request_body = ApplyOverrideRequest,
     responses(
         (status = 200, description = "Override applied", body = OverrideResponse),
@@ -91,7 +94,7 @@ pub async fn get_metadata(
 pub async fn apply_override(
     State(service): State<OverrideService>,
     auth: AuthUser,
-    Path(id): Path<i64>,
+    Path(id): Path<String>,
     Json(body): Json<ApplyOverrideRequest>,
 ) -> Result<Json<OverrideResponse>, ApiError> {
     let restriction = ContentRestriction::for_session(
@@ -101,7 +104,7 @@ pub async fn apply_override(
     );
     let override_row = service
         .apply(
-            ItemId(id),
+            ItemId::parse_str(&id)?,
             &body.field_name,
             &body.value,
             restriction.as_ref(),
@@ -115,7 +118,7 @@ pub async fn apply_override(
 #[utoipa::path(
     delete,
     path = "/api/v1/items/{id}/metadata",
-    params(("id" = i64, Path, description = "Media item id")),
+    params(("id" = String, Path, description = "Media item id")),
     request_body = ClearOverrideRequest,
     responses(
         (status = 204, description = "Override cleared (or was not set)"),
@@ -128,7 +131,7 @@ pub async fn apply_override(
 pub async fn clear_override(
     State(service): State<OverrideService>,
     auth: AuthUser,
-    Path(id): Path<i64>,
+    Path(id): Path<String>,
     Json(body): Json<ClearOverrideRequest>,
 ) -> Result<StatusCode, ApiError> {
     let restriction = ContentRestriction::for_session(
@@ -137,7 +140,11 @@ pub async fn clear_override(
         auth.pin_override_active,
     );
     service
-        .clear(ItemId(id), &body.field_name, restriction.as_ref())
+        .clear(
+            ItemId::parse_str(&id)?,
+            &body.field_name,
+            restriction.as_ref(),
+        )
         .await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -165,7 +172,7 @@ mod tests {
         serde_json::from_slice(&bytes).unwrap()
     }
 
-    async fn seed_item_with_metadata(pool: &SqlitePool) -> (i64, i64) {
+    async fn seed_item_with_metadata(pool: &SqlitePool) -> (String, String) {
         let t = now_secs();
         let lib = insert(
             pool,
@@ -181,7 +188,7 @@ mod tests {
         let item = media_item::insert(
             pool,
             &NewMediaItem::builder()
-                .library_id(lib.id)
+                .library_id(lib.id.clone())
                 .path("/movies/inception.mkv".to_owned())
                 .size(1_000)
                 .mtime(t)
@@ -199,7 +206,7 @@ mod tests {
         media_metadata::insert(
             pool,
             &NewMediaMetadata::builder()
-                .media_item_id(item.id)
+                .media_item_id(item.id.clone())
                 .title("Inception".to_owned())
                 .year(Some(2010))
                 .runtime(Some(148))
@@ -218,7 +225,7 @@ mod tests {
         )
         .await
         .expect("seed metadata");
-        (lib.id.as_i64(), item.id.as_i64())
+        (lib.id.to_string(), item.id.to_string())
     }
 
     #[tokio::test]
@@ -352,7 +359,7 @@ mod tests {
         let res = app
             .oneshot(
                 Request::builder()
-                    .uri("/api/v1/items/9999/metadata")
+                    .uri("/api/v1/items/00000000-0000-4000-8000-000000000000/metadata")
                     .header("cookie", format!("mariner_session={token}"))
                     .body(Body::empty())
                     .unwrap(),
