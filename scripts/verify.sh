@@ -1,56 +1,170 @@
 #!/bin/bash
-set -e
+# Scoped verification gate for the Mariner monorepo (ADR-032).
+#
+# Auto-detects which packages the change touches and runs only the relevant
+# checks, so a web-only change doesn't pay for the cargo gates and a
+# backend-only change doesn't pay for the pnpm gates.
+#
+# Scope classes (path -> first match wins):
+#   rust    crates/, Cargo.toml, Cargo.lock, rust-toolchain.toml,
+#           migrations/, mariner.toml.example, bin/
+#   web     web/ (web/dist and web/node_modules are gitignored)
+#   bridge  crates/api/, openapi/, bin/gen-openapi.sh  -> implies the web
+#           typecheck+lint tier: an API-surface change must prove the
+#           regenerated client still compiles (ADR-028/031)
+#   docs    everything else (docs/, .agents/, README.md, Dockerfile,
+#           LICENSE-*) -> no code gates
+#
+# Flags:
+#   --all            run every gate regardless of the diff
+#   --scope=rust|web|all   force a scope, skipping detection
+#   --base=<ref>     diff against <ref> instead of HEAD (CI use)
+set -euo pipefail
+
+ALL=0
+SCOPE=""
+BASE="HEAD"
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --all) ALL=1 ;;
+    --scope=rust|--scope=web|--scope=all) SCOPE="${1#--scope=}" ;;
+    --scope=*) echo "ERROR: --scope must be one of rust|web|all" >&2; exit 2 ;;
+    --base=*) BASE="${1#--base=}" ;;
+    *) echo "ERROR: unknown argument: $1" >&2; exit 2 ;;
+  esac
+  shift
+done
+
+if ! git rev-parse --verify "$BASE^{commit}" >/dev/null 2>&1; then
+  echo "ERROR: --base ref '$BASE' is not a commit" >&2
+  exit 2
+fi
+
+# --- change detection -------------------------------------------------------
+# Staged + unstaged vs BASE, plus untracked files (e.g. a brand-new web/).
+changed=$( { git diff --name-only "$BASE" || true; git ls-files --others --exclude-standard || true; } | sort -u )
+
+# --- path -> scope mapping --------------------------------------------------
+to_scope() {
+  case "$1" in
+    crates/api/*|openapi/*|bin/gen-openapi.sh) echo "bridge" ;;
+    crates/*|Cargo.toml|Cargo.lock|rust-toolchain.toml|migrations/*|mariner.toml.example|bin/*) echo "rust" ;;
+    web/*) echo "web" ;;
+    *) echo "docs" ;;
+  esac
+}
+
+has_rust=0
+has_web=0
+has_web_lite=0
+has_bridge=0
+for f in $changed; do
+  case "$(to_scope "$f")" in
+    rust) has_rust=1 ;;
+    web) has_web=1 ;;
+    bridge) has_bridge=1 ;;
+  esac
+done
+
+# --- explicit overrides -----------------------------------------------------
+if [ "$SCOPE" = "rust" ]; then has_rust=1; has_web=0; has_web_lite=0; has_bridge=0; fi
+if [ "$SCOPE" = "web" ]; then has_rust=0; has_web=1; has_web_lite=0; has_bridge=0; fi
+if [ "$SCOPE" = "all" ] || [ "$ALL" = "1" ]; then has_rust=1; has_web=1; has_web_lite=0; has_bridge=0; fi
+
+# --- bridge ripple: an API-surface change implies web typecheck+lint only ---
+# (the full web tier runs when web/ files actually changed; ADR-032)
+if [ "$has_bridge" = "1" ] && [ "$has_web" = "0" ]; then has_web_lite=1; fi
 
 echo ""
-echo "=== Mariner verification ==="
+echo "=== Mariner verification (scoped, ADR-032) ==="
 echo ""
 
-echo "[1/6] cargo check (workspace)..."
-if [ -f "Cargo.toml" ]; then
-  cargo check --workspace
-  echo "OK - workspace compiles"
-else
-  echo "SKIP - workspace not yet initialised (pre-MAR-001)"
+if [ -z "$changed" ]; then
+  echo "No changes detected against $BASE — use --all to run the full gate."
+  exit 0
 fi
 
-echo "[2/6] cargo fmt check..."
-if [ -f "Cargo.toml" ]; then
-  cargo fmt --all -- --check
-  echo "OK - formatting clean"
-else
-  echo "SKIP - workspace not yet initialised"
+echo "Changed paths (vs $BASE):"
+while IFS= read -r f; do
+  [ -n "$f" ] && echo "  $f"
+done <<< "$changed"
+echo ""
+[ "$has_rust" = "1" ] && echo "Rust scope: ON"
+if [ "$has_web" = "1" ]; then
+  echo "Web scope: ON"
+elif [ "$has_web_lite" = "1" ]; then
+  echo "Web scope: ON (typecheck+lint only — bridge ripple)"
+fi
+echo ""
+
+if [ "$has_rust" = "0" ] && [ "$has_web" = "0" ] && [ "$has_web_lite" = "0" ]; then
+  echo "Docs/infra-only change — no code gates. Use --all to run the full gate."
+  exit 0
 fi
 
-echo "[3/6] cargo clippy..."
-if [ -f "Cargo.toml" ]; then
-  cargo clippy --workspace --all-targets -- -D warnings
-  echo "OK - clippy clean"
+total=0
+[ "$has_rust" = "1" ] && total=$((total + 4))
+[ "$has_web" = "1" ] && total=$((total + 2))
+[ "$has_web_lite" = "1" ] && total=$((total + 1))
+n=0
+
+# --- cargo gates (rust scope) ----------------------------------------------
+if [ "$has_rust" = "1" ]; then
+  if [ ! -f "Cargo.toml" ]; then
+    echo "SKIP - cargo gates: workspace not yet initialised (pre-MAR-001)"
+  else
+    n=$((n + 1)); echo "[$n/$total] cargo check (workspace)..."
+    cargo check --workspace
+    echo "OK - workspace compiles"
+
+    n=$((n + 1)); echo "[$n/$total] cargo fmt check..."
+    cargo fmt --all -- --check
+    echo "OK - formatting clean"
+
+    n=$((n + 1)); echo "[$n/$total] cargo clippy..."
+    cargo clippy --workspace --all-targets -- -D warnings
+    echo "OK - clippy clean"
+
+    n=$((n + 1)); echo "[$n/$total] cargo test..."
+    cargo test --workspace
+    echo "OK - tests pass"
+  fi
 else
-  echo "SKIP - workspace not yet initialised"
+  echo "SKIP - cargo gates (no Rust changes)"
 fi
 
-echo "[4/6] cargo test..."
-if [ -f "Cargo.toml" ]; then
-  cargo test --workspace
-  echo "OK - tests pass"
-else
-  echo "SKIP - workspace not yet initialised"
+# --- forgotten-codegen guard (bridge scope) --------------------------------
+if [ "$has_bridge" = "1" ]; then
+  if ! printf '%s\n' "$changed" | grep -qE '^(openapi/spec\.json|web/src/types/api\.ts)$'; then
+    echo ""
+    echo "WARNING: API surface changed (crates/api/, openapi/, or bin/gen-openapi.sh)"
+    echo "but neither openapi/spec.json nor web/src/types/api.ts were updated."
+    echo "Run: bash bin/gen-openapi.sh && cd web && pnpm run codegen"
+    echo "and commit both regenerated files (ADR-028 / ADR-031)."
+    echo ""
+  fi
 fi
 
-echo "[5/6] web typecheck + lint..."
-if [ -d "web" ] && [ -f "web/package.json" ]; then
-  ( cd web && pnpm run typecheck && pnpm run lint )
-  echo "OK - web typecheck + lint clean"
-else
-  echo "SKIP - web/ not present (MAR-074 not scaffolded)"
-fi
+# --- pnpm gates (web scope) -------------------------------------------------
+if [ "$has_web" = "1" ] || [ "$has_web_lite" = "1" ]; then
+  if [ ! -d "web" ] || [ ! -f "web/package.json" ]; then
+    echo "SKIP - web gates: web/ not present (MAR-074 not scaffolded)"
+  else
+    n=$((n + 1)); echo "[$n/$total] web typecheck + lint..."
+    ( cd web && pnpm run typecheck && pnpm run lint )
+    echo "OK - web typecheck + lint clean"
 
-echo "[6/6] web test + build..."
-if [ -d "web" ] && [ -f "web/package.json" ]; then
-  ( cd web && pnpm run test && pnpm run build )
-  echo "OK - web tests pass + production build succeeds"
+    if [ "$has_web" = "1" ]; then
+      n=$((n + 1)); echo "[$n/$total] web test + build..."
+      ( cd web && pnpm run test && pnpm run build )
+      echo "OK - web tests pass + production build succeeds"
+    else
+      echo "SKIP - web test + build (bridge-only change; no web/ files touched)"
+    fi
+  fi
 else
-  echo "SKIP - web/ not present (MAR-074 not scaffolded)"
+  echo "SKIP - web gates (no web changes)"
 fi
 
 echo ""
