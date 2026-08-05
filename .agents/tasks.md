@@ -1,8 +1,15 @@
 # Task Queue
 
+> **Scope legend.** Tasks under `## Active` carry a `Scope:` line
+> (backend / frontend / mixed / infra). It decides which
+> `scripts/verify.sh` gates (ADR-032) and which doc-sync checklist in
+> AGENTS.md apply.
+
 ## Active
 
 ## MAR-074: Web UI
+
+Scope: mixed (rust + web) — API surface, static serving, and the SPA itself.
 
 ### Context
 

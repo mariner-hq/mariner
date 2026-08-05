@@ -31,7 +31,7 @@ docs/
   skills/       -- reusable agent skills (e.g. nour-review)
 scripts/
   run.sh        -- pre-flight automation + hands off to the agent
-  verify.sh     -- post-task verification gate
+  verify.sh     -- scoped post-task verification gate (ADR-032)
 LICENSE-MIT
 LICENSE-APACHE
 ```
@@ -52,13 +52,17 @@ not touch. Don't reach for nightly features without an ADR justifying it.
 - Web build: `cd web && pnpm run build` (produces `web/dist/`, served at `/`)
 - API client regen after backend API changes: `bash bin/gen-openapi.sh && cd web && pnpm run codegen`
 
-`scripts/verify.sh` gates both packages: the four cargo checks plus web
-typecheck + lint + test + build.
+`scripts/verify.sh` auto-scopes to the packages your change touches
+(ADR-032): cargo gates for Rust changes, pnpm gates for web changes,
+and a bridge warning when the API surface changed without regenerated
+client files. `--all` runs the full gate.
 
 ## Before writing any code
 1. Read `.agents/context.md` -- current codebase state
 2. Read `.agents/decisions.md` -- architecture decisions, follow without exception
-3. Read `.agents/tasks.md` -- identify the first pending task under `## Active`
+3. Read `.agents/tasks.md` -- identify the first pending task under `## Active`;
+   note its `Scope:` tag (backend / frontend / mixed / infra) — it decides
+   which verification gates and doc-sync checklist apply when you finish
 4. For any API/streaming/metadata task, check `docs/` for existing notes
    before inventing a protocol or provider shape
 5. Read `docs/architecture.md` if your task touches schema, scanning,
@@ -66,6 +70,8 @@ typecheck + lint + test + build.
    current state you're building on
 6. Check `mariner.toml.example` when adding new config fields -- the example
    must reflect every field the `Config` struct supports
+7. For web tasks, re-read ADR-031 (architecture + `### Frontend
+   conventions`) and ADR-032 (change scoping) before starting
 
 ## Conventions -- non-negotiable
 
@@ -90,6 +96,27 @@ Every metadata provider (TMDb, TVDb, MusicBrainz, ...) implements one
   anything static. No Diesel, no SeaORM.
 - Migrations live in `migrations/`, applied via `sqlx migrate` on startup.
 
+### Web (web/)
+- Generated API types only: `openapi/spec.json` and `web/src/types/api.ts`
+  are generated artifacts — never hand-edited. Backend changes that alter
+  routes, DTOs, or error variants MUST run
+  `bash bin/gen-openapi.sh && cd web && pnpm run codegen` BEFORE verifying
+  (ADR-028/031) and commit both regenerated files.
+- Data fetching goes through the generated openapi-fetch client only — the
+  structured `client` in `web/src/lib/client.ts` is preferred, wrapped in
+  TanStack Query. No raw `fetch()` to API endpoints from components, no
+  hand-written API shape interfaces.
+- The full convention set lives in ADR-031 (`### Frontend conventions`):
+  `@/` alias, `import type`, zero type escapes (no `any` / non-null
+  assertions), no floating promises, Vitest + Testing Library tests for
+  every new hook/component/route. Those rules are enforced by
+  `pnpm run lint` + `pnpm run typecheck` and gate every task — never
+  disable a rule to silence a warning; fix the violation.
+- Styling: Tailwind v4 utilities via `cn()`. No CSS modules, no inline
+  style objects for layout.
+- User-facing strings live in a single module (i18n-ready per MAR-074)
+  even while the UI is English-only.
+
 ### General
 - No `unsafe` without a comment justifying it and a linked issue.
 No `.clone()`-to-satisfy-the-borrow-checker without a comment. Try
@@ -107,16 +134,31 @@ header, CLI flag) and present it as verified.
   cite the exact doc page it came from.
 
 ## How to verify your work
-Run `bash scripts/verify.sh` after every change. Do not mark a task done
-until it passes.
+Run `bash scripts/verify.sh` after every change. It detects which packages
+are touched (ADR-032) and runs only the relevant gates:
+
+- Rust changes (`crates/`, `migrations/`, …) → cargo check/fmt/clippy/test
+- Web changes (`web/`)                         → pnpm typecheck/lint/test/build
+- API-surface changes (`crates/api/`, `openapi/`) → cargo gates + web
+  typecheck/lint, plus a loud warning if the generated client wasn't
+  regenerated (regenerate BEFORE verifying — ADR-031)
+- Docs/infra-only changes                      → no code gates
+
+`bash scripts/verify.sh --all` runs the full gate (release, or a change
+spanning both packages). Do not mark a task done until the applicable
+gates pass.
 
 ## After completing a task
 - Update `.agents/context.md` with current state (terse, no bloat)
 - Mark the task done in `.agents/tasks.md`
-- Sync all related documentation: `mariner.toml.example` for any new config
-  fields, `docs/architecture.md` for any architecture-affecting change
-  (see ADR-012 for the full checklist), `docs/benchmarks.md` for new
-  performance data, `README.md` for any user-facing feature changes
+- Sync the documentation for the scope your task touched:
+  - Backend (`Scope: backend` / `mixed`): `mariner.toml.example` for new
+    config fields, `docs/architecture.md` for schema/flow changes (ADR-012
+    checklist), `docs/benchmarks.md` for new performance data
+  - Frontend (`Scope: frontend` / `mixed`): regenerated client when the
+    API surface changed (ADR-031), `docs/architecture.md` for
+    static-serving behavior changes
+  - User-facing feature changes (either scope): `README.md`
 
 ### Config-field checklist (anti-drift)
 
