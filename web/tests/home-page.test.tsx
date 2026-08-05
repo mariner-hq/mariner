@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { HomePage } from "../src/routes/HomePage";
+import { HomePage } from "@/routes/HomePage";
 
-vi.mock("../src/hooks/use-auth", () => ({
+vi.mock("@/hooks/use-auth", () => ({
   useCurrentUser: () => ({
     data: { id: "u1", username: "alice", display_name: "Alice" },
     error: undefined,

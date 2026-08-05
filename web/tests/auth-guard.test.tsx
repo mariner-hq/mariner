@@ -9,17 +9,17 @@ import {
   Outlet,
   RouterProvider,
 } from "@tanstack/react-router";
-import { AuthGuard } from "../src/routes/AuthGuard";
-import { HomePage } from "../src/routes/HomePage";
-import { LoginPage } from "../src/routes/LoginPage";
+import { AuthGuard } from "@/routes/AuthGuard";
+import { HomePage } from "@/routes/HomePage";
+import { LoginPage } from "@/routes/LoginPage";
 
-vi.mock("../src/hooks/use-auth", () => ({
+vi.mock("@/hooks/use-auth", () => ({
   useCurrentUser: vi.fn(),
   useLogin: () => ({ mutateAsync: vi.fn(), isPending: false, error: null }),
   useLogout: () => ({ mutate: vi.fn(), isPending: false }),
 }));
 
-import { useCurrentUser } from "../src/hooks/use-auth";
+import { useCurrentUser } from "@/hooks/use-auth";
 
 const currentUserMock = vi.mocked(useCurrentUser);
 
@@ -60,7 +60,7 @@ describe("AuthGuard", () => {
       data: { id: "u1", username: "alice", display_name: "Alice" },
       error: undefined,
       isLoading: false,
-    } as never);
+    } as unknown as ReturnType<typeof useCurrentUser>);
 
     renderApp();
 
@@ -72,7 +72,7 @@ describe("AuthGuard", () => {
       data: undefined,
       error: { code: "unauthorized", message: "no session" },
       isLoading: false,
-    } as never);
+    } as unknown as ReturnType<typeof useCurrentUser>);
 
     renderApp();
 

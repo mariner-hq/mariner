@@ -1,7 +1,7 @@
 import { createRootRoute, createRoute, createRouter, Outlet } from "@tanstack/react-router";
-import { AuthGuard } from "./routes/AuthGuard";
-import { HomePage } from "./routes/HomePage";
-import { LoginPage } from "./routes/LoginPage";
+import { AuthGuard } from "@/routes/AuthGuard";
+import { HomePage } from "@/routes/HomePage";
+import { LoginPage } from "@/routes/LoginPage";
 
 // Code-based route tree (no routeTree.gen.ts codegen — simpler for the
 // scaffold, mechanical to migrate to file-based routing later).

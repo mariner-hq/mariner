@@ -1,14 +1,21 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { useCurrentUser } from "../src/hooks/use-auth";
-import { api } from "../src/lib/api";
+import { useCurrentUser } from "@/hooks/use-auth";
+import { client } from "@/lib/client";
 
-vi.mock("../src/lib/api", () => ({
-  api: { GET: vi.fn() },
+vi.mock("@/lib/client", () => ({
+  client: {
+    auth: {
+      me: { get: vi.fn() },
+      login: { post: vi.fn() },
+      logout: { post: vi.fn() },
+    },
+  },
 }));
 
-const getMock = vi.mocked(api.GET);
+const meGetMock = vi.mocked(client.auth.me.get);
+type MeGetResult = Awaited<ReturnType<typeof client.auth.me.get>>;
 
 function wrapper({ children }: { children: React.ReactNode }) {
   const queryClient = new QueryClient({
@@ -19,29 +26,35 @@ function wrapper({ children }: { children: React.ReactNode }) {
 
 describe("useCurrentUser", () => {
   beforeEach(() => {
-    getMock.mockReset();
+    meGetMock.mockReset();
   });
 
   it("is loading while the /auth/me request is in flight", async () => {
-    let resolve!: (value: unknown) => void;
-    getMock.mockReturnValue(new Promise((r) => (resolve = r)));
+    let resolve!: (value: MeGetResult) => void;
+    meGetMock.mockReturnValue(new Promise<MeGetResult>((r) => (resolve = r)));
 
     const { result } = renderHook(() => useCurrentUser(), { wrapper });
     expect(result.current.isLoading).toBe(true);
 
-    resolve({ data: { id: "u1", username: "alice" }, error: undefined });
+    resolve({
+      data: { id: "u1", username: "alice", display_name: undefined },
+      error: undefined,
+    } as unknown as MeGetResult);
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(getMock).toHaveBeenCalledWith("/api/v1/auth/me", {});
+    expect(meGetMock).toHaveBeenCalledOnce();
   });
 
   it("surfaces a 401 as an error instead of retrying", async () => {
-    getMock.mockResolvedValue({ data: undefined, error: { code: "unauthorized", message: "no session" } });
+    meGetMock.mockResolvedValue({
+      data: undefined,
+      error: { code: "unauthorized", message: "no session" },
+    } as unknown as MeGetResult);
 
     const { result } = renderHook(() => useCurrentUser(), { wrapper });
     await waitFor(() => expect(result.current.isError).toBe(true));
 
     // A failed query never retries: /auth/me returns 401 when logged out,
     // which is expected, not transient.
-    expect(getMock).toHaveBeenCalledTimes(1);
+    expect(meGetMock).toHaveBeenCalledTimes(1);
   });
 });
