@@ -23,3 +23,6 @@ web/dist/
 
 # Agent state (local only)
 .agents/context.md
+
+# Designs
+designs/screens/

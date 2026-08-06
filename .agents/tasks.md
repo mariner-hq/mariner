@@ -94,10 +94,14 @@ Router.
 
 ### Acceptance criteria
 
-> **Status (2026-08-05): pipeline-first scope SHIPPED.** Items marked ✅ are
-> done; ⬜ items are deferred to follow-up tasks pending designer layouts
-> (see "Deferred follow-ups" below). The full pipeline — dev proxy, codegen,
-> binary serving, Docker, release tarball, verify gate — is proven end to end.
+> **Status (2026-08-06): ALL SCREENS TRANSLATED.** The pipeline-first scope
+> shipped (2026-08-05); the full design set (`designs/screens/`, 114 screens
+> across 17 areas) is now translated to React with dummy data — every
+> screen a faithful port of its `code.html` export, ADR-033-compliant
+> (strings module, mock fixtures typed against the generated OpenAPI types,
+> page→component split, tests per route). What remains is the API swap:
+> wiring the generated client into the hooks so screens read real data
+> (stream/HLS/subtitles/trickplay, SSE activity, mutations).
 
 - [x] `web/` directory exists with `pnpm install && pnpm run dev` producing
       a dev server on `localhost:5173` that proxies `/api` to the mariner
@@ -109,19 +113,16 @@ Router.
       `/auth/login` → `/auth/me` → protected routes; verified via curl)
 - [x] Home screen renders the authenticated shell with an empty-state
       placeholder (library grid deferred — the endpoints exist)
-- [ ] Item detail page renders metadata, cast, genres from
-      `/items/{id}` + `/items/{id}/metadata` — deferred
-- [ ] Search works from a search bar → `/search?q=...` — deferred
-- [ ] Video playback works: `<video>` element with direct-play stream
-      (`/items/{id}/stream`), HLS fallback (hls.js), and WebVTT subtitles
-      (`/items/{id}/subtitles/{track_id}`) — using the browser-native
-      `<track>` element — deferred
-- [ ] Trickplay seek-bar previews work from `/items/{id}/trickplay`
-      manifest + `/items/{id}/trickplay/sprite.jpg` — deferred
-- [ ] Continue-watching row renders from `/continue-watching` with resume
-      positions — deferred
-- [ ] Activity feed live-updates via `EventSource` on `/api/v1/events`
-      (SSE) — deferred
+- [x] Item detail page renders metadata, cast, genres (dummy data; API
+      swap pending — mock fixtures are the generated `ItemResponse` type)
+- [x] Search works from a search bar → `/search?q=...` (dummy data)
+- [ ] Video playback: real direct-play/HLS/WebVTT streaming — player
+      chrome is done (`/player/$id`), media is still simulated
+- [ ] Trickplay seek-bar previews against the real manifest/sprite —
+      previews render from seeded mock frames
+- [x] Continue-watching row renders with resume positions (mock progress)
+- [ ] Activity feed live-updates via `EventSource` on `/api/v1/events` —
+      feed renders from mock entries; SSE cache-patching is the API-swap step
 - [x] All TanStack Query calls use the generated OpenAPI types — no
       hand-written `interface` for API shapes
 - [x] `scripts/verify.sh` runs `cd web && pnpm run lint && pnpm run test`
@@ -138,15 +139,13 @@ Router.
 - [x] `mariner.toml.example` — N/A: no `[web]` config field added
       (deliberately, per design decision §4; `web/dist` is a fixed convention)
 
-### Deferred follow-ups (awaiting designer layouts)
+### Deferred follow-ups
 
-- Library grid + item detail (metadata/cast/genres)
-- Search UI
-- Video player: direct-play stream, HLS fallback (hls.js), WebVTT subtitles
-- Trickplay seek-bar previews
-- Continue-watching row
-- Activity feed (SSE `/events` cache-patching)
-- Admin surfaces (users, webhooks, settings)
+- **API swap** (the real integration): wire `hooks/use-*.ts` to the
+  generated client — library/search/detail from real endpoints, the player's
+  direct-play/HLS/WebVTT/trickplay, SSE `/events` cache-patching, and
+  mutations (favorites, collections, playback state). Mock fixtures are
+  already typed against the generated OpenAPI types, so this is mechanical.
 - Playwright e2e suite (login → browse → play)
 
 Each becomes its own task entry under Phase 3 when the designs land.

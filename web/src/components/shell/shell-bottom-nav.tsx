@@ -1,0 +1,41 @@
+import { Link, useLocation } from "@tanstack/react-router";
+import { Shield } from "lucide-react";
+import { BOTTOM_NAV, isActive } from "@/components/shell/shell-nav";
+import { strings } from "@/lib/strings";
+import { cn } from "@/lib/utils";
+
+/** Mobile bottom nav — BOTTOM_NAV subset + Admin (11). */
+export function ShellBottomNav({ isAdmin }: { isAdmin: boolean }) {
+  const { pathname } = useLocation();
+  return (
+    <nav className="fixed bottom-0 left-0 z-40 flex w-full items-center justify-around rounded-t-xl border-t border-outline-variant bg-surface-container-high px-gutter-mobile py-2 shadow-lg lg:hidden">
+      {BOTTOM_NAV.map(({ to, label, icon: Icon }) => {
+        const active = isActive(pathname, to);
+        return (
+          <Link
+            key={to}
+            to={to}
+            aria-label={label}
+            className={cn(
+              "flex h-12 w-16 flex-col items-center justify-center rounded-lg transition-transform active:scale-90",
+              active ? "bg-accent-sea-glass text-on-primary" : "text-on-surface-variant",
+            )}
+          >
+            <Icon className="h-5 w-5" />
+            <span className="mt-1 text-[10px]">{label}</span>
+          </Link>
+        );
+      })}
+      {isAdmin && (
+        <Link
+          to="/admin"
+          aria-label={strings.shell.nav.admin}
+          className="flex h-12 w-16 flex-col items-center justify-center rounded-lg text-on-surface-variant transition-transform active:scale-90"
+        >
+          <Shield className="h-5 w-5" />
+          <span className="mt-1 text-[10px]">{strings.shell.nav.admin}</span>
+        </Link>
+      )}
+    </nav>
+  );
+}

@@ -1,0 +1,390 @@
+---
+name: Mariner
+colors:
+  surface: '#131314'
+  surface-dim: '#131314'
+  surface-bright: '#39393a'
+  surface-container-lowest: '#0e0e0f'
+  surface-container-low: '#1b1b1d'
+  surface-container: '#201f21'
+  surface-container-high: '#2a2a2b'
+  surface-container-highest: '#353436'
+  on-surface: '#e5e2e3'
+  on-surface-variant: '#c6c6cc'
+  inverse-surface: '#e5e2e3'
+  inverse-on-surface: '#303031'
+  outline: '#909096'
+  outline-variant: '#45474c'
+  surface-tint: '#c0c6da'
+  primary: '#c0c6da'
+  on-primary: '#2a3040'
+  primary-container: '#0b1220'
+  on-primary-container: '#777d8f'
+  inverse-primary: '#585e6f'
+  secondary: '#bec6dd'
+  on-secondary: '#283042'
+  secondary-container: '#3e475a'
+  on-secondary-container: '#acb5cc'
+  tertiary: '#bcc7de'
+  on-tertiary: '#263143'
+  tertiary-container: '#071223'
+  on-tertiary-container: '#737e93'
+  error: '#ffb4ab'
+  on-error: '#690005'
+  error-container: '#93000a'
+  on-error-container: '#ffdad6'
+  primary-fixed: '#dce2f6'
+  primary-fixed-dim: '#c0c6da'
+  on-primary-fixed: '#151b2a'
+  on-primary-fixed-variant: '#404757'
+  secondary-fixed: '#dae2fa'
+  secondary-fixed-dim: '#bec6dd'
+  on-secondary-fixed: '#131c2d'
+  on-secondary-fixed-variant: '#3e475a'
+  tertiary-fixed: '#d8e3fb'
+  tertiary-fixed-dim: '#bcc7de'
+  on-tertiary-fixed: '#111c2d'
+  on-tertiary-fixed-variant: '#3c475a'
+  background: '#131314'
+  on-background: '#e5e2e3'
+  surface-variant: '#353436'
+  accent-sea-glass: '#14B8A6'
+  text-foam: '#F8FAFC'
+  text-muted: '#94A3B8'
+  overlay-scrim: rgba(0, 0, 0, 0.7)
+typography:
+  display-hero:
+    fontFamily: Inter
+    fontSize: 40px
+    fontWeight: '700'
+    lineHeight: 48px
+    letterSpacing: -0.02em
+  headline-lg:
+    fontFamily: Inter
+    fontSize: 32px
+    fontWeight: '600'
+    lineHeight: 40px
+  headline-md:
+    fontFamily: Inter
+    fontSize: 24px
+    fontWeight: '600'
+    lineHeight: 32px
+  body-lg:
+    fontFamily: Inter
+    fontSize: 16px
+    fontWeight: '400'
+    lineHeight: 24px
+  body-md:
+    fontFamily: Inter
+    fontSize: 14px
+    fontWeight: '400'
+    lineHeight: 20px
+  label-md:
+    fontFamily: Inter
+    fontSize: 12px
+    fontWeight: '500'
+    lineHeight: 16px
+    letterSpacing: 0.05em
+  numeral-data:
+    fontFamily: Inter
+    fontSize: 14px
+    fontWeight: '400'
+    lineHeight: 20px
+rounded:
+  sm: 0.25rem
+  DEFAULT: 0.5rem
+  md: 0.75rem
+  lg: 1rem
+  xl: 1.5rem
+  full: 9999px
+spacing:
+  unit: 8px
+  micro: 4px
+  gutter-desktop: 24px
+  gutter-mobile: 16px
+  margin-main: 32px
+  max-width: 1440px
+---
+
+# Mariner — Design Language & UI Spec (v1)
+
+> **Status: v1 — canonical.** This file merges the draft `design.md`, its token
+> codification (`DESIGN.md`), and the Stitch guideline
+> (`mariner_design_system_guideline_design.md`) into one source of truth for the
+> `web/` implementation. The frontmatter tokens are grounded in the **114 shipped
+> screen exports** (`designs/screens/*/code.html`) — the palette was verified
+> identical across every file, and sea-glass is the single accent used by all of
+> them. When a sketch prompt, the guideline, or an old doc disagrees with this
+> file, **this file wins** — fix the other doc, not the design.
+>
+> Companions: `designs/README.md` (screen inventory) ·
+> `designs/sketches/00-design-context.md` (compact shared context) ·
+> `designs/screens/` (114 code.html exports — the visual ground truth).
+
+---
+
+## 1. Design principles
+
+1. **The art is the interface.** Posters, stills, and album art carry the
+   emotional load. UI chrome recedes — dark, quiet, thin — and never
+   competes with the imagery.
+2. **Calm by default.** Nothing flashes, pulses, or begs. Notifications
+   are banners, not sirens; errors are plain sentences with one next
+   step. The product feels like a well-kept living room, not a cockpit.
+3. **Familiar on purpose.** Layouts follow the media-server grammar
+   (Jellyfin/Plex) so migration is effortless — horizontal rows, hero
+   detail pages, a left rail. Familiarity is a feature; the *craft* is
+   where Mariner differs.
+4. **Honest and plain.** Every message names what happened, why it
+   matters, and what to do next. No error codes for people, no "premium"
+   anywhere, no dark patterns. The UI never claims something it can't
+   back with a real endpoint.
+5. **One product, four rooms.** Admin, standard user, kid, guest — same
+   design language, radically different surfaces (see §12).
+6. **Accessibility is a mode, not a patch.** Contrast, focus, and text
+   scaling are baked into the tokens; "easy reading" mode (§13) is a
+   first-class variant, not a CSS afterthought.
+
+---
+
+## 2. Brand & personality
+
+- **Identity:** *"Your media. Your server. Your rules, forever."* A
+  self-hosted, community-funded media server built on privacy, autonomy,
+  and cinematic excellence. Named for the sea — the brand carries a
+  quiet maritime soul: calm, deep, resilient.
+- **Creative direction:** cinematic & dark-first (deep, atmospheric
+  backgrounds so artwork stays the emotional anchor); recessive chrome
+  (hairline strokes and subtle tonal shifts, not high-contrast blocks);
+  verbatim & honest communication ("This page drifted offshore" for a
+  404 — never technical-deadpan, never corporate).
+- **Mark:** a simple **wave / compass line mark** — used small in the
+  top bar, large on auth and guest pages, and as the placeholder motif
+  for missing media artwork (drawn once, reused everywhere).
+
+---
+
+## 3. Color — decided
+
+**Dark theme is the only v1 theme.** Light theme is deferred; don't
+design it first. The exact token values live in the frontmatter (and are
+reproduced verbatim in `web/src/index.css` as Tailwind v4 `@theme`
+tokens). The system is a navy-neutral M3 scale with **one** accent:
+
+| Token | Value | Role |
+|---|---|---|
+| `bg/base` (`primary-container`) | `#0B1220` | app background / auth backdrop |
+| `bg/surface` | `#131314` | top bar, main background |
+| `bg/surface-container` | `#201F21` | cards, rail, menus |
+| `bg/surface-container-high` | `#2A2A2B` | inputs, raised controls |
+| `accent` (`accent-sea-glass`) | `#14B8A6` | **the one accent** — primary actions, focus, active states, progress |
+| `text/primary` (foam) | `#F8FAFC` | headlines, body |
+| `text/secondary` (muted) | `#94A3B8` | metadata, captions |
+| `destructive` (`error`) | `#FFB4AB` | errors, delete actions, revoked states (M3 error scale) |
+| `overlay` | `black @ 70%` | hero gradients, modals, player chrome |
+
+Rules:
+- Accent is used sparingly — one accent per screen, never rainbow.
+- Content-rating chips, role badges, and status pills use the semantic
+  set but stay muted (tinted surfaces, not neon).
+- All text-on-background pairs target **WCAG AA** (4.5:1) at rest, with
+  the dark palette doing the heavy lifting. Sea-glass carries dark text
+  (`on-primary` `#2A3040`), never white.
+
+---
+
+## 4. Typography — decided
+
+- **UI face:** **Inter** (SIL OFL — license-safe under ADR-029's no-GPL
+  rule). System-font fallback stack for the shipped binary (no font
+  bundling in v1); `web/` may load Inter at runtime.
+- **Display:** the same family, heavier weights, generous tracking — no
+  second display face in v1.
+- **Scale:** compact but legible — 14px base UI, 24–40px page titles,
+  oversized type reserved for auth/empty states and easy-reading mode.
+  Named steps (from frontmatter): `display-hero` 40/48/700/−0.02em,
+  `headline-lg` 32/40/600, `headline-md` 24/32/600, `body-lg` 16/24,
+  `body-md` 14/20, `label-md` 12/16/500/+0.05em (uppercase for
+  metadata), `numeral-data` 14/20 (tabular figures).
+- **Numerals:** tabular figures for times, durations, sizes, counters
+  so numbers don't jitter.
+- **Line length:** body text capped (~60–70ch); overviews stay
+  readable, never full-width rivers.
+
+---
+
+## 5. Spacing & layout system
+
+- **8pt grid** everywhere; 4pt only for icon/label micro-spacing.
+- **Card grid:** portrait poster 2:3, episode 16:9, album 1:1 — with
+  consistent gutters (16px mobile / 24px desktop).
+- **Rows on home:** horizontal scroll strips with edge fade; row
+  headers 20px, 2–3 rows visible above the fold.
+- **Page max-width** ~1440px, centered; content never hugs ultra-wide
+  bezels (TV-sized screens get a larger row height, not more columns).
+- **Hit targets ≥ 44px** on touch; rail collapses to icons ≤ 1024px.
+
+---
+
+## 6. Surfaces & elevation
+
+- **Layers:** background → rail/topbar (same bg, hairline border) →
+  cards (surface, soft shadow) → modals/popovers (elevated + backdrop
+  blur/dim).
+- **Cards:** rounded ~8–12px, subtle border + soft shadow; hover lifts
+  ~2px and reveals quick actions (play, favorite, menu).
+- **Player overlays:** always translucent with a gradient scrim —
+  controls never sit on raw video.
+- **Poster treatment:** artwork fills the card edge-to-edge (no white
+  frames); missing art = wave motif on deep gradient (§7).
+
+---
+
+## 7. Iconography & imagery
+
+- **Icons:** `lucide-react` (the stack pins it) — consistent 1.5–2px
+  stroke, rounded caps; filled state only for active/favorited. The
+  screen exports used Material Symbols; ports map symbols to lucide
+  equivalents (e.g. `sailing` → `Sailboat`, `oil_barrel` → `Film`).
+- **Wave motif:** the recurring brand glyph — auth backdrop, empty
+  states, placeholders, guest pages. Drawn once (`WavePattern`), reused
+  everywhere.
+- **Empty states:** illustrated (soft, flat, dark-palette) with one
+  action. Never a bare message.
+- **Avatars:** photos/art-first; initials only as a fallback inside the
+  same circular frame.
+
+---
+
+## 8. Motion & micro-interactions
+
+- **Skeletons, not spinners**, in grids (poster-shaped shimmer).
+- Hover reveals are fast (120–150ms ease-out); page/row transitions
+  calm (200–250ms); nothing springs.
+- Player controls **auto-hide** (~2.5s idle) and crossfade — never
+  snap.
+- Progress updates (downloads, scans, party sync) animate gently; live
+  feed entries slide in with a quiet "N new" pill.
+- **`prefers-reduced-motion`** disables all of the above.
+
+---
+
+## 9. Component inventory — the shared kit
+
+The shared kit (`web/src/components/ui/` + `web/src/components/`) every
+screen is built from. Anatomy notes here; exact visuals in the screens.
+
+| Component | Notes |
+|---|---|
+| Button | primary (M3 periwinkle), **accent (sea-glass)**, secondary (outline), ghost, destructive; full-width on mobile |
+| Card / poster card | 5 variants (poster / episode / album / person / placeholder), shared hover overlay (play + favorite + menu) |
+| Seek bar / progress bar | one component — trickplay thumbstrip, buffered segment, time counters; tabular figures |
+| Chip / badge | genre chips, role badges, rating limits, status pills (active/expired/revoked) |
+| Avatar | circular, photo-first, initials fallback; presence dot variant |
+| Modal / dialog | centered, elevated + dim, one primary action; used for PIN, share, rematch, forms |
+| Menu / dropdown | dark, rounded; item overflow menu is the single per-item action home |
+| Toast / banner | top-right toasts (downloads), top bar banners (offline, warnings) |
+| Empty state | illustration (wave motif) + headline + one action |
+| Skeleton | poster-shaped shimmer for all grids |
+| Input / field | dark surface, visible sea-glass focus ring; labels above, errors inline |
+| Toggle / radio / checkbox | used for grants, autoplay, schedules, permissions |
+| Tabs | seasons, quality, settings sections |
+| Table | admin lists (users, webhooks, tokens, health) — cards on mobile |
+| PIN entry | large centered dots, error + lockout states |
+| Player control set | play/pause, seek, volume, settings, subs, PiP, fullscreen, cast |
+
+---
+
+## 10. States — the full matrix
+
+Every interactive surface renders: **default → hover → focus →
+active/selected → disabled** — plus the five content states:
+
+| State | Pattern |
+|---|---|
+| Loading | poster skeletons; player = subtle spinner over dimmed frame |
+| Empty | illustrated, one action, never "no items found" |
+| Error | plain sentence + one next step; banner or inline, never a code |
+| Offline | persistent slim banner, cached content stays readable |
+| Restricted (kid/parental) | content absent (server-side) — UI never shows ghosts of locked items |
+
+---
+
+## 11. Layouts
+
+1. **Shell** — top bar (logo, search, bell, avatar) + left rail; admin
+   group lower in the rail; bottom nav on mobile.
+2. **Home** — vertical stack of horizontal rows, continue-watching on
+   top.
+3. **Library/browse** — header + toolbar + responsive poster grid.
+4. **Detail** — hero backdrop + poster + meta + action bar + cast/rows.
+5. **Player** — full-bleed video, minimal chrome, overlays on demand.
+6. **Admin** — dense-but-calm tables/cards; forms as modals or
+   two-column pages.
+7. **Guest** — app-stripped-to-essentials: one scope, one action.
+8. **Auth / first-run** — centered single-card screens over the
+   maritime backdrop.
+
+Breakpoints: desktop ≥ 1280 · tablet 768–1280 (rail collapses, grids
+shrink) · mobile < 768 (bottom nav, stacked cards, sheet menus).
+
+---
+
+## 12. Persona-aware rendering
+
+Same language, different rooms:
+
+- **Admin:** everything — users, shares, webhooks, settings, health.
+- **Standard user:** browse, search, play, collections, requests; no
+  admin surfaces exist in the rail, not even greyed out.
+- **Kid:** simplified rail, warmer palette, no ratings text, PIN gate
+  for over-limit content; screen-time limits later.
+- **Guest:** no rail, no profile, no search — the token's scope and
+  nothing else; distinct expired/revoked states.
+- **Grandparent / easy reading:** oversized typography (200%),
+  high-contrast foam-on-navy, simplified tile-based navigation.
+
+---
+
+## 13. Accessibility
+
+- WCAG AA contrast on all text; focus rings visible (sea-glass, ~3px)
+  in both themes.
+- Full keyboard + arrow-key navigation; player has a shortcut set.
+- `prefers-reduced-motion` respected globally.
+- Text scales to 200% without breakage; easy-reading mode is a
+  supported variant of the shell.
+- Interface language is a per-profile setting (i18n-ready strings
+  module; MAR-088) — layouts survive +40% text length (German/French).
+
+---
+
+## 14. Resolved & open questions
+
+**Resolved (decided by the shipped screens, verified across all 114):**
+1. Accent: **sea-glass green `#14B8A6`** (amber was an alternative in
+   the draft; no shipped screen uses it).
+2. Typography: **single-family Inter**, no display serif.
+3. Mark: **wave / compass line mark** (used for auth, placeholders).
+4. Dark theme only in v1 — confirmed deferral of light theme.
+
+**Still open (post-v1 or needs design work):**
+- Poster placeholder: wave motif on gradient — exact direction/tile
+  texture.
+- Player overlay density on TV-sized screens vs. desktop.
+
+---
+
+## 15. How this maps to the repo
+
+- `designs/README.md` — the inventory: which screens exist, backend
+  status, do-first order.
+- `designs/design-system.md` — this file: the canonical language and
+  tokens.
+- `designs/screens/` — one folder per screen: `code.html` (portable
+  markup + token config) and `screen.png` (visual reference).
+- `web/src/index.css` — the tokens, reproduced verbatim as Tailwind v4
+  `@theme` values.
+- `web/src/components/` — the shared kit (§9), consumed by every page.
+- `web/src/lib/constants.ts` + `web/src/lib/mock.ts` — UI constants and
+  typed dummy data for the scaffolding run.

@@ -73,7 +73,8 @@ client files. `--all` runs the full gate.
 6. Check `mariner.toml.example` when adding new config fields -- the example
    must reflect every field the `Config` struct supports
 7. For web tasks, re-read ADR-031 (architecture + `### Frontend
-   conventions`) and ADR-032 (change scoping) before starting
+   conventions`), ADR-033 (code organisation: components, state, theming,
+   i18n) and ADR-032 (change scoping) before starting
 
 ## Conventions -- non-negotiable
 
@@ -108,12 +109,21 @@ Every metadata provider (TMDb, TVDb, MusicBrainz, ...) implements one
   structured `client` in `web/src/lib/client.ts` is preferred, wrapped in
   TanStack Query. No raw `fetch()` to API endpoints from components, no
   hand-written API shape interfaces.
+- **Pages never import `lib/mock` or `lib/client` values** — they consume
+  `hooks/use-*.ts` (mock-backed via `initialData` until the API swap, which
+  then only touches hook bodies). Components receive data via props.
+  `DEMO_MODE` is confined to the auth/session boundary (use-auth, AuthGuard,
+  auth-page redirect effects) — never in data hooks or content pages.
+  Query keys are centralized in `web/src/lib/query-keys.ts` (ADR-033 §4).
 - The full convention set lives in ADR-031 (`### Frontend conventions`):
   `@/` alias, `import type`, zero type escapes (no `any` / non-null
   assertions), no floating promises, Vitest + Testing Library tests for
   every new hook/component/route. Those rules are enforced by
   `pnpm run lint` + `pnpm run typecheck` and gate every task — never
   disable a rule to silence a warning; fix the violation.
+- Code organisation (component shape, state ownership, hooks vs context,
+  theme tokens, i18n strings module) is ADR-033 — read it before building
+  any screen.
 - Styling: Tailwind v4 utilities via `cn()`. No CSS modules, no inline
   style objects for layout.
 - User-facing strings live in a single module (i18n-ready per MAR-074)
