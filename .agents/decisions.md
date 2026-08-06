@@ -763,8 +763,8 @@ dev server in development. Decisions, in the order they were made:
   `bash bin/gen-openapi.sh` and `cd web && pnpm run codegen` and commit
   both regenerated files — same discipline as `mariner.toml.example` sync
   (ADR-015) and the router table in `.agents/context.md` (ADR-028).
-- New frontend pages follow the existing `web/src/routes/` + `hooks/` +
-  `lib/api.ts` pattern and must keep TypeScript strict and lint-clean
+- New frontend pages follow the existing `web/src/pages/` + `routes/*.routes.ts` +
+  `hooks/` + `lib/api.ts` pattern and must keep TypeScript strict and lint-clean
   (`scripts/verify.sh` gates the web package).
 - Verification is scoped per changed package (ADR-032): web-only changes
   skip the cargo gates and vice versa; an API-surface change implies web
@@ -808,15 +808,20 @@ present, satisfying the type checker without a non-null assertion.
 navigate(...)` in a `useEffect`). Use `await` in async functions.
 
 **Testing** — Vitest + React Testing Library. Mock the `client` (not the raw
-`api`) at the module level with `vi.mock("@/lib/client")`. Test files live in
-`web/tests/`. Every new hook, component, and route gets a test.
+`api`) at the module level with `vi.mock("@/lib/client")`. Test files are
+**co-located with the code** (`Component.test.tsx` beside each component —
+render-smoke level for primitives, behavior level for pages/hooks) — there is
+no central `tests/` dir; shared setup lives in `src/test/setup.ts`.
+Every new hook, component, and route gets a test.
 Pattern: render with a fresh `QueryClient` in a `QueryClientProvider`;
-routes are tested inside a `createMemoryHistory`-backed router.
+routes are tested inside a `createMemoryHistory`-backed router that mirrors
+the app's route nesting. Tests that exercise the real session path mock
+`@/lib/demo-mode` → `{ DEMO_MODE: false }`.
 Use `as unknown as` for mock values that don't satisfy the full
 `UseQueryResult` union — it's explicit about the partial match.
 
 **Component structure** — `web/src/components/ui/` for shadcn-style primitives
-(button, input, label, card). Feature components go in `web/src/routes/`
+(button, input, label, card). Feature components go in `web/src/pages/`
 co-located with their page. Shared hooks in `web/src/hooks/`.
 
 **Generated files** — `openapi/spec.json` and `web/src/types/api.ts` are
@@ -876,3 +881,176 @@ monorepo-aware instead of Rust-with-React-on-top.
    after every change" is replaced by scoped verification. The full gate
    stays available via `--all` — e.g. before a release or when a change
    legitimately spans both packages.
+
+---
+
+## ADR-033: Web UI code organisation — components, state, theming, i18n
+
+The anchor designs landed (`designs/`); Phase 3 (MAR-076 → MAR-097) will add
+dozens of screens on top of the MAR-074 shell. ADR-031 owns the mechanical
+conventions (imports, types, lint rules, testing, styling rules); this ADR
+owns the **architecture contract** so every screen follows one shape and the
+app stays maintainable for years: component shape, state ownership, hooks vs.
+context, Tailwind theming, and i18n readiness. Decisions reference what
+already exists in `web/` — this codifies the pattern, it does not invent one.
+
+1. **Components are short, presentational, and state-light.** A component is
+   a function of its props; it does not fetch data. Data hooks are called at
+   the page level (`pages/`); presentational components receive data via
+   props. A component is a smell to split at ~150 lines of JSX or ~3
+   `useState` calls — a screen with many states is a sign to decompose into
+   sub-components, never to build one config-heavy component. No prop
+   drilling beyond 2 levels: compose an intermediate component instead. `cva`
+   variants (the existing `buttonVariants` pattern) express visual variants;
+   boolean props don't (no `isPrimary && isLarge` combos).
+
+2. **State ownership ladder — decide in this order.**
+   - Server state → TanStack Query via a custom hook (`hooks/use-*.ts`);
+     components never call `client.*` directly.
+   - URL-persistent view state (pagination, filters, selected season, search
+     query) → TanStack Router search params — deep-linkable and shareable,
+     never `useState`.
+   - Ephemeral UI state (menu open, hover, tab) → `useState` in the component.
+   - Cross-cutting client state (theme, locale, session identity if needed) →
+     React context + a `useXxx()` hook.
+   - Everything else: derive or lift. **No global client store** (no Redux /
+     Zustand / Recoil). Adding one requires a new ADR with a written reason.
+
+3. **Hooks by default, context by exception.** Custom hooks are the default
+   for anything reusable (data access, behavior, derived values) — hooks
+   compose. Context is reserved for state that is global across many screens
+   AND read-heavy AND low-churn AND not already in the query cache. One
+   context per concern, each with its own provider and a `useXxx()` hook that
+   throws when used outside its provider. Anti-patterns, explicitly banned:
+   context for server data (belongs in the query cache), context for
+   per-page state, context used to bypass prop-drilling (compose instead).
+
+4. **One hook per domain surface; query keys centralized.** Every data fetch
+   wraps TanStack Query; mutation hooks invalidate the exact query keys they
+   affect. Query keys are exported constants/helpers from one module (the
+   `["auth", "me"]` pattern in `hooks/use-auth.ts` is the model) so
+   invalidation cannot drift. The SSE event stream patches the query cache
+   through one dedicated hook/module — never scattered `EventSource`
+   instances in pages.
+
+5. **Theme tokens: semantic names, one source of values.** All colors are
+   semantic tokens defined once in `index.css` via `@theme inline` mapping
+   CSS variables (the existing shadcn-style set: `background` / `foreground` /
+   `card` / `primary` / `secondary` / `muted` / `destructive` / `border` /
+   `input` / `ring` + `--radius`). **The values are owned by
+   `designs/design-system.md` §3** (base→`background`, surface→`card`, text/primary→
+   `foreground`, text/secondary→`muted-foreground`, accent→`primary`, …); a
+   new token (e.g. `elevated`, `overlay`) is added to `design-system.md` and
+   `index.css` together. Components never hardcode hex and never use
+   arbitrary-value utilities (`bg-[#…]`) except design-approved one-offs.
+   The current `prefers-color-scheme` toggle is provisional: Mariner is
+   dark-first (design-system.md); when designs land, the token *values* change in
+   `index.css` only — component class names stay identical.
+
+6. **i18n readiness — one strings module, no literals in JSX.** All
+   user-facing strings live in `lib/strings.ts` (English-only values now),
+   keyed by semantic path (`strings.home.continueWatching`), with
+   parameterized copy as small functions (`t.resume({ time })`). Components
+   import from that module only — no string literals in JSX, no
+   concatenation of UI copy. This module is the single swap point when
+   MAR-088 lands (a framework provider replaces it; components untouched).
+   Dates and relative times use `Intl` with a locale value — never
+   hand-rolled formatting. Copy stays short and plural-safe to survive +40%
+   length in other languages (design.md §13). No i18n framework is introduced
+   by this ADR — the module contract is the preparation.
+
+7. **File & naming conventions (extends ADR-031).** `components/ui/` =
+   stateless primitives only (no data fetching; `cn`/`cva` only); `pages/` =
+   pages + co-located page-scoped components, organized **by user flow**
+   in subdirectories (`auth/`, `shell/`, `browse/`, `collections/`,
+   `activity/`, `player/`, `downloads/`, `admin/`, `guest/`, `setup/`,
+   `meta/`, `errors/`, `party/`); `routes/` = route definitions, one
+   `*.routes.ts` per user flow, composed in `router.ts` (never page code);
+   flow components group the same way under
+   `components/` (on top of `ui/`); `hooks/` = shared hooks;
+   `lib/` = non-React utilities (`api`, `client`, `utils`, `strings`,
+   query keys, `demo-mode`); `types/` = generated API types only. One
+   component per file, file named after the component; hooks `use-*.ts`;
+   tests co-located next to the code (`Component.test.tsx` / `Page.test.tsx`).
+   **Rule of two:** a component/hook moves from
+   route-scoped to shared only when a second screen needs it — premature
+   abstraction is the failure mode, not duplication.
+
+8. **Performance — boring, correct defaults.** Components are cheap;
+   state sits near its use. No premature memoization: `useMemo`/`useCallback`
+   only when measured or when identity matters for a memoized child or effect
+   dependency — prefer restructuring over memoizing. Query defaults are set
+   once centrally (`main.tsx`: staleTime 30s, retry 1) and tuned per query.
+   Route-level code splitting: heavy flows (player, admin) are lazy-loaded
+   via `lib/lazy.ts` + the root Suspense boundary; add new flows to the lazy
+   set when they grow past the eager bundle's budget.
+
+9. **Every addition is tested (ADR-031) — presentational shape keeps it
+testable.** Hooks/components/routes get Vitest + Testing Library tests;
+   tests mock the `client` at module level, never the network. Because
+   components are props-in/JSX-out, they are trivially testable — this is a
+   maintenance property, not just a style rule.
+
+10. **Pages consume hooks; mock is a hook implementation detail.** Pages
+    never import values from `lib/mock` (or `client`) — they consume
+    `hooks/use-*.ts`, one per domain surface. Until the API swap, hooks
+    return typed fixtures via `useQuery` + `initialData` (synchronous, no
+    loading flash); the swap then replaces queryFn bodies and deletes
+    `initialData` without touching pages. Type-only imports of fixture
+    types are allowed in components (they're the props contract).
+    `DEMO_MODE` is confined to the auth/session boundary (use-auth,
+    AuthGuard, auth-page redirect effects) — data hooks and content pages
+    never branch on it.
+
+11. **Query keys are centralized.** All keys live in `lib/query-keys.ts` as
+    exported helpers per domain (`authKeys.me`, `itemKeys.detail(id)`, …) so
+    invalidation cannot drift. New domains add keys there, never inline.
+
+12. **Content states come from shared components** (design-system.md §10).
+    Pages render loading/empty/error via `Skeleton`, `EmptyState`, and
+    `ErrorState` — never hand-rolled per-page state UIs. Route-level
+    Suspense fallback is `RouteFallback`.
+
+13. **A11y is part of "screen done"** (design-system.md §13). The shared kit
+    owns it: `Dialog` moves/traps/restores focus, sliders are
+    keyboard-operable with `aria-valuetext`, toasts use `aria-live`, and
+    `prefers-reduced-motion` is respected globally in `index.css`. Every new
+    screen gets the checklist: keyboard-walk the page, verify focus
+    management, check aria-labels on icon-only buttons, confirm contrast is
+    token-based.
+
+14. **Mutations (landing with the API swap):** `useMutation` per write,
+    cache patch through the `lib/query-keys.ts` helpers, optimistic updates
+    for favorites/collections/playback, invalidation by exact keys. The SSE
+    stream patches the query cache through one dedicated hook/module — never
+    scattered `EventSource` instances (see ADR-031 §7).
+
+### How to add a new screen (checklist)
+
+1. Add the route in `routes/<flow>.routes.ts` (path, parent, component);
+   compose it into the tree in `router.ts`.
+2. Create the page in `pages/`; it owns the data hooks.
+3. Add `hooks/use-*.ts` for each fetch/mutation (query keys + `client`);
+   never call the client or `lib/mock` from the page directly. Until the
+   API swap, the hook returns a typed fixture via `initialData`.
+4. Compose presentational components; extract to shared only on second use.
+5. Pull every string from `lib/strings.ts` — no literals in JSX.
+6. Use theme-token utilities only.
+7. A11y checklist: keyboard-walk, focus management, aria-labels on
+   icon-only buttons, token-based contrast.
+8. Test co-located next to the page (`Page.test.tsx`, render-smoke minimum);
+   verify with `pnpm run lint && pnpm run typecheck && pnpm run test`
+   (verify.sh web gate).
+
+### Implications for future tasks
+
+first integration of the anchor designs MUST establish the contract's
+  foundations before screens: create `lib/strings.ts`, re-map `index.css`
+  token values to `designs/design-system.md` §3, and keep the page→hook→client
+  split. Treat that as an explicit first step of the integration task.
+- Phase 3 frontend tasks (MAR-076 → MAR-097) follow this contract; ADR-031's
+  lint gates enforce the mechanical rules, ADR-033's architectural rules are
+  enforced at review.
+- Introducing a global state library, a non-Tailwind styling approach, or an
+  i18n framework before MAR-088 each requires a new ADR with a written
+  rationale.

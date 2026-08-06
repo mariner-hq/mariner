@@ -1,0 +1,30 @@
+import { describe, expect, it, vi } from "vitest";
+import { render, screen } from "@testing-library/react";
+import { PosterCard } from "@/components/media/poster-card";
+import { mockItems } from "@/lib/mock";
+
+describe("PosterCard", () => {
+  it("renders the title and year meta", () => {
+    render(<PosterCard item={mockItems[0]} />);
+
+    expect(screen.getByText("Example Title")).toBeInTheDocument();
+    expect(screen.getByText("2023")).toBeInTheDocument();
+  });
+
+  it("renders a wave placeholder when the item has no artwork", () => {
+    const item = { ...mockItems[0], poster_url: null };
+    render(<PosterCard item={item} />);
+
+    // No <img> when there is no art — the placeholder frame renders instead.
+    expect(screen.queryByRole("img")).not.toBeInTheDocument();
+    expect(screen.getByText("Example Title")).toBeInTheDocument();
+  });
+
+  it("fires the click handler when the art button is activated", () => {
+    const onSelect = vi.fn();
+    render(<PosterCard item={mockItems[0]} onClick={onSelect} />);
+
+    screen.getByRole("button", { name: "Play Example Title" }).click();
+    expect(onSelect).toHaveBeenCalledTimes(1);
+  });
+});

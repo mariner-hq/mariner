@@ -1,38 +1,73 @@
-import { createRootRoute, createRoute, createRouter, Outlet } from "@tanstack/react-router";
-import { AuthGuard } from "@/routes/AuthGuard";
-import { HomePage } from "@/routes/HomePage";
-import { LoginPage } from "@/routes/LoginPage";
+import { createRouter } from "@tanstack/react-router";
+import { activityRoute } from "@/routes/activity.routes";
+import { adminRequestsRoute, adminRoute, adminScanRoute, adminSharesRoute, adminStorageRoute, adminSyncRoute, adminUserDetailRoute, adminUsersRoute, adminBackupRoute, adminDevicesRoute, adminDuplicatesRoute, adminHealthRoute, adminImportRoute, adminLibrariesRoute, adminLibraryFormRoute, adminWebhooksRoute, settingsRoute } from "@/routes/admin.routes";
+import { loginRoute, registerRoute } from "@/routes/auth.routes";
+import { collectionDetailRoute, collectionsRoute, playlistBuilderRoute } from "@/routes/collections.routes";
+import { downloadsRoute } from "@/routes/downloads.routes";
+import { errorPatternsRoute, forbiddenRoute, languageRoute, notFoundRoute, offlineRoute, rootNotFoundRoute, serverErrorRoute } from "@/routes/errors.routes";
+import { guestRequestRoute, guestShareRoute } from "@/routes/guest.routes";
+import { authGuardRoute, rootRoute, shellRoute } from "@/routes/layout.routes";
+import { donateRoute, roadmapRoute, setupRoute } from "@/routes/meta.routes";
+import { partyRoute, remoteRoute } from "@/routes/party.routes";
+import { playerRoute } from "@/routes/player.routes";
+import { favoritesRoute, homeRoute, itemRoute, libraryRoute, searchRoute } from "@/routes/browse.routes";
 
-// Code-based route tree (no routeTree.gen.ts codegen — simpler for the
-// scaffold, mechanical to migrate to file-based routing later).
-const rootRoute = createRootRoute({
-  component: Outlet,
-});
-
-const authGuardRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  id: "auth-guard",
-  component: AuthGuard,
-});
-
-const homeRoute = createRoute({
-  getParentRoute: () => authGuardRoute,
-  path: "/",
-  component: HomePage,
-});
-
-const loginRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: "/login",
-  component: LoginPage,
-});
-
-const routeTree = rootRoute.addChildren([authGuardRoute.addChildren([homeRoute]), loginRoute]);
+// Route definitions live per user flow in routes/*.routes.ts; this file only
+// composes them into the tree. Code-based routing — no routeTree.gen.ts codegen.
+const routeTree = rootRoute.addChildren([
+  authGuardRoute.addChildren([
+    shellRoute.addChildren([
+      homeRoute,
+      libraryRoute,
+      itemRoute,
+      searchRoute,
+      favoritesRoute,
+      collectionsRoute,
+      playlistBuilderRoute,
+      collectionDetailRoute,
+      activityRoute,
+      downloadsRoute,
+      partyRoute,
+      notFoundRoute,
+      adminRoute,
+      adminUsersRoute,
+      adminUserDetailRoute,
+      adminLibrariesRoute,
+      adminLibraryFormRoute,
+      adminScanRoute,
+      adminStorageRoute,
+      adminBackupRoute,
+      adminDuplicatesRoute,
+      adminImportRoute,
+      settingsRoute,
+      adminWebhooksRoute,
+      adminDevicesRoute,
+      adminHealthRoute,
+      adminSyncRoute,
+      adminSharesRoute,
+      adminRequestsRoute,
+    ]),
+    playerRoute,
+    remoteRoute,
+  ]),
+  loginRoute,
+  registerRoute,
+  guestShareRoute,
+  guestRequestRoute,
+  setupRoute,
+  donateRoute,
+  roadmapRoute,
+  forbiddenRoute,
+  serverErrorRoute,
+  offlineRoute,
+  errorPatternsRoute,
+  languageRoute,
+  rootNotFoundRoute,
+]);
 
 export const router = createRouter({ routeTree });
 
-// Typed navigation: without this declaration, useNavigate/route params accept
-// any string. Registers the router instance so `to: "/login"` etc. are
+// Typed navigation: registers the router instance so `to: "/login"` etc. are
 // compile-checked against the actual route tree.
 declare module "@tanstack/react-router" {
   interface Register {

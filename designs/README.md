@@ -9,7 +9,8 @@ screen / component / state — copy it in, get a sketch back.
 ```
 designs/
   README.md            -- this index + inventory
-  design.md            -- master design language & UI spec (read alongside the sketches)
+  design-system.md     -- canonical design language & UI spec (merged v1: tokens + decisions)
+  screens/             -- one folder per screen: code.html (portable markup) + screen.png
   sketches/            -- one markdown file per user-flow area
     00-design-context.md                      -- shared identity + conventions (read first)
     01-auth-and-first-run.md
@@ -51,7 +52,7 @@ Legend: **✅ backend shipped** (the API exists; the UI is the missing piece) ·
 
 | # | Area | Prompts | Backend |
 |---|------|---------|---------|
-| — | **Design language & UI spec** (`design.md`) | — | — |
+| — | **Design language & UI spec** (`design-system.md`) | — | — |
 | 00 | Design context (identity + conventions) | — | — |
 | 01 | Auth & first run (login, register, OIDC, PIN gate, session expiry) | P1.1–P1.6 | ✅ |
 | 02 | App shell & navigation (top bar, rail, profile switch, kid/grandparent mode, mobile) | P2.1–P2.5 | ✅ / 🚧 |
