@@ -4,6 +4,7 @@ import { KeyRound, Sailboat, User } from "lucide-react";
 import { AuthCard, AuthField, AuthLayout } from "@/components/auth/auth-layout";
 import { Banner } from "@/components/ui/banner";
 import { Button } from "@/components/ui/button";
+import { MarinerLogo } from "@/components/mariner-logo/logo";
 import { useRegister } from "@/hooks/use-auth";
 import { isApiError } from "@/lib/api";
 import { strings } from "@/lib/strings";
@@ -34,7 +35,7 @@ export function RegisterPage() {
   return (
     <AuthLayout>
       <AuthCard
-        icon={<Sailboat className="h-6 w-6" aria-hidden="true" />}
+        icon={<MarinerLogo size={28} aria-hidden="true" />}
         title={strings.auth.registerTitle}
         subtitle={strings.auth.registerSubtitle}
       >

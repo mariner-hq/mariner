@@ -1,5 +1,6 @@
 import { memo } from "react";
-import { Sailboat, Shield } from "lucide-react";
+import { Shield } from "lucide-react";
+import { MarinerLogo } from "@/components/mariner-logo/logo";
 import { PRIMARY_NAV, RailLink } from "@/components/shell/shell-nav";
 import { strings } from "@/lib/strings";
 
@@ -9,7 +10,7 @@ export const ShellRail = memo(function ShellRail({ isAdmin }: { isAdmin: boolean
     <nav className="fixed bottom-0 left-0 top-16 z-40 hidden w-64 flex-col border-r border-outline-variant bg-surface-container py-margin-main lg:flex">
       <div className="mb-8 px-gutter-desktop">
         <h1 className="flex items-center gap-2 text-headline-md font-headline-md text-accent-sea-glass">
-          <Sailboat className="h-6 w-6" aria-hidden="true" />
+          <MarinerLogo size={32} aria-hidden="true" />
           {strings.brand.name}
         </h1>
         <p className="mt-1 text-label-md opacity-70 text-on-surface-variant">{strings.brand.tagline}</p>

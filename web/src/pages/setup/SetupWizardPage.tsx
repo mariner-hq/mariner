@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
-import { Check, FolderPlus, Plus, Sailboat, User } from "lucide-react";
+import { Check, FolderPlus, Plus, User } from "lucide-react";
 import { Avatar } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
+import { MarinerLogo } from "@/components/mariner-logo/logo";
 import { WavePattern } from "@/components/wave-pattern";
 import { useDetectedFolders } from "@/hooks/use-libraries";
 import { cn } from "@/lib/utils";
@@ -67,7 +68,7 @@ export function SetupWizardPage() {
         <div className="relative z-10 w-full max-w-lg rounded-xl border border-outline-variant/30 bg-surface-container-high p-8 shadow-2xl">
           <div className="flex items-center justify-between">
             <span className="flex items-center gap-2 text-headline-md font-headline-md text-accent-sea-glass">
-              <Sailboat className="h-6 w-6" aria-hidden="true" />
+              <MarinerLogo size={28} aria-hidden="true" />
               {strings.setup.brand}
             </span>
             <span className="text-label-md text-on-surface-variant">{strings.setup.step(step, TOTAL_STEPS)}</span>

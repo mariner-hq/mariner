@@ -1,8 +1,11 @@
-# 🌊 Mariner
+<center>
 
-**Your media. Your server. Your rules, forever.**
+![](web/src/components/mariner-logo/logo.svg)
 
----
+## Your media. Your server. Your rules, forever.
+
+</center>
+
 
 I named this project after two things: the woman who raised me, and the
 sea I grew up next to.

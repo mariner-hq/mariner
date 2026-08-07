@@ -1,9 +1,10 @@
 import { useState } from "react";
 import { useParams } from "@tanstack/react-router";
-import { ArrowLeft, Play, Sailboat } from "lucide-react";
+import { ArrowLeft, Play } from "lucide-react";
 import { PosterCard } from "@/components/media/poster-card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Button } from "@/components/ui/button";
+import { MarinerLogo } from "@/components/mariner-logo/logo";
 import { WavePattern } from "@/components/wave-pattern";
 import { useGuestLibraryItems } from "@/hooks/use-guest";
 import { strings } from "@/lib/strings";
@@ -33,7 +34,7 @@ export function GuestSharePage() {
         </div>
         <div className="z-10 flex flex-1 flex-col items-center justify-center gap-6 p-6 text-center">
           <div className="flex h-16 w-16 items-center justify-center rounded-full border border-outline-variant/50 bg-primary-container text-accent-sea-glass">
-            <Sailboat className="h-8 w-8" aria-hidden="true" />
+            <MarinerLogo size={40} aria-hidden="true" />
           </div>
           <div>
             <h1 className="text-headline-lg font-headline-lg text-on-surface">{strings.guest.landingTitle}</h1>
@@ -70,7 +71,7 @@ export function GuestSharePage() {
           <ArrowLeft className="h-5 w-5" />
         </button>
         <span className="flex items-center gap-2 text-headline-md font-headline-md text-accent-sea-glass">
-          <Sailboat className="h-5 w-5" aria-hidden="true" />
+          <MarinerLogo size={28} aria-hidden="true" />
           {strings.brand.name}
         </span>
         <span className="w-9" aria-hidden="true" />
