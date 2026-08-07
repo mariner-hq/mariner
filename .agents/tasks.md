@@ -122,6 +122,26 @@ Router.
 > is the API swap:
 > wiring the generated client into the hooks so screens read real data
 > (stream/HLS/subtitles/trickplay, SSE activity, mutations).
+> **Auth flow UI (designs area 01) completed 2026-08-07:** first-run
+> registration routing (probe-based zero-users detection, P1.3), the
+> session-expired banner + redirect-back (P1.5), register-screen polish
+> (strength hint, admin reassurance, local-auth note), and removal of the
+> dead SSO button (OIDC unwired in the binary — always 503). PIN gate
+> (P1.6) deferred: restricted items are 404/absent on the backend, so the
+> gate is unreachable until kid-mode (P2.3/P3.8) semantics land.
+> **Review fixes (2026-08-08):** register's 422 (probe = registration open)
+> now documented in the OpenAPI spec and regenerated into the client;
+> `isSafeRedirectPath` hardened against C0-control open-redirect tricks
+> (tab/LF/CR normalize to "//host"); AuthGuard no longer labels anonymous
+> visits as session-expired (only real mid-session 401s carry the banner);
+> first-run probe cached 5 min; auth-screen logo sized 200×200 (h-50 w-50).
+> **Round 2 (2026-08-08):** register's 422 documented in
+> `docs/api-getting-started.md`; AuthGuard redirect-param construction and
+> the plain-success login navigation now covered by tests; native
+> Enter-to-submit mechanism tests added for both auth forms (button is
+> type=submit inside the form — no key handlers). Enter-on-login is
+> intercepted by the password manager's autofill popup — expected browser
+> behavior, not a code issue.
 
 - [x] `web/` directory exists with `pnpm install && pnpm run dev` producing
       a dev server on `localhost:5173` that proxies `/api` to the mariner

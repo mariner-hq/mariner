@@ -7,4 +7,9 @@ describe("Banner", () => {
     render(<Banner variant="offline">You're offline</Banner>);
     expect(screen.getByRole("status")).toHaveTextContent("You're offline");
   });
+
+  it("renders its message with the neutral variant", () => {
+    render(<Banner variant="neutral">Session expired</Banner>);
+    expect(screen.getByRole("status")).toHaveTextContent("Session expired");
+  });
 });

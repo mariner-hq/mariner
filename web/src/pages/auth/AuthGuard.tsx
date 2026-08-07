@@ -1,4 +1,4 @@
-import { Outlet, useNavigate } from "@tanstack/react-router";
+import { Outlet, useLocation, useNavigate } from "@tanstack/react-router";
 import { useEffect } from "react";
 import { useCurrentUser } from "@/hooks/use-auth";
 import { strings } from "@/lib/strings";
@@ -11,12 +11,24 @@ import { strings } from "@/lib/strings";
 export function AuthGuard() {
   const { data: user, error, isLoading } = useCurrentUser();
   const navigate = useNavigate();
+  const location = useLocation();
 
   useEffect(() => {
-    if (!isLoading && error) {
-      void navigate({ to: "/login" });
+    // Skip once the location is already the login screen: during the
+    // navigation's pending transition this layout stays mounted, and the
+    // effect would otherwise re-fire with the growing /login URL forever.
+    if (!isLoading && error && location.pathname !== "/login") {
+      // Preserve where the user was so login can send them back after
+      // signing in (P1.5). No `reason`: /auth/me 401 is also the normal
+      // logged-out baseline for visitors who never had a session — genuine
+      // session expiry is detected by the API middleware, which sets
+      // reason=expired itself.
+      void navigate({
+        to: "/login",
+        search: { redirect: location.pathname + location.searchStr },
+      });
     }
-  }, [isLoading, error, navigate]);
+  }, [isLoading, error, navigate, location.pathname, location.searchStr]);
 
   // While loading OR redirecting (error settles → effect navigates), keep
   // showing the loading state instead of a blank frame.

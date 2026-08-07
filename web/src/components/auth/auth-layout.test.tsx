@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { render, screen } from "@testing-library/react";
-import { AuthCard, AuthLayout } from "@/components/auth/auth-layout";
+import { AuthCard, AuthField, AuthLayout } from "@/components/auth/auth-layout";
 
 describe("AuthLayout", () => {
   it("renders children and the footer", () => {
@@ -13,5 +13,12 @@ describe("AuthLayout", () => {
     );
     expect(screen.getByText("Sign in")).toBeInTheDocument();
     expect(screen.getByText("form")).toBeInTheDocument();
+  });
+});
+
+describe("AuthField", () => {
+  it("marks an invalid field with aria-invalid", () => {
+    render(<AuthField id="password" label="Password" icon={<span />} invalid />);
+    expect(screen.getByLabelText("Password")).toHaveAttribute("aria-invalid", "true");
   });
 });

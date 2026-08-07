@@ -41,6 +41,9 @@ and a `Set-Cookie: mariner_session=...` header.
 This endpoint only works when zero users exist. After the first admin is
 created, `POST /api/v1/auth/register` returns `403`.
 
+A well-formed payload that fails validation returns `422`
+(`unprocessable_entity`) — e.g. a password shorter than 8 characters.
+
 ### Login
 
 ```http

@@ -45,11 +45,9 @@ export function AuthCard({
 }) {
   return (
     <div className="relative flex w-full max-w-md flex-col gap-8 overflow-hidden rounded-xl border border-outline-variant/30 bg-surface-container-high p-8 shadow-2xl">
-      <div className="absolute left-0 top-0 h-1 w-full bg-gradient-to-r from-transparent via-accent-sea-glass/50 to-transparent" />
+      <div className="absolute left-0 top-0 h-1 w-full bg-linear-to-r from-transparent via-accent-sea-glass/50 to-transparent" />
       <div className="flex flex-col items-center gap-4 text-center">
-        <div className="flex h-12 w-12 items-center justify-center rounded-full border border-outline-variant/50 bg-primary-container text-accent-sea-glass">
-          {icon}
-        </div>
+        <div className="flex justify-center">{icon}</div>
         <div>
           <h1 className="text-headline-md font-headline-md tracking-tight text-on-surface">{title}</h1>
           <p className="mt-2 text-body-md text-on-surface-variant">{subtitle}</p>
@@ -66,10 +64,12 @@ export interface AuthFieldProps extends InputHTMLAttributes<HTMLInputElement> {
   icon: ReactNode;
   /** Optional right-aligned action next to the label (e.g. "Forgot?"). */
   labelAction?: ReactNode;
+  /** Error state — tints the field border and sets aria-invalid (P1.2). */
+  invalid?: boolean;
 }
 
 /** Labeled input with leading icon and sea-glass focus ring (screen exports). */
-export function AuthField({ id, label, icon, labelAction, className, ...props }: AuthFieldProps) {
+export function AuthField({ id, label, icon, labelAction, invalid, className, ...props }: AuthFieldProps) {
   const [visible, setVisible] = useState(false);
   const isPassword = props.type === "password";
   const resolvedType = isPassword && visible ? "text" : props.type;
@@ -90,9 +90,11 @@ export function AuthField({ id, label, icon, labelAction, className, ...props }:
           id={id}
           {...props}
           type={resolvedType}
+          aria-invalid={invalid}
           className={cn(
             "w-full rounded-sm border border-outline-variant/50 bg-surface-container py-3 pl-10 pr-4 text-body-lg text-on-surface placeholder:text-on-surface-variant/50 transition-colors focus:border-transparent focus:outline-none",
             isPassword && "pr-10",
+            invalid && "border-error/60 focus:border-error",
             className,
           )}
         />
