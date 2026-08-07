@@ -47,7 +47,11 @@ pub struct OidcService {
 
 impl OidcService {
     /// Initialise by discovering the provider's metadata.
-    /// Returns `None` if OIDC is not configured.
+    /// Returns `None` if OIDC is not configured. A provider that cannot be
+    /// reached at startup yields [`ServiceError::OidcDiscovery`] so the caller
+    /// can disable SSO rather than crash; permanent config errors (invalid
+    /// issuer URL, missing client_id, invalid redirect URI) are returned as
+    /// [`ServiceError::Repository`] with `InvalidFieldValue`.
     pub async fn from_config(
         pool: SqlitePool,
         config: &OidcConfig,
@@ -64,6 +68,21 @@ impl OidcService {
             })
         })?;
 
+        // Fail fast on an empty client_id before any network call — otherwise
+        // the server boots with a "working" SSO whose auth URLs carry an empty
+        // client_id (broken login at runtime, not at startup).
+        let client_id = config
+            .client_id
+            .as_deref()
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| {
+                ServiceError::Repository(crate::models::ModelError::InvalidFieldValue {
+                    field_name: "oidc.client_id".into(),
+                    message: "client_id is required when issuer_url is set".into(),
+                })
+            })?;
+
         let http_client = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(10))
             .build()
@@ -74,24 +93,14 @@ impl OidcService {
                 })
             })?;
 
+        // Discovery is a network round-trip to the IdP — a failure here is
+        // reported as transient (OidcDiscovery) rather than a config error.
         let provider_metadata =
             CoreProviderMetadata::discover_async(issuer, &|r| async_http_client(&http_client, r))
                 .await
-                .map_err(|e| {
-                    ServiceError::Repository(crate::models::ModelError::InvalidFieldValue {
-                        field_name: "oidc.issuer_url".into(),
-                        message: format!("OIDC discovery failed: {e}"),
-                    })
-                })?;
+                .map_err(|e| ServiceError::OidcDiscovery(e.to_string()))?;
 
-        let client_id = ClientId::new(
-            config
-                .client_id
-                .as_deref()
-                .map(|s| s.trim())
-                .unwrap_or("")
-                .to_owned(),
-        );
+        let client_id = ClientId::new(client_id.to_owned());
         let client_secret = config
             .client_secret
             .as_deref()
@@ -206,12 +215,18 @@ impl OidcService {
         let subject = claims.subject().to_string();
         let issuer = claims.issuer().to_string();
 
-        // Look up existing user by OIDC identity.
-        if let Ok(user) = user::find_by_oidc(&pool, &issuer, &subject).await {
-            return Ok(OidcCallbackResult {
-                user,
-                is_new_user: false,
-            });
+        // Look up existing user by OIDC identity. Only UserNotFound means the
+        // identity is unregistered — any other error must propagate, not be
+        // treated as "no user" (that would auto-provision a duplicate).
+        match user::find_by_oidc(&pool, &issuer, &subject).await {
+            Ok(user) => {
+                return Ok(OidcCallbackResult {
+                    user,
+                    is_new_user: false,
+                });
+            }
+            Err(crate::models::ModelError::UserNotFound(_)) => {}
+            Err(e) => return Err(ServiceError::Repository(e)),
         }
 
         // Auto-provision a new user if enabled.
@@ -425,5 +440,43 @@ mod tests {
         .expect_err("should not find unknown OIDC identity");
 
         assert!(matches!(err, crate::models::ModelError::UserNotFound(_)));
+    }
+
+    #[tokio::test]
+    async fn from_config_returns_none_without_issuer_url() {
+        let pool = crate::test_support::test_pool().await;
+
+        let svc = OidcService::from_config(pool, &OidcConfig::default())
+            .await
+            .expect("disabled OIDC must not error");
+
+        assert!(
+            svc.is_none(),
+            "OIDC must be disabled when issuer_url is unset"
+        );
+    }
+
+    #[tokio::test]
+    async fn from_config_requires_client_id_when_issuer_url_is_set() {
+        let pool = crate::test_support::test_pool().await;
+        let config = OidcConfig {
+            issuer_url: Some("https://example.com".to_owned()),
+            ..OidcConfig::default()
+        };
+
+        let err = OidcService::from_config(pool, &config)
+            .await
+            .expect_err("client_id is required when issuer_url is set");
+
+        // The check happens before any network call, so this never hits the
+        // network.
+        let ServiceError::Repository(crate::models::ModelError::InvalidFieldValue {
+            field_name,
+            ..
+        }) = &err
+        else {
+            panic!("expected InvalidFieldValue, got: {err}");
+        };
+        assert_eq!(field_name, "oidc.client_id");
     }
 }

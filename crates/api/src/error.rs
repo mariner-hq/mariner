@@ -108,6 +108,9 @@ impl From<ServiceError> for ApiError {
                     _ => ApiError::Internal(inner.to_string()),
                 }
             }
+            // Only reachable at startup (the service is built once, before the
+            // router) — map to 503 if it ever surfaces at runtime.
+            ServiceError::OidcDiscovery(msg) => ApiError::ServiceUnavailable(msg),
         }
     }
 }
