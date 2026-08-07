@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ArrowLeft, Check, FolderSync, HardDrive, HeartPulse, Loader2 } from "lucide-react";
 import { AdminPageLayout } from "@/components/admin/admin-page-layout";
 import { FIELD_INPUT_CLASSES as adminInputClasses } from "@/lib/constants";
@@ -13,17 +13,33 @@ export function AdminStoragePage() {
   const { data: libraries } = useAdminLibraries();
   const { data: storageHealth } = useStorageHealth();
   const usedPct = (storageHealth.usedBytes / storageHealth.totalBytes) * 100;
-  const [newPath, setNewPath] = useState("/srv/nas/media");
+  const [newPath, setNewPath] = useState<string>(strings.admin.storage.pathPlaceholder);
   const [migrating, setMigrating] = useState(false);
+  const [migrationPercent, setMigrationPercent] = useState(0);
   const [migrated, setMigrated] = useState(false);
   const [healthChecked, setHealthChecked] = useState(false);
 
-  function startMigration() {
-    setMigrating(true);
-    window.setTimeout(() => {
+  // Simulated migration: ticker owned by an effect (stops on unmount), then
+  // flips to the done state at 100%.
+  useEffect(() => {
+    if (!migrating) return;
+    const interval = window.setInterval(() => {
+      setMigrationPercent((value) => Math.min(100, value + 7));
+    }, 240);
+    return () => window.clearInterval(interval);
+  }, [migrating]);
+
+  useEffect(() => {
+    if (migrationPercent >= 100) {
       setMigrating(false);
       setMigrated(true);
-    }, 2_400);
+    }
+  }, [migrationPercent]);
+
+  function startMigration() {
+    setMigrated(false);
+    setMigrationPercent(0);
+    setMigrating(true);
   }
 
   return (
@@ -97,7 +113,12 @@ export function AdminStoragePage() {
               strings.admin.storage.migrate
             )}
           </Button>
-          {migrating && <Progress value={45} className="mt-4 h-2" />}
+          {migrating && (
+            <div className="mt-4 space-y-2">
+              <Progress value={migrationPercent} className="h-2" />
+              <p className="text-right text-numeral-data text-accent-sea-glass">{migrationPercent}%</p>
+            </div>
+          )}
         </section>
       </div>
     </AdminPageLayout>

@@ -16,6 +16,7 @@ export function BandwidthTab({ capPerStream, setCapPerStream, capTotal, setCapTo
     <>
       <SettingsRow label={strings.settings.capPerStream}>
         <Select
+          aria-label={strings.settings.capPerStream}
           value={capPerStream}
           onChange={(event) => setCapPerStream(event.target.value)}
           options={[4, 8, 12, 20].map((mbps) => ({ value: String(mbps), label: strings.settings.mbps(mbps) }))}
@@ -23,6 +24,7 @@ export function BandwidthTab({ capPerStream, setCapPerStream, capTotal, setCapTo
       </SettingsRow>
       <SettingsRow label={strings.settings.capTotal}>
         <Select
+          aria-label={strings.settings.capTotal}
           value={capTotal}
           onChange={(event) => setCapTotal(event.target.value)}
           options={[

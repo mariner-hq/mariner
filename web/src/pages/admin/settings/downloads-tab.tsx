@@ -19,6 +19,7 @@ export function DownloadsTab({ cacheLimit, setCacheLimit, keepDays, setKeepDays,
     <>
       <SettingsRow label={strings.settings.cacheLimit}>
         <Select
+          aria-label={strings.settings.cacheLimit}
           value={cacheLimit}
           onChange={(event) => setCacheLimit(event.target.value)}
           options={["10", "20", "50", "100"].map((gb) => ({ value: gb, label: strings.admin.gigabytes(Number(gb)) }))}
@@ -26,6 +27,7 @@ export function DownloadsTab({ cacheLimit, setCacheLimit, keepDays, setKeepDays,
       </SettingsRow>
       <SettingsRow label={strings.settings.keepDownloads}>
         <Select
+          aria-label={strings.settings.keepDownloads}
           value={keepDays}
           onChange={(event) => setKeepDays(event.target.value)}
           options={["7", "30", "90"].map((days) => ({ value: days, label: strings.settings.days(Number(days)) }))}

@@ -40,7 +40,7 @@ export function AdminLibrariesPage() {
               <TableCell>
                 <Badge variant="muted">{library.type}</Badge>
               </TableCell>
-              <TableCell className="text-on-surface-variant">{library.item_count}</TableCell>
+              <TableCell className="text-on-surface-variant">{strings.admin.itemsCount(library.item_count)}</TableCell>
               <TableCell className="text-right">
                 <Link
                   to="/admin/libraries/new"

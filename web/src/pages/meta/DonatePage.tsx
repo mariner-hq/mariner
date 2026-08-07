@@ -24,19 +24,20 @@ export function DonatePage() {
         <div className="rounded-xl border border-outline-variant/30 bg-surface-container-high p-8 shadow-2xl">
           <h1 className="text-headline-lg font-headline-lg text-on-surface">{strings.support.title}</h1>
           <p className="mt-2 text-body-md text-on-surface-variant">{strings.support.body}</p>
+          {/* Real donation links land with MAR-041 — never fabricate URLs.
+              Until then the cards are informational, not dead buttons. */}
           <div className="mt-6 space-y-3">
             {PROVIDERS.map(({ name, icon: Icon, note }) => (
-              <button
+              <div
                 key={name}
-                type="button"
-                className="flex w-full items-center gap-4 rounded-lg border border-outline-variant/40 bg-surface-container px-4 py-3.5 text-left transition-colors hover:border-accent-sea-glass"
+                className="flex w-full items-center gap-4 rounded-lg border border-outline-variant/40 bg-surface-container px-4 py-3.5 text-left"
               >
                 <Icon className="h-6 w-6 text-accent-sea-glass" aria-hidden="true" />
                 <span className="flex-1">
                   <span className="block font-medium text-on-surface">{name}</span>
                   <span className="block text-xs text-on-surface-variant">{note}</span>
                 </span>
-              </button>
+              </div>
             ))}
           </div>
         </div>

@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { ArrowLeft, Cast, ListVideo, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { strings } from "@/lib/strings";
@@ -16,7 +17,7 @@ export interface PlayerTopBarProps {
 }
 
 /** Player top bar — back, title + episode label, cast target, chapters, close (07). */
-export function PlayerTopBar({
+export const PlayerTopBar = memo(function PlayerTopBar({
   title,
   episodeLabel,
   castDeviceName,
@@ -27,7 +28,15 @@ export function PlayerTopBar({
   onOpenChapters,
 }: PlayerTopBarProps) {
   return (
-    <div className={cn("absolute left-0 top-0 z-10 flex w-full items-start justify-between p-gutter-desktop transition-opacity duration-300", chromeVisible ? "opacity-100" : "opacity-0")}>
+    <div
+      // When the chrome auto-hides, the top bar must stop being interactive:
+      // opacity alone would leave invisible buttons clickable and tab-focusable.
+      inert={!chromeVisible}
+      className={cn(
+        "absolute left-0 top-0 z-10 flex w-full items-start justify-between p-gutter-desktop transition-opacity duration-300",
+        chromeVisible ? "opacity-100" : "pointer-events-none opacity-0",
+      )}
+    >
       <div className="flex items-center gap-unit">
         <button
           type="button"
@@ -39,7 +48,7 @@ export function PlayerTopBar({
         </button>
         <div>
           <h1 className="m-0 text-headline-md font-headline-md tracking-tight text-on-surface">
-            {title} • {episodeLabel}
+            {strings.player.episodeTitle(title, episodeLabel)}
           </h1>
           <button
             type="button"
@@ -71,4 +80,4 @@ export function PlayerTopBar({
       </div>
     </div>
   );
-}
+});

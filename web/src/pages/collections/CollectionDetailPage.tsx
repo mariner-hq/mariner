@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import { ChevronRight, X } from "lucide-react";
 import { PosterCard } from "@/components/media/poster-card";
@@ -14,6 +14,13 @@ export function CollectionDetailPage() {
   const navigate = useNavigate();
   const [editMode, setEditMode] = useState(false);
   const [removedIds, setRemovedIds] = useState<string[]>([]);
+
+  // The route is reused across collections (/collections/A → /collections/B):
+  // reset the local edits so removals never leak into the next collection.
+  useEffect(() => {
+    setEditMode(false);
+    setRemovedIds([]);
+  }, [id]);
 
   const { data: collection } = useCollection(id);
   const { data: collectionItems } = useCollectionItems(id);

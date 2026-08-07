@@ -8,15 +8,23 @@ import { Select } from "@/components/ui/select";
 import { useLibrary } from "@/hooks/use-libraries";
 import { cn } from "@/lib/utils";
 import { strings } from "@/lib/strings";
+import type { components } from "@/types/api";
+
+type LibraryResponse = components["schemas"]["LibraryResponse"];
 
 const SUGGESTED_PATHS = ["/media/movies", "/media/tv", "/media/music", "/srv/nas/media"];
 
 /** Add / edit library form (11 add-edit library). */
 export function AdminLibraryFormPage() {
-  const navigate = useNavigate();
   const { library } = useSearch({ from: "/auth-guard/shell/admin/libraries/new" });
   const { data: existing } = useLibrary(library ?? "");
+  // Keyed by the search param: the route is reused for add and per-library
+  // edit, so the form's local state must reset when the target changes.
+  return <LibraryForm key={library ?? "new"} existing={existing} />;
+}
 
+function LibraryForm({ existing }: { existing: LibraryResponse | undefined }) {
+  const navigate = useNavigate();
   const [name, setName] = useState(existing?.name ?? "");
   const [type, setType] = useState(existing?.type ?? "movie");
   const [path, setPath] = useState("");
@@ -25,7 +33,7 @@ export function AdminLibraryFormPage() {
     <div className="mx-auto max-w-xl py-4">
       <button
         type="button"
-        aria-label={strings.player.close}
+        aria-label={strings.common.back}
         onClick={() => void navigate({ to: "/admin/libraries" })}
         className="mb-4 rounded-full p-2 text-on-surface-variant transition-colors hover:bg-surface-container hover:text-on-surface"
       >
@@ -48,7 +56,14 @@ export function AdminLibraryFormPage() {
           <label htmlFor="lib-name" className="block text-label-md uppercase tracking-wider text-on-surface-variant">
             {strings.admin.libraries.name}
           </label>
-          <input id="lib-name" value={name} onChange={(event) => setName(event.target.value)} placeholder="Movies" required className={adminInputClasses} />
+          <input
+            id="lib-name"
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            placeholder={strings.admin.libraries.namePlaceholder}
+            required
+            className={adminInputClasses}
+          />
         </div>
         <div className="space-y-2">
           <label htmlFor="lib-type" className="block text-label-md uppercase tracking-wider text-on-surface-variant">
@@ -68,7 +83,14 @@ export function AdminLibraryFormPage() {
           </label>
           <div className="relative">
             <FolderOpen className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-on-surface-variant" aria-hidden="true" />
-            <input id="lib-path" value={path} onChange={(event) => setPath(event.target.value)} placeholder="/media/movies" required className={cn(adminInputClasses, "pl-10")} />
+            <input
+              id="lib-path"
+              value={path}
+              onChange={(event) => setPath(event.target.value)}
+              placeholder={strings.admin.libraries.pathPlaceholder}
+              required
+              className={cn(adminInputClasses, "pl-10")}
+            />
           </div>
           <p className="text-label-md text-on-surface-variant">{strings.admin.libraries.suggested}</p>
           <div className="flex flex-wrap gap-2">

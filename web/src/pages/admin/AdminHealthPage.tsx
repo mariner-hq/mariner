@@ -5,7 +5,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { useHealthReport } from "@/hooks/use-admin-settings";
-import type { HealthIssue } from "@/lib/mock";
+import type { HealthIssue } from "@/hooks/use-admin-settings";
 import { strings } from "@/lib/strings";
 
 /** Media health check — missing/corrupt files surfaced plainly (12). */
@@ -52,7 +52,7 @@ export function AdminHealthPage() {
           ))}
           <Button variant="outline" className="gap-2" onClick={() => setIssues([])}>
             <Check className="h-4 w-4" aria-hidden="true" />
-            {strings.settings.healthy}
+            {strings.settings.dismissIssues}
           </Button>
         </div>
       )}

@@ -7,6 +7,12 @@
 export const MEDIA_TYPES = ["movie", "tv", "music"] as const;
 export type MediaType = (typeof MEDIA_TYPES)[number];
 
+/** Library sort modes — the URL-validated vocabulary shared by the route's
+ *  validateSearch, the hook comparators, and the page toolbar. One definition
+ *  so the set can never drift between those three call sites. */
+export const SORT_MODES = ["recent", "title", "year"] as const;
+export type SortMode = (typeof SORT_MODES)[number];
+
 /** Poster aspect ratios per media type (design-system.md §5). */
 export const POSTER_ASPECTS: Record<MediaType, string> = {
   movie: "aspect-[2/3]",
@@ -37,6 +43,11 @@ export const BREAKPOINTS = {
 
 /** Dummy-art seed prefix — deterministic picsum URLs for the scaffolding run. */
 export const ART_BASE_URL = "https://picsum.photos/seed";
+
+/** Sentinel device id for local (browser) playback — never a real device row.
+ *  Shared by use-player's initial state, the cast dialog, and the download
+ *  dialog so "This Browser" can't drift between them. */
+export const BROWSER_DEVICE_ID = "dev-browser";
 
 /** Shared input/select/textarea styling — one definition for every form in
  *  the app (ADR-033: token utilities + cn() only). */

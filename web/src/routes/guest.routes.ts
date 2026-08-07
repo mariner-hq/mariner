@@ -1,9 +1,12 @@
 import { createRoute } from "@tanstack/react-router";
-import { GuestRequestPage } from "@/pages/guest/GuestRequestPage";
-import { GuestSharePage } from "@/pages/guest/GuestSharePage";
+import { lazyPage } from "@/lib/lazy";
 import { rootRoute } from "./layout.routes";
 
 // Token-scoped guest access (MAR-036, designs area 13) — public, no session.
+// Rarely visited — lazy-loaded (ADR-033 §8).
+const GuestSharePage = lazyPage(() => import("@/pages/guest/GuestSharePage").then((m) => ({ default: m.GuestSharePage })));
+const GuestRequestPage = lazyPage(() => import("@/pages/guest/GuestRequestPage").then((m) => ({ default: m.GuestRequestPage })));
+
 export const guestShareRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/share/$token",

@@ -1,10 +1,12 @@
 import { useState } from "react";
+import { useNavigate } from "@tanstack/react-router";
 import { ArrowLeft, Check, Pause, Play, X } from "lucide-react";
 import { MockQr } from "@/components/party/mock-qr";
 import { Avatar } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
+import { ArtImage } from "@/components/ui/art-image";
 import { ART_BASE_URL } from "@/lib/constants";
 import { formatTime } from "@/lib/format";
 import { strings } from "@/lib/strings";
@@ -13,13 +15,14 @@ import { usePartyContext } from "@/hooks/use-party";
 /** Watch-together party mode — ready check → synced session (17). */
 export function PartyPage() {
   const { data: party } = usePartyContext();
+  const navigate = useNavigate();
   const [session, setSession] = useState(false);
   const [paused, setPaused] = useState(true);
   const position = party.position;
 
   return (
     <div className="relative min-h-screen overflow-hidden bg-background">
-      <img
+      <ArtImage
         src={`${ART_BASE_URL}/${party.backdropSeed}/1280/720`}
         alt=""
         className="absolute inset-0 h-full w-full object-cover opacity-40"
@@ -30,6 +33,7 @@ export function PartyPage() {
         <button
           type="button"
           aria-label={strings.player.back}
+          onClick={() => void navigate({ to: "/" })}
           className="rounded-full p-2 text-on-surface transition-colors hover:bg-surface-variant/50 hover:text-accent-sea-glass"
         >
           <ArrowLeft className="h-5 w-5" />
@@ -38,6 +42,7 @@ export function PartyPage() {
         <button
           type="button"
           aria-label={strings.player.close}
+          onClick={() => void navigate({ to: "/" })}
           className="rounded-full p-2 text-on-surface transition-colors hover:bg-surface-variant/50 hover:text-accent-sea-glass"
         >
           <X className="h-5 w-5" />
@@ -48,10 +53,10 @@ export function PartyPage() {
         {session ? (
           <div className="w-full space-y-4 rounded-xl border border-outline-variant/30 bg-surface-container-high/90 p-6 shadow-2xl backdrop-blur">
             <div className="flex items-center justify-between">
-              <Badge variant="accent">{strings.party.watching(3)}</Badge>
+              <Badge variant="accent">{strings.party.watching(party.attendees.length)}</Badge>
               <Badge variant="muted">{strings.party.synced}</Badge>
             </div>
-            <p className="text-sm text-on-surface-variant">{strings.party.pausedBy(party.pausedBy)}</p>
+            {paused && <p className="text-sm text-on-surface-variant">{strings.party.pausedBy(party.pausedBy)}</p>}
             <h1 className="text-headline-lg font-headline-lg text-on-surface">{party.sessionTitle}</h1>
             <p className="text-body-md text-on-surface-variant">{party.sessionEpisode}</p>
             <div className="flex items-center gap-3">

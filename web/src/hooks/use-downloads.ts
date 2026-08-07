@@ -2,6 +2,8 @@ import { useQuery } from "@tanstack/react-query";
 import { mockDownloadOptions, mockDownloads } from "@/lib/mock";
 import { downloadKeys } from "@/lib/query-keys";
 
+export type { MockDownload } from "@/lib/mock";
+
 export function useDownloads() {
   return useQuery({
     queryKey: downloadKeys.all,

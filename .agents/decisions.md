@@ -4,6 +4,8 @@
 Cargo only, stable channel. No nightly features without a new ADR.
 Run `cargo fmt --all` before every commit.
 
+------------------------------------------------------------------------
+
 ## ADR-001: Workspace structure
 Cargo workspace, three crates:
   crates/core    -- package `mariner-core`, scanning, metadata, library domain model
@@ -19,12 +21,15 @@ binary target without a new ADR.
 > absolute paths like `::core::fmt::...` (e.g. `thiserror`). Always refer to
 > this crate as `mariner-core` in dependency declarations.
 
+------------------------------------------------------------------------
 
 ## ADR-002: Web framework -- Axum
 Chosen over Actix-web for tighter tokio/tower integration (needed for
 streaming middleware and range-request handling) and a smaller macro
 surface area to reason about. Revisit only via a new ADR, not ad hoc
 inside a task.
+
+------------------------------------------------------------------------
 
 ## ADR-003: Database -- SQLite via sqlx
 - Metadata store: SQLite (single-file, matches the single-binary /
@@ -34,15 +39,21 @@ inside a task.
 - No ORM (Diesel, SeaORM) -- sqlx's macro-checked raw SQL keeps `core`
   lightweight and avoids introducing a second query DSL
 
+------------------------------------------------------------------------
+
 ## ADR-004: Direct-play-first scope
 Phase 1 ships headless scanning + direct play only. No transcoding, no
 hardware acceleration, no Live TV/DVR. Do not scope-creep a task into
 Phase 2 territory without updating `.agents/tasks.md` first.
 
+------------------------------------------------------------------------
+
 ## ADR-005: Metadata providers as a pluggable interface
 Every metadata source implements one common provider trait in `core`.
 New providers are additive; never special-case one provider's shape into
 core scan/library logic.
+
+------------------------------------------------------------------------
 
 ## ADR-006: Error handling
 - `core`: `thiserror`-derived error enums per module, no `anyhow`
@@ -75,10 +86,14 @@ a uniform JSON body:
 See `.agents/context.md` for the full HTTP-status-to-error-code mapping
 table. The table must be kept in sync with the enum match arms.
 
+------------------------------------------------------------------------
+
 ## ADR-007: Licensing -- dual MIT / Apache-2.0
 Standard Rust ecosystem convention. Keeps the project maximally reusable
 and signals real open source, not source-available-with-strings.
 `LICENSE-MIT` and `LICENSE-APACHE` both live at repo root.
+
+------------------------------------------------------------------------
 
 ## ADR-008: Donations, not paywalls
 No feature ever sits behind a paywall in the core project. A donations
@@ -86,11 +101,15 @@ link (GitHub Sponsors or Open Collective -- pick one before Phase 1 ships)
 is the only monetization surface. This is a product-philosophy
 constraint, not a style preference.
 
+------------------------------------------------------------------------
+
 ## ADR-009: Benchmarking discipline
 Every scanning / perf-sensitive task must be checked against the north
 star numbers (sub-3s scan of 10k files, ~20MB idle RAM) before being
 marked done. Record results in `docs/benchmarks.md`, not just in commit
 messages.
+
+------------------------------------------------------------------------
 
 ## ADR-010: Model provider
 DeepSeek via an OpenAI-compatible endpoint. `deepseek-v4-flash` is the
@@ -100,12 +119,16 @@ pipeline, subtitle sync logic). The model choice is a local convention,
 not a hard dependency -- swap the endpoint and model name in whatever
 tool you use to interact with the project.
 
+------------------------------------------------------------------------
+
 ## ADR-011: Human-in-the-loop
 Don't ever do critical actions without getting an explicit confirmation.
 Such actions include (and are not limited to):
 - Manipulating data (database, caching server, etc.)
 - Accessing prod (via SSH or such)
 - Committing code to the repository
+
+------------------------------------------------------------------------
 
 ## ADR-012: Documentation
 Keep in-code comments short and to the point without losing context. It
@@ -174,11 +197,15 @@ This is not optional -- an outdated diagram is worse than no diagram.
 Treat it the same way you treat `mariner.toml.example`: if the real
 system changed, the doc must change with it.
 
+------------------------------------------------------------------------
+
 ## ADR-013: Testing is mandatory
 Even when a task doesn't strictly mention testing, write solid test cases
 for all happy flows and edge cases with proper titles -- unless there's a
 strong reason tests aren't needed, in which case request permission to
 drop them and only do so once approved.
+
+------------------------------------------------------------------------
 
 ## ADR-014: Repository pattern on top of sqlx
 No ORM (ADR-003 stands), but no raw `sqlx::query!`/`sqlx::query_as!`
@@ -199,6 +226,8 @@ re-implemented (and potentially re-broken) differently by each new
 task that touches the table. Apply this from the very first model
 module onward -- do not treat it as a refactor to do later.
 
+------------------------------------------------------------------------
+
 ## ADR-015: Maintaining config integrity
 When creating, updating, or removing any config, carefully check and
 update every reference to that config across context.md, all crates,
@@ -207,6 +236,8 @@ This includes all code, test cases, config templates, etc.
 
 Start by searching for existing use cases of current config keys, and then ensure
 that the updates (addition, alteration, or deletion) reflects in all places.
+
+------------------------------------------------------------------------
 
 ## ADR-016: Blocking work in async handlers
 
@@ -234,6 +265,8 @@ just the one that issued the call -- degrading the entire server under load.
   sleep/read/lock." Every blocking call in the async runtime creates a
   cumulative stall. Use `spawn_blocking` unconditionally.
 
+------------------------------------------------------------------------
+
 ## ADR-017: Response DTOs live in dedicated `dto` modules
 
 Every API response type (`LibraryResponse`, `ItemResponse`,
@@ -249,6 +282,8 @@ silence real dead-import warnings and mask utoipa macro hygiene changes).
 When a new endpoint returns a DTO that already exists, import it from
 `dto` -- do not duplicate the struct or re-import through another handler
 module.
+
+------------------------------------------------------------------------
 
 ## ADR-018: Cross-crate test infrastructure via `test-utils` feature
 
@@ -280,6 +315,8 @@ This is the single sanctioned pattern for cross-crate test sharing in
 this workspace. Do not invent a second mechanism (e.g. a separate
 `test-utils` crate, `#[cfg(test)]` re-exports in `lib.rs`, or a build
 script that copies helpers).
+
+------------------------------------------------------------------------
 
 ## ADR-019: Response DTOs have constructors, not manual struct literals in handlers
 
@@ -313,6 +350,8 @@ This prevents three problems:
 New DTOs added in future tasks must follow this pattern from their first
 commit -- do not treat it as a refactor to do later.
 
+------------------------------------------------------------------------
+
 ## ADR-020: Prefer cohesive parameter objects over long parameter lists
 
 Function signatures should communicate intent.
@@ -345,6 +384,8 @@ when those values collectively represent one business concept.
 - Prefer domain-specific types (`LibraryId`, `LibraryPath`, `ScanOptions`) over generic primitives (`String`, `PathBuf`, `bool`) whenever practical.
 
 The goal is not to minimize parameter count--it is to maximize readability, type safety, and maintainability.
+
+------------------------------------------------------------------------
 
 ## ADR-021: Dependency direction
 
@@ -383,7 +424,7 @@ Rules:
 
 Any exception requires a dedicated ADR.
 
----
+------------------------------------------------------------------------
 
 ## ADR-022: Business logic belongs in services
 
@@ -409,7 +450,7 @@ Responsibilities are split as follows:
 
 If a handler begins orchestrating multiple repositories or providers, that logic belongs in a service.
 
----
+------------------------------------------------------------------------
 
 ## ADR-023: Module encapsulation
 
@@ -438,7 +479,7 @@ Implementation modules should not become part of the project's public API.
 
 This reduces coupling and makes future refactoring significantly easier.
 
----
+------------------------------------------------------------------------
 
 ## ADR-024: Domain-specific types over primitives
 
@@ -467,7 +508,7 @@ when the semantic meaning matters.
 
 This allows the compiler to prevent entire classes of bugs by making invalid states unrepresentable.
 
----
+------------------------------------------------------------------------
 
 ## ADR-025: Domain events for side effects
 
@@ -492,7 +533,7 @@ This keeps use cases focused while allowing new behaviors to be added without mo
 
 Events should describe facts that already happened, not commands.
 
----
+------------------------------------------------------------------------
 
 ## ADR-026: Constructors represent invariants
 
@@ -508,7 +549,7 @@ Never expose public mutable fields simply to make construction easier.
 
 The compiler should enforce domain invariants wherever practical.
 
----
+------------------------------------------------------------------------
 
 ## ADR-027: Services own one business capability
 
@@ -526,7 +567,7 @@ If a service begins handling multiple independent capabilities, split it into sm
 
 Service boundaries should reflect business concepts rather than implementation details.
 
----
+------------------------------------------------------------------------
 
 ## ADR-028: API documentation integrity
 
@@ -574,7 +615,7 @@ UI sidebar. Do not reorder casually -- the current order follows a
 logical user journey. If a new tag is needed, place it where it fits in
 that journey, not at the end.
 
----
+------------------------------------------------------------------------
 
 ## ADR-029: Release & packaging -- two deliberate distribution paths
 
@@ -627,7 +668,7 @@ supplies the external binaries** (ffmpeg/ffprobe):
   ffmpeg, no auto-update mechanism, no apt/homebrew/package-manager
   distribution.
 
----
+------------------------------------------------------------------------
 
 ## ADR-030: UUID identifiers everywhere
 
@@ -715,342 +756,761 @@ range-scanned and don't benefit from time-ordering.
   `ORDER BY id` is creation order (v7 time-ordering) and may be relied
   on where that semantic is appropriate.
 
----
+------------------------------------------------------------------------
 
-## ADR-031: Web UI — mono-repo React SPA, OpenAPI-generated client
+## ADR-031: Web UI --- React SPA with generated API types
 
-The web UI (MAR-074) is a **React single-page app in the same repo** under
-`web/`, served by the mariner binary in production and proxied through Vite's
-dev server in development. Decisions, in the order they were made:
+The web UI is a React SPA under `web/`, built with Vite and served by
+the Mariner binary in production.
 
-1. **Mono-repo.** `web/` lives alongside `crates/` in this repository. The
-   `Cargo.toml` workspace does not touch `web/`; the Rust toolchain rule
-   ("Cargo only") is scoped to `crates/`. `web/` gets its own pnpm-managed
-   package with comparable discipline: strict TypeScript, ESLint, Vitest.
-2. **React, not a Rust-UI framework.** React + React DOM on Vite. No
-   Next.js/Remix (SSR buys nothing for a self-hosted single-page media
-   server), no React Native yet. Rust-UI frameworks (Leptos/Dioxus/Yew)
-   were rejected: less mature ecosystems, a second Rust learning curve, no
-   user-facing benefit.
-3. **OpenAPI-generated client, no hand-written API types.**
-   `bin/gen-openapi.sh` dumps the compile-time utoipa spec (via the binary's
-   `--dump-openapi` flag) into `openapi/spec.json` (checked in).
-   `openapi-typescript` regenerates `web/src/types/api.ts` from it. This
-   extends ADR-028's never-drift guarantee to the frontend: one spec, two
-   consumers. Generated files are never hand-edited.
-4. **Binary serves the SPA.** The binary serves `web/dist/` at `/` with an
-   index.html fallback for client-side routes. An `/api/*` catch-all runs
-   before the fallback so unmatched API paths return the standard JSON 404
-   (never index.html). `web/dist` is a fixed convention — no config field
-   (see the plan's §8.3). A missing build is a startup warning, not a
-   failure (dev workflows run Vite instead).
-5. **Same harness, extended.** One `.agents/` directory, one ADR sequence,
-   one task list. Frontend conventions (component structure, codegen
-   workflow, testing) live in this ADR and the MAR-074 plan — not a
-   parallel doc set.
-6. **Session model: httpOnly cookie, no client-side tokens.** The SPA rides
-   entirely on the MAR-032 session cookie. `GET /auth/me` on mount decides
-   login vs. home; 401 redirects to /login. No token in memory,
-   localStorage, or sessionStorage. This is a consequence of the server-side
-   session model, not a frontend invention.
-7. **Real-time via SSE.** `GET /api/v1/events` (MAR-048) is the live bridge;
-   the UI patches TanStack Query caches on incoming events instead of
-   polling. Wiring the feed UI is deferred with the feature pages.
+### Decisions
 
-### Implications for future tasks
+-   React + React DOM + Vite.
+-   Strict TypeScript.
+-   ESLint and Vitest are mandatory quality gates.
+-   The backend OpenAPI specification is the source of truth for API
+    types.
+-   `openapi-typescript` generates `web/src/types/api.ts`.
+-   Generated files are never hand-edited.
+-   Authentication uses the existing httpOnly session cookie.
+    Client-side auth tokens are prohibited.
+-   Real-time updates use the existing SSE endpoint.
+-   TanStack Query owns server-state caching and synchronization.
+-   TanStack Router owns application routing and URL search state.
+-   Tailwind is the styling system and the existing design-system
+    primitives are preferred over introducing another UI system.
 
-- A backend change that alters routes, DTOs, or error variants MUST run
-  `bash bin/gen-openapi.sh` and `cd web && pnpm run codegen` and commit
-  both regenerated files — same discipline as `mariner.toml.example` sync
-  (ADR-015) and the router table in `.agents/context.md` (ADR-028).
-- New frontend pages follow the existing `web/src/pages/` + `routes/*.routes.ts` +
-  `hooks/` + `lib/api.ts` pattern and must keep TypeScript strict and lint-clean
-  (`scripts/verify.sh` gates the web package).
-- Verification is scoped per changed package (ADR-032): web-only changes
-  skip the cargo gates and vice versa; an API-surface change implies web
-  typecheck so a stale generated client cannot go green.
-- The Docker image and single-binary tarball both ship `web/dist/`; a
-  feature that changes the frontend must keep both build paths green.
+### API generation
 
-### Frontend conventions
+A backend change affecting the API contract must regenerate:
 
-Every frontend contribution must follow these rules. They are enforced by
-`pnpm run lint` and `pnpm run typecheck`, which gate every task via
-`scripts/verify.sh` (ADR-032); violations block merge. Never disable a
-lint rule to silence a warning — fix the violation.
+``` text
+openapi/spec.json
+web/src/types/api.ts
+```
 
-**Imports** — always use the `@/` path alias, never relative `../` paths.
-The alias maps to `web/src/` (configured in `tsconfig.json` + `vite.config.ts`).
-Example: `import { Button } from "@/components/ui/button"`.
+before the change is considered complete.
 
-**Type imports** — use `import type` for type-only imports
-(`consistent-type-imports` with `fixStyle: "separate-type-imports"`).
-Example: `import { useState } from "react"; import type { FormEvent } from "react";`
+------------------------------------------------------------------------
 
-**Type safety** — zero tolerance for type escapes:
-- `no-explicit-any` (error). Use `unknown` and type guards.
-- `no-non-null-assertion` (error). Use explicit null-checks or `assertOk()`.
-- `no-unnecessary-type-assertion` (error). Remove casts that the type system already covers.
+## ADR-032: Monorepo verification is change-scoped
 
-**API client** — `web/src/lib/client.ts` exports a structured client grouped by
-domain (`client.auth.me.get()`, not `api.GET("/api/v1/auth/me", {})`). Add
-new groups and methods as endpoints are consumed. The low-level `api` export
-from `lib/api.ts` is available for one-off calls but the structured client is
-preferred for everything used in hooks and components. No raw `fetch()` to
-API endpoints from components or hooks; no hand-written API shape interfaces.
+Verification should be proportional to the changed surface.
 
-**OpenAPI result unwrapping** — use `assertOk()` from `lib/api.ts` instead of
-`data!`. `assertOk` throws the error object on failure and asserts `data` is
-present, satisfying the type checker without a non-null assertion.
+### Rules
 
-**Promises** — no floating promises (`no-floating-promises`, error). Use
-`void` for fire-and-forget calls inside non-async callbacks (e.g. `void
-navigate(...)` in a `useEffect`). Use `await` in async functions.
+-   Rust-only changes run the Rust gates.
+-   Web-only changes run the web gates.
+-   API/OpenAPI changes run the relevant Rust gates and the frontend
+    type/lint gates.
+-   `scripts/verify.sh --all` remains available for release validation
+    or broad changes.
+-   CI may run the full gate regardless of local scope.
+-   A task's declared scope should guide which checks are expected
+    before completion.
 
-**Testing** — Vitest + React Testing Library. Mock the `client` (not the raw
-`api`) at the module level with `vi.mock("@/lib/client")`. Test files are
-**co-located with the code** (`Component.test.tsx` beside each component —
-render-smoke level for primitives, behavior level for pages/hooks) — there is
-no central `tests/` dir; shared setup lives in `src/test/setup.ts`.
-Every new hook, component, and route gets a test.
-Pattern: render with a fresh `QueryClient` in a `QueryClientProvider`;
-routes are tested inside a `createMemoryHistory`-backed router that mirrors
-the app's route nesting. Tests that exercise the real session path mock
-`@/lib/demo-mode` → `{ DEMO_MODE: false }`.
-Use `as unknown as` for mock values that don't satisfy the full
-`UseQueryResult` union — it's explicit about the partial match.
+Change scoping must never be used to skip a gate that is relevant to the
+changed behavior.
 
-**Component structure** — `web/src/components/ui/` for shadcn-style primitives
-(button, input, label, card). Feature components go in `web/src/pages/`
-co-located with their page. Shared hooks in `web/src/hooks/`.
+------------------------------------------------------------------------
 
-**Generated files** — `openapi/spec.json` and `web/src/types/api.ts` are
-generated artifacts; never hand-edit them. A backend change that alters
-routes, DTOs, or error variants MUST run
-`bash bin/gen-openapi.sh && cd web && pnpm run codegen` before verifying and
-commit both regenerated files (ADR-028). `api.ts` is gitignored from ESLint
-but type-checked.
+# React Architecture
 
-**Styling** — Tailwind v4 utilities composed via `cn()` (tailwind-merge).
-No CSS modules, no inline style objects for layout, no hand-rolled
-classname concatenation.
+## ADR-033: Components have clear responsibilities
 
-**Strings** — user-facing strings live in a single module (i18n-ready per
-MAR-074) even while the UI is English-only; MAR-088 will swap the module
-rather than hunt through components.
+Components should be cohesive and primarily concerned with rendering and
+user interaction.
 
-**Dependencies** — add new npm dependencies only when justified; prefer the
-already-pinned stack (React 19, TanStack Query/Router, Tailwind v4,
-openapi-fetch, Radix primitives) over a new library for a common need.
+### Rules
 
----
+-   A component should have one clear responsibility.
+-   Avoid components that simultaneously contain unrelated data
+    fetching, business rules, state management, and large amounts of UI.
+-   Complex business logic should be extracted into functions or
+    application services.
+-   Repeated UI should be extracted when the abstraction is genuinely
+    understood.
+-   Do not split components merely to satisfy an arbitrary line-count
+    threshold.
 
-## ADR-032: Monorepo change scoping — verification and task discipline
+The objective is cohesion and readability, not a large number of tiny
+components.
 
-The repo is two packages (Rust workspace + pnpm web app) behind one agent
-harness. Running the full gate for every change made web-only tasks pay
-for Rust verification and vice versa. Change scoping makes the harness
-monorepo-aware instead of Rust-with-React-on-top.
+------------------------------------------------------------------------
 
-1. **Scope classes.** `scripts/verify.sh` maps changed paths (staged +
-   unstaged vs HEAD, plus untracked files) to classes:
-   - `rust` — `crates/`, root `Cargo.toml`/`Cargo.lock`,
-     `rust-toolchain.toml`, `migrations/`, `mariner.toml.example`, `bin/`
-     → cargo check, fmt, clippy, test.
-   - `web` — `web/` (`web/dist` and `web/node_modules` are gitignored)
-     → pnpm typecheck, lint, test, build.
-   - `bridge` — `crates/api/`, `openapi/`, `bin/gen-openapi.sh` → runs on
-     top of `rust` and implies the `web` typecheck+lint tier: an
-     API-surface change must prove the regenerated client compiles.
-   - `docs` — `docs/`, `.agents/`, `README.md`, `Dockerfile`, `LICENSE-*`
-     → no code gates.
-2. **Forgotten-codegen guard.** When `bridge` scope is active but neither
-   `openapi/spec.json` nor `web/src/types/api.ts` changed, verify prints a
-   warning (not a failure — handler-only refactors inside `crates/api` are
-   legitimate) reminding to run `bash bin/gen-openapi.sh && cd web && pnpm
-   run codegen`. ADR-028/031 still require the regenerated files to be
-   committed with the change.
-3. **Escape hatches.** `--all` runs every gate regardless of the diff;
-   `--scope=rust|web|all` forces a scope; `--base=<ref>` diffs against a
-   given ref (CI). An empty or docs-only diff exits 0 with a message.
-4. **Task-level scope tags.** Tasks under `## Active` carry a `Scope:` line
-   (backend / frontend / mixed / infra). The agent reads it before starting:
-   it decides which verification gates and which doc-sync checklist in
-   AGENTS.md apply when the task finishes.
-5. **Supersedes the blanket rule.** The earlier "run the full `verify.sh`
-   after every change" is replaced by scoped verification. The full gate
-   stays available via `--all` — e.g. before a release or when a change
-   legitimately spans both packages.
+## ADR-034: Pages coordinate; components present
 
----
+Pages are responsible for composing a feature and connecting it to
+application state.
 
-## ADR-033: Web UI code organisation — components, state, theming, i18n
+Presentational components should receive the data they need through
+props.
 
-The anchor designs landed (`designs/`); Phase 3 (MAR-076 → MAR-097) will add
-dozens of screens on top of the MAR-074 shell. ADR-031 owns the mechanical
-conventions (imports, types, lint rules, testing, styling rules); this ADR
-owns the **architecture contract** so every screen follows one shape and the
-app stays maintainable for years: component shape, state ownership, hooks vs.
-context, Tailwind theming, and i18n readiness. Decisions reference what
-already exists in `web/` — this codifies the pattern, it does not invent one.
+Preferred:
 
-1. **Components are short, presentational, and state-light.** A component is
-   a function of its props; it does not fetch data. Data hooks are called at
-   the page level (`pages/`); presentational components receive data via
-   props. A component is a smell to split at ~150 lines of JSX or ~3
-   `useState` calls — a screen with many states is a sign to decompose into
-   sub-components, never to build one config-heavy component. No prop
-   drilling beyond 2 levels: compose an intermediate component instead. `cva`
-   variants (the existing `buttonVariants` pattern) express visual variants;
-   boolean props don't (no `isPrimary && isLarge` combos).
+``` tsx
+function LibraryPage() {
+    const library = useLibrary();
 
-2. **State ownership ladder — decide in this order.**
-   - Server state → TanStack Query via a custom hook (`hooks/use-*.ts`);
-     components never call `client.*` directly.
-   - URL-persistent view state (pagination, filters, selected season, search
-     query) → TanStack Router search params — deep-linkable and shareable,
-     never `useState`.
-   - Ephemeral UI state (menu open, hover, tab) → `useState` in the component.
-   - Cross-cutting client state (theme, locale, session identity if needed) →
-     React context + a `useXxx()` hook.
-   - Everything else: derive or lift. **No global client store** (no Redux /
-     Zustand / Recoil). Adding one requires a new ADR with a written reason.
+    return <LibraryView library={library} />;
+}
+```
 
-3. **Hooks by default, context by exception.** Custom hooks are the default
-   for anything reusable (data access, behavior, derived values) — hooks
-   compose. Context is reserved for state that is global across many screens
-   AND read-heavy AND low-churn AND not already in the query cache. One
-   context per concern, each with its own provider and a `useXxx()` hook that
-   throws when used outside its provider. Anti-patterns, explicitly banned:
-   context for server data (belongs in the query cache), context for
-   per-page state, context used to bypass prop-drilling (compose instead).
+### Rules
 
-4. **One hook per domain surface; query keys centralized.** Every data fetch
-   wraps TanStack Query; mutation hooks invalidate the exact query keys they
-   affect. Query keys are exported constants/helpers from one module (the
-   `["auth", "me"]` pattern in `hooks/use-auth.ts` is the model) so
-   invalidation cannot drift. The SSE event stream patches the query cache
-   through one dedicated hook/module — never scattered `EventSource`
-   instances in pages.
+-   Pages may call feature hooks.
+-   Reusable presentational components should not fetch arbitrary
+    application data themselves.
+-   Components should not contain transport-specific API calls.
+-   Business rules should not be hidden inside JSX.
+-   Extract logic when doing so makes ownership or testing clearer.
 
-5. **Theme tokens: semantic names, one source of values.** All colors are
-   semantic tokens defined once in `index.css` via `@theme inline` mapping
-   CSS variables (the existing shadcn-style set: `background` / `foreground` /
-   `card` / `primary` / `secondary` / `muted` / `destructive` / `border` /
-   `input` / `ring` + `--radius`). **The values are owned by
-   `designs/design-system.md` §3** (base→`background`, surface→`card`, text/primary→
-   `foreground`, text/secondary→`muted-foreground`, accent→`primary`, …); a
-   new token (e.g. `elevated`, `overlay`) is added to `design-system.md` and
-   `index.css` together. Components never hardcode hex and never use
-   arbitrary-value utilities (`bg-[#…]`) except design-approved one-offs.
-   The current `prefers-color-scheme` toggle is provisional: Mariner is
-   dark-first (design-system.md); when designs land, the token *values* change in
-   `index.css` only — component class names stay identical.
+This is a guideline, not a ban on all data-aware components. A component
+may own data access when that data is intrinsically part of that
+component's responsibility.
 
-6. **i18n readiness — one strings module, no literals in JSX.** All
-   user-facing strings live in `lib/strings.ts` (English-only values now),
-   keyed by semantic path (`strings.home.continueWatching`), with
-   parameterized copy as small functions (`t.resume({ time })`). Components
-   import from that module only — no string literals in JSX, no
-   concatenation of UI copy. This module is the single swap point when
-   MAR-088 lands (a framework provider replaces it; components untouched).
-   Dates and relative times use `Intl` with a locale value — never
-   hand-rolled formatting. Copy stays short and plural-safe to survive +40%
-   length in other languages (design.md §13). No i18n framework is introduced
-   by this ADR — the module contract is the preparation.
+------------------------------------------------------------------------
 
-7. **File & naming conventions (extends ADR-031).** `components/ui/` =
-   stateless primitives only (no data fetching; `cn`/`cva` only); `pages/` =
-   pages + co-located page-scoped components, organized **by user flow**
-   in subdirectories (`auth/`, `shell/`, `browse/`, `collections/`,
-   `activity/`, `player/`, `downloads/`, `admin/`, `guest/`, `setup/`,
-   `meta/`, `errors/`, `party/`); `routes/` = route definitions, one
-   `*.routes.ts` per user flow, composed in `router.ts` (never page code);
-   flow components group the same way under
-   `components/` (on top of `ui/`); `hooks/` = shared hooks;
-   `lib/` = non-React utilities (`api`, `client`, `utils`, `strings`,
-   query keys, `demo-mode`); `types/` = generated API types only. One
-   component per file, file named after the component; hooks `use-*.ts`;
-   tests co-located next to the code (`Component.test.tsx` / `Page.test.tsx`).
-   **Rule of two:** a component/hook moves from
-   route-scoped to shared only when a second screen needs it — premature
-   abstraction is the failure mode, not duplication.
+## ADR-035: Composition over configuration
 
-8. **Performance — boring, correct defaults.** Components are cheap;
-   state sits near its use. No premature memoization: `useMemo`/`useCallback`
-   only when measured or when identity matters for a memoized child or effect
-   dependency — prefer restructuring over memoizing. Query defaults are set
-   once centrally (`main.tsx`: staleTime 30s, retry 1) and tuned per query.
-   Route-level code splitting: heavy flows (player, admin) are lazy-loaded
-   via `lib/lazy.ts` + the root Suspense boundary; add new flows to the lazy
-   set when they grow past the eager bundle's budget.
+Prefer composable component APIs over large collections of boolean flags
+and mutually interacting props.
 
-9. **Every addition is tested (ADR-031) — presentational shape keeps it
-testable.** Hooks/components/routes get Vitest + Testing Library tests;
-   tests mock the `client` at module level, never the network. Because
-   components are props-in/JSX-out, they are trivially testable — this is a
-   maintenance property, not just a style rule.
+Avoid APIs where many booleans create an implicit state machine.
 
-10. **Pages consume hooks; mock is a hook implementation detail.** Pages
-    never import values from `lib/mock` (or `client`) — they consume
-    `hooks/use-*.ts`, one per domain surface. Until the API swap, hooks
-    return typed fixtures via `useQuery` + `initialData` (synchronous, no
-    loading flash); the swap then replaces queryFn bodies and deletes
-    `initialData` without touching pages. Type-only imports of fixture
-    types are allowed in components (they're the props contract).
-    `DEMO_MODE` is confined to the auth/session boundary (use-auth,
-    AuthGuard, auth-page redirect effects) — data hooks and content pages
-    never branch on it.
+Prefer meaningful variants and composition:
 
-11. **Query keys are centralized.** All keys live in `lib/query-keys.ts` as
-    exported helpers per domain (`authKeys.me`, `itemKeys.detail(id)`, …) so
-    invalidation cannot drift. New domains add keys there, never inline.
+``` tsx
+<Dialog>
+    <Dialog.Header />
+    <Dialog.Body />
+    <Dialog.Footer />
+</Dialog>
+```
 
-12. **Content states come from shared components** (design-system.md §10).
-    Pages render loading/empty/error via `Skeleton`, `EmptyState`, and
-    `ErrorState` — never hand-rolled per-page state UIs. Route-level
-    Suspense fallback is `RouteFallback`.
+### Rules
 
-13. **A11y is part of "screen done"** (design-system.md §13). The shared kit
-    owns it: `Dialog` moves/traps/restores focus, sliders are
-    keyboard-operable with `aria-valuetext`, toasts use `aria-live`, and
-    `prefers-reduced-motion` is respected globally in `index.css`. Every new
-    screen gets the checklist: keyboard-walk the page, verify focus
-    management, check aria-labels on icon-only buttons, confirm contrast is
-    token-based.
+-   Boolean props are acceptable for simple, independent behavior.
+-   Do not use combinations of booleans to represent complex visual
+    variants.
+-   Use discriminated unions when props represent mutually exclusive
+    states.
+-   Prefer composition when callers need materially different
+    structures.
 
-14. **Mutations (landing with the API swap):** `useMutation` per write,
-    cache patch through the `lib/query-keys.ts` helpers, optimistic updates
-    for favorites/collections/playback, invalidation by exact keys. The SSE
-    stream patches the query cache through one dedicated hook/module — never
-    scattered `EventSource` instances (see ADR-031 §7).
+------------------------------------------------------------------------
 
-### How to add a new screen (checklist)
+## ADR-036: Props are intentional APIs
 
-1. Add the route in `routes/<flow>.routes.ts` (path, parent, component);
-   compose it into the tree in `router.ts`.
-2. Create the page in `pages/`; it owns the data hooks.
-3. Add `hooks/use-*.ts` for each fetch/mutation (query keys + `client`);
-   never call the client or `lib/mock` from the page directly. Until the
-   API swap, the hook returns a typed fixture via `initialData`.
-4. Compose presentational components; extract to shared only on second use.
-5. Pull every string from `lib/strings.ts` — no literals in JSX.
-6. Use theme-token utilities only.
-7. A11y checklist: keyboard-walk, focus management, aria-labels on
-   icon-only buttons, token-based contrast.
-8. Test co-located next to the page (`Page.test.tsx`, render-smoke minimum);
-   verify with `pnpm run lint && pnpm run typecheck && pnpm run test`
-   (verify.sh web gate).
+A component's props are its public contract.
 
-### Implications for future tasks
+### Rules
 
-first integration of the anchor designs MUST establish the contract's
-  foundations before screens: create `lib/strings.ts`, re-map `index.css`
-  token values to `designs/design-system.md` §3, and keep the page→hook→client
-  split. Treat that as an explicit first step of the integration task.
-- Phase 3 frontend tasks (MAR-076 → MAR-097) follow this contract; ADR-031's
-  lint gates enforce the mechanical rules, ADR-033's architectural rules are
-  enforced at review.
-- Introducing a global state library, a non-Tailwind styling approach, or an
-  i18n framework before MAR-088 each requires a new ADR with a written
-  rationale.
+-   Pass the smallest meaningful data surface a component needs.
+-   Prefer domain-specific prop names over generic `data`, `config`, or
+    `value` when intent matters.
+-   Avoid passing entire domain objects when only a small subset is
+    required.
+-   Avoid optional-prop combinations that permit invalid states.
+-   Use explicit types for mutually exclusive states.
+-   Do not expose implementation details merely for convenience.
+
+------------------------------------------------------------------------
+
+## ADR-037: Hooks encapsulate reusable React behavior
+
+Custom hooks are the default mechanism for reusable React-specific
+behavior.
+
+### Rules
+
+-   Hooks may own data access, subscriptions, reusable interaction
+    behavior, and derived UI state.
+-   Hooks should expose a small, intentional API.
+-   Hooks must not contain presentation.
+-   Domain logic that does not require React belongs in ordinary
+    functions or services.
+-   Do not create a hook merely to move arbitrary code out of a
+    component.
+
+A hook should represent a meaningful capability, not simply be a wrapper
+around one line of code.
+
+------------------------------------------------------------------------
+
+## ADR-038: Server state and client state are different
+
+Server state is data whose authoritative source is external to the UI.
+Client state is owned by the application.
+
+### Server state
+
+Examples:
+
+-   Libraries
+-   Media
+-   Users
+-   Metadata
+-   API responses
+
+### Client state
+
+Examples:
+
+-   Modal visibility
+-   Selected tab
+-   Form drafts
+-   Temporary UI state
+-   Local preferences
+
+### Rules
+
+-   TanStack Query owns server-state caching, synchronization, and
+    request lifecycle.
+-   Do not copy server state into React state unless the copy
+    intentionally represents a different concept, such as an editable
+    draft.
+-   Do not use a global client store as a second server cache.
+-   Keep ephemeral UI state local whenever practical.
+
+------------------------------------------------------------------------
+
+## ADR-039: State lives at the narrowest useful scope
+
+State should have one obvious owner.
+
+Use this preference order:
+
+1.  Derived value
+2.  Local component state
+3.  Feature-level state
+4.  Context for genuinely cross-cutting state
+5.  Global state only when explicitly justified
+
+### Rules
+
+-   Do not introduce global state for convenience.
+-   Do not store values that can be derived.
+-   Do not duplicate the same state in multiple stores.
+-   Context is not a replacement for server-state management.
+-   A new global state library requires a separate architectural
+    decision.
+
+------------------------------------------------------------------------
+
+## ADR-040: URL state belongs in the router
+
+State that should survive navigation, be shareable, or be represented by
+a URL belongs in routing/search parameters.
+
+Examples:
+
+-   Pagination
+-   Filters
+-   Search queries
+-   Selected season
+-   Sort order
+
+Do not mirror URL state into `useState` without a concrete reason.
+
+------------------------------------------------------------------------
+
+## ADR-041: Derived state is calculated, not synchronized
+
+If a value can be deterministically derived from props or existing
+state, calculate it.
+
+Prefer:
+
+``` tsx
+const visibleItems = items.filter(isVisible);
+```
+
+over storing `visibleItems` separately and synchronizing it with an
+effect.
+
+### Rules
+
+-   Avoid redundant sources of truth.
+-   Do not use effects to synchronize values that can be calculated
+    during render.
+-   Use memoization only when it provides a real benefit.
+
+------------------------------------------------------------------------
+
+## ADR-042: useEffect is for external synchronization
+
+`useEffect` should primarily synchronize React with systems outside
+React.
+
+Good uses include:
+
+-   Browser APIs
+-   Subscriptions
+-   Timers
+-   Imperative third-party libraries
+-   External resources whose lifecycle follows the component
+
+Do not use an effect merely to:
+
+-   Derive state.
+-   Respond to a user event.
+-   Synchronize two pieces of React state.
+-   Trigger work that belongs naturally in an event handler.
+
+Every effect should have a clear reason why the work cannot simply
+happen during rendering or in response to the event that caused it.
+
+------------------------------------------------------------------------
+
+## ADR-043: User intent is handled by events
+
+User actions belong in event handlers.
+
+Examples:
+
+-   Clicks
+-   Form submission
+-   Keyboard actions
+-   Drag/drop
+-   Explicit user commands
+
+Prefer:
+
+``` tsx
+onClick={handleDelete}
+```
+
+over setting an intermediate flag and waiting for an effect to observe
+it.
+
+Event handlers may invoke mutations and application services, but
+complex behavior should be delegated rather than embedded in JSX.
+
+------------------------------------------------------------------------
+
+## ADR-044: API access has an explicit boundary
+
+Components must not contain raw API transport logic.
+
+### Rules
+
+-   Do not call raw `fetch()` against application endpoints from
+    components.
+-   Do not hand-write API response interfaces when generated API types
+    exist.
+-   HTTP-specific configuration belongs in the API/client layer.
+-   Feature hooks consume the structured client.
+-   API DTOs should not leak transport concerns unnecessarily into
+    presentation code.
+
+The current structured client (`lib/client.ts`) is the preferred
+application API surface.
+
+------------------------------------------------------------------------
+
+## ADR-045: Generated API types are the source of truth
+
+Backend API contracts are generated from the OpenAPI specification.
+
+### Rules
+
+-   Never hand-edit `web/src/types/api.ts`.
+-   Never create duplicate interfaces for API responses that already
+    have generated types.
+-   When the API contract changes, regenerate the OpenAPI artifacts
+    before finishing the task.
+-   Mapping API DTOs into a frontend model is allowed when the frontend
+    has a genuinely different domain concept.
+
+Generated types eliminate contract drift; they do not eliminate the need
+for deliberate domain modeling.
+
+------------------------------------------------------------------------
+
+## ADR-046: Query keys and server-state behavior are centralized
+
+TanStack Query usage follows consistent domain boundaries.
+
+### Rules
+
+-   Query keys are defined through shared helpers in
+    `lib/query-keys.ts`.
+-   Data access is exposed through domain-oriented hooks.
+-   Mutations invalidate the exact queries whose data may have changed.
+-   The SSE event stream has one dedicated integration point rather than
+    scattered `EventSource` instances.
+-   Do not create a second cache for the same server data.
+
+Optimize cache behavior only when there is a demonstrated need.
+
+------------------------------------------------------------------------
+
+## ADR-047: Async UI states are explicit
+
+Asynchronous features must intentionally handle the states relevant to
+their behavior.
+
+At minimum, consider:
+
+``` text
+loading
+success
+empty
+error
+```
+
+Where relevant, also model:
+
+``` text
+saving
+deleting
+refreshing
+permission denied
+offline
+```
+
+Do not let `undefined` or incidental rendering behavior become the
+application's implicit state machine.
+
+Shared primitives such as `Skeleton`, `EmptyState`, `ErrorState`, and
+`RouteFallback` should be reused where they fit.
+
+------------------------------------------------------------------------
+
+## ADR-048: Forms have explicit ownership and validation
+
+Forms should have a clear owner for their state and validation.
+
+### Rules
+
+-   Client validation exists for user experience; it never replaces
+    server validation.
+-   Submission state must prevent accidental duplicate operations where
+    necessary.
+-   Server validation errors must be representable in the UI.
+-   Form controls must use semantic labels and accessible error
+    relationships.
+-   Do not scatter one form's state across unrelated global stores.
+
+Use a form library only when the form complexity justifies it; simple
+forms should remain simple.
+
+------------------------------------------------------------------------
+
+## ADR-049: Accessibility is part of completion
+
+Accessibility is a functional requirement.
+
+### Rules
+
+-   Prefer semantic HTML.
+-   Interactive controls must be keyboard accessible.
+-   Form controls require accessible labels.
+-   Icon-only controls require accessible names.
+-   Dialogs and dynamic UI must manage focus appropriately.
+-   Do not use color as the only mechanism for communicating meaning.
+-   Respect reduced-motion preferences.
+-   Use the existing design-system primitives when they already provide
+    accessible behavior.
+
+Every new screen should receive a basic keyboard and focus review before
+completion.
+
+------------------------------------------------------------------------
+
+## ADR-050: Styling follows the design system
+
+The design system is the source of truth for visual tokens.
+
+### Rules
+
+-   Use the existing Tailwind utility system and shared UI primitives.
+-   Use semantic design tokens rather than hard-coded colors.
+-   Do not introduce arbitrary color values when an existing token
+    represents the concept.
+-   Do not introduce a second styling system for convenience.
+-   New design tokens must be added to the design system and CSS token
+    layer together.
+-   Components should not depend on feature-specific styling conventions
+    that duplicate the design system.
+
+Styling rules should protect consistency without preventing legitimate
+one-off design work.
+
+------------------------------------------------------------------------
+
+## ADR-051: User-facing strings have a single boundary
+
+User-facing copy should be easy to locate and replace when
+internationalization is introduced.
+
+### Rules
+
+-   User-facing strings belong in the existing strings module rather
+    than being scattered through JSX.
+-   Do not concatenate user-facing sentences manually when interpolation
+    can preserve translation flexibility.
+-   Use `Intl` for dates, numbers, and relative-time formatting.
+-   Do not introduce an i18n framework until there is a concrete need
+    for one.
+
+This rule prepares the codebase for i18n without prematurely introducing
+an i18n architecture.
+
+------------------------------------------------------------------------
+
+## ADR-052: Performance is evidence-driven
+
+Prefer simple React code until there is evidence that optimization is
+needed.
+
+### Rules
+
+-   Do not add `useMemo` or `useCallback` reflexively.
+-   Do not introduce global state to solve speculative rendering
+    problems.
+-   Measure expensive rendering or computation before optimizing it.
+-   Use code splitting for genuinely heavy application areas.
+-   Large collections should use an appropriate rendering strategy when
+    their size warrants it.
+
+Performance work should improve a measured bottleneck, not satisfy a
+theoretical checklist.
+
+------------------------------------------------------------------------
+
+## ADR-053: Stable identity for list keys
+
+React list keys must represent stable identity.
+
+Prefer:
+
+``` tsx
+items.map(item => <Item key={item.id} />)
+```
+
+Avoid array indexes as keys when items can be inserted, removed,
+reordered, or otherwise change identity.
+
+------------------------------------------------------------------------
+
+## ADR-054: Async operations must be lifecycle-safe
+
+Asynchronous operations must account for stale or obsolete work.
+
+### Rules
+
+-   Prevent stale responses from overwriting newer state.
+-   Cancel or ignore obsolete requests where appropriate.
+-   Define concurrency behavior for mutations that can overlap.
+-   Prefer the existing data-fetching abstractions when they already
+    provide request lifecycle handling.
+
+Do not build custom async lifecycle infrastructure without a concrete
+problem to solve.
+
+------------------------------------------------------------------------
+
+# Testing & Production Quality
+
+## ADR-055: Test behavior, not implementation
+
+Tests should provide confidence in observable behavior and important
+contracts.
+
+### Rules
+
+-   Prefer React Testing Library and user-facing behavior assertions.
+-   Avoid testing React internals.
+-   Avoid tests that merely assert implementation details such as
+    specific state setter calls.
+-   Unit test pure business logic directly.
+-   Integration-test meaningful feature boundaries.
+-   End-to-end test critical user journeys when appropriate.
+
+Coverage percentage is not itself a quality target.
+
+------------------------------------------------------------------------
+
+## ADR-056: Business logic is testable without React
+
+Logic that does not fundamentally require React should be implemented
+independently of React.
+
+This makes it:
+
+-   Easier to test.
+-   Easier to reuse.
+-   Easier to reason about.
+-   Less coupled to rendering.
+
+Do not create hooks solely to make ordinary business logic callable from
+components.
+
+------------------------------------------------------------------------
+
+## ADR-057: Runtime validation at trust boundaries
+
+TypeScript types do not validate runtime data.
+
+Data crossing an untrusted or external boundary must be validated when
+correctness or security depends on its shape.
+
+Relevant boundaries include:
+
+-   API responses.
+-   URL parameters.
+-   Local storage.
+-   User input.
+-   External integrations.
+-   Configuration.
+
+Do not use type assertions as a substitute for runtime validation at
+important trust boundaries.
+
+------------------------------------------------------------------------
+
+## ADR-058: Side effects have explicit ownership
+
+Every side effect should have an obvious owner.
+
+Examples:
+
+``` text
+API mutation       → data/application layer
+localStorage       → persistence abstraction
+WebSocket/SSE      → subscription layer
+analytics          → analytics boundary
+navigation         → routing/application layer
+DOM manipulation   → component/effect boundary
+```
+
+Avoid scattering unrelated imperative behavior through components.
+
+------------------------------------------------------------------------
+
+## ADR-059: Shared abstractions must earn their existence
+
+Do not abstract code merely because it appears twice.
+
+Prefer duplication over an abstraction whose API is not yet understood.
+
+A component, hook, or utility should become shared when:
+
+-   Multiple consumers genuinely need it.
+-   The common behavior is understood.
+-   The abstraction has a meaningful name and contract.
+
+The existing design-system primitives are intentionally exempt because
+they are already established shared infrastructure.
+
+------------------------------------------------------------------------
+
+## ADR-060: Design-system primitives stay domain-agnostic
+
+Shared UI primitives must not depend on business features.
+
+Examples:
+
+``` text
+Button
+Dialog
+Input
+Select
+Tooltip
+Table
+Popover
+```
+
+may depend on shared UI infrastructure, but must not know about concepts
+such as:
+
+``` text
+Library
+Movie
+Scan
+User
+Subscription
+```
+
+Feature components compose design-system primitives; the dependency does
+not run in the opposite direction.
+
+------------------------------------------------------------------------
+
+## ADR-061: Security is enforced server-side
+
+The frontend is not a security boundary.
+
+### Rules
+
+-   Never treat frontend validation as authorization.
+-   Never place secrets in frontend-accessible code.
+-   Never trust client-provided permissions.
+-   Safely render untrusted content.
+-   Avoid dangerous HTML injection APIs unless explicitly justified.
+-   Authentication and authorization remain backend responsibilities.
+
+Frontend checks exist to provide good UX and reduce accidental misuse,
+not to enforce trust.
+
+------------------------------------------------------------------------
+
+## ADR-062: Dependencies require justification
+
+Prefer the existing stack over adding another dependency.
+
+Before adding a dependency, ask:
+
+-   Does the existing stack already solve this?
+-   Does the dependency materially reduce complexity?
+-   Is it maintained?
+-   Does it introduce meaningful bundle or runtime cost?
+-   Does it create architectural coupling?
+
+Do not add a library for trivial functionality that can be implemented
+clearly with the existing stack.
+
+------------------------------------------------------------------------
+
+## ADR-063: Production readiness is behavior-based
+
+A feature is production-ready when its relevant behavior and risks have
+been addressed, not when a generic checklist has been mechanically
+satisfied.
+
+Depending on the feature, completion may include:
+
+-   Type checking.
+-   Linting.
+-   Tests.
+-   Accessibility review.
+-   Loading/empty/error states.
+-   Security review.
+-   Performance review.
+-   Observability.
+-   Successful CI verification.
+
+Only checks relevant to the feature need to be performed.
+
+------------------------------------------------------------------------
+
+## ADR-064: Keep React boring
+
+The frontend should favor explicit, understandable React over clever
+abstractions.
+
+Avoid:
+
+-   Application-specific mini-frameworks.
+-   Deep hook chains with unclear ownership.
+-   Generic abstractions without real consumers.
+-   State machines where ordinary state is sufficient.
+-   Memoization without evidence.
+-   Architecture introduced solely for theoretical future requirements.
+
+When two approaches provide comparable correctness and maintainability,
+choose the simpler one.
+
+The ADRs are guardrails, not a substitute for engineering judgment.

@@ -6,7 +6,6 @@ import { Banner } from "@/components/ui/banner";
 import { Button } from "@/components/ui/button";
 import { useCurrentUser, useLogin } from "@/hooks/use-auth";
 import { isApiError } from "@/lib/api";
-import { DEMO_MODE } from "@/lib/demo-mode";
 import { strings } from "@/lib/strings";
 
 export function LoginPage() {
@@ -17,9 +16,8 @@ export function LoginPage() {
   const { data: user, isLoading, error } = useCurrentUser();
 
   // Already signed in (e.g. revisited /login with a live session) — go home.
-  // Skipped in DEMO_MODE so the auth screens stay browsable.
   useEffect(() => {
-    if (!DEMO_MODE && !isLoading && user && !error) {
+    if (!isLoading && user && !error) {
       void navigate({ to: "/" });
     }
   }, [isLoading, user, error, navigate]);
@@ -68,18 +66,10 @@ export function LoginPage() {
               id="password"
               label={strings.auth.password}
               icon={<KeyRound className="h-5 w-5" />}
-              labelAction={
-                <a
-                  href="#"
-                  className="mr-1 text-label-md text-accent-sea-glass transition-colors hover:text-accent-sea-glass/80"
-                >
-                  {strings.auth.forgot}
-                </a>
-              }
               value={password}
               onChange={(event) => setPassword(event.target.value)}
               autoComplete="current-password"
-              placeholder="••••••••"
+              placeholder={strings.auth.passwordPlaceholder}
               type="password"
               required
             />
@@ -96,13 +86,12 @@ export function LoginPage() {
               {login.isPending ? strings.auth.signingIn : strings.auth.signIn}
               <LogIn className="h-4 w-4" aria-hidden="true" />
             </Button>
-            <a
-              href="/api/v1/auth/oidc/login"
-              className="flex w-full items-center justify-center gap-2 rounded-md border border-outline-variant bg-transparent px-4 py-2.5 text-label-md uppercase tracking-wider text-on-surface transition-all duration-200 hover:border-outline hover:bg-surface-container"
-            >
-              <Fingerprint className="h-4 w-4" aria-hidden="true" />
-              {strings.auth.sso}
-            </a>
+            <Button asChild variant="outline" size="lg" className="w-full gap-2 text-label-md uppercase tracking-wider">
+              <a href="/api/v1/auth/oidc/login">
+                <Fingerprint className="h-4 w-4" aria-hidden="true" />
+                {strings.auth.sso}
+              </a>
+            </Button>
           </div>
         </form>
       </AuthCard>

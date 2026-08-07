@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { formatTime } from "@/lib/format";
 import { TRICKPLAY_INTERVAL_SECONDS, trickplayFrameUrl } from "@/lib/art";
+import { ArtImage } from "@/components/ui/art-image";
 import { strings } from "@/lib/strings";
 
 export interface SeekBarProps {
@@ -45,12 +46,22 @@ export function SeekBar({ duration, position, buffered, previewSeed, onSeek }: S
       onKeyDown={(event) => {
         switch (event.key) {
           case "ArrowLeft":
+          case "ArrowDown":
             event.preventDefault();
             onSeek(Math.max(0, position - 10));
             break;
           case "ArrowRight":
+          case "ArrowUp":
             event.preventDefault();
             onSeek(Math.min(duration, position + 10));
+            break;
+          case "PageDown":
+            event.preventDefault();
+            onSeek(Math.max(0, position - 60));
+            break;
+          case "PageUp":
+            event.preventDefault();
+            onSeek(Math.min(duration, position + 60));
             break;
           case "Home":
             event.preventDefault();
@@ -79,7 +90,7 @@ export function SeekBar({ duration, position, buffered, previewSeed, onSeek }: S
           className="pointer-events-none absolute -top-24 z-30 -translate-x-1/2 rounded-lg border border-outline-variant bg-surface-container-high p-1.5 shadow-2xl"
           style={{ left: `${Math.min(96, Math.max(4, hoverPct))}%` }}
         >
-          <img
+          <ArtImage
             src={trickplayFrameUrl(previewSeed, frameIndex)}
             alt=""
             className="h-14 w-24 rounded-md object-cover"

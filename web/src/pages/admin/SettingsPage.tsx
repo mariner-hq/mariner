@@ -1,8 +1,8 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Check } from "lucide-react";
 import { AdminPageLayout } from "@/components/admin/admin-page-layout";
 import { Button } from "@/components/ui/button";
-import { Tabs } from "@/components/ui/tabs";
+import { Tabs, type TabItem } from "@/components/ui/tabs";
 import { strings } from "@/lib/strings";
 import { BandwidthTab } from "@/pages/admin/settings/bandwidth-tab";
 import { DownloadsTab } from "@/pages/admin/settings/downloads-tab";
@@ -31,12 +31,18 @@ export function SettingsPage() {
   const [powerSave, setPowerSave] = useState(false);
   const [offHours, setOffHours] = useState(false);
 
+  // Effect-owned "Saved" flash — cleared on unmount and when it flips back.
+  useEffect(() => {
+    if (!saved) return;
+    const timeout = window.setTimeout(() => setSaved(false), 1_600);
+    return () => window.clearTimeout(timeout);
+  }, [saved]);
+
   function save() {
     setSaved(true);
-    window.setTimeout(() => setSaved(false), 1_600);
   }
 
-  const tabs = [
+  const tabs: TabItem<TabId>[] = [
     { id: "general", label: strings.settings.general },
     { id: "playback", label: strings.settings.playback },
     { id: "downloads", label: strings.settings.downloads },
@@ -62,7 +68,7 @@ export function SettingsPage() {
         </div>
       }
     >
-      <Tabs tabs={tabs} value={tab} onValueChange={(value) => setTab(value as TabId)} />
+      <Tabs tabs={tabs} value={tab} onValueChange={setTab} />
 
       <div className="mt-6 max-w-2xl space-y-4">
         {tab === "general" && <GeneralTab serverName={serverName} setServerName={setServerName} scanOnBoot={scanOnBoot} setScanOnBoot={setScanOnBoot} />}

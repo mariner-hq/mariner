@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useNavigate } from "@tanstack/react-router";
 import { Barcode, Plus, Sailboat, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { WavePattern } from "@/components/wave-pattern";
@@ -7,6 +8,7 @@ import { strings } from "@/lib/strings";
 
 /** Mobile guest flow — add a title by barcode (13). */
 export function GuestRequestPage() {
+  const navigate = useNavigate();
   const [scanned, setScanned] = useState(false);
   const { data: requestItem } = useGuestRequestItem();
 
@@ -20,7 +22,12 @@ export function GuestRequestPage() {
           <Sailboat className="h-5 w-5" aria-hidden="true" />
           {strings.brand.name}
         </span>
-        <button type="button" aria-label={strings.player.close} className="rounded-full p-2 text-on-surface-variant transition-colors hover:text-on-surface">
+        <button
+          type="button"
+          aria-label={strings.common.close}
+          onClick={() => void navigate({ to: "/login" })}
+          className="rounded-full p-2 text-on-surface-variant transition-colors hover:text-on-surface"
+        >
           <X className="h-5 w-5" />
         </button>
       </header>

@@ -1,5 +1,5 @@
 import { Avatar } from "@/components/ui/avatar";
-import type { PresenceEntry } from "@/lib/mock";
+import type { PresenceEntry } from "@/hooks/use-activity";
 import { ART_BASE_URL } from "@/lib/constants";
 import { strings } from "@/lib/strings";
 
@@ -23,6 +23,9 @@ export function PresenceStrip({ entries }: { entries: PresenceEntry[] }) {
               </span>
             </span>
             <span className="hidden text-sm text-on-surface-variant lg:inline">{entry.name}</span>
+            {/* Screen readers get the activity text even though the hover
+                tooltip is pointer-only. */}
+            <span className="sr-only">{entry.name} — {entry.activity}</span>
           </span>
         ))}
       </div>

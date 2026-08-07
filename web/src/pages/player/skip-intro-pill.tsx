@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { SkipForward } from "lucide-react";
 import { strings } from "@/lib/strings";
 
@@ -7,7 +8,7 @@ export interface SkipIntroPillProps {
 }
 
 /** Skip-intro pill over the video (07 skip intro). */
-export function SkipIntroPill({ visible, onSkip }: SkipIntroPillProps) {
+export const SkipIntroPill = memo(function SkipIntroPill({ visible, onSkip }: SkipIntroPillProps) {
   if (!visible) return null;
   return (
     <button
@@ -19,4 +20,4 @@ export function SkipIntroPill({ visible, onSkip }: SkipIntroPillProps) {
       {strings.player.skipIntro}
     </button>
   );
-}
+});

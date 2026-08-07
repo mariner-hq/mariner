@@ -63,7 +63,7 @@ export function GuestSharePage() {
       <header className="flex h-16 items-center justify-between border-b border-outline-variant bg-surface px-gutter-desktop">
         <button
           type="button"
-          aria-label={strings.player.back}
+          aria-label={strings.common.back}
           onClick={() => setEntered(false)}
           className="rounded-full p-2 text-on-surface-variant transition-colors hover:bg-surface-container hover:text-on-surface"
         >
@@ -80,7 +80,7 @@ export function GuestSharePage() {
         <p className="mt-1 text-body-md text-on-surface-variant">{strings.guest.landingBody}</p>
         <div className="mt-6 grid grid-cols-2 gap-x-4 gap-y-8 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5">
           {items.map((item) => (
-            <PosterCard key={item.id} item={item} meta={`${item.year ?? ""}`} />
+            <PosterCard key={item.id} item={item} />
           ))}
         </div>
       </main>

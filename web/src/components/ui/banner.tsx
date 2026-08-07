@@ -11,7 +11,7 @@ export interface BannerProps {
 
 /** Slim top-of-page banner — offline, warnings (§9/§10). */
 export function Banner({ variant = "info", children, role = "status", className }: BannerProps) {
-  const Icon = variant === "offline" ? WifiOff : variant === "warning" ? TriangleAlert : Info;
+  const Icon = variant === "offline" ? WifiOff : variant === "warning" || variant === "error" ? TriangleAlert : Info;
   return (
     <div
       role={role}

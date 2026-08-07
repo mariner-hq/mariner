@@ -13,6 +13,7 @@ describe("CastDialog", () => {
         devices={mockPlayer.devices}
         activeDeviceId="dev-browser"
         onSelect={vi.fn()}
+        onSelectBrowser={vi.fn()}
       />,
     );
 

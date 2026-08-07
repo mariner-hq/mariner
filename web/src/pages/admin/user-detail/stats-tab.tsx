@@ -1,5 +1,5 @@
 import { Progress } from "@/components/ui/progress";
-import type { UserSettings } from "@/lib/mock";
+import type { UserSettings } from "@/hooks/use-admin-users";
 import { strings } from "@/lib/strings";
 
 export interface StatsTabProps {

@@ -7,15 +7,18 @@ export interface ErrorStateProps {
   body?: string;
   /** One next step (retry, back, reload…) — design-system.md §10. */
   action?: ReactNode;
+  /** Announced on render; pages with a non-urgent inline error may pass "status". */
+  role?: "alert" | "status";
   className?: string;
 }
 
 /** Content error state (design-system.md §10): a plain sentence plus one next
  *  step — never an error code. Shared so pages don't invent per-page error
  *  UIs during the API swap. */
-export function ErrorState({ title, body, action, className }: ErrorStateProps) {
+export function ErrorState({ title, body, action, role = "alert", className }: ErrorStateProps) {
   return (
     <div
+      role={role}
       className={cn(
         "flex flex-col items-center justify-center gap-2 rounded-xl border border-error/20 bg-surface-container p-8 text-center",
         className,

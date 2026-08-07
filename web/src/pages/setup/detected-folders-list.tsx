@@ -1,5 +1,5 @@
 import { Check, HardDrive } from "lucide-react";
-import type { DetectedFolder } from "@/lib/mock";
+import type { DetectedFolder } from "@/hooks/use-libraries";
 import { formatBytes } from "@/lib/format";
 import { strings } from "@/lib/strings";
 

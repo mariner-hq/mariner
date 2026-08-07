@@ -1,12 +1,11 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { CheckCircle2, Pause, Play, Trash2 } from "lucide-react";
 import { Progress } from "@/components/ui/progress";
 import { Badge } from "@/components/ui/badge";
 import { EmptyState } from "@/components/ui/empty-state";
 import { useDownloads } from "@/hooks/use-downloads";
-import type { MockDownload } from "@/lib/mock";
+import type { MockDownload } from "@/hooks/use-downloads";
 import { formatBytes, formatDate } from "@/lib/format";
-import { cn } from "@/lib/utils";
 import { strings } from "@/lib/strings";
 
 const STATUS_LABEL = {
@@ -22,17 +21,24 @@ export function DownloadsPage() {
   const [state, setState] = useState(downloads);
   const [toast, setToast] = useState<string | null>(null);
 
-  function update(id: string, patch: Partial<MockDownload>) {
-    setState((current) => current.map((entry) => (entry.id === id ? { ...entry, ...patch } : entry)));
-    const updated = state.find((entry) => entry.id === id);
-    if (patch.status === "done" && updated) {
-      setToast(strings.downloads.complete);
-      window.setTimeout(() => setToast(null), 3_000);
-    }
-  }
+  // Effect-owned toast timer: cleared on unmount and keyed on the toast value,
+  // so two completions in a row can't race each other's timers.
+  useEffect(() => {
+    if (!toast) return;
+    const timeout = window.setTimeout(() => setToast(null), 3_000);
+    return () => window.clearTimeout(timeout);
+  }, [toast]);
 
-  if (state.length === 0) {
-    return <EmptyState title={strings.downloads.emptyTitle} body={strings.downloads.emptyBody} />;
+  function update(id: string, patch: Partial<MockDownload>) {
+    setState((current) =>
+      current.map((entry) => {
+        if (entry.id !== id) return entry;
+        const next = { ...entry, ...patch };
+        // Reads the patched entry (not the pre-update render snapshot).
+        if (next.status === "done" && entry.status !== "done") setToast(strings.downloads.complete);
+        return next;
+      }),
+    );
   }
 
   return (
@@ -49,69 +55,73 @@ export function DownloadsPage() {
         </div>
       )}
 
-      <ul className="space-y-3">
-        {state.map((download) => (
-          <li key={download.id} className="rounded-xl border border-outline-variant/30 bg-surface-container p-4">
-            <div className="flex items-center justify-between gap-4">
-              <div className="min-w-0">
-                <p className="truncate font-medium text-on-surface">{download.title}</p>
-                <p className="mt-0.5 text-label-md text-on-surface-variant">
-                  {download.quality} · {formatBytes(download.sizeBytes)}
-                  {download.expiresAt && (
-                    <>
-                      {" · "}
-                      {strings.downloads.expires} {formatDate(download.expiresAt)}
-                    </>
+      {state.length === 0 ? (
+        <EmptyState title={strings.downloads.emptyTitle} body={strings.downloads.emptyBody} />
+      ) : (
+        <ul className="space-y-3">
+          {state.map((download) => (
+            <li key={download.id} className="rounded-xl border border-outline-variant/30 bg-surface-container p-4">
+              <div className="flex items-center justify-between gap-4">
+                <div className="min-w-0">
+                  <p className="truncate font-medium text-on-surface">{download.title}</p>
+                  <p className="mt-0.5 text-label-md text-on-surface-variant">
+                    {download.quality} · {formatBytes(download.sizeBytes)}
+                    {download.expiresAt && (
+                      <>
+                        {" · "}
+                        {strings.downloads.expires} {formatDate(download.expiresAt)}
+                      </>
+                    )}
+                  </p>
+                </div>
+                <div className="flex shrink-0 items-center gap-2">
+                  <Badge variant={download.status === "done" ? "accent" : download.status === "failed" ? "destructive" : "muted"}>
+                    {STATUS_LABEL[download.status]}
+                  </Badge>
+                  {download.status === "active" && (
+                    <button
+                      type="button"
+                      aria-label={strings.downloads.pauseItem(download.title)}
+                      onClick={() => update(download.id, { status: "paused" })}
+                      className="rounded-md p-2 text-on-surface-variant transition-colors hover:bg-surface-container-high hover:text-on-surface"
+                    >
+                      <Pause className="h-4 w-4" />
+                    </button>
                   )}
-                </p>
-              </div>
-              <div className="flex shrink-0 items-center gap-2">
-                <Badge variant={download.status === "done" ? "accent" : download.status === "failed" ? "destructive" : "muted"}>
-                  {STATUS_LABEL[download.status]}
-                </Badge>
-                {download.status === "active" && (
+                  {download.status === "paused" && (
+                    <button
+                      type="button"
+                      aria-label={strings.downloads.resumeItem(download.title)}
+                      onClick={() => update(download.id, { status: "active" })}
+                      className="rounded-md p-2 text-on-surface-variant transition-colors hover:bg-surface-container-high hover:text-on-surface"
+                    >
+                      <Play className="h-4 w-4" />
+                    </button>
+                  )}
                   <button
                     type="button"
-                    aria-label={strings.downloads.pauseItem(download.title ?? "")}
-                    onClick={() => update(download.id, { status: "paused" })}
-                    className="rounded-md p-2 text-on-surface-variant transition-colors hover:bg-surface-container-high hover:text-on-surface"
+                    aria-label={strings.downloads.cancelItem(download.title)}
+                    onClick={() => setState((current) => current.filter((entry) => entry.id !== download.id))}
+                    className="rounded-md p-2 text-on-surface-variant transition-colors hover:bg-surface-container-high hover:text-error"
                   >
-                    <Pause className="h-4 w-4" />
+                    <Trash2 className="h-4 w-4" />
                   </button>
-                )}
-                {download.status === "paused" && (
-                  <button
-                    type="button"
-                    aria-label={strings.downloads.resumeItem(download.title ?? "")}
-                    onClick={() => update(download.id, { status: "active" })}
-                    className="rounded-md p-2 text-on-surface-variant transition-colors hover:bg-surface-container-high hover:text-on-surface"
-                  >
-                    <Play className="h-4 w-4" />
-                  </button>
-                )}
-                <button
-                  type="button"
-                  aria-label={strings.downloads.cancelItem(download.title ?? "")}
-                  onClick={() => setState((current) => current.filter((entry) => entry.id !== download.id))}
-                  className="rounded-md p-2 text-on-surface-variant transition-colors hover:bg-surface-container-high hover:text-error"
-                >
-                  <Trash2 className="h-4 w-4" />
-                </button>
+                </div>
               </div>
-            </div>
-            {download.status !== "done" && (
-              <div className="mt-3 flex items-center gap-3">
-                <Progress
-                  value={download.progress}
-                  variant={download.status === "failed" ? "destructive" : "accent"}
-                  className={cn("flex-1")}
-                />
-                <span className="w-10 text-right text-numeral-data text-on-surface-variant">{download.progress}%</span>
-              </div>
-            )}
-          </li>
-        ))}
-      </ul>
+              {download.status !== "done" && (
+                <div className="mt-3 flex items-center gap-3">
+                  <Progress
+                    value={download.progress}
+                    variant={download.status === "failed" ? "destructive" : "accent"}
+                    className="flex-1"
+                  />
+                  <span className="w-10 text-right text-numeral-data text-on-surface-variant">{download.progress}%</span>
+                </div>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }

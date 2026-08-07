@@ -1,6 +1,8 @@
 import { Film, Heart, MoreHorizontal, Play } from "lucide-react";
 import type { ReactNode } from "react";
 import { DropdownMenu } from "@/components/ui/dropdown-menu";
+import { ArtImage } from "@/components/ui/art-image";
+import { Progress } from "@/components/ui/progress";
 import type { components } from "@/types/api";
 import { WavePattern } from "@/components/wave-pattern";
 import { strings } from "@/lib/strings";
@@ -27,6 +29,13 @@ export interface PosterCardProps {
   className?: string;
 }
 
+const placeholder = (
+  <div className="flex h-full w-full flex-col items-center justify-center gap-2 bg-gradient-to-b from-surface-container-high to-surface-container">
+    <WavePattern className="h-8 w-16 text-outline-variant/60" />
+    <Film className="h-6 w-6 text-outline-variant/50" aria-hidden="true" />
+  </div>
+);
+
 /** Media card — poster / episode / album / person / placeholder variants (§9). */
 export function PosterCard({
   item,
@@ -40,16 +49,13 @@ export function PosterCard({
 }: PosterCardProps) {
   const aspect = ASPECT_BY_LIBRARY[item.library_id] ?? "aspect-[2/3]";
   const metaText = meta ?? (item.year ? String(item.year) : undefined);
-  const posterUrl = item.poster_url;
+  // The whole-card button navigates to the detail page; the hover play button
+  // starts playback — they must not share an accessible name.
+  const openLabel = strings.itemActions.openDetails(item.title ?? item.id);
   const playLabel = strings.itemActions.playTitle(item.title ?? item.id);
 
-  const art = posterUrl ? (
-    <img src={posterUrl} alt={item.title ?? item.id} className="h-full w-full object-cover" />
-  ) : (
-    <div className="flex h-full w-full flex-col items-center justify-center gap-2 bg-gradient-to-b from-surface-container-high to-surface-container">
-      <WavePattern className="h-8 w-16 text-outline-variant/60" />
-      <Film className="h-6 w-6 text-outline-variant/50" aria-hidden="true" />
-    </div>
+  const art = (
+    <ArtImage src={item.poster_url} alt={item.title ?? item.id} fallback={placeholder} className="h-full w-full object-cover" />
   );
 
   return (
@@ -61,16 +67,17 @@ export function PosterCard({
         )}
       >
         {onClick ? (
-          <button type="button" onClick={onClick} aria-label={playLabel} className="absolute inset-0 h-full w-full">
+          <button type="button" onClick={onClick} aria-label={openLabel} className="absolute inset-0 h-full w-full">
             {art}
           </button>
         ) : (
           art
         )}
 
-        {/* Hover overlay — play + favorite + menu. pointer-events-none so clicks on
-            the scrim fall through to the art button; the controls re-enable it. */}
-        <div className="pointer-events-none absolute inset-0 flex items-center justify-center gap-3 bg-overlay-scrim opacity-0 backdrop-blur-[2px] transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100">
+        {/* Hover overlay — the play affordance. visibility (not just opacity)
+            gates it so hidden controls never trap tab focus or catch clicks;
+            on touch the card's tap navigates to detail (design-system.md §13). */}
+        <div className="pointer-events-none invisible absolute inset-0 flex items-center justify-center gap-3 bg-overlay-scrim opacity-0 backdrop-blur-[2px] transition-[opacity,visibility] duration-150 group-hover:visible group-hover:opacity-100 group-focus-within:visible group-focus-within:opacity-100">
           {onPlay && (
             <button
               type="button"
@@ -84,7 +91,12 @@ export function PosterCard({
               <Play className="h-6 w-6 fill-current" />
             </button>
           )}
-          <div className="pointer-events-auto absolute right-2 top-2 flex flex-col gap-2">
+        </div>
+
+        {/* Corner actions — favorite + overflow menu. Always reachable on
+            touch; hover-revealed on desktop (and while the card has focus). */}
+        {(onFavorite || menuContent) && (
+          <div className="absolute right-2 top-2 flex flex-col gap-2 opacity-100 transition-[opacity,visibility] duration-150 lg:invisible lg:opacity-0 lg:group-hover:visible lg:group-hover:opacity-100 lg:group-focus-within:visible lg:group-focus-within:opacity-100">
             {onFavorite && (
               <button
                 type="button"
@@ -94,7 +106,7 @@ export function PosterCard({
                   onFavorite();
                 }}
                 className={cn(
-                  "flex h-8 w-8 items-center justify-center rounded-full bg-surface-container/50 text-on-surface backdrop-blur-md transition-colors hover:text-accent-sea-glass",
+                  "flex h-8 w-8 items-center justify-center rounded-full bg-surface-container/50 text-on-surface backdrop-blur-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring hover:text-accent-sea-glass",
                   item.favorited && "text-accent-sea-glass",
                 )}
               >
@@ -114,14 +126,11 @@ export function PosterCard({
               </DropdownMenu>
             )}
           </div>
-        </div>
+        )}
 
         {typeof progress === "number" && (
-          <div className="absolute bottom-0 left-0 h-1 w-full bg-surface-container-highest">
-            <div
-              className="h-full bg-accent-sea-glass"
-              style={{ width: `${Math.min(100, Math.max(0, progress * 100))}%` }}
-            />
+          <div className="absolute bottom-0 left-0 w-full">
+            <Progress value={progress * 100} />
           </div>
         )}
       </div>

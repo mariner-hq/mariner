@@ -15,14 +15,15 @@ export function AuthLayout({ children }: { children: ReactNode }) {
       <footer className="relative z-10 mx-auto flex w-full max-w-7xl flex-col items-center justify-between gap-4 border-t border-transparent px-gutter-mobile py-8 md:flex-row md:px-gutter-desktop">
         <p className="text-label-md text-on-surface-variant">{strings.brand.footer}</p>
         <nav className="flex gap-6">
+          {/* Docs/privacy/support are repo docs, not served routes — rendered
+              as plain text until real destinations exist (no dead links). */}
           {[strings.brand.footerDocs, strings.brand.footerPrivacy, strings.brand.footerSupport].map((item) => (
-            <a
+            <span
               key={item}
-              href="#"
-              className="text-label-md text-on-surface-variant transition-colors hover:text-on-surface"
+              className="text-label-md text-on-surface-variant"
             >
               {item}
-            </a>
+            </span>
           ))}
         </nav>
       </footer>

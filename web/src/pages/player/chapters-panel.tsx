@@ -1,6 +1,8 @@
+import { memo } from "react";
 import { X } from "lucide-react";
-import type { PlayerChapter } from "@/lib/mock";
+import type { PlayerChapter } from "@/hooks/use-player";
 import { TRICKPLAY_INTERVAL_SECONDS, trickplayFrameUrl } from "@/lib/art";
+import { ArtImage } from "@/components/ui/art-image";
 import { formatTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { strings } from "@/lib/strings";
@@ -15,7 +17,7 @@ export interface ChaptersPanelProps {
 }
 
 /** Chapter jump list — thumbnail + time per chapter (07 chapter list). */
-export function ChaptersPanel({ open, onClose, chapters, previewSeed, activeChapterId, onSelect }: ChaptersPanelProps) {
+export const ChaptersPanel = memo(function ChaptersPanel({ open, onClose, chapters, previewSeed, activeChapterId, onSelect }: ChaptersPanelProps) {
   if (!open) return null;
 
   return (
@@ -44,7 +46,7 @@ export function ChaptersPanel({ open, onClose, chapters, previewSeed, activeChap
                   active ? "bg-secondary-container/60" : "hover:bg-surface-container",
                 )}
               >
-                <img
+                <ArtImage
                   src={trickplayFrameUrl(previewSeed, Math.floor(chapter.time / TRICKPLAY_INTERVAL_SECONDS))}
                   alt=""
                   className="h-12 w-20 shrink-0 rounded-md border border-outline-variant/30 object-cover"
@@ -61,4 +63,4 @@ export function ChaptersPanel({ open, onClose, chapters, previewSeed, activeChap
       </ul>
     </div>
   );
-}
+});

@@ -2,6 +2,8 @@ import { useQuery } from "@tanstack/react-query";
 import { getLibrary, mockDetectedFolders, mockLibraries } from "@/lib/mock";
 import { libraryKeys } from "@/lib/query-keys";
 
+export type { DetectedFolder } from "@/lib/mock";
+
 /** Library list (switcher, admin pages). Mock-backed until the API swap. */
 export function useLibraries() {
   return useQuery({

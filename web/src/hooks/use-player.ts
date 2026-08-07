@@ -1,10 +1,13 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { mockNextUp, mockPlayer, type PlayerContext } from "@/lib/mock";
 import { playerKeys } from "@/lib/query-keys";
+import { BROWSER_DEVICE_ID } from "@/lib/constants";
 
 /** Seconds before the next-up card auto-plays. */
 export const NEXT_UP_COUNTDOWN = 10;
+
+export type { PlayerCastDevice, PlayerChapter, PlayerAudioTrack, PlayerQuality, PlayerSubtitleTrack } from "@/lib/mock";
 
 /** Player context (mock episode). The page never imports fixtures directly —
  *  it consumes this hook; the API swap replaces the queryFn body. */
@@ -21,6 +24,10 @@ export function usePlayerContext() {
  * components stay presentational). Exposes the mock context, every state the
  * chrome components need, and the actions they trigger. Media is simulated —
  * no stream integration yet.
+ *
+ * `actions` and `derived` are referentially stable so memoized chrome leaves
+ * (the dialogs, panels, top bar) only re-render when the values they actually
+ * consume change — the 1 Hz position tick never re-renders a closed dialog.
  */
 export function usePlayer() {
   const { data } = usePlayerContext();
@@ -50,7 +57,7 @@ export function usePlayer() {
   const [quality, setQuality] = useState("q-auto");
   const [audio, setAudio] = useState("au-1");
   const [subtitle, setSubtitle] = useState<string | null>(null);
-  const [castDeviceId, setCastDeviceId] = useState("dev-browser");
+  const [castDeviceId, setCastDeviceId] = useState(BROWSER_DEVICE_ID);
 
   /* Simulated playback clock. */
   useEffect(() => {
@@ -67,6 +74,17 @@ export function usePlayer() {
       setNextUpVisible(true);
     }
   }, [playing, position, ctx.duration]);
+
+  /* Buffering → playing transition, effect-owned so the timeout can't fire
+     after an early unmount or a second startPlayback. */
+  useEffect(() => {
+    if (!buffering) return;
+    const timeout = window.setTimeout(() => {
+      setBuffering(false);
+      setPlaying(true);
+    }, 1_200);
+    return () => window.clearTimeout(timeout);
+  }, [buffering]);
 
   /* Auto-hide chrome after 2.5s idle (07 main controls). */
   const poke = useCallback(() => setIdle(false), []);
@@ -94,20 +112,21 @@ export function usePlayer() {
     return () => document.removeEventListener("fullscreenchange", onChange);
   }, []);
 
-  function startPlayback(fromSeconds: number) {
-    setShowRecap(false);
-    setShowSkipIntro(true);
-    setResumeOpen(false);
-    setNextUpVisible(false);
-    setPosition(fromSeconds);
-    setBuffering(true);
-    window.setTimeout(() => {
-      setBuffering(false);
-      setPlaying(true);
-    }, 1_200);
-  }
+  const startPlayback = useCallback(
+    (fromSeconds: number) => {
+      setShowRecap(false);
+      // The skip-intro pill only makes sense before the intro ends — resuming
+      // mid-episode must not offer to seek back to 0:45.
+      setShowSkipIntro(fromSeconds < ctx.introEndSeconds);
+      setResumeOpen(false);
+      setNextUpVisible(false);
+      setPosition(fromSeconds);
+      setBuffering(true);
+    },
+    [ctx.introEndSeconds],
+  );
 
-  function togglePlay() {
+  const togglePlay = useCallback(() => {
     if (playing) {
       setPlaying(false);
       return;
@@ -117,14 +136,23 @@ export function usePlayer() {
       return;
     }
     startPlayback(position >= ctx.duration ? 0 : position);
-  }
+  }, [playing, nextUpVisible, position, ctx.duration, startPlayback]);
 
-  function onSeek(seconds: number) {
-    setPosition(seconds);
-    setShowSkipIntro(seconds < ctx.introEndSeconds);
-  }
+  const onSeek = useCallback(
+    (seconds: number) => {
+      setPosition(seconds);
+      setShowSkipIntro(seconds < ctx.introEndSeconds);
+    },
+    [ctx.introEndSeconds],
+  );
 
-  function toggleFullscreen() {
+  const onReplay = useCallback(() => onSeek(Math.max(0, position - 10)), [onSeek, position]);
+  const onForward = useCallback(
+    () => onSeek(Math.min(ctx.duration, position + 10)),
+    [onSeek, ctx.duration, position],
+  );
+
+  const toggleFullscreen = useCallback(() => {
     const element = containerRef.current;
     if (!element) return;
     if (document.fullscreenElement) {
@@ -132,11 +160,25 @@ export function usePlayer() {
     } else {
       void element.requestFullscreen();
     }
-  }
+  }, []);
 
-  const castDevice = ctx.devices.find((device) => device.id === castDeviceId);
-  const showChrome = !idle || !playing;
-  const activeChapter = [...ctx.chapters].reverse().find((chapter) => chapter.time <= position) ?? ctx.chapters[0];
+  /* Chrome toggles — stable no-arg wrappers so memoized children can pass
+     them without recreating closures on every render. */
+  const openSettings = useCallback(() => setSettingsOpen(true), []);
+  const closeSettings = useCallback(() => setSettingsOpen(false), []);
+  const openChapters = useCallback(() => setChaptersOpen(true), []);
+  const closeChapters = useCallback(() => setChaptersOpen(false), []);
+  const openCast = useCallback(() => setCastOpen(true), []);
+  const closeCast = useCallback(() => setCastOpen(false), []);
+
+  const derived = useMemo(
+    () => ({
+      castDevice: ctx.devices.find((device) => device.id === castDeviceId),
+      showChrome: !idle || !playing,
+      activeChapter: [...ctx.chapters].reverse().find((chapter) => chapter.time <= position) ?? ctx.chapters[0],
+    }),
+    [ctx.devices, ctx.chapters, castDeviceId, idle, playing, position],
+  );
 
   return {
     ctx,
@@ -165,13 +207,19 @@ export function usePlayer() {
       subtitle,
       castDeviceId,
     },
-    derived: { castDevice, showChrome, activeChapter },
+    derived,
     actions: {
       poke,
       togglePlay,
       onSeek,
       startPlayback,
       toggleFullscreen,
+      openSettings,
+      closeSettings,
+      openChapters,
+      closeChapters,
+      openCast,
+      closeCast,
       setResumeOpen,
       setShowRecap,
       setAutoplayNext,
@@ -185,8 +233,8 @@ export function usePlayer() {
       setQuality,
       setAudio,
       setSubtitle,
-      onReplay: () => onSeek(Math.max(0, position - 10)),
-      onForward: () => onSeek(Math.min(ctx.duration, position + 10)),
+      onReplay,
+      onForward,
     },
   };
 }

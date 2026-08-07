@@ -1,6 +1,6 @@
 import { Layers, Sparkles } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
-import type { MockCollection } from "@/lib/mock";
+import type { MockCollection } from "@/hooks/use-collections";
 import { strings } from "@/lib/strings";
 
 /** Collection grid card — icon, name, count, type badge (08). */

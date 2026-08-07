@@ -2,6 +2,8 @@ import { useQuery } from "@tanstack/react-query";
 import { getUserSettings, mockUsers } from "@/lib/mock";
 import { adminUserKeys } from "@/lib/query-keys";
 
+export type { UserSettings } from "@/lib/mock";
+
 export function useAdminUsers() {
   return useQuery({
     queryKey: adminUserKeys.all,

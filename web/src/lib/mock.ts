@@ -13,7 +13,9 @@ type UserResponse = components["schemas"]["UserResponse"];
 type ActivityFeedEntryDto = components["schemas"]["ActivityFeedEntryDto"];
 
 const poster = (seed: string) => `${ART_BASE_URL}/${seed}/342/513`;
-const now = 1_752_300_000;
+// Real clock at module load so relative-time fixtures (devices, requests,
+// activity) render sane values against `formatRelativeTime` (epoch-based).
+const now = Math.floor(Date.now() / 1000);
 
 function item(
   partial: Pick<ItemResponse, "id" | "title"> & Partial<ItemResponse>,
@@ -503,7 +505,7 @@ export interface ActivityEntry {
   kind: ActivityKind;
   title: string;
   detail?: string;
-  /** Unix seconds; 0 = just now. */
+  /** Unix epoch seconds; 0 = just now. */
   time: number;
   unread?: boolean;
 }
@@ -511,10 +513,10 @@ export interface ActivityEntry {
 export const mockActivity: ActivityEntry[] = [
   { id: "act-1", kind: "playback", title: "Playback started: The Silent Void", detail: "Living Room TV", time: 0, unread: true },
   { id: "act-2", kind: "scan", title: "Library scan complete", detail: "Added 4 new movies", time: 0, unread: true },
-  { id: "act-3", kind: "download", title: "Download finished: Neon Rain", detail: "720p · 1.2 GB", time: 3_600, unread: true },
-  { id: "act-4", kind: "favorite", title: "Alice favorited Deep Field", time: 7_200 },
-  { id: "act-5", kind: "enrich", title: "Metadata refreshed: 12 items", detail: "TMDb", time: 86_400 },
-  { id: "act-6", kind: "share", title: "Share link created: Movies", detail: "Expires in 7 days", time: 172_800 },
+  { id: "act-3", kind: "download", title: "Download finished: Neon Rain", detail: "720p · 1.2 GB", time: now - 3_600, unread: true },
+  { id: "act-4", kind: "favorite", title: "Alice favorited Deep Field", time: now - 7_200 },
+  { id: "act-5", kind: "enrich", title: "Metadata refreshed: 12 items", detail: "TMDb", time: now - 86_400 },
+  { id: "act-6", kind: "share", title: "Share link created: Movies", detail: "Expires in 7 days", time: now - 172_800 },
 ];
 
 /* ── Presence (area 09) ──────────────────────────────────────────────── */
@@ -611,7 +613,7 @@ export const mockStorageHealth = {
     { libraryId: "lib-tv", bytes: 1_860_000_000_000 },
     { libraryId: "lib-music", bytes: 260_000_000_000 },
   ],
-  lastCheck: 1_752_300_000,
+  lastCheck: now,
 };
 
 export interface DuplicateGroup {
@@ -631,7 +633,7 @@ export interface BackupState {
 }
 
 export const mockBackup: BackupState = {
-  lastBackupAt: 1_751_760_000,
+  lastBackupAt: now - 540_000,
   scheduleEnabled: true,
 };
 
@@ -653,23 +655,24 @@ export interface MockWebhook {
 }
 
 export const mockWebhooks: MockWebhook[] = [
-  { id: "wh-1", url: "https://hooks.example.com/mariner", eventTypes: ["library.scanned", "stream.started"], enabled: true, createdAt: 1_751_500_000 },
-  { id: "wh-2", url: "https://notify.example.net/webhook", eventTypes: ["item.enriched"], enabled: false, createdAt: 1_750_900_000 },
+  { id: "wh-1", url: "https://hooks.example.com/mariner", eventTypes: ["library.scanned", "stream.started"], enabled: true, createdAt: now - 800_000 },
+  { id: "wh-2", url: "https://notify.example.net/webhook", eventTypes: ["item.enriched"], enabled: false, createdAt: now - 1_400_000 },
 ];
 
 export interface MockDevice {
   id: string;
   name: string;
-  kind: string;
+  /** Client platform label (Chromecast, iOS, Android, Chrome). */
+  kind: "Chromecast" | "iOS" | "Android" | "Chrome";
   lastSeen: number;
   current?: boolean;
 }
 
 export const mockDevices: MockDevice[] = [
   { id: "dev-1", name: "Living Room TV", kind: "Chromecast", lastSeen: 0, current: true },
-  { id: "dev-2", name: "Alice's iPhone", kind: "iOS", lastSeen: 3_600 },
-  { id: "dev-3", name: "Office Desktop", kind: "Chrome", lastSeen: 86_400 },
-  { id: "dev-4", name: "Kitchen Tablet", kind: "Android", lastSeen: 604_800 },
+  { id: "dev-2", name: "Alice's iPhone", kind: "iOS", lastSeen: now - 3_600 },
+  { id: "dev-3", name: "Office Desktop", kind: "Chrome", lastSeen: now - 86_400 },
+  { id: "dev-4", name: "Kitchen Tablet", kind: "Android", lastSeen: now - 604_800 },
 ];
 
 export interface HealthIssue {
@@ -696,8 +699,8 @@ export interface MockShareToken {
 
 export const mockShareTokens: MockShareToken[] = [
   { id: "tok-1", target: "Movies", scopeType: "library", status: "active", expiresAt: null },
-  { id: "tok-2", target: "The Silent Void", scopeType: "item", status: "active", expiresAt: 1_753_000_000 },
-  { id: "tok-3", target: "TV Shows", scopeType: "library", status: "expired", expiresAt: 1_750_000_000 },
+  { id: "tok-2", target: "The Silent Void", scopeType: "item", status: "active", expiresAt: now + 700_000 },
+  { id: "tok-3", target: "TV Shows", scopeType: "library", status: "expired", expiresAt: now - 2_300_000 },
   { id: "tok-4", target: "Neon Rain", scopeType: "item", status: "revoked", expiresAt: null },
 ];
 
@@ -711,9 +714,9 @@ export interface MockRequest {
 }
 
 export const mockRequests: MockRequest[] = [
-  { id: "req-1", title: "Dune: Part Three", url: "https://www.imdb.com/title/tt1234567/", note: "Heard it's great in IMAX.", status: "pending", createdAt: 3_600 },
-  { id: "req-2", title: "The Bear — Season 4", status: "fulfilled", createdAt: 172_800 },
-  { id: "req-3", title: "Past Lives", url: "https://www.themoviedb.org/movie/666277", status: "pending", createdAt: 604_800 },
+  { id: "req-1", title: "Dune: Part Three", url: "https://www.imdb.com/title/tt1234567/", note: "Heard it's great in IMAX.", status: "pending", createdAt: now - 3_600 },
+  { id: "req-2", title: "The Bear — Season 4", status: "fulfilled", createdAt: now - 172_800 },
+  { id: "req-3", title: "Past Lives", url: "https://www.themoviedb.org/movie/666277", status: "pending", createdAt: now - 604_800 },
 ];
 
 /* ── Downloads (area 14) ──────────────────────────────────────────────── */
@@ -730,7 +733,7 @@ export interface MockDownload {
 
 export const mockDownloads: MockDownload[] = [
   { id: "dl-1", title: "The Silent Void", quality: "720p", sizeBytes: 1_230_000_000, progress: 64, status: "active", expiresAt: null },
-  { id: "dl-2", title: "Neon Rain", quality: "720p", sizeBytes: 1_100_000_000, progress: 100, status: "done", expiresAt: 1_754_000_000 },
+  { id: "dl-2", title: "Neon Rain", quality: "720p", sizeBytes: 1_100_000_000, progress: 100, status: "done", expiresAt: now + 1_700_000 },
   { id: "dl-3", title: "True North", quality: "480p", sizeBytes: 640_000_000, progress: 30, status: "paused", expiresAt: null },
 ];
 

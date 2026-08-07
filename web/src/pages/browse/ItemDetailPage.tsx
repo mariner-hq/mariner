@@ -1,22 +1,41 @@
 import { useState } from "react";
 import { useNavigate, useParams } from "@tanstack/react-router";
-import { Clapperboard, Heart, MoreHorizontal, Play, RotateCcw } from "lucide-react";
+import { Heart, Play } from "lucide-react";
 import { Avatar } from "@/components/ui/avatar";
+import { ArtImage } from "@/components/ui/art-image";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { DropdownMenu, DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { EmptyState } from "@/components/ui/empty-state";
 import { mockBackdrop } from "@/lib/art";
 import { useItem, useProgressMap } from "@/hooks/use-items";
 import { cn } from "@/lib/utils";
 import { strings } from "@/lib/strings";
+import type { components } from "@/types/api";
+
+type ItemResponse = components["schemas"]["ItemResponse"];
+
+/** Favorite toggle. Keyed by item id at the call site so the local state
+ *  resets when navigation reuses this route for a different item. */
+function FavoriteButton({ item }: { item: ItemResponse }) {
+  const [favorited, setFavorited] = useState(item.favorited ?? false);
+  return (
+    <Button
+      variant="outline"
+      className="gap-2"
+      onClick={() => setFavorited((value) => !value)}
+      aria-pressed={favorited}
+    >
+      <Heart className={cn("h-4 w-4", favorited && "fill-current text-accent-sea-glass")} aria-hidden="true" />
+      {favorited ? strings.detail.unfavorite : strings.detail.favorite}
+    </Button>
+  );
+}
 
 export function ItemDetailPage() {
   const { id } = useParams({ from: "/auth-guard/shell/item/$id" });
   const navigate = useNavigate();
   const { data: item } = useItem(id);
   const { data: progressMap } = useProgressMap();
-  const [favorited, setFavorited] = useState(item?.favorited ?? false);
 
   if (!item) {
     return (
@@ -36,15 +55,16 @@ export function ItemDetailPage() {
     <div className="pb-8">
       {/* Hero backdrop */}
       <div className="relative -mx-gutter-mobile h-72 overflow-hidden md:-mx-gutter-desktop md:h-96">
-        <img src={mockBackdrop(item.id)} alt="" className="h-full w-full object-cover" />
+        <ArtImage src={mockBackdrop(item.id)} alt="" loading="eager" className="h-full w-full object-cover" />
         <div className="absolute inset-0 bg-gradient-to-t from-background via-background/40 to-transparent" />
       </div>
 
       {/* Poster + identity */}
       <div className="relative z-10 -mt-24 flex flex-col gap-6 md:-mt-28 md:flex-row md:items-end">
-        <img
-          src={item.poster_url ?? undefined}
+        <ArtImage
+          src={item.poster_url}
           alt={item.title ?? item.id}
+          loading="eager"
           className="h-56 w-40 shrink-0 self-start rounded-xl border border-outline-variant/40 bg-surface-container object-cover shadow-2xl md:h-64 md:w-44"
         />
         <div className="min-w-0 flex-1">
@@ -66,34 +86,7 @@ export function ItemDetailPage() {
               <Play className="h-4 w-4 fill-current" aria-hidden="true" />
               {typeof progress === "number" && progress > 0 ? strings.detail.resume : strings.detail.play}
             </Button>
-            <Button
-              variant="outline"
-              className="gap-2"
-              onClick={() => setFavorited((value) => !value)}
-              aria-pressed={favorited}
-            >
-              <Heart className={cn("h-4 w-4", favorited && "fill-current text-accent-sea-glass")} aria-hidden="true" />
-              {favorited ? strings.detail.unfavorite : strings.detail.favorite}
-            </Button>
-            <DropdownMenu
-              label={strings.itemActions.moreActions(item.title ?? item.id)}
-              trigger={
-                <span className="flex h-9 w-9 items-center justify-center rounded-md border border-outline-variant text-on-surface-variant transition-colors hover:bg-surface-container hover:text-on-surface">
-                  <MoreHorizontal className="h-4 w-4" />
-                </span>
-              }
-            >
-              <DropdownMenuItem onSelect={() => {}}>
-                <Clapperboard className="h-4 w-4" aria-hidden="true" />
-                {strings.detail.cast}
-              </DropdownMenuItem>
-              {typeof progress === "number" && (
-                <DropdownMenuItem onSelect={() => {}}>
-                  <RotateCcw className="h-4 w-4" aria-hidden="true" />
-                  {strings.detail.resume}
-                </DropdownMenuItem>
-              )}
-            </DropdownMenu>
+            <FavoriteButton key={item.id} item={item} />
           </div>
         </div>
       </div>
@@ -143,8 +136,8 @@ export function ItemDetailPage() {
 
         <aside className="space-y-4">
           {[
-            { label: strings.detail.yearAndRating(item.year ?? 0), value: item.year ? String(item.year) : null },
-            { label: strings.detail.runtime(item.runtime ?? 0), value: item.runtime ? strings.detail.runtime(item.runtime) : null },
+            { label: strings.detail.year, value: item.year ? String(item.year) : null },
+            { label: strings.detail.runtimeLabel, value: item.runtime ? strings.detail.runtime(item.runtime) : null },
           ]
             .filter((entry) => entry.value)
             .map((entry) => (

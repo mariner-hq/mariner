@@ -35,7 +35,7 @@ export function PlaybackTab({
         <Switch checked={autoplayTrailers} onCheckedChange={setAutoplayTrailers} label={strings.settings.autoplayTrailers} />
       </SettingsRow>
       <SettingsRow label={strings.settings.defaultQuality}>
-        <Select value={defaultQuality} onChange={(event) => setDefaultQuality(event.target.value)} options={["q-auto", "q-1080", "q-720"]} />
+        <Select aria-label={strings.settings.defaultQuality} value={defaultQuality} onChange={(event) => setDefaultQuality(event.target.value)} options={["q-auto", "q-1080", "q-720"]} />
       </SettingsRow>
       <SettingsRow label={strings.settings.allowTranscode}>
         <Switch checked={allowTranscode} onCheckedChange={setAllowTranscode} label={strings.settings.allowTranscode} />

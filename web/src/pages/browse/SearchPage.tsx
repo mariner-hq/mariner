@@ -3,14 +3,14 @@ import { useNavigate, useSearch } from "@tanstack/react-router";
 import { Search } from "lucide-react";
 import { PosterCard } from "@/components/media/poster-card";
 import { EmptyState } from "@/components/ui/empty-state";
-import { Tabs } from "@/components/ui/tabs";
+import { Tabs, type TabItem } from "@/components/ui/tabs";
 import { type MediaType } from "@/lib/constants";
 import { useSearchResults } from "@/hooks/use-items";
 import { strings } from "@/lib/strings";
 
 type Filter = "all" | MediaType;
 
-const FILTER_TABS = [
+const FILTER_TABS: TabItem<Filter>[] = [
   { id: "all", label: strings.search.filterAll },
   { id: "movie", label: strings.search.filterMovies },
   { id: "tv", label: strings.search.filterTv },
@@ -29,7 +29,8 @@ export function SearchPage() {
   const { data: results } = useSearchResults(query, filter);
 
   function onQueryChange(value: string) {
-    void navigate({ to: "/search", search: { q: value, filter } });
+    // replace, not push: as-you-type URL sync must not pile up history entries.
+    void navigate({ to: "/search", search: { q: value, filter }, replace: true });
   }
 
   function onFilterChange(value: Filter) {
@@ -57,7 +58,7 @@ export function SearchPage() {
       </form>
 
       <div className="mt-6">
-        <Tabs tabs={FILTER_TABS} value={filter} onValueChange={(id) => onFilterChange(id as Filter)} />
+        <Tabs tabs={FILTER_TABS} value={filter} onValueChange={onFilterChange} />
       </div>
 
       {trimmed === "" ? (

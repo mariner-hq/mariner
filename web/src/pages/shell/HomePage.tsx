@@ -1,3 +1,4 @@
+import { useCallback, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { MediaRow } from "@/components/media/media-row";
 import { PresenceStrip } from "@/components/shell/presence-strip";
@@ -8,7 +9,19 @@ import { usePresence } from "@/hooks/use-activity";
 import { useContinueWatching, useFavorites, useLatestAdditions, useProgressMap } from "@/hooks/use-items";
 import { useCurrentUser } from "@/hooks/use-auth";
 import { strings } from "@/lib/strings";
-import { useState } from "react";
+
+/** Persisted "tour already seen" flag — the tour is first-visit only. */
+const TOUR_DONE_KEY = "mariner.tour.done";
+
+function readTourDone(): boolean {
+  // Storage can be unavailable (private mode, disabled cookies, some test
+  // environments) — treat that as "never seen" rather than crashing.
+  try {
+    return window.localStorage.getItem(TOUR_DONE_KEY) === "done";
+  } catch {
+    return false;
+  }
+}
 
 export function HomePage() {
   const { data: user } = useCurrentUser();
@@ -18,12 +31,24 @@ export function HomePage() {
   const { data: progress } = useProgressMap();
   const { data: favorites } = useFavorites();
   const navigate = useNavigate();
-  const [showTour, setShowTour] = useState(true);
+  const [showTour, setShowTour] = useState(() => !readTourDone());
   const name = user?.display_name ?? user?.username ?? strings.shell.fallbackName;
 
-  function goToItem(id: string) {
-    void navigate({ to: "/item/$id", params: { id } });
-  }
+  const goToItem = useCallback(
+    (id: string) => {
+      void navigate({ to: "/item/$id", params: { id } });
+    },
+    [navigate],
+  );
+
+  const dismissTour = useCallback(() => {
+    try {
+      window.localStorage.setItem(TOUR_DONE_KEY, "done");
+    } catch {
+      // Storage unavailable — the tour simply shows again next visit.
+    }
+    setShowTour(false);
+  }, []);
 
   if (latestAdditions.length === 0) {
     return (
@@ -37,7 +62,7 @@ export function HomePage() {
 
   return (
     <div className="space-y-10 py-4">
-      {showTour && <WelcomeTour onDismiss={() => setShowTour(false)} />}
+      {showTour && <WelcomeTour onDismiss={dismissTour} />}
       <div>
         <h1 className="text-headline-lg font-headline-lg text-on-surface">{strings.home.greeting(name)}</h1>
         <p className="mt-1 text-body-md text-on-surface-variant">{strings.brand.tagline}</p>

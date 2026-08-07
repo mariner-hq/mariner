@@ -1,5 +1,5 @@
-/* eslint-disable react-refresh/only-export-components -- buttonVariants is a
-   shared const consumed by other files, by design (shadcn/ui convention) */
+/* eslint-disable react-refresh/only-export-components -- buttonVariants (a cva
+   const) and Button share this file, by design (shadcn/ui convention). */
 import * as React from "react";
 import { Slot } from "@radix-ui/react-slot";
 import { cva, type VariantProps } from "class-variance-authority";

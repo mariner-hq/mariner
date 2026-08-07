@@ -5,16 +5,17 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useDevices } from "@/hooks/use-admin-settings";
-import type { MockDevice } from "@/lib/mock";
+import type { MockDevice } from "@/hooks/use-admin-settings";
 import { formatRelativeTime } from "@/lib/format";
 import { strings } from "@/lib/strings";
 
-const KIND_ICON = {
+// Keyed by the typed device-kind union (mock.ts) — no cast needed at the row.
+const KIND_ICON: Record<MockDevice["kind"], typeof Monitor> = {
   Chromecast: Tv,
   iOS: Smartphone,
   Android: Tablet,
   Chrome: Monitor,
-} as const;
+};
 
 /** Signed-in devices with revoke (12 device management). */
 export function AdminDevicesPage() {
@@ -33,7 +34,7 @@ export function AdminDevicesPage() {
         </TableHeader>
         <TableBody>
           {devices.map((device) => {
-            const Icon = KIND_ICON[device.kind as keyof typeof KIND_ICON] ?? Monitor;
+            const Icon = KIND_ICON[device.kind];
             return (
               <TableRow key={device.id}>
                 <TableCell>

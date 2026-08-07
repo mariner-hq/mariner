@@ -5,9 +5,7 @@ import { LibraryPage } from "@/pages/browse/LibraryPage";
 import { SearchPage } from "@/pages/browse/SearchPage";
 import { HomePage } from "@/pages/shell/HomePage";
 import { shellRoute } from "./layout.routes";
-
-/** Sort modes for the library grid — URL-persistent (validateSearch below). */
-export type SortMode = "recent" | "title" | "year";
+import type { SortMode } from "@/lib/constants";
 
 // Browsing flows (designs areas 03-06: home, library & browse, item detail, search).
 export const homeRoute = createRoute({
