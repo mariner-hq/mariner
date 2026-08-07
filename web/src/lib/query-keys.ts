@@ -7,6 +7,8 @@
 
 export const authKeys = {
   me: ["auth", "me"] as const,
+  /** First-run probe (MAR-032): true while no account exists yet. */
+  registrationOpen: ["auth", "registration-open"] as const,
 };
 
 export const libraryKeys = {

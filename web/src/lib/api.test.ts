@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { api, isApiError, assertOk, sessionExpiryMiddleware } from "@/lib/api";
+import { api, isApiError, assertOk, isSafeRedirectPath, sessionExpiryMiddleware } from "@/lib/api";
 
 describe("api client", () => {
   it("provides a typed openapi-fetch client", () => {
@@ -32,17 +32,20 @@ describe("session-expiry middleware (MAR-032)", () => {
   beforeEach(() => {
     assignMock.mockClear();
     // jsdom's Location.assign is non-redefinable — swap the whole object.
-    Object.defineProperty(window, "location", { configurable: true, value: { assign: assignMock } });
+    Object.defineProperty(window, "location", {
+      configurable: true,
+      value: { assign: assignMock, pathname: "/library", search: "?q=film" },
+    });
   });
 
   afterEach(() => {
     Object.defineProperty(window, "location", { configurable: true, value: originalLocation });
   });
 
-  it("redirects to /login on a non-auth 401", () => {
+  it("redirects to /login with the reason and original target on a non-auth 401", () => {
     const response = new Response("{}", { status: 401 }); // url is "" — no auth path
     sessionExpiryMiddleware.onResponse({ response });
-    expect(assignMock).toHaveBeenCalledWith("/login");
+    expect(assignMock).toHaveBeenCalledWith("/login?reason=expired&redirect=%2Flibrary%3Fq%3Dfilm");
   });
 
   it("skips auth-endpoint 401s (the logged-out baseline)", () => {
@@ -56,5 +59,31 @@ describe("session-expiry middleware (MAR-032)", () => {
     const response = new Response("{}", { status: 200 });
     sessionExpiryMiddleware.onResponse({ response });
     expect(assignMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("isSafeRedirectPath", () => {
+  it("accepts same-origin paths", () => {
+    expect(isSafeRedirectPath("/library?q=film")).toBe(true);
+    expect(isSafeRedirectPath("/player/abc")).toBe(true);
+    expect(isSafeRedirectPath("/")).toBe(true);
+  });
+
+  it("rejects protocol-relative and absolute URLs", () => {
+    expect(isSafeRedirectPath("//evil.example")).toBe(false);
+    expect(isSafeRedirectPath("https://evil.example")).toBe(false);
+    expect(isSafeRedirectPath("")).toBe(false);
+  });
+
+  it("rejects backslash tricks (browsers normalize \\ to / in URLs)", () => {
+    expect(isSafeRedirectPath("/\\evil.example")).toBe(false);
+  });
+
+  it("rejects C0 control characters (browsers strip them before URL parsing)", () => {
+    // "/\n/evil.example" would otherwise normalize to the protocol-relative
+    // "//evil.example" — the same for tab and carriage return.
+    expect(isSafeRedirectPath("/\n/evil.example")).toBe(false);
+    expect(isSafeRedirectPath("/\t/evil.example")).toBe(false);
+    expect(isSafeRedirectPath("/\r/evil.example")).toBe(false);
   });
 });

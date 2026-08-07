@@ -1,4 +1,5 @@
 # pnpm 11 blocks dependency postinstall scripts by default; esbuild needs its
-# own to install its platform binary.
-onlyBuiltDependencies:
-  - esbuild
+# own to install its platform binary. allowBuilds is a name -> bool map
+# (the `onlyBuiltDependencies` list form was removed in pnpm 11).
+allowBuilds:
+  esbuild: true

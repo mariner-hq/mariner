@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { useCurrentUser, useLogin, useLogout, useRegister } from "@/hooks/use-auth";
+import { useCurrentUser, useLogin, useLogout, useRegister, useRegistrationOpen } from "@/hooks/use-auth";
 import { client } from "@/lib/client";
 
 vi.mock("@/lib/client", () => ({
@@ -115,5 +115,38 @@ describe("useRegister", () => {
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(registerPostMock).toHaveBeenCalledWith({ username: "alice", password: "secret", display_name: "Alice" });
     expect(result.current.data).toEqual(USER);
+  });
+});
+
+describe("useRegistrationOpen", () => {
+  it("probes with an invalid payload and resolves false when registration is closed (403)", async () => {
+    registerPostMock.mockResolvedValue({
+      data: undefined,
+      error: { code: "forbidden", message: "registration is closed" },
+    } as unknown as RegisterPostResult);
+
+    const { result } = renderHook(() => useRegistrationOpen(), { wrapper });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(result.current.data).toBe(false);
+    expect(registerPostMock).toHaveBeenCalledWith({ username: "probe", password: "x" });
+  });
+
+  it("resolves true when registration is still open (422 validation error)", async () => {
+    registerPostMock.mockResolvedValue({
+      data: undefined,
+      error: { code: "unprocessable_entity", message: "password: password must be at least 8 characters" },
+    } as unknown as RegisterPostResult);
+
+    const { result } = renderHook(() => useRegistrationOpen(), { wrapper });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(result.current.data).toBe(true);
+  });
+
+  it("resolves closed when the server is unreachable, so login still renders", async () => {
+    registerPostMock.mockRejectedValue(new TypeError("network down"));
+
+    const { result } = renderHook(() => useRegistrationOpen(), { wrapper });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(result.current.data).toBe(false);
   });
 });

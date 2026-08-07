@@ -3,7 +3,7 @@ import { Info, TriangleAlert, WifiOff } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 export interface BannerProps {
-  variant?: "info" | "warning" | "error" | "offline";
+  variant?: "info" | "warning" | "error" | "offline" | "neutral";
   children: ReactNode;
   role?: "status" | "alert";
   className?: string;
@@ -21,6 +21,7 @@ export function Banner({ variant = "info", children, role = "status", className 
         variant === "warning" && "bg-tertiary-container text-on-tertiary-container",
         variant === "error" && "bg-error-container text-on-error-container",
         variant === "offline" && "bg-surface-container-high text-on-surface-variant border-b border-outline-variant",
+        variant === "neutral" && "bg-surface-bright text-on-surface-variant border-b border-outline-variant",
         className,
       )}
     >

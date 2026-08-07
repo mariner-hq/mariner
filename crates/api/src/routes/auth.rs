@@ -11,6 +11,9 @@
 //! Mariner session.
 
 use crate::error::ApiError;
+// Used in #[utoipa::path] — not referenced in non-macro Rust code.
+#[allow(unused_imports)]
+use crate::error::ErrorBody;
 use crate::middleware::AuthUser;
 use crate::routes::dto;
 use axum::extract::State;
@@ -176,8 +179,9 @@ async fn logout(
     path = "/api/v1/auth/register",
     responses(
         (status = 201, description = "First admin created", body = AuthResponse),
-        (status = 403, description = "Registration is closed"),
-        (status = 500, description = "Internal server error"),
+        (status = 403, description = "Registration is closed", body = ErrorBody),
+        (status = 422, description = "Validation failed (e.g. password shorter than 8 characters)", body = ErrorBody),
+        (status = 500, description = "Internal server error", body = ErrorBody),
     ),
     tag = "auth"
 )]

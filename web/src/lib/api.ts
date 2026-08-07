@@ -18,10 +18,31 @@ export const api = createClient<paths>({
 export const sessionExpiryMiddleware = {
   onResponse({ response }: { response: Response }): void {
     if (response.status === 401 && !response.url.includes("/api/v1/auth/")) {
-      window.location.assign("/login");
+      // Preserve where the user was so login can show the session-expired
+      // banner and send them back after signing in (P1.5).
+      const current = window.location.pathname + window.location.search;
+      window.location.assign(`/login?reason=expired&redirect=${encodeURIComponent(current)}`);
     }
   },
 };
+
+/** A same-origin path safe to send window.location to after login. The
+ *  redirect param is attacker-controllable from the URL bar, so protocol-
+ *  relative ("//host") and absolute URLs are rejected; backslashes are too,
+ *  since browsers normalize "\" to "/" in URLs, and C0 control characters
+ *  (tab/LF/CR) are stripped by the URL parser before it detects "//" —
+ *  "/\n/evil.example" would otherwise normalize to "//evil.example". */
+export function isSafeRedirectPath(path: string): boolean {
+  if (!path.startsWith("/") || path.startsWith("//") || path.includes("\\")) return false;
+  // Reject C0 controls (U+0000–U+001F) and DEL (U+007F) without a regex —
+  // eslint's no-control-regex exists because control chars in patterns are
+  // usually a mistake; here they are the point.
+  for (let i = 0; i < path.length; i++) {
+    const code = path.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) return false;
+  }
+  return true;
+}
 
 // Middleware attaches to the client instance (openapi-fetch `use()`), not the
 // client options.
