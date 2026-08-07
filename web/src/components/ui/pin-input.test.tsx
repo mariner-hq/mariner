@@ -11,4 +11,17 @@ describe("PinInput", () => {
     fireEvent.change(inputs[1], { target: { value: "12a34" } });
     expect(onChange).toHaveBeenCalledWith("1234");
   });
+
+  it("keeps a single tab stop — the sr-only input is removed from tab order", () => {
+    render(<PinInput value="" onChange={vi.fn()} label="PIN" />);
+    const [button, input] = screen.getAllByLabelText("PIN");
+    expect(input).toHaveAttribute("tabindex", "-1");
+    // The visible button is the one keyboard users land on.
+    expect(button).toHaveAttribute("aria-label", "PIN");
+  });
+
+  it("surfaces the error state on the visible button (not only the hidden input)", () => {
+    render(<PinInput value="" onChange={vi.fn()} label="PIN" error />);
+    expect(screen.getByRole("button", { name: "PIN" })).toHaveAttribute("aria-invalid", "true");
+  });
 });

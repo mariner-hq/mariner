@@ -1,13 +1,14 @@
 import { useEffect, useId, useRef, type ReactNode } from "react";
 import { X } from "lucide-react";
-import { focusablesIn } from "@/lib/focus";
+import { useModalFocus } from "@/hooks/use-modal-focus";
 import { cn } from "@/lib/utils";
 import { strings } from "@/lib/strings";
 
 export interface DialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  title?: string;
+  /** Required: a role="dialog" must always have an accessible name (ADR-049). */
+  title: string;
   description?: string;
   children?: ReactNode;
   className?: string;
@@ -27,43 +28,9 @@ export function Dialog({ open, onOpenChange, title, description, children, class
     onOpenChangeRef.current = onOpenChange;
   });
 
-  useEffect(() => {
-    if (!open) return;
-    const previouslyFocused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const panel = panelRef.current;
-
-    // Move focus into the dialog (the panel itself — it's focusable via tabIndex).
-    panel?.focus();
-
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        onOpenChangeRef.current(false);
-        return;
-      }
-      if (event.key !== "Tab" || !panel) return;
-      const focusables = focusablesIn(panel);
-      if (focusables.length === 0) return;
-      const first = focusables[0];
-      const last = focusables[focusables.length - 1];
-      const active = document.activeElement;
-      // Tab from the panel itself or the last control wraps to the first;
-      // Shift+Tab from the panel itself or the first control wraps to the last.
-      if (event.shiftKey && (active === first || active === panel)) {
-        event.preventDefault();
-        last.focus();
-      } else if (!event.shiftKey && (active === last || active === panel)) {
-        event.preventDefault();
-        first.focus();
-      }
-    };
-    document.addEventListener("keydown", onKey);
-    document.body.style.overflow = "hidden";
-    return () => {
-      document.removeEventListener("keydown", onKey);
-      document.body.style.overflow = "";
-      previouslyFocused?.focus();
-    };
-  }, [open]);
+  // Focus moves in, Tab is trapped, Escape closes, focus restores on close
+  // (shared by the player side panels — one implementation, design-system.md §13).
+  useModalFocus(open, panelRef, () => onOpenChangeRef.current(false));
 
   if (!open) return null;
 
@@ -100,7 +67,7 @@ export function Dialog({ open, onOpenChange, title, description, children, class
         >
           <X className="h-4 w-4" />
         </button>
-        {title && <h2 id={titleId} className="text-headline-md font-headline-md text-on-surface">{title}</h2>}
+        <h2 id={titleId} className="text-headline-md font-headline-md text-on-surface">{title}</h2>
         {description && <p className="mt-1 text-body-md text-on-surface-variant">{description}</p>}
         <div className="mt-5">{children}</div>
       </div>

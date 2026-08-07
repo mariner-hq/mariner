@@ -10,7 +10,7 @@ import { strings } from "@/lib/strings";
 
 /** Storage & health dashboard + migration helper (11 storage health/migration). */
 export function AdminStoragePage() {
-  const { data: libraries } = useAdminLibraries();
+  const { data: libraries = [] } = useAdminLibraries();
   const { data: storageHealth } = useStorageHealth();
   const usedPct = (storageHealth.usedBytes / storageHealth.totalBytes) * 100;
   const [newPath, setNewPath] = useState<string>(strings.admin.storage.pathPlaceholder);

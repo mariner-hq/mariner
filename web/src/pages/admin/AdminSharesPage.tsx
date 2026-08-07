@@ -25,14 +25,23 @@ const SCOPE_OPTIONS = [
   { value: "item", label: strings.guest.shareOneTitle },
 ] as const;
 
+type ScopeType = (typeof SCOPE_OPTIONS)[number]["value"];
+
+/** Narrow a raw select value to the scope union (ADR-057: validated, not cast). */
+function isScope(value: string): value is ScopeType {
+  return SCOPE_OPTIONS.some((option) => option.value === value);
+}
+
 /** Share-token management — list, create, revoke (13). */
 export function AdminSharesPage() {
-  const { data } = useShareTokens();
+  const { data = [] } = useShareTokens();
+  // Editable-draft copy of the (mock) server rows: local create/revoke edits
+  // live here until the API swap routes them through the cache (ADR-038).
   const [tokens, setTokens] = useState<MockShareToken[]>(data);
-  const { data: libraries } = useAdminLibraries();
-  const { data: items } = useLatestAdditions();
+  const { data: libraries = [] } = useAdminLibraries();
+  const { data: items = [] } = useLatestAdditions();
   const [createOpen, setCreateOpen] = useState(false);
-  const [scopeType, setScopeType] = useState<"library" | "item">("library");
+  const [scopeType, setScopeType] = useState<ScopeType>("library");
   // Separate ids per scope — one state feeding both selects would leave a
   // stale library id when switching to item scope.
   const [libraryId, setLibraryId] = useState(() => libraries[0]?.id ?? "");
@@ -148,7 +157,10 @@ export function AdminSharesPage() {
               <Select
                 aria-label={strings.guest.shareOneTitle}
                 value={scopeType}
-                onChange={(event) => setScopeType(event.target.value as "library" | "item")}
+                onChange={(event) => {
+                  const value = event.target.value;
+                  if (isScope(value)) setScopeType(value);
+                }}
                 options={SCOPE_OPTIONS}
               />
             </div>

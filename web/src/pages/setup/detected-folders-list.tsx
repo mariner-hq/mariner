@@ -18,7 +18,7 @@ export function DetectedFoldersList({ folders }: { folders: DetectedFolder[] }) 
             <span className="min-w-0 flex-1">
               <span className="block truncate text-sm font-medium text-on-surface">{detected.path}</span>
               <span className="block text-xs text-on-surface-variant">
-                {detected.type} · {formatBytes(detected.sizeBytes)} · {strings.setup.itemsCount(detected.itemCount)}
+                {strings.setup.folderMeta(detected.type, formatBytes(detected.sizeBytes), strings.setup.itemsCount(detected.itemCount))}
               </span>
             </span>
             <Check className="h-4 w-4 text-accent-sea-glass" aria-hidden="true" />

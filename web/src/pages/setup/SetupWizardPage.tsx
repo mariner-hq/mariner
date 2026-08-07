@@ -16,7 +16,9 @@ const TOTAL_STEPS = 4;
 export function SetupWizardPage() {
   const [step, setStep] = useState(1);
   const [folder, setFolder] = useState("");
-  const { data: detectedFolders } = useDetectedFolders();
+  const { data: detectedFolders = [] } = useDetectedFolders();
+  // Editable-draft copy of the (mock) detected folders: local add/remove edits
+  // live here until the API swap routes them through the cache (ADR-038).
   const [folders, setFolders] = useState(detectedFolders);
   const [scanPercent, setScanPercent] = useState(0);
   const [scanning, setScanning] = useState(false);

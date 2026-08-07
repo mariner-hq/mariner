@@ -4,11 +4,11 @@ import { Search } from "lucide-react";
 import { PosterCard } from "@/components/media/poster-card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Tabs, type TabItem } from "@/components/ui/tabs";
-import { type MediaType } from "@/lib/constants";
+import { type MediaFilter } from "@/lib/constants";
 import { useSearchResults } from "@/hooks/use-items";
 import { strings } from "@/lib/strings";
 
-type Filter = "all" | MediaType;
+type Filter = MediaFilter;
 
 const FILTER_TABS: TabItem<Filter>[] = [
   { id: "all", label: strings.search.filterAll },
@@ -20,10 +20,10 @@ const FILTER_TABS: TabItem<Filter>[] = [
 export function SearchPage() {
   const navigate = useNavigate();
   // Query + filter live in the URL (ADR-033 §2) — deep-linkable and shareable.
-  // `?? "all"` guards against routers that don't validate the param (tests).
+  // validateSearch guarantees both are always defined (tests mirror it).
   const search = useSearch({ from: "/auth-guard/shell/search" });
   const query = search.q;
-  const filter: Filter = search.filter ?? "all";
+  const filter: Filter = search.filter;
 
   const trimmed = query.trim().toLowerCase();
   const { data: results } = useSearchResults(query, filter);

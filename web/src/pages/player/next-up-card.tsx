@@ -1,4 +1,4 @@
-import { memo, useEffect, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { Play, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
@@ -35,22 +35,35 @@ export const NextUpCard = memo(function NextUpCard({
 }: NextUpCardProps) {
   const [remaining, setRemaining] = useState(countdownSeconds);
 
-  // Keep the countdown in sync if the prop changes while mounted.
+  // Latest-value ref so the interval reads the current count without being
+  // re-created, and latest-callback refs so it never depends on the props.
+  const remainingRef = useRef(remaining);
   useEffect(() => {
-    setRemaining(countdownSeconds);
-  }, [countdownSeconds]);
+    remainingRef.current = remaining;
+  }, [remaining]);
+  const onCountdownEndRef = useRef(onCountdownEnd);
+  useEffect(() => {
+    onCountdownEndRef.current = onCountdownEnd;
+  });
 
+  // The countdown is one interval: it owns the decrement AND the end event —
+  // no derived-state effect, no separate "remaining === 0" effect (ADR-042).
+  // `fired` guards the end event: past zero the interval keeps ticking (the
+  // parent closes the card on the event), but the callback fires exactly once.
   useEffect(() => {
     if (!autoplay) return;
+    let fired = false;
     const interval = setInterval(() => {
-      setRemaining((value) => Math.max(0, value - 1));
+      const next = Math.max(0, remainingRef.current - 1);
+      remainingRef.current = next;
+      setRemaining(next);
+      if (next === 0 && !fired) {
+        fired = true;
+        onCountdownEndRef.current();
+      }
     }, 1000);
     return () => clearInterval(interval);
   }, [autoplay]);
-
-  useEffect(() => {
-    if (autoplay && remaining === 0) onCountdownEnd();
-  }, [autoplay, remaining, onCountdownEnd]);
 
   return (
     <div className="absolute inset-0 z-30 flex items-center justify-center bg-black/80 p-4">
@@ -71,7 +84,7 @@ export const NextUpCard = memo(function NextUpCard({
           <p className="text-label-md uppercase tracking-wider text-accent-sea-glass">{strings.player.upNext}</p>
           <h3 className="mt-1 text-headline-md font-headline-md text-on-surface">{title}</h3>
           <p className="mt-1 text-body-md text-on-surface-variant">
-            {episodeLabel} · {episodeName}
+            {strings.player.episodeMeta(episodeLabel, episodeName)}
           </p>
           <p className="mt-1 text-label-md text-on-surface-variant">{strings.player.durationMinutes(durationMinutes)}</p>
           <div className="mt-4 flex items-center justify-between gap-3">

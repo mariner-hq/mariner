@@ -10,55 +10,44 @@ import { strings } from "@/lib/strings";
 type ItemResponse = components["schemas"]["ItemResponse"];
 
 export interface DownloadDialogProps {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  item: ItemResponse | null;
+  /** The target item — required, so the dialog can never render title-less
+   *  (ADR-036: no `open`+`null` combination; the parent mounts it per item). */
+  item: ItemResponse;
+  onClose: () => void;
   qualities: { value: string; size: string }[];
   devices: string[];
   onStarted?: () => void;
 }
 
-/** Download dialog — quality + device, then starts the cache job (14). */
-export function DownloadDialog({ open, onOpenChange, item, qualities, devices, onStarted }: DownloadDialogProps) {
+/** Download dialog — quality + device, then starts the cache job (14). The
+ *  parent mounts it conditionally per item, so selections reset on remount. */
+export function DownloadDialog({ item, onClose, qualities, devices, onStarted }: DownloadDialogProps) {
   const [quality, setQuality] = useState("720p");
   // Stable id for local playback — never a localized string, so the value
   // can't change meaning under i18n.
   const [device, setDevice] = useState(BROWSER_DEVICE_ID);
   const [started, setStarted] = useState(false);
 
-  // Reset the selections when the dialog targets a different item — the
-  // dialog is a single reused instance across the grid.
-  useEffect(() => {
-    setQuality("720p");
-    setDevice(BROWSER_DEVICE_ID);
-  }, [item?.id]);
-
   // Latest-callback ref so the completion timer below never depends on the
-  // caller's inline onOpenChange identity.
-  const onOpenChangeRef = useRef(onOpenChange);
+  // caller's inline onClose identity.
+  const onCloseRef = useRef(onClose);
   useEffect(() => {
-    onOpenChangeRef.current = onOpenChange;
+    onCloseRef.current = onClose;
   });
-
-  // Reset the "downloading…" state whenever the dialog closes so a reopen
-  // after an early dismiss doesn't start in a stuck state.
-  useEffect(() => {
-    if (!open) setStarted(false);
-  }, [open]);
 
   // Effect-owned timer: clears on unmount and when `started` flips back.
   useEffect(() => {
     if (!started) return;
     const timeout = window.setTimeout(() => {
       setStarted(false);
-      onOpenChangeRef.current(false);
+      onCloseRef.current();
     }, 1_400);
     return () => window.clearTimeout(timeout);
   }, [started]);
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange} title={strings.downloads.dialogTitle}>
-      {item && <p className="text-sm font-medium text-on-surface">{item.title}</p>}
+    <Dialog open onOpenChange={(open) => { if (!open) onClose(); }} title={strings.downloads.dialogTitle}>
+      <p className="text-sm font-medium text-on-surface">{item.title}</p>
       <p className="mt-1 text-xs text-on-surface-variant">{strings.downloads.dialogBody}</p>
 
       <div className="mt-5 space-y-4">

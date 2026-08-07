@@ -8,7 +8,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
 } from "react";
-import { usePopover } from "@/hooks/use-popover";
+import { usePopover } from "@/lib/use-popover";
 import { nextFocusableAfter } from "@/lib/focus";
 import { cn } from "@/lib/utils";
 
@@ -42,12 +42,17 @@ export function DropdownMenu({ trigger, children, label, align = "right", classN
   // parent re-renders (e.g. the shell top bar).
   const contextValue = useMemo(() => ({ close }), [close]);
 
+  // The element to focus after Tab-close, snapshotted once per open — scanning
+  // the whole document on every Tab press is wasteful, and the document does
+  // not change while the menu is open.
+  const nextFocusableRef = useRef<HTMLElement | null>(null);
   useEffect(() => {
     if (!open) return;
+    nextFocusableRef.current = nextFocusableAfter(rootRef.current);
     // Once the menu renders, move focus to the first item so keyboard
     // navigation starts from inside the menu.
     menuRef.current?.querySelector<HTMLElement>(MENU_ITEM_SELECTOR)?.focus();
-  }, [open]);
+  }, [open, rootRef]);
 
   function onMenuKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
     const items = Array.from(menuRef.current?.querySelectorAll<HTMLElement>(MENU_ITEM_SELECTOR) ?? []);
@@ -76,7 +81,7 @@ export function DropdownMenu({ trigger, children, label, align = "right", classN
         // preventDefault: without it the browser would start tabbing from the
         // (now removed) menu item and jump to the first element in the document.
         event.preventDefault();
-        const next = nextFocusableAfter(rootRef.current);
+        const next = nextFocusableRef.current;
         setOpen(false);
         (next ?? triggerRef.current)?.focus();
         break;

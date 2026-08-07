@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 
 export interface PinInputProps {
@@ -10,9 +10,13 @@ export interface PinInputProps {
   autoFocus?: boolean;
 }
 
-/** PIN entry — large centered dots, error + lockout states (§9). */
+/** PIN entry — large centered dots, error + lockout states (§9). The visible
+ *  button is the single tab stop; the real input stays sr-only but is removed
+ *  from the tab order (tabIndex={-1}) so keyboard users get one control with
+ *  a visible focus ring, not two stops and an invisible one. */
 export function PinInput({ length = 6, value, onChange, label, error, autoFocus }: PinInputProps) {
   const inputRef = useRef<HTMLInputElement>(null);
+  const [focused, setFocused] = useState(false);
   // Clamp in render too — a parent can pass an over-long value that bypasses
   // onChange (initial state), which would otherwise overflow the dots.
   const normalized = value.slice(0, length);
@@ -23,11 +27,13 @@ export function PinInput({ length = 6, value, onChange, label, error, autoFocus 
       <button
         type="button"
         aria-label={label}
+        aria-invalid={error || undefined}
         className={cn(
           "flex justify-center gap-2 rounded-xl border p-4 focus-visible:outline-none",
           error
             ? "border-error bg-error-container/30"
             : "border-outline-variant bg-surface-container focus-visible:border-accent-sea-glass",
+          focused && !error && "border-accent-sea-glass",
         )}
         onClick={() => inputRef.current?.focus()}
       >
@@ -51,8 +57,11 @@ export function PinInput({ length = 6, value, onChange, label, error, autoFocus 
         type="password"
         inputMode="numeric"
         autoFocus={autoFocus}
+        tabIndex={-1}
         value={normalized}
         onChange={(event) => onChange(event.target.value.replace(/\D/g, "").slice(0, length))}
+        onFocus={() => setFocused(true)}
+        onBlur={() => setFocused(false)}
         className="sr-only"
         aria-label={label}
         aria-invalid={error || undefined}

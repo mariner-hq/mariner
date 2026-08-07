@@ -30,15 +30,14 @@ export function LibraryPage() {
   // `?? default` guards against routers that don't validate the params (tests).
   const search = useSearch({ from: "/auth-guard/shell/library" });
   const library = search.library;
-  const sort: SortMode = search.sort ?? "recent";
-  const view: "grid" | "list" = search.view ?? "grid";
+  // validateSearch guarantees sort/view (the test harness mirrors it).
+  const sort: SortMode = search.sort;
+  const view: "grid" | "list" = search.view;
   const [downloadItem, setDownloadItem] = useState<ItemResponse | null>(null);
   // Stable so DownloadDialog's completion timer doesn't restart on re-render.
-  const closeDownloadDialog = useCallback((open: boolean) => {
-    if (!open) setDownloadItem(null);
-  }, []);
+  const closeDownloadDialog = useCallback(() => setDownloadItem(null), []);
 
-  const { data: libraries } = useLibraries();
+  const { data: libraries = [] } = useLibraries();
   const { data: libraryData } = useLibrary(library);
   const current = libraryData ?? libraries[0];
   const { data: items } = useItemsForLibrary(current.id, sort);
@@ -190,13 +189,15 @@ export function LibraryPage() {
         </ul>
       )}
 
-      <DownloadDialog
-        open={downloadItem !== null}
-        onOpenChange={closeDownloadDialog}
-        item={downloadItem}
-        qualities={downloadOptions?.qualities ?? []}
-        devices={downloadOptions?.devices ?? []}
-      />
+      {downloadItem && (
+        <DownloadDialog
+          key={downloadItem.id}
+          item={downloadItem}
+          onClose={closeDownloadDialog}
+          qualities={downloadOptions.qualities}
+          devices={downloadOptions.devices}
+        />
+      )}
     </div>
   );
 }

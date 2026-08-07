@@ -67,6 +67,9 @@ export const CastDialog = memo(function CastDialog({
           {devices.map((device) => {
             const Icon = KIND_ICON[device.kind];
             const selected = device.id === activeDeviceId;
+            // A device is "playing" when it's this session's target OR when it
+            // is already streaming on another client (status from the server).
+            const playing = selected || device.status === "playing";
             return (
               <li key={device.id}>
                 <button
@@ -79,8 +82,8 @@ export const CastDialog = memo(function CastDialog({
                 >
                   <Icon className="h-5 w-5 text-on-surface-variant" aria-hidden="true" />
                   <span className="flex-1 text-sm text-on-surface">{device.name}</span>
-                  <Badge variant={selected ? "accent" : "muted"}>
-                    {selected ? strings.player.playing : strings.player.readyToCast}
+                  <Badge variant={playing ? "accent" : "muted"}>
+                    {playing ? strings.player.playing : strings.player.readyToCast}
                   </Badge>
                 </button>
               </li>

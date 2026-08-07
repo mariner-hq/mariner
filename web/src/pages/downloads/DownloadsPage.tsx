@@ -17,7 +17,10 @@ const STATUS_LABEL = {
 
 /** Downloads manager — offline cache with progress + actions (14). */
 export function DownloadsPage() {
-  const { data: downloads } = useDownloads();
+  const { data: downloads = [] } = useDownloads();
+  // Editable-draft copy of the (mock) server rows: local pause/resume/cancel
+  // mutations live here until the API swap routes them through the cache
+  // (ADR-038: this copy intentionally represents the in-progress edits).
   const [state, setState] = useState(downloads);
   const [toast, setToast] = useState<string | null>(null);
 
@@ -30,15 +33,11 @@ export function DownloadsPage() {
   }, [toast]);
 
   function update(id: string, patch: Partial<MockDownload>) {
-    setState((current) =>
-      current.map((entry) => {
-        if (entry.id !== id) return entry;
-        const next = { ...entry, ...patch };
-        // Reads the patched entry (not the pre-update render snapshot).
-        if (next.status === "done" && entry.status !== "done") setToast(strings.downloads.complete);
-        return next;
-      }),
-    );
+    // Toast decision reads the render snapshot — never call setState inside a
+    // state updater (StrictMode double-invokes them; updaters must be pure).
+    const entry = state.find((item) => item.id === id);
+    setState((current) => current.map((item) => (item.id === id ? { ...item, ...patch } : item)));
+    if (entry && patch.status === "done" && entry.status !== "done") setToast(strings.downloads.complete);
   }
 
   return (
@@ -65,13 +64,8 @@ export function DownloadsPage() {
                 <div className="min-w-0">
                   <p className="truncate font-medium text-on-surface">{download.title}</p>
                   <p className="mt-0.5 text-label-md text-on-surface-variant">
-                    {download.quality} · {formatBytes(download.sizeBytes)}
-                    {download.expiresAt && (
-                      <>
-                        {" · "}
-                        {strings.downloads.expires} {formatDate(download.expiresAt)}
-                      </>
-                    )}
+                    {strings.downloads.metaLine(download.quality, formatBytes(download.sizeBytes))}
+                    {download.expiresAt && strings.downloads.expiresOn(formatDate(download.expiresAt))}
                   </p>
                 </div>
                 <div className="flex shrink-0 items-center gap-2">

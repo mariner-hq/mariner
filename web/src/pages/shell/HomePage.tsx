@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { MediaRow } from "@/components/media/media-row";
 import { PresenceStrip } from "@/components/shell/presence-strip";
@@ -25,30 +25,29 @@ function readTourDone(): boolean {
 
 export function HomePage() {
   const { data: user } = useCurrentUser();
-  const { data: continueWatching } = useContinueWatching();
-  const { data: latestAdditions } = useLatestAdditions();
-  const { data: presence } = usePresence();
-  const { data: progress } = useProgressMap();
-  const { data: favorites } = useFavorites();
+  // `?? []` guards: mock hooks always provide initialData today; these defaults
+  // are the swap insurance (ADR-047) so no row crashes on undefined data.
+  const { data: continueWatching = [] } = useContinueWatching();
+  const { data: latestAdditions = [] } = useLatestAdditions();
+  const { data: presence = [] } = usePresence();
+  const { data: progress = {} } = useProgressMap();
+  const { data: favorites = [] } = useFavorites();
   const navigate = useNavigate();
   const [showTour, setShowTour] = useState(() => !readTourDone());
   const name = user?.display_name ?? user?.username ?? strings.shell.fallbackName;
 
-  const goToItem = useCallback(
-    (id: string) => {
-      void navigate({ to: "/item/$id", params: { id } });
-    },
-    [navigate],
-  );
+  function goToItem(id: string) {
+    void navigate({ to: "/item/$id", params: { id } });
+  }
 
-  const dismissTour = useCallback(() => {
+  function dismissTour() {
     try {
       window.localStorage.setItem(TOUR_DONE_KEY, "done");
     } catch {
       // Storage unavailable — the tour simply shows again next visit.
     }
     setShowTour(false);
-  }, []);
+  }
 
   if (latestAdditions.length === 0) {
     return (

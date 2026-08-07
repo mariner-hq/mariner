@@ -22,6 +22,7 @@ function renderSearchPage(initialPath: string) {
     path: "/search",
     validateSearch: (search: Record<string, unknown>) => ({
       q: typeof search.q === "string" ? search.q : "",
+      filter: search.filter === "movie" || search.filter === "tv" || search.filter === "music" ? search.filter : "all",
     }),
     component: SearchPage,
   });

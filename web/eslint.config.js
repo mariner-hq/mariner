@@ -45,14 +45,25 @@ export default tseslint.config(
       "@typescript-eslint/no-floating-promises": "error",
       "@typescript-eslint/no-misused-promises": "error",
 
-      // Allow openapi-fetch's discriminated error-union pattern
-      "@typescript-eslint/no-unnecessary-condition": "off",
+      // Allow openapi-fetch's discriminated error-union pattern — scoped to
+      // the client-consuming files instead of the whole repo.
+      "@typescript-eslint/no-unnecessary-condition": "error",
 
       // Underscore-prefixed args/vars are intentionally unused
       "@typescript-eslint/no-unused-vars": [
         "error",
         { argsIgnorePattern: "^_", varsIgnorePattern: "^_" },
       ],
+    },
+  },
+  {
+    // openapi-fetch returns `{ data?, error? }` — TypeScript can't express
+    // the mutual exclusion, so no-unnecessary-condition flags the error
+    // checks in the client adapter and its consumers. Scoped to those files;
+    // the rule stays active everywhere else.
+    files: ["src/lib/**", "src/hooks/use-*.ts"],
+    rules: {
+      "@typescript-eslint/no-unnecessary-condition": "off",
     },
   },
 );

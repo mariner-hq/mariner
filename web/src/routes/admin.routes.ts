@@ -1,6 +1,7 @@
 import { createRoute } from "@tanstack/react-router";
 import { lazyPage } from "@/lib/lazy";
 import { shellRoute } from "./layout.routes";
+import { isRequestFilter, type RequestFilter } from "@/lib/constants";
 
 // Admin area (designs areas 10-12: users & parental, libraries & storage,
 // settings, webhooks, devices, shares, requests) — backend-gated (MAR-034).
@@ -127,5 +128,8 @@ export const adminSharesRoute = createRoute({
 export const adminRequestsRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: "/admin/requests",
+  validateSearch: (search: Record<string, unknown>): { filter: RequestFilter } => ({
+    filter: isRequestFilter(search.filter) ? search.filter : "all",
+  }),
   component: AdminRequestsPage,
 });

@@ -22,6 +22,26 @@ export default defineConfig({
       },
     },
   },
+  build: {
+    // Stable vendor chunks so a dependency bump re-downloads only that chunk;
+    // the entry stays small and the big libs cache long-term. Function form:
+    // object-form manualChunks can't resolve react's jsx-runtime graph and
+    // leaves react in the app chunk (verified empirically).
+    chunkSizeWarningLimit: 600,
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (!id.includes("node_modules")) return undefined;
+          // Router/query first: their paths contain "/react/" too, so the
+          // react check must not swallow them.
+          if (id.includes("@tanstack/react-router")) return "router";
+          if (id.includes("@tanstack/react-query")) return "query";
+          if (id.includes("/react/") || id.includes("react-dom") || id.includes("react/jsx")) return "react";
+          return undefined;
+        },
+      },
+    },
+  },
   test: {
     environment: "jsdom",
     setupFiles: "./src/test/setup.ts",

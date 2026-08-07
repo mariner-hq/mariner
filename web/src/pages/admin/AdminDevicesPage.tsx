@@ -19,7 +19,9 @@ const KIND_ICON: Record<MockDevice["kind"], typeof Monitor> = {
 
 /** Signed-in devices with revoke (12 device management). */
 export function AdminDevicesPage() {
-  const { data } = useDevices();
+  const { data = [] } = useDevices();
+  // Editable-draft copy of the (mock) server rows: local revoke edits live
+  // here until the API swap routes them through the cache (ADR-038).
   const [devices, setDevices] = useState<MockDevice[]>(data);
 
   return (

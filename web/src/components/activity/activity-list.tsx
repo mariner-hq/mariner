@@ -55,7 +55,7 @@ export function ActivityList({ entries, onMarkRead, showHeader = true, className
               <span className="min-w-0 flex-1">
                 <span className="flex items-center gap-2">
                   <span className="truncate text-sm font-medium text-on-surface">{entry.title}</span>
-                  {entry.unread && <span className="h-2 w-2 shrink-0 rounded-full bg-accent-sea-glass" aria-label={strings.activity.unread} />}
+                  {entry.unread && <span role="img" aria-label={strings.activity.unread} className="h-2 w-2 shrink-0 rounded-full bg-accent-sea-glass" />}
                 </span>
                 {entry.detail && <span className="mt-0.5 block text-xs text-on-surface-variant">{entry.detail}</span>}
                 <span className="mt-0.5 block text-label-md text-on-surface-variant/70">

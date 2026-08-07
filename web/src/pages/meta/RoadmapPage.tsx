@@ -4,7 +4,7 @@ import { strings } from "@/lib/strings";
 
 /** Roadmap & changelog (15). */
 export function RoadmapPage() {
-  const { data: releases } = useRoadmapReleases();
+  const { data: releases = [] } = useRoadmapReleases();
   return (
     <div className="mx-auto max-w-2xl py-4">
       <div className="mb-8 border-b border-outline-variant/30 pb-4">

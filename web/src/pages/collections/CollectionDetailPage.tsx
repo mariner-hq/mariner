@@ -46,7 +46,8 @@ export function CollectionDetailPage() {
           <p className="mt-2 text-numeral-data text-on-surface-variant">{strings.library.items(items.length)}</p>
         </div>
         <div className="flex items-center gap-3 self-start sm:self-end">
-          <span className="text-sm text-on-surface">{strings.collections.editMode}</span>
+          {/* aria-hidden: the Switch's label already carries the name. */}
+          <span aria-hidden="true" className="text-sm text-on-surface">{strings.collections.editMode}</span>
           <Switch checked={editMode} onCheckedChange={setEditMode} label={strings.collections.editMode} />
         </div>
       </div>

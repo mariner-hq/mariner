@@ -26,6 +26,9 @@ export function MockQr({ seed, className }: { seed: string; className?: string }
   };
   return (
     <svg viewBox={`0 0 ${SIZE} ${SIZE}`} className={cn("text-primary-container", className)} role="img" aria-label={strings.remote.pairingQr}>
+      {/* White field + black cells is the QR contrast contract — scanners need
+          it; the literal white is a deliberate, documented exception to the
+          token-only rule (ADR-050). */}
       <rect width={SIZE} height={SIZE} fill="white" />
       {cells.map((filled, index) => {
         const row = Math.floor(index / SIZE);

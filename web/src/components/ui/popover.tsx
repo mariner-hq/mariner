@@ -1,7 +1,7 @@
 /* eslint-disable react-refresh/only-export-components -- usePopoverClose is a
    hook consumed by popover content; it lives with the component by design. */
 import { createContext, useContext, useEffect, useMemo, useRef, type ReactNode } from "react";
-import { usePopover } from "@/hooks/use-popover";
+import { usePopover } from "@/lib/use-popover";
 import { cn } from "@/lib/utils";
 
 export interface PopoverProps {

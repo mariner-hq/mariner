@@ -34,6 +34,7 @@ export function RailLink({ to, label, icon: Icon }: { to: string; label: string;
   return (
     <Link
       to={to}
+      aria-current={active ? "page" : undefined}
       className={cn(
         "flex items-center gap-3 rounded-lg px-4 py-3 transition-all active:scale-95",
         active

@@ -1,11 +1,19 @@
 import { Layers, Sparkles } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
-import type { MockCollection } from "@/hooks/use-collections";
 import { strings } from "@/lib/strings";
 
-/** Collection grid card — icon, name, count, type badge (08). */
-export function CollectionCard({ collection, onClick }: { collection: MockCollection; onClick?: () => void }) {
-  const isSmart = collection.type === "smart";
+export interface CollectionCardProps {
+  name: string;
+  itemCount: number;
+  type: "smart" | "manual";
+  /** Required: an unclickable card must not render as a button. */
+  onClick: () => void;
+}
+
+/** Collection grid card — icon, name, count, type badge (08). Props only:
+ *  no mock/API type coupling, so the swap touches only the call site. */
+export function CollectionCard({ name, itemCount, type, onClick }: CollectionCardProps) {
+  const isSmart = type === "smart";
   return (
     <button
       type="button"
@@ -16,10 +24,8 @@ export function CollectionCard({ collection, onClick }: { collection: MockCollec
         {isSmart ? <Sparkles className="h-6 w-6" aria-hidden="true" /> : <Layers className="h-6 w-6" aria-hidden="true" />}
       </span>
       <span>
-        <span className="block font-medium text-on-surface">{collection.name}</span>
-        <span className="mt-1 block text-label-md text-on-surface-variant">
-          {strings.collections.items(collection.items.length)}
-        </span>
+        <span className="block font-medium text-on-surface">{name}</span>
+        <span className="mt-1 block text-label-md text-on-surface-variant">{strings.collections.items(itemCount)}</span>
       </span>
       <Badge variant={isSmart ? "accent" : "muted"} className="w-fit">
         {isSmart ? strings.collections.smart : strings.collections.manual}

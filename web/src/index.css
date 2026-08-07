@@ -114,6 +114,39 @@
   --text-numeral-data--font-weight: 400;
 }
 
+/* Overlay fade-then-hide (poster-card hover actions): visibility must flip
+   discretely AFTER the opacity fade so hidden controls never trap focus. One
+   named utility instead of an arbitrary value (ADR-050). */
+@utility transition-fade-hide {
+  transition-property: opacity, visibility;
+}
+
+/* Named transition-property utilities for the one-off property transitions
+   (seek-track hover grow, progress fill) — same rationale as above. */
+@utility transition-height {
+  transition-property: height;
+}
+
+@utility transition-width {
+  transition-property: width;
+}
+
+/* Runtime-percentage fills: layout rules live here (ADR-050) and components
+   only set the --fill custom property (via cssVars in lib/utils.ts). */
+.w-fill {
+  width: var(--fill);
+}
+
+.l-fill {
+  left: var(--fill);
+}
+
+/* Vertical volume slider — no stock Tailwind utility for writing-mode. */
+.volume-slider {
+  writing-mode: vertical-lr;
+  direction: rtl;
+}
+
 :root {
   /* Dark-only (v1). Values from design-system.md §3. */
   color-scheme: dark;

@@ -1,26 +1,36 @@
 import { useEffect, useState } from "react";
 import { CheckCircle2, Send } from "lucide-react";
+import { useNavigate, useSearch } from "@tanstack/react-router";
 import { AdminPageLayout } from "@/components/admin/admin-page-layout";
 import { FIELD_INPUT_CLASSES as adminInputClasses } from "@/lib/constants";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Tabs } from "@/components/ui/tabs";
+import { type RequestFilter } from "@/lib/constants";
 import { useRequests } from "@/hooks/use-admin-settings";
 import type { MockRequest } from "@/hooks/use-admin-settings";
 import { formatRelativeTime } from "@/lib/format";
 import { strings } from "@/lib/strings";
 
-type Filter = "all" | "pending" | "fulfilled";
-
-/** Request inbox + the "request something" form (13). */
+/** Request inbox + the "request something" form (13). The all/pending/
+ *  fulfilled filter lives in the URL (ADR-040) — deep-linkable and shareable. */
 export function AdminRequestsPage() {
-  const { data } = useRequests();
+  const navigate = useNavigate();
+  const search = useSearch({ from: "/auth-guard/shell/admin/requests" });
+  // validateSearch guarantees the filter (the test harness mirrors it).
+  const filter: RequestFilter = search.filter;
+  const { data = [] } = useRequests();
+  // Editable-draft copy of the (mock) server rows: local mutations live here
+  // until the API swap routes them through the cache (ADR-038).
   const [requests, setRequests] = useState<MockRequest[]>(data);
-  const [filter, setFilter] = useState<Filter>("all");
   const [title, setTitle] = useState("");
   const [url, setUrl] = useState("");
   const [note, setNote] = useState("");
   const [sent, setSent] = useState(false);
+
+  function onFilterChange(value: RequestFilter) {
+    void navigate({ to: "/admin/requests", search: { filter: value } });
+  }
 
   // Effect-owned "sent" flash — cleared on unmount and when it flips back.
   useEffect(() => {
@@ -93,7 +103,7 @@ export function AdminRequestsPage() {
         <section aria-label={strings.guest.inbox}>
           <Tabs
             value={filter}
-            onValueChange={setFilter}
+            onValueChange={onFilterChange}
             tabs={[
               { id: "all", label: strings.guest.filterAll },
               { id: "pending", label: strings.guest.filterPending },

@@ -9,7 +9,7 @@ import { strings } from "@/lib/strings";
 
 /** Admin library list — sources, types, counts, edit (11 libraries list). */
 export function AdminLibrariesPage() {
-  const { data: libraries } = useAdminLibraries();
+  const { data: libraries = [] } = useAdminLibraries();
 
   return (
     <AdminPageLayout

@@ -12,7 +12,7 @@ export interface PreviouslyOnProps {
 /** "Previously on…" recap overlay for episodes (07 previously on). */
 export function PreviouslyOn({ title, bullets, onPlay, onSkip }: PreviouslyOnProps) {
   return (
-    <div className="absolute inset-0 z-30 flex flex-col items-center justify-center gap-8 bg-overlay-scrim p-6 text-center backdrop-blur-[2px]">
+    <div className="absolute inset-0 z-30 flex flex-col items-center justify-center gap-8 bg-overlay-scrim p-6 text-center backdrop-blur-sm">
       <button
         type="button"
         aria-label={strings.player.recapSkip}
@@ -22,7 +22,7 @@ export function PreviouslyOn({ title, bullets, onPlay, onSkip }: PreviouslyOnPro
         <X className="h-5 w-5" />
       </button>
       <div>
-        <p className="text-label-md uppercase tracking-[0.2em] text-accent-sea-glass">{strings.player.previouslyOn}</p>
+        <p className="text-label-md uppercase tracking-widest text-accent-sea-glass">{strings.player.previouslyOn}</p>
         <h2 className="mt-2 text-headline-lg font-headline-lg text-on-surface">{title}</h2>
       </div>
       {/* Bullets aren't guaranteed unique — index + text keeps keys stable. */}

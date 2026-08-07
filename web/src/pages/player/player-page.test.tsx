@@ -31,7 +31,8 @@ describe("PlayerPage", () => {
   it("renders the episode title and the resume prompt", async () => {
     renderPlayerPage();
 
-    expect(await screen.findByText("Example Title • S3:E4 Reload")).toBeInTheDocument();
+    // The episode title appears twice: the top bar h1 and the recap overlay h2.
+    expect((await screen.findAllByText("Example Title • S3:E4 Reload")).length).toBeGreaterThan(0);
     expect(await screen.findByText("Resume Playback")).toBeInTheDocument();
     expect(screen.getByText("Welcome back")).toBeInTheDocument();
   });

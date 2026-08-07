@@ -8,7 +8,7 @@ import { strings } from "@/lib/strings";
 /** Favorites/watchlist — favorited items, newest first (08). */
 export function FavoritesPage() {
   const navigate = useNavigate();
-  const { data: favorites } = useFavorites();
+  const { data: favorites = [] } = useFavorites();
 
   if (favorites.length === 0) {
     return (
@@ -16,7 +16,7 @@ export function FavoritesPage() {
         title={strings.favorites.emptyTitle}
         body={strings.favorites.emptyBody}
         action={
-          <Button variant="accent" onClick={() => void navigate({ to: "/library", search: { library: "lib-movies", sort: "recent", view: "grid" } })}>
+          <Button variant="accent" onClick={() => void navigate({ to: "/library", search: { library: "", sort: "recent", view: "grid" } })}>
             {strings.favorites.emptyAction}
           </Button>
         }
