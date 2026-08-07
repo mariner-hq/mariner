@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
-import { Sailboat } from "lucide-react";
+import { MarinerLogo } from "@/components/mariner-logo/logo";
 import { WavePattern } from "@/components/wave-pattern";
 import { strings } from "@/lib/strings";
 
@@ -39,7 +39,7 @@ export function ErrorLayout({
 export function ErrorBrand() {
   return (
     <span className="flex items-center gap-2 text-headline-md font-headline-md text-accent-sea-glass">
-      <Sailboat className="h-6 w-6" aria-hidden="true" />
+      <MarinerLogo size={28} aria-hidden="true" />
       {strings.brand.name}
     </span>
   );

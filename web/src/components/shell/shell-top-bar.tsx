@@ -6,11 +6,11 @@ import {
   Bell,
   LogOut,
   Maximize2,
-  Sailboat,
   Search,
   Settings,
 } from "lucide-react";
 import { ActivityList } from "@/components/activity/activity-list";
+import { MarinerLogo } from "@/components/mariner-logo/logo";
 import { Avatar } from "@/components/ui/avatar";
 import { DropdownMenu, DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { Popover, usePopoverClose } from "@/components/ui/popover";
@@ -68,7 +68,7 @@ export const ShellTopBar = memo(function ShellTopBar({
   return (
     <header className="fixed left-0 top-0 z-50 flex h-16 w-full items-center justify-between border-b border-outline-variant bg-surface px-gutter-mobile transition-all duration-300 md:px-gutter-desktop lg:pl-64">
       <Link to="/" className="flex items-center gap-2 lg:hidden">
-        <Sailboat className="h-6 w-6 text-accent-sea-glass" aria-hidden="true" />
+        <MarinerLogo size={28} aria-hidden="true" />
         <span className="text-headline-md font-headline-md font-bold text-accent-sea-glass">
           {strings.brand.name}
         </span>

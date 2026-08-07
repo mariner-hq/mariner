@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
-import { Barcode, Plus, Sailboat, X } from "lucide-react";
+import { Barcode, Plus, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { MarinerLogo } from "@/components/mariner-logo/logo";
 import { WavePattern } from "@/components/wave-pattern";
 import { useGuestRequestItem } from "@/hooks/use-guest";
 import { strings } from "@/lib/strings";
@@ -19,7 +20,7 @@ export function GuestRequestPage() {
       </div>
       <header className="relative z-10 flex items-center justify-between px-gutter-mobile py-4">
         <span className="flex items-center gap-2 text-headline-md font-headline-md text-accent-sea-glass">
-          <Sailboat className="h-5 w-5" aria-hidden="true" />
+          <MarinerLogo size={28} aria-hidden="true" />
           {strings.brand.name}
         </span>
         <button
