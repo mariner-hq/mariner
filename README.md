@@ -1,10 +1,8 @@
-<center>
+<p align="center">
+  <img src="web/src/components/mariner-logo/logo.svg" alt="Mariner Logo" width="400" />
+</p>
 
-![](web/src/components/mariner-logo/logo.svg)
-
-## Your media. Your server. Your rules, forever.
-
-</center>
+<h2 align="center">Your media. Your server. Your rules, forever.</h2>
 
 
 I named this project after two things: the woman who raised me, and the
