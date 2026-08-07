@@ -24,4 +24,10 @@ pub enum ServiceError {
     /// An enrichment pipeline error.
     #[error(transparent)]
     Enrichment(#[from] crate::services::enrichment::EnrichmentError),
+
+    /// An OIDC provider-discovery failure (IdP unreachable or not an OIDC
+    /// issuer). Treated as transient at startup — the caller may disable SSO
+    /// and continue rather than fail the whole process.
+    #[error("OIDC discovery failed: {0}")]
+    OidcDiscovery(String),
 }

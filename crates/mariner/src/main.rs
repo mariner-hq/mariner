@@ -11,7 +11,8 @@ use mariner_core::event_subscribers::{
 };
 use mariner_core::events::EventBus;
 use mariner_core::services::{
-    ActivityFeedService, DownloadService, EnrichmentService, TrickplayService, WebhookService,
+    ActivityFeedService, DownloadService, EnrichmentService, OidcService, ServiceError,
+    TrickplayService, WebhookService,
 };
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -116,6 +117,26 @@ async fn main() {
 
     if let Some(svc) = trickplay {
         state = state.with_trickplay(svc);
+    }
+
+    // Wire OIDC single sign-on (MAR-037) when configured. from_config returns
+    // None when issuer_url is unset, so existing installs are unaffected.
+    // Permanent misconfiguration (invalid issuer URL, missing client_id) fails
+    // fast here; a transient discovery failure (IdP unreachable at boot) only
+    // disables SSO — it must not take down local media serving.
+    match OidcService::from_config(pool.clone(), &config.oidc).await {
+        Ok(Some(svc)) => {
+            tracing::info!(issuer = ?config.oidc.issuer_url, "OIDC SSO enabled");
+            state = state.with_oidc(svc);
+        }
+        Ok(None) => {}
+        Err(ServiceError::OidcDiscovery(msg)) => {
+            tracing::warn!("OIDC disabled — provider discovery failed: {msg}");
+        }
+        Err(e) => {
+            tracing::error!("OIDC setup failed: {e}");
+            std::process::exit(1);
+        }
     }
 
     // Wire download service with configured cache dir + TTL (MAR-046).

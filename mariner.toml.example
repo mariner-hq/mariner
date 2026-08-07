@@ -185,6 +185,7 @@ session_expiry_hours = 72
 # OpenID Connect single sign-on. Uncomment and fill in to enable.
 # When issuer_url is set, GET /api/v1/auth/oidc/login redirects to
 # the provider and the callback endpoint creates a Mariner session.
+# client_id is required when issuer_url is set (startup fails without it).
 # Default: none (OIDC disabled)
 # Environment variables: MARINER_OIDC__ISSUER_URL, MARINER_OIDC__CLIENT_ID,
 #   MARINER_OIDC__CLIENT_SECRET, MARINER_OIDC__REDIRECT_URI,

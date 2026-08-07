@@ -508,6 +508,7 @@ pub struct OidcConfig {
     pub issuer_url: Option<String>,
 
     /// OAuth 2.0 client ID — obtained when registering Mariner with the IdP.
+    /// Required when `issuer_url` is set.
     /// Environment variable: MARINER_OIDC__CLIENT_ID
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client_id: Option<String>,
