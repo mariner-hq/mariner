@@ -7,6 +7,17 @@
 export const MEDIA_TYPES = ["movie", "tv", "music"] as const;
 export type MediaType = (typeof MEDIA_TYPES)[number];
 
+/** Media filter vocabulary (search etc.): "all" plus the media types. One
+ *  definition so the URL validator, the hooks, and the page toolbar can never
+ *  drift (mirrors the SORT_MODES pattern). */
+export type MediaFilter = "all" | MediaType;
+
+/** Narrow an unknown URL-search value to a media filter (ADR-057: search
+ *  params are validated at the boundary, not trusted). */
+export function isMediaFilter(value: unknown): value is MediaFilter {
+  return value === "all" || MEDIA_TYPES.some((type) => type === value);
+}
+
 /** Library sort modes — the URL-validated vocabulary shared by the route's
  *  validateSearch, the hook comparators, and the page toolbar. One definition
  *  so the set can never drift between those three call sites. */
@@ -15,10 +26,19 @@ export type SortMode = (typeof SORT_MODES)[number];
 
 /** Poster aspect ratios per media type (design-system.md §5). */
 export const POSTER_ASPECTS: Record<MediaType, string> = {
-  movie: "aspect-[2/3]",
+  movie: "aspect-2/3",
   tv: "aspect-video",
   music: "aspect-square",
 };
+
+/** Poster aspect for a media item, derived from its TV/music markers
+ *  (season_id / album_id) so no library lookup — and no fixture library ids —
+ *  is needed. Falls back to the movie (2:3) aspect. */
+export function itemPosterAspect(item: { season_id?: string | null; album_id?: string | null }): string {
+  if (item.season_id) return POSTER_ASPECTS.tv;
+  if (item.album_id) return POSTER_ASPECTS.music;
+  return POSTER_ASPECTS.movie;
+}
 
 /** Content ratings recognized by the backend (UpdateUserRequest doc). */
 export const CONTENT_RATINGS = [
@@ -35,12 +55,6 @@ export const CONTENT_RATINGS = [
   "TV-MA",
 ] as const;
 
-/** Breakpoints used by the responsive grid (design-system.md §11). */
-export const BREAKPOINTS = {
-  mobile: 768,
-  tablet: 1280,
-} as const;
-
 /** Dummy-art seed prefix — deterministic picsum URLs for the scaffolding run. */
 export const ART_BASE_URL = "https://picsum.photos/seed";
 
@@ -48,6 +62,16 @@ export const ART_BASE_URL = "https://picsum.photos/seed";
  *  Shared by use-player's initial state, the cast dialog, and the download
  *  dialog so "This Browser" can't drift between them. */
 export const BROWSER_DEVICE_ID = "dev-browser";
+
+/** Request-inbox filter vocabulary — URL-validated on the requests route and
+ *  consumed by the page's Tabs (ADR-040: filters live in the URL). */
+export const REQUEST_FILTERS = ["all", "pending", "fulfilled"] as const;
+export type RequestFilter = (typeof REQUEST_FILTERS)[number];
+
+/** Narrow an unknown URL-search value to a request filter (ADR-057). */
+export function isRequestFilter(value: unknown): value is RequestFilter {
+  return typeof value === "string" && REQUEST_FILTERS.some((filter) => filter === value);
+}
 
 /** Shared input/select/textarea styling — one definition for every form in
  *  the app (ADR-033: token utilities + cn() only). */

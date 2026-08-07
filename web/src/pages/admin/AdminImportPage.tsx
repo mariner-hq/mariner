@@ -57,8 +57,8 @@ export function AdminImportPage() {
           const label = STEP_LABELS[id];
           const active = index === stepIndex;
           const complete = index < stepIndex;
-          return (
-            <li key={id} className="flex items-center gap-2">
+          const stepContent = (
+            <>
               <span
                 className={cn(
                   "flex h-7 w-7 items-center justify-center rounded-full text-xs font-semibold",
@@ -68,6 +68,19 @@ export function AdminImportPage() {
                 {complete ? <Check className="h-4 w-4" aria-hidden="true" /> : index + 1}
               </span>
               <span className={cn("text-sm", active ? "text-on-surface" : "text-on-surface-variant")}>{label}</span>
+            </>
+          );
+          return (
+            <li key={id} className="flex items-center gap-2">
+              {complete ? (
+                <button type="button" onClick={() => setStep(id)} className="flex items-center gap-2" aria-current="step">
+                  {stepContent}
+                </button>
+              ) : (
+                <span className="flex items-center gap-2" aria-current={active ? "step" : undefined}>
+                  {stepContent}
+                </span>
+              )}
               {index < STEPS.length - 1 && <span className="mx-1 h-px w-8 bg-outline-variant" aria-hidden="true" />}
             </li>
           );
@@ -96,7 +109,13 @@ export function AdminImportPage() {
             <label htmlFor="server-url" className="block text-label-md uppercase tracking-wider text-on-surface-variant">
               {strings.admin.import.serverUrl}
             </label>
-            <input id="server-url" value={serverUrl} onChange={(event) => setServerUrl(event.target.value)} className={adminInputClasses} />
+            <input
+              id="server-url"
+              value={serverUrl}
+              onChange={(event) => setServerUrl(event.target.value)}
+              disabled={connecting}
+              className={cn(adminInputClasses, "disabled:opacity-50")}
+            />
             <Button variant="accent" className="w-full gap-2" onClick={() => setConnecting(true)} disabled={connecting || !serverUrl.trim()}>
               {connecting ? (
                 <>
@@ -122,7 +141,7 @@ export function AdminImportPage() {
                   <span className="text-on-surface-variant">{field}</span>
                   <span className="flex items-center gap-2 text-on-surface">
                     <Check className="h-4 w-4 text-accent-sea-glass" aria-hidden="true" />
-                    <span aria-hidden="true">→</span>
+                    {strings.admin.import.mappingArrow}
                     {field}
                   </span>
                 </li>

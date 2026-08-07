@@ -18,7 +18,9 @@ type UserResponse = components["schemas"]["UserResponse"];
 
 /** Admin user list — roles, limits, edit/delete (10 users list). */
 export function AdminUsersPage() {
-  const { data } = useAdminUsers();
+  const { data = [] } = useAdminUsers();
+  // Editable-draft copy of the (mock) server rows: local add/delete edits
+  // live here until the API swap routes them through the cache (ADR-038).
   const [users, setUsers] = useState<UserResponse[]>(data);
   const [addOpen, setAddOpen] = useState(false);
   const [username, setUsername] = useState("");

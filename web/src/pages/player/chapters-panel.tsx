@@ -1,5 +1,6 @@
-import { memo } from "react";
+import { memo, useRef } from "react";
 import { X } from "lucide-react";
+import { useModalFocus } from "@/hooks/use-modal-focus";
 import type { PlayerChapter } from "@/hooks/use-player";
 import { TRICKPLAY_INTERVAL_SECONDS, trickplayFrameUrl } from "@/lib/art";
 import { ArtImage } from "@/components/ui/art-image";
@@ -18,10 +19,19 @@ export interface ChaptersPanelProps {
 
 /** Chapter jump list — thumbnail + time per chapter (07 chapter list). */
 export const ChaptersPanel = memo(function ChaptersPanel({ open, onClose, chapters, previewSeed, activeChapterId, onSelect }: ChaptersPanelProps) {
+  const panelRef = useRef<HTMLDivElement>(null);
+  useModalFocus(open, panelRef, onClose);
+
   if (!open) return null;
 
   return (
-    <div className="fixed inset-y-0 right-0 z-40 flex w-96 max-w-full flex-col border-l border-outline-variant bg-surface-container-high shadow-2xl">
+    <div
+      ref={panelRef}
+      role="dialog"
+      aria-label={strings.player.chapters}
+      tabIndex={-1}
+      className="fixed inset-y-0 right-0 z-40 flex w-96 max-w-full flex-col border-l border-outline-variant bg-surface-container-high shadow-2xl focus:outline-none"
+    >
       <div className="flex items-center justify-between border-b border-outline-variant/40 px-4 py-3">
         <h2 className="text-headline-md font-headline-md text-on-surface">{strings.player.chapters}</h2>
         <button

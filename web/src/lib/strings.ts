@@ -178,6 +178,8 @@ export const strings = {
     seek: "Seek",
     durationMinutes: (minutes: number) => `${minutes} min`,
     episodeTitle: (title: string, episodeLabel: string) => `${title} • ${episodeLabel}`,
+    episodeMeta: (label: string, name: string) => `${label} · ${name}`,
+    timeRange: (position: string, duration: string) => `${position} / ${duration}`,
   },
   collections: {
     title: "Collections",
@@ -225,11 +227,13 @@ export const strings = {
     emptyTitle: "Nothing happening yet",
     emptyBody: "Playback, scans, and server events will appear here.",
     unread: "Unread",
+    unreadCount: (n: number) => `Activity (${n} unread)`,
   },
   presence: {
     watchingNow: "Watching now",
     online: "Online",
     offline: "Offline",
+    activityLine: (name: string, activity: string) => `${name} — ${activity}`,
   },
   itemActions: {
     play: "Play",
@@ -338,8 +342,8 @@ export const strings = {
       title: "Scan & schedule",
       runNow: "Scan now",
       scanning: "Scanning Library",
-      located: (n: number) => `Located ${n} new items`,
-      processed: (done: number, total: number) => `Reading ${done} of ${total}…`,
+      summary: (located: number, done: number, total: number) =>
+        `Located ${located} new items · Reading ${done} of ${total}…`,
       steps: {
         find: "Finding files…",
         extract: "Extracting media info",
@@ -416,6 +420,7 @@ export const strings = {
       fieldYear: "Year",
       fieldPoster: "Poster",
       fieldOverview: "Overview",
+      mappingArrow: "→",
     },
     shares: {
       expiryHours: (n: number) => `${n}h`,
@@ -553,7 +558,10 @@ export const strings = {
     pauseItem: (title: string) => `Pause ${title}`,
     resumeItem: (title: string) => `Resume ${title}`,
     cancelItem: (title: string) => `Cancel ${title}`,
-    expires: "Expires",
+    // Leading separator: the row is `metaLine(...)` + `expiresOn(...)` — one
+    // interpolated string so the `·` never hardcodes a literal in JSX (ADR-051).
+    expiresOn: (date: string) => ` · Expires ${date}`,
+    metaLine: (quality: string, size: string) => `${quality} · ${size}`,
     complete: "Download complete",
     emptyTitle: "No downloads yet",
     emptyBody: "Downloads you start will appear here.",
@@ -581,6 +589,7 @@ export const strings = {
     doneBody: "Your library is ready — start browsing.",
     folderPlaceholder: "/mnt/media",
     itemsCount: (n: number) => `${n} items`,
+    folderMeta: (type: string, bytes: string, items: string) => `${type} · ${bytes} · ${items}`,
   },
   support: {
     title: "Community Support",

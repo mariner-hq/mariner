@@ -21,7 +21,9 @@ function renderLibraryPage(initialPath = "/library") {
     getParentRoute: () => shellRoute,
     path: "/library",
     validateSearch: (search: Record<string, unknown>) => ({
-      library: typeof search.library === "string" ? search.library : "lib-movies",
+      library: typeof search.library === "string" ? search.library : "",
+      sort: search.sort === "recent" || search.sort === "title" || search.sort === "year" ? search.sort : "recent",
+      view: search.view === "list" ? "list" : "grid",
     }),
     component: LibraryPage,
   });

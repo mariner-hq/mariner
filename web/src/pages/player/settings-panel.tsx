@@ -1,13 +1,16 @@
-import { memo, useState } from "react";
+import { memo, useRef, useState } from "react";
 import { Check, Info, X } from "lucide-react";
 import { Tabs } from "@/components/ui/tabs";
-import type { PlayerAudioTrack, PlayerQuality, PlayerSubtitleTrack } from "@/hooks/use-player";
+import { useModalFocus } from "@/hooks/use-modal-focus";
+import type { PlayerAudioTrack, PlayerQuality, PlayerSubtitleTrack, SettingsTab } from "@/hooks/use-player";
 import { cn } from "@/lib/utils";
 import { strings } from "@/lib/strings";
 
 export interface SettingsPanelProps {
   open: boolean;
   onClose: () => void;
+  /** The tab shown on open — the subtitles affordance opens here directly. */
+  initialTab: SettingsTab;
   qualities: PlayerQuality[];
   activeQuality: string;
   onQualityChange: (id: string) => void;
@@ -19,12 +22,11 @@ export interface SettingsPanelProps {
   onSubtitleChange: (id: string | null) => void;
 }
 
-type SettingsTab = "quality" | "audio" | "subtitles";
-
 /** Player settings drawer — Quality / Audio / Subtitles tabs (07). */
 export const SettingsPanel = memo(function SettingsPanel({
   open,
   onClose,
+  initialTab,
   qualities,
   activeQuality,
   onQualityChange,
@@ -35,8 +37,10 @@ export const SettingsPanel = memo(function SettingsPanel({
   activeSubtitle,
   onSubtitleChange,
 }: SettingsPanelProps) {
-  // Which tab is visible — real switching, not a decorative tab bar.
-  const [tab, setTab] = useState<SettingsTab>("quality");
+  // The drawer unmounts on close, so this always starts on the requested tab.
+  const [tab, setTab] = useState<SettingsTab>(initialTab);
+  const panelRef = useRef<HTMLDivElement>(null);
+  useModalFocus(open, panelRef, onClose);
 
   if (!open) return null;
 
@@ -44,15 +48,11 @@ export const SettingsPanel = memo(function SettingsPanel({
 
   return (
     <div
+      ref={panelRef}
       role="dialog"
       aria-label={strings.player.settings}
-      onKeyDown={(event) => {
-        if (event.key === "Escape") {
-          event.preventDefault();
-          onClose();
-        }
-      }}
-      className="fixed inset-y-0 right-0 z-40 flex w-80 max-w-full flex-col border-l border-outline-variant bg-surface-container-high shadow-2xl"
+      tabIndex={-1}
+      className="fixed inset-y-0 right-0 z-40 flex w-80 max-w-full flex-col border-l border-outline-variant bg-surface-container-high shadow-2xl focus:outline-none"
     >
       <div className="flex items-center justify-between border-b border-outline-variant/40 px-4 py-3">
         <h2 className="text-headline-md font-headline-md text-on-surface">{strings.player.settings}</h2>

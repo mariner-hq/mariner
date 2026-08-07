@@ -5,7 +5,7 @@ import { LibraryPage } from "@/pages/browse/LibraryPage";
 import { SearchPage } from "@/pages/browse/SearchPage";
 import { HomePage } from "@/pages/shell/HomePage";
 import { shellRoute } from "./layout.routes";
-import type { SortMode } from "@/lib/constants";
+import { isMediaFilter, type MediaFilter, type SortMode } from "@/lib/constants";
 
 // Browsing flows (designs areas 03-06: home, library & browse, item detail, search).
 export const homeRoute = createRoute({
@@ -18,7 +18,10 @@ export const libraryRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: "/library",
   validateSearch: (search: Record<string, unknown>): { library: string; sort: SortMode; view: "grid" | "list" } => ({
-    library: typeof search.library === "string" ? search.library : "lib-movies",
+    // Empty default = "the first library" — the page resolves libraries[0]
+    // (never a fixture id baked into the router, so the swap can't point at
+    // a library that no longer exists).
+    library: typeof search.library === "string" ? search.library : "",
     sort: search.sort === "recent" || search.sort === "title" || search.sort === "year" ? search.sort : "recent",
     view: search.view === "list" ? "list" : "grid",
   }),
@@ -34,10 +37,9 @@ export const itemRoute = createRoute({
 export const searchRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: "/search",
-  validateSearch: (search: Record<string, unknown>): { q: string; filter: "all" | "movie" | "tv" | "music" } => ({
+  validateSearch: (search: Record<string, unknown>): { q: string; filter: MediaFilter } => ({
     q: typeof search.q === "string" ? search.q : "",
-    filter:
-      search.filter === "movie" || search.filter === "tv" || search.filter === "music" ? search.filter : "all",
+    filter: isMediaFilter(search.filter) ? search.filter : "all",
   }),
   component: SearchPage,
 });

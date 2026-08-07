@@ -7,9 +7,8 @@ describe("DownloadDialog", () => {
   it("shows the item title and quality options", () => {
     render(
       <DownloadDialog
-        open={true}
-        onOpenChange={() => {}}
         item={mockItems[0]}
+        onClose={() => {}}
         qualities={[{ value: "720p", size: "1.2 GB" }]}
         devices={["Alice's iPhone"]}
       />,

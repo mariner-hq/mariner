@@ -7,6 +7,9 @@ import { BROWSER_DEVICE_ID } from "@/lib/constants";
 /** Seconds before the next-up card auto-plays. */
 export const NEXT_UP_COUNTDOWN = 10;
 
+/** The settings drawer's tabs — the subtitles affordance opens on its own tab. */
+export type SettingsTab = "quality" | "audio" | "subtitles";
+
 export type { PlayerCastDevice, PlayerChapter, PlayerAudioTrack, PlayerQuality, PlayerSubtitleTrack } from "@/lib/mock";
 
 /** Player context (mock episode). The page never imports fixtures directly —
@@ -42,6 +45,7 @@ export function usePlayer() {
   const [isFullscreen, setIsFullscreen] = useState(false);
 
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>("quality");
   const [chaptersOpen, setChaptersOpen] = useState(false);
   const [castOpen, setCastOpen] = useState(false);
   const [resumeOpen, setResumeOpen] = useState(true);
@@ -164,7 +168,14 @@ export function usePlayer() {
 
   /* Chrome toggles — stable no-arg wrappers so memoized children can pass
      them without recreating closures on every render. */
-  const openSettings = useCallback(() => setSettingsOpen(true), []);
+  const openSettings = useCallback(() => {
+    setSettingsTab("quality");
+    setSettingsOpen(true);
+  }, []);
+  const openSubtitles = useCallback(() => {
+    setSettingsTab("subtitles");
+    setSettingsOpen(true);
+  }, []);
   const closeSettings = useCallback(() => setSettingsOpen(false), []);
   const openChapters = useCallback(() => setChaptersOpen(true), []);
   const closeChapters = useCallback(() => setChaptersOpen(false), []);
@@ -192,6 +203,7 @@ export function usePlayer() {
       muted,
       isFullscreen,
       settingsOpen,
+      settingsTab,
       chaptersOpen,
       castOpen,
       resumeOpen,
@@ -215,6 +227,7 @@ export function usePlayer() {
       startPlayback,
       toggleFullscreen,
       openSettings,
+      openSubtitles,
       closeSettings,
       openChapters,
       closeChapters,

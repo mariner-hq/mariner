@@ -14,15 +14,14 @@ export interface PlayerControlsProps {
   volume: number;
   muted: boolean;
   isFullscreen: boolean;
-  /** PiP needs a real <video> element — disabled until streaming lands. */
-  pipDisabled?: boolean;
   onTogglePlay: () => void;
   onSeek: (seconds: number) => void;
   onVolumeChange: (volume: number) => void;
   onToggleMute: () => void;
   onOpenSettings: () => void;
   onOpenSubtitles: () => void;
-  onTogglePip: (() => void) | undefined;
+  /** PiP needs a real <video> element — the button renders only once wired. */
+  onTogglePip?: () => void;
   onToggleFullscreen: () => void;
   onReplay: () => void;
   onForward: () => void;
@@ -39,7 +38,6 @@ export const PlayerControls = memo(function PlayerControls({
   volume,
   muted,
   isFullscreen,
-  pipDisabled,
   onTogglePlay,
   onSeek,
   onVolumeChange,
@@ -103,15 +101,13 @@ export const PlayerControls = memo(function PlayerControls({
                 value={muted ? 0 : volume}
                 onChange={(event) => onVolumeChange(Number(event.target.value))}
                 aria-label={strings.player.volume}
-                className="h-16 w-1.5 cursor-pointer accent-accent-sea-glass [writing-mode:vertical-lr] [direction:rtl]"
+                className="volume-slider h-16 w-1.5 cursor-pointer accent-accent-sea-glass"
               />
             </div>
           </div>
 
           <div className="flex items-center gap-1 text-numeral-data text-on-surface-variant">
-            <span className="text-on-surface">{formatTime(position)}</span>
-            <span aria-hidden="true">/</span>
-            <span>{formatTime(duration)}</span>
+            <span className="text-on-surface">{strings.player.timeRange(formatTime(position), formatTime(duration))}</span>
           </div>
         </div>
 
@@ -132,16 +128,16 @@ export const PlayerControls = memo(function PlayerControls({
           >
             <Captions className="h-5 w-5" />
           </button>
-          <button
-            type="button"
-            aria-label={strings.player.pip}
-            aria-disabled={pipDisabled || undefined}
-            disabled={pipDisabled}
-            onClick={onTogglePip}
-            className="hidden rounded-full p-2 text-on-surface transition-colors hover:bg-surface-variant/50 hover:text-accent-sea-glass disabled:pointer-events-none disabled:opacity-40 md:block"
-          >
-            <PictureInPicture className="h-5 w-5" />
-          </button>
+          {onTogglePip && (
+            <button
+              type="button"
+              aria-label={strings.player.pip}
+              onClick={onTogglePip}
+              className="hidden rounded-full p-2 text-on-surface transition-colors hover:bg-surface-variant/50 hover:text-accent-sea-glass md:block"
+            >
+              <PictureInPicture className="h-5 w-5" />
+            </button>
+          )}
           <button
             type="button"
             aria-label={isFullscreen ? strings.player.exitFullscreen : strings.player.fullscreen}

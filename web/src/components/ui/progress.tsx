@@ -1,4 +1,4 @@
-import { cn } from "@/lib/utils";
+import { cn, cssVars } from "@/lib/utils";
 
 export interface ProgressProps {
   /** 0–100. */
@@ -20,12 +20,12 @@ export function Progress({ value, variant = "accent", className }: ProgressProps
     >
       <div
         className={cn(
-          "h-full rounded-full transition-[width] duration-200",
+          "w-fill h-full rounded-full transition-width duration-200",
           variant === "accent" && "bg-accent-sea-glass",
           variant === "neutral" && "bg-on-surface-variant",
           variant === "destructive" && "bg-error",
         )}
-        style={{ width: `${clamped}%` }}
+        style={cssVars({ "--fill": `${clamped}%` })}
       />
     </div>
   );

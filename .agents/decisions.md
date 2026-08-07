@@ -1225,15 +1225,20 @@ The design system is the source of truth for visual tokens.
 
 ### Rules
 
--   Use the existing Tailwind utility system and shared UI primitives.
--   Use semantic design tokens rather than hard-coded colors.
--   Do not introduce arbitrary color values when an existing token
-    represents the concept.
--   Do not introduce a second styling system for convenience.
 -   New design tokens must be added to the design system and CSS token
     layer together.
 -   Components should not depend on feature-specific styling conventions
     that duplicate the design system.
+
+Sanctioned carve-out — dynamic values no static utility can express:
+
+-   Named rules/`@utility`s in `web/src/index.css` (`transition-fade-hide`,
+    `transition-height`, `transition-width`, `.w-fill`/`.l-fill` driven by a
+    `--fill` custom property, `.volume-slider`). Components set only CSS
+    custom properties via `cssVars` (`lib/utils.ts`) — never inline layout
+    properties and never arbitrary-value utilities.
+-   Every such addition MUST also update `designs/design-system.md` in the
+    same change — a code-only carve-out is a silent workaround.
 
 Styling rules should protect consistency without preventing legitimate
 one-off design work.

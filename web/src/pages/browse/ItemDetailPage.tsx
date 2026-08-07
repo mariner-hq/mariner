@@ -17,7 +17,7 @@ type ItemResponse = components["schemas"]["ItemResponse"];
 /** Favorite toggle. Keyed by item id at the call site so the local state
  *  resets when navigation reuses this route for a different item. */
 function FavoriteButton({ item }: { item: ItemResponse }) {
-  const [favorited, setFavorited] = useState(item.favorited ?? false);
+  const [favorited, setFavorited] = useState(item.favorited);
   return (
     <Button
       variant="outline"

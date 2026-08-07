@@ -2,7 +2,7 @@ import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { getItem, itemsForLibrary, mockContinueWatching, mockItems, mockLibraries, mockProgress } from "@/lib/mock";
 import { homeKeys, itemKeys, libraryKeys } from "@/lib/query-keys";
-import type { SortMode } from "@/lib/constants";
+import type { MediaFilter, MediaType, SortMode } from "@/lib/constants";
 
 function bySort(sort: SortMode) {
   return (a: (typeof mockItems)[number], b: (typeof mockItems)[number]) => {
@@ -32,11 +32,11 @@ export function useItemsForLibrary(libraryId: string, sort: SortMode = "recent")
   });
 }
 
-function libraryIdForType(type: "movie" | "tv" | "music"): string | undefined {
+function libraryIdForType(type: MediaType): string | undefined {
   return mockLibraries.find((lib) => lib.type === type)?.id;
 }
 
-export function useSearchResults(query: string, filter: "all" | "movie" | "tv" | "music") {
+export function useSearchResults(query: string, filter: MediaFilter) {
   // One computation shared by queryFn and initialData (and memoized so typing
   // in the search box doesn't re-filter on every keystroke render).
   const results = useMemo(() => searchItems(query, filter), [query, filter]);
@@ -47,7 +47,7 @@ export function useSearchResults(query: string, filter: "all" | "movie" | "tv" |
   });
 }
 
-function searchItems(query: string, filter: "all" | "movie" | "tv" | "music") {
+function searchItems(query: string, filter: MediaFilter) {
   const trimmed = query.trim().toLowerCase();
   const libraryId = filter === "all" ? undefined : libraryIdForType(filter);
   return mockItems.filter((item) => {

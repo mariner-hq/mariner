@@ -16,7 +16,14 @@ function renderAdminRequests() {
   const rootRoute = createRootRoute({ component: Outlet });
   const authGuardRoute = createRoute({ getParentRoute: () => rootRoute, id: "auth-guard", component: Outlet });
   const shellRoute = createRoute({ getParentRoute: () => authGuardRoute, id: "shell", component: Outlet });
-  const requestsRoute = createRoute({ getParentRoute: () => shellRoute, path: "/admin/requests", component: AdminRequestsPage });
+  const requestsRoute = createRoute({
+    getParentRoute: () => shellRoute,
+    path: "/admin/requests",
+    validateSearch: (search: Record<string, unknown>) => ({
+      filter: search.filter === "pending" || search.filter === "fulfilled" ? search.filter : "all",
+    }),
+    component: AdminRequestsPage,
+  });
   const router = createRouter({
     routeTree: rootRoute.addChildren([authGuardRoute.addChildren([shellRoute.addChildren([requestsRoute])])]),
     history: createMemoryHistory({ initialEntries: ["/admin/requests"] }),

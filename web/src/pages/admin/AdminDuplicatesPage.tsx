@@ -25,7 +25,9 @@ function DuplicateItemPoster({ id }: { id: string }) {
 
 /** Duplicate detection — same-title groups with keep/remove/merge (11). */
 export function AdminDuplicatesPage() {
-  const { data: duplicates } = useDuplicates();
+  const { data: duplicates = [] } = useDuplicates();
+  // Editable-draft copy of the (mock) server rows: local keep/merge/remove
+  // edits live here until the API swap routes them through the cache (ADR-038).
   const [groups, setGroups] = useState<DuplicateGroup[]>(duplicates);
 
   // The mock resolves every action the same way; each handler stays separate

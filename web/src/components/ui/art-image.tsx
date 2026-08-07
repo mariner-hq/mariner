@@ -21,6 +21,10 @@ function ArtImageInner({
 }: ArtImageProps) {
   const [failed, setFailed] = useState(false);
 
+  // Sticky-failure tradeoff (documented, deliberate): a failed load shows the
+  // fallback for the lifetime of this `src` value. Re-attempting on viewport
+  // re-entry is a post-swap option if transient failures are observed; the
+  // keyed remount already guarantees the fallback never leaks across items.
   if (!src || failed) {
     return (
       fallback ?? (

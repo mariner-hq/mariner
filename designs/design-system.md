@@ -267,6 +267,21 @@ Rules:
   feed entries slide in with a quiet "N new" pill.
 - **`prefers-reduced-motion`** disables all of the above.
 
+### Sanctioned CSS utilities (`web/src/index.css`)
+
+Motion and dynamic-layout values that no static Tailwind utility can express
+are defined **once** in `web/src/index.css` as named rules/`@utility`s — never
+inlined as arbitrary values (`transition-[…]`, `w-[…]`) or style-object layout
+properties in components. Adding or changing one updates this file **and**
+`index.css` in the same change (ADR-050):
+
+| Utility | Purpose |
+|---|---|
+| `transition-fade-hide` | Overlay fade-then-hide: visibility flips discretely after the opacity fade so hidden controls never trap focus (poster-card hover actions) |
+| `transition-height` / `transition-width` | One-off property transitions (seek-track hover grow, progress fill) |
+| `.w-fill` / `.l-fill` | Runtime-percentage widths/lefts driven by a `--fill` custom property — components set only the CSS var (via `cssVars` in `lib/utils.ts`), never `width:`/`left:` inline (progress, seek-bar fills/thumb/tooltip) |
+| `.volume-slider` | Vertical volume slider (`writing-mode: vertical-lr`) — no stock utility exists |
+
 ---
 
 ## 9. Component inventory — the shared kit

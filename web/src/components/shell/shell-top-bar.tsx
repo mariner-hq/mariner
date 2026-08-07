@@ -61,6 +61,9 @@ export const ShellTopBar = memo(function ShellTopBar({
   // Search input state is local so keystrokes only re-render this component —
   // the rail, bottom nav, and page content stay put.
   const [query, setQuery] = useState("");
+  // Unread count feeds the trigger's accessible name — the dot is decorative
+  // (aria-hidden), the label carries the state (ADR-049: no color-only meaning).
+  const unreadCount = activity.filter((entry) => entry.unread).length;
 
   return (
     <header className="fixed left-0 top-0 z-50 flex h-16 w-full items-center justify-between border-b border-outline-variant bg-surface px-gutter-mobile transition-all duration-300 md:px-gutter-desktop lg:pl-64">
@@ -93,7 +96,7 @@ export const ShellTopBar = memo(function ShellTopBar({
 
         <div className="flex items-center gap-2">
           <Popover
-            label={strings.activity.title}
+            label={unreadCount > 0 ? strings.activity.unreadCount(unreadCount) : strings.activity.title}
             contentClassName="w-80"
             trigger={
               <span className="relative block rounded-full p-2 text-on-surface-variant transition-colors hover:bg-surface-variant hover:text-primary">

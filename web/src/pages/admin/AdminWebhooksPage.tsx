@@ -15,7 +15,9 @@ import { strings } from "@/lib/strings";
 
 /** Webhook destinations for domain events (12 webhooks manager). */
 export function AdminWebhooksPage() {
-  const { data } = useWebhooks();
+  const { data = [] } = useWebhooks();
+  // Editable-draft copy of the (mock) server rows: local add/delete edits
+  // live here until the API swap routes them through the cache (ADR-038).
   const [webhooks, setWebhooks] = useState<MockWebhook[]>(data);
   const [open, setOpen] = useState(false);
   const [url, setUrl] = useState("");

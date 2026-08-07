@@ -5,15 +5,11 @@ import { ArtImage } from "@/components/ui/art-image";
 import { Progress } from "@/components/ui/progress";
 import type { components } from "@/types/api";
 import { WavePattern } from "@/components/wave-pattern";
+import { itemPosterAspect } from "@/lib/constants";
 import { strings } from "@/lib/strings";
 import { cn } from "@/lib/utils";
 
 type ItemResponse = components["schemas"]["ItemResponse"];
-
-const ASPECT_BY_LIBRARY: Record<string, string> = {
-  "lib-tv": "aspect-video",
-  "lib-music": "aspect-square",
-};
 
 export interface PosterCardProps {
   item: ItemResponse;
@@ -47,7 +43,9 @@ export function PosterCard({
   menuContent,
   className,
 }: PosterCardProps) {
-  const aspect = ASPECT_BY_LIBRARY[item.library_id] ?? "aspect-[2/3]";
+  // Derived from the item's TV/music markers (no library lookup — survives
+  // the API swap when fixture library ids become real ones).
+  const aspect = itemPosterAspect(item);
   const metaText = meta ?? (item.year ? String(item.year) : undefined);
   // The whole-card button navigates to the detail page; the hover play button
   // starts playback — they must not share an accessible name.
@@ -76,8 +74,10 @@ export function PosterCard({
 
         {/* Hover overlay — the play affordance. visibility (not just opacity)
             gates it so hidden controls never trap tab focus or catch clicks;
-            on touch the card's tap navigates to detail (design-system.md §13). */}
-        <div className="pointer-events-none invisible absolute inset-0 flex items-center justify-center gap-3 bg-overlay-scrim opacity-0 backdrop-blur-[2px] transition-[opacity,visibility] duration-150 group-hover:visible group-hover:opacity-100 group-focus-within:visible group-focus-within:opacity-100">
+            on touch the card's tap navigates to detail (design-system.md §13).
+            transition-fade-hide (index.css) is the deliberate "fade, then
+            hide" pattern — stock utilities can't express it. */}
+        <div className="pointer-events-none invisible absolute inset-0 flex items-center justify-center gap-3 bg-overlay-scrim opacity-0 backdrop-blur-sm transition-fade-hide duration-150 group-hover:visible group-hover:opacity-100 group-focus-within:visible group-focus-within:opacity-100">
           {onPlay && (
             <button
               type="button"
@@ -96,7 +96,7 @@ export function PosterCard({
         {/* Corner actions — favorite + overflow menu. Always reachable on
             touch; hover-revealed on desktop (and while the card has focus). */}
         {(onFavorite || menuContent) && (
-          <div className="absolute right-2 top-2 flex flex-col gap-2 opacity-100 transition-[opacity,visibility] duration-150 lg:invisible lg:opacity-0 lg:group-hover:visible lg:group-hover:opacity-100 lg:group-focus-within:visible lg:group-focus-within:opacity-100">
+          <div className="absolute right-2 top-2 flex flex-col gap-2 opacity-100 transition-fade-hide duration-150 lg:invisible lg:opacity-0 lg:group-hover:visible lg:group-hover:opacity-100 lg:group-focus-within:visible lg:group-focus-within:opacity-100">
             {onFavorite && (
               <button
                 type="button"

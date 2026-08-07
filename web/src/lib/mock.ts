@@ -522,15 +522,17 @@ export const mockActivity: ActivityEntry[] = [
 /* ── Presence (area 09) ──────────────────────────────────────────────── */
 
 export interface PresenceEntry {
+  /** Stable identity — the name is display data and not guaranteed unique. */
+  id: string;
   name: string;
   seed: string;
   activity: string;
 }
 
 export const mockPresence: PresenceEntry[] = [
-  { name: "Alice", seed: "alice", activity: "Watching The Silent Void" },
-  { name: "Bob", seed: "bob", activity: "Browsing TV Shows" },
-  { name: "Charlie", seed: "charlie", activity: "In the Music library" },
+  { id: "p-alice", name: "Alice", seed: "alice", activity: "Watching The Silent Void" },
+  { id: "p-bob", name: "Bob", seed: "bob", activity: "Browsing TV Shows" },
+  { id: "p-charlie", name: "Charlie", seed: "charlie", activity: "In the Music library" },
 ];
 
 /* ── Admin: users (area 10) ───────────────────────────────────────────── */

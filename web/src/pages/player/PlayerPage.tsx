@@ -113,8 +113,12 @@ export function PlayerPage() {
       {/* Skip intro pill */}
       <SkipIntroPill visible={state.showSkipIntro && derived.showChrome} onSkip={handleSkipIntro} />
 
-      {/* Bottom controls */}
-      <div className={cn("absolute bottom-0 left-0 z-20 w-full p-gutter-desktop transition-opacity duration-300", derived.showChrome ? "opacity-100" : "pointer-events-none opacity-0")}>
+      {/* Bottom controls — inert when hidden, mirroring the top bar, so the
+          invisible seek bar and transport buttons leave the tab order. */}
+      <div
+        inert={!derived.showChrome}
+        className={cn("absolute bottom-0 left-0 z-20 w-full p-gutter-desktop transition-opacity duration-300", derived.showChrome ? "opacity-100" : "pointer-events-none opacity-0")}
+      >
         <PlayerControls
           playing={state.playing}
           position={state.position}
@@ -129,9 +133,7 @@ export function PlayerPage() {
           onVolumeChange={handleVolumeChange}
           onToggleMute={handleToggleMute}
           onOpenSettings={actions.openSettings}
-          onOpenSubtitles={actions.openSettings}
-          pipDisabled
-          onTogglePip={undefined}
+          onOpenSubtitles={actions.openSubtitles}
           onToggleFullscreen={actions.toggleFullscreen}
           onReplay={actions.onReplay}
           onForward={actions.onForward}
@@ -148,7 +150,7 @@ export function PlayerPage() {
       />
       {state.showRecap && (
         <PreviouslyOn
-          title={`${ctx.title} — ${ctx.episodeLabel}`}
+          title={strings.player.episodeTitle(ctx.title, ctx.episodeLabel)}
           bullets={ctx.recapBullets}
           onPlay={handlePlayFromStart}
           onSkip={handleRecapSkip}
@@ -177,6 +179,7 @@ export function PlayerPage() {
       <SettingsPanel
         open={state.settingsOpen}
         onClose={actions.closeSettings}
+        initialTab={state.settingsTab}
         qualities={ctx.qualities}
         activeQuality={state.quality}
         onQualityChange={actions.setQuality}

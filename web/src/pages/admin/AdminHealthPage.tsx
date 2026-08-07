@@ -10,7 +10,9 @@ import { strings } from "@/lib/strings";
 
 /** Media health check — missing/corrupt files surfaced plainly (12). */
 export function AdminHealthPage() {
-  const { data } = useHealthReport();
+  const { data = [] } = useHealthReport();
+  // Editable-draft copy of the (mock) server rows: local dismiss edits live
+  // here until the API swap routes them through the cache (ADR-038).
   const [issues, setIssues] = useState<HealthIssue[]>(data);
   const [checked, setChecked] = useState(false);
 

@@ -14,7 +14,7 @@ const DEMO_TOKEN = "demo";
 export function GuestSharePage() {
   const { token } = useParams({ from: "/share/$token" });
   const [entered, setEntered] = useState(false);
-  const { data: items } = useGuestLibraryItems();
+  const { data: items = [] } = useGuestLibraryItems();
 
   if (token !== DEMO_TOKEN) {
     return (

@@ -8,7 +8,7 @@ import { strings } from "@/lib/strings";
 /** Collections grid — curated collections + smart playlists (08). */
 export function CollectionsPage() {
   const navigate = useNavigate();
-  const { data: collections } = useCollections();
+  const { data: collections = [] } = useCollections();
 
   if (collections.length === 0) {
     return (
@@ -49,7 +49,9 @@ export function CollectionsPage() {
         {collections.map((collection) => (
           <CollectionCard
             key={collection.id}
-            collection={collection}
+            name={collection.name}
+            itemCount={collection.items.length}
+            type={collection.type}
             onClick={() => void navigate({ to: "/collections/$id", params: { id: collection.id } })}
           />
         ))}

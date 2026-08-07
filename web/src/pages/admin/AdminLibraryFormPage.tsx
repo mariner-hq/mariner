@@ -25,6 +25,10 @@ export function AdminLibraryFormPage() {
 
 function LibraryForm({ existing }: { existing: LibraryResponse | undefined }) {
   const navigate = useNavigate();
+  // Form state seeds from `existing` at mount — fine today (useLibrary's mock
+  // initialData resolves synchronously; the key below handles navigation). At
+  // the API swap, gate the form on the loaded row or re-key on its arrival,
+  // otherwise an async query would mount empty and never catch up (ADR-038).
   const [name, setName] = useState(existing?.name ?? "");
   const [type, setType] = useState(existing?.type ?? "movie");
   const [path, setPath] = useState("");

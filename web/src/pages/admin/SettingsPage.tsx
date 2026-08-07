@@ -17,7 +17,7 @@ export function SettingsPage() {
   const [tab, setTab] = useState<TabId>("general");
   const [saved, setSaved] = useState(false);
 
-  const [serverName, setServerName] = useState("Mariner");
+  const [serverName, setServerName] = useState<string>(strings.brand.name);
   const [scanOnBoot, setScanOnBoot] = useState(true);
   const [autoplayNext, setAutoplayNext] = useState(true);
   const [autoplayTrailers, setAutoplayTrailers] = useState(false);

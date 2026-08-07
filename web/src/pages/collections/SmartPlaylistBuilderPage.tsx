@@ -7,24 +7,27 @@ import { cn } from "@/lib/utils";
 import { strings } from "@/lib/strings";
 
 interface Rule {
+  id: string;
   field: string;
   operator: string;
   value: string;
 }
 
-/** The vocabulary of the rule dropdowns — the default rule rows must come from
- *  here, not literals, so they can never drift from the selectable options. */
-const DEFAULT_RULE: Rule = {
-  field: strings.collections.ruleFields[0],
-  operator: strings.collections.ruleOperators[0],
-  value: "",
-};
+/** Stable per-row ids — the rule list is add/remove by design, so index keys
+ *  would reuse DOM and misbehave on removal (ADR-053). The seed makes ids
+ *  unique across HMR (a plain counter would restart and collide). */
+const RULE_ID_SEED = Math.random().toString(36).slice(2, 8);
+let nextRuleId = 0;
+function makeRule(): Rule {
+  nextRuleId += 1;
+  return { id: `rule-${RULE_ID_SEED}-${nextRuleId}`, field: strings.collections.ruleFields[0], operator: strings.collections.ruleOperators[0], value: "" };
+}
 
 /** Smart playlist rule builder — Match all/any + rule rows (08). */
 export function SmartPlaylistBuilderPage() {
   const navigate = useNavigate();
   const [match, setMatch] = useState<"all" | "any">("all");
-  const [rules, setRules] = useState<Rule[]>([{ ...DEFAULT_RULE }]);
+  const [rules, setRules] = useState<Rule[]>([makeRule()]);
 
   function updateRule(index: number, patch: Partial<Rule>) {
     setRules((current) => current.map((rule, i) => (i === index ? { ...rule, ...patch } : rule)));
@@ -65,7 +68,7 @@ export function SmartPlaylistBuilderPage() {
 
         <div className="mt-5 space-y-3">
           {rules.map((rule, index) => (
-            <div key={index} className="flex flex-wrap items-center gap-2">
+            <div key={rule.id} className="flex flex-wrap items-center gap-2">
               <select
                 aria-label={strings.collections.ruleField(index + 1)}
                 value={rule.field}
@@ -101,7 +104,7 @@ export function SmartPlaylistBuilderPage() {
               <button
                 type="button"
                 aria-label={strings.collections.removeRule(index + 1)}
-                onClick={() => setRules((current) => current.filter((_, i) => i !== index))}
+                onClick={() => setRules((current) => current.filter((item) => item.id !== rule.id))}
                 disabled={rules.length === 1}
                 className="rounded-md p-2 text-on-surface-variant transition-colors hover:text-error disabled:opacity-40"
               >
@@ -113,7 +116,7 @@ export function SmartPlaylistBuilderPage() {
 
         <button
           type="button"
-          onClick={() => setRules((current) => [...current, { ...DEFAULT_RULE }])}
+          onClick={() => setRules((current) => [...current, makeRule()])}
           className="mt-4 flex items-center gap-2 text-sm text-accent-sea-glass transition-colors hover:text-accent-sea-glass/80"
         >
           <Plus className="h-4 w-4" aria-hidden="true" />

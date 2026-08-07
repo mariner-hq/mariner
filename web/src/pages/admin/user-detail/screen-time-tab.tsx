@@ -43,7 +43,12 @@ export function ScreenTimeTab({
             disabled={!screenEnabled}
             value={String(dailyLimit)}
             onChange={(event) => setDailyLimit(Number(event.target.value))}
-            options={[60, 120, 180, 240].map((minutes) => ({ value: String(minutes), label: strings.admin.users.hours(minutes / 60) }))}
+            options={[
+              // 0 = no limit — must be an option or a seeded 0 renders the
+              // controlled select blank (real server shape at the swap too).
+              { value: "0", label: strings.admin.users.noLimit },
+              ...[60, 120, 180, 240].map((minutes) => ({ value: String(minutes), label: strings.admin.users.hours(minutes / 60) })),
+            ]}
           />
         </div>
         <div className="flex items-end gap-3">

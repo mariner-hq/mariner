@@ -13,7 +13,7 @@ const buttonVariants = cva(
         // M3 filled (primary periwinkle). Matches the screen exports.
         default: "bg-primary text-primary-foreground hover:bg-primary/90",
         // Brand action button — the screen exports' primary CTA color.
-        accent: "bg-accent-sea-glass text-on-primary hover:bg-accent-sea-glass/90 active:scale-[0.98]",
+        accent: "bg-accent-sea-glass text-on-primary hover:bg-accent-sea-glass/90 active:scale-95",
         outline: "border border-outline-variant bg-background text-on-surface hover:bg-surface-container",
         ghost: "text-on-surface-variant hover:bg-surface-container hover:text-on-surface",
         destructive: "bg-destructive text-destructive-foreground hover:bg-destructive/90",

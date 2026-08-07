@@ -30,9 +30,18 @@ export function WelcomeTour({ onDismiss }: { onDismiss: () => void }) {
       </div>
       <div className="mt-4 flex gap-1.5">
         {STEPS.map((_, dotIndex) => (
-          <span
+          <button
             key={dotIndex}
-            className={cn("h-1.5 w-6 rounded-full", dotIndex === index ? "bg-accent-sea-glass" : "bg-surface-container-highest")}
+            type="button"
+            aria-label={STEPS[dotIndex].title}
+            aria-current={dotIndex === index ? "step" : undefined}
+            onClick={() => setIndex(dotIndex)}
+            className={cn(
+              "h-1.5 w-6 rounded-full transition-colors",
+              dotIndex === index
+                ? "bg-accent-sea-glass"
+                : "bg-surface-container-highest hover:bg-surface-container-highest/70",
+            )}
           />
         ))}
       </div>

@@ -10,7 +10,7 @@ export function PresenceStrip({ entries }: { entries: PresenceEntry[] }) {
       <span className="text-label-md uppercase tracking-wider text-on-surface-variant">{strings.presence.watchingNow}</span>
       <div className="flex items-center gap-2">
         {entries.map((entry) => (
-          <span key={entry.name} className="group flex items-center gap-2">
+          <span key={entry.id} className="group flex items-center gap-2">
             <span className="relative">
               <Avatar
                 name={entry.name}
@@ -19,13 +19,13 @@ export function PresenceStrip({ entries }: { entries: PresenceEntry[] }) {
                 presence="online"
               />
               <span className="pointer-events-none absolute left-1/2 top-full z-20 mt-2 hidden -translate-x-1/2 whitespace-nowrap rounded-lg border border-outline-variant bg-surface-container-high px-3 py-1.5 text-xs text-on-surface shadow-xl group-hover:block">
-                {entry.name} — {entry.activity}
+                {strings.presence.activityLine(entry.name, entry.activity)}
               </span>
             </span>
             <span className="hidden text-sm text-on-surface-variant lg:inline">{entry.name}</span>
             {/* Screen readers get the activity text even though the hover
                 tooltip is pointer-only. */}
-            <span className="sr-only">{entry.name} — {entry.activity}</span>
+            <span className="sr-only">{strings.presence.activityLine(entry.name, entry.activity)}</span>
           </span>
         ))}
       </div>

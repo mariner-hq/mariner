@@ -22,9 +22,10 @@ export function TableRow({ className, ...props }: HTMLAttributes<HTMLTableRowEle
   return <tr className={cn("transition-colors hover:bg-surface-container/60", className)} {...props} />;
 }
 
-export function TableHead({ className, ...props }: ThHTMLAttributes<HTMLTableCellElement>) {
+export function TableHead({ className, scope = "col", ...props }: ThHTMLAttributes<HTMLTableCellElement>) {
   return (
     <th
+      scope={scope}
       className={cn("px-4 py-3 text-xs font-medium uppercase tracking-wider", className)}
       {...props}
     />

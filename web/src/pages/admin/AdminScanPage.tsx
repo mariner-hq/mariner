@@ -18,6 +18,14 @@ const FREQUENCY_OPTIONS = [
   { value: "manual", label: strings.admin.scan.manual },
 ] as const satisfies readonly { value: LibrarySchedule["frequency"]; label: string }[];
 
+type FrequencyValue = (typeof FREQUENCY_OPTIONS)[number]["value"];
+
+/** Narrow a raw select value to the frequency union (ADR-057: input values
+ *  are validated, not cast). */
+function isFrequency(value: string): value is FrequencyValue {
+  return FREQUENCY_OPTIONS.some((option) => option.value === value);
+}
+
 const SCAN_STEPS = [
   strings.admin.scan.steps.find,
   strings.admin.scan.steps.extract,
@@ -27,9 +35,11 @@ const SCAN_STEPS = [
 
 /** Scan scheduling + live progress (11 scan schedule & progress). */
 export function AdminScanPage() {
-  const { data: libraries } = useAdminLibraries();
+  const { data: libraries = [] } = useAdminLibraries();
   const { data: scanState } = useScanState();
   const { data: initialSchedules } = useLibrarySchedules();
+  // Editable-draft copy of the (mock) server rows: local schedule edits live
+  // here until the API swap routes them through the cache (ADR-038).
   const [schedules, setSchedules] = useState<LibrarySchedule[]>(initialSchedules);
   const [scanning, setScanning] = useState(false);
   const [percent, setPercent] = useState(scanState.percent);
@@ -88,7 +98,7 @@ export function AdminScanPage() {
             </div>
             <Progress value={percent} className="mt-2 h-2" />
             <p className="mt-2 text-label-md text-on-surface-variant">
-              {strings.admin.scan.located(scanState.located)} · {strings.admin.scan.processed(processed, scanState.total)}
+              {strings.admin.scan.summary(scanState.located, processed, scanState.total)}
             </p>
             <ul className="mt-4 space-y-2">
               {SCAN_STEPS.map((step, index) => {
@@ -122,7 +132,10 @@ export function AdminScanPage() {
                   <Select
                     aria-label={`${library.name} ${strings.admin.scan.frequency}`}
                     value={schedule.frequency}
-                    onChange={(event) => updateSchedule(schedule.libraryId, { frequency: event.target.value as LibrarySchedule["frequency"] })}
+                    onChange={(event) => {
+                      const value = event.target.value;
+                      if (isFrequency(value)) updateSchedule(schedule.libraryId, { frequency: value });
+                    }}
                     options={FREQUENCY_OPTIONS}
                     className="ml-auto"
                   />

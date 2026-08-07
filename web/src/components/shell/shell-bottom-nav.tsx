@@ -25,7 +25,7 @@ export const ShellBottomNav = memo(function ShellBottomNav({ isAdmin }: { isAdmi
             )}
           >
             <Icon className="h-5 w-5" />
-            <span className="mt-1 text-[10px]">{label}</span>
+            <span className="mt-1 text-label-md">{label}</span>
           </Link>
         );
       })}
@@ -40,7 +40,7 @@ export const ShellBottomNav = memo(function ShellBottomNav({ isAdmin }: { isAdmi
           )}
         >
           <Shield className="h-5 w-5" />
-          <span className="mt-1 text-[10px]">{strings.shell.nav.admin}</span>
+          <span className="mt-1 text-label-md">{strings.shell.nav.admin}</span>
         </Link>
       )}
     </nav>
