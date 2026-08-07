@@ -1,8 +1,9 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { CheckCircle2, Download } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Select } from "@/components/ui/select";
+import { BROWSER_DEVICE_ID } from "@/lib/constants";
 import type { components } from "@/types/api";
 import { strings } from "@/lib/strings";
 
@@ -20,17 +21,40 @@ export interface DownloadDialogProps {
 /** Download dialog — quality + device, then starts the cache job (14). */
 export function DownloadDialog({ open, onOpenChange, item, qualities, devices, onStarted }: DownloadDialogProps) {
   const [quality, setQuality] = useState("720p");
-  const [device, setDevice] = useState<string>(strings.player.thisBrowser);
+  // Stable id for local playback — never a localized string, so the value
+  // can't change meaning under i18n.
+  const [device, setDevice] = useState(BROWSER_DEVICE_ID);
   const [started, setStarted] = useState(false);
 
-  function start() {
-    setStarted(true);
-    onStarted?.();
-    window.setTimeout(() => {
+  // Reset the selections when the dialog targets a different item — the
+  // dialog is a single reused instance across the grid.
+  useEffect(() => {
+    setQuality("720p");
+    setDevice(BROWSER_DEVICE_ID);
+  }, [item?.id]);
+
+  // Latest-callback ref so the completion timer below never depends on the
+  // caller's inline onOpenChange identity.
+  const onOpenChangeRef = useRef(onOpenChange);
+  useEffect(() => {
+    onOpenChangeRef.current = onOpenChange;
+  });
+
+  // Reset the "downloading…" state whenever the dialog closes so a reopen
+  // after an early dismiss doesn't start in a stuck state.
+  useEffect(() => {
+    if (!open) setStarted(false);
+  }, [open]);
+
+  // Effect-owned timer: clears on unmount and when `started` flips back.
+  useEffect(() => {
+    if (!started) return;
+    const timeout = window.setTimeout(() => {
       setStarted(false);
-      onOpenChange(false);
+      onOpenChangeRef.current(false);
     }, 1_400);
-  }
+    return () => window.clearTimeout(timeout);
+  }, [started]);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange} title={strings.downloads.dialogTitle}>
@@ -58,11 +82,19 @@ export function DownloadDialog({ open, onOpenChange, item, qualities, devices, o
             id="dl-device"
             value={device}
             onChange={(event) => setDevice(event.target.value)}
-            options={[strings.player.thisBrowser, ...devices]}
+            options={[{ value: BROWSER_DEVICE_ID, label: strings.player.thisBrowser }, ...devices.map((name) => ({ value: name, label: name }))]}
             className="w-full"
           />
         </div>
-        <Button variant="accent" className="w-full gap-2" onClick={start} disabled={started}>
+        <Button
+          variant="accent"
+          className="w-full gap-2"
+          onClick={() => {
+            setStarted(true);
+            onStarted?.();
+          }}
+          disabled={started}
+        >
           {started ? (
             <>
               <CheckCircle2 className="h-4 w-4" aria-hidden="true" />

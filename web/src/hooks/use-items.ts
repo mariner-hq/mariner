@@ -1,9 +1,8 @@
+import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { getItem, itemsForLibrary, mockContinueWatching, mockItems, mockLibraries, mockProgress } from "@/lib/mock";
-import { itemKeys, libraryKeys } from "@/lib/query-keys";
-
-/** Sort modes for the library grid — URL-persistent via validateSearch. */
-export type SortMode = "recent" | "title" | "year";
+import { homeKeys, itemKeys, libraryKeys } from "@/lib/query-keys";
+import type { SortMode } from "@/lib/constants";
 
 function bySort(sort: SortMode) {
   return (a: (typeof mockItems)[number], b: (typeof mockItems)[number]) => {
@@ -23,10 +22,13 @@ export function useItem(id: string) {
 
 /** Items of one library, sorted per the URL sort mode (server-side at swap). */
 export function useItemsForLibrary(libraryId: string, sort: SortMode = "recent") {
+  // Shared by queryFn and initialData and memoized so grid re-renders don't
+  // re-sort on every pass (trivial at fixture scale, wasteful at real scale).
+  const items = useMemo(() => itemsForLibrary(libraryId).sort(bySort(sort)), [libraryId, sort]);
   return useQuery({
     queryKey: libraryKeys.items(libraryId, sort),
-    queryFn: async () => itemsForLibrary(libraryId).sort(bySort(sort)),
-    initialData: itemsForLibrary(libraryId).sort(bySort(sort)),
+    queryFn: async () => items,
+    initialData: items,
   });
 }
 
@@ -35,10 +37,13 @@ function libraryIdForType(type: "movie" | "tv" | "music"): string | undefined {
 }
 
 export function useSearchResults(query: string, filter: "all" | "movie" | "tv" | "music") {
+  // One computation shared by queryFn and initialData (and memoized so typing
+  // in the search box doesn't re-filter on every keystroke render).
+  const results = useMemo(() => searchItems(query, filter), [query, filter]);
   return useQuery({
     queryKey: itemKeys.search(query, filter),
-    queryFn: async () => searchItems(query, filter),
-    initialData: searchItems(query, filter),
+    queryFn: async () => results,
+    initialData: results,
   });
 }
 
@@ -53,10 +58,11 @@ function searchItems(query: string, filter: "all" | "movie" | "tv" | "music") {
 }
 
 export function useFavorites() {
+  const favorites = useMemo(() => mockItems.filter((entry) => entry.favorited), []);
   return useQuery({
     queryKey: itemKeys.favorites,
-    queryFn: async () => mockItems.filter((entry) => entry.favorited),
-    initialData: mockItems.filter((entry) => entry.favorited),
+    queryFn: async () => favorites,
+    initialData: favorites,
   });
 }
 
@@ -71,7 +77,7 @@ export function useContinueWatching() {
 /** Home rows: the full fixture set as "latest additions". */
 export function useLatestAdditions() {
   return useQuery({
-    queryKey: itemKeys.detail("__latest"),
+    queryKey: homeKeys.latestAdditions,
     queryFn: async () => mockItems,
     initialData: mockItems,
   });

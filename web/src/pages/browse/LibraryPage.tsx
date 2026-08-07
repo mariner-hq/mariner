@@ -1,14 +1,16 @@
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { ChevronDown, Film, Grid2x2, List, SortAsc } from "lucide-react";
 import { DownloadDialog } from "@/components/downloads/download-dialog";
 import { ItemActionMenu } from "@/components/media/item-action-menu";
 import { PosterCard } from "@/components/media/poster-card";
+import { ArtImage } from "@/components/ui/art-image";
 import { Badge } from "@/components/ui/badge";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Button } from "@/components/ui/button";
 import type { components } from "@/types/api";
 import { cn } from "@/lib/utils";
+import { SORT_MODES, type SortMode } from "@/lib/constants";
 import { useDownloadOptions } from "@/hooks/use-downloads";
 import { useItemsForLibrary, useProgressMap } from "@/hooks/use-items";
 import { useLibrary, useLibraries } from "@/hooks/use-libraries";
@@ -16,7 +18,6 @@ import { strings } from "@/lib/strings";
 
 type ItemResponse = components["schemas"]["ItemResponse"];
 
-type SortMode = "recent" | "title" | "year";
 const SORT_LABELS: Record<SortMode, string> = {
   recent: strings.library.recentlyAdded,
   title: strings.library.title,
@@ -32,6 +33,10 @@ export function LibraryPage() {
   const sort: SortMode = search.sort ?? "recent";
   const view: "grid" | "list" = search.view ?? "grid";
   const [downloadItem, setDownloadItem] = useState<ItemResponse | null>(null);
+  // Stable so DownloadDialog's completion timer doesn't restart on re-render.
+  const closeDownloadDialog = useCallback((open: boolean) => {
+    if (!open) setDownloadItem(null);
+  }, []);
 
   const { data: libraries } = useLibraries();
   const { data: libraryData } = useLibrary(library);
@@ -45,7 +50,7 @@ export function LibraryPage() {
   }
 
   function cycleSort() {
-    const next: SortMode = sort === "recent" ? "title" : sort === "title" ? "year" : "recent";
+    const next: SortMode = SORT_MODES[(SORT_MODES.indexOf(sort) + 1) % SORT_MODES.length];
     void navigate({ to: "/library", search: { library, sort: next, view } });
   }
 
@@ -143,12 +148,8 @@ export function LibraryPage() {
                 <ItemActionMenu
                   item={item}
                   onPlay={() => void navigate({ to: "/player/$id", params: { id: item.id } })}
-                  onToggleFavorite={() => {
-                    // Favorites mutate is wired when the API client lands.
-                  }}
                   onAddToPlaylist={() => void navigate({ to: "/collections/new" })}
                   onDownload={() => setDownloadItem(item)}
-                  onShare={() => setDownloadItem(item)}
                 />
               }
             />
@@ -163,8 +164,8 @@ export function LibraryPage() {
                 onClick={() => goToItem(item.id)}
                 className="flex w-full items-center gap-4 rounded-lg px-2 py-3 text-left transition-colors hover:bg-surface-container"
               >
-                <img
-                  src={item.poster_url ?? undefined}
+                <ArtImage
+                  src={item.poster_url}
                   alt=""
                   className="h-20 w-14 shrink-0 rounded-md border border-outline-variant/20 bg-surface-container object-cover"
                 />
@@ -191,7 +192,7 @@ export function LibraryPage() {
 
       <DownloadDialog
         open={downloadItem !== null}
-        onOpenChange={(open) => !open && setDownloadItem(null)}
+        onOpenChange={closeDownloadDialog}
         item={downloadItem}
         qualities={downloadOptions?.qualities ?? []}
         devices={downloadOptions?.devices ?? []}

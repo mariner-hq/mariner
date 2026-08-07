@@ -1,9 +1,10 @@
+import { memo } from "react";
 import { Sailboat, Shield } from "lucide-react";
 import { PRIMARY_NAV, RailLink } from "@/components/shell/shell-nav";
 import { strings } from "@/lib/strings";
 
 /** Desktop left rail — brand block + PRIMARY_NAV + admin group (11). */
-export function ShellRail({ isAdmin }: { isAdmin: boolean }) {
+export const ShellRail = memo(function ShellRail({ isAdmin }: { isAdmin: boolean }) {
   return (
     <nav className="fixed bottom-0 left-0 top-16 z-40 hidden w-64 flex-col border-r border-outline-variant bg-surface-container py-margin-main lg:flex">
       <div className="mb-8 px-gutter-desktop">
@@ -26,4 +27,4 @@ export function ShellRail({ isAdmin }: { isAdmin: boolean }) {
       )}
     </nav>
   );
-}
+});

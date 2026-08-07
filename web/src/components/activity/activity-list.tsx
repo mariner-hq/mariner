@@ -1,5 +1,5 @@
 import { CloudDownload, Heart, PlayCircle, ScanSearch, Share2, Sparkles } from "lucide-react";
-import type { ActivityEntry } from "@/lib/mock";
+import type { ActivityEntry } from "@/hooks/use-activity";
 import { formatRelativeTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { strings } from "@/lib/strings";

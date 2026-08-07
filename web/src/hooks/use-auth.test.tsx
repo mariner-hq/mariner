@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { useCurrentUser } from "@/hooks/use-auth";
+import { useCurrentUser, useLogin, useLogout, useRegister } from "@/hooks/use-auth";
 import { client } from "@/lib/client";
 
 vi.mock("@/lib/client", () => ({
@@ -10,15 +10,28 @@ vi.mock("@/lib/client", () => ({
       me: { get: vi.fn() },
       login: { post: vi.fn() },
       logout: { post: vi.fn() },
+      register: { post: vi.fn() },
     },
   },
 }));
 
-// These tests exercise the real client path — demo mode is off.
-vi.mock("@/lib/demo-mode", () => ({ DEMO_MODE: false }));
-
 const meGetMock = vi.mocked(client.auth.me.get);
+const loginPostMock = vi.mocked(client.auth.login.post);
+const logoutPostMock = vi.mocked(client.auth.logout.post);
+const registerPostMock = vi.mocked(client.auth.register.post);
+
 type MeGetResult = Awaited<ReturnType<typeof client.auth.me.get>>;
+type LoginPostResult = Awaited<ReturnType<typeof client.auth.login.post>>;
+type RegisterPostResult = Awaited<ReturnType<typeof client.auth.register.post>>;
+
+const USER = {
+  id: "u1",
+  username: "alice",
+  display_name: undefined,
+  is_admin: true,
+  created_at: 0,
+  updated_at: 0,
+};
 
 function wrapper({ children }: { children: React.ReactNode }) {
   const queryClient = new QueryClient({
@@ -27,11 +40,14 @@ function wrapper({ children }: { children: React.ReactNode }) {
   return <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
 }
 
-describe("useCurrentUser", () => {
-  beforeEach(() => {
-    meGetMock.mockReset();
-  });
+beforeEach(() => {
+  meGetMock.mockReset();
+  loginPostMock.mockReset();
+  logoutPostMock.mockReset();
+  registerPostMock.mockReset();
+});
 
+describe("useCurrentUser", () => {
   it("is loading while the /auth/me request is in flight", async () => {
     let resolve!: (value: MeGetResult) => void;
     meGetMock.mockReturnValue(new Promise<MeGetResult>((r) => (resolve = r)));
@@ -40,7 +56,7 @@ describe("useCurrentUser", () => {
     expect(result.current.isLoading).toBe(true);
 
     resolve({
-      data: { id: "u1", username: "alice", display_name: undefined },
+      data: USER,
       error: undefined,
     } as unknown as MeGetResult);
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
@@ -59,5 +75,45 @@ describe("useCurrentUser", () => {
     // A failed query never retries: /auth/me returns 401 when logged out,
     // which is expected, not transient.
     expect(meGetMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("useLogin", () => {
+  it("posts credentials and resolves the returned user", async () => {
+    loginPostMock.mockResolvedValue({ data: { user: USER }, error: undefined } as unknown as LoginPostResult);
+
+    const { result } = renderHook(() => useLogin(), { wrapper });
+    act(() => result.current.mutate({ username: "alice", password: "secret" }));
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(loginPostMock).toHaveBeenCalledWith({ username: "alice", password: "secret" });
+    expect(result.current.data).toEqual(USER);
+  });
+});
+
+describe("useLogout", () => {
+  it("posts the logout endpoint", async () => {
+    logoutPostMock.mockResolvedValue({ data: undefined, error: undefined } as unknown as Awaited<
+      ReturnType<typeof client.auth.logout.post>
+    >);
+
+    const { result } = renderHook(() => useLogout(), { wrapper });
+    act(() => result.current.mutate());
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(logoutPostMock).toHaveBeenCalledOnce();
+  });
+});
+
+describe("useRegister", () => {
+  it("posts the registration and resolves the returned user", async () => {
+    registerPostMock.mockResolvedValue({ data: { user: USER }, error: undefined } as unknown as RegisterPostResult);
+
+    const { result } = renderHook(() => useRegister(), { wrapper });
+    act(() => result.current.mutate({ username: "alice", password: "secret", display_name: "Alice" }));
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(registerPostMock).toHaveBeenCalledWith({ username: "alice", password: "secret", display_name: "Alice" });
+    expect(result.current.data).toEqual(USER);
   });
 });

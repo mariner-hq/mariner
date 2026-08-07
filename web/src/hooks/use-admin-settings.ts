@@ -2,6 +2,8 @@ import { useQuery } from "@tanstack/react-query";
 import { mockDevices, mockHealthReport, mockRequests, mockShareTokens, mockWebhooks } from "@/lib/mock";
 import { adminSettingKeys } from "@/lib/query-keys";
 
+export type { HealthIssue, MockDevice, MockRequest, MockShareToken, MockWebhook } from "@/lib/mock";
+
 export function useWebhooks() {
   return useQuery({
     queryKey: adminSettingKeys.webhooks,

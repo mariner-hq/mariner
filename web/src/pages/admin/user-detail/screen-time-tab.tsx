@@ -40,6 +40,7 @@ export function ScreenTimeTab({
           </label>
           <Select
             id="daily-limit"
+            disabled={!screenEnabled}
             value={String(dailyLimit)}
             onChange={(event) => setDailyLimit(Number(event.target.value))}
             options={[60, 120, 180, 240].map((minutes) => ({ value: String(minutes), label: strings.admin.users.hours(minutes / 60) }))}
@@ -53,9 +54,10 @@ export function ScreenTimeTab({
             <input
               id="window-start"
               type="time"
+              disabled={!screenEnabled}
               value={windowStart}
               onChange={(event) => setWindowStart(event.target.value)}
-              className={cn(adminInputClasses, "py-2")}
+              className={cn(adminInputClasses, "py-2", !screenEnabled && "disabled:opacity-50")}
             />
           </div>
           <div className="flex-1 space-y-2">
@@ -65,9 +67,10 @@ export function ScreenTimeTab({
             <input
               id="window-end"
               type="time"
+              disabled={!screenEnabled}
               value={windowEnd}
               onChange={(event) => setWindowEnd(event.target.value)}
-              className={cn(adminInputClasses, "py-2")}
+              className={cn(adminInputClasses, "py-2", !screenEnabled && "disabled:opacity-50")}
             />
           </div>
         </div>

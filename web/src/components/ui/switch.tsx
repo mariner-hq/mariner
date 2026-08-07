@@ -3,7 +3,8 @@ import { cn } from "@/lib/utils";
 export interface SwitchProps {
   checked: boolean;
   onCheckedChange: (checked: boolean) => void;
-  label?: string;
+  /** Accessible name — required so the switch is never an anonymous control. */
+  label: string;
   disabled?: boolean;
   className?: string;
 }

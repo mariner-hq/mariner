@@ -1,6 +1,9 @@
+import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { collectionItems, getCollection, mockCollections } from "@/lib/mock";
 import { collectionKeys } from "@/lib/query-keys";
+
+export type { MockCollection } from "@/lib/mock";
 
 export function useCollections() {
   return useQuery({
@@ -19,10 +22,14 @@ export function useCollection(id: string) {
 }
 
 export function useCollectionItems(id: string) {
-  const collection = getCollection(id);
+  // One computation shared by queryFn and initialData; memoized per id.
+  const items = useMemo(() => {
+    const collection = getCollection(id);
+    return collection ? collectionItems(collection) : [];
+  }, [id]);
   return useQuery({
     queryKey: collectionKeys.items(id),
-    queryFn: async () => (collection ? collectionItems(collection) : []),
-    initialData: collection ? collectionItems(collection) : [],
+    queryFn: async () => items,
+    initialData: items,
   });
 }

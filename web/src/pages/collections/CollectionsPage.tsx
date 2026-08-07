@@ -33,7 +33,7 @@ export function CollectionsPage() {
       <div className="mb-8 flex items-end justify-between border-b border-outline-variant/30 pb-4">
         <div>
           <h1 className="text-display-hero font-display-hero tracking-tight text-on-surface">{strings.collections.title}</h1>
-          <p className="mt-2 text-numeral-data text-on-surface-variant">{strings.library.items(collections.length)}</p>
+          <p className="mt-2 text-numeral-data text-on-surface-variant">{strings.collections.count(collections.length)}</p>
         </div>
         <button
           type="button"

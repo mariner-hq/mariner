@@ -27,6 +27,12 @@ export const itemKeys = {
   progress: ["playback", "progress"] as const,
 };
 
+/** Home-screen row queries — kept off `itemKeys.detail` so the fixture rows
+ *  can never collide with a real item id. */
+export const homeKeys = {
+  latestAdditions: ["home", "latest-additions"] as const,
+};
+
 export const collectionKeys = {
   all: ["collections"] as const,
   detail: (id: string) => ["collections", id] as const,

@@ -24,7 +24,9 @@ describe("PosterCard", () => {
     const onSelect = vi.fn();
     render(<PosterCard item={mockItems[0]} onClick={onSelect} />);
 
-    screen.getByRole("button", { name: "Play Example Title" }).click();
+    // The whole-card button navigates to detail — its name says so, unlike
+    // the hover play button which actually starts playback.
+    screen.getByRole("button", { name: "Open Example Title details" }).click();
     expect(onSelect).toHaveBeenCalledTimes(1);
   });
 });

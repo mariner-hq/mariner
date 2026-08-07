@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { Check, CircleHelp, Loader2, RefreshCw, Server } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Check, Loader2, RefreshCw, Server } from "lucide-react";
 import { AdminNav } from "@/components/admin/admin-nav";
 import { FIELD_INPUT_CLASSES as adminInputClasses } from "@/lib/constants";
 import { Button } from "@/components/ui/button";
@@ -8,6 +8,12 @@ import { strings } from "@/lib/strings";
 
 const STEPS = ["selectSource", "connection", "mapping"] as const;
 type StepId = (typeof STEPS)[number];
+
+const STEP_LABELS: Record<StepId, string> = {
+  selectSource: strings.admin.import.selectSource,
+  connection: strings.admin.import.connection,
+  mapping: strings.admin.import.mapping,
+};
 
 /** Fields mirrored from the source server, rendered source → target. */
 const MAPPED_FIELDS = [
@@ -20,17 +26,19 @@ const MAPPED_FIELDS = [
 /** Import wizard — select source → connect → mapping (11 import wizard). */
 export function AdminImportPage() {
   const [step, setStep] = useState<StepId>("selectSource");
-  const [serverUrl, setServerUrl] = useState("https://plex.lan:32400");
+  const [serverUrl, setServerUrl] = useState<string>(strings.admin.import.serverUrlPlaceholder);
   const [connecting, setConnecting] = useState(false);
   const [done, setDone] = useState(false);
 
-  function connect() {
-    setConnecting(true);
-    window.setTimeout(() => {
+  // Effect-owned connect timer — cleared on unmount.
+  useEffect(() => {
+    if (!connecting) return;
+    const timeout = window.setTimeout(() => {
       setConnecting(false);
       setStep("mapping");
     }, 1_600);
-  }
+    return () => window.clearTimeout(timeout);
+  }, [connecting]);
 
   function finish() {
     setDone(true);
@@ -46,7 +54,7 @@ export function AdminImportPage() {
 
       <ol className="mt-6 flex items-center gap-2">
         {STEPS.map((id, index) => {
-          const label = [strings.admin.import.selectSource, strings.admin.import.connection, strings.admin.import.mapping][index];
+          const label = STEP_LABELS[id];
           const active = index === stepIndex;
           const complete = index < stepIndex;
           return (
@@ -89,11 +97,7 @@ export function AdminImportPage() {
               {strings.admin.import.serverUrl}
             </label>
             <input id="server-url" value={serverUrl} onChange={(event) => setServerUrl(event.target.value)} className={adminInputClasses} />
-            <a href="#" className="flex items-center gap-1 text-sm text-accent-sea-glass">
-              <CircleHelp className="h-4 w-4" aria-hidden="true" />
-              {strings.admin.import.howToFind}
-            </a>
-            <Button variant="accent" className="w-full gap-2" onClick={connect} disabled={connecting || !serverUrl.trim()}>
+            <Button variant="accent" className="w-full gap-2" onClick={() => setConnecting(true)} disabled={connecting || !serverUrl.trim()}>
               {connecting ? (
                 <>
                   <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Archive, DatabaseBackup, Loader2, RotateCcw } from "lucide-react";
 import { AdminPageLayout } from "@/components/admin/admin-page-layout";
 import { Button } from "@/components/ui/button";
@@ -15,18 +15,22 @@ export function AdminBackupPage() {
   const [backingUp, setBackingUp] = useState(false);
   const [restoring, setRestoring] = useState(false);
 
-  function createBackup() {
-    setBackingUp(true);
-    window.setTimeout(() => {
+  // Effect-owned timers: cleared on unmount; a repeated click can't stack two
+  // competing timers (the flag flips back before the effect can re-arm).
+  useEffect(() => {
+    if (!backingUp) return;
+    const timeout = window.setTimeout(() => {
       setBackingUp(false);
       setLastBackupAt(Math.floor(Date.now() / 1000));
     }, 1_600);
-  }
+    return () => window.clearTimeout(timeout);
+  }, [backingUp]);
 
-  function restore() {
-    setRestoring(true);
-    window.setTimeout(() => setRestoring(false), 1_800);
-  }
+  useEffect(() => {
+    if (!restoring) return;
+    const timeout = window.setTimeout(() => setRestoring(false), 1_800);
+    return () => window.clearTimeout(timeout);
+  }, [restoring]);
 
   return (
     <AdminPageLayout title={strings.admin.backups.title} body={strings.admin.overview.backupsBody}>
@@ -39,11 +43,11 @@ export function AdminBackupPage() {
           <p className="mt-2 text-sm text-on-surface-variant">
             {strings.admin.backups.lastBackup}: {lastBackupAt ? formatRelativeTime(lastBackupAt) : strings.admin.backups.never}
           </p>
-          <Button variant="accent" className="mt-4 gap-2" onClick={createBackup} disabled={backingUp}>
+          <Button variant="accent" className="mt-4 gap-2" onClick={() => setBackingUp(true)} disabled={backingUp}>
             {backingUp ? (
               <>
                 <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                {strings.admin.backups.backupDone}
+                {strings.admin.backups.creating}
               </>
             ) : (
               strings.admin.backups.createBackup
@@ -61,7 +65,7 @@ export function AdminBackupPage() {
             {strings.admin.backups.restore}
           </h2>
           <p className="mt-2 text-sm text-on-surface-variant">{strings.admin.backups.restoreHint}</p>
-          <Button variant="outline" className="mt-4 gap-2" onClick={restore} disabled={restoring}>
+          <Button variant="outline" className="mt-4 gap-2" onClick={() => setRestoring(true)} disabled={restoring}>
             {restoring ? (
               <>
                 <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />

@@ -1,4 +1,4 @@
-import type { SelectHTMLAttributes } from "react";
+import { useMemo, type SelectHTMLAttributes } from "react";
 import { cn } from "@/lib/utils";
 
 export interface SelectOption {
@@ -13,8 +13,9 @@ export interface SelectProps extends Omit<SelectHTMLAttributes<HTMLSelectElement
 
 /** Dark select field — grants, schedules, quality (design-system.md §9). */
 export function Select({ options, placeholder, className, ...props }: SelectProps) {
-  const normalized: SelectOption[] = options.map((option) =>
-    typeof option === "string" ? { value: option, label: option } : option,
+  const normalized: SelectOption[] = useMemo(
+    () => options.map((option) => (typeof option === "string" ? { value: option, label: option } : option)),
+    [options],
   );
   return (
     <select

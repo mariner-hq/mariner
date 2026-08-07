@@ -94,12 +94,32 @@ Router.
 
 ### Acceptance criteria
 
-> **Status (2026-08-06): ALL SCREENS TRANSLATED.** The pipeline-first scope
+> **Status (2026-08-07): ALL SCREENS TRANSLATED + PRE-SWAP CLEANUP DONE.**
+> The pipeline-first scope
 > shipped (2026-08-05); the full design set (`designs/screens/`, 114 screens
 > across 17 areas) is now translated to React with dummy data — every
 > screen a faithful port of its `code.html` export, ADR-033-compliant
 > (strings module, mock fixtures typed against the generated OpenAPI types,
-> page→component split, tests per route). What remains is the API swap:
+> page→component split, tests per route). A cleanup session (2026-08-07)
+> closed the review findings: **DEMO_MODE removed** (the session flow is
+> always the real one — MAR-032), dropdown menus follow the full APG
+> menu-button pattern (arrows, Escape, focus return, close-on-select),
+> shared `ArtImage` (lazy decoding + on-error fallback), lazy-loaded
+> low-traffic flows, every hook tested (169 tests / 101 files), tabs
+> roving-tabindex, timer cleanup, and the SortMode/key dedup.
+> **Second review round (2026-08-07, 3 parallel audits, all findings fixed):**
+> timestamp units (activity/devices/requests now absolute epochs), skip-intro
+> gating, scan thresholds, admin form state keyed by id, shared activity
+> read-state (bell + page via query cache), Popover primitive (bell no longer
+> a fake `role=menu`), hardened Dialog/DropdownMenu focus handling, settings
+> tabs functional, ~20 new `strings.ts` keys (zero literals), mock types
+> re-exported through hooks, dead controls wired or removed, `href="#"`
+> links gone. Tests now 178 (Dialog focus/trap, menu Tab/wrap, skip-intro).
+> Note: TanStack Query 5.101 + React 19.2 doesn't re-render `useQuery` on
+> direct cache writes — `hooks/use-query-cache.ts` covers it; prefer
+> invalidateQueries-driven mutations at the swap.
+> What remains
+> is the API swap:
 > wiring the generated client into the hooks so screens read real data
 > (stream/HLS/subtitles/trickplay, SSE activity, mutations).
 
@@ -146,7 +166,30 @@ Router.
   direct-play/HLS/WebVTT/trickplay, SSE `/events` cache-patching, and
   mutations (favorites, collections, playback state). Mock fixtures are
   already typed against the generated OpenAPI types, so this is mechanical.
-- Playwright e2e suite (login → browse → play)
+- Playwright e2e suite (login → browse → play) — **swap-gated**: cannot
+  run until the session flow has a real backend to log into.
+
+**Swap-gated contract (written, from the 2026-08-07 cleanup review):**
+items that must NOT be done against mock data, so they land with the swap
+or at real scale — not before:
+
+1. **Form validation** (zod/react-hook-form or plain) — meaningless until
+   real API constraints exist; `required` today is the correct bar.
+2. **Admin-flow behavior depth** (the ~40 render-smoke-only pages) —
+   behavior tests against mock would test mock interactions; ADR-013's
+   "solid cases" close against real endpoints.
+3. **Prefetching + virtualization** — pays off at real library scale
+   (10k+ items), not 13 fixtures.
+4. **Player position-context split** — the 1 Hz simulated tick is already
+   isolated from the chrome via stabilized actions + memoized leaves; the
+   real split happens around `<video>`/HLS events at the streaming swap.
+5. **Inter font bundling** — design-system.md §4 explicitly says "no font
+   bundling in v1; web may load Inter at runtime"; the Google Fonts link in
+   `index.html` is that sanctioned mechanism (self-hosted woff2 is a
+   post-v1 option).
+6. **Search debounce** — per-keystroke `useSearchResults` recompute is
+   trivial on fixtures and URL sync uses `replace: true` (no history
+   spam); a debounced query/deferred value lands with server-backed search.
 
 Each becomes its own task entry under Phase 3 when the designs land.
 

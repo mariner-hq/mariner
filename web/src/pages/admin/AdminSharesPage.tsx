@@ -7,10 +7,11 @@ import { Dialog } from "@/components/ui/dialog";
 import { Select } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
+import { formatDate } from "@/lib/format";
 import { useAdminLibraries } from "@/hooks/use-admin-libraries";
 import { useShareTokens } from "@/hooks/use-admin-settings";
 import { useLatestAdditions } from "@/hooks/use-items";
-import type { MockShareToken } from "@/lib/mock";
+import type { MockShareToken } from "@/hooks/use-admin-settings";
 import { strings } from "@/lib/strings";
 
 const STATUS_VARIANT = {
@@ -18,6 +19,11 @@ const STATUS_VARIANT = {
   expired: "muted",
   revoked: "destructive",
 } as const;
+
+const SCOPE_OPTIONS = [
+  { value: "library", label: strings.guest.shareLibrary },
+  { value: "item", label: strings.guest.shareOneTitle },
+] as const;
 
 /** Share-token management — list, create, revoke (13). */
 export function AdminSharesPage() {
@@ -27,15 +33,18 @@ export function AdminSharesPage() {
   const { data: items } = useLatestAdditions();
   const [createOpen, setCreateOpen] = useState(false);
   const [scopeType, setScopeType] = useState<"library" | "item">("library");
-  const [scopeId, setScopeId] = useState(libraries[0].id);
+  // Separate ids per scope — one state feeding both selects would leave a
+  // stale library id when switching to item scope.
+  const [libraryId, setLibraryId] = useState(() => libraries[0]?.id ?? "");
+  const [itemId, setItemId] = useState("");
   const [expiry, setExpiry] = useState("never");
   const [createdLink, setCreatedLink] = useState<string | null>(null);
 
   function createToken() {
     const target =
       scopeType === "library"
-        ? libraries.find((lib) => lib.id === scopeId)?.name ?? scopeId
-        : items.find((item) => item.id === scopeId)?.title ?? scopeId;
+        ? libraries.find((lib) => lib.id === libraryId)?.name ?? libraryId
+        : items.find((item) => item.id === itemId)?.title ?? itemId;
     const expiresAt = expiry === "never" ? null : Math.floor(Date.now() / 1000) + Number(expiry) * 3600;
     const token: MockShareToken = {
       id: `tok-${Date.now()}`,
@@ -84,7 +93,7 @@ export function AdminSharesPage() {
                 </Badge>
               </TableCell>
               <TableCell className="text-on-surface-variant">
-                {token.expiresAt ? new Date(token.expiresAt * 1000).toLocaleDateString() : strings.guest.never}
+                {token.expiresAt ? formatDate(token.expiresAt) : strings.guest.never}
               </TableCell>
               <TableCell className="text-right">
                 <button
@@ -101,7 +110,15 @@ export function AdminSharesPage() {
         </TableBody>
       </Table>
 
-      <Dialog open={createOpen} onOpenChange={setCreateOpen} title={strings.guest.shareTitle}>
+      <Dialog
+        open={createOpen}
+        onOpenChange={(open) => {
+          setCreateOpen(open);
+          // Fresh form on every open — the created-link screen must not stick.
+          if (!open) setCreatedLink(null);
+        }}
+        title={strings.guest.shareTitle}
+      >
         {createdLink ? (
           <div className="space-y-4">
             <p className="flex items-center gap-2 text-sm text-accent-sea-glass">
@@ -119,8 +136,9 @@ export function AdminSharesPage() {
             <div>
               <span className="text-sm font-medium text-on-surface">{strings.guest.shareLibrary}</span>
               <Select
-                value={scopeId}
-                onChange={(event) => setScopeId(event.target.value)}
+                aria-label={strings.guest.shareLibrary}
+                value={libraryId}
+                onChange={(event) => setLibraryId(event.target.value)}
                 options={libraries.map((lib) => ({ value: lib.id, label: `${lib.name} (${strings.admin.itemsCount(lib.item_count)})` }))}
                 className="mt-2 w-full"
               />
@@ -128,18 +146,17 @@ export function AdminSharesPage() {
             <div className="flex items-center gap-3">
               <span className="text-sm font-medium text-on-surface">{strings.guest.shareOneTitle}</span>
               <Select
+                aria-label={strings.guest.shareOneTitle}
                 value={scopeType}
                 onChange={(event) => setScopeType(event.target.value as "library" | "item")}
-                options={[
-                  { value: "library", label: strings.guest.shareLibrary },
-                  { value: "item", label: strings.guest.shareOneTitle },
-                ]}
+                options={SCOPE_OPTIONS}
               />
             </div>
             {scopeType === "item" && (
               <Select
-                value={scopeId}
-                onChange={(event) => setScopeId(event.target.value)}
+                aria-label={strings.guest.shareOneTitle}
+                value={itemId}
+                onChange={(event) => setItemId(event.target.value)}
                 options={items.slice(0, 6).map((item) => ({ value: item.id, label: item.title ?? item.id }))}
                 className="w-full"
               />

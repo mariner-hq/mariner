@@ -1,5 +1,5 @@
-/* eslint-disable react-refresh/only-export-components -- PRIMARY_NAV/BOTTOM_NAV
-   are shared consts consumed by the rail + bottom nav (shadcn-style precedent). */
+/* eslint-disable react-refresh/only-export-components -- isActive is a plain
+   function export consumed by the rail + bottom nav (shadcn-style precedent). */
 import { Link, useLocation } from "@tanstack/react-router";
 import { Activity, Download, Film, Heart, Home, Library } from "lucide-react";
 import { strings } from "@/lib/strings";

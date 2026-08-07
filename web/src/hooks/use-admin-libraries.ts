@@ -2,6 +2,8 @@ import { useQuery } from "@tanstack/react-query";
 import { mockBackup, mockDuplicates, mockLibraries, mockScanState, mockSchedules, mockStorageHealth } from "@/lib/mock";
 import { adminLibraryKeys } from "@/lib/query-keys";
 
+export type { DuplicateGroup, LibrarySchedule } from "@/lib/mock";
+
 export function useAdminLibraries() {
   return useQuery({
     queryKey: adminLibraryKeys.all,

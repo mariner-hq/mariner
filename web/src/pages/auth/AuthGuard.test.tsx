@@ -19,9 +19,6 @@ vi.mock("@/hooks/use-auth", () => ({
   useLogout: () => ({ mutate: vi.fn(), isPending: false }),
 }));
 
-// These tests exercise the real session gate — demo mode is off.
-vi.mock("@/lib/demo-mode", () => ({ DEMO_MODE: false }));
-
 import { useCurrentUser } from "@/hooks/use-auth";
 
 const currentUserMock = vi.mocked(useCurrentUser);

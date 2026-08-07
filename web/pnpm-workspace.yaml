@@ -1,6 +1,4 @@
 # pnpm 11 blocks dependency postinstall scripts by default; esbuild needs its
 # own to install its platform binary.
-allowBuilds:
-  esbuild: true
 onlyBuiltDependencies:
   - esbuild

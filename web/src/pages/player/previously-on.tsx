@@ -25,9 +25,10 @@ export function PreviouslyOn({ title, bullets, onPlay, onSkip }: PreviouslyOnPro
         <p className="text-label-md uppercase tracking-[0.2em] text-accent-sea-glass">{strings.player.previouslyOn}</p>
         <h2 className="mt-2 text-headline-lg font-headline-lg text-on-surface">{title}</h2>
       </div>
+      {/* Bullets aren't guaranteed unique — index + text keeps keys stable. */}
       <ul className="max-w-lg space-y-3 text-body-lg text-on-surface-variant">
-        {bullets.map((bullet) => (
-          <li key={bullet}>{bullet}</li>
+        {bullets.map((bullet, index) => (
+          <li key={`${index}-${bullet}`}>{bullet}</li>
         ))}
       </ul>
       <Button variant="accent" className="gap-2" onClick={onPlay}>

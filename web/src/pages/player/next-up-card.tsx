@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
+import { memo, useEffect, useState } from "react";
 import { Play, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
+import { ArtImage } from "@/components/ui/art-image";
 import { strings } from "@/lib/strings";
 
 export interface NextUpCardProps {
@@ -19,7 +20,7 @@ export interface NextUpCardProps {
 }
 
 /** End-of-playback "Up Next" card (07 next up). */
-export function NextUpCard({
+export const NextUpCard = memo(function NextUpCard({
   title,
   episodeLabel,
   episodeName,
@@ -34,16 +35,15 @@ export function NextUpCard({
 }: NextUpCardProps) {
   const [remaining, setRemaining] = useState(countdownSeconds);
 
+  // Keep the countdown in sync if the prop changes while mounted.
+  useEffect(() => {
+    setRemaining(countdownSeconds);
+  }, [countdownSeconds]);
+
   useEffect(() => {
     if (!autoplay) return;
     const interval = setInterval(() => {
-      setRemaining((value) => {
-        if (value <= 1) {
-          clearInterval(interval);
-          return 0;
-        }
-        return value - 1;
-      });
+      setRemaining((value) => Math.max(0, value - 1));
     }, 1000);
     return () => clearInterval(interval);
   }, [autoplay]);
@@ -56,7 +56,7 @@ export function NextUpCard({
     <div className="absolute inset-0 z-30 flex items-center justify-center bg-black/80 p-4">
       <div className="w-full max-w-md overflow-hidden rounded-xl border border-outline-variant bg-surface-container-high shadow-2xl">
         <div className="relative h-40">
-          <img src={backdropUrl} alt="" className="h-full w-full object-cover" />
+          <ArtImage src={backdropUrl} alt="" loading="eager" className="h-full w-full object-cover" />
           <div className="absolute inset-0 bg-gradient-to-t from-surface-container-high to-transparent" />
           <button
             type="button"
@@ -93,4 +93,4 @@ export function NextUpCard({
       </div>
     </div>
   );
-}
+});

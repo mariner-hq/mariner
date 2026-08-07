@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import { AdminPageLayout } from "@/components/admin/admin-page-layout";
 import { Badge } from "@/components/ui/badge";
@@ -9,7 +9,7 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useWebhooks } from "@/hooks/use-admin-settings";
-import type { MockWebhook } from "@/lib/mock";
+import type { MockWebhook } from "@/hooks/use-admin-settings";
 import { formatRelativeTime } from "@/lib/format";
 import { strings } from "@/lib/strings";
 
@@ -20,6 +20,14 @@ export function AdminWebhooksPage() {
   const [open, setOpen] = useState(false);
   const [url, setUrl] = useState("");
   const [enabled, setEnabled] = useState(true);
+
+  // Fresh form whenever the dialog opens — a dismissed draft must not stick.
+  useEffect(() => {
+    if (open) {
+      setUrl("");
+      setEnabled(true);
+    }
+  }, [open]);
 
   function addWebhook() {
     if (!url.trim()) return;
@@ -106,10 +114,10 @@ export function AdminWebhooksPage() {
         >
           <div className="space-y-2">
             <Label htmlFor="webhook-url">{strings.settings.url}</Label>
-            <Input id="webhook-url" type="url" value={url} onChange={(event) => setUrl(event.target.value)} placeholder="https://hooks.example.com/mariner" required />
+            <Input id="webhook-url" type="url" value={url} onChange={(event) => setUrl(event.target.value)} placeholder={strings.settings.webhookUrlPlaceholder} required />
           </div>
           <div className="flex items-center justify-between">
-            <Label htmlFor="webhook-enabled">{strings.settings.enabled}</Label>
+            <span className="text-sm font-medium text-on-surface">{strings.settings.enabled}</span>
             <Switch checked={enabled} onCheckedChange={setEnabled} label={strings.settings.enabled} />
           </div>
           <Button type="submit" variant="accent" className="w-full" disabled={!url.trim()}>

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { Pencil, Trash2 } from "lucide-react";
 import { AdminPageLayout } from "@/components/admin/admin-page-layout";
@@ -24,6 +24,15 @@ export function AdminUsersPage() {
   const [username, setUsername] = useState("");
   const [displayName, setDisplayName] = useState("");
   const [isAdmin, setIsAdmin] = useState(false);
+
+  // Fresh form whenever the dialog opens — a dismissed draft must not stick.
+  useEffect(() => {
+    if (addOpen) {
+      setUsername("");
+      setDisplayName("");
+      setIsAdmin(false);
+    }
+  }, [addOpen]);
 
   function addUser() {
     if (!username.trim()) return;
@@ -69,7 +78,7 @@ export function AdminUsersPage() {
                   <Avatar name={user.display_name ?? user.username} size="md" />
                   <span>
                     <span className="block font-medium">{user.display_name ?? user.username}</span>
-                    <span className="block text-xs text-on-surface-variant">@{user.username}</span>
+                    <span className="block text-xs text-on-surface-variant">{strings.shell.atUsername(user.username)}</span>
                   </span>
                 </span>
               </TableCell>
@@ -123,7 +132,7 @@ export function AdminUsersPage() {
             <Input id="new-display" value={displayName} onChange={(event) => setDisplayName(event.target.value)} />
           </div>
           <div className="flex items-center justify-between">
-            <Label htmlFor="new-admin">{strings.admin.users.isAdmin}</Label>
+            <span className="text-sm font-medium text-on-surface">{strings.admin.users.isAdmin}</span>
             <Switch checked={isAdmin} onCheckedChange={setIsAdmin} label={strings.admin.users.isAdmin} />
           </div>
           <Button type="submit" variant="accent" className="w-full" disabled={!username.trim()}>

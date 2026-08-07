@@ -1,14 +1,29 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Check, Loader2, Play, ScanSearch } from "lucide-react";
 import { AdminPageLayout } from "@/components/admin/admin-page-layout";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import { Select } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
+import { FIELD_INPUT_CLASSES as adminInputClasses } from "@/lib/constants";
 import { cn } from "@/lib/utils";
-import { useAdminLibraries, useLibrarySchedules, useScanState } from "@/hooks/use-admin-libraries";
-import type { LibrarySchedule } from "@/lib/mock";
+import { useAdminLibraries, useLibrarySchedules, useScanState, type LibrarySchedule } from "@/hooks/use-admin-libraries";
 import { strings } from "@/lib/strings";
+
+/** The frequency vocabulary — typed once so the Select options and the state
+ *  patch can never drift. */
+const FREQUENCY_OPTIONS = [
+  { value: "daily", label: strings.admin.scan.daily },
+  { value: "weekly", label: strings.admin.scan.weekly },
+  { value: "manual", label: strings.admin.scan.manual },
+] as const satisfies readonly { value: LibrarySchedule["frequency"]; label: string }[];
+
+const SCAN_STEPS = [
+  strings.admin.scan.steps.find,
+  strings.admin.scan.steps.extract,
+  strings.admin.scan.steps.posters,
+  strings.admin.scan.steps.waiting,
+];
 
 /** Scan scheduling + live progress (11 scan schedule & progress). */
 export function AdminScanPage() {
@@ -25,26 +40,32 @@ export function AdminScanPage() {
     setScanning(true);
     setPercent(0);
     setProcessed(0);
+  }
+
+  // Simulated scan ticker — effect-owned so it stops if the page unmounts.
+  useEffect(() => {
+    if (!scanning) return;
     const interval = window.setInterval(() => {
-      setPercent((value) => {
-        if (value >= 100) {
-          window.clearInterval(interval);
-          setScanning(false);
-          return 100;
-        }
-        return value + 5;
-      });
+      setPercent((value) => Math.min(100, value + 5));
       setProcessed((value) => Math.min(scanState.total, value + 6));
     }, 400);
-  }
+    return () => window.clearInterval(interval);
+  }, [scanning, scanState.total]);
+
+  useEffect(() => {
+    if (percent >= 100) setScanning(false);
+  }, [percent]);
 
   function updateSchedule(libraryId: string, patch: Partial<LibrarySchedule>) {
     setSchedules((current) => current.map((schedule) => (schedule.libraryId === libraryId ? { ...schedule, ...patch } : schedule)));
   }
 
   const stepState = (step: number): "done" | "active" | "pending" => {
-    if (percent >= step * 34) return "done";
-    if (percent >= (step - 1) * 34) return "active";
+    // Four steps → 25/50/75/100. (34 would leave the last two steps forever
+    // pending: step 3 needs ≥102%.)
+    const threshold = step * (100 / SCAN_STEPS.length);
+    if (percent >= threshold) return "done";
+    if (percent >= threshold - 100 / SCAN_STEPS.length) return "active";
     return "pending";
   };
 
@@ -70,12 +91,7 @@ export function AdminScanPage() {
               {strings.admin.scan.located(scanState.located)} · {strings.admin.scan.processed(processed, scanState.total)}
             </p>
             <ul className="mt-4 space-y-2">
-              {[
-                strings.admin.scan.steps.find,
-                strings.admin.scan.steps.extract,
-                strings.admin.scan.steps.posters,
-                strings.admin.scan.steps.waiting,
-              ].map((step, index) => {
+              {SCAN_STEPS.map((step, index) => {
                 const state = stepState(index + 1);
                 return (
                   <li key={step} className="flex items-center gap-2 text-sm">
@@ -107,11 +123,7 @@ export function AdminScanPage() {
                     aria-label={`${library.name} ${strings.admin.scan.frequency}`}
                     value={schedule.frequency}
                     onChange={(event) => updateSchedule(schedule.libraryId, { frequency: event.target.value as LibrarySchedule["frequency"] })}
-                    options={[
-                      { value: "daily", label: strings.admin.scan.daily },
-                      { value: "weekly", label: strings.admin.scan.weekly },
-                      { value: "manual", label: strings.admin.scan.manual },
-                    ]}
+                    options={FREQUENCY_OPTIONS}
                     className="ml-auto"
                   />
                   <input
@@ -120,7 +132,7 @@ export function AdminScanPage() {
                     value={schedule.time}
                     disabled={!schedule.enabled || schedule.frequency === "manual"}
                     onChange={(event) => updateSchedule(schedule.libraryId, { time: event.target.value })}
-                    className="rounded-md border border-outline-variant bg-surface-container px-3 py-2 text-sm text-on-surface focus:border-accent-sea-glass focus:outline-none disabled:opacity-50"
+                    className={cn(adminInputClasses, "disabled:opacity-50")}
                   />
                 </li>
               );

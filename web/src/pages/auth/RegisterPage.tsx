@@ -71,7 +71,7 @@ export function RegisterPage() {
               value={password}
               onChange={(event) => setPassword(event.target.value)}
               autoComplete="new-password"
-              placeholder="••••••••"
+              placeholder={strings.auth.passwordPlaceholder}
               type="password"
               required
             />

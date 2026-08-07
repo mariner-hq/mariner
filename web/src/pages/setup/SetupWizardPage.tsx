@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Check, FolderPlus, Plus, Sailboat, User } from "lucide-react";
 import { Avatar } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
@@ -18,20 +18,27 @@ export function SetupWizardPage() {
   const [folder, setFolder] = useState("");
   const { data: detectedFolders } = useDetectedFolders();
   const [folders, setFolders] = useState(detectedFolders);
-  const [scanPercent, setScanPercent] = useState(33);
+  const [scanPercent, setScanPercent] = useState(0);
+  const [scanning, setScanning] = useState(false);
   const [done, setDone] = useState(false);
+
+  // Simulated scan ticker — effect-owned so it stops if the wizard unmounts.
+  useEffect(() => {
+    if (!scanning) return;
+    const interval = window.setInterval(() => {
+      setScanPercent((value) => Math.min(100, value + 5));
+    }, 300);
+    return () => window.clearInterval(interval);
+  }, [scanning]);
+
+  useEffect(() => {
+    if (scanPercent >= 100) setScanning(false);
+  }, [scanPercent]);
 
   function startScan() {
     setStep(3);
-    const interval = window.setInterval(() => {
-      setScanPercent((value) => {
-        if (value >= 100) {
-          window.clearInterval(interval);
-          return 100;
-        }
-        return value + 5;
-      });
-    }, 300);
+    setScanPercent(0);
+    setScanning(true);
   }
 
   function addFolder() {
@@ -87,7 +94,13 @@ export function SetupWizardPage() {
             <div className="mt-8 space-y-5">
               <h1 className="text-headline-md font-headline-md text-on-surface">{strings.setup.addFolders}</h1>
               <div className="flex gap-2">
-                <input value={folder} onChange={(event) => setFolder(event.target.value)} placeholder={strings.setup.folderPlaceholder} className={inputClasses} />
+                <input
+                  value={folder}
+                  onChange={(event) => setFolder(event.target.value)}
+                  placeholder={strings.setup.folderPlaceholder}
+                  aria-label={strings.setup.folderPath}
+                  className={inputClasses}
+                />
                 <Button variant="accent" className="gap-2" onClick={addFolder} disabled={!folder.trim()}>
                   <FolderPlus className="h-4 w-4" aria-hidden="true" />
                   {strings.setup.addFolder}
@@ -106,7 +119,7 @@ export function SetupWizardPage() {
             <div className="mt-8 space-y-5">
               <h1 className="text-headline-md font-headline-md text-on-surface">{strings.setup.whoWatches}</h1>
               <div className="flex items-center gap-3 rounded-lg border border-accent-sea-glass/40 bg-accent-sea-glass/10 px-4 py-3">
-                <Avatar name="Admin" size="lg" />
+                <Avatar name={strings.setup.adminProfile} size="lg" />
                 <div className="flex-1">
                   <p className="font-medium text-on-surface">{strings.setup.adminProfile}</p>
                   <p className="text-xs text-on-surface-variant">{strings.shell.atUsername("admin")}</p>
@@ -114,11 +127,13 @@ export function SetupWizardPage() {
                 <Check className="h-4 w-4 text-accent-sea-glass" aria-hidden="true" />
               </div>
               <div className="flex gap-3">
-                <button type="button" className="flex flex-1 items-center justify-center gap-2 rounded-lg border border-dashed border-outline-variant px-4 py-3 text-sm text-on-surface-variant transition-colors hover:border-accent-sea-glass hover:text-accent-sea-glass">
+                {/* Profile creation + invite-by-link land with the users API —
+                    disabled (not dead buttons) until the swap wires them. */}
+                <button type="button" disabled className="flex flex-1 cursor-not-allowed items-center justify-center gap-2 rounded-lg border border-dashed border-outline-variant px-4 py-3 text-sm text-on-surface-variant/60 disabled:opacity-60">
                   <Plus className="h-4 w-4" aria-hidden="true" />
                   {strings.setup.addProfile}
                 </button>
-                <button type="button" className="flex flex-1 items-center justify-center gap-2 rounded-lg border border-dashed border-outline-variant px-4 py-3 text-sm text-on-surface-variant transition-colors hover:border-accent-sea-glass hover:text-accent-sea-glass">
+                <button type="button" disabled className="flex flex-1 cursor-not-allowed items-center justify-center gap-2 rounded-lg border border-dashed border-outline-variant px-4 py-3 text-sm text-on-surface-variant/60 disabled:opacity-60">
                   <User className="h-4 w-4" aria-hidden="true" />
                   {strings.setup.inviteByLink}
                 </button>

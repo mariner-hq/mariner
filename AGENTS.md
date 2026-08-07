@@ -112,7 +112,7 @@ Every metadata provider (TMDb, TVDb, MusicBrainz, ...) implements one
 - **Pages never import `lib/mock` or `lib/client` values** — they consume
   `hooks/use-*.ts` (mock-backed via `initialData` until the API swap, which
   then only touches hook bodies). Components receive data via props.
-  `DEMO_MODE` is confined to the auth/session boundary (use-auth, AuthGuard,
+  Auth/session state lives only at the session boundary (use-auth, AuthGuard,
   auth-page redirect effects) — never in data hooks or content pages.
   Query keys are centralized in `web/src/lib/query-keys.ts` (ADR-033 §4).
 - The full convention set lives in ADR-031 (`### Frontend conventions`):

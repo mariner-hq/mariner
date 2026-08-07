@@ -39,7 +39,7 @@ export function ParentalTab({ maxRating, setMaxRating, pin, setPin }: ParentalTa
           maxLength={8}
           value={pin}
           onChange={(event) => setPin(event.target.value.replace(/\D/g, ""))}
-          placeholder="••••"
+          placeholder={strings.admin.users.pinPlaceholder}
           className={cn(adminInputClasses, "py-2")}
         />
         <p className="text-xs text-on-surface-variant">{strings.admin.users.pinHint}</p>

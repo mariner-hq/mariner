@@ -1,4 +1,6 @@
+import { ArtImage } from "@/components/ui/art-image";
 import { cn } from "@/lib/utils";
+import { strings } from "@/lib/strings";
 
 export interface AvatarProps {
   /** Photo URL; when missing/errored the initials fallback renders. */
@@ -35,7 +37,16 @@ export function Avatar({ src, name, size = "md", presence, className }: AvatarPr
       )}
     >
       {src ? (
-        <img src={src} alt={name} className="h-full w-full object-cover" />
+        <ArtImage
+          src={src}
+          alt={name}
+          className="h-full w-full object-cover"
+          fallback={
+            <span aria-hidden="true" className="font-medium">
+              {initials}
+            </span>
+          }
+        />
       ) : (
         <span aria-hidden="true" className="font-medium">
           {initials}
@@ -43,7 +54,8 @@ export function Avatar({ src, name, size = "md", presence, className }: AvatarPr
       )}
       {presence && (
         <span
-          aria-label={presence}
+          role="img"
+          aria-label={presence === "online" ? strings.presence.online : strings.presence.offline}
           className={cn(
             "absolute bottom-0 right-0 h-2.5 w-2.5 rounded-full border-2 border-surface",
             presence === "online" ? "bg-accent-sea-glass" : "bg-outline",

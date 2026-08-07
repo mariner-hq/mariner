@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { Captions, Maximize, Minimize, Pause, PictureInPicture, Play, RotateCcw, RotateCw, Settings, Volume2, VolumeX } from "lucide-react";
 import { SeekBar } from "@/pages/player/seek-bar";
 import { formatTime } from "@/lib/format";
@@ -13,13 +14,15 @@ export interface PlayerControlsProps {
   volume: number;
   muted: boolean;
   isFullscreen: boolean;
+  /** PiP needs a real <video> element — disabled until streaming lands. */
+  pipDisabled?: boolean;
   onTogglePlay: () => void;
   onSeek: (seconds: number) => void;
   onVolumeChange: (volume: number) => void;
   onToggleMute: () => void;
   onOpenSettings: () => void;
   onOpenSubtitles: () => void;
-  onTogglePip: () => void;
+  onTogglePip: (() => void) | undefined;
   onToggleFullscreen: () => void;
   onReplay: () => void;
   onForward: () => void;
@@ -27,7 +30,7 @@ export interface PlayerControlsProps {
 }
 
 /** Bottom player control bar — seek + transport + settings (07 main controls). */
-export function PlayerControls({
+export const PlayerControls = memo(function PlayerControls({
   playing,
   position,
   duration,
@@ -36,6 +39,7 @@ export function PlayerControls({
   volume,
   muted,
   isFullscreen,
+  pipDisabled,
   onTogglePlay,
   onSeek,
   onVolumeChange,
@@ -88,8 +92,10 @@ export function PlayerControls({
             >
               {muted || volume === 0 ? <VolumeX className="h-5 w-5" /> : <Volume2 className="h-5 w-5" />}
             </button>
-            {/* Hover popup slider (07 main controls volume affordance). */}
-            <div className="absolute bottom-full left-1/2 mb-2 hidden h-24 w-8 -translate-x-1/2 flex-col items-center justify-end rounded-full bg-surface-container-high p-2 pb-3 shadow-lg group-hover/vol:flex">
+            {/* Volume popup — gated by opacity + pointer-events (not display)
+                so the slider stays in the tab order and keyboard users can
+                reach it via focus-within. */}
+            <div className="absolute bottom-full left-1/2 mb-2 flex h-24 w-8 -translate-x-1/2 flex-col items-center justify-end rounded-full bg-surface-container-high p-2 pb-3 opacity-0 shadow-lg transition-opacity duration-100 pointer-events-none group-hover/vol:pointer-events-auto group-hover/vol:opacity-100 group-focus-within/vol:pointer-events-auto group-focus-within/vol:opacity-100">
               <input
                 type="range"
                 min={0}
@@ -129,8 +135,10 @@ export function PlayerControls({
           <button
             type="button"
             aria-label={strings.player.pip}
+            aria-disabled={pipDisabled || undefined}
+            disabled={pipDisabled}
             onClick={onTogglePip}
-            className="hidden rounded-full p-2 text-on-surface transition-colors hover:bg-surface-variant/50 hover:text-accent-sea-glass md:block"
+            className="hidden rounded-full p-2 text-on-surface transition-colors hover:bg-surface-variant/50 hover:text-accent-sea-glass disabled:pointer-events-none disabled:opacity-40 md:block"
           >
             <PictureInPicture className="h-5 w-5" />
           </button>
@@ -146,4 +154,4 @@ export function PlayerControls({
       </div>
     </div>
   );
-}
+});

@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { Plus, Sparkles, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { FIELD_INPUT_CLASSES } from "@/lib/constants";
 import { cn } from "@/lib/utils";
 import { strings } from "@/lib/strings";
 
@@ -11,18 +12,23 @@ interface Rule {
   value: string;
 }
 
+/** The vocabulary of the rule dropdowns — the default rule rows must come from
+ *  here, not literals, so they can never drift from the selectable options. */
+const DEFAULT_RULE: Rule = {
+  field: strings.collections.ruleFields[0],
+  operator: strings.collections.ruleOperators[0],
+  value: "",
+};
+
 /** Smart playlist rule builder — Match all/any + rule rows (08). */
 export function SmartPlaylistBuilderPage() {
   const navigate = useNavigate();
   const [match, setMatch] = useState<"all" | "any">("all");
-  const [rules, setRules] = useState<Rule[]>([{ field: "Title", operator: "contains", value: "" }]);
+  const [rules, setRules] = useState<Rule[]>([{ ...DEFAULT_RULE }]);
 
   function updateRule(index: number, patch: Partial<Rule>) {
     setRules((current) => current.map((rule, i) => (i === index ? { ...rule, ...patch } : rule)));
   }
-
-  const selectClasses =
-    "rounded-md border border-outline-variant bg-surface-container px-3 py-2 text-sm text-on-surface focus:border-accent-sea-glass focus:outline-none";
 
   return (
     <div className="mx-auto max-w-2xl py-4">
@@ -64,7 +70,7 @@ export function SmartPlaylistBuilderPage() {
                 aria-label={strings.collections.ruleField(index + 1)}
                 value={rule.field}
                 onChange={(event) => updateRule(index, { field: event.target.value })}
-                className={selectClasses}
+                className={FIELD_INPUT_CLASSES}
               >
                 {strings.collections.ruleFields.map((field) => (
                   <option key={field} value={field}>
@@ -76,7 +82,7 @@ export function SmartPlaylistBuilderPage() {
                 aria-label={strings.collections.ruleOperator(index + 1)}
                 value={rule.operator}
                 onChange={(event) => updateRule(index, { operator: event.target.value })}
-                className={selectClasses}
+                className={FIELD_INPUT_CLASSES}
               >
                 {strings.collections.ruleOperators.map((operator) => (
                   <option key={operator} value={operator}>
@@ -90,7 +96,7 @@ export function SmartPlaylistBuilderPage() {
                 value={rule.value}
                 onChange={(event) => updateRule(index, { value: event.target.value })}
                 placeholder={strings.collections.valuePlaceholder}
-                className="min-w-40 flex-1 rounded-md border border-outline-variant bg-surface-container px-3 py-2 text-sm text-on-surface placeholder:text-on-surface-variant/60 focus:border-accent-sea-glass focus:outline-none"
+                className={cn(FIELD_INPUT_CLASSES, "min-w-40 flex-1")}
               />
               <button
                 type="button"
@@ -107,7 +113,7 @@ export function SmartPlaylistBuilderPage() {
 
         <button
           type="button"
-          onClick={() => setRules((current) => [...current, { field: "Title", operator: "contains", value: "" }])}
+          onClick={() => setRules((current) => [...current, { ...DEFAULT_RULE }])}
           className="mt-4 flex items-center gap-2 text-sm text-accent-sea-glass transition-colors hover:text-accent-sea-glass/80"
         >
           <Plus className="h-4 w-4" aria-hidden="true" />
@@ -117,7 +123,7 @@ export function SmartPlaylistBuilderPage() {
 
       <div className="mt-6 flex justify-end gap-3">
         <Button variant="ghost" onClick={() => void navigate({ to: "/collections" })}>
-          {strings.player.close}
+          {strings.collections.back}
         </Button>
         <Button variant="accent" onClick={() => void navigate({ to: "/collections" })}>
           {strings.collections.savePlaylist}
