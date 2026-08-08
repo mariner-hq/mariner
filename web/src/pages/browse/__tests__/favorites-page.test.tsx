@@ -1,0 +1,59 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { screen } from "@testing-library/react";
+
+import { createClientMockShape, createClientMocks } from "@/test/mocks/client";
+import { makeItem } from "@/test/factories";
+
+const { clientRef } = vi.hoisted(() => ({
+  clientRef: { current: null as ReturnType<typeof createClientMockShape> | null },
+}));
+
+vi.mock("@/lib/client", () => {
+  const shape = createClientMockShape();
+  clientRef.current = shape;
+  return { client: shape };
+});
+
+import { FavoritesPage } from "@/pages/browse/FavoritesPage";
+import { renderWithProvider } from "@/test/render-page";
+import { apiOk } from "@/test/api";
+
+const mocks = createClientMocks(clientRef.current!);
+
+const favoritesMock = mocks("favorites.list.get");
+
+// No router needed: navigation is a no-op for these assertions.
+import type * as TanStackRouter from "@tanstack/react-router";
+
+vi.mock("@tanstack/react-router", async (importOriginal) => {
+  const actual = await importOriginal<typeof TanStackRouter>();
+  return { ...actual, useNavigate: () => () => {} };
+});
+
+beforeEach(() => {
+  favoritesMock.mockReset();
+});
+
+describe("FavoritesPage", () => {
+  it("renders the favorited items", async () => {
+    favoritesMock.mockResolvedValue(
+      apiOk({
+        items: [
+          makeItem({ id: "i1", title: "The Silent Void", favorited: true }),
+          makeItem({ id: "i2", title: "True North", favorited: true }),
+          makeItem({ id: "i3", title: "Deep Field", favorited: true }),
+        ],
+        total: 3,
+        offset: 0,
+        limit: 20,
+      }),
+    );
+
+    renderWithProvider(<FavoritesPage />);
+
+    expect(await screen.findByText("Favorites")).toBeInTheDocument();
+    expect(screen.getByText("The Silent Void")).toBeInTheDocument();
+    expect(screen.getByText("True North")).toBeInTheDocument();
+    expect(screen.getByText("Deep Field")).toBeInTheDocument();
+  });
+});

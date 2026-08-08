@@ -200,10 +200,19 @@ system changed, the doc must change with it.
 ------------------------------------------------------------------------
 
 ## ADR-013: Testing is mandatory
+
 Even when a task doesn't strictly mention testing, write solid test cases
 for all happy flows and edge cases with proper titles -- unless there's a
 strong reason tests aren't needed, in which case request permission to
 drop them and only do so once approved.
+
+### Test file layout (FRONTEND/REACT)
+
+- Co-located tests live in `__tests__/` subdirectories next to the code
+  they exercise (e.g. `src/hooks/__tests__/use-scan.test.ts`).
+- Shared test infrastructure (factories, mocks, routing helpers) lives in
+  `src/test/` — never duplicate `FakeEventSource`, entity factories, or
+  client-mock shapes across test files.
 
 ------------------------------------------------------------------------
 

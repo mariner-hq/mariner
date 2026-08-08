@@ -1,0 +1,20 @@
+import type { components } from "@/types/api";
+
+type LibraryResponse = components["schemas"]["LibraryResponse"];
+
+const defaults: LibraryResponse = {
+  id: "lib-1",
+  name: "Movies",
+  type: "movie",
+  path: "/media/movies",
+  last_scan_at: null,
+  scan_status: "idle",
+  item_count: 0,
+  created_at: 0,
+  updated_at: 0,
+};
+
+/** Build a LibraryResponse with sensible defaults. Only override what differs. */
+export function makeLibrary(overrides: Partial<LibraryResponse> = {}): LibraryResponse {
+  return { ...defaults, ...overrides };
+}
