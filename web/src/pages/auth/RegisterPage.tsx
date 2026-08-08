@@ -41,7 +41,10 @@ export function RegisterPage() {
     event.preventDefault();
     try {
       await register.mutateAsync({ username, password, display_name: displayName || null });
-      await navigate({ to: "/" });
+      // Registration only succeeds when no users exist (first-run only), so
+      // land the first admin directly in the setup wizard — the library
+      // on-ramp (P15.1); the wizard itself offers a "skip for now" escape.
+      await navigate({ to: "/setup" });
     } catch {
       // error surfaced in the banner below
     }

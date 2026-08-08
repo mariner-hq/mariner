@@ -172,6 +172,27 @@ export function aggregateScanProgress(states: readonly ScanProgressState[]): Agg
   };
 }
 
+/** Whether the measured phases (probe/enrich) are done but the pipeline hasn't
+ *  emitted `scan.completed` — the remaining work (e.g. trickplay sprite
+ *  generation, MAR-044) publishes no progress events, so the UI must not claim
+ *  100% while it is still running.
+ */
+export function isScanMeasurementComplete(state: {
+  phase: string;
+  probeDone?: number;
+  probeTotal?: number;
+  enrichDone?: number;
+  enrichTotal?: number;
+}): boolean {
+  if (state.phase === "probe") {
+    return (state.probeTotal ?? 0) > 0 && (state.probeDone ?? 0) >= (state.probeTotal ?? 0);
+  }
+  if (state.phase === "enrich") {
+    return (state.enrichTotal ?? 0) > 0 && (state.enrichDone ?? 0) >= (state.enrichTotal ?? 0);
+  }
+  return false;
+}
+
 /**
  * Scan progress across several libraries at once (wizard step 3, admin list):
  * one SSE subscription and one cache entry (`Record<libraryId, state>`), each

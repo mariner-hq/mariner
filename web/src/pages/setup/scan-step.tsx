@@ -1,7 +1,7 @@
 import { AlertCircle, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
-import type { AggregateScanProgress } from "@/hooks/use-scan";
+import { isScanMeasurementComplete, type AggregateScanProgress } from "@/hooks/use-scan";
 import { strings } from "@/lib/strings";
 
 /**
@@ -26,6 +26,10 @@ export function ScanStep({
 }) {
   const { phase } = state;
   const complete = phase === "complete";
+  // Probe/enrichment may drain to 100% while the pipeline still runs (e.g.
+  // trickplay sprite generation publishes no events) — don't claim "done"
+  // until scan.completed arrives; show "Almost done…" instead.
+  const measurementComplete = !complete && isScanMeasurementComplete(state);
   const probeTotal = state.probeTotal ?? 0;
   const enrichTotal = state.enrichTotal ?? 0;
   const percent = complete
@@ -36,12 +40,13 @@ export function ScanStep({
         ? Math.round(((state.enrichDone ?? 0) / enrichTotal) * 100)
         : 0;
   // The walk has no denominator — an animated sweep instead of a measured fill.
-  const indeterminate = !complete && (phase === "idle" || phase === "walk" || phase === "finishing");
+  const indeterminate =
+    !complete && (phase === "idle" || phase === "walk" || phase === "finishing" || measurementComplete);
 
   const phaseLine =
     phase === "complete"
       ? strings.setup.phaseComplete
-      : phase === "finishing"
+      : phase === "finishing" || measurementComplete
         ? strings.setup.phaseAlmostDone
         : phase === "walk"
           ? strings.setup.phaseFinding(state.filesFound ?? 0)

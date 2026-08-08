@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { MarinerLogo } from "@/components/mariner-logo/logo";
 import { WavePattern } from "@/components/wave-pattern";
 import { useCurrentUser } from "@/hooks/use-auth";
-import { useCreateLibrary, useDetectedFolders } from "@/hooks/use-libraries";
+import { useCreateLibrary, useDetectedFolders, useLibraries } from "@/hooks/use-libraries";
 import {
   INITIAL_SCAN_STATE,
   aggregateScanProgress,
@@ -49,6 +49,7 @@ export function SetupWizardPage() {
   const { data: currentUser, isLoading: sessionLoading } = useCurrentUser();
   const [step, setStep] = useState(1);
   const { data: detectedFolders = [] } = useDetectedFolders();
+  const { data: libraries = [], isLoading: librariesLoading } = useLibraries();
   const [folders, setFolders] = useState<FolderDraft[]>([]);
   const [states, setStates] = useState<Partial<Record<string, FolderCreateState>>>({});
   const [creating, setCreating] = useState(false);
@@ -63,14 +64,17 @@ export function SetupWizardPage() {
   const startScan = useStartScan();
   const cancelScan = useCancelScan();
 
-  // Non-admin gate: the wizard only ever runs on a fresh server where the
-  // first user is admin. A session belonging to a standard user goes home;
-  // no session (loading/error) renders — the register→wizard hop depends on it.
+  // First-run gate (P15.1): the wizard is the zero-libraries on-ramp. A
+  // standard-user session goes home; an admin arriving with libraries already
+  // configured is past first run — the admin "Add library" form is the ongoing
+  // process. The `step === 1` guard keeps the gate entry-only: the wizard
+  // itself creates libraries mid-flow without tripping it.
   useEffect(() => {
-    if (!sessionLoading && currentUser && !currentUser.is_admin) {
+    if (sessionLoading || librariesLoading) return;
+    if ((currentUser && !currentUser.is_admin) || (libraries.length > 0 && step === 1)) {
       void navigate({ to: "/" });
     }
-  }, [sessionLoading, currentUser, navigate]);
+  }, [sessionLoading, librariesLoading, currentUser, libraries, step, navigate]);
 
   // Seed the working list from the real detect-folders probe once it lands
   // (detected folders are pre-added, type suggestion editable — P15.2).
@@ -92,10 +96,9 @@ export function SetupWizardPage() {
   // could not start counts as finished so the step can't hang on it.
   const byId = useScansProgress(scanIds);
 
-  // Everything below this gate is presentation — all hooks ran above.
-  // Non-admins open a brief SSE subscription from useScansProgress before
-  // the useEffect redirect fires; it closes cleanly on unmount.
-  if (currentUser && !currentUser.is_admin) return null;
+  // Everything below this gate is presentation — all hooks ran above. The
+  // gate mirrors the redirect effect (non-admin, or first run already done).
+  if ((currentUser && !currentUser.is_admin) || (libraries.length > 0 && step === 1)) return null;
 
   const statesForScan: ScanProgressState[] = scanIds.map((id) => {
     if (scanStartErrors[id] !== undefined) return { ...INITIAL_SCAN_STATE, phase: "complete" };
@@ -210,7 +213,17 @@ export function SetupWizardPage() {
             <MarinerLogo size={28} aria-hidden="true" />
             {strings.setup.brand}
           </span>
-          <span className="text-label-md text-on-surface-variant">{strings.setup.step(step, TOTAL_STEPS)}</span>
+          <div className="flex flex-col items-end gap-1">
+            <span className="text-label-md text-on-surface-variant">{strings.setup.step(step, TOTAL_STEPS)}</span>
+            {/* P15.1: the wizard is skippable to the app at any step. */}
+            <button
+              type="button"
+              onClick={() => void navigate({ to: "/" })}
+              className="text-label-md text-on-surface-variant/70 transition-colors hover:text-on-surface"
+            >
+              {strings.setup.skipForNow}
+            </button>
+          </div>
         </div>
 
         <div className="mt-4 flex gap-1.5">
@@ -224,7 +237,8 @@ export function SetupWizardPage() {
 
         {step === 1 && (
           <div className="mt-10 text-center">
-            <h1 className="text-headline-lg font-headline-lg text-on-surface">{strings.setup.getStarted}</h1>
+            <MarinerLogo className="mx-auto h-50 w-50" aria-hidden="true" />
+            <h1 className="mt-6 text-headline-lg font-headline-lg text-on-surface">{strings.setup.getStarted}</h1>
             <p className="mx-auto mt-3 max-w-sm text-body-md text-on-surface-variant">{strings.setup.welcomeBody}</p>
             <Button variant="accent" className="mt-8" onClick={() => setStep(2)}>
               {strings.setup.getStarted}
