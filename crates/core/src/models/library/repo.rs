@@ -32,14 +32,15 @@ pub async fn insert(pool: &SqlitePool, new: &NewLibrary) -> Result<Library, Mode
     let id = LibraryId::new();
 
     sqlx::query_as::<_, Library>(
-        "INSERT INTO libraries (id, name, type, path, created_at, updated_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6) \
-             RETURNING id, name, type, path, last_scan_at, scan_status, created_at, updated_at",
+        "INSERT INTO libraries (id, name, type, path, trickplay_enabled, created_at, updated_at) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) \
+             RETURNING id, name, type, path, trickplay_enabled, last_scan_at, scan_status, created_at, updated_at",
     )
     .bind(id)
     .bind(&new.name)
     .bind(type_str)
     .bind(&new.path)
+    .bind(new.trickplay_enabled)
     .bind(now)
     .bind(now)
     .fetch_one(pool)
@@ -50,7 +51,7 @@ pub async fn insert(pool: &SqlitePool, new: &NewLibrary) -> Result<Library, Mode
 /// Find a library by its id.
 pub async fn find_by_id(pool: &SqlitePool, id: LibraryId) -> Result<Library, ModelError> {
     sqlx::query_as::<_, Library>(
-        "SELECT id, name, type, path, last_scan_at, scan_status, created_at, updated_at \
+        "SELECT id, name, type, path, trickplay_enabled, last_scan_at, scan_status, created_at, updated_at \
          FROM libraries WHERE id = ?1",
     )
     .bind(id.clone())
@@ -67,7 +68,7 @@ pub async fn find_by_id(pool: &SqlitePool, id: LibraryId) -> Result<Library, Mod
 /// a single-row lookup when the name does exist.
 pub async fn find_by_name(pool: &SqlitePool, name: &str) -> Result<Library, ModelError> {
     sqlx::query_as::<_, Library>(
-        "SELECT id, name, type, path, last_scan_at, scan_status, created_at, updated_at \
+        "SELECT id, name, type, path, trickplay_enabled, last_scan_at, scan_status, created_at, updated_at \
          FROM libraries WHERE name = ?1",
     )
     .bind(name)
@@ -84,7 +85,7 @@ pub async fn find_by_name(pool: &SqlitePool, name: &str) -> Result<Library, Mode
 /// boots, where absence is a normal case, not an error.
 pub async fn find_by_path(pool: &SqlitePool, path: &str) -> Result<Option<Library>, ModelError> {
     sqlx::query_as::<_, Library>(
-        "SELECT id, name, type, path, last_scan_at, scan_status, created_at, updated_at \
+        "SELECT id, name, type, path, trickplay_enabled, last_scan_at, scan_status, created_at, updated_at \
          FROM libraries WHERE path = ?1",
     )
     .bind(path)
@@ -96,7 +97,7 @@ pub async fn find_by_path(pool: &SqlitePool, path: &str) -> Result<Option<Librar
 /// Return all libraries ordered by name.
 pub async fn find_all(pool: &SqlitePool) -> Result<Vec<Library>, ModelError> {
     sqlx::query_as::<_, Library>(
-        "SELECT id, name, type, path, last_scan_at, scan_status, created_at, updated_at \
+        "SELECT id, name, type, path, trickplay_enabled, last_scan_at, scan_status, created_at, updated_at \
          FROM libraries ORDER BY name",
     )
     .fetch_all(pool)

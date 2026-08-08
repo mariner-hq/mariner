@@ -126,6 +126,7 @@ erDiagram
         TEXT type "movie | tv | music | other"
         TEXT path "root folder; '' = unset (pre-1.0 rows)"
         TEXT scan_status "idle | scanning — persisted so it survives SSE reconnects"
+        INTEGER trickplay_enabled "0 = disabled, 1 = enabled; per-library opt-in/out"
         INTEGER last_scan_at "NULL = never scanned"
         INTEGER created_at
         INTEGER updated_at
@@ -742,8 +743,11 @@ flowchart TD
 
 **Scan orchestration (MAR-101):** the scan pipeline is started through
 `ScanOrchestratorService` (core) — it validates the library, sets
-`scan_status = scanning`, then runs walk → probe → enrichment → trickplay in a
-spawned task guarded by an in-process per-library registry. Cancellation is
+`scan_status = scanning`, then runs walk → enrich → probe in a spawned task
+guarded by an in-process per-library registry. After probing, trickplay tasks
+are enqueued into a [`TrickplayWorkerPool`](features/trickplay.md) that runs
+independently — the scan completes without waiting for trickplay generation.
+Cancellation is
 cooperative (`Arc<AtomicBool>` checked at phase boundaries and inside the
 enrichment loop; a cancelled pipeline still emits `scan.completed` with the
 walk report and no enrichment). Progress is published as domain events
@@ -794,6 +798,23 @@ Nested keys use double-underscore (`__`) as separator. Semicolon (`;`) is the li
 | `client_secret` | `String` | -- | OAuth 2.0 client secret |
 | `redirect_uri` | `String` | `http://localhost:7797/api/v1/auth/oidc/callback` | The registered callback URI |
 | `auto_provision` | `bool` | `true` | When true, first-time OIDC users automatically get a standard Mariner account |
+
+**`[trickplay]` section** (MAR-044, v2):
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `cache_dir` | `PathBuf` | `./data/trickplay` | Sprite sheet cache directory; env `MARINER_TRICKPLAY__CACHE_DIR` |
+| `interval_seconds` | `u32` | `10` | Seconds between sampled frames; env `MARINER_TRICKPLAY__INTERVAL_SECONDS` |
+| `thumb_width` | `u32` | `320` | Thumbnail width; env `MARINER_TRICKPLAY__THUMB_WIDTH` |
+| `thumb_height` | `u32` | `180` | Thumbnail height; env `MARINER_TRICKPLAY__THUMB_HEIGHT` |
+| `tile_columns` | `u32` | `10` | Thumbnails per row in the sprite grid; env `MARINER_TRICKPLAY__TILE_COLUMNS` |
+| `jpeg_quality` | `u32` | `3` | ffmpeg `-q:v` value (2–31, lower = better); env `MARINER_TRICKPLAY__JPEG_QUALITY` |
+| `max_concurrent` | `usize` | `2` | Parallel ffmpeg jobs in the worker pool; env `MARINER_TRICKPLAY__MAX_CONCURRENT` |
+| `ffmpeg_threads` | `u32` | `0` | ffmpeg `-threads` (0 = auto); env `MARINER_TRICKPLAY__FFMPEG_THREADS` |
+| `filter_threads` | `u32` | `0` | ffmpeg `-filter_threads` (0 = auto); env `MARINER_TRICKPLAY__FILTER_THREADS` |
+| `enabled` | `bool` | `true` | Global trickplay on/off; env `MARINER_TRICKPLAY__ENABLED` |
+| `hwaccel` | `String` | `"none"` | `none` \| `nvenc` \| `vaapi` \| `videotoolbox` \| `qsv` \| `vulkan`; env `MARINER_TRICKPLAY__HWACCEL` |
+| `hwaccel_device` | `u32` | `0` | Device index for multi-GPU; env `MARINER_TRICKPLAY__HWACCEL_DEVICE` |
 
 ---
 
@@ -1010,6 +1031,7 @@ in their own docs:
 | Remote access / TLS / proxies | [`docs/remote-access.md`](remote-access.md) -- decision tree, TLS config, reverse-proxy + Cloudflare Tunnel walkthroughs |
 | Parental controls (MAR-034) | [`docs/features/parental-controls.md`](features/parental-controls.md) -- rating ordering, enforcement surfaces, PIN override |
 | Guest sharing (MAR-036) | [`docs/features/guest-sharing.md`](features/guest-sharing.md) -- token model, scope resolution, lifecycle |
+| Trickplay thumbnails (MAR-044) | [`docs/features/trickplay.md`](features/trickplay.md) -- worker pool, hwaccel, domain events, status endpoint |
 | Deployment (Docker / single binary) | [`docs/deployment.md`](deployment.md) -- the two distribution paths and the ffmpeg decision |
 
 See [`docs/README.md`](README.md) for the full map.

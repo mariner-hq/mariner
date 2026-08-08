@@ -119,6 +119,7 @@ pub async fn seed_library(
             name: name.to_owned(),
             r#type,
             path: path.to_owned(),
+            trickplay_enabled: true,
             created_at: now,
             updated_at: now,
         },

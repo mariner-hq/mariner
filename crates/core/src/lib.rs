@@ -33,8 +33,8 @@ pub use services::{
     LibraryWithCount, PaginatedItemsResult, ParseRangeResult, PersonService, PersonWithCount,
     PlaybackService, PositionUpdate, SearchService, ServiceError, StreamError, StreamMetadata,
     StreamService, SubtitleService, SubtitleServiceError, TranscodeProfile, TranscodeService,
-    TrickplayBatchReport, TrickplayFailure, TrickplayInput, TrickplayService,
-    TrickplayServiceError, WebhookError, WebhookService,
+    TrickplayPoolStatus, TrickplayService, TrickplayServiceError, TrickplayTask,
+    TrickplayWorkerPool, WebhookError, WebhookService,
 };
 
 /// Shared test helpers — in-memory SQLite pool with migrations, `now_secs()`, etc.

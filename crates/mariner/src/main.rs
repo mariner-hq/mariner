@@ -12,7 +12,7 @@ use mariner_core::event_subscribers::{
 use mariner_core::events::EventBus;
 use mariner_core::services::{
     ActivityFeedService, DownloadService, EnrichmentService, OidcService, ServiceError,
-    TrickplayService, WebhookService,
+    TrickplayService, TrickplayWorkerPool, WebhookService,
 };
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -97,8 +97,14 @@ async fn main() {
     // Build optional enrichment service.
     let enrichment = build_enrichment_service(pool.clone(), &config, &events);
 
-    // Build trickplay service (MAR-044). Creates cache dir on startup.
-    let trickplay = build_trickplay_service(pool.clone(), &config);
+    // Build trickplay service and background worker pool (MAR-044).
+    // The pool lives for the lifetime of the server — workers pull from an
+    // unbounded channel and exit when the pool is dropped.
+    let (trickplay_svc, trickplay_pool) =
+        match build_trickplay_service(pool.clone(), &config, &events).await {
+            Some((svc, pool)) => (Some(svc), Some(pool)),
+            None => (None, None),
+        };
 
     // Build app state.
     let mut state = AppState::new(
@@ -106,16 +112,17 @@ async fn main() {
         Some(config.auth.session_expiry_hours as i64 * 3600),
     );
     if let Some(svc) = enrichment {
-        // Wire trickplay into enrichment if available (MAR-044).
-        let svc = if let Some(ref tp) = trickplay {
-            svc.with_trickplay_service(tp.clone())
+        // Wire trickplay pool into enrichment so scan completes immediately
+        // while workers generate sprites in the background.
+        let svc = if let Some(ref tp_pool) = trickplay_pool {
+            svc.with_trickplay_pool(tp_pool.clone())
         } else {
             svc
         };
         state = state.with_enrichment(svc);
     }
 
-    if let Some(svc) = trickplay {
+    if let Some(svc) = trickplay_svc {
         state = state.with_trickplay(svc);
     }
 
@@ -180,6 +187,12 @@ async fn main() {
 
     state.events = events;
     state.event_broadcast = event_tx;
+
+    // Wire the trickplay worker pool into the API state so the status
+    // endpoint can report it.
+    if let Some(pool) = trickplay_pool {
+        state = state.with_trickplay_pool(pool);
+    }
 
     // MAR-101: build the scan orchestrator on the fully-populated bus (all
     // subscribers registered above) and replace the placeholder built in
@@ -396,8 +409,45 @@ fn build_enrichment_service(
 
 // ── Trickplay service builder (MAR-044) ────────────────────────────────────
 
-fn build_trickplay_service(pool: sqlx::SqlitePool, config: &Config) -> Option<TrickplayService> {
-    use mariner_core::trickplay::FfmpegTrickplayRunner;
+async fn build_trickplay_service(
+    pool: sqlx::SqlitePool,
+    config: &Config,
+    events: &EventBus,
+) -> Option<(TrickplayService, TrickplayWorkerPool)> {
+    use mariner_core::trickplay::{FfmpegTrickplayRunner, HwAccel};
+
+    if !config.trickplay.enabled {
+        tracing::info!("trickplay disabled by config");
+        return None;
+    }
+
+    // Parse and validate hwaccel at startup. When validation fails (e.g.
+    // Docker without GPU passthrough), fall back to software decode instead
+    // of disabling trickplay entirely — the plan calls for graceful fallback.
+    let mut hwaccel = HwAccel::from_config(&config.trickplay.hwaccel);
+    let hwaccel_device = config.trickplay.hwaccel_device;
+
+    if hwaccel.is_active() {
+        match hwaccel
+            .validate(mariner_core::trickplay::FFMPEG, hwaccel_device)
+            .await
+        {
+            Ok(()) => {
+                tracing::info!(
+                    "trickplay hwaccel validated: {:?} (device {})",
+                    hwaccel,
+                    hwaccel_device
+                );
+            }
+            Err(e) => {
+                tracing::warn!(
+                    "trickplay hwaccel '{}' not available: {e} — falling back to software decode",
+                    config.trickplay.hwaccel
+                );
+                hwaccel = HwAccel::None;
+            }
+        }
+    }
 
     // Create the cache directory on startup so the first generation doesn't
     // fail on a missing parent. std::fs is fine here — we're in main(), not
@@ -416,18 +466,31 @@ fn build_trickplay_service(pool: sqlx::SqlitePool, config: &Config) -> Option<Tr
     let cache_dir = std::fs::canonicalize(&config.trickplay.cache_dir)
         .unwrap_or_else(|_| config.trickplay.cache_dir.clone());
 
-    let runner = Arc::new(FfmpegTrickplayRunner::new());
+    let runner = Arc::new(FfmpegTrickplayRunner::new(
+        config.trickplay.interval_seconds,
+        config.trickplay.thumb_width,
+        config.trickplay.thumb_height,
+        config.trickplay.tile_columns,
+        config.trickplay.jpeg_quality,
+        config.trickplay.ffmpeg_threads,
+        config.trickplay.filter_threads,
+        hwaccel,
+        hwaccel_device,
+    ));
 
     tracing::info!(
-        "trickplay configured: cache_dir={}, interval={}s, thumbs={}x{}, tile_columns={}",
+        "trickplay configured: cache_dir={}, interval={}s, thumbs={}x{}, tile_columns={}, jpeg_quality={}, max_concurrent={}, ffmpeg_threads={}",
         cache_dir.display(),
         config.trickplay.interval_seconds,
         config.trickplay.thumb_width,
         config.trickplay.thumb_height,
         config.trickplay.tile_columns,
+        config.trickplay.jpeg_quality,
+        config.trickplay.max_concurrent,
+        config.trickplay.ffmpeg_threads,
     );
 
-    Some(TrickplayService::new(
+    let service = TrickplayService::new(
         pool,
         runner,
         cache_dir,
@@ -435,7 +498,16 @@ fn build_trickplay_service(pool: sqlx::SqlitePool, config: &Config) -> Option<Tr
         config.trickplay.thumb_width,
         config.trickplay.thumb_height,
         config.trickplay.tile_columns,
-    ))
+        config.trickplay.max_concurrent,
+        events.clone(),
+    );
+    // TrickplayService is designed for cheap cloning: all heavy state (pool,
+    // runner, semaphore, events) lives behind Arc. `spawn_pool` consumes one
+    // clone; `with_pool` attaches the pool to the clone we keep for API handlers
+    // so `generate_on_demand` routes through the shared worker pool.
+    let worker_pool = service.clone().spawn_pool();
+    let service = service.with_pool(worker_pool.clone());
+    Some((service, worker_pool))
 }
 
 // ── Download service builder (MAR-046) ──────────────────────────────────────

@@ -109,6 +109,9 @@ pub struct Library {
     /// means "unset" (pre-1.0 rows); the service rejects empty paths on
     /// create/update.
     pub path: String,
+    /// Whether trickplay sprite generation is enabled for this library.
+    /// Defaults to `true` — admins can disable per-library via DB.
+    pub trickplay_enabled: bool,
     /// Unix seconds of the last completed scan, or `None` if never scanned.
     pub last_scan_at: Option<i64>,
     pub scan_status: ScanStatus,
@@ -123,6 +126,8 @@ pub struct NewLibrary {
     pub r#type: LibraryType,
     /// Root folder of this library on the server filesystem.
     pub path: String,
+    /// Whether trickplay sprite generation is enabled for this library.
+    pub trickplay_enabled: bool,
     pub created_at: i64,
     pub updated_at: i64,
 }

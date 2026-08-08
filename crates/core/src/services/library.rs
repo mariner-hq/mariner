@@ -109,6 +109,7 @@ impl LibraryService {
                 name,
                 r#type,
                 path,
+                trickplay_enabled: true,
                 created_at: now,
                 updated_at: now,
             },

@@ -300,6 +300,8 @@ pub struct ScanCompleted {
     pub enrichment: Option<crate::services::EnrichmentReport>,
     /// Wall-clock duration of the whole pipeline in seconds.
     pub duration_secs: u64,
+    /// Number of items enqueued for background trickplay generation.
+    pub trickplay_enqueued: u64,
 }
 
 impl ScanCompleted {
@@ -308,6 +310,77 @@ impl ScanCompleted {
 }
 
 impl DomainEvent for ScanCompleted {
+    fn event_name(&self) -> &'static str {
+        Self::EVENT_NAME
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
+/// Emitted when trickplay sprite generation succeeds for a single item.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct TrickplayGenerated {
+    pub item_id: ItemId,
+    pub library_id: LibraryId,
+    pub frame_count: u32,
+    pub elapsed_ms: u64,
+    pub hwaccel_used: bool,
+}
+
+impl TrickplayGenerated {
+    pub const EVENT_NAME: &'static str = "trickplay.generated";
+}
+
+impl DomainEvent for TrickplayGenerated {
+    fn event_name(&self) -> &'static str {
+        Self::EVENT_NAME
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
+/// Emitted when trickplay sprite generation fails for a single item.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct TrickplayFailed {
+    pub item_id: ItemId,
+    pub library_id: LibraryId,
+    pub reason: String,
+}
+
+impl TrickplayFailed {
+    pub const EVENT_NAME: &'static str = "trickplay.failed";
+}
+
+impl DomainEvent for TrickplayFailed {
+    fn event_name(&self) -> &'static str {
+        Self::EVENT_NAME
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
+/// Emitted periodically during batch trickplay generation.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct TrickplayBatchProgress {
+    pub library_id: LibraryId,
+    pub done: u64,
+    pub total: u64,
+    pub generated: u64,
+    pub already_fresh: u64,
+    pub failed: u64,
+}
+
+impl TrickplayBatchProgress {
+    pub const EVENT_NAME: &'static str = "trickplay.batch_progress";
+}
+
+impl DomainEvent for TrickplayBatchProgress {
     fn event_name(&self) -> &'static str {
         Self::EVENT_NAME
     }
@@ -399,6 +472,12 @@ mod tests {
         assert_eq!(ScanStarted::EVENT_NAME, "scan.started");
         assert_eq!(ScanWalkProgress::EVENT_NAME, "scan.walk_progress");
         assert_eq!(ScanCompleted::EVENT_NAME, "scan.completed");
+        assert_eq!(TrickplayGenerated::EVENT_NAME, "trickplay.generated");
+        assert_eq!(TrickplayFailed::EVENT_NAME, "trickplay.failed");
+        assert_eq!(
+            TrickplayBatchProgress::EVENT_NAME,
+            "trickplay.batch_progress"
+        );
         assert_eq!(scanned_event().event_name(), "library.scanned");
         assert_eq!(
             ItemMetadataUpdated {

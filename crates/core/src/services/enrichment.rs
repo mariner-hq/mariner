@@ -29,7 +29,7 @@ use std::sync::Arc;
 use thiserror::Error;
 
 use super::probe::{ProbeFailure, ProbeInput, ProbeService};
-use super::trickplay::{TrickplayFailure, TrickplayInput, TrickplayService};
+use super::trickplay::{TrickplayTask, TrickplayWorkerPool};
 
 // ---------------------------------------------------------------------------
 // Error type
@@ -88,16 +88,8 @@ pub struct EnrichmentReport {
     pub probe_failures: Vec<ProbeFailure>,
     /// Wall-clock time spent in the parallel batch-probe phase.
     pub probe_elapsed: std::time::Duration,
-    /// Items that got fresh trickplay sprite data after this run.
-    pub items_trickplay_generated: usize,
-    /// Items whose trickplay data was still fresh (source file unchanged).
-    pub trickplay_already_fresh: usize,
-    /// Items whose trickplay generation failed.
-    pub trickplay_failed: usize,
-    /// Per-item trickplay failure details.
-    pub trickplay_failures: Vec<TrickplayFailure>,
-    /// Wall-clock time spent in the batch trickplay phase.
-    pub trickplay_elapsed: std::time::Duration,
+    /// Number of items enqueued for background trickplay generation.
+    pub trickplay_enqueued: usize,
     /// Per-item failure details.
     pub failures: Vec<EnrichmentFailure>,
 }
@@ -159,6 +151,8 @@ impl EnrichmentQueue {
 ///
 /// Owns the database pool, the provider gateway, and the
 /// rate-limiting queue. Probing is delegated to [`ProbeService`].
+/// Trickplay generation is enqueued into a background [`TrickplayWorkerPool`]
+/// so the scan completes immediately.
 #[derive(Clone)]
 pub struct EnrichmentService {
     pool: SqlitePool,
@@ -168,7 +162,7 @@ pub struct EnrichmentService {
     queue: Arc<EnrichmentQueue>,
     events: EventBus,
     probe_service: ProbeService,
-    trickplay_service: Option<TrickplayService>,
+    trickplay_pool: Option<TrickplayWorkerPool>,
 }
 
 impl EnrichmentService {
@@ -185,7 +179,7 @@ impl EnrichmentService {
             queue: Arc::new(EnrichmentQueue::new(1)),
             events,
             probe_service,
-            trickplay_service: None,
+            trickplay_pool: None,
         }
     }
 
@@ -195,10 +189,11 @@ impl EnrichmentService {
         self
     }
 
-    /// Inject a trickplay service (MAR-044). When set, enrichment also
-    /// generates trickplay sprite sheets as Phase 3 after probing.
-    pub fn with_trickplay_service(mut self, svc: TrickplayService) -> Self {
-        self.trickplay_service = Some(svc);
+    /// Inject a trickplay worker pool (MAR-044). When set, enrichment
+    /// enqueues trickplay tasks at the end of the scan — scan completion
+    /// is not blocked on generation.
+    pub fn with_trickplay_pool(mut self, pool: TrickplayWorkerPool) -> Self {
+        self.trickplay_pool = Some(pool);
         self
     }
 
@@ -305,8 +300,8 @@ impl EnrichmentService {
         library_id: LibraryId,
         cancel: Arc<AtomicBool>,
     ) -> Result<EnrichmentReport, EnrichmentError> {
-        // Verify library exists.
-        models::library::find_by_id(&self.pool, library_id.clone()).await?;
+        // Verify library exists and capture its row for per-library config checks.
+        let library = models::library::find_by_id(&self.pool, library_id.clone()).await?;
 
         let items = self.find_enrichable_items(library_id.clone()).await?;
         let total = items.len();
@@ -320,11 +315,7 @@ impl EnrichmentService {
             probe_failed: 0,
             probe_failures: Vec::new(),
             probe_elapsed: std::time::Duration::ZERO,
-            items_trickplay_generated: 0,
-            trickplay_already_fresh: 0,
-            trickplay_failed: 0,
-            trickplay_failures: Vec::new(),
-            trickplay_elapsed: std::time::Duration::ZERO,
+            trickplay_enqueued: 0,
             failures: Vec::new(),
         };
 
@@ -332,7 +323,6 @@ impl EnrichmentService {
         // probe inputs for every item — probing runs as a parallel batch
         // afterward so unchanged files skip ffprobe via the freshness guard.
         let mut probe_inputs: Vec<ProbeInput> = Vec::with_capacity(total);
-        let mut trickplay_inputs: Vec<TrickplayInput> = Vec::with_capacity(total);
 
         // Progress logging interval: every 100 items or every item for small libs.
         let log_interval = if total <= 100 { 1 } else { 100 };
@@ -356,16 +346,6 @@ impl EnrichmentService {
                 path: item.path.clone(),
                 mtime: item.mtime,
             });
-
-            // Collect for batch trickplay generation (Phase 3) — runs after
-            // probing so duration is available in media_technical_info.
-            if self.trickplay_service.is_some() {
-                trickplay_inputs.push(TrickplayInput {
-                    item_id: item.id.clone(),
-                    path: PathBuf::from(&item.path),
-                    mtime: item.mtime,
-                });
-            }
 
             // Per-item pre-check: skip items that were enriched between the
             // pre-filter and now (rare race, but cheap to catch).
@@ -449,19 +429,28 @@ impl EnrichmentService {
         report.probe_failed = probe_report.failed;
         report.probe_failures = probe_report.failures;
 
-        // Phase 3: trickplay sprite generation (batch, parallel).
-        // Runs after probing so duration_seconds is available in
-        // media_technical_info. Only runs if a trickplay service is
-        // configured (it's optional).
-        if let Some(ref trickplay_svc) = self.trickplay_service {
-            let trickplay_start = std::time::Instant::now();
-            let trickplay_report = trickplay_svc.generate_batch(&trickplay_inputs).await;
-            report.trickplay_elapsed = trickplay_start.elapsed();
-            report.items_trickplay_generated =
-                trickplay_report.generated + trickplay_report.already_fresh;
-            report.trickplay_already_fresh = trickplay_report.already_fresh;
-            report.trickplay_failed = trickplay_report.failed;
-            report.trickplay_failures = trickplay_report.failures;
+        // Phase 3: enqueue trickplay tasks into the background worker pool.
+        // This does NOT block scan completion — workers process them asynchronously.
+        // Respects the per-library `trickplay_enabled` toggle.
+        //
+        // Queries ALL items in the library, not just the enrichment-eligible
+        // subset — trickplay generation is independent of metadata status.
+        if let Some(ref pool) = self.trickplay_pool {
+            if library.trickplay_enabled {
+                let all_items =
+                    models::media_item::find_by_library_id(&self.pool, library_id.clone()).await?;
+                let tasks: Vec<TrickplayTask> = all_items
+                    .iter()
+                    .map(|item| TrickplayTask {
+                        item_id: item.id.clone(),
+                        library_id: library_id.clone(),
+                        path: PathBuf::from(&item.path),
+                        mtime: item.mtime,
+                    })
+                    .collect();
+                report.trickplay_enqueued = tasks.len();
+                pool.enqueue(tasks);
+            }
         }
 
         Ok(report)

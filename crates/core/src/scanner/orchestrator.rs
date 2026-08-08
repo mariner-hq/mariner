@@ -291,12 +291,17 @@ impl ScanOrchestratorService {
             }
         }
 
+        let trickplay_enqueued = enrichment
+            .as_ref()
+            .map(|r| r.trickplay_enqueued as u64)
+            .unwrap_or(0);
         self.events
             .publish(&ScanCompleted {
                 library_id,
                 scan,
                 enrichment,
                 duration_secs: finished.saturating_sub(started) as u64,
+                trickplay_enqueued,
             })
             .await;
 
@@ -345,6 +350,7 @@ impl ScanOrchestratorService {
                         name,
                         r#type,
                         path: path_str,
+                        trickplay_enabled: true,
                         created_at: now,
                         updated_at: now,
                     };

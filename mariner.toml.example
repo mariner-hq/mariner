@@ -174,6 +174,35 @@ interval_seconds = 10
 thumb_width = 320
 thumb_height = 180
 tile_columns = 10
+# JPEG quality: 2 (best) to 31 (worst). Lower = better quality, larger files.
+# Default: 3
+# Environment variable: MARINER_TRICKPLAY__JPEG_QUALITY
+jpeg_quality = 3
+# Maximum number of parallel ffmpeg sprite-generation jobs.
+# Default: 2
+# Environment variable: MARINER_TRICKPLAY__MAX_CONCURRENT
+max_concurrent = 2
+# Number of threads for ffmpeg decode. 0 = auto-detect.
+# Default: 0
+# Environment variable: MARINER_TRICKPLAY__FFMPEG_THREADS
+ffmpeg_threads = 0
+# Number of threads for ffmpeg filter graph. 0 = auto-detect.
+# Default: 0
+# Environment variable: MARINER_TRICKPLAY__FILTER_THREADS
+filter_threads = 0
+# Globally enable/disable trickplay sprite generation.
+# Default: true
+# Environment variable: MARINER_TRICKPLAY__ENABLED
+enabled = true
+# Hardware acceleration for video decode during sprite generation.
+# One of: none, nvenc (or nvidia, cuda), vaapi, videotoolbox, qsv, vulkan
+# Default: none (software decode)
+# Environment variable: MARINER_TRICKPLAY__HWACCEL
+hwaccel = "none"
+# Device index for multi-GPU setups (0 = first device).
+# Default: 0
+# Environment variable: MARINER_TRICKPLAY__HWACCEL_DEVICE
+hwaccel_device = 0
 
 # ── [auth] ───────────────────────────────────────────────────────────────────
 # Session expiry in hours. Login sessions are valid for this duration

@@ -40,7 +40,7 @@ use mariner_core::services::{
     EnrichmentService, FavoriteService, GenreService, HlsService, LibraryService, MusicService,
     OidcService, OverrideService, PersonService, PlaybackService, SearchService, ShareService,
     ShowService, SmartPlaylistService, StreamService, SubtitleService, TranscodeService,
-    TrickplayService, UserService, WebhookService,
+    TrickplayService, TrickplayWorkerPool, UserService, WebhookService,
 };
 use sqlx::SqlitePool;
 use std::net::{IpAddr, SocketAddr};
@@ -130,6 +130,7 @@ use utoipa_scalar::{Scalar, Servable};
         routes::subtitles::serve_subtitle,
         routes::trickplay::get_trickplay_manifest,
         routes::trickplay::get_trickplay_sprite,
+        routes::trickplay::get_trickplay_status,
         routes::stream::stream_item,
         routes::hls::start_hls_session,
         routes::hls::serve_hls_file,
@@ -201,6 +202,7 @@ use utoipa_scalar::{Scalar, Servable};
             routes::dto::MetadataDetailResponse,
             routes::dto::SubtitleResponse,
             routes::dto::TrickplayManifestResponse,
+            routes::dto::TrickplayStatusResponse,
             routes::dto::UserResponse,
             routes::dto::ShareTokenResponse,
             routes::dto::GuestShareResponse,
@@ -330,6 +332,10 @@ pub struct AppState {
     /// [`AppState::with_trickplay`]. When set, enrichment also generates
     /// trickplay sprite sheets.
     pub trickplay_service: Option<TrickplayService>,
+    /// Trickplay background worker pool (MAR-044 Milestone 2). Optional —
+    /// set via [`AppState::with_trickplay_pool`]. Workers process enqueued
+    /// tasks from the scan pipeline without blocking scan completion.
+    pub trickplay_pool: Option<TrickplayWorkerPool>,
     /// In-process domain-event bus. Subscribers are registered in
     /// [`AppState::new`] — today that is the logging subscriber; future
     /// subscribers (search index, websockets, …) register here too.
@@ -399,6 +405,7 @@ impl AppState {
                 events.clone(),
             ),
             trickplay_service: None,
+            trickplay_pool: None,
             oidc_service: None,
             events,
             event_broadcast,
@@ -417,6 +424,13 @@ impl AppState {
     /// the runner is constructed from config.
     pub fn with_trickplay(mut self, service: TrickplayService) -> Self {
         self.trickplay_service = Some(service);
+        self
+    }
+
+    /// Attach a trickplay worker pool (MAR-044 Milestone 2) — called from
+    /// `main.rs` so the status endpoint can report it.
+    pub fn with_trickplay_pool(mut self, pool: TrickplayWorkerPool) -> Self {
+        self.trickplay_pool = Some(pool);
         self
     }
 
@@ -595,6 +609,12 @@ impl axum::extract::FromRef<AppState> for Option<TrickplayService> {
     }
 }
 
+impl axum::extract::FromRef<AppState> for Option<TrickplayWorkerPool> {
+    fn from_ref(state: &AppState) -> Self {
+        state.trickplay_pool.clone()
+    }
+}
+
 impl axum::extract::FromRef<AppState> for TranscodeService {
     fn from_ref(state: &AppState) -> Self {
         state.transcode_service.clone()
@@ -703,14 +723,27 @@ pub fn create_router(state: AppState, trusted_proxies: Vec<IpAddr>) -> Router {
         })
         .on_response(
             |response: &Response<Body>, latency: Duration, span: &Span| {
+                let status = response.status();
                 // 5xx responses also fire `on_failure` (see the doc comment
                 // above) — skip the info line so failures aren't double-logged.
-                if response.status().is_server_error() {
+                if status.is_server_error() {
+                    return;
+                }
+                // 4xx client errors are the caller's fault, but they're still
+                // worth surfacing at WARN so operators can spot auth failures,
+                // bad requests, and 404 storms.
+                if status.is_client_error() {
+                    tracing::warn!(
+                        parent: span,
+                        status = status.as_u16(),
+                        latency_ms = latency.as_millis() as u64,
+                        "request completed"
+                    );
                     return;
                 }
                 tracing::info!(
                     parent: span,
-                    status = response.status().as_u16(),
+                    status = status.as_u16(),
                     latency_ms = latency.as_millis() as u64,
                     "request completed"
                 );

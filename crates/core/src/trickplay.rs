@@ -31,6 +31,117 @@ use thiserror::Error;
 pub const FFMPEG: &str = "ffmpeg";
 
 // ---------------------------------------------------------------------------
+// Hardware acceleration
+// ---------------------------------------------------------------------------
+
+/// Hardware acceleration mode for trickplay sprite generation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HwAccel {
+    /// Software decode (default) — no `-hwaccel` flag.
+    None,
+    /// NVIDIA CUDA: `-hwaccel cuda`
+    Nvenc,
+    /// Intel/AMD VAAPI: `-hwaccel vaapi -vaapi_device /dev/dri/renderD{N}`
+    Vaapi,
+    /// macOS VideoToolbox: `-hwaccel videotoolbox`
+    VideoToolbox,
+    /// Intel Quick Sync: `-hwaccel qsv`
+    Qsv,
+    /// Vulkan (cross-platform): `-hwaccel vulkan`
+    Vulkan,
+}
+
+impl HwAccel {
+    /// Parse from the config string. Unknown values default to None.
+    pub fn from_config(hwaccel: &str) -> Self {
+        match hwaccel.to_lowercase().as_str() {
+            "none" | "" => HwAccel::None,
+            "nvenc" | "cuda" | "nvidia" => HwAccel::Nvenc,
+            "vaapi" => HwAccel::Vaapi,
+            "videotoolbox" => HwAccel::VideoToolbox,
+            "qsv" => HwAccel::Qsv,
+            "vulkan" => HwAccel::Vulkan,
+            _ => {
+                tracing::warn!("unknown hwaccel '{hwaccel}' — falling back to software decode");
+                HwAccel::None
+            }
+        }
+    }
+
+    /// Whether hardware acceleration is active.
+    pub fn is_active(&self) -> bool {
+        !matches!(self, HwAccel::None)
+    }
+
+    /// Validate that the selected hwaccel is available on this machine.
+    /// Includes device-specific flags (`-vaapi_device`, etc.) so the probe
+    /// matches the actual generation command.
+    pub async fn validate(&self, ffmpeg: &str, device: u32) -> Result<(), String> {
+        if matches!(self, HwAccel::None) {
+            return Ok(());
+        }
+        let hwaccel_flag = self.ffmpeg_flag();
+        let mut cmd = tokio::process::Command::new(ffmpeg);
+        cmd.arg("-hide_banner").arg("-hwaccel").arg(hwaccel_flag);
+        for flag in &self.extra_flags(device) {
+            cmd.arg(flag);
+        }
+        let output = cmd
+            .arg("-f")
+            .arg("lavfi")
+            .arg("-i")
+            .arg("testsrc")
+            .arg("-frames:v")
+            .arg("1")
+            .arg("-f")
+            .arg("null")
+            .arg("-")
+            .output()
+            .await
+            .map_err(|e| format!("failed to run ffmpeg hwaccel probe: {e}"))?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            return Err(format!(
+                "hwaccel '{}' is not available on this machine: {}",
+                hwaccel_flag,
+                stderr.trim()
+            ));
+        }
+        Ok(())
+    }
+
+    /// The ffmpeg `-hwaccel` flag value.
+    fn ffmpeg_flag(&self) -> &str {
+        match self {
+            HwAccel::None => unreachable!(),
+            HwAccel::Nvenc => "cuda",
+            HwAccel::Vaapi => "vaapi",
+            HwAccel::VideoToolbox => "videotoolbox",
+            HwAccel::Qsv => "qsv",
+            HwAccel::Vulkan => "vulkan",
+        }
+    }
+
+    /// Additional ffmpeg args needed after `-hwaccel <flag>`.
+    ///
+    /// Note: we deliberately omit `-hwaccel_output_format` — trickplay's
+    /// filter chain (fps, scale, tile) expects CPU-side pixel formats, so
+    /// frames must be auto-downloaded after decode. The GPU still offloads
+    /// decode, which is the expensive part; filtering a few frames on CPU
+    /// is negligible.
+    fn extra_flags(&self, device: u32) -> Vec<String> {
+        match self {
+            HwAccel::None
+            | HwAccel::Nvenc
+            | HwAccel::VideoToolbox
+            | HwAccel::Qsv
+            | HwAccel::Vulkan => vec![],
+            HwAccel::Vaapi => vec!["-vaapi_device".into(), format!("/dev/dri/renderD{device}")],
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Runner abstraction
 // ---------------------------------------------------------------------------
 
@@ -41,42 +152,95 @@ pub const FFMPEG: &str = "ffmpeg";
 /// [`crate::probe::ProbeRunner`], and [`crate::subtitles::SubtitleRunner`].
 /// The default implementation is [`FfmpegTrickplayRunner`].
 #[async_trait]
-#[allow(clippy::too_many_arguments)]
 pub trait TrickplayRunner: Send + Sync {
     /// Generate a sprite sheet JPEG from a video file.
     ///
-    /// The output JPEG is written to `output_path`. The manifest is not
-    /// produced here — the service builds it from the grid parameters.
+    /// `tile_rows` is the only per-item parameter — it depends on the
+    /// item's duration, which varies per file. All other config (interval,
+    /// thumb size, columns, quality, threads) is owned by the runner.
+    ///
+    /// Returns `Ok(true)` if hardware acceleration was used for this
+    /// generation, `Ok(false)` if software decode was used (or the runner
+    /// is not configured for hwaccel).
     async fn generate_sprite(
         &self,
         input: &Path,
         output_path: &Path,
-        interval_seconds: u32,
-        thumb_width: u32,
-        thumb_height: u32,
-        tile_columns: u32,
         tile_rows: u32,
-    ) -> Result<(), TrickplayError>;
+    ) -> Result<bool, TrickplayError>;
+
+    /// Whether this runner is configured to use hardware acceleration.
+    fn uses_hwaccel(&self) -> bool;
 }
 
 /// Default [`TrickplayRunner`]: resolves `ffmpeg` from `PATH`.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct FfmpegTrickplayRunner {
     ffmpeg: String,
+    interval_seconds: u32,
+    thumb_width: u32,
+    thumb_height: u32,
+    tile_columns: u32,
+    jpeg_quality: u32,
+    ffmpeg_threads: u32,
+    filter_threads: u32,
+    hwaccel: HwAccel,
+    hwaccel_device: u32,
 }
 
 impl FfmpegTrickplayRunner {
     /// Create a runner using the default `ffmpeg` binary from `PATH`.
-    pub fn new() -> Self {
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        interval_seconds: u32,
+        thumb_width: u32,
+        thumb_height: u32,
+        tile_columns: u32,
+        jpeg_quality: u32,
+        ffmpeg_threads: u32,
+        filter_threads: u32,
+        hwaccel: HwAccel,
+        hwaccel_device: u32,
+    ) -> Self {
         Self {
             ffmpeg: FFMPEG.to_owned(),
+            interval_seconds,
+            thumb_width,
+            thumb_height,
+            tile_columns,
+            jpeg_quality,
+            ffmpeg_threads,
+            filter_threads,
+            hwaccel,
+            hwaccel_device,
         }
     }
 
     /// Create a runner using a specific executable (for tests with stubs).
-    pub fn with_executable(ffmpeg: impl Into<String>) -> Self {
+    #[allow(clippy::too_many_arguments)]
+    pub fn with_executable(
+        ffmpeg: impl Into<String>,
+        interval_seconds: u32,
+        thumb_width: u32,
+        thumb_height: u32,
+        tile_columns: u32,
+        jpeg_quality: u32,
+        ffmpeg_threads: u32,
+        filter_threads: u32,
+        hwaccel: HwAccel,
+        hwaccel_device: u32,
+    ) -> Self {
         Self {
             ffmpeg: ffmpeg.into(),
+            interval_seconds,
+            thumb_width,
+            thumb_height,
+            tile_columns,
+            jpeg_quality,
+            ffmpeg_threads,
+            filter_threads,
+            hwaccel,
+            hwaccel_device,
         }
     }
 }
@@ -87,23 +251,33 @@ impl TrickplayRunner for FfmpegTrickplayRunner {
         &self,
         input: &Path,
         output_path: &Path,
-        interval_seconds: u32,
-        thumb_width: u32,
-        thumb_height: u32,
-        tile_columns: u32,
         tile_rows: u32,
-    ) -> Result<(), TrickplayError> {
-        generate_sprite_with_ffmpeg(
-            &self.ffmpeg,
-            input,
-            output_path,
-            interval_seconds,
-            thumb_width,
-            thumb_height,
-            tile_columns,
-            tile_rows,
-        )
-        .await
+    ) -> Result<bool, TrickplayError> {
+        if self.hwaccel.is_active() {
+            match generate_sprite_with_ffmpeg(self, input, output_path, tile_rows).await {
+                Ok(()) => return Ok(true),
+                Err(e) => {
+                    tracing::warn!(
+                        path = %input.display(),
+                        hwaccel = ?self.hwaccel,
+                        error = %e,
+                        "hwaccel sprite generation failed — retrying with software decode"
+                    );
+                    // Fall through to software-only retry.
+                }
+            }
+        }
+        // Software path (or fallback): create a software-only copy and run.
+        let sw_runner = Self {
+            hwaccel: HwAccel::None,
+            ..self.clone()
+        };
+        generate_sprite_with_ffmpeg(&sw_runner, input, output_path, tile_rows).await?;
+        Ok(false)
+    }
+
+    fn uses_hwaccel(&self) -> bool {
+        self.hwaccel.is_active()
     }
 }
 
@@ -113,57 +287,68 @@ impl TrickplayRunner for FfmpegTrickplayRunner {
 
 /// Run ffmpeg to produce a tiled sprite sheet.
 ///
-/// ffmpeg command (based on real ffmpeg docs, `tile` filter):
+/// Config (interval, thumb size, columns, quality, threads) lives on
+/// [`FfmpegTrickplayRunner`]. Only per-item params are passed here:
+/// `input`, `output_path`, and `tile_rows` (which depends on the
+/// item's duration).
 ///
 /// ```text
 /// ffmpeg -hide_banner -loglevel error \
 ///   -i "$INPUT" \
 ///   -vf "fps=1/$INTERVAL,scale=${W}:${H},tile=${COLS}x${ROWS}" \
-///   -q:v 3 -an -vsync vfr \
+///   -q:v $QUALITY -an -vsync vfr \
 ///   "$OUTPUT"
 /// ```
-///
-/// - `fps=1/N` → one frame every N seconds (fractional fps, e.g. `1/10` = 0.1 fps)
-/// - `scale=W:H` → thumbnail dimensions
-/// - `tile=COLSxROWS` → grid layout; both dimensions are required by the tile filter
-/// - `-q:v 3` → JPEG quality (2-5 is the sweet spot for thumbnails)
-/// - `-an` → no audio in the output
-/// - `-vsync vfr` → variable frame rate; prevents ffmpeg from duplicating/
-///   dropping frames to satisfy a CFR constraint
-#[allow(clippy::too_many_arguments)]
 async fn generate_sprite_with_ffmpeg(
-    ffmpeg: &str,
+    runner: &FfmpegTrickplayRunner,
     input: &Path,
     output_path: &Path,
-    interval_seconds: u32,
-    thumb_width: u32,
-    thumb_height: u32,
-    tile_columns: u32,
     tile_rows: u32,
 ) -> Result<(), TrickplayError> {
     // Build the filter graph: fps + scale + tile.
     let vf = format!(
         "fps=1/{},scale={}:{},tile={}x{}",
-        interval_seconds, thumb_width, thumb_height, tile_columns, tile_rows
+        runner.interval_seconds,
+        runner.thumb_width,
+        runner.thumb_height,
+        runner.tile_columns,
+        tile_rows
     );
 
-    let output = tokio::process::Command::new(ffmpeg)
-        .arg("-hide_banner")
-        .arg("-loglevel")
-        .arg("error")
-        .arg("-i")
+    let mut cmd = tokio::process::Command::new(&runner.ffmpeg);
+    cmd.arg("-hide_banner").arg("-loglevel").arg("error");
+
+    // Inject hwaccel flags before `-i` when hardware decode is active.
+    if runner.hwaccel.is_active() {
+        cmd.arg("-hwaccel").arg(runner.hwaccel.ffmpeg_flag());
+        for flag in &runner.hwaccel.extra_flags(runner.hwaccel_device) {
+            cmd.arg(flag);
+        }
+    }
+
+    cmd.arg("-i")
         .arg(input.as_os_str())
         .arg("-vf")
         .arg(&vf)
         .arg("-q:v")
-        .arg("3")
+        .arg(runner.jpeg_quality.to_string())
         .arg("-an")
         .arg("-vsync")
-        .arg("vfr")
-        .arg(output_path.as_os_str())
-        .output()
-        .await
-        .map_err(|e| TrickplayError::SpawnError(format!("failed to spawn {ffmpeg}: {e}")))?;
+        .arg("vfr");
+
+    if runner.ffmpeg_threads > 0 {
+        cmd.arg("-threads").arg(runner.ffmpeg_threads.to_string());
+    }
+    if runner.filter_threads > 0 {
+        cmd.arg("-filter_threads")
+            .arg(runner.filter_threads.to_string());
+    }
+
+    cmd.arg(output_path.as_os_str());
+
+    let output = cmd.output().await.map_err(|e| {
+        TrickplayError::SpawnError(format!("failed to spawn {}: {e}", runner.ffmpeg))
+    })?;
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);

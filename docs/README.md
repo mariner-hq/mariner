@@ -36,7 +36,7 @@ breaking changes require a version bump.
 |---|---|
 | [Architecture](architecture.md) | The system's stable shape: crate layout, ERD, data flows, config resolution, error mapping, repository pattern |
 | [Metadata providers](metadata-provider.md) | The provider universe -- verified limits, what ships, what's deferred, and why |
-| [Features](features/) | Deep-dives that go beyond the API spec: [parental controls](features/parental-controls.md), [guest sharing](features/guest-sharing.md) |
+| [Features](features/) | Deep-dives that go beyond the API spec: [parental controls](features/parental-controls.md), [guest sharing](features/guest-sharing.md), [trickplay thumbnails](features/trickplay.md) |
 | [CONTRIBUTING](../CONTRIBUTING.md) | Licensing, the ADR process, mandatory tests, doc-sync rules |
 
 Task history lives in `.agents/context.md` (current state) and

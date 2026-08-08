@@ -22,13 +22,6 @@ use mariner_core::services::LibraryService;
 #[allow(unused_imports)]
 use crate::error::ErrorBody;
 
-/// Routes for scan orchestration under the libraries resource.
-pub fn router() -> Router<crate::AppState> {
-    Router::new()
-        .route("/api/v1/libraries/:id/scan", post(start_scan))
-        .route("/api/v1/libraries/:id/scan/cancel", post(cancel_scan))
-}
-
 /// Start a scan pipeline for a library (admin only, MAR-101).
 ///
 /// Returns 202 as soon as the pipeline is registered — progress is streamed
@@ -93,6 +86,13 @@ pub async fn cancel_scan(
     let _ = library_service.get_by_id(library_id.clone(), None).await?;
     orchestrator.cancel(&library_id)?;
     Ok(StatusCode::ACCEPTED)
+}
+
+/// Routes for scan orchestration under the libraries resource.
+pub fn router() -> Router<crate::AppState> {
+    Router::new()
+        .route("/api/v1/libraries/:id/scan", post(start_scan))
+        .route("/api/v1/libraries/:id/scan/cancel", post(cancel_scan))
 }
 
 // ---------------------------------------------------------------------------

@@ -66,7 +66,8 @@ pub use stream::{ByteRange, ParseRangeResult, StreamError, StreamMetadata, Strea
 pub use subtitle::{ServedSubtitle, SubtitleService, SubtitleServiceError};
 pub use transcode::{TranscodeProfile, TranscodeService};
 pub use trickplay::{
-    TrickplayBatchReport, TrickplayFailure, TrickplayInput, TrickplayService, TrickplayServiceError,
+    TrickplayPoolStatus, TrickplayService, TrickplayServiceError, TrickplayTask,
+    TrickplayWorkerPool,
 };
 pub use user::{PinCheck, UserService};
 pub use webhook::{WebhookError, WebhookService};

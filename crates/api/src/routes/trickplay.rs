@@ -6,14 +6,14 @@
 
 use crate::error::ApiError;
 use crate::middleware::AuthUser;
-use crate::routes::dto::TrickplayManifestResponse;
+use crate::routes::dto::{TrickplayManifestResponse, TrickplayStatusResponse};
 use axum::extract::{Path, State};
 use axum::http::{header, StatusCode};
 use axum::response::Response;
 use axum::routing::get;
 use axum::{Json, Router};
 use mariner_core::parental::ContentRestriction;
-use mariner_core::services::TrickplayService;
+use mariner_core::services::{TrickplayService, TrickplayWorkerPool};
 use mariner_core::ItemId;
 use mariner_core::TrickplayServiceError;
 
@@ -31,6 +31,10 @@ pub fn router() -> Router<crate::AppState> {
         .route(
             "/api/v1/items/:id/trickplay/sprite.jpg",
             get(get_trickplay_sprite),
+        )
+        .route(
+            "/api/v1/libraries/:id/trickplay-status",
+            get(get_trickplay_status),
         )
 }
 
@@ -156,4 +160,35 @@ async fn get_trickplay_sprite(
         .header(header::CACHE_CONTROL, "public, max-age=86400")
         .body(axum::body::Body::from(data))
         .map_err(|e| ApiError::Internal(format!("failed to build trickplay sprite response: {e}")))
+}
+
+/// `GET /api/v1/libraries/{id}/trickplay-status`
+///
+/// Returns the current state of the trickplay background worker pool:
+/// queue depth, total processed, generated, already-fresh, and failed counts.
+/// Returns 503 if trickplay is not configured.
+#[utoipa::path(
+    get,
+    path = "/api/v1/libraries/{id}/trickplay-status",
+    tag = "libraries",
+    params(
+        ("id" = String, Path, description = "Library ID"),
+    ),
+    responses(
+        (status = 200, description = "Pool status snapshot", body = TrickplayStatusResponse),
+        (status = 404, description = "Library not found or trickplay disabled"),
+        (status = 503, description = "Trickplay not configured", body = ErrorBody),
+    )
+)]
+async fn get_trickplay_status(
+    State(pool): State<Option<TrickplayWorkerPool>>,
+) -> Result<Json<TrickplayStatusResponse>, ApiError> {
+    let pool = pool.ok_or_else(|| {
+        ApiError::ServiceUnavailable(
+            "trickplay thumbnail generation is not configured on this server".into(),
+        )
+    })?;
+    Ok(Json(TrickplayStatusResponse::from_pool_status(
+        &pool.status(),
+    )))
 }

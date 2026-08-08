@@ -200,9 +200,26 @@ export function SetupWizardPage() {
     });
   }
 
+  /** Cancel only libraries that are still scanning — completed scans
+   *  are skipped. Uses both the library's persisted scan_status and the
+   *  live scan progress state from SSE events. */
   function handleCancelScans() {
+    const stillScanning = scanIds.filter((id) => {
+      const lib = libraries.find((l) => l.id === id);
+      const progress = byId[id];
+      // A library is still scanning if its persisted status is "scanning"
+      // OR the live progress state hasn't reached "complete".
+      if (lib?.scan_status === "scanning") return true;
+      if (progress && progress.phase !== "complete" && progress.phase !== "idle") return true;
+      return false;
+    });
+    if (stillScanning.length === 0) {
+      // All scans already finished — advance to the next step.
+      setStep(4);
+      return;
+    }
     setCancelling(true);
-    scanIds.forEach((id) => cancelScan.mutate(id));
+    stillScanning.forEach((id) => cancelScan.mutate(id));
   }
 
   return (

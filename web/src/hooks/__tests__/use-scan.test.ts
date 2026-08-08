@@ -50,18 +50,101 @@ describe("scanReducer", () => {
       event: "scan.completed",
       duration_secs: 9,
       scan: { issues: [{ path: "/a.mkv", message: "unreadable" }], files_inserted: 120 },
-      enrichment: { items_failed: 2 },
+      enrichment: { items_enriched: 118, items_failed: 2 },
     });
     expect(done.phase).toBe("complete");
     expect(done.durationSecs).toBe(9);
     expect(done.issues).toBe(1);
     expect(done.enrichmentFailures).toBe(2);
     expect(done.itemsAdded).toBe(120);
+    expect(done.itemsEnriched).toBe(118);
   });
 
   it("keeps the current state for unrelated events", () => {
     const state = scanReducer(INITIAL_SCAN_STATE, { event: "stream.started" });
     expect(state).toEqual(INITIAL_SCAN_STATE);
+  });
+
+  it("captures trickplay_enqueued from scan.completed", () => {
+    const done = scanReducer(INITIAL_SCAN_STATE, {
+      event: "scan.completed",
+      duration_secs: 5,
+      scan: { issues: [], files_inserted: 17 },
+      trickplay_enqueued: 17,
+    });
+    expect(done.phase).toBe("complete");
+    expect(done.trickplayQueued).toBe(17);
+  });
+
+  it("updates trickplay progress from batch_progress events", () => {
+    const state = scanReducer(INITIAL_SCAN_STATE, {
+      event: "trickplay.batch_progress",
+      done: 8,
+      total: 17,
+      generated: 6,
+      already_fresh: 2,
+      failed: 1,
+    });
+    expect(state.phase).toBe("idle"); // batch_progress doesn't change phase
+    expect(state.trickplayDone).toBe(8);
+    expect(state.trickplayTotal).toBe(17);
+    expect(state.trickplayFailed).toBe(1);
+  });
+
+  it("increments trickplayDone from generated events", () => {
+    let state = scanReducer(INITIAL_SCAN_STATE, {
+      event: "trickplay.batch_progress",
+      done: 5,
+      total: 17,
+    });
+    state = scanReducer(state, { event: "trickplay.generated" });
+    expect(state.trickplayDone).toBe(6);
+  });
+
+  it("caps trickplayDone at total from generated events", () => {
+    const state = scanReducer(
+      { phase: "complete", trickplayDone: 17, trickplayTotal: 17 },
+      { event: "trickplay.generated" },
+    );
+    expect(state.trickplayDone).toBe(17); // capped, not 18
+  });
+
+  it("never regresses trickplayTotal — uses max of queued, previous, and batch total", () => {
+    const afterScan = scanReducer(INITIAL_SCAN_STATE, {
+      event: "scan.completed",
+      scan: { issues: [] },
+      trickplay_enqueued: 17,
+    });
+    expect(afterScan.trickplayQueued).toBe(17);
+
+    // First batch_progress: total = 17 (10 processed + 7 pending).
+    const first = scanReducer(afterScan, {
+      event: "trickplay.batch_progress",
+      done: 10,
+      total: 17,
+    });
+    expect(first.trickplayTotal).toBe(17);
+
+    // Second batch_progress: total shrinks to 14 because 3 already-fresh
+    // items drained pending faster than total_processed rose.
+    const second = scanReducer(first, {
+      event: "trickplay.batch_progress",
+      done: 12,
+      total: 14,
+    });
+    // Must NOT regress — anchored to the max of queued and previous total.
+    expect(second.trickplayTotal).toBe(17);
+  });
+
+  it("caps generated done at queued total, not batch_progress total", () => {
+    const state = scanReducer(
+      { phase: "complete", trickplayQueued: 17, trickplayDone: 16, trickplayTotal: 17 },
+      { event: "trickplay.generated" },
+    );
+    expect(state.trickplayDone).toBe(17);
+    // Should not exceed 17 even without a batch_progress total.
+    const over = scanReducer(state, { event: "trickplay.generated" });
+    expect(over.trickplayDone).toBe(17);
   });
 
   it("handles a pipeline without enrichment (no providers configured)", () => {
@@ -125,6 +208,18 @@ describe("aggregateScanProgress", () => {
     expect(state.enrichDone).toBe(25);
     expect(state.enrichTotal).toBe(120);
     expect(state.enrichFailed).toBe(1);
+  });
+
+  it("sums trickplay counters across libraries", () => {
+    const state = aggregateScanProgress([
+      { phase: "complete", trickplayQueued: 17, trickplayDone: 12, trickplayTotal: 17, trickplayFailed: 1 },
+      { phase: "complete", trickplayQueued: 8, trickplayDone: 8, trickplayTotal: 8 },
+    ]);
+    expect(state.phase).toBe("complete");
+    expect(state.trickplayQueued).toBe(25);
+    expect(state.trickplayDone).toBe(20);
+    expect(state.trickplayTotal).toBe(25);
+    expect(state.trickplayFailed).toBe(1);
   });
 });
 
