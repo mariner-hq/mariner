@@ -611,6 +611,7 @@ export const strings = {
     inviteByLink: "Invite by link",
     finish: "Finish setup",
     back: "Back",
+    skipForNow: "Skip for now",
     folderPlaceholder: "/mnt/media",
     itemsCount: (n: number) => `${n} items`,
     folderMeta: (type: string, bytes: string, items: string) => `${type} · ${bytes} · ${items}`,

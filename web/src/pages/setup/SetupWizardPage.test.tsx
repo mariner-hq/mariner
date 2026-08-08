@@ -6,17 +6,16 @@ import { strings } from "@/lib/strings";
 import { apiOk } from "@/test/api";
 
 vi.mock("@/hooks/use-auth", () => ({
-  useCurrentUser: vi.fn(() => ({
-    data: { id: "u1", username: "admin", display_name: "Admin", is_admin: true },
-    error: undefined,
-    isLoading: false,
-  })),
+  useCurrentUser: vi.fn(),
 }));
 
 vi.mock("@/lib/client", () => ({
   client: {
     libraries: {
-      list: { post: vi.fn() },
+      list: {
+        get: vi.fn(),
+        post: vi.fn(),
+      },
       detect_folders: { get: vi.fn() },
       scan: {
         post: vi.fn(),
@@ -37,6 +36,7 @@ vi.mock("@tanstack/react-router", async (importOriginal) => {
   return { ...actual, useNavigate: () => navigateMock };
 });
 
+const listGetMock = vi.mocked(client.libraries.list.get);
 const createMock = vi.mocked(client.libraries.list.post);
 const detectMock = vi.mocked(client.libraries.detect_folders.get);
 const scanMock = vi.mocked(client.libraries.scan.post);
@@ -95,14 +95,28 @@ const DETECTED = [{ path: "/media/movies", type: "movie", size_bytes: 100, item_
 
 let view: ReturnType<typeof renderWithProvider> | undefined;
 
-beforeEach(() => {
+const ADMIN_USER = { id: "u1", username: "admin", display_name: "Admin", is_admin: true };
+
+beforeEach(async () => {
   FakeEventSource.instances = [];
   vi.stubGlobal("EventSource", FakeEventSource);
+  listGetMock.mockReset();
   createMock.mockReset();
   detectMock.mockReset();
   scanMock.mockReset();
   cancelMock.mockReset();
   navigateMock.mockReset();
+  // A fresh server: the first-run gate only opens while no libraries exist.
+  listGetMock.mockResolvedValue(apiOk([]));
+  // Default admin session for every test; the standard-user test overrides it
+  // persistently (mockReturnValue, not Once — the page re-renders once the
+  // libraries query resolves, calling useCurrentUser again).
+  const { useCurrentUser } = await import("@/hooks/use-auth");
+  vi.mocked(useCurrentUser).mockReturnValue({
+    data: ADMIN_USER,
+    error: undefined,
+    isLoading: false,
+  } as never);
 });
 
 afterEach(() => {
@@ -143,14 +157,31 @@ describe("SetupWizardPage", () => {
     expect(screen.getByRole("heading", { name: strings.setup.getStarted })).toBeInTheDocument();
   });
 
+  it("skips the wizard and goes home (P15.1)", () => {
+    detectMock.mockResolvedValue(apiOk([]));
+
+    view = renderWithProvider(<SetupWizardPage />);
+    fireEvent.click(screen.getByRole("button", { name: strings.setup.skipForNow }));
+
+    expect(navigateMock).toHaveBeenCalledWith({ to: "/" });
+  });
+
+  it("redirects home when libraries already exist — first run is over", async () => {
+    listGetMock.mockResolvedValue(apiOk([LIBRARY]));
+
+    view = renderWithProvider(<SetupWizardPage />);
+
+    await waitFor(() => expect(navigateMock).toHaveBeenCalledWith({ to: "/" }));
+  });
+
   it("redirects a standard user home", async () => {
     const { useCurrentUser } = await import("@/hooks/use-auth");
-    vi.mocked(useCurrentUser).mockReturnValueOnce({
+    vi.mocked(useCurrentUser).mockReturnValue({
       data: { id: "u2", username: "viewer", display_name: undefined, is_admin: false },
       error: undefined,
       isLoading: false,
     } as never);
-    detectMock.mockResolvedValue(apiOk([]));
+    listGetMock.mockResolvedValue(apiOk([]));
 
     view = renderWithProvider(<SetupWizardPage />);
     await waitFor(() => expect(navigateMock).toHaveBeenCalledWith({ to: "/" }));
@@ -261,6 +292,34 @@ describe("SetupWizardPage", () => {
     expect(screen.getByText(strings.setup.whoWatches)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: strings.setup.finish }));
     expect(navigateMock).toHaveBeenCalledWith({ to: "/" });
+  });
+
+  it("shows Almost done instead of a dead 100% while the pipeline finishes trickplay", async () => {
+    detectMock.mockResolvedValue(apiOk(DETECTED));
+    createMock.mockResolvedValue(apiOk(LIBRARY));
+    scanMock.mockResolvedValue(apiOk({ library_id: "lib-1" }));
+
+    view = renderWithProvider(<SetupWizardPage />);
+    await goToScan();
+
+    emitScan("scan.started", { library_id: "lib-1" });
+    emitScan("scan.walk_progress", { library_id: "lib-1", files_found: 120 });
+    // The probe drains to 100% — but the pipeline is still running (trickplay
+    // publishes no progress), so the UI must say "Almost done", not claim 100%.
+    emitScan("probe.batch_progress", { library_id: "lib-1", done: 120, total: 120 });
+
+    expect(screen.getByText(strings.setup.phaseAlmostDone)).toBeInTheDocument();
+    expect(screen.queryByText("100%")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: strings.setup.continue })).not.toBeInTheDocument();
+
+    emitScan("scan.completed", {
+      library_id: "lib-1",
+      duration_secs: 30,
+      scan: { files_inserted: 120, issues: [] },
+      enrichment: { items_failed: 120 },
+    });
+    expect(screen.getByText(strings.setup.phaseComplete)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: strings.setup.continue })).toBeInTheDocument();
   });
 
   it("aggregates two libraries into one bar and waits for both to finish", async () => {

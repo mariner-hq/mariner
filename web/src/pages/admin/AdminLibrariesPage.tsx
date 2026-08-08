@@ -8,7 +8,7 @@ import { Dialog } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { Progress } from "@/components/ui/progress";
 import { useDeleteLibrary, useLibraries } from "@/hooks/use-libraries";
-import { useScanProgress, useStartScan } from "@/hooks/use-scan";
+import { isScanMeasurementComplete, useScanProgress, useStartScan } from "@/hooks/use-scan";
 import { isApiError } from "@/lib/api";
 import { LIBRARY_TYPE_LABELS, asLibraryType } from "@/lib/constants";
 import { formatRelativeTime } from "@/lib/format";
@@ -100,6 +100,9 @@ function LibraryCard({ library, onDelete }: { library: LibraryResponse; onDelete
   const scanState = useScanProgress(library.id);
   const [scanError, setScanError] = useState<string | null>(null);
   const scanning = library.scan_status === "scanning" || (scanState !== undefined && scanState.phase !== "complete");
+  // Probe/enrichment may drain to 100% while the pipeline still runs (trickplay
+  // publishes no progress events) — don't show a dead "100%" until completion.
+  const measurementComplete = scanState !== undefined && isScanMeasurementComplete(scanState);
 
   // Clear any stale start-scan error once the pipeline begins producing events.
   useEffect(() => {
@@ -165,10 +168,10 @@ function LibraryCard({ library, onDelete }: { library: LibraryResponse; onDelete
       <div className="mt-auto pt-4">
         {scanning ? (
           <div className="space-y-1.5">
-            <Progress value={percent} indeterminate={percent === 0} className="h-1.5" />
+            <Progress value={percent} indeterminate={percent === 0 || measurementComplete} className="h-1.5" />
             <p className="flex items-center gap-1.5 text-xs text-accent-sea-glass">
               {strings.admin.libraries.scanning}
-              {percent > 0 && `${percent}%`}
+              {!measurementComplete && percent > 0 && `${percent}%`}
             </p>
           </div>
         ) : (

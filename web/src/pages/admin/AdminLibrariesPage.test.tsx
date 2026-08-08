@@ -148,6 +148,11 @@ describe("AdminLibrariesPage", () => {
     emitScan("scan.started", { library_id: "lib-1" });
     emitScan("scan.walk_progress", { library_id: "lib-1", files_found: 12 });
     expect(screen.getByText(strings.admin.libraries.scanning)).toBeInTheDocument();
+
+    // Probe drains to 100% while trickplay still runs — no dead "100%" claim.
+    emitScan("probe.batch_progress", { library_id: "lib-1", done: 12, total: 12 });
+    expect(screen.getByText(strings.admin.libraries.scanning)).toBeInTheDocument();
+    expect(screen.queryByText("100%")).not.toBeInTheDocument();
   });
 
   it("confirms deletion before removing a library", async () => {

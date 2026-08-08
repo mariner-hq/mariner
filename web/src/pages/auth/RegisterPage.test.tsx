@@ -8,12 +8,24 @@ vi.mock("@/hooks/use-auth", () => ({
   useRegister: vi.fn(),
 }));
 
+const { navigateMock } = vi.hoisted(() => ({ navigateMock: vi.fn() }));
+
+// The page calls useNavigate on successful registration — no router context
+// needed in tests.
+import type * as TanStackRouter from "@tanstack/react-router";
+
+vi.mock("@tanstack/react-router", async (importOriginal) => {
+  const actual = await importOriginal<typeof TanStackRouter>();
+  return { ...actual, useNavigate: () => navigateMock };
+});
+
 import { useRegister } from "@/hooks/use-auth";
 
 const registerMock = vi.mocked(useRegister);
 
 describe("RegisterPage", () => {
   beforeEach(() => {
+    navigateMock.mockReset();
     registerMock.mockReturnValue({
       mutateAsync: vi.fn(),
       isPending: false,
@@ -70,5 +82,23 @@ describe("RegisterPage", () => {
     await waitFor(() =>
       expect(mutateAsync).toHaveBeenCalledWith({ username: "", password: "", display_name: null }),
     );
+  });
+
+  it("lands the first admin in the setup wizard after registration", async () => {
+    registerMock.mockReturnValue({
+      mutateAsync: vi.fn().mockResolvedValue(undefined),
+      isPending: false,
+      error: null,
+    } as unknown as ReturnType<typeof useRegister>);
+
+    const { container } = renderWithProvider(<RegisterPage />);
+
+    fireEvent.change(await screen.findByLabelText(strings.auth.username), { target: { value: "admin" } });
+    fireEvent.change(screen.getByLabelText(strings.auth.password), { target: { value: "password123" } });
+    const form = container.querySelector<HTMLFormElement>("form");
+    expect(form).not.toBeNull();
+    if (form) fireEvent.submit(form);
+
+    await waitFor(() => expect(navigateMock).toHaveBeenCalledWith({ to: "/setup" }));
   });
 });

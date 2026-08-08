@@ -3,6 +3,7 @@ import { renderHookWithProvider } from "@/test/render-page";
 import {
   INITIAL_SCAN_STATE,
   aggregateScanProgress,
+  isScanMeasurementComplete,
   scanReducer,
   useStartScan,
 } from "@/hooks/use-scan";
@@ -125,6 +126,24 @@ describe("aggregateScanProgress", () => {
     expect(state.enrichDone).toBe(25);
     expect(state.enrichTotal).toBe(120);
     expect(state.enrichFailed).toBe(1);
+  });
+});
+
+describe("isScanMeasurementComplete", () => {
+  it("is false before a measured phase or after completion", () => {
+    expect(isScanMeasurementComplete({ phase: "idle" })).toBe(false);
+    expect(isScanMeasurementComplete({ phase: "walk" })).toBe(false);
+    expect(isScanMeasurementComplete({ phase: "complete" })).toBe(false);
+  });
+
+  it("is true only once the probe batch fully drains", () => {
+    expect(isScanMeasurementComplete({ phase: "probe", probeDone: 100, probeTotal: 100 })).toBe(true);
+    expect(isScanMeasurementComplete({ phase: "probe", probeDone: 99, probeTotal: 100 })).toBe(false);
+  });
+
+  it("is true once enrichment fully drains", () => {
+    expect(isScanMeasurementComplete({ phase: "enrich", enrichDone: 17, enrichTotal: 17 })).toBe(true);
+    expect(isScanMeasurementComplete({ phase: "enrich", enrichDone: 16, enrichTotal: 17 })).toBe(false);
   });
 });
 
