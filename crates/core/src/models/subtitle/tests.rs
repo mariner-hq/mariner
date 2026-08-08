@@ -3,7 +3,7 @@
 use super::model::{NewSubtitle, SubtitleSource};
 use super::repo::*;
 use crate::domain::ItemId;
-use crate::models::library::{self, LibraryType, NewLibrary};
+use crate::models::library::LibraryType;
 use crate::models::media_item::{self, NewMediaItem};
 use crate::test_support;
 
@@ -12,19 +12,14 @@ fn now() -> i64 {
 }
 
 async fn seed_item(pool: &sqlx::SqlitePool, suffix: &str) -> ItemId {
-    let t = now();
-    let lib = library::insert(
+    let lib = test_support::seed_library(
         pool,
-        &NewLibrary {
-            name: format!("SubtitleLib_{suffix}"),
-            r#type: LibraryType::Movie,
-            path: String::new(),
-            created_at: t,
-            updated_at: t,
-        },
+        &format!("SubtitleLib_{suffix}"),
+        LibraryType::Movie,
+        "",
     )
-    .await
-    .expect("insert library");
+    .await;
+    let t = lib.created_at;
 
     media_item::insert(
         pool,

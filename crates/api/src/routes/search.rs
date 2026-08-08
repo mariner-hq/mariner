@@ -93,7 +93,7 @@ mod tests {
     use axum::http::{Request, StatusCode};
     use http_body_util::BodyExt;
     use mariner_core::domain::LibraryId;
-    use mariner_core::models::library::{insert as insert_library, LibraryType, NewLibrary};
+    use mariner_core::models::library::LibraryType;
     use mariner_core::models::media_item::{self, NewMediaItem};
     use mariner_core::models::media_metadata::{self, NewMediaMetadata};
     use mariner_core::test_support::{now_secs, test_pool};
@@ -162,18 +162,13 @@ mod tests {
     /// Create a movie library for testing.
     async fn seed_movie_library(pool: &SqlitePool) -> mariner_core::models::library::Library {
         let t = now_secs();
-        insert_library(
+        mariner_core::test_support::seed_library(
             pool,
-            &NewLibrary {
-                name: format!("Movies {}", t),
-                r#type: LibraryType::Movie,
-                path: String::new(),
-                created_at: t,
-                updated_at: t,
-            },
+            &format!("Movies {}", t),
+            LibraryType::Movie,
+            "",
         )
         .await
-        .expect("seed library")
     }
 
     #[tokio::test]
@@ -342,18 +337,8 @@ mod tests {
 
         // Show (TV library)
         let t = now_secs();
-        let tv_lib = insert_library(
-            &pool,
-            &NewLibrary {
-                name: "TV Shows".to_owned(),
-                r#type: LibraryType::Tv,
-                path: String::new(),
-                created_at: t,
-                updated_at: t,
-            },
-        )
-        .await
-        .expect("seed tv library");
+        let tv_lib =
+            mariner_core::test_support::seed_library(&pool, "TV Shows", LibraryType::Tv, "").await;
 
         let tv_item = media_item::insert(
             &pool,

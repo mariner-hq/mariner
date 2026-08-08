@@ -514,14 +514,11 @@ mod tests {
     #[tokio::test]
     async fn second_register_is_rejected() {
         let pool = mariner_core::test_support::test_pool().await;
-        let state = crate::AppState::new(pool, None);
         // Register the first admin through the service directly so we can
         // test the endpoint's rejection.
-        let _ = state
-            .user_service
-            .register_first_admin("admin", "password", None)
-            .await
-            .expect("pre-register admin");
+        let _ = mariner_core::test_support::seed_user(&pool, "admin", true).await;
+
+        let state = crate::AppState::new(pool, None);
 
         let app = test_app(state);
 
@@ -608,12 +605,8 @@ mod tests {
     #[tokio::test]
     async fn login_with_nonexistent_user_returns_401() {
         let pool = mariner_core::test_support::test_pool().await;
+        let _ = mariner_core::test_support::seed_user(&pool, "admin", true).await;
         let state = crate::AppState::new(pool, None);
-        let _ = state
-            .user_service
-            .register_first_admin("admin", "correct1", None)
-            .await
-            .expect("register");
 
         let app = test_app(state);
 

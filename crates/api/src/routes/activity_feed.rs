@@ -71,6 +71,8 @@ mod tests {
 
     async fn test_state_with_subscriber() -> (crate::AppState, String) {
         let pool = mariner_core::test_support::test_pool().await;
+        let user = mariner_core::test_support::seed_user(&pool, "admin", true).await;
+        let session = mariner_core::test_support::seed_session(&pool, &user.id).await;
         let mut state = crate::AppState::new(pool, None);
         // Register the activity-feed subscriber on the same bus the router
         // serves, mirroring the binary crate's wiring.
@@ -78,18 +80,7 @@ mod tests {
             state.activity_feed_service.clone(),
         ));
 
-        let user = state
-            .user_service
-            .register_first_admin("admin", "password", None)
-            .await
-            .expect("register admin");
-        let token = state
-            .auth_service
-            .create_session(user.id)
-            .await
-            .expect("create session");
-
-        (state, token)
+        (state, session.token)
     }
 
     fn test_app(state: crate::AppState) -> axum::Router {

@@ -61,7 +61,7 @@ pub async fn assert_item_viewable(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::library::{self, LibraryType, NewLibrary};
+    use crate::models::library::LibraryType;
     use crate::models::media_item::{self, NewMediaItem};
     use crate::models::media_metadata::{self, NewMediaMetadata};
     use crate::test_support;
@@ -74,22 +74,17 @@ mod tests {
         use std::sync::atomic::{AtomicU64, Ordering};
         static SEED_COUNTER: AtomicU64 = AtomicU64::new(0);
         let t = test_support::now_secs();
-        let lib = library::insert(
+        let lib = test_support::seed_library(
             pool,
-            &NewLibrary {
-                name: format!(
-                    "parental_svc_{}_{}",
-                    t,
-                    SEED_COUNTER.fetch_add(1, Ordering::SeqCst)
-                ),
-                r#type: LibraryType::Movie,
-                path: String::new(),
-                created_at: t,
-                updated_at: t,
-            },
+            &format!(
+                "parental_svc_{}_{}",
+                t,
+                SEED_COUNTER.fetch_add(1, Ordering::SeqCst)
+            ),
+            LibraryType::Movie,
+            "",
         )
-        .await
-        .expect("insert library");
+        .await;
         let item = media_item::insert(
             pool,
             &NewMediaItem::builder()

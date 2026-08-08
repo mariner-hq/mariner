@@ -3,7 +3,7 @@ use uuid::Uuid;
 
 use super::*;
 use crate::domain::{AlbumId, ArtistId};
-use crate::models::{artist, NewArtist};
+use crate::models::LibraryType;
 use crate::test_support;
 
 fn now() -> i64 {
@@ -11,21 +11,7 @@ fn now() -> i64 {
 }
 
 async fn seed_artist(pool: &sqlx::SqlitePool) -> ArtistId {
-    let t = now();
-    let a = artist::insert(
-        pool,
-        &NewArtist::builder()
-            .name("Radiohead")
-            .provider_id(None)
-            .provider(None)
-            .created_at(t)
-            .updated_at(t)
-            .build()
-            .expect("valid NewArtist"),
-    )
-    .await
-    .expect("seed artist");
-    a.id
+    test_support::seed_artist(pool, "Radiohead").await.id
 }
 
 #[tokio::test]
@@ -176,18 +162,7 @@ async fn delete_album_with_linked_media_items_fails() {
     let artist_id = seed_artist(&pool).await;
 
     // Seed a library for the media item.
-    let lib = crate::models::library::insert(
-        &pool,
-        &crate::models::NewLibrary {
-            name: "Music".to_owned(),
-            r#type: crate::models::LibraryType::Music,
-            path: String::new(),
-            created_at: t,
-            updated_at: t,
-        },
-    )
-    .await
-    .expect("seed library");
+    let lib = test_support::seed_library(&pool, "Music", LibraryType::Music, "").await;
 
     let album = insert_via_pool(
         &pool,

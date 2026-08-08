@@ -1012,7 +1012,6 @@ mod tests {
     use crate::metadata::{
         MatchProvider, ProviderMediaType, ProviderMetadata, ProviderSearchResult, StubProvider,
     };
-    use crate::models::library::{self, NewLibrary};
     use crate::models::media_item;
     use crate::test_support;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -1026,19 +1025,10 @@ mod tests {
         dir: &TempDir,
         filename: &str,
     ) -> (models::Library, MediaItem) {
-        let t = test_support::now_secs();
-        let lib = library::insert(
-            pool,
-            &NewLibrary {
-                name: format!("test-{}", lib_type.as_str()),
-                r#type: lib_type,
-                path: String::new(),
-                created_at: t,
-                updated_at: t,
-            },
-        )
-        .await
-        .expect("insert library");
+        let lib =
+            test_support::seed_library(pool, &format!("test-{}", lib_type.as_str()), lib_type, "")
+                .await;
+        let t = lib.created_at;
 
         let file_path = dir.path().join(filename);
         std::fs::write(&file_path, b"test content").expect("write test file");
@@ -1375,18 +1365,7 @@ mod tests {
         let dir = TempDir::new().expect("temp dir");
 
         let t = test_support::now_secs();
-        let lib = models::library::insert(
-            &pool,
-            &models::NewLibrary {
-                name: "test-music".to_owned(),
-                r#type: LibraryType::Music,
-                path: String::new(),
-                created_at: t,
-                updated_at: t,
-            },
-        )
-        .await
-        .expect("insert library");
+        let lib = test_support::seed_library(&pool, "test-music", LibraryType::Music, "").await;
 
         // Provider with a 1s delay in fetch_details — simulates MusicBrainz pacing.
         struct PacedProvider {
@@ -1784,18 +1763,7 @@ mod tests {
         let dir = TempDir::new().expect("temp dir");
 
         let t = test_support::now_secs();
-        let lib = library::insert(
-            &pool,
-            &NewLibrary {
-                name: "test-cancel".to_owned(),
-                r#type: LibraryType::Movie,
-                path: String::new(),
-                created_at: t,
-                updated_at: t,
-            },
-        )
-        .await
-        .expect("insert library");
+        let lib = test_support::seed_library(&pool, "test-cancel", LibraryType::Movie, "").await;
 
         // Insert three items under the same library.
         for i in 1..=3 {

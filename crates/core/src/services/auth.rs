@@ -318,14 +318,10 @@ mod tests {
     #[tokio::test]
     async fn cleanup_expired_removes_old_sessions() {
         let pool = test_support::test_pool().await;
-        let user_svc = UserService::new(pool.clone());
         let auth = AuthService::new(pool.clone());
         let t = test_support::now_secs();
 
-        let user = user_svc
-            .register_first_admin("admin3", "hunter22", None)
-            .await
-            .expect("register");
+        let user = test_support::seed_user(&pool, "admin3", true).await;
 
         // Manually insert an expired session (not using create_session which
         // sets a far-future expiry).

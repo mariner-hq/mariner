@@ -188,84 +188,31 @@ mod tests {
     async fn metadata_override_does_not_destroy_provider_values() {
         let pool = init_test_pool().await.expect("test pool");
 
-        fn now() -> i64 {
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_secs() as i64
-        }
-
-        let t = now();
-
         // Set up: library + media item.
-        let lib = models::library::insert(
+        let lib = mariner_core::test_support::seed_library(
             &pool,
-            &models::NewLibrary {
-                name: "Movies".to_owned(),
-                r#type: models::LibraryType::Movie,
-                path: String::new(),
-                created_at: t,
-                updated_at: t,
-            },
+            "Movies",
+            models::LibraryType::Movie,
+            "",
         )
-        .await
-        .expect("insert library");
+        .await;
 
-        let item = models::media_item::insert(
-            &pool,
-            &models::NewMediaItem::builder()
-                .library_id(lib.id)
-                .path("/movies/test.mkv".to_owned())
-                .size(1_000_000_000)
-                .mtime(t)
-                .season_id(None)
-                .episode_number(None)
-                .album_id(None)
-                .track_number(None)
-                .created_at(t)
-                .updated_at(t)
-                .build()
-                .expect("valid NewMediaItem"),
-        )
-        .await
-        .expect("insert media item");
+        let item =
+            mariner_core::test_support::seed_media_item(&pool, &lib.id, "/movies/test.mkv").await;
 
         // Insert provider metadata.
-        let _meta = models::media_metadata::insert(
-            &pool,
-            &models::NewMediaMetadata::builder()
-                .media_item_id(item.id.clone())
-                .title("Original Title".to_owned())
-                .year(Some(2020))
-                .runtime(Some(7200))
-                .overview(Some("Original overview".to_owned()))
-                .poster_url(Some("https://example.com/poster.jpg".to_owned()))
-                .provider(Some("tmdb".to_owned()))
-                .provider_id(None)
-                .release_date(None)
-                .vote_average(None)
-                .vote_count(None)
-                .created_at(t)
-                .updated_at(t)
-                .build()
-                .expect("valid NewMediaMetadata"),
-        )
-        .await
-        .expect("insert metadata");
+        let _meta =
+            mariner_core::test_support::seed_media_metadata(&pool, &item.id, "Original Title")
+                .await;
 
         // Apply a manual override for the title.
-        let _override = models::metadata_override::insert(
+        let _override = mariner_core::test_support::seed_metadata_override(
             &pool,
-            &models::NewMetadataOverride {
-                media_item_id: item.id.clone(),
-                field_name: "title".to_owned(),
-                override_value: "Edited Title".to_owned(),
-                created_at: t,
-                updated_at: t,
-            },
+            &item.id,
+            "title",
+            "Edited Title",
         )
-        .await
-        .expect("insert override");
+        .await;
 
         // Verify the original provider value is still intact.
         let meta = models::media_metadata::find_by_media_item_id(&pool, item.id.clone())
@@ -294,110 +241,46 @@ mod tests {
     async fn tv_hierarchy_chain_round_trips() {
         let pool = init_test_pool().await.expect("test pool");
 
-        fn now() -> i64 {
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_secs() as i64
-        }
-
-        let t = now();
-
         // Step 1: create a TV library.
-        let lib = models::library::insert(
+        let lib = mariner_core::test_support::seed_library(
             &pool,
-            &models::NewLibrary {
-                name: "TV Shows".to_owned(),
-                r#type: models::LibraryType::Tv,
-                path: String::new(),
-                created_at: t,
-                updated_at: t,
-            },
+            "TV Shows",
+            models::LibraryType::Tv,
+            "",
         )
-        .await
-        .expect("insert TV library");
+        .await;
 
         // Step 2: create a show in that library.
-        let show = models::tv_show::insert(
-            &pool,
-            &models::NewTvShow {
-                library_id: lib.id.clone(),
-                title: "Test Show".to_owned(),
-                provider_id: Some("tmdb-tv-42".to_owned()),
-                provider: Some("tmdb".to_owned()),
-                created_at: t,
-                updated_at: t,
-            },
-        )
-        .await
-        .expect("insert show");
+        let show = mariner_core::test_support::seed_tv_show(&pool, &lib.id, "Test Show").await;
         assert_eq!(show.library_id, lib.id.clone());
 
         // Step 3: create two seasons under the show.
-        let s1 = models::tv_season::insert(
-            &pool,
-            &models::NewTvSeason {
-                show_id: show.id.clone(),
-                season_number: 1,
-                provider_id: None,
-                created_at: t,
-                updated_at: t,
-            },
-        )
-        .await
-        .expect("insert season 1");
-
-        let s2 = models::tv_season::insert(
-            &pool,
-            &models::NewTvSeason {
-                show_id: show.id.clone(),
-                season_number: 2,
-                provider_id: None,
-                created_at: t,
-                updated_at: t,
-            },
-        )
-        .await
-        .expect("insert season 2");
+        let s1 = mariner_core::test_support::seed_tv_season(&pool, &show.id, 1).await;
+        let s2 = mariner_core::test_support::seed_tv_season(&pool, &show.id, 2).await;
 
         // Step 4: insert episodes linked to each season.
-        let _ep1 = models::media_item::insert(
-            &pool,
-            &models::NewMediaItem::builder()
-                .library_id(lib.id.clone())
-                .path("/tv/test_show/s01e01.mkv".to_owned())
-                .size(500_000_000)
-                .mtime(t)
-                .season_id(Some(s1.id.clone()))
-                .episode_number(Some(1))
-                .album_id(None)
-                .track_number(None)
-                .created_at(t)
-                .updated_at(t)
-                .build()
-                .expect("valid NewMediaItem"),
-        )
-        .await
-        .expect("insert s01e01");
+        // seed_media_item doesn't support season/episode; update after insert.
+        let ep1 =
+            mariner_core::test_support::seed_media_item(&pool, &lib.id, "/tv/test_show/s01e01.mkv")
+                .await;
+        sqlx::query("UPDATE media_items SET season_id = ?, episode_number = ? WHERE id = ?")
+            .bind(&s1.id)
+            .bind(1)
+            .bind(&ep1.id)
+            .execute(&pool)
+            .await
+            .expect("update ep1 season/episode");
 
-        let _ep2 = models::media_item::insert(
-            &pool,
-            &models::NewMediaItem::builder()
-                .library_id(lib.id.clone())
-                .path("/tv/test_show/s02e01.mkv".to_owned())
-                .size(500_000_000)
-                .mtime(t)
-                .season_id(Some(s2.id.clone()))
-                .episode_number(Some(1))
-                .album_id(None)
-                .track_number(None)
-                .created_at(t)
-                .updated_at(t)
-                .build()
-                .expect("valid NewMediaItem"),
-        )
-        .await
-        .expect("insert s02e01");
+        let ep2 =
+            mariner_core::test_support::seed_media_item(&pool, &lib.id, "/tv/test_show/s02e01.mkv")
+                .await;
+        sqlx::query("UPDATE media_items SET season_id = ?, episode_number = ? WHERE id = ?")
+            .bind(&s2.id)
+            .bind(1)
+            .bind(&ep2.id)
+            .execute(&pool)
+            .await
+            .expect("update ep2 season/episode");
 
         // Step 5: query episodes by show (crosses seasons, ordered).
         let show_eps = models::media_item::find_by_show_id(&pool, show.id.clone())

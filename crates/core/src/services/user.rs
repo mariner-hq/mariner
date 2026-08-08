@@ -460,7 +460,7 @@ impl UserService {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::library::{self, LibraryType, NewLibrary};
+    use crate::models::library::LibraryType;
     use crate::test_support;
 
     // ------------------------------------------------------------------
@@ -658,25 +658,13 @@ mod tests {
     async fn grant_and_list_libraries() {
         let pool = test_support::test_pool().await;
         let svc = UserService::new(pool.clone());
-        let t = test_support::now_secs();
 
         let user = svc
             .register_first_admin("admin", "password", None)
             .await
             .expect("register");
 
-        let lib = library::insert(
-            &pool,
-            &NewLibrary {
-                name: "Movies".to_owned(),
-                r#type: LibraryType::Movie,
-                path: String::new(),
-                created_at: t,
-                updated_at: t,
-            },
-        )
-        .await
-        .expect("insert library");
+        let lib = test_support::seed_library(&pool, "Movies", LibraryType::Movie, "").await;
 
         svc.grant_library(user.id.clone(), lib.id.clone())
             .await
@@ -690,25 +678,13 @@ mod tests {
     async fn revoke_library_removes_access() {
         let pool = test_support::test_pool().await;
         let svc = UserService::new(pool.clone());
-        let t = test_support::now_secs();
 
         let user = svc
             .register_first_admin("admin", "password", None)
             .await
             .expect("register");
 
-        let lib = library::insert(
-            &pool,
-            &NewLibrary {
-                name: "TV".to_owned(),
-                r#type: LibraryType::Tv,
-                path: String::new(),
-                created_at: t,
-                updated_at: t,
-            },
-        )
-        .await
-        .expect("insert library");
+        let lib = test_support::seed_library(&pool, "TV", LibraryType::Tv, "").await;
 
         svc.grant_library(user.id.clone(), lib.id.clone())
             .await

@@ -1,7 +1,8 @@
 use crate::domain::{ItemId, LibraryId};
-use crate::models::library::{insert as insert_lib, Library, LibraryType, NewLibrary};
+use crate::models::library::{Library, LibraryType};
 use crate::models::media_item::{self, NewMediaItem};
 use crate::probe::{ProbedAudioTrack, ProbedSubtitleTrack, ProbedTechnicalInfo};
+use crate::test_support;
 use crate::test_support::{now_secs, test_pool, write_fake_ffprobe};
 use sqlx::SqlitePool;
 use std::path::Path;
@@ -14,18 +15,13 @@ fn now() -> i64 {
 
 async fn insert_test_library(pool: &SqlitePool) -> Library {
     let t = now();
-    insert_lib(
+    test_support::seed_library(
         pool,
-        &NewLibrary {
-            name: format!("test_lib_tech_{}", t),
-            r#type: LibraryType::Movie,
-            path: String::new(),
-            created_at: t,
-            updated_at: t,
-        },
+        &format!("test_lib_tech_{}", t),
+        LibraryType::Movie,
+        "",
     )
     .await
-    .expect("insert library")
 }
 
 async fn insert_test_item(pool: &SqlitePool, library_id: LibraryId, path: &str) -> ItemId {

@@ -4,7 +4,7 @@ use uuid::Uuid;
 
 use super::*;
 use crate::domain::{LibraryId, ShowId};
-use crate::models::{library, LibraryType, NewLibrary};
+use crate::models::LibraryType;
 use crate::test_support;
 
 fn now() -> i64 {
@@ -12,18 +12,7 @@ fn now() -> i64 {
 }
 
 async fn seed_library(pool: &SqlitePool) -> LibraryId {
-    let lib = library::insert(
-        pool,
-        &NewLibrary {
-            name: "TV Shows".to_owned(),
-            r#type: LibraryType::Tv,
-            path: String::new(),
-            created_at: now(),
-            updated_at: now(),
-        },
-    )
-    .await
-    .expect("seed library");
+    let lib = test_support::seed_library(pool, "TV Shows", LibraryType::Tv, "").await;
     lib.id
 }
 

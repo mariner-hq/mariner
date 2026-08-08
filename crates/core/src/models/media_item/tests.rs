@@ -3,9 +3,7 @@ use sqlx::SqlitePool;
 
 use super::*;
 use crate::domain::{AlbumId, ItemId, LibraryId, SeasonId, ShowId};
-use crate::models::{
-    library, tv_season, tv_show, LibraryType, NewLibrary, NewMediaItem, NewTvSeason, NewTvShow,
-};
+use crate::models::{tv_season, tv_show, LibraryType, NewMediaItem, NewTvSeason, NewTvShow};
 use crate::parental::ContentRestriction;
 use crate::test_support;
 
@@ -18,18 +16,7 @@ async fn insert_media_item_linked_to_library() {
     let pool = test_support::test_pool().await;
     let t = test_support::now_secs();
 
-    let lib = library::insert(
-        &pool,
-        &NewLibrary {
-            name: "TV Shows".to_owned(),
-            r#type: LibraryType::Tv,
-            path: String::new(),
-            created_at: t,
-            updated_at: t,
-        },
-    )
-    .await
-    .expect("insert library");
+    let lib = test_support::seed_library(&pool, "TV Shows", LibraryType::Tv, "").await;
 
     let item = insert(
         &pool,
@@ -64,18 +51,7 @@ async fn duplicate_library_id_path_is_rejected() {
     let pool = test_support::test_pool().await;
     let t = test_support::now_secs();
 
-    let lib = library::insert(
-        &pool,
-        &NewLibrary {
-            name: "Music".to_owned(),
-            r#type: LibraryType::Music,
-            path: String::new(),
-            created_at: t,
-            updated_at: t,
-        },
-    )
-    .await
-    .expect("insert library");
+    let lib = test_support::seed_library(&pool, "Music", LibraryType::Music, "").await;
 
     let new_item = NewMediaItem::builder()
         .library_id(lib.id)
@@ -143,31 +119,9 @@ async fn same_path_different_libraries_dont_conflict() {
     let pool = test_support::test_pool().await;
     let t = test_support::now_secs();
 
-    let lib_a = library::insert(
-        &pool,
-        &NewLibrary {
-            name: "HD Movies".to_owned(),
-            r#type: LibraryType::Movie,
-            path: String::new(),
-            created_at: t,
-            updated_at: t,
-        },
-    )
-    .await
-    .expect("insert library A");
+    let lib_a = test_support::seed_library(&pool, "HD Movies", LibraryType::Movie, "").await;
 
-    let lib_b = library::insert(
-        &pool,
-        &NewLibrary {
-            name: "4K Movies".to_owned(),
-            r#type: LibraryType::Movie,
-            path: String::new(),
-            created_at: t,
-            updated_at: t,
-        },
-    )
-    .await
-    .expect("insert library B");
+    let lib_b = test_support::seed_library(&pool, "4K Movies", LibraryType::Movie, "").await;
 
     // Same file path in both libraries.
     let item_a = insert(
@@ -259,18 +213,7 @@ async fn find_library_id_returns_items_library() {
     let pool = test_support::test_pool().await;
     let t = test_support::now_secs();
 
-    let lib = library::insert(
-        &pool,
-        &NewLibrary {
-            name: "Lib For Find".to_owned(),
-            r#type: LibraryType::Movie,
-            path: String::new(),
-            created_at: t,
-            updated_at: t,
-        },
-    )
-    .await
-    .expect("insert library");
+    let lib = test_support::seed_library(&pool, "Lib For Find", LibraryType::Movie, "").await;
 
     let item = insert(
         &pool,
@@ -315,18 +258,7 @@ async fn find_by_path_and_library_happy() {
     let pool = test_support::test_pool().await;
     let t = test_support::now_secs();
 
-    let lib = library::insert(
-        &pool,
-        &NewLibrary {
-            name: "Movies".to_owned(),
-            r#type: LibraryType::Movie,
-            path: String::new(),
-            created_at: t,
-            updated_at: t,
-        },
-    )
-    .await
-    .expect("insert library");
+    let lib = test_support::seed_library(&pool, "Movies", LibraryType::Movie, "").await;
 
     let item = insert(
         &pool,
@@ -379,18 +311,7 @@ async fn find_by_library_id_happy() {
     let pool = test_support::test_pool().await;
     let t = test_support::now_secs();
 
-    let lib = library::insert(
-        &pool,
-        &NewLibrary {
-            name: "Music".to_owned(),
-            r#type: LibraryType::Music,
-            path: String::new(),
-            created_at: t,
-            updated_at: t,
-        },
-    )
-    .await
-    .expect("insert library");
+    let lib = test_support::seed_library(&pool, "Music", LibraryType::Music, "").await;
 
     // Insert two items.
     insert(
@@ -444,20 +365,8 @@ async fn find_by_library_id_happy() {
 #[tokio::test]
 async fn find_by_library_id_sad_empty() {
     let pool = test_support::test_pool().await;
-    let t = test_support::now_secs();
 
-    let lib = library::insert(
-        &pool,
-        &NewLibrary {
-            name: "Empty".to_owned(),
-            r#type: LibraryType::Movie,
-            path: String::new(),
-            created_at: t,
-            updated_at: t,
-        },
-    )
-    .await
-    .expect("insert library");
+    let lib = test_support::seed_library(&pool, "Empty", LibraryType::Movie, "").await;
 
     let items = find_by_library_id(&pool, lib.id)
         .await
@@ -475,18 +384,7 @@ async fn update_happy() {
     let pool = test_support::test_pool().await;
     let t = test_support::now_secs();
 
-    let lib = library::insert(
-        &pool,
-        &NewLibrary {
-            name: "Movies".to_owned(),
-            r#type: LibraryType::Movie,
-            path: String::new(),
-            created_at: t,
-            updated_at: t,
-        },
-    )
-    .await
-    .expect("insert library");
+    let lib = test_support::seed_library(&pool, "Movies", LibraryType::Movie, "").await;
 
     let item = insert(
         &pool,
@@ -560,18 +458,7 @@ async fn delete_happy() {
     let pool = test_support::test_pool().await;
     let t = test_support::now_secs();
 
-    let lib = library::insert(
-        &pool,
-        &NewLibrary {
-            name: "Movies".to_owned(),
-            r#type: LibraryType::Movie,
-            path: String::new(),
-            created_at: t,
-            updated_at: t,
-        },
-    )
-    .await
-    .expect("insert library");
+    let lib = test_support::seed_library(&pool, "Movies", LibraryType::Movie, "").await;
 
     let item = insert(
         &pool,
@@ -626,18 +513,7 @@ async fn search_by_title_finds_substring_match() {
     let pool = test_support::test_pool().await;
     let t = test_support::now_secs();
 
-    let lib = library::insert(
-        &pool,
-        &NewLibrary {
-            name: "Search Movies".to_owned(),
-            r#type: LibraryType::Movie,
-            path: String::new(),
-            created_at: t,
-            updated_at: t,
-        },
-    )
-    .await
-    .expect("insert library");
+    let lib = test_support::seed_library(&pool, "Search Movies", LibraryType::Movie, "").await;
 
     let item = insert(
         &pool,
@@ -718,32 +594,11 @@ async fn search_by_title_respects_type_filter() {
     let t = test_support::now_secs();
 
     // Movie library
-    let movie_lib = library::insert(
-        &pool,
-        &NewLibrary {
-            name: "Filter Movies".to_owned(),
-            r#type: LibraryType::Movie,
-            path: String::new(),
-            created_at: t,
-            updated_at: t,
-        },
-    )
-    .await
-    .expect("insert movie lib");
+    let movie_lib =
+        test_support::seed_library(&pool, "Filter Movies", LibraryType::Movie, "").await;
 
     // TV library
-    let tv_lib = library::insert(
-        &pool,
-        &NewLibrary {
-            name: "Filter TV".to_owned(),
-            r#type: LibraryType::Tv,
-            path: String::new(),
-            created_at: t,
-            updated_at: t,
-        },
-    )
-    .await
-    .expect("insert tv lib");
+    let tv_lib = test_support::seed_library(&pool, "Filter TV", LibraryType::Tv, "").await;
 
     let movie_item = insert(
         &pool,
@@ -880,18 +735,7 @@ async fn search_by_title_respects_pagination() {
     let pool = test_support::test_pool().await;
     let t = test_support::now_secs();
 
-    let lib = library::insert(
-        &pool,
-        &NewLibrary {
-            name: "Paginate Movies".to_owned(),
-            r#type: LibraryType::Movie,
-            path: String::new(),
-            created_at: t,
-            updated_at: t,
-        },
-    )
-    .await
-    .expect("insert library");
+    let lib = test_support::seed_library(&pool, "Paginate Movies", LibraryType::Movie, "").await;
 
     // Insert 3 items all with titles containing "Page"
     for (i, title) in ["Page One", "Page Two", "Page Three"].iter().enumerate() {
@@ -973,18 +817,7 @@ async fn count_search_by_title_returns_correct_total() {
     let pool = test_support::test_pool().await;
     let t = test_support::now_secs();
 
-    let lib = library::insert(
-        &pool,
-        &NewLibrary {
-            name: "Count Movies".to_owned(),
-            r#type: LibraryType::Movie,
-            path: String::new(),
-            created_at: t,
-            updated_at: t,
-        },
-    )
-    .await
-    .expect("insert library");
+    let lib = test_support::seed_library(&pool, "Count Movies", LibraryType::Movie, "").await;
 
     // Insert 2 items
     for (i, title) in ["Count One", "Count Two"].iter().enumerate() {
@@ -1100,19 +933,13 @@ async fn seed_item_with_rating(
 }
 
 async fn seed_parental_library(pool: &SqlitePool) -> crate::models::Library {
-    let t = test_support::now_secs();
-    library::insert(
+    test_support::seed_library(
         pool,
-        &NewLibrary {
-            name: format!("Parental {t}"),
-            r#type: LibraryType::Movie,
-            path: String::new(),
-            created_at: t,
-            updated_at: t,
-        },
+        &format!("Parental {}", test_support::now_secs()),
+        LibraryType::Movie,
+        "",
     )
     .await
-    .expect("insert library")
 }
 
 #[tokio::test]
@@ -1245,18 +1072,7 @@ async fn restriction_filter_applies_to_show_and_season_items() {
     let pool = test_support::test_pool().await;
     let t = test_support::now_secs();
 
-    let lib = library::insert(
-        &pool,
-        &NewLibrary {
-            name: "TV Parental".to_owned(),
-            r#type: LibraryType::Tv,
-            path: String::new(),
-            created_at: t,
-            updated_at: t,
-        },
-    )
-    .await
-    .expect("insert library");
+    let lib = test_support::seed_library(&pool, "TV Parental", LibraryType::Tv, "").await;
 
     let show = tv_show::insert(
         &pool,
@@ -1398,18 +1214,7 @@ struct TvTestContext {
 /// Pre-seeded TV hierarchy -- holds a library, show, and season ready for use.
 async fn seed_tv_hierarchy(pool: &SqlitePool) -> TvTestContext {
     let t = test_support::now_secs();
-    let lib = library::insert(
-        pool,
-        &NewLibrary {
-            name: "TV Tests".to_owned(),
-            r#type: LibraryType::Tv,
-            path: String::new(),
-            created_at: t,
-            updated_at: t,
-        },
-    )
-    .await
-    .expect("seed library");
+    let lib = test_support::seed_library(pool, "TV Tests", LibraryType::Tv, "").await;
 
     let show = tv_show::insert(
         pool,
@@ -1591,18 +1396,7 @@ async fn movie_round_trips_with_null_season_id() {
     let pool = test_support::test_pool().await;
     let t = test_support::now_secs();
 
-    let lib = library::insert(
-        &pool,
-        &NewLibrary {
-            name: "Movies".to_owned(),
-            r#type: LibraryType::Movie,
-            path: String::new(),
-            created_at: t,
-            updated_at: t,
-        },
-    )
-    .await
-    .expect("insert movie library");
+    let lib = test_support::seed_library(&pool, "Movies", LibraryType::Movie, "").await;
 
     let item = insert(
         &pool,
@@ -2034,25 +1828,13 @@ async fn insert_media_item_with_album_id_and_track_number_round_trips() {
     .expect("insert album");
 
     // Seed a music library.
-    let lib = library::insert(
-        &pool,
-        &NewLibrary {
-            name: "Music".to_owned(),
-            r#type: LibraryType::Music,
-            path: String::new(),
-            created_at: t,
-            updated_at: t,
-        },
-    )
-    .await
-    .expect("insert library");
+    let lib = test_support::seed_library(&pool, "Music", LibraryType::Music, "").await;
 
-    // Insert an item linked to the album.
     let item = insert(
         &pool,
         &NewMediaItem::builder()
-            .library_id(lib.id)
-            .path("/music/daft_punk/discovery/01_one_more_time.flac".to_owned())
+            .library_id(lib.id.clone())
+            .path("/music/discovery/01_one_more_time.flac".to_owned())
             .size(50_000_000)
             .mtime(t)
             .season_id(None)
@@ -2076,18 +1858,7 @@ async fn insert_media_item_with_album_id_and_track_number_round_trips() {
     assert_eq!(found.track_number, Some(1));
 
     // A movie item in a different library should still have NULL album fields.
-    let movie_lib = library::insert(
-        &pool,
-        &NewLibrary {
-            name: "Movies".to_owned(),
-            r#type: LibraryType::Movie,
-            path: String::new(),
-            created_at: t,
-            updated_at: t,
-        },
-    )
-    .await
-    .expect("insert movie library");
+    let movie_lib = test_support::seed_library(&pool, "Movies", LibraryType::Movie, "").await;
 
     let movie_item = insert(
         &pool,

@@ -14,11 +14,9 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use http_body_util::BodyExt;
 use mariner_core::domain::{ItemId, LibraryId};
-use mariner_core::models::library::{insert, Library, LibraryType, NewLibrary};
+use mariner_core::models::library::{Library, LibraryType};
 use mariner_core::models::media_item::{self, NewMediaItem};
 use mariner_core::models::media_metadata::{self, NewMediaMetadata};
-use mariner_core::models::tv_season::{self, NewTvSeason};
-use mariner_core::models::tv_show::{self, NewTvShow};
 use mariner_core::test_support::{now_secs, test_pool};
 use serde_json::{json, Value};
 use sqlx::SqlitePool;
@@ -30,18 +28,13 @@ fn app(state: AppState) -> axum::Router {
 
 async fn seed_library(pool: &SqlitePool) -> Library {
     let t = now_secs();
-    insert(
+    mariner_core::test_support::seed_library(
         pool,
-        &NewLibrary {
-            name: format!("parental_lib_{t}"),
-            r#type: LibraryType::Movie,
-            path: String::new(),
-            created_at: t,
-            updated_at: t,
-        },
+        &format!("parental_lib_{t}"),
+        LibraryType::Movie,
+        "",
     )
     .await
-    .expect("seed library")
 }
 
 /// Seed a movie with the given content rating (None = no rating data).
@@ -904,43 +897,15 @@ async fn next_up_suppresses_restricted_episode() {
         .expect("kid session");
 
     let t = now_secs();
-    let lib = insert(
+    let lib = mariner_core::test_support::seed_library(
         &pool,
-        &NewLibrary {
-            name: format!("nextup_lib_{t}"),
-            r#type: LibraryType::Tv,
-            path: String::new(),
-            created_at: t,
-            updated_at: t,
-        },
+        &format!("nextup_lib_{t}"),
+        LibraryType::Tv,
+        "",
     )
-    .await
-    .expect("seed library");
-    let show = tv_show::insert(
-        &pool,
-        &NewTvShow {
-            library_id: lib.id.clone(),
-            title: "Show".to_owned(),
-            provider_id: None,
-            provider: None,
-            created_at: t,
-            updated_at: t,
-        },
-    )
-    .await
-    .expect("seed show");
-    let season = tv_season::insert(
-        &pool,
-        &NewTvSeason {
-            show_id: show.id,
-            season_number: 1,
-            provider_id: None,
-            created_at: t,
-            updated_at: t,
-        },
-    )
-    .await
-    .expect("seed season");
+    .await;
+    let show = mariner_core::test_support::seed_tv_show(&pool, &lib.id, "Show").await;
+    let season = mariner_core::test_support::seed_tv_season(&pool, &show.id, 1).await;
 
     // s01e01 (PG — allowed) then s01e02 (R — restricted next-up).
     let e1 = media_item::insert(

@@ -3,27 +3,14 @@ use sqlx::SqlitePool;
 
 use super::*;
 use crate::domain::ItemId;
-use crate::models::{
-    library, media_item, media_metadata, LibraryType, NewLibrary, NewMediaItem, NewMediaMetadata,
-};
+use crate::models::{media_item, media_metadata, LibraryType, NewMediaItem, NewMediaMetadata};
 use crate::test_support;
 
 /// Helper: create a library + media item so we have a valid
 /// `media_item_id` to use in override tests.
 async fn seed_media_item(pool: &SqlitePool) -> ItemId {
-    let t = test_support::now_secs();
-    let lib = library::insert(
-        pool,
-        &NewLibrary {
-            name: "Test Library".to_owned(),
-            r#type: LibraryType::Movie,
-            path: String::new(),
-            created_at: t,
-            updated_at: t,
-        },
-    )
-    .await
-    .expect("insert library");
+    let lib = test_support::seed_library(pool, "Test Library", LibraryType::Movie, "").await;
+    let t = lib.created_at;
 
     let item = media_item::insert(
         pool,

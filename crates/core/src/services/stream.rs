@@ -659,22 +659,16 @@ mod tests {
     // ------------------------------------------------------------------
 
     async fn seed_movie_item(pool: &sqlx::SqlitePool, path: &str, size: i64) -> MediaItem {
-        use crate::models::{library, NewLibrary};
         use std::sync::atomic::{AtomicU64, Ordering};
         static LIB_COUNTER: AtomicU64 = AtomicU64::new(0);
 
-        let lib = library::insert(
+        let lib = test_support::seed_library(
             pool,
-            &NewLibrary {
-                name: format!("test-lib-{}", LIB_COUNTER.fetch_add(1, Ordering::SeqCst)),
-                r#type: LibraryType::Movie,
-                path: String::new(),
-                created_at: 1,
-                updated_at: 1,
-            },
+            &format!("test-lib-{}", LIB_COUNTER.fetch_add(1, Ordering::SeqCst)),
+            LibraryType::Movie,
+            "",
         )
-        .await
-        .expect("insert library");
+        .await;
 
         let item = NewMediaItem::builder()
             .library_id(lib.id)

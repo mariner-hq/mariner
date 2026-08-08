@@ -277,19 +277,7 @@ mod tests {
     async fn start_scan_unset_path_returns_422() {
         let (state, token, pool, _db_dir) = file_state().await;
         // Pre-1.0 style row: no path.
-        let t = test_support::now_secs();
-        let lib = mariner_core::models::library::insert(
-            &pool,
-            &mariner_core::models::NewLibrary {
-                name: "No Path".into(),
-                r#type: LibraryType::Movie,
-                path: String::new(),
-                created_at: t,
-                updated_at: t,
-            },
-        )
-        .await
-        .expect("insert");
+        let lib = test_support::seed_library(&pool, "No Path", LibraryType::Movie, "").await;
         let app = router().with_state(state);
 
         let res = app

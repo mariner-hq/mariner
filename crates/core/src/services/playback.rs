@@ -295,7 +295,7 @@ impl PlaybackService {
 mod tests {
     use super::*;
     use crate::domain::ShowId;
-    use crate::models::library::{self, LibraryType, NewLibrary};
+    use crate::models::library::LibraryType;
     use crate::models::media_item::{self, NewMediaItem};
     use crate::models::tv_season::{self, NewTvSeason};
     use crate::models::tv_show::{self, NewTvShow};
@@ -335,18 +335,9 @@ mod tests {
 
     /// Insert a movie library + item, returning the item id.
     async fn insert_movie_item(pool: &sqlx::SqlitePool, t: i64, suffix: &str) -> ItemId {
-        let lib = library::insert(
-            pool,
-            &NewLibrary {
-                name: format!("MovieLib_{suffix}"),
-                r#type: LibraryType::Movie,
-                path: String::new(),
-                created_at: t,
-                updated_at: t,
-            },
-        )
-        .await
-        .expect("insert movie library");
+        let lib =
+            test_support::seed_library(pool, &format!("MovieLib_{suffix}"), LibraryType::Movie, "")
+                .await;
 
         media_item::insert(
             pool,
@@ -382,18 +373,7 @@ mod tests {
         crate::domain::SeasonId,
         crate::domain::SeasonId,
     ) {
-        let lib = library::insert(
-            pool,
-            &NewLibrary {
-                name: "TVLib".to_owned(),
-                r#type: LibraryType::Tv,
-                path: String::new(),
-                created_at: t,
-                updated_at: t,
-            },
-        )
-        .await
-        .expect("insert TV library");
+        let lib = test_support::seed_library(pool, "TVLib", LibraryType::Tv, "").await;
 
         let show = tv_show::insert(
             pool,

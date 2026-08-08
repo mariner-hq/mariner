@@ -121,9 +121,8 @@ mod tests {
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
     use http_body_util::BodyExt;
-    use mariner_core::models::library::{insert, LibraryType, NewLibrary};
-    use mariner_core::models::media_item::{self, NewMediaItem};
-    use mariner_core::test_support::{now_secs, test_pool};
+    use mariner_core::models::library::LibraryType;
+    use mariner_core::test_support::test_pool;
     use sqlx::SqlitePool;
     use tower::util::ServiceExt;
 
@@ -133,37 +132,19 @@ mod tests {
     }
 
     async fn seed_item(pool: &SqlitePool, name: &str) -> ItemId {
-        let t = now_secs();
-        let lib = insert(
+        let lib = mariner_core::test_support::seed_library(
             pool,
-            &NewLibrary {
-                name: format!("test_lib_fav_{name}"),
-                r#type: LibraryType::Movie,
-                path: String::new(),
-                created_at: t,
-                updated_at: t,
-            },
+            &format!("test_lib_fav_{name}"),
+            LibraryType::Movie,
+            "",
         )
-        .await
-        .expect("seed library");
-        let item = media_item::insert(
+        .await;
+        let item = mariner_core::test_support::seed_media_item(
             pool,
-            &NewMediaItem::builder()
-                .library_id(lib.id)
-                .path(format!("/movies/{name}.mkv"))
-                .size(1_000)
-                .mtime(t)
-                .season_id(None)
-                .episode_number(None)
-                .album_id(None)
-                .track_number(None)
-                .created_at(t)
-                .updated_at(t)
-                .build()
-                .expect("valid NewMediaItem"),
+            &lib.id,
+            &format!("/movies/{name}.mkv"),
         )
-        .await
-        .expect("seed item");
+        .await;
         item.id
     }
 

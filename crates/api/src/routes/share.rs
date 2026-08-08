@@ -403,7 +403,7 @@ mod tests {
     use axum::body::Body;
     use axum::http::Request;
     use http_body_util::BodyExt;
-    use mariner_core::models::library::{self, LibraryType, NewLibrary};
+    use mariner_core::models::library::LibraryType;
     use mariner_core::models::media_item::{self, NewMediaItem};
     use mariner_core::models::share_token::{self, NewShareToken};
     use serde_json::json;
@@ -427,18 +427,13 @@ mod tests {
             .expect("admin session");
 
         let t = mariner_core::test_support::now_secs();
-        let lib_a = library::insert(
+        let lib_a = mariner_core::test_support::seed_library(
             &state.stream_service.pool(),
-            &NewLibrary {
-                name: "Shared A".into(),
-                r#type: LibraryType::Movie,
-                path: String::new(),
-                created_at: t,
-                updated_at: t,
-            },
+            "Shared A",
+            LibraryType::Movie,
+            "",
         )
-        .await
-        .expect("insert lib A");
+        .await;
 
         async fn insert_item(
             pool: &sqlx::SqlitePool,
@@ -469,18 +464,13 @@ mod tests {
         )
         .await;
 
-        let lib_b = library::insert(
+        let lib_b = mariner_core::test_support::seed_library(
             &state.stream_service.pool(),
-            &NewLibrary {
-                name: "Other B".into(),
-                r#type: LibraryType::Movie,
-                path: String::new(),
-                created_at: t,
-                updated_at: t,
-            },
+            "Other B",
+            LibraryType::Movie,
+            "",
         )
-        .await
-        .expect("insert lib B");
+        .await;
         let item_b = insert_item(&state.stream_service.pool(), "/media/b.mp4", lib_b.id, t).await;
 
         (state, admin_token, lib_a.id, item_a, item_b)

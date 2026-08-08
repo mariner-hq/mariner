@@ -214,6 +214,18 @@ drop them and only do so once approved.
   `src/test/` — never duplicate `FakeEventSource`, entity factories, or
   client-mock shapes across test files.
 
+### Test data factories (BACKEND/RUST)
+
+- Every domain entity has a canonical `seed_*` factory in
+  `crates/core/src/test_support.rs` (gated behind the `test-utils`
+  feature). Tests construct entities through factories, not by spelling
+  out `NewLibrary { ... }` / `NewMediaItem::builder()...` struct literals
+  inline.
+- When a `New*` struct gains a required field, only the factory function
+  changes — no test call site needs updating.
+- Factories provide sensible defaults for every non-essential field;
+  tests that need a specific value pass it as a parameter.
+
 ------------------------------------------------------------------------
 
 ## ADR-014: Repository pattern on top of sqlx

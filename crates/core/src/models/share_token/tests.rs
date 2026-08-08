@@ -1,7 +1,7 @@
 use super::*;
 use crate::domain::{ItemId, LibraryId};
 use crate::models::error::ModelError;
-use crate::models::library::{self, LibraryType, NewLibrary};
+use crate::models::library::LibraryType;
 use crate::models::media_item::{self, NewMediaItem};
 use crate::models::user::{self, NewUser};
 use crate::test_support;
@@ -10,32 +10,9 @@ use crate::test_support;
 async fn setup(pool: &sqlx::SqlitePool) -> (crate::domain::UserId, LibraryId, ItemId) {
     let t = test_support::now_secs();
 
-    let user = user::insert(
-        pool,
-        &NewUser {
-            username: "share-admin".to_owned(),
-            password_hash: "$argon2id$v=19$m=65536,t=3,p=4$salt$hash".to_owned(),
-            display_name: None,
-            is_admin: true,
-            created_at: t,
-            updated_at: t,
-        },
-    )
-    .await
-    .expect("insert admin user");
+    let user = test_support::seed_user(pool, "share-admin", true).await;
 
-    let lib = library::insert(
-        pool,
-        &NewLibrary {
-            name: "Shared Movies".to_owned(),
-            r#type: LibraryType::Movie,
-            path: String::new(),
-            created_at: t,
-            updated_at: t,
-        },
-    )
-    .await
-    .expect("insert library");
+    let lib = test_support::seed_library(pool, "Shared Movies", LibraryType::Movie, "").await;
 
     let item = media_item::insert(
         pool,
@@ -144,20 +121,7 @@ async fn list_by_creator_returns_only_own_tokens_newest_first() {
 
     insert(&pool, &older).await.expect("insert older");
     insert(&pool, &newer).await.expect("insert newer");
-    insert(
-        &pool,
-        &NewShareToken {
-            token: uuid::Uuid::new_v4().to_string(),
-            scope: ShareScope::Library,
-            library_id: Some(lib_id),
-            item_id: None,
-            created_by: other_admin.id,
-            created_at: test_support::now_secs(),
-            expires_at: None,
-        },
-    )
-    .await
-    .expect("insert other admin's token");
+    test_support::seed_share_token_library(&pool, &lib_id, &other_admin.id).await;
 
     let list = list_by_creator(&pool, user_id).await.expect("list");
     assert_eq!(list.len(), 2, "only the admin's own tokens");

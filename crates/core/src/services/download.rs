@@ -412,9 +412,7 @@ fn sanitize_filename(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::{
-        library::NewLibrary, media_item::NewMediaItem, user::NewUser, LibraryType,
-    };
+    use crate::models::{media_item::NewMediaItem, user::NewUser, LibraryType};
     use crate::test_support;
 
     fn now() -> i64 {
@@ -444,18 +442,7 @@ mod tests {
         source_path: &std::path::Path,
     ) -> crate::ItemId {
         let t = now();
-        let lib = crate::models::library::insert(
-            pool,
-            &NewLibrary {
-                name: "dl-test-lib".to_owned(),
-                r#type: LibraryType::Movie,
-                path: String::new(),
-                created_at: t,
-                updated_at: t,
-            },
-        )
-        .await
-        .expect("insert test library");
+        let lib = test_support::seed_library(pool, "dl-test-lib", LibraryType::Movie, "").await;
 
         let size = std::fs::metadata(source_path)
             .map(|m| m.len() as i64)

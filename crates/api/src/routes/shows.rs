@@ -246,7 +246,7 @@ mod tests {
     use axum::http::{Request, StatusCode};
     use http_body_util::BodyExt;
     use mariner_core::domain::ItemId;
-    use mariner_core::models::library::{insert, LibraryType, NewLibrary};
+    use mariner_core::models::library::LibraryType;
     use mariner_core::models::media_item::{self, NewMediaItem};
     use mariner_core::models::tv_season::{self, NewTvSeason};
     use mariner_core::models::tv_show::{self, NewTvShow};
@@ -261,18 +261,7 @@ mod tests {
 
     async fn seed_show(pool: &SqlitePool) -> (String, String, ItemId) {
         let t = now_secs();
-        let lib = insert(
-            pool,
-            &NewLibrary {
-                name: "TV".to_owned(),
-                r#type: LibraryType::Tv,
-                path: String::new(),
-                created_at: t,
-                updated_at: t,
-            },
-        )
-        .await
-        .expect("seed library");
+        let lib = mariner_core::test_support::seed_library(pool, "TV", LibraryType::Tv, "").await;
         let show = tv_show::insert(
             pool,
             &NewTvShow {

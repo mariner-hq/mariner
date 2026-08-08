@@ -3,19 +3,6 @@ use super::repo;
 use crate::test_support;
 use crate::{UserId, WebhookConfigId};
 
-async fn seed_user(pool: &sqlx::SqlitePool) -> UserId {
-    let user_id = UserId::new();
-    sqlx::query(
-        "INSERT INTO users (id, username, password_hash, is_admin, created_at, updated_at)
-         VALUES (?1, 'admin', 'hash', 1, 1000, 1000)",
-    )
-    .bind(&user_id)
-    .execute(pool)
-    .await
-    .unwrap();
-    user_id
-}
-
 fn config(user_id: &UserId, url: &str, event_types: &[&str]) -> NewWebhookConfig {
     NewWebhookConfig::from_event_types(
         WebhookConfigId::new(),
@@ -29,11 +16,11 @@ fn config(user_id: &UserId, url: &str, event_types: &[&str]) -> NewWebhookConfig
 #[tokio::test]
 async fn insert_and_find_by_id() {
     let pool = test_support::test_pool().await;
-    let user_id = seed_user(&pool).await;
+    let user = test_support::seed_user(&pool, "admin", true).await;
 
     let inserted = repo::insert(
         &pool,
-        &config(&user_id, "https://example.com/hook", &["library.scanned"]),
+        &config(&user.id, "https://example.com/hook", &["library.scanned"]),
     )
     .await
     .unwrap();
@@ -43,7 +30,7 @@ async fn insert_and_find_by_id() {
     assert_eq!(found.id, inserted.id);
     assert_eq!(found.url, "https://example.com/hook");
     assert_eq!(found.parsed_event_types(), vec!["library.scanned"]);
-    assert_eq!(found.created_by, user_id);
+    assert_eq!(found.created_by, user.id);
 }
 
 #[tokio::test]
@@ -61,30 +48,29 @@ async fn find_by_id_missing_returns_webhook_config_not_found() {
 #[tokio::test]
 async fn find_enabled_for_event_matches_subscribed_configs() {
     let pool = test_support::test_pool().await;
-    let user_id = seed_user(&pool).await;
+    let user = test_support::seed_user(&pool, "admin", true).await;
 
-    repo::insert(
+    test_support::seed_webhook_config(
         &pool,
-        &config(&user_id, "https://example.com/a", &["library.scanned"]),
+        "https://example.com/a",
+        &["library.scanned"],
+        &user.id,
     )
-    .await
-    .unwrap();
-    repo::insert(
+    .await;
+    test_support::seed_webhook_config(
         &pool,
-        &config(&user_id, "https://example.com/b", &["stream.started"]),
+        "https://example.com/b",
+        &["stream.started"],
+        &user.id,
     )
-    .await
-    .unwrap();
-    repo::insert(
+    .await;
+    test_support::seed_webhook_config(
         &pool,
-        &config(
-            &user_id,
-            "https://example.com/c",
-            &["library.scanned", "stream.started"],
-        ),
+        "https://example.com/c",
+        &["library.scanned", "stream.started"],
+        &user.id,
     )
-    .await
-    .unwrap();
+    .await;
 
     let for_scan = repo::find_enabled_for_event(&pool, "library.scanned")
         .await
@@ -101,14 +87,15 @@ async fn find_enabled_for_event_matches_subscribed_configs() {
 #[tokio::test]
 async fn delete_by_id_removes_row_and_reports_whether_it_existed() {
     let pool = test_support::test_pool().await;
-    let user_id = seed_user(&pool).await;
+    let user = test_support::seed_user(&pool, "admin", true).await;
 
-    let inserted = repo::insert(
+    let inserted = test_support::seed_webhook_config(
         &pool,
-        &config(&user_id, "https://example.com/a", &["stream.started"]),
+        "https://example.com/a",
+        &["stream.started"],
+        &user.id,
     )
-    .await
-    .unwrap();
+    .await;
 
     let deleted = repo::delete_by_id(&pool, inserted.id.clone())
         .await

@@ -5,6 +5,7 @@ dist/
 # Environment
 .env
 mariner.toml
+docker-compose.local.yml
 
 # OS
 .DS_Store

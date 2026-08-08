@@ -1,43 +1,13 @@
-use super::model::NewDownload;
-use super::repo;
 use crate::models::error::ModelError;
+use crate::models::LibraryType;
 use crate::test_support;
-use crate::{DownloadId, ItemId, LibraryId, UserId};
+use crate::{DownloadId, ItemId, UserId};
 
 async fn setup(pool: &sqlx::SqlitePool) -> (UserId, ItemId) {
-    // Seed a user and a media item so FK constraints are satisfied.
-    let user_id = UserId::new();
-    sqlx::query(
-        "INSERT INTO users (id, username, password_hash, is_admin, created_at, updated_at)
-         VALUES (?1, 'testuser', 'hash', 0, 1000, 1000)",
-    )
-    .bind(&user_id)
-    .execute(pool)
-    .await
-    .unwrap();
-
-    let lib_id = LibraryId::new();
-    sqlx::query(
-        "INSERT INTO libraries (id, name, type, created_at, updated_at)
-         VALUES (?1, 'testlib', 'movie', 1000, 1000)",
-    )
-    .bind(&lib_id)
-    .execute(pool)
-    .await
-    .unwrap();
-
-    let item_id = ItemId::new();
-    sqlx::query(
-        "INSERT INTO media_items (id, library_id, path, size, mtime, created_at, updated_at)
-         VALUES (?1, ?2, '/test/movie.mkv', 1000, 1000, 1000, 1000)",
-    )
-    .bind(&item_id)
-    .bind(&lib_id)
-    .execute(pool)
-    .await
-    .unwrap();
-
-    (user_id, item_id)
+    let user = test_support::seed_user(pool, "testuser", false).await;
+    let lib = test_support::seed_library(pool, "testlib", LibraryType::Movie, "/testlib").await;
+    let item = test_support::seed_media_item(pool, &lib.id, "/test/movie.mkv").await;
+    (user.id, item.id)
 }
 
 #[tokio::test]
@@ -45,26 +15,24 @@ async fn insert_and_find_download() {
     let pool = test_support::test_pool().await;
     let (user_id, item_id) = setup(&pool).await;
 
-    let now = 2000;
-    let new_dl = NewDownload {
-        user_id: user_id.clone(),
-        media_item_id: item_id.clone(),
-        device_id: "device-abc".into(),
-        file_path: "/tmp/test.mp4".into(),
-        file_size: 123456,
-        created_at: now,
-        expires_at: now + 86400,
-    };
-
-    let inserted = repo::insert(&pool, DownloadId::new(), &new_dl)
-        .await
-        .unwrap();
+    let inserted = test_support::seed_download(
+        &pool,
+        &user_id,
+        &item_id,
+        "device-abc",
+        "/tmp/test.mp4",
+        123456,
+        2000 + 86400,
+    )
+    .await;
     assert_eq!(inserted.user_id, user_id);
     assert_eq!(inserted.media_item_id, item_id);
     assert_eq!(inserted.device_id, "device-abc");
     assert_eq!(inserted.file_size, 123456);
 
-    let found = repo::find_by_id(&pool, inserted.id.clone()).await.unwrap();
+    let found = super::repo::find_by_id(&pool, inserted.id.clone())
+        .await
+        .unwrap();
     assert_eq!(found.id, inserted.id);
     assert_eq!(found.device_id, "device-abc");
 }
@@ -72,7 +40,7 @@ async fn insert_and_find_download() {
 #[tokio::test]
 async fn find_by_id_not_found() {
     let pool = test_support::test_pool().await;
-    let err = repo::find_by_id(&pool, DownloadId::new())
+    let err = super::repo::find_by_id(&pool, DownloadId::new())
         .await
         .unwrap_err();
     assert!(matches!(err, ModelError::DownloadNotFound(_)));
@@ -84,48 +52,42 @@ async fn find_active_by_user_and_device_filters_expired() {
     let (user_id, item_id) = setup(&pool).await;
 
     // Active download.
-    let active = NewDownload {
-        user_id: user_id.clone(),
-        media_item_id: item_id.clone(),
-        device_id: "device-1".into(),
-        file_path: "/tmp/active.mp4".into(),
-        file_size: 100,
-        created_at: 1000,
-        expires_at: 5000,
-    };
-    repo::insert(&pool, DownloadId::new(), &active)
-        .await
-        .unwrap();
+    test_support::seed_download(
+        &pool,
+        &user_id,
+        &item_id,
+        "device-1",
+        "/tmp/active.mp4",
+        100,
+        5000,
+    )
+    .await;
 
     // Expired download.
-    let expired = NewDownload {
-        user_id: user_id.clone(),
-        media_item_id: item_id.clone(),
-        device_id: "device-1".into(),
-        file_path: "/tmp/expired.mp4".into(),
-        file_size: 200,
-        created_at: 1000,
-        expires_at: 1500,
-    };
-    repo::insert(&pool, DownloadId::new(), &expired)
-        .await
-        .unwrap();
+    test_support::seed_download(
+        &pool,
+        &user_id,
+        &item_id,
+        "device-1",
+        "/tmp/expired.mp4",
+        200,
+        1500,
+    )
+    .await;
 
     // Different device — same user, should not appear.
-    let other_device = NewDownload {
-        user_id: user_id.clone(),
-        media_item_id: item_id.clone(),
-        device_id: "device-2".into(),
-        file_path: "/tmp/other.mp4".into(),
-        file_size: 300,
-        created_at: 1000,
-        expires_at: 5000,
-    };
-    repo::insert(&pool, DownloadId::new(), &other_device)
-        .await
-        .unwrap();
+    test_support::seed_download(
+        &pool,
+        &user_id,
+        &item_id,
+        "device-2",
+        "/tmp/other.mp4",
+        300,
+        5000,
+    )
+    .await;
 
-    let active = repo::find_active_by_user_and_device(&pool, user_id, "device-1", 2000)
+    let active = super::repo::find_active_by_user_and_device(&pool, user_id, "device-1", 2000)
         .await
         .unwrap();
     assert_eq!(
@@ -142,56 +104,40 @@ async fn find_active_by_user_returns_across_all_devices() {
     let (user_id, item_id) = setup(&pool).await;
 
     // Two downloads on different devices.
-    repo::insert(
+    test_support::seed_download(
         &pool,
-        DownloadId::new(),
-        &NewDownload {
-            user_id: user_id.clone(),
-            media_item_id: item_id.clone(),
-            device_id: "device-a".into(),
-            file_path: "/tmp/a.mp4".into(),
-            file_size: 100,
-            created_at: 1000,
-            expires_at: 5000,
-        },
+        &user_id,
+        &item_id,
+        "device-a",
+        "/tmp/a.mp4",
+        100,
+        5000,
     )
-    .await
-    .unwrap();
-
-    repo::insert(
+    .await;
+    test_support::seed_download(
         &pool,
-        DownloadId::new(),
-        &NewDownload {
-            user_id: user_id.clone(),
-            media_item_id: item_id.clone(),
-            device_id: "device-b".into(),
-            file_path: "/tmp/b.mp4".into(),
-            file_size: 200,
-            created_at: 1000,
-            expires_at: 5000,
-        },
+        &user_id,
+        &item_id,
+        "device-b",
+        "/tmp/b.mp4",
+        200,
+        5000,
     )
-    .await
-    .unwrap();
+    .await;
 
     // Expired — should not appear.
-    repo::insert(
+    test_support::seed_download(
         &pool,
-        DownloadId::new(),
-        &NewDownload {
-            user_id: user_id.clone(),
-            media_item_id: item_id.clone(),
-            device_id: "device-c".into(),
-            file_path: "/tmp/c.mp4".into(),
-            file_size: 300,
-            created_at: 1000,
-            expires_at: 1500,
-        },
+        &user_id,
+        &item_id,
+        "device-c",
+        "/tmp/c.mp4",
+        300,
+        1500,
     )
-    .await
-    .unwrap();
+    .await;
 
-    let all = repo::find_active_by_user(&pool, user_id, 2000)
+    let all = super::repo::find_active_by_user(&pool, user_id, 2000)
         .await
         .unwrap();
     assert_eq!(
@@ -207,24 +153,25 @@ async fn count_active_by_user_and_device() {
     let (user_id, item_id) = setup(&pool).await;
 
     for i in 0..3 {
-        let dl = NewDownload {
-            user_id: user_id.clone(),
-            media_item_id: item_id.clone(),
-            device_id: "phone-1".into(),
-            file_path: format!("/tmp/dl{}.mp4", i),
-            file_size: 100 * (i + 1),
-            created_at: 1000,
-            expires_at: 5000,
-        };
-        repo::insert(&pool, DownloadId::new(), &dl).await.unwrap();
+        test_support::seed_download(
+            &pool,
+            &user_id,
+            &item_id,
+            "phone-1",
+            &format!("/tmp/dl{}.mp4", i),
+            100 * (i + 1),
+            5000,
+        )
+        .await;
     }
 
-    let count = repo::count_active_by_user_and_device(&pool, user_id.clone(), "phone-1", 2000)
-        .await
-        .unwrap();
+    let count =
+        super::repo::count_active_by_user_and_device(&pool, user_id.clone(), "phone-1", 2000)
+            .await
+            .unwrap();
     assert_eq!(count, 3);
 
-    let count = repo::count_active_by_user_and_device(&pool, user_id, "phone-1", 6000)
+    let count = super::repo::count_active_by_user_and_device(&pool, user_id, "phone-1", 6000)
         .await
         .unwrap();
     assert_eq!(count, 0, "all expired at time 6000");
@@ -235,30 +182,25 @@ async fn delete_by_id_removes_row() {
     let pool = test_support::test_pool().await;
     let (user_id, item_id) = setup(&pool).await;
 
-    let dl = NewDownload {
-        user_id: user_id.clone(),
-        media_item_id: item_id.clone(),
-        device_id: "dev".into(),
-        file_path: "/tmp/dl.mp4".into(),
-        file_size: 100,
-        created_at: 1000,
-        expires_at: 5000,
-    };
-    let inserted = repo::insert(&pool, DownloadId::new(), &dl).await.unwrap();
+    let inserted =
+        test_support::seed_download(&pool, &user_id, &item_id, "dev", "/tmp/dl.mp4", 100, 5000)
+            .await;
 
-    let deleted = repo::delete_by_id(&pool, inserted.id.clone())
+    let deleted = super::repo::delete_by_id(&pool, inserted.id.clone())
         .await
         .unwrap();
     assert!(deleted);
 
     // Second delete should return false.
-    let deleted_again = repo::delete_by_id(&pool, inserted.id.clone())
+    let deleted_again = super::repo::delete_by_id(&pool, inserted.id.clone())
         .await
         .unwrap();
     assert!(!deleted_again);
 
     // Should not be found.
-    let err = repo::find_by_id(&pool, inserted.id).await.unwrap_err();
+    let err = super::repo::find_by_id(&pool, inserted.id)
+        .await
+        .unwrap_err();
     assert!(matches!(err, ModelError::DownloadNotFound(_)));
 }
 
@@ -267,33 +209,29 @@ async fn find_expired_returns_only_expired() {
     let pool = test_support::test_pool().await;
     let (user_id, item_id) = setup(&pool).await;
 
-    let active = NewDownload {
-        user_id: user_id.clone(),
-        media_item_id: item_id.clone(),
-        device_id: "dev".into(),
-        file_path: "/tmp/active.mp4".into(),
-        file_size: 100,
-        created_at: 1000,
-        expires_at: 5000,
-    };
-    repo::insert(&pool, DownloadId::new(), &active)
-        .await
-        .unwrap();
+    test_support::seed_download(
+        &pool,
+        &user_id,
+        &item_id,
+        "dev",
+        "/tmp/active.mp4",
+        100,
+        5000,
+    )
+    .await;
 
-    let expired = NewDownload {
-        user_id: user_id.clone(),
-        media_item_id: item_id.clone(),
-        device_id: "dev".into(),
-        file_path: "/tmp/expired.mp4".into(),
-        file_size: 200,
-        created_at: 1000,
-        expires_at: 1500,
-    };
-    repo::insert(&pool, DownloadId::new(), &expired)
-        .await
-        .unwrap();
+    test_support::seed_download(
+        &pool,
+        &user_id,
+        &item_id,
+        "dev",
+        "/tmp/expired.mp4",
+        200,
+        1500,
+    )
+    .await;
 
-    let expired_rows = repo::find_expired(&pool, 2000).await.unwrap();
+    let expired_rows = super::repo::find_expired(&pool, 2000).await.unwrap();
     assert_eq!(expired_rows.len(), 1);
     assert_eq!(expired_rows[0].file_size, 200);
 }

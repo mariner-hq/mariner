@@ -394,7 +394,7 @@ impl TrickplayService {
 mod tests {
     use super::*;
     use crate::domain::{ItemId, LibraryId};
-    use crate::models::library::{insert as insert_lib, LibraryType, NewLibrary};
+    use crate::models::library::LibraryType;
     use crate::models::media_item::{self, NewMediaItem};
     use crate::models::technical_info;
     use crate::probe::ProbedTechnicalInfo;
@@ -462,18 +462,13 @@ mod tests {
 
     async fn insert_test_library(pool: &SqlitePool) -> LibraryId {
         let t = now();
-        insert_lib(
+        crate::test_support::seed_library(
             pool,
-            &NewLibrary {
-                name: format!("test_lib_tp_{}", t),
-                r#type: LibraryType::Movie,
-                path: String::new(),
-                created_at: t,
-                updated_at: t,
-            },
+            &format!("test_lib_tp_{}", t),
+            LibraryType::Movie,
+            "",
         )
         .await
-        .expect("insert library")
         .id
     }
 

@@ -288,8 +288,7 @@ mod tests {
     use axum::http::Request;
     use http_body_util::BodyExt;
     use mariner_core::models::download::{self, NewDownload};
-    use mariner_core::models::library::{insert, LibraryType, NewLibrary};
-    use mariner_core::models::media_item::{self, NewMediaItem};
+    use mariner_core::models::library::LibraryType;
     use mariner_core::test_support::{now_secs, test_pool};
     use sqlx::SqlitePool;
     use tower::util::ServiceExt;
@@ -300,41 +299,23 @@ mod tests {
     }
 
     async fn seed_item(pool: &SqlitePool, name: &str) -> (mariner_core::ItemId, tempfile::TempDir) {
-        let t = now_secs();
         let dir = tempfile::tempdir().expect("tempdir for test media file");
         let file_path = dir.path().join(format!("{name}.mkv"));
         std::fs::write(&file_path, b"fake media content").expect("write test file");
 
-        let lib = insert(
+        let lib = mariner_core::test_support::seed_library(
             pool,
-            &NewLibrary {
-                name: format!("test_lib_dl_{name}"),
-                r#type: LibraryType::Movie,
-                path: String::new(),
-                created_at: t,
-                updated_at: t,
-            },
+            &format!("test_lib_dl_{name}"),
+            LibraryType::Movie,
+            "",
         )
-        .await
-        .expect("seed library");
-        let item = media_item::insert(
+        .await;
+        let item = mariner_core::test_support::seed_media_item(
             pool,
-            &NewMediaItem::builder()
-                .library_id(lib.id)
-                .path(file_path.to_string_lossy().to_string())
-                .size(0)
-                .mtime(t)
-                .season_id(None)
-                .episode_number(None)
-                .album_id(None)
-                .track_number(None)
-                .created_at(t)
-                .updated_at(t)
-                .build()
-                .expect("valid NewMediaItem"),
+            &lib.id,
+            &file_path.to_string_lossy(),
         )
-        .await
-        .expect("seed item");
+        .await;
         (item.id, dir)
     }
 
