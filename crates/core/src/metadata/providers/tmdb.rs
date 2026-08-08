@@ -534,9 +534,7 @@ impl MatchProvider for TmdbProvider {
             }
         };
 
-        let body: TmdbSearchResponse = self
-            .get_json(endpoint, &[("query", query), ("language", "en-US")])
-            .await?;
+        let body: TmdbSearchResponse = self.get_json(endpoint, &[("query", query)]).await?;
 
         let results: Vec<ProviderSearchResult> = body
             .results
