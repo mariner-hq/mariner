@@ -996,8 +996,7 @@ async fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mariner_core::models::library::insert;
-    use mariner_core::test_support::{now_secs, test_pool};
+    use mariner_core::test_support::test_pool;
     use std::fs;
     use tempfile::TempDir;
 
@@ -1016,19 +1015,9 @@ mod tests {
         create_test_file(dir.path(), "movie2.mkv", &[0u8; 200]);
         create_test_file(dir.path(), "README.txt", b"not a media file");
 
-        let t = now_secs();
-        let lib = insert(
-            &pool,
-            &mariner_core::models::NewLibrary {
-                name: "Bench Test".to_owned(),
-                r#type: LibraryType::Movie,
-                path: String::new(),
-                created_at: t,
-                updated_at: t,
-            },
-        )
-        .await
-        .expect("insert library");
+        let lib =
+            mariner_core::test_support::seed_library(&pool, "Bench Test", LibraryType::Movie, "")
+                .await;
 
         let report = ScannerService::new(pool.clone())
             .scan_library(&lib, dir.path())
@@ -1048,19 +1037,13 @@ mod tests {
 
         create_test_file(dir.path(), "movie.mp4", &[0u8; 100]);
 
-        let t = now_secs();
-        let lib = insert(
+        let lib = mariner_core::test_support::seed_library(
             &pool,
-            &mariner_core::models::NewLibrary {
-                name: "Incremental Test".to_owned(),
-                r#type: LibraryType::Movie,
-                path: String::new(),
-                created_at: t,
-                updated_at: t,
-            },
+            "Incremental Test",
+            LibraryType::Movie,
+            "",
         )
-        .await
-        .expect("insert library");
+        .await;
 
         // First scan — all files should be inserted.
         let report1 = ScannerService::new(pool.clone())
@@ -1083,19 +1066,8 @@ mod tests {
         let pool = test_pool().await;
         let dir = TempDir::new().expect("temp dir");
 
-        let t = now_secs();
-        let lib = insert(
-            &pool,
-            &mariner_core::models::NewLibrary {
-                name: "Empty".to_owned(),
-                r#type: LibraryType::Movie,
-                path: String::new(),
-                created_at: t,
-                updated_at: t,
-            },
-        )
-        .await
-        .expect("insert library");
+        let lib =
+            mariner_core::test_support::seed_library(&pool, "Empty", LibraryType::Movie, "").await;
 
         let report = ScannerService::new(pool.clone())
             .scan_library(&lib, dir.path())

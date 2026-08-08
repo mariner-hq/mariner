@@ -5,8 +5,7 @@ use super::*;
 use crate::domain::{GenreId, ItemId};
 use crate::models::media_item::{self, NewMediaItem};
 use crate::models::media_metadata::{self, NewMediaMetadata};
-use crate::models::NewLibrary;
-use crate::models::{library, LibraryType};
+use crate::models::LibraryType;
 use crate::parental::ContentRestriction;
 use crate::test_support;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -19,22 +18,17 @@ static NEXT_ITEM_ID: AtomicU64 = AtomicU64::new(0);
 
 /// Helper: insert a media item in a temporary library and return its id.
 async fn insert_test_media_item(pool: &sqlx::SqlitePool, t: i64) -> ItemId {
-    let lib = library::insert(
+    let lib = test_support::seed_library(
         pool,
-        &NewLibrary {
-            name: format!(
-                "test_lib_genre_{}_{}",
-                t,
-                NEXT_ITEM_ID.fetch_add(1, Ordering::SeqCst)
-            ),
-            r#type: LibraryType::Movie,
-            path: String::new(),
-            created_at: t,
-            updated_at: t,
-        },
+        &format!(
+            "test_lib_genre_{}_{}",
+            t,
+            NEXT_ITEM_ID.fetch_add(1, Ordering::SeqCst)
+        ),
+        LibraryType::Movie,
+        "",
     )
-    .await
-    .expect("insert test library");
+    .await;
 
     let item = media_item::insert(
         pool,
@@ -65,18 +59,8 @@ async fn insert_test_media_item(pool: &sqlx::SqlitePool, t: i64) -> ItemId {
 #[tokio::test]
 async fn insert_and_find_genre() {
     let pool = test_support::test_pool().await;
-    let t = now();
 
-    let genre = insert(
-        &pool,
-        &NewGenre {
-            name: "Action".to_owned(),
-            created_at: t,
-            updated_at: t,
-        },
-    )
-    .await
-    .expect("insert genre");
+    let genre = test_support::seed_genre(&pool, "Action").await;
 
     assert_eq!(genre.name, "Action");
     assert!(Uuid::parse_str(genre.id.as_str()).is_ok());
@@ -105,18 +89,8 @@ async fn find_by_id_returns_not_found_for_nonexistent_id() {
 #[tokio::test]
 async fn find_by_name_returns_genre_when_found() {
     let pool = test_support::test_pool().await;
-    let t = now();
 
-    insert(
-        &pool,
-        &NewGenre {
-            name: "Comedy".to_owned(),
-            created_at: t,
-            updated_at: t,
-        },
-    )
-    .await
-    .expect("insert genre");
+    test_support::seed_genre(&pool, "Comedy").await;
 
     let found = find_by_name(&pool, "Comedy").await.expect("find_by_name");
     assert!(found.is_some());
@@ -138,16 +112,7 @@ async fn insert_duplicate_genre_name_rejected() {
     let pool = test_support::test_pool().await;
     let t = now();
 
-    insert(
-        &pool,
-        &NewGenre {
-            name: "Drama".to_owned(),
-            created_at: t,
-            updated_at: t,
-        },
-    )
-    .await
-    .expect("first insert");
+    test_support::seed_genre(&pool, "Drama").await;
 
     let err = insert(
         &pool,
@@ -170,18 +135,8 @@ async fn insert_duplicate_genre_name_rejected() {
 #[tokio::test]
 async fn delete_genre_succeeds() {
     let pool = test_support::test_pool().await;
-    let t = now();
 
-    let genre = insert(
-        &pool,
-        &NewGenre {
-            name: "Horror".to_owned(),
-            created_at: t,
-            updated_at: t,
-        },
-    )
-    .await
-    .expect("insert genre");
+    let genre = test_support::seed_genre(&pool, "Horror").await;
 
     delete(&pool, genre.id.clone())
         .await
@@ -211,16 +166,7 @@ async fn tag_item_with_genre() {
     let t = now();
 
     let item_id = insert_test_media_item(&pool, t).await;
-    let genre = insert(
-        &pool,
-        &NewGenre {
-            name: "Sci-Fi".to_owned(),
-            created_at: t,
-            updated_at: t,
-        },
-    )
-    .await
-    .expect("insert genre");
+    let genre = test_support::seed_genre(&pool, "Sci-Fi").await;
 
     let tag = tag_item(
         &pool,
@@ -250,27 +196,9 @@ async fn tag_item_with_multiple_genres() {
 
     let item_id = insert_test_media_item(&pool, t).await;
 
-    let action = insert(
-        &pool,
-        &NewGenre {
-            name: "Action".to_owned(),
-            created_at: t,
-            updated_at: t,
-        },
-    )
-    .await
-    .expect("insert Action");
+    let action = test_support::seed_genre(&pool, "Action").await;
 
-    let comedy = insert(
-        &pool,
-        &NewGenre {
-            name: "Comedy".to_owned(),
-            created_at: t,
-            updated_at: t,
-        },
-    )
-    .await
-    .expect("insert Comedy");
+    let comedy = test_support::seed_genre(&pool, "Comedy").await;
 
     let _ = tag_item(
         &pool,
@@ -309,16 +237,7 @@ async fn duplicate_tag_rejected() {
     let t = now();
 
     let item_id = insert_test_media_item(&pool, t).await;
-    let genre = insert(
-        &pool,
-        &NewGenre {
-            name: "Thriller".to_owned(),
-            created_at: t,
-            updated_at: t,
-        },
-    )
-    .await
-    .expect("insert genre");
+    let genre = test_support::seed_genre(&pool, "Thriller").await;
 
     tag_item(
         &pool,
@@ -355,16 +274,7 @@ async fn untag_item_removes_tag() {
     let t = now();
 
     let item_id = insert_test_media_item(&pool, t).await;
-    let genre = insert(
-        &pool,
-        &NewGenre {
-            name: "Adventure".to_owned(),
-            created_at: t,
-            updated_at: t,
-        },
-    )
-    .await
-    .expect("insert genre");
+    let genre = test_support::seed_genre(&pool, "Adventure").await;
 
     tag_item(
         &pool,
@@ -394,16 +304,7 @@ async fn untag_nonexistent_tag_is_idempotent() {
     let t = now();
 
     let item_id = insert_test_media_item(&pool, t).await;
-    let genre = insert(
-        &pool,
-        &NewGenre {
-            name: "Animation".to_owned(),
-            created_at: t,
-            updated_at: t,
-        },
-    )
-    .await
-    .expect("insert genre");
+    let genre = test_support::seed_genre(&pool, "Animation").await;
 
     // Untag without ever tagging.
     let removed = untag_item(&pool, item_id, genre.id)
@@ -424,16 +325,7 @@ async fn find_items_by_genre_returns_tagged_items() {
     let item_a = insert_test_media_item(&pool, t).await;
     let item_b = insert_test_media_item(&pool, t).await;
 
-    let genre = insert(
-        &pool,
-        &NewGenre {
-            name: "Musical".to_owned(),
-            created_at: t,
-            updated_at: t,
-        },
-    )
-    .await
-    .expect("insert genre");
+    let genre = test_support::seed_genre(&pool, "Musical").await;
 
     tag_item(
         &pool,
@@ -474,18 +366,8 @@ async fn find_items_by_genre_returns_tagged_items() {
 #[tokio::test]
 async fn find_items_by_genre_returns_empty_when_no_tags() {
     let pool = test_support::test_pool().await;
-    let t = now();
 
-    let genre = insert(
-        &pool,
-        &NewGenre {
-            name: "Documentary".to_owned(),
-            created_at: t,
-            updated_at: t,
-        },
-    )
-    .await
-    .expect("insert genre");
+    let genre = test_support::seed_genre(&pool, "Documentary").await;
 
     let item_ids = find_item_ids_by_genre(
         &pool,
@@ -506,16 +388,7 @@ async fn count_items_by_genre_works() {
     let t = now();
 
     let item = insert_test_media_item(&pool, t).await;
-    let genre = insert(
-        &pool,
-        &NewGenre {
-            name: "Western".to_owned(),
-            created_at: t,
-            updated_at: t,
-        },
-    )
-    .await
-    .expect("insert genre");
+    let genre = test_support::seed_genre(&pool, "Western").await;
 
     assert_eq!(
         count_items_by_genre(&pool, genre.id.clone(), None)
@@ -552,16 +425,7 @@ async fn count_items_by_genre_respects_content_restriction() {
 
     let allowed = insert_test_media_item(&pool, t).await;
     let restricted = insert_test_media_item(&pool, t).await;
-    let genre = insert(
-        &pool,
-        &NewGenre {
-            name: "Sci-Fi".to_owned(),
-            created_at: t,
-            updated_at: t,
-        },
-    )
-    .await
-    .expect("insert genre");
+    let genre = test_support::seed_genre(&pool, "Sci-Fi").await;
 
     for item_id in [allowed, restricted.clone()] {
         tag_item(
@@ -611,16 +475,7 @@ async fn find_items_by_genre_paginates_correctly() {
     let pool = test_support::test_pool().await;
     let t = now();
 
-    let genre = insert(
-        &pool,
-        &NewGenre {
-            name: "Paginated".to_owned(),
-            created_at: t,
-            updated_at: t,
-        },
-    )
-    .await
-    .expect("insert genre");
+    let genre = test_support::seed_genre(&pool, "Paginated").await;
 
     // Tag 5 items with the genre.
     let mut item_ids = Vec::with_capacity(5);
@@ -723,16 +578,7 @@ async fn deleting_media_item_removes_genre_tags_but_not_genre() {
     let t = now();
 
     let item_id = insert_test_media_item(&pool, t).await;
-    let genre = insert(
-        &pool,
-        &NewGenre {
-            name: "Crime".to_owned(),
-            created_at: t,
-            updated_at: t,
-        },
-    )
-    .await
-    .expect("insert genre");
+    let genre = test_support::seed_genre(&pool, "Crime").await;
 
     tag_item(
         &pool,
@@ -779,16 +625,7 @@ async fn deleting_genre_cascades_its_tags() {
     let t = now();
 
     let item_id = insert_test_media_item(&pool, t).await;
-    let genre = insert(
-        &pool,
-        &NewGenre {
-            name: "Fantasy".to_owned(),
-            created_at: t,
-            updated_at: t,
-        },
-    )
-    .await
-    .expect("insert genre");
+    let genre = test_support::seed_genre(&pool, "Fantasy").await;
 
     tag_item(
         &pool,
@@ -906,19 +743,9 @@ async fn tag_items_batch_tags_multiple_genres() {
     let pool = test_support::test_pool().await;
     let t = now();
 
-    let _lib = library::insert(
-        &pool,
-        &NewLibrary {
-            name: "test-tag-batch".into(),
-            r#type: LibraryType::Movie,
-            path: String::new(),
-            created_at: t,
-            updated_at: t,
-        },
-    )
-    .await
-    .expect("insert library");
+    let _lib = test_support::seed_library(&pool, "test-tag-batch", LibraryType::Movie, "").await;
 
+    // Insert two items in the same library.
     let item_id = insert_test_media_item(&pool, t).await;
 
     // Insert genres first.

@@ -197,10 +197,8 @@ mod tests {
     use axum::http::{Request, StatusCode};
     use http_body_util::BodyExt;
     use mariner_core::domain::ItemId;
-    use mariner_core::models::library::{insert, LibraryType, NewLibrary};
+    use mariner_core::models::library::LibraryType;
     use mariner_core::models::media_item::{self, NewMediaItem};
-    use mariner_core::models::tv_season::{self, NewTvSeason};
-    use mariner_core::models::tv_show::{self, NewTvShow};
     use mariner_core::test_support::{now_secs, test_pool};
     use sqlx::SqlitePool;
     use tower::util::ServiceExt;
@@ -211,37 +209,19 @@ mod tests {
     }
 
     async fn seed_item(pool: &SqlitePool, name: &str) -> ItemId {
-        let t = now_secs();
-        let lib = insert(
+        let lib = mariner_core::test_support::seed_library(
             pool,
-            &NewLibrary {
-                name: format!("test_lib_playback_{name}"),
-                r#type: LibraryType::Movie,
-                path: String::new(),
-                created_at: t,
-                updated_at: t,
-            },
+            &format!("test_lib_playback_{name}"),
+            LibraryType::Movie,
+            "",
         )
-        .await
-        .expect("seed library");
-        let item = media_item::insert(
+        .await;
+        let item = mariner_core::test_support::seed_media_item(
             pool,
-            &NewMediaItem::builder()
-                .library_id(lib.id)
-                .path(format!("/movies/{name}.mkv"))
-                .size(1_000)
-                .mtime(t)
-                .season_id(None)
-                .episode_number(None)
-                .album_id(None)
-                .track_number(None)
-                .created_at(t)
-                .updated_at(t)
-                .build()
-                .expect("valid NewMediaItem"),
+            &lib.id,
+            &format!("/movies/{name}.mkv"),
         )
-        .await
-        .expect("seed item");
+        .await;
         item.id
     }
 
@@ -429,43 +409,11 @@ mod tests {
         let pool = test_pool().await;
 
         let t = now_secs();
-        let lib = insert(
-            &pool,
-            &NewLibrary {
-                name: "TV Playback".to_owned(),
-                r#type: LibraryType::Tv,
-                path: String::new(),
-                created_at: t,
-                updated_at: t,
-            },
-        )
-        .await
-        .expect("seed library");
-        let show = tv_show::insert(
-            &pool,
-            &NewTvShow {
-                library_id: lib.id.clone(),
-                title: "Serial".to_owned(),
-                provider_id: None,
-                provider: None,
-                created_at: t,
-                updated_at: t,
-            },
-        )
-        .await
-        .expect("seed show");
-        let season = tv_season::insert(
-            &pool,
-            &NewTvSeason {
-                show_id: show.id,
-                season_number: 1,
-                provider_id: None,
-                created_at: t,
-                updated_at: t,
-            },
-        )
-        .await
-        .expect("seed season");
+        let lib =
+            mariner_core::test_support::seed_library(&pool, "TV Playback", LibraryType::Tv, "")
+                .await;
+        let show = mariner_core::test_support::seed_tv_show(&pool, &lib.id, "Serial").await;
+        let season = mariner_core::test_support::seed_tv_season(&pool, &show.id, 1).await;
 
         let ep1 = media_item::insert(
             &pool,

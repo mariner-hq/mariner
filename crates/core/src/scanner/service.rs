@@ -351,7 +351,7 @@ impl ScannerService {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::{library, media_metadata, NewLibrary, NewMediaMetadata};
+    use crate::models::{media_metadata, NewMediaMetadata};
     use crate::test_support;
     use std::fs;
     use std::os::unix::fs::symlink;
@@ -360,19 +360,7 @@ mod tests {
 
     /// Helper: create a library in the DB and return it.
     async fn create_library(pool: &SqlitePool, name: &str, r#type: LibraryType) -> Library {
-        let t = test_support::now_secs();
-        library::insert(
-            pool,
-            &NewLibrary {
-                name: name.to_owned(),
-                r#type,
-                path: String::new(),
-                created_at: t,
-                updated_at: t,
-            },
-        )
-        .await
-        .expect("insert library")
+        test_support::seed_library(pool, name, r#type, "").await
     }
 
     /// Helper: create a file at `path` with some content.

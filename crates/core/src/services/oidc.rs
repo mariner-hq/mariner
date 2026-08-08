@@ -391,22 +391,8 @@ mod tests {
     #[tokio::test]
     async fn link_and_find_oidc_identity_round_trips() {
         let pool = crate::test_support::test_pool().await;
-        let t = crate::test_support::now_secs();
 
-        // Insert a user first.
-        let user = crate::models::user::insert(
-            &pool,
-            &crate::models::NewUser {
-                username: "oidcuser".to_owned(),
-                password_hash: "".to_owned(),
-                display_name: None,
-                is_admin: false,
-                created_at: t,
-                updated_at: t,
-            },
-        )
-        .await
-        .expect("insert user");
+        let user = crate::test_support::seed_user(&pool, "oidcuser", false).await;
 
         // Link OIDC identity.
         crate::models::user::link_oidc(

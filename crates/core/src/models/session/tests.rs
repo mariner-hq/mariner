@@ -4,23 +4,9 @@ use crate::test_support;
 #[tokio::test]
 async fn insert_and_find_session_round_trips() {
     let pool = test_support::test_pool().await;
+    let user = test_support::seed_user(&pool, "sessionuser", false).await;
     let t = test_support::now_secs();
     let expires = t + 3600;
-
-    // First insert a user so the FK is valid.
-    let user = crate::models::user::insert(
-        &pool,
-        &crate::models::NewUser {
-            username: "sessionuser".to_owned(),
-            password_hash: "$argon2id$v=19$m=65536,t=3,p=4$salt$hash".to_owned(),
-            display_name: None,
-            is_admin: false,
-            created_at: t,
-            updated_at: t,
-        },
-    )
-    .await
-    .expect("insert user");
 
     let token = uuid::Uuid::new_v4().to_string();
 
@@ -63,19 +49,7 @@ async fn expired_session_returns_none() {
     let pool = test_support::test_pool().await;
     let t = test_support::now_secs();
 
-    let user = crate::models::user::insert(
-        &pool,
-        &crate::models::NewUser {
-            username: "expireduser".to_owned(),
-            password_hash: "$argon2id$v=19$m=65536,t=3,p=4$salt$hash".to_owned(),
-            display_name: None,
-            is_admin: false,
-            created_at: t,
-            updated_at: t,
-        },
-    )
-    .await
-    .expect("insert user");
+    let user = test_support::seed_user(&pool, "expireduser", false).await;
 
     let token = uuid::Uuid::new_v4().to_string();
 
@@ -104,19 +78,7 @@ async fn activate_pin_override_ties_override_to_session_expiry() {
     let pool = test_support::test_pool().await;
     let t = test_support::now_secs();
 
-    let user = crate::models::user::insert(
-        &pool,
-        &crate::models::NewUser {
-            username: "pinuser".to_owned(),
-            password_hash: "$argon2id$v=19$m=65536,t=3,p=4$salt$hash".to_owned(),
-            display_name: None,
-            is_admin: false,
-            created_at: t,
-            updated_at: t,
-        },
-    )
-    .await
-    .expect("insert user");
+    let user = test_support::seed_user(&pool, "pinuser", false).await;
 
     let token = uuid::Uuid::new_v4().to_string();
     let expires = t + 3600;
@@ -151,19 +113,7 @@ async fn activate_pin_override_on_expired_session_fails() {
     let pool = test_support::test_pool().await;
     let t = test_support::now_secs();
 
-    let user = crate::models::user::insert(
-        &pool,
-        &crate::models::NewUser {
-            username: "pinuserexp".to_owned(),
-            password_hash: "$argon2id$v=19$m=65536,t=3,p=4$salt$hash".to_owned(),
-            display_name: None,
-            is_admin: false,
-            created_at: t,
-            updated_at: t,
-        },
-    )
-    .await
-    .expect("insert user");
+    let user = test_support::seed_user(&pool, "pinuserexp", false).await;
 
     let token = uuid::Uuid::new_v4().to_string();
     insert(
@@ -192,19 +142,7 @@ async fn delete_session_works() {
     let pool = test_support::test_pool().await;
     let t = test_support::now_secs();
 
-    let user = crate::models::user::insert(
-        &pool,
-        &crate::models::NewUser {
-            username: "deletesessionuser".to_owned(),
-            password_hash: "$argon2id$v=19$m=65536,t=3,p=4$salt$hash".to_owned(),
-            display_name: None,
-            is_admin: false,
-            created_at: t,
-            updated_at: t,
-        },
-    )
-    .await
-    .expect("insert user");
+    let user = test_support::seed_user(&pool, "deletesessionuser", false).await;
 
     let token = uuid::Uuid::new_v4().to_string();
 
@@ -239,19 +177,7 @@ async fn delete_expired_cleans_up() {
     let pool = test_support::test_pool().await;
     let t = test_support::now_secs();
 
-    let user = crate::models::user::insert(
-        &pool,
-        &crate::models::NewUser {
-            username: "cleanupuser".to_owned(),
-            password_hash: "$argon2id$v=19$m=65536,t=3,p=4$salt$hash".to_owned(),
-            display_name: None,
-            is_admin: false,
-            created_at: t,
-            updated_at: t,
-        },
-    )
-    .await
-    .expect("insert user");
+    let user = test_support::seed_user(&pool, "cleanupuser", false).await;
 
     // Active session.
     let active = uuid::Uuid::new_v4().to_string();
@@ -295,19 +221,7 @@ async fn delete_by_user_cleans_all_sessions_for_user() {
     let pool = test_support::test_pool().await;
     let t = test_support::now_secs();
 
-    let user = crate::models::user::insert(
-        &pool,
-        &crate::models::NewUser {
-            username: "multisessionuser".to_owned(),
-            password_hash: "$argon2id$v=19$m=65536,t=3,p=4$salt$hash".to_owned(),
-            display_name: None,
-            is_admin: false,
-            created_at: t,
-            updated_at: t,
-        },
-    )
-    .await
-    .expect("insert user");
+    let user = test_support::seed_user(&pool, "multisessionuser", false).await;
 
     let tok1 = uuid::Uuid::new_v4().to_string();
     let tok2 = uuid::Uuid::new_v4().to_string();

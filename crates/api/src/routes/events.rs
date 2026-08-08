@@ -94,6 +94,8 @@ mod tests {
 
     async fn test_state_with_subscriber() -> (crate::AppState, String) {
         let pool = mariner_core::test_support::test_pool().await;
+        let user = mariner_core::test_support::seed_user(&pool, "admin", true).await;
+        let session = mariner_core::test_support::seed_session(&pool, &user.id).await;
         let mut state = crate::AppState::new(pool, None);
         // Mirror the binary crate's wiring: the SSE subscriber pushes onto
         // the channel the route reads from.
@@ -102,18 +104,7 @@ mod tests {
         state.event_broadcast = tx.clone();
         state.events.subscribe(SseSubscriber::new(tx));
 
-        let user = state
-            .user_service
-            .register_first_admin("admin", "password", None)
-            .await
-            .expect("register admin");
-        let token = state
-            .auth_service
-            .create_session(user.id)
-            .await
-            .expect("create session");
-
-        (state, token)
+        (state, session.token)
     }
 
     #[tokio::test]
@@ -185,21 +176,14 @@ mod tests {
         // A capacity-1 channel forces a lag: two events published before the
         // client reads means the first is overwritten.
         let pool = mariner_core::test_support::test_pool().await;
+        let user = mariner_core::test_support::seed_user(&pool, "admin", true).await;
+        let session = mariner_core::test_support::seed_session(&pool, &user.id).await;
         let mut state = crate::AppState::new(pool, None);
         let (tx, _) = tokio::sync::broadcast::channel(1);
         state.event_broadcast = tx.clone();
         state.events.subscribe(SseSubscriber::new(tx));
 
-        let user = state
-            .user_service
-            .register_first_admin("admin", "password", None)
-            .await
-            .expect("register admin");
-        let token = state
-            .auth_service
-            .create_session(user.id)
-            .await
-            .expect("create session");
+        let token = session.token;
         let app = create_router(state.clone(), Vec::new());
 
         let res = app

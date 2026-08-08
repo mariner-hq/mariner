@@ -343,7 +343,7 @@ mod tests {
     use axum::http::{Request, StatusCode};
     use http_body_util::BodyExt;
     use mariner_core::domain::ItemId;
-    use mariner_core::models::library::{insert, Library, LibraryType, NewLibrary};
+    use mariner_core::models::library::{Library, LibraryType};
     use mariner_core::models::media_item::{self, NewMediaItem};
     use mariner_core::models::media_metadata::{self, NewMediaMetadata};
     use mariner_core::test_support::{now_secs, test_pool};
@@ -351,19 +351,7 @@ mod tests {
     use tower::util::ServiceExt;
 
     async fn seed_library(pool: &SqlitePool, name: &str, type_: LibraryType) -> Library {
-        let t = now_secs();
-        insert(
-            pool,
-            &NewLibrary {
-                name: name.to_owned(),
-                r#type: type_,
-                path: String::new(),
-                created_at: t,
-                updated_at: t,
-            },
-        )
-        .await
-        .expect("seed library")
+        mariner_core::test_support::seed_library(pool, name, type_, "").await
     }
 
     async fn seed_item(

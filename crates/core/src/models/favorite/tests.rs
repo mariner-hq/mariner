@@ -14,45 +14,27 @@ struct TestContext {
     t: i64,
 }
 
-async fn insert_user(pool: &SqlitePool, username: &str, t: i64) -> UserId {
-    let user = crate::models::user::insert(
-        pool,
-        &crate::models::NewUser {
-            username: username.to_owned(),
-            password_hash: "$argon2id$v=19$m=65536,t=3,p=4$c29tZXNhbHQ$c29tZWhhc2g".to_owned(),
-            display_name: None,
-            is_admin: false,
-            created_at: t,
-            updated_at: t,
-        },
-    )
-    .await
-    .expect("insert test user");
-    user.id
-}
-
 async fn setup() -> TestContext {
     let pool = test_support::test_pool().await;
     let t = test_support::now_secs();
-    let user_id = insert_user(&pool, "testuser", t).await;
+    let user = test_support::seed_user(&pool, "testuser", false).await;
 
-    TestContext { pool, user_id, t }
+    TestContext {
+        pool,
+        user_id: user.id,
+        t,
+    }
 }
 
 /// Helper: insert a library and a media item, returning the media_item_id.
 async fn insert_test_media_item(pool: &SqlitePool, t: i64, suffix: &str) -> ItemId {
-    let lib = crate::models::library::insert(
+    let lib = test_support::seed_library(
         pool,
-        &crate::models::NewLibrary {
-            name: format!("TestLib_{suffix}"),
-            r#type: crate::models::LibraryType::Movie,
-            path: String::new(),
-            created_at: t,
-            updated_at: t,
-        },
+        &format!("TestLib_{suffix}"),
+        crate::models::LibraryType::Movie,
+        "",
     )
-    .await
-    .expect("insert test library");
+    .await;
 
     let item = crate::models::media_item::insert(
         pool,
@@ -200,7 +182,8 @@ async fn is_favorited_false_when_never_added() {
 #[tokio::test]
 async fn list_for_user_returns_only_that_users_favorites() {
     let ctx = setup().await;
-    let other_user_id = insert_user(&ctx.pool, "otheruser", ctx.t).await;
+    let other_user = test_support::seed_user(&ctx.pool, "otheruser", false).await;
+    let other_user_id = other_user.id;
 
     let item_a = insert_test_media_item(&ctx.pool, ctx.t, "user_a").await;
     let item_b = insert_test_media_item(&ctx.pool, ctx.t, "user_b").await;

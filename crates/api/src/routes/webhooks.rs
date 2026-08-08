@@ -128,20 +128,11 @@ mod tests {
 
     async fn test_state_with_admin() -> (crate::AppState, String) {
         let pool = mariner_core::test_support::test_pool().await;
+        let user = mariner_core::test_support::seed_user(&pool, "admin", true).await;
+        let session = mariner_core::test_support::seed_session(&pool, &user.id).await;
         let state = crate::AppState::new(pool, None);
 
-        let user = state
-            .user_service
-            .register_first_admin("admin", "password", None)
-            .await
-            .expect("register admin");
-        let token = state
-            .auth_service
-            .create_session(user.id)
-            .await
-            .expect("create session");
-
-        (state, token)
+        (state, session.token)
     }
 
     fn test_app(state: crate::AppState) -> axum::Router {
@@ -230,23 +221,17 @@ mod tests {
 
     #[tokio::test]
     async fn standard_user_cannot_manage_webhooks() {
-        let (state, _admin_token) = test_state_with_admin().await;
-
-        let std_user = state
-            .user_service
-            .create_user("bob", "bobpass1", None, false)
-            .await
-            .expect("create bob");
-        let bob_token = state
-            .auth_service
-            .create_session(std_user.id)
-            .await
-            .expect("create bob session");
+        let pool = mariner_core::test_support::test_pool().await;
+        let admin = mariner_core::test_support::seed_user(&pool, "admin", true).await;
+        let _admin_session = mariner_core::test_support::seed_session(&pool, &admin.id).await;
+        let std_user = mariner_core::test_support::seed_user(&pool, "bob", false).await;
+        let bob_session = mariner_core::test_support::seed_session(&pool, &std_user.id).await;
+        let state = crate::AppState::new(pool, None);
 
         let app = test_app(state);
         let res = app
             .oneshot(auth_post(
-                &bob_token,
+                &bob_session.token,
                 "/api/v1/webhooks",
                 json!({"url": "https://example.com/hook", "event_types": ["library.scanned"]}),
             ))

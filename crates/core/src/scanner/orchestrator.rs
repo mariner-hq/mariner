@@ -543,19 +543,7 @@ mod tests {
         ));
 
         // A row without a path (pre-1.0 backfill) cannot be scanned yet.
-        let t = test_support::now_secs();
-        let lib = library::insert(
-            &pool,
-            &NewLibrary {
-                name: "No Path".into(),
-                r#type: LibraryType::Movie,
-                path: String::new(),
-                created_at: t,
-                updated_at: t,
-            },
-        )
-        .await
-        .expect("insert");
+        let lib = test_support::seed_library(&pool, "No Path", LibraryType::Movie, "").await;
         let err = orchestrator.start(lib.id).await.expect_err("no path");
         assert!(matches!(err, ScanOrchestratorError::PathUnset));
     }

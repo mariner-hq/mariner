@@ -4,7 +4,7 @@ use uuid::Uuid;
 
 use super::*;
 use crate::domain::{SeasonId, ShowId};
-use crate::models::{library, tv_show, LibraryType, NewLibrary, NewTvShow};
+use crate::models::{tv_show, LibraryType, NewTvShow};
 use crate::test_support;
 
 fn now() -> i64 {
@@ -12,33 +12,10 @@ fn now() -> i64 {
 }
 
 async fn seed_show(pool: &SqlitePool) -> ShowId {
-    let lib = library::insert(
-        pool,
-        &NewLibrary {
-            name: "TV Shows".to_owned(),
-            r#type: LibraryType::Tv,
-            path: String::new(),
-            created_at: now(),
-            updated_at: now(),
-        },
-    )
-    .await
-    .expect("seed library");
-
-    let show = tv_show::insert(
-        pool,
-        &NewTvShow {
-            library_id: lib.id,
-            title: "Breaking Bad".to_owned(),
-            provider_id: None,
-            provider: None,
-            created_at: now(),
-            updated_at: now(),
-        },
-    )
-    .await
-    .expect("seed show");
-    show.id
+    let lib = test_support::seed_library(pool, "TV Shows", LibraryType::Tv, "").await;
+    test_support::seed_tv_show(pool, &lib.id, "Breaking Bad")
+        .await
+        .id
 }
 
 #[tokio::test]

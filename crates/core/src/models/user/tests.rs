@@ -117,21 +117,8 @@ async fn find_by_id_nonexistent_returns_not_found() {
 #[tokio::test]
 async fn update_happy_path() {
     let pool = test_support::test_pool().await;
-    let t = test_support::now_secs();
 
-    let user = insert(
-        &pool,
-        &NewUser {
-            username: "carol".to_owned(),
-            password_hash: phc_hash(),
-            display_name: Some("Carol B".to_owned()),
-            is_admin: false,
-            created_at: t,
-            updated_at: t,
-        },
-    )
-    .await
-    .expect("insert user");
+    let user = test_support::seed_user(&pool, "carol", false).await;
 
     // Wait a full second so the seconds-precision updated_at advances.
     tokio::time::sleep(std::time::Duration::from_secs(1)).await;
@@ -190,21 +177,8 @@ async fn update_nonexistent_returns_not_found() {
 #[tokio::test]
 async fn delete_happy_path() {
     let pool = test_support::test_pool().await;
-    let t = test_support::now_secs();
 
-    let user = insert(
-        &pool,
-        &NewUser {
-            username: "dave".to_owned(),
-            password_hash: phc_hash(),
-            display_name: None,
-            is_admin: false,
-            created_at: t,
-            updated_at: t,
-        },
-    )
-    .await
-    .expect("insert user");
+    let user = test_support::seed_user(&pool, "dave", false).await;
 
     // Delete and verify it succeeds.
     delete(&pool, user.id.clone())

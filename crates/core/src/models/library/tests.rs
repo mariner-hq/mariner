@@ -1,38 +1,20 @@
 use crate::domain::LibraryId;
 use crate::models::error::ModelError;
-use crate::models::user::{self, NewUser};
 use crate::models::{NewMediaItem, ScanStatus};
 
 use super::*;
 use crate::test_support;
 
-fn new_lib(name: &str, r#type: LibraryType, path: &str) -> NewLibrary {
-    let t = test_support::now_secs();
-    NewLibrary {
-        name: name.to_owned(),
-        r#type,
-        path: path.to_owned(),
-        created_at: t,
-        updated_at: t,
-    }
-}
-
 #[tokio::test]
 async fn insert_and_query_library() {
     let pool = test_support::test_pool().await;
-    let t = test_support::now_secs();
 
-    let new_lib = NewLibrary {
-        name: "Movies".to_owned(),
-        r#type: LibraryType::Movie,
-        path: "/media/movies".to_owned(),
-        created_at: t,
-        updated_at: t,
-    };
-    let lib = insert(&pool, &new_lib).await.expect("insert library");
+    let lib =
+        test_support::seed_library(&pool, "Movies", LibraryType::Movie, "/media/movies").await;
+    let t = lib.created_at;
 
     assert_eq!(lib.name, "Movies");
-    assert_eq!(lib.r#type, LibraryType::Movie);
+    assert_eq!(lib.r#type, LibraryType::Movie, "");
     assert_eq!(lib.path, "/media/movies");
     assert_eq!(lib.last_scan_at, None);
     assert_eq!(lib.scan_status, ScanStatus::Idle);
@@ -49,16 +31,17 @@ async fn insert_and_query_library() {
 async fn insert_duplicate_name_is_rejected() {
     let pool = test_support::test_pool().await;
 
-    insert(
-        &pool,
-        &new_lib("Movies", LibraryType::Movie, "/media/movies"),
-    )
-    .await
-    .expect("first insert");
+    test_support::seed_library(&pool, "Movies", LibraryType::Movie, "/media/movies").await;
 
     let err = insert(
         &pool,
-        &new_lib("Movies", LibraryType::Movie, "/media/other"),
+        &NewLibrary {
+            name: "Movies".to_owned(),
+            r#type: LibraryType::Movie,
+            path: "/media/other".to_owned(),
+            created_at: test_support::now_secs(),
+            updated_at: test_support::now_secs(),
+        },
     )
     .await
     .expect_err("duplicate name should be rejected");
@@ -76,30 +59,15 @@ async fn insert_allows_same_path_under_different_names() {
     // The UNIQUE constraint is on name, not path — two libraries may point at
     // the same folder (unusual, but the schema allows it and it must not
     // break inserts).
-    insert(
-        &pool,
-        &new_lib("Movies", LibraryType::Movie, "/media/media"),
-    )
-    .await
-    .expect("first insert");
-    insert(
-        &pool,
-        &new_lib("Home Videos", LibraryType::Other, "/media/media"),
-    )
-    .await
-    .expect("same path under a different name is allowed");
+    test_support::seed_library(&pool, "Movies", LibraryType::Movie, "/media/media").await;
+    test_support::seed_library(&pool, "Home Videos", LibraryType::Other, "/media/media").await;
 }
 
 #[tokio::test]
 async fn find_by_path_returns_row_when_present() {
     let pool = test_support::test_pool().await;
 
-    insert(
-        &pool,
-        &new_lib("Movies", LibraryType::Movie, "/media/movies"),
-    )
-    .await
-    .expect("insert");
+    test_support::seed_library(&pool, "Movies", LibraryType::Movie, "/media/movies").await;
 
     let found = find_by_path(&pool, "/media/movies")
         .await
@@ -150,15 +118,8 @@ async fn find_by_name_returns_not_found_for_nonexistent_name() {
 async fn find_all_returns_all_libraries() {
     let pool = test_support::test_pool().await;
 
-    let _a = insert(
-        &pool,
-        &new_lib("Movies", LibraryType::Movie, "/media/movies"),
-    )
-    .await
-    .expect("insert Movies");
-    let _b = insert(&pool, &new_lib("TV Shows", LibraryType::Tv, "/media/tv"))
-        .await
-        .expect("insert TV Shows");
+    test_support::seed_library(&pool, "Movies", LibraryType::Movie, "/media/movies").await;
+    test_support::seed_library(&pool, "TV Shows", LibraryType::Tv, "/media/tv").await;
 
     let all = find_all(&pool).await.expect("find_all");
     assert_eq!(all.len(), 2);
@@ -180,12 +141,8 @@ async fn find_all_returns_empty_vec_when_empty() {
 async fn update_library_name_and_type() {
     let pool = test_support::test_pool().await;
 
-    let lib = insert(
-        &pool,
-        &new_lib("Movies", LibraryType::Movie, "/media/movies"),
-    )
-    .await
-    .expect("insert library");
+    let lib =
+        test_support::seed_library(&pool, "Movies", LibraryType::Movie, "/media/movies").await;
 
     let updated = update(
         &pool,
@@ -201,7 +158,7 @@ async fn update_library_name_and_type() {
 
     assert_eq!(updated.id, lib.id);
     assert_eq!(updated.name, "Films");
-    assert_eq!(updated.r#type, LibraryType::Other);
+    assert_eq!(updated.r#type, LibraryType::Other, "");
     // Path untouched when `path` is None.
     assert_eq!(updated.path, "/media/movies");
     // created_at is preserved.
@@ -217,12 +174,8 @@ async fn update_library_name_and_type() {
 async fn update_library_path() {
     let pool = test_support::test_pool().await;
 
-    let lib = insert(
-        &pool,
-        &new_lib("Movies", LibraryType::Movie, "/media/movies"),
-    )
-    .await
-    .expect("insert library");
+    let lib =
+        test_support::seed_library(&pool, "Movies", LibraryType::Movie, "/media/movies").await;
 
     let updated = update(
         &pool,
@@ -266,12 +219,8 @@ async fn update_nonexistent_library_returns_not_found() {
 async fn scan_status_functions_round_trip() {
     let pool = test_support::test_pool().await;
 
-    let lib = insert(
-        &pool,
-        &new_lib("Movies", LibraryType::Movie, "/media/movies"),
-    )
-    .await
-    .expect("insert library");
+    let lib =
+        test_support::seed_library(&pool, "Movies", LibraryType::Movie, "/media/movies").await;
 
     set_scan_status(&pool, lib.id.clone(), ScanStatus::Scanning)
         .await
@@ -292,9 +241,7 @@ async fn scan_status_functions_round_trip() {
 async fn delete_library_without_media_succeeds() {
     let pool = test_support::test_pool().await;
 
-    let lib = insert(&pool, &new_lib("Music", LibraryType::Music, "/media/music"))
-        .await
-        .expect("insert library");
+    let lib = test_support::seed_library(&pool, "Music", LibraryType::Music, "/media/music").await;
 
     delete_cascade(&pool, lib.id.clone())
         .await
@@ -320,12 +267,8 @@ async fn delete_library_removes_items_and_dependents() {
     let pool = test_support::test_pool().await;
     let t = test_support::now_secs();
 
-    let lib = insert(
-        &pool,
-        &new_lib("Movies", LibraryType::Movie, "/media/movies"),
-    )
-    .await
-    .expect("insert library");
+    let lib =
+        test_support::seed_library(&pool, "Movies", LibraryType::Movie, "/media/movies").await;
 
     // A media item with metadata + override + favorite + playback state, so
     // every RESTRICT chain that would block a plain DELETE is exercised.
@@ -351,19 +294,7 @@ async fn delete_library_removes_items_and_dependents() {
     let item_id = item.id.clone();
 
     // A real user — favorites and share tokens FK to users.
-    let user = user::insert(
-        &pool,
-        &NewUser {
-            username: "owner".to_owned(),
-            password_hash: "x".to_owned(),
-            display_name: None,
-            is_admin: true,
-            created_at: t,
-            updated_at: t,
-        },
-    )
-    .await
-    .expect("insert user");
+    let user = test_support::seed_user(&pool, "owner", true).await;
 
     crate::models::media_metadata::insert(
         &pool,
@@ -474,15 +405,8 @@ async fn count_returns_zero_on_empty_database() {
 async fn count_returns_nonzero_after_inserts() {
     let pool = test_support::test_pool().await;
 
-    insert(
-        &pool,
-        &new_lib("Movies", LibraryType::Movie, "/media/movies"),
-    )
-    .await
-    .expect("insert Movies");
-    insert(&pool, &new_lib("Books", LibraryType::Other, "/media/books"))
-        .await
-        .expect("insert Books");
+    test_support::seed_library(&pool, "Movies", LibraryType::Movie, "/media/movies").await;
+    test_support::seed_library(&pool, "Books", LibraryType::Other, "/media/books").await;
 
     let cnt = count(&pool).await.expect("count");
     assert_eq!(cnt, 2);

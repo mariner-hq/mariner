@@ -4,27 +4,14 @@ use super::*;
 use crate::domain::{ItemId, MediaMetadataId};
 use crate::metadata::{ProviderMediaType, ProviderMetadata};
 use crate::models::{
-    library, media_item, metadata_override, LibraryType, NewLibrary, NewMediaItem,
-    NewMediaMetadata, NewMetadataOverride,
+    media_item, metadata_override, LibraryType, NewMediaItem, NewMediaMetadata, NewMetadataOverride,
 };
 use crate::test_support;
 
 /// Helper: insert a library + media item and return (item_id, t).
 async fn seed_media_item(pool: &sqlx::SqlitePool) -> (ItemId, i64) {
-    let t = test_support::now_secs();
-
-    let lib = library::insert(
-        pool,
-        &NewLibrary {
-            name: "Movies".to_owned(),
-            r#type: LibraryType::Movie,
-            path: String::new(),
-            created_at: t,
-            updated_at: t,
-        },
-    )
-    .await
-    .expect("insert library");
+    let lib = test_support::seed_library(pool, "Movies", LibraryType::Movie, "").await;
+    let t = lib.created_at;
 
     let item = media_item::insert(
         pool,
@@ -53,20 +40,9 @@ async fn seed_media_item(pool: &sqlx::SqlitePool) -> (ItemId, i64) {
 #[tokio::test]
 async fn insert_and_find_metadata_by_media_item_id() {
     let pool = test_support::test_pool().await;
-    let t = test_support::now_secs();
 
-    let lib = library::insert(
-        &pool,
-        &NewLibrary {
-            name: "Movies".to_owned(),
-            r#type: LibraryType::Movie,
-            path: String::new(),
-            created_at: t,
-            updated_at: t,
-        },
-    )
-    .await
-    .expect("insert library");
+    let lib = test_support::seed_library(&pool, "Movies", LibraryType::Movie, "").await;
+    let t = lib.created_at;
 
     let item = media_item::insert(
         &pool,

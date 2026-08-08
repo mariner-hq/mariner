@@ -511,7 +511,7 @@ impl SubtitleService {
 mod tests {
     use super::*;
     use crate::domain::{ItemId, SubtitleId};
-    use crate::models::library::{self, LibraryType, NewLibrary};
+    use crate::models::library::LibraryType;
     use crate::models::media_item::{self, NewMediaItem};
     use crate::models::subtitle::{self, SubtitleSource};
     use crate::subtitles::{ProbedSubtitleStream, RecordingSubtitleRunner, StubSubtitleRunner};
@@ -532,18 +532,13 @@ mod tests {
     }
 
     async fn insert_movie(ctx: &TestContext, suffix: &str) -> ItemId {
-        let lib = library::insert(
+        let lib = test_support::seed_library(
             &ctx.pool,
-            &NewLibrary {
-                name: format!("SubLib_{suffix}"),
-                r#type: LibraryType::Movie,
-                path: String::new(),
-                created_at: ctx.t,
-                updated_at: ctx.t,
-            },
+            &format!("SubLib_{suffix}"),
+            LibraryType::Movie,
+            "",
         )
-        .await
-        .expect("insert library");
+        .await;
 
         media_item::insert(
             &ctx.pool,
@@ -571,18 +566,13 @@ mod tests {
         let path = media_dir.join(filename);
         std::fs::write(&path, b"dummy media").expect("write dummy media file");
 
-        let lib = library::insert(
+        let lib = test_support::seed_library(
             &ctx.pool,
-            &NewLibrary {
-                name: format!("SubDirLib_{}", filename),
-                r#type: LibraryType::Movie,
-                path: String::new(),
-                created_at: ctx.t,
-                updated_at: ctx.t,
-            },
+            &format!("SubDirLib_{}", filename),
+            LibraryType::Movie,
+            "",
         )
-        .await
-        .expect("insert library");
+        .await;
 
         media_item::insert(
             &ctx.pool,

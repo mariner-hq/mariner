@@ -56,21 +56,8 @@ async fn find_by_id_returns_not_found_for_nonexistent_id() {
 #[tokio::test]
 async fn find_by_name_returns_artist_when_found() {
     let pool = test_support::test_pool().await;
-    let t = now();
 
-    insert(
-        &pool,
-        &NewArtist::builder()
-            .name("Miles Davis")
-            .provider_id(None)
-            .provider(None)
-            .created_at(t)
-            .updated_at(t)
-            .build()
-            .expect("valid NewArtist"),
-    )
-    .await
-    .expect("insert artist");
+    test_support::seed_artist(&pool, "Miles Davis").await;
 
     let found = find_by_name(&pool, "Miles Davis")
         .await
@@ -90,21 +77,8 @@ async fn find_by_name_returns_none_when_not_found() {
 #[tokio::test]
 async fn delete_artist_succeeds_when_no_albums() {
     let pool = test_support::test_pool().await;
-    let t = now();
 
-    let artist = insert(
-        &pool,
-        &NewArtist::builder()
-            .name("Nirvana")
-            .provider_id(None)
-            .provider(None)
-            .created_at(t)
-            .updated_at(t)
-            .build()
-            .expect("valid NewArtist"),
-    )
-    .await
-    .expect("insert artist");
+    let artist = test_support::seed_artist(&pool, "Nirvana").await;
 
     delete(&pool, artist.id.clone())
         .await
@@ -129,21 +103,10 @@ async fn delete_artist_with_albums_fails() {
     let pool = test_support::test_pool().await;
     let t = now();
 
-    let artist = insert(
-        &pool,
-        &NewArtist::builder()
-            .name("Portishead")
-            .provider_id(None)
-            .provider(None)
-            .created_at(t)
-            .updated_at(t)
-            .build()
-            .expect("valid NewArtist"),
-    )
-    .await
-    .expect("insert artist");
+    let artist = test_support::seed_artist(&pool, "Portishead").await;
 
-    // Insert an album under the artist.
+    // Insert an album under the artist (no factory that accepts an explicit
+    // artist_id — seed_album creates its own artist internally).
     let _album = crate::models::album::insert_via_pool(
         &pool,
         &crate::models::NewAlbum::builder()

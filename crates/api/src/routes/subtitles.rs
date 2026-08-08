@@ -136,7 +136,7 @@ mod tests {
     use axum::http::{Request, StatusCode};
     use http_body_util::BodyExt;
     use mariner_core::domain::ItemId;
-    use mariner_core::models::library::{insert as insert_library, LibraryType, NewLibrary};
+    use mariner_core::models::library::LibraryType;
     use mariner_core::models::media_item::{self, NewMediaItem};
     use mariner_core::services::SubtitleService;
     use mariner_core::subtitles::{ProbedSubtitleStream, RecordingSubtitleRunner};
@@ -161,18 +161,9 @@ mod tests {
         let media_dir = tempfile::tempdir().expect("tempdir");
         let t = now_secs();
 
-        let lib = insert_library(
-            &pool,
-            &NewLibrary {
-                name: "subs-lib".into(),
-                r#type: LibraryType::Movie,
-                path: String::new(),
-                created_at: t,
-                updated_at: t,
-            },
-        )
-        .await
-        .expect("insert library");
+        let lib =
+            mariner_core::test_support::seed_library(&pool, "subs-lib", LibraryType::Movie, "")
+                .await;
 
         // Dummy media file so sidecar discovery can scan its directory.
         let media_path = media_dir.path().join("Movie.mkv");
@@ -279,18 +270,9 @@ mod tests {
         let pool = test_pool().await;
         let cache = tempfile::tempdir().expect("tempdir");
         let t = now_secs();
-        let lib = insert_library(
-            &pool,
-            &NewLibrary {
-                name: "no-subs-lib".into(),
-                r#type: LibraryType::Movie,
-                path: String::new(),
-                created_at: t,
-                updated_at: t,
-            },
-        )
-        .await
-        .expect("insert library");
+        let lib =
+            mariner_core::test_support::seed_library(&pool, "no-subs-lib", LibraryType::Movie, "")
+                .await;
         let item = media_item::insert(
             &pool,
             &NewMediaItem::builder()

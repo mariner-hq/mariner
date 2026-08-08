@@ -233,7 +233,7 @@ impl ShareService {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::library::{LibraryType, NewLibrary};
+    use crate::models::library::LibraryType;
     use crate::models::media_item::NewMediaItem;
     use crate::services::user::UserService;
     use crate::test_support;
@@ -249,18 +249,7 @@ mod tests {
             .expect("register admin");
 
         let t = test_support::now_secs();
-        let lib_a = library::insert(
-            pool,
-            &NewLibrary {
-                name: "A".into(),
-                r#type: LibraryType::Movie,
-                path: String::new(),
-                created_at: t,
-                updated_at: t,
-            },
-        )
-        .await
-        .expect("insert lib A");
+        let lib_a = test_support::seed_library(pool, "A", LibraryType::Movie, "").await;
 
         async fn insert_item(
             pool: &sqlx::SqlitePool,
@@ -283,18 +272,7 @@ mod tests {
         let item_a1 = insert_item(pool, "/media/a1.mp4", lib_a.id.clone(), t).await;
         let item_a2 = insert_item(pool, "/media/a2.mp4", lib_a.id.clone(), t).await;
 
-        let lib_b = library::insert(
-            pool,
-            &NewLibrary {
-                name: "B".into(),
-                r#type: LibraryType::Movie,
-                path: String::new(),
-                created_at: t,
-                updated_at: t,
-            },
-        )
-        .await
-        .expect("insert lib B");
+        let lib_b = test_support::seed_library(pool, "B", LibraryType::Movie, "").await;
         let item_b = insert_item(pool, "/media/b1.mp4", lib_b.id.clone(), t).await;
 
         (

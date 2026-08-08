@@ -10,13 +10,14 @@ use super::model::*;
 use super::repo::*;
 use crate::domain::{ItemId, LibraryId, UserId};
 use crate::models::genre;
-use crate::models::library::{insert as insert_library, Library, LibraryType, NewLibrary};
+use crate::models::library::{Library, LibraryType};
 use crate::models::media_item::{self, NewMediaItem};
 use crate::models::media_metadata::{self, NewMediaMetadata};
 use crate::models::playback_state::{self, UpsertPlaybackState};
-use crate::models::user::{self, NewUser};
+
 use crate::models::{Genre, MediaItem, ModelError, NewGenre, NewMediaItemGenre, User};
 use crate::parental::ContentRestriction;
+use crate::test_support;
 use crate::test_support::{now_secs, test_pool};
 use serde_json::json;
 use sqlx::SqlitePool;
@@ -28,19 +29,7 @@ const DAY: i64 = 86_400;
 // ---------------------------------------------------------------------------
 
 async fn seed_library(pool: &SqlitePool, name: &str, type_: LibraryType) -> Library {
-    let t = now_secs();
-    insert_library(
-        pool,
-        &NewLibrary {
-            name: name.to_owned(),
-            r#type: type_,
-            path: String::new(),
-            created_at: t,
-            updated_at: t,
-        },
-    )
-    .await
-    .expect("seed library")
+    test_support::seed_library(pool, name, type_, "").await
 }
 
 async fn seed_item(
@@ -131,19 +120,7 @@ async fn tag_genre(pool: &SqlitePool, item_id: ItemId, name: &str) -> Genre {
 
 async fn seed_owner(pool: &SqlitePool) -> User {
     let t = now_secs();
-    user::insert(
-        pool,
-        &NewUser {
-            username: format!("owner-{t}"),
-            password_hash: "placeholder".to_owned(),
-            display_name: None,
-            is_admin: false,
-            created_at: t,
-            updated_at: t,
-        },
-    )
-    .await
-    .expect("seed owner")
+    test_support::seed_user(pool, &format!("owner-{t}"), false).await
 }
 
 async fn seed_playlist(

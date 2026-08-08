@@ -316,7 +316,7 @@ impl ProbeRunner for FailingProbeRunner {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::library::{self, NewLibrary};
+
     use crate::models::media_item;
     use crate::models::LibraryType;
     use crate::probe::{ProbeError, ProbedTechnicalInfo};
@@ -332,18 +332,9 @@ mod tests {
         filename: &str,
     ) -> (LibraryId, media_item::MediaItem) {
         let t = test_support::now_secs();
-        let lib = library::insert(
-            pool,
-            &NewLibrary {
-                name: format!("test-{}", filename),
-                r#type: LibraryType::Movie,
-                path: String::new(),
-                created_at: t,
-                updated_at: t,
-            },
-        )
-        .await
-        .expect("insert library");
+        let lib =
+            test_support::seed_library(pool, &format!("test-{}", filename), LibraryType::Movie, "")
+                .await;
 
         let file_path = dir.path().join(filename);
         std::fs::write(&file_path, b"test content").expect("write test file");

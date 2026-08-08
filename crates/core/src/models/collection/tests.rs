@@ -19,19 +19,7 @@ async fn setup() -> TestContext {
     let pool = test_support::test_pool().await;
     let t = test_support::now_secs();
 
-    let user = crate::models::user::insert(
-        &pool,
-        &crate::models::NewUser {
-            username: "testuser".to_owned(),
-            password_hash: "$argon2id$v=19$m=65536,t=3,p=4$c29tZXNhbHQ$c29tZWhhc2g".to_owned(),
-            display_name: None,
-            is_admin: false,
-            created_at: t,
-            updated_at: t,
-        },
-    )
-    .await
-    .expect("insert test user");
+    let user = test_support::seed_user(&pool, "testuser", false).await;
 
     TestContext {
         pool,
@@ -42,18 +30,13 @@ async fn setup() -> TestContext {
 
 /// Helper: insert a library and a media item, returning the media_item_id.
 async fn insert_test_media_item(pool: &SqlitePool, t: i64, suffix: &str) -> ItemId {
-    let lib = crate::models::library::insert(
+    let lib = test_support::seed_library(
         pool,
-        &crate::models::NewLibrary {
-            name: format!("TestLib_{suffix}"),
-            r#type: crate::models::LibraryType::Movie,
-            path: String::new(),
-            created_at: t,
-            updated_at: t,
-        },
+        &format!("TestLib_{suffix}"),
+        crate::models::LibraryType::Movie,
+        "",
     )
-    .await
-    .expect("insert test library");
+    .await;
 
     let item = crate::models::media_item::insert(
         pool,

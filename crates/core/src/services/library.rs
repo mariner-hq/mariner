@@ -497,7 +497,7 @@ mod tests {
             .await
             .expect("update");
         assert_eq!(updated.library.name, "Films");
-        assert_eq!(updated.library.r#type, LibraryType::Tv);
+        assert_eq!(updated.library.r#type, LibraryType::Tv, "");
         assert_eq!(updated.library.path, created.library.path);
     }
 
@@ -538,18 +538,7 @@ mod tests {
         let svc = LibraryService::new(pool.clone());
 
         // Pre-1.0 style row: empty path, but items already present.
-        let lib = crate::models::library::insert(
-            &pool,
-            &crate::models::NewLibrary {
-                name: "Legacy".into(),
-                r#type: LibraryType::Movie,
-                path: String::new(),
-                created_at: now(),
-                updated_at: now(),
-            },
-        )
-        .await
-        .expect("insert legacy library");
+        let lib = test_support::seed_library(&pool, "Legacy", LibraryType::Movie, "").await;
         seed_item(&pool, &lib.id).await;
 
         let dir = tempfile::tempdir().expect("temp dir");
@@ -655,12 +644,12 @@ mod tests {
 
     #[test]
     fn guess_library_type_from_folder_name() {
-        assert_eq!(guess_library_type("Movies"), LibraryType::Movie);
-        assert_eq!(guess_library_type("films"), LibraryType::Movie);
-        assert_eq!(guess_library_type("TV Shows"), LibraryType::Tv);
-        assert_eq!(guess_library_type("series"), LibraryType::Tv);
-        assert_eq!(guess_library_type("Music"), LibraryType::Music);
-        assert_eq!(guess_library_type("Home Videos"), LibraryType::Other);
+        assert_eq!(guess_library_type("Movies"), LibraryType::Movie, "");
+        assert_eq!(guess_library_type("films"), LibraryType::Movie, "");
+        assert_eq!(guess_library_type("TV Shows"), LibraryType::Tv, "");
+        assert_eq!(guess_library_type("series"), LibraryType::Tv, "");
+        assert_eq!(guess_library_type("Music"), LibraryType::Music, "");
+        assert_eq!(guess_library_type("Home Videos"), LibraryType::Other, "");
     }
 
     #[tokio::test]
@@ -701,10 +690,10 @@ mod tests {
 
         assert_eq!(folders.len(), 2);
         assert_eq!(folders[0].path, movies.to_string_lossy(), "largest first");
-        assert_eq!(folders[0].r#type, LibraryType::Movie);
+        assert_eq!(folders[0].r#type, LibraryType::Movie, "");
         assert_eq!(folders[0].item_count, 1);
         assert_eq!(folders[0].size_bytes, 100);
-        assert_eq!(folders[1].r#type, LibraryType::Music);
+        assert_eq!(folders[1].r#type, LibraryType::Music, "");
         assert_eq!(folders[1].item_count, 1);
         assert_eq!(folders[1].size_bytes, 10);
     }

@@ -415,7 +415,7 @@ mod tests {
     use axum::http::header::RANGE;
     use axum::http::Request;
     use mariner_core::models::media_item::NewMediaItem;
-    use mariner_core::models::{LibraryType, NewLibrary};
+    use mariner_core::models::LibraryType;
     use mariner_core::test_support;
     use tower::ServiceExt;
 
@@ -423,18 +423,7 @@ mod tests {
         let pool = test_support::test_pool().await;
         let dir = tempfile::tempdir().expect("tempdir");
 
-        let lib = mariner_core::models::library::insert(
-            &pool,
-            &NewLibrary {
-                name: "test-lib".into(),
-                r#type: LibraryType::Movie,
-                path: String::new(),
-                created_at: 1,
-                updated_at: 1,
-            },
-        )
-        .await
-        .expect("insert library");
+        let lib = test_support::seed_library(&pool, "test-lib", LibraryType::Movie, "").await;
 
         let file_path = dir.path().join("test.mp4");
         let content: Vec<u8> = (0..1024u32).map(|i| (i % 256) as u8).collect();
@@ -660,18 +649,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
 
         // Seed a library + item with probe data showing mkv/h264/aac source.
-        let lib = mariner_core::models::library::insert(
-            &pool,
-            &NewLibrary {
-                name: "transcode-lib".into(),
-                r#type: LibraryType::Movie,
-                path: String::new(),
-                created_at: 1,
-                updated_at: 1,
-            },
-        )
-        .await
-        .expect("insert library");
+        let lib = test_support::seed_library(&pool, "transcode-lib", LibraryType::Movie, "").await;
 
         let file_path = dir.path().join("test.mkv");
         std::fs::write(&file_path, b"fake media content for transcode test").expect("write file");
@@ -754,18 +732,7 @@ mod tests {
         let file_path = dir.path().join("session_transcode.mkv");
         std::fs::write(&file_path, b"session transcode content").expect("write file");
 
-        let lib = mariner_core::models::library::insert(
-            &pool,
-            &NewLibrary {
-                name: "ts-lib".into(),
-                r#type: LibraryType::Movie,
-                path: String::new(),
-                created_at: 1,
-                updated_at: 1,
-            },
-        )
-        .await
-        .expect("insert library");
+        let lib = test_support::seed_library(&pool, "ts-lib", LibraryType::Movie, "").await;
 
         let item = NewMediaItem::builder()
             .library_id(lib.id)
@@ -842,18 +809,7 @@ mod tests {
         let file_path = dir.path().join("head_transcode.mkv");
         std::fs::write(&file_path, b"head transcode test").expect("write file");
 
-        let lib = mariner_core::models::library::insert(
-            &pool,
-            &NewLibrary {
-                name: "ht-lib".into(),
-                r#type: LibraryType::Movie,
-                path: String::new(),
-                created_at: 1,
-                updated_at: 1,
-            },
-        )
-        .await
-        .expect("insert library");
+        let lib = test_support::seed_library(&pool, "ht-lib", LibraryType::Movie, "").await;
 
         let item = NewMediaItem::builder()
             .library_id(lib.id)

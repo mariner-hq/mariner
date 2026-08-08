@@ -1,6 +1,6 @@
 use super::*;
 use crate::domain::LibraryId;
-use crate::models::library::{self, LibraryType, NewLibrary};
+use crate::models::library::LibraryType;
 use crate::test_support;
 
 async fn setup(pool: &sqlx::SqlitePool) -> (crate::domain::UserId, LibraryId, LibraryId) {
@@ -20,31 +20,9 @@ async fn setup(pool: &sqlx::SqlitePool) -> (crate::domain::UserId, LibraryId, Li
     .await
     .expect("insert user");
 
-    let lib1 = library::insert(
-        pool,
-        &NewLibrary {
-            name: "Movies".to_owned(),
-            r#type: LibraryType::Movie,
-            path: String::new(),
-            created_at: t,
-            updated_at: t,
-        },
-    )
-    .await
-    .expect("insert library 1");
+    let lib1 = test_support::seed_library(pool, "Movies", LibraryType::Movie, "").await;
 
-    let lib2 = library::insert(
-        pool,
-        &NewLibrary {
-            name: "TV".to_owned(),
-            r#type: LibraryType::Tv,
-            path: String::new(),
-            created_at: t,
-            updated_at: t,
-        },
-    )
-    .await
-    .expect("insert library 2");
+    let lib2 = test_support::seed_library(pool, "TV", LibraryType::Tv, "").await;
 
     (user.id, lib1.id, lib2.id)
 }

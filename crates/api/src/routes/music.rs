@@ -224,7 +224,7 @@ mod tests {
     use mariner_core::domain::ItemId;
     use mariner_core::models::album::{self, NewAlbum};
     use mariner_core::models::artist::{self, NewArtist};
-    use mariner_core::models::library::{insert, LibraryType, NewLibrary};
+    use mariner_core::models::library::LibraryType;
     use mariner_core::models::media_item::{self, NewMediaItem};
     use mariner_core::test_support::{now_secs, test_pool};
     use sqlx::SqlitePool;
@@ -264,18 +264,8 @@ mod tests {
         )
         .await
         .expect("seed album");
-        let lib = insert(
-            pool,
-            &NewLibrary {
-                name: "Music".to_owned(),
-                r#type: LibraryType::Music,
-                path: String::new(),
-                created_at: t,
-                updated_at: t,
-            },
-        )
-        .await
-        .expect("seed library");
+        let lib =
+            mariner_core::test_support::seed_library(pool, "Music", LibraryType::Music, "").await;
         let track = media_item::insert(
             pool,
             &NewMediaItem::builder()

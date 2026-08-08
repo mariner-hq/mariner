@@ -212,22 +212,14 @@ mod tests {
         let pool = test_support::test_pool().await;
         let service = WebhookService::new(pool);
 
-        let user_id = UserId::new();
-        sqlx::query(
-            "INSERT INTO users (id, username, password_hash, is_admin, created_at, updated_at)
-             VALUES (?1, 'admin', 'hash', 1, 1000, 1000)",
-        )
-        .bind(&user_id)
-        .execute(&service.pool)
-        .await
-        .unwrap();
+        let user = test_support::seed_user(&service.pool, "admin", true).await;
 
         for url in ["https://example.com/hook", "http://localhost:8080/hook"] {
             let created = service
                 .create(
                     url.to_owned(),
                     vec!["library.scanned".to_owned()],
-                    user_id.clone(),
+                    user.id.clone(),
                 )
                 .await
                 .expect("valid url accepted");
@@ -311,22 +303,14 @@ mod tests {
         let pool = test_support::test_pool().await;
         let service = WebhookService::new(pool);
 
-        let user_id = UserId::new();
-        sqlx::query(
-            "INSERT INTO users (id, username, password_hash, is_admin, created_at, updated_at)
-             VALUES (?1, 'admin', 'hash', 1, 1000, 1000)",
-        )
-        .bind(&user_id)
-        .execute(&service.pool)
-        .await
-        .unwrap();
+        let user = test_support::seed_user(&service.pool, "admin", true).await;
 
         // Three configs, each watching different events.
         service
             .create(
                 "https://a.example.com".to_owned(),
                 vec!["library.scanned".to_owned()],
-                user_id.clone(),
+                user.id.clone(),
             )
             .await
             .unwrap();
@@ -334,7 +318,7 @@ mod tests {
             .create(
                 "https://b.example.com".to_owned(),
                 vec!["stream.started".to_owned()],
-                user_id.clone(),
+                user.id.clone(),
             )
             .await
             .unwrap();
@@ -342,7 +326,7 @@ mod tests {
             .create(
                 "https://ab.example.com".to_owned(),
                 vec!["library.scanned".to_owned(), "stream.started".to_owned()],
-                user_id,
+                user.id,
             )
             .await
             .unwrap();

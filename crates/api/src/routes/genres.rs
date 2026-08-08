@@ -144,9 +144,8 @@ mod tests {
     use axum::http::{Request, StatusCode};
     use http_body_util::BodyExt;
     use mariner_core::domain::{ItemId, LibraryId};
-    use mariner_core::models::genre::{self as genre_repo, NewGenre, NewMediaItemGenre};
-    use mariner_core::models::library::{insert, LibraryType, NewLibrary};
-    use mariner_core::models::media_item::{self, NewMediaItem};
+    use mariner_core::models::genre::{self as genre_repo, NewMediaItemGenre};
+    use mariner_core::models::library::LibraryType;
     use mariner_core::models::media_metadata::{self, NewMediaMetadata};
     use mariner_core::models::Library;
     use mariner_core::test_support::{now_secs, test_pool};
@@ -156,40 +155,23 @@ mod tests {
 
     async fn seed_library(pool: &SqlitePool) -> Library {
         let t = now_secs();
-        insert(
+        mariner_core::test_support::seed_library(
             pool,
-            &NewLibrary {
-                name: format!("test_lib_genre_api_{t}"),
-                r#type: LibraryType::Movie,
-                path: String::new(),
-                created_at: t,
-                updated_at: t,
-            },
+            &format!("test_lib_genre_api_{t}"),
+            LibraryType::Movie,
+            "",
         )
         .await
-        .expect("seed library")
     }
 
     async fn seed_item(pool: &SqlitePool, library_id: LibraryId) -> ItemId {
         let t = now_secs();
-        let item = media_item::insert(
+        let item = mariner_core::test_support::seed_media_item(
             pool,
-            &NewMediaItem::builder()
-                .library_id(library_id)
-                .path(format!("/tmp/test_{}.mkv", t))
-                .size(1024)
-                .mtime(t)
-                .season_id(None)
-                .episode_number(None)
-                .album_id(None)
-                .track_number(None)
-                .created_at(t)
-                .updated_at(t)
-                .build()
-                .expect("valid NewMediaItem"),
+            &library_id,
+            &format!("/tmp/test_{}.mkv", t),
         )
-        .await
-        .expect("seed item");
+        .await;
         item.id
     }
 
@@ -219,17 +201,7 @@ mod tests {
     }
 
     async fn seed_genre(pool: &SqlitePool, name: &str) -> mariner_core::models::Genre {
-        let t = now_secs();
-        genre_repo::insert(
-            pool,
-            &NewGenre {
-                name: name.to_owned(),
-                created_at: t,
-                updated_at: t,
-            },
-        )
-        .await
-        .expect("seed genre")
+        mariner_core::test_support::seed_genre(pool, name).await
     }
 
     async fn body_json(response: axum::response::Response) -> Value {

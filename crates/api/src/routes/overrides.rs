@@ -160,7 +160,7 @@ mod tests {
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
     use http_body_util::BodyExt;
-    use mariner_core::models::library::{insert, LibraryType, NewLibrary};
+    use mariner_core::models::library::LibraryType;
     use mariner_core::models::media_item::{self, NewMediaItem};
     use mariner_core::models::media_metadata::{self, NewMediaMetadata};
     use mariner_core::test_support::{now_secs, test_pool};
@@ -174,18 +174,8 @@ mod tests {
 
     async fn seed_item_with_metadata(pool: &SqlitePool) -> (String, String) {
         let t = now_secs();
-        let lib = insert(
-            pool,
-            &NewLibrary {
-                name: "Movies".to_owned(),
-                r#type: LibraryType::Movie,
-                path: String::new(),
-                created_at: t,
-                updated_at: t,
-            },
-        )
-        .await
-        .expect("seed library");
+        let lib =
+            mariner_core::test_support::seed_library(pool, "Movies", LibraryType::Movie, "").await;
         let item = media_item::insert(
             pool,
             &NewMediaItem::builder()

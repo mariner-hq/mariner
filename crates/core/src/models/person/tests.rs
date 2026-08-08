@@ -6,7 +6,7 @@ use super::*;
 use crate::domain::{LibraryId, PersonId};
 use crate::models::library::{insert as insert_lib, Library, LibraryType, NewLibrary};
 use crate::models::media_item::{self, NewMediaItem};
-use crate::test_support::{now_secs, test_pool};
+use crate::test_support::{self, now_secs, test_pool};
 
 fn now() -> i64 {
     now_secs()
@@ -101,33 +101,10 @@ async fn find_by_id_returns_not_found_for_nonexistent_id() {
 #[tokio::test]
 async fn find_all_returns_people_ordered_by_name() {
     let pool = test_pool().await;
-    let t = now();
 
-    insert(
-        &pool,
-        &NewPerson {
-            name: "Zoe Saldana".to_owned(),
-            provider_id: None,
-            headshot_url: None,
-            created_at: t,
-            updated_at: t,
-        },
-    )
-    .await
-    .expect("insert zoe");
+    test_support::seed_person(&pool, "Zoe Saldana").await;
 
-    insert(
-        &pool,
-        &NewPerson {
-            name: "Al Pacino".to_owned(),
-            provider_id: None,
-            headshot_url: None,
-            created_at: t,
-            updated_at: t,
-        },
-    )
-    .await
-    .expect("insert al");
+    test_support::seed_person(&pool, "Al Pacino").await;
 
     let all = find_all(&pool).await.expect("find all");
     assert_eq!(all.len(), 2);
@@ -138,20 +115,8 @@ async fn find_all_returns_people_ordered_by_name() {
 #[tokio::test]
 async fn find_by_name_returns_person_when_found() {
     let pool = test_pool().await;
-    let t = now();
 
-    insert(
-        &pool,
-        &NewPerson {
-            name: "Scarlett Johansson".to_owned(),
-            provider_id: None,
-            headshot_url: None,
-            created_at: t,
-            updated_at: t,
-        },
-    )
-    .await
-    .expect("insert");
+    test_support::seed_person(&pool, "Scarlett Johansson").await;
 
     let found = find_by_name(&pool, "Scarlett Johansson")
         .await
@@ -172,20 +137,8 @@ async fn find_by_name_returns_none_when_not_found() {
 #[tokio::test]
 async fn delete_person_succeeds() {
     let pool = test_pool().await;
-    let t = now();
 
-    let person = insert(
-        &pool,
-        &NewPerson {
-            name: "Temp Person".to_owned(),
-            provider_id: None,
-            headshot_url: None,
-            created_at: t,
-            updated_at: t,
-        },
-    )
-    .await
-    .expect("insert");
+    let person = test_support::seed_person(&pool, "Temp Person").await;
 
     delete(&pool, person.id.clone()).await.expect("delete");
     let result = find_by_id(&pool, person.id).await;
@@ -211,18 +164,7 @@ async fn credit_person_as_cast_with_character() {
     let item = insert_test_item(&pool, lib.id, "/movies/matrix.mkv").await;
     let t = now();
 
-    let person = insert(
-        &pool,
-        &NewPerson {
-            name: "Keanu Reeves".to_owned(),
-            provider_id: None,
-            headshot_url: None,
-            created_at: t,
-            updated_at: t,
-        },
-    )
-    .await
-    .expect("insert person");
+    let person = test_support::seed_person(&pool, "Keanu Reeves").await;
 
     let cast = credit_as_cast(
         &pool,
@@ -255,18 +197,7 @@ async fn credit_person_as_cast_without_character_name() {
     let item = insert_test_item(&pool, lib.id, "/movies/unknown.mkv").await;
     let t = now();
 
-    let person = insert(
-        &pool,
-        &NewPerson {
-            name: "Extra Actor".to_owned(),
-            provider_id: None,
-            headshot_url: None,
-            created_at: t,
-            updated_at: t,
-        },
-    )
-    .await
-    .expect("insert person");
+    let person = test_support::seed_person(&pool, "Extra Actor").await;
 
     credit_as_cast(
         &pool,
@@ -293,31 +224,9 @@ async fn cast_ordered_by_billing_order() {
     let item = insert_test_item(&pool, lib.id, "/movies/matrix.mkv").await;
     let t = now();
 
-    let person1 = insert(
-        &pool,
-        &NewPerson {
-            name: "Keanu Reeves".to_owned(),
-            provider_id: None,
-            headshot_url: None,
-            created_at: t,
-            updated_at: t,
-        },
-    )
-    .await
-    .expect("insert p1");
+    let person1 = test_support::seed_person(&pool, "Keanu Reeves").await;
 
-    let person2 = insert(
-        &pool,
-        &NewPerson {
-            name: "Carrie-Anne Moss".to_owned(),
-            provider_id: None,
-            headshot_url: None,
-            created_at: t,
-            updated_at: t,
-        },
-    )
-    .await
-    .expect("insert p2");
+    let person2 = test_support::seed_person(&pool, "Carrie-Anne Moss").await;
 
     // Insert out of billing order.
     credit_as_cast(
@@ -359,18 +268,7 @@ async fn same_actor_different_characters_on_same_item() {
     let item = insert_test_item(&pool, lib.id, "/movies/nutty_professor.mkv").await;
     let t = now();
 
-    let person = insert(
-        &pool,
-        &NewPerson {
-            name: "Eddie Murphy".to_owned(),
-            provider_id: None,
-            headshot_url: None,
-            created_at: t,
-            updated_at: t,
-        },
-    )
-    .await
-    .expect("insert");
+    let person = test_support::seed_person(&pool, "Eddie Murphy").await;
 
     credit_as_cast(
         &pool,
@@ -409,18 +307,7 @@ async fn duplicate_cast_credit_rejected() {
     let item = insert_test_item(&pool, lib.id, "/movies/matrix.mkv").await;
     let t = now();
 
-    let person = insert(
-        &pool,
-        &NewPerson {
-            name: "Keanu Reeves".to_owned(),
-            provider_id: None,
-            headshot_url: None,
-            created_at: t,
-            updated_at: t,
-        },
-    )
-    .await
-    .expect("insert");
+    let person = test_support::seed_person(&pool, "Keanu Reeves").await;
 
     credit_as_cast(
         &pool,
@@ -457,18 +344,7 @@ async fn credit_as_cast_rejects_negative_billing_order() {
     let item = insert_test_item(&pool, lib.id, "/movies/matrix.mkv").await;
     let t = now();
 
-    let person = insert(
-        &pool,
-        &NewPerson {
-            name: "Keanu Reeves".to_owned(),
-            provider_id: None,
-            headshot_url: None,
-            created_at: t,
-            updated_at: t,
-        },
-    )
-    .await
-    .expect("insert");
+    let person = test_support::seed_person(&pool, "Keanu Reeves").await;
 
     let result = credit_as_cast(
         &pool,
@@ -492,31 +368,9 @@ async fn null_billing_order_sorts_last() {
     let item = insert_test_item(&pool, lib.id, "/movies/matrix.mkv").await;
     let t = now();
 
-    let person1 = insert(
-        &pool,
-        &NewPerson {
-            name: "Extra Actor".to_owned(),
-            provider_id: None,
-            headshot_url: None,
-            created_at: t,
-            updated_at: t,
-        },
-    )
-    .await
-    .expect("insert extra");
+    let person1 = test_support::seed_person(&pool, "Extra Actor").await;
 
-    let person2 = insert(
-        &pool,
-        &NewPerson {
-            name: "Keanu Reeves".to_owned(),
-            provider_id: None,
-            headshot_url: None,
-            created_at: t,
-            updated_at: t,
-        },
-    )
-    .await
-    .expect("insert keanu");
+    let person2 = test_support::seed_person(&pool, "Keanu Reeves").await;
 
     // Extra with no billing order (NULL).
     credit_as_cast(
@@ -561,18 +415,7 @@ async fn uncredit_cast_removes_existing_credit() {
     let item = insert_test_item(&pool, lib.id, "/movies/matrix.mkv").await;
     let t = now();
 
-    let person = insert(
-        &pool,
-        &NewPerson {
-            name: "Keanu Reeves".to_owned(),
-            provider_id: None,
-            headshot_url: None,
-            created_at: t,
-            updated_at: t,
-        },
-    )
-    .await
-    .expect("insert");
+    let person = test_support::seed_person(&pool, "Keanu Reeves").await;
 
     credit_as_cast(
         &pool,
@@ -630,18 +473,7 @@ async fn uncredit_cast_with_null_character_name() {
     let item = insert_test_item(&pool, lib.id, "/movies/unknown.mkv").await;
     let t = now();
 
-    let person = insert(
-        &pool,
-        &NewPerson {
-            name: "Extra".to_owned(),
-            provider_id: None,
-            headshot_url: None,
-            created_at: t,
-            updated_at: t,
-        },
-    )
-    .await
-    .expect("insert");
+    let person = test_support::seed_person(&pool, "Extra").await;
 
     credit_as_cast(
         &pool,
@@ -680,18 +512,7 @@ async fn uncredit_cast_with_null_only_removes_one_when_duplicates_exist() {
     let item = insert_test_item(&pool, lib.id, "/movies/unknown.mkv").await;
     let t = now();
 
-    let person = insert(
-        &pool,
-        &NewPerson {
-            name: "Extra".to_owned(),
-            provider_id: None,
-            headshot_url: None,
-            created_at: t,
-            updated_at: t,
-        },
-    )
-    .await
-    .expect("insert");
+    let person = test_support::seed_person(&pool, "Extra").await;
 
     // Insert two NULL-character credits (both succeed due to SQLite NULL behavior).
     credit_as_cast(
@@ -763,18 +584,7 @@ async fn credit_person_as_crew_with_job() {
     let item = insert_test_item(&pool, lib.id, "/movies/inception.mkv").await;
     let t = now();
 
-    let person = insert(
-        &pool,
-        &NewPerson {
-            name: "Christopher Nolan".to_owned(),
-            provider_id: None,
-            headshot_url: None,
-            created_at: t,
-            updated_at: t,
-        },
-    )
-    .await
-    .expect("insert person");
+    let person = test_support::seed_person(&pool, "Christopher Nolan").await;
 
     let crew = credit_as_crew(
         &pool,
@@ -803,18 +613,7 @@ async fn same_person_multiple_crew_roles_on_same_item() {
     let item = insert_test_item(&pool, lib.id, "/movies/inception.mkv").await;
     let t = now();
 
-    let person = insert(
-        &pool,
-        &NewPerson {
-            name: "Christopher Nolan".to_owned(),
-            provider_id: None,
-            headshot_url: None,
-            created_at: t,
-            updated_at: t,
-        },
-    )
-    .await
-    .expect("insert");
+    let person = test_support::seed_person(&pool, "Christopher Nolan").await;
 
     credit_as_crew(
         &pool,
@@ -854,18 +653,7 @@ async fn duplicate_crew_credit_rejected() {
     let item = insert_test_item(&pool, lib.id, "/movies/inception.mkv").await;
     let t = now();
 
-    let person = insert(
-        &pool,
-        &NewPerson {
-            name: "Christopher Nolan".to_owned(),
-            provider_id: None,
-            headshot_url: None,
-            created_at: t,
-            updated_at: t,
-        },
-    )
-    .await
-    .expect("insert");
+    let person = test_support::seed_person(&pool, "Christopher Nolan").await;
 
     credit_as_crew(
         &pool,
@@ -900,18 +688,7 @@ async fn uncredit_crew_removes_existing_credit() {
     let item = insert_test_item(&pool, lib.id, "/movies/inception.mkv").await;
     let t = now();
 
-    let person = insert(
-        &pool,
-        &NewPerson {
-            name: "Christopher Nolan".to_owned(),
-            provider_id: None,
-            headshot_url: None,
-            created_at: t,
-            updated_at: t,
-        },
-    )
-    .await
-    .expect("insert");
+    let person = test_support::seed_person(&pool, "Christopher Nolan").await;
 
     credit_as_crew(
         &pool,
@@ -972,18 +749,7 @@ async fn deleting_media_item_removes_cast_credits_but_not_person() {
     let item = insert_test_item(&pool, lib.id, "/movies/matrix.mkv").await;
     let t = now();
 
-    let person = insert(
-        &pool,
-        &NewPerson {
-            name: "Keanu Reeves".to_owned(),
-            provider_id: None,
-            headshot_url: None,
-            created_at: t,
-            updated_at: t,
-        },
-    )
-    .await
-    .expect("insert person");
+    let person = test_support::seed_person(&pool, "Keanu Reeves").await;
 
     credit_as_cast(
         &pool,
@@ -1019,18 +785,7 @@ async fn deleting_person_cascades_cast_and_crew_credits() {
     let item = insert_test_item(&pool, lib.id, "/movies/matrix.mkv").await;
     let t = now();
 
-    let person = insert(
-        &pool,
-        &NewPerson {
-            name: "Keanu Reeves".to_owned(),
-            provider_id: None,
-            headshot_url: None,
-            created_at: t,
-            updated_at: t,
-        },
-    )
-    .await
-    .expect("insert person");
+    let person = test_support::seed_person(&pool, "Keanu Reeves").await;
 
     credit_as_cast(
         &pool,
@@ -1076,18 +831,7 @@ async fn batch_fetch_cast_for_multiple_items() {
     let item2 = insert_test_item(&pool, lib.id, "/movies/john_wick.mkv").await;
     let t = now();
 
-    let keanu = insert(
-        &pool,
-        &NewPerson {
-            name: "Keanu Reeves".to_owned(),
-            provider_id: None,
-            headshot_url: None,
-            created_at: t,
-            updated_at: t,
-        },
-    )
-    .await
-    .expect("insert keanu");
+    let keanu = test_support::seed_person(&pool, "Keanu Reeves").await;
 
     credit_as_cast(
         &pool,
@@ -1134,18 +878,7 @@ async fn count_credits_by_person_counts_both_cast_and_crew() {
     let item = insert_test_item(&pool, lib.id, "/movies/matrix.mkv").await;
     let t = now();
 
-    let person = insert(
-        &pool,
-        &NewPerson {
-            name: "Keanu Reeves".to_owned(),
-            provider_id: None,
-            headshot_url: None,
-            created_at: t,
-            updated_at: t,
-        },
-    )
-    .await
-    .expect("insert");
+    let person = test_support::seed_person(&pool, "Keanu Reeves").await;
 
     credit_as_cast(
         &pool,
@@ -1181,20 +914,8 @@ async fn count_credits_by_person_counts_both_cast_and_crew() {
 #[tokio::test]
 async fn count_credits_by_person_zero_when_no_credits() {
     let pool = test_pool().await;
-    let t = now();
 
-    let person = insert(
-        &pool,
-        &NewPerson {
-            name: "Unknown Person".to_owned(),
-            provider_id: None,
-            headshot_url: None,
-            created_at: t,
-            updated_at: t,
-        },
-    )
-    .await
-    .expect("insert");
+    let person = test_support::seed_person(&pool, "Unknown Person").await;
 
     let count = count_credits_by_person(&pool, person.id)
         .await
@@ -1209,31 +930,9 @@ async fn count_credits_by_people_batch_works() {
     let item = insert_test_item(&pool, lib.id, "/movies/matrix.mkv").await;
     let t = now();
 
-    let keanu = insert(
-        &pool,
-        &NewPerson {
-            name: "Keanu Reeves".to_owned(),
-            provider_id: None,
-            headshot_url: None,
-            created_at: t,
-            updated_at: t,
-        },
-    )
-    .await
-    .expect("insert keanu");
+    let keanu = test_support::seed_person(&pool, "Keanu Reeves").await;
 
-    let moss = insert(
-        &pool,
-        &NewPerson {
-            name: "Carrie-Anne Moss".to_owned(),
-            provider_id: None,
-            headshot_url: None,
-            created_at: t,
-            updated_at: t,
-        },
-    )
-    .await
-    .expect("insert moss");
+    let moss = test_support::seed_person(&pool, "Carrie-Anne Moss").await;
 
     credit_as_cast(
         &pool,
@@ -1263,18 +962,7 @@ async fn count_items_by_person_deduplicates_cast_and_crew() {
     let item = insert_test_item(&pool, lib.id, "/movies/matrix.mkv").await;
     let t = now();
 
-    let person = insert(
-        &pool,
-        &NewPerson {
-            name: "Keanu Reeves".to_owned(),
-            provider_id: None,
-            headshot_url: None,
-            created_at: t,
-            updated_at: t,
-        },
-    )
-    .await
-    .expect("insert");
+    let person = test_support::seed_person(&pool, "Keanu Reeves").await;
 
     // Same person is both cast and crew on the same item.
     credit_as_cast(
@@ -1317,18 +1005,7 @@ async fn count_items_by_person_respects_content_restriction() {
     let restricted = insert_test_item(&pool, lib.id, "/movies/scary.mkv").await;
     let t = now();
 
-    let person = insert(
-        &pool,
-        &NewPerson {
-            name: "Dual Role".to_owned(),
-            provider_id: None,
-            headshot_url: None,
-            created_at: t,
-            updated_at: t,
-        },
-    )
-    .await
-    .expect("insert");
+    let person = test_support::seed_person(&pool, "Dual Role").await;
 
     for item_id in [allowed.id, restricted.id.clone()] {
         credit_as_cast(
