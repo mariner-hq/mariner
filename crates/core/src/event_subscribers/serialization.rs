@@ -7,7 +7,8 @@
 
 use crate::events::{
     BulkEnrichmentProgress, DomainEvent, ItemMetadataUpdated, LibraryScanned, ProbeBatchProgress,
-    ScanCompleted, ScanStarted, ScanWalkProgress, StreamStarted,
+    ScanCompleted, ScanStarted, ScanWalkProgress, StreamStarted, TrickplayBatchProgress,
+    TrickplayFailed, TrickplayGenerated,
 };
 
 /// Serialize any known event to a JSON object.
@@ -53,6 +54,15 @@ fn match_event(event: &dyn DomainEvent) -> Option<serde_json::Value> {
     if let Some(e) = event.as_any().downcast_ref::<ScanCompleted>() {
         return serde_json::to_value(e).ok();
     }
+    if let Some(e) = event.as_any().downcast_ref::<TrickplayGenerated>() {
+        return serde_json::to_value(e).ok();
+    }
+    if let Some(e) = event.as_any().downcast_ref::<TrickplayFailed>() {
+        return serde_json::to_value(e).ok();
+    }
+    if let Some(e) = event.as_any().downcast_ref::<TrickplayBatchProgress>() {
+        return serde_json::to_value(e).ok();
+    }
     None
 }
 
@@ -92,7 +102,7 @@ mod tests {
     }
 
     #[test]
-    fn serialize_all_eight_known_events() {
+    fn serialize_all_eleven_known_events() {
         let events: Vec<Box<dyn DomainEvent>> = vec![
             Box::new(LibraryScanned {
                 library_id: LibraryId::new(),
@@ -135,6 +145,27 @@ mod tests {
                 scan: scan_report(),
                 enrichment: None,
                 duration_secs: 7,
+                trickplay_enqueued: 0,
+            }),
+            Box::new(TrickplayGenerated {
+                item_id: ItemId::new(),
+                library_id: LibraryId::new(),
+                frame_count: 120,
+                elapsed_ms: 3400,
+                hwaccel_used: false,
+            }),
+            Box::new(TrickplayFailed {
+                item_id: ItemId::new(),
+                library_id: LibraryId::new(),
+                reason: "ffmpeg exited with code 1".to_owned(),
+            }),
+            Box::new(TrickplayBatchProgress {
+                library_id: LibraryId::new(),
+                done: 5,
+                total: 10,
+                generated: 4,
+                already_fresh: 0,
+                failed: 1,
             }),
         ];
 

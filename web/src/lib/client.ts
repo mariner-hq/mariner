@@ -185,6 +185,10 @@ export const client = {
           api.POST("/api/v1/libraries/{id}/scan/cancel", { params: { path: { id } } }),
       },
     },
+    trickplay_status: {
+      get: (id: string) =>
+        api.GET("/api/v1/libraries/{id}/trickplay-status", { params: { path: { id } } }),
+    },
     update: {
       put: (id: string, body: components["schemas"]["UpdateLibraryRequest"]) =>
         api.PUT("/api/v1/libraries/{id}", { params: { path: { id } }, body }),

@@ -215,6 +215,7 @@ async fn ensure_library(pool: &SqlitePool, target: &LibraryTarget) -> Result<Lib
                 name: target.name.clone(),
                 r#type: target.lib_type,
                 path: target.root.to_string_lossy().into_owned(),
+                trickplay_enabled: true,
                 created_at: now,
                 updated_at: now,
             };

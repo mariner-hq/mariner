@@ -165,6 +165,27 @@ through -- fix the container runtime, not Mariner. A missing Container
 Toolkit does **not** break the image: `--gpus`/`deploy` fail loudly at
 container start, and Mariner keeps transcoding in software.
 
+### Hardware-accelerated trickplay generation
+
+Trickplay sprite generation can offload video decode to a GPU or iGPU via
+`[trickplay] hwaccel` configuration. Available backends:
+
+| Backend | Notes |
+|---------|-------|
+| `nvenc` | NVIDIA GPU (requires NVIDIA driver + CUDA) |
+| `vaapi` | Intel/AMD iGPU on Linux (requires `/dev/dri/renderD128`) |
+| `videotoolbox` | macOS hardware decode |
+| `qsv` | Intel Quick Sync Video |
+| `vulkan` | Cross-platform Vulkan acceleration |
+
+Docker: GPU passthrough requires the NVIDIA Container Toolkit (same setup as
+hardware transcoding — see [above](#hardware-transcoding-nvenc)).
+
+On startup, Mariner validates the configured backend against ffmpeg and falls
+back to software decode with a warning if validation fails. Per-file fallback
+also applies: if hardware decode fails for a specific file, that file is
+retried in software.
+
 ### Image size
 
 Measured on bookworm-slim, amd64, ffmpeg 5.1.9: **~797 MB total** --

@@ -957,7 +957,8 @@ export interface paths {
         post?: never;
         /**
          * Delete a library and all of its metadata pointers (admin only, MAR-101).
-         * @description Media files on disk are never touched. See `LibraryService::delete`.
+         * @description Media files on disk are never touched. Refused (409) while a scan is
+         *     running for the library — cancel the scan first. See `LibraryService::delete`.
          */
         delete: operations["delete_library"];
         options?: never;
@@ -1024,6 +1025,28 @@ export interface paths {
          *     (or inside the enrichment loop). Already-scanned items persist.
          */
         post: operations["cancel_scan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/libraries/{id}/trickplay-status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * `GET /api/v1/libraries/{id}/trickplay-status`
+         * @description Returns the current state of the trickplay background worker pool:
+         *     queue depth, total processed, generated, already-fresh, and failed counts.
+         *     Returns 503 if trickplay is not configured.
+         */
+        get: operations["get_trickplay_status"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1858,6 +1881,8 @@ export interface components {
             path: string;
             /** @description `"idle"` or `"scanning"` — persisted so it survives SSE reconnects. */
             scan_status: string;
+            /** @description Whether background trickplay sprite generation is enabled for this library. */
+            trickplay_enabled: boolean;
             type: string;
             /** Format: int64 */
             updated_at: number;
@@ -2197,6 +2222,34 @@ export interface components {
              * @description Number of rows in the sprite grid.
              */
             tile_rows: number;
+        };
+        /** @description Trickplay worker pool status (API response). */
+        TrickplayStatusResponse: {
+            /**
+             * Format: int64
+             * @description Items already fresh (skipped).
+             */
+            already_fresh: number;
+            /**
+             * Format: int64
+             * @description Items that failed generation.
+             */
+            failed: number;
+            /**
+             * Format: int64
+             * @description Items successfully generated.
+             */
+            generated: number;
+            /**
+             * Format: int64
+             * @description Items waiting in the queue.
+             */
+            queue_depth: number;
+            /**
+             * Format: int64
+             * @description Tasks completed since the pool started.
+             */
+            total_processed: number;
         };
         /** @description Update a library (admin only, MAR-101). Omitted fields keep their values. */
         UpdateLibraryRequest: {
@@ -4950,6 +5003,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
+            /** @description Cannot delete while a scan is running for this library */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
             /** @description Internal server error */
             500: {
                 headers: {
@@ -5150,6 +5212,45 @@ export interface operations {
             };
             /** @description Internal server error */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_trickplay_status: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Library ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Pool status snapshot */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrickplayStatusResponse"];
+                };
+            };
+            /** @description Library not found or trickplay disabled */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Trickplay not configured */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

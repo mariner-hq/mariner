@@ -108,6 +108,8 @@ pub struct LibraryResponse {
     /// `"idle"` or `"scanning"` — persisted so it survives SSE reconnects.
     pub scan_status: String,
     pub item_count: i64,
+    /// Whether background trickplay sprite generation is enabled for this library.
+    pub trickplay_enabled: bool,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -412,6 +414,7 @@ impl LibraryResponse {
             last_scan_at: lib.last_scan_at,
             scan_status: lib.scan_status.as_str().to_owned(),
             item_count,
+            trickplay_enabled: lib.trickplay_enabled,
             created_at: lib.created_at,
             updated_at: lib.updated_at,
         }
@@ -1132,6 +1135,33 @@ impl TrickplayManifestResponse {
             interval_seconds: data.interval_seconds,
             frame_count: data.frame_count,
             frames,
+        }
+    }
+}
+
+/// Trickplay worker pool status (API response).
+#[derive(Debug, Serialize, ToSchema)]
+pub struct TrickplayStatusResponse {
+    /// Items waiting in the queue.
+    pub queue_depth: u64,
+    /// Tasks completed since the pool started.
+    pub total_processed: u64,
+    /// Items successfully generated.
+    pub generated: u64,
+    /// Items already fresh (skipped).
+    pub already_fresh: u64,
+    /// Items that failed generation.
+    pub failed: u64,
+}
+
+impl TrickplayStatusResponse {
+    pub fn from_pool_status(s: &mariner_core::services::TrickplayPoolStatus) -> Self {
+        Self {
+            queue_depth: s.queue_depth,
+            total_processed: s.total_processed,
+            generated: s.generated,
+            already_fresh: s.already_fresh,
+            failed: s.failed,
         }
     }
 }

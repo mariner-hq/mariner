@@ -33,6 +33,11 @@
 //! | `MARINER_PROVIDERS__TVDB__KEY` | TVDb API key, v4 login credential (sets key on all library types using `tvdb` provider) |
 //! | `MARINER_HLS__CACHE_DIR`      | [`HlsConfig::cache_dir`] |
 //! | `MARINER_HLS__SEGMENT_TTL_SECONDS` | [`HlsConfig::segment_ttl_seconds`] |
+//! | `MARINER_TRICKPLAY__JPEG_QUALITY` | [`TrickplayConfig::jpeg_quality`] |
+//! | `MARINER_TRICKPLAY__MAX_CONCURRENT` | [`TrickplayConfig::max_concurrent`] |
+//! | `MARINER_TRICKPLAY__FFMPEG_THREADS` | [`TrickplayConfig::ffmpeg_threads`] |
+//! | `MARINER_TRICKPLAY__FILTER_THREADS` | [`TrickplayConfig::filter_threads`] |
+//! | `MARINER_TRICKPLAY__ENABLED` | [`TrickplayConfig::enabled`] |
 //!
 //! # Example
 //!
@@ -424,6 +429,28 @@ pub struct TrickplayConfig {
     pub thumb_height: u32,
     #[serde(default = "default_trickplay_tile_columns")]
     pub tile_columns: u32,
+    #[serde(default = "default_trickplay_jpeg_quality")]
+    pub jpeg_quality: u32,
+    #[serde(default = "default_trickplay_max_concurrent")]
+    pub max_concurrent: usize,
+    #[serde(default = "default_trickplay_ffmpeg_threads")]
+    pub ffmpeg_threads: u32,
+    #[serde(default = "default_trickplay_filter_threads")]
+    pub filter_threads: u32,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    /// Hardware acceleration mode for trickplay sprite generation.
+    /// "none" = software decode (default). Other values map to ffmpeg's
+    /// `-hwaccel` flag: "nvenc" (or "nvidia", "cuda") → cuda, "vaapi" → vaapi,
+    /// "videotoolbox", "qsv" → qsv, "vulkan".
+    /// "qsv" → qsv, "vulkan". Validation at startup ensures the selected
+    /// hwaccel is available on this machine.
+    #[serde(default = "default_trickplay_hwaccel")]
+    pub hwaccel: String,
+    /// Device index for multi-GPU setups (default: 0). Only used when
+    /// hwaccel is not "none".
+    #[serde(default)]
+    pub hwaccel_device: u32,
 }
 
 impl Default for TrickplayConfig {
@@ -434,6 +461,13 @@ impl Default for TrickplayConfig {
             thumb_width: default_trickplay_thumb_width(),
             thumb_height: default_trickplay_thumb_height(),
             tile_columns: default_trickplay_tile_columns(),
+            jpeg_quality: default_trickplay_jpeg_quality(),
+            max_concurrent: default_trickplay_max_concurrent(),
+            ffmpeg_threads: default_trickplay_ffmpeg_threads(),
+            filter_threads: default_trickplay_filter_threads(),
+            enabled: default_true(),
+            hwaccel: default_trickplay_hwaccel(),
+            hwaccel_device: 0,
         }
     }
 }
@@ -456,6 +490,30 @@ const fn default_trickplay_thumb_height() -> u32 {
 
 const fn default_trickplay_tile_columns() -> u32 {
     10
+}
+
+const fn default_trickplay_jpeg_quality() -> u32 {
+    3
+}
+
+const fn default_trickplay_max_concurrent() -> usize {
+    2
+}
+
+const fn default_trickplay_ffmpeg_threads() -> u32 {
+    0
+}
+
+const fn default_trickplay_filter_threads() -> u32 {
+    0
+}
+
+const fn default_true() -> bool {
+    true
+}
+
+fn default_trickplay_hwaccel() -> String {
+    "none".into()
 }
 
 // ---------------------------------------------------------------------------
@@ -1020,6 +1078,72 @@ impl Config {
             self.trickplay.tile_columns = n;
         }
 
+        // ── trickplay v2 ──
+        if let Ok(val) = std::env::var("MARINER_TRICKPLAY__JPEG_QUALITY") {
+            let n: u32 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_TRICKPLAY__JPEG_QUALITY".into(),
+                value: val,
+                detail: "expected positive integer (2-31)".into(),
+            })?;
+            self.trickplay.jpeg_quality = n;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_TRICKPLAY__MAX_CONCURRENT") {
+            let n: usize = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_TRICKPLAY__MAX_CONCURRENT".into(),
+                value: val,
+                detail: "expected positive integer".into(),
+            })?;
+            if n == 0 {
+                return Err(ConfigError::InvalidEnvVar {
+                    key: "MARINER_TRICKPLAY__MAX_CONCURRENT".into(),
+                    value: n.to_string(),
+                    detail: "max_concurrent must be >= 1".into(),
+                });
+            }
+            self.trickplay.max_concurrent = n;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_TRICKPLAY__FFMPEG_THREADS") {
+            let n: u32 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_TRICKPLAY__FFMPEG_THREADS".into(),
+                value: val,
+                detail: "expected non-negative integer".into(),
+            })?;
+            self.trickplay.ffmpeg_threads = n;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_TRICKPLAY__FILTER_THREADS") {
+            let n: u32 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_TRICKPLAY__FILTER_THREADS".into(),
+                value: val,
+                detail: "expected non-negative integer".into(),
+            })?;
+            self.trickplay.filter_threads = n;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_TRICKPLAY__ENABLED") {
+            let b: bool = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_TRICKPLAY__ENABLED".into(),
+                value: val,
+                detail: "expected true or false".into(),
+            })?;
+            self.trickplay.enabled = b;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_TRICKPLAY__HWACCEL") {
+            self.trickplay.hwaccel = val;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_TRICKPLAY__HWACCEL_DEVICE") {
+            let n: u32 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_TRICKPLAY__HWACCEL_DEVICE".into(),
+                value: val,
+                detail: "expected non-negative integer".into(),
+            })?;
+            self.trickplay.hwaccel_device = n;
+        }
+
         // auth
         if let Ok(val) = std::env::var("MARINER_AUTH__SESSION_EXPIRY_HOURS") {
             let hours: u64 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
@@ -1107,6 +1231,13 @@ mod tests {
         "MARINER_TRICKPLAY__THUMB_WIDTH",
         "MARINER_TRICKPLAY__THUMB_HEIGHT",
         "MARINER_TRICKPLAY__TILE_COLUMNS",
+        "MARINER_TRICKPLAY__JPEG_QUALITY",
+        "MARINER_TRICKPLAY__MAX_CONCURRENT",
+        "MARINER_TRICKPLAY__FFMPEG_THREADS",
+        "MARINER_TRICKPLAY__FILTER_THREADS",
+        "MARINER_TRICKPLAY__ENABLED",
+        "MARINER_TRICKPLAY__HWACCEL",
+        "MARINER_TRICKPLAY__HWACCEL_DEVICE",
         "MARINER_AUTH__SESSION_EXPIRY_HOURS",
         "MARINER_OIDC__ISSUER_URL",
         "MARINER_OIDC__CLIENT_ID",
@@ -1517,6 +1648,62 @@ port = 8080
                 "MARINER_TRICKPLAY__TILE_COLUMNS should set trickplay.tile_columns"
             );
         });
+
+        with_env_var("MARINER_TRICKPLAY__JPEG_QUALITY", "5", || {
+            let config = Config::load(None).expect("load should succeed");
+            assert_eq!(
+                config.trickplay.jpeg_quality, 5,
+                "MARINER_TRICKPLAY__JPEG_QUALITY should set trickplay.jpeg_quality"
+            );
+        });
+
+        with_env_var("MARINER_TRICKPLAY__MAX_CONCURRENT", "4", || {
+            let config = Config::load(None).expect("load should succeed");
+            assert_eq!(
+                config.trickplay.max_concurrent, 4,
+                "MARINER_TRICKPLAY__MAX_CONCURRENT should set trickplay.max_concurrent"
+            );
+        });
+
+        with_env_var("MARINER_TRICKPLAY__FFMPEG_THREADS", "2", || {
+            let config = Config::load(None).expect("load should succeed");
+            assert_eq!(
+                config.trickplay.ffmpeg_threads, 2,
+                "MARINER_TRICKPLAY__FFMPEG_THREADS should set trickplay.ffmpeg_threads"
+            );
+        });
+
+        with_env_var("MARINER_TRICKPLAY__FILTER_THREADS", "2", || {
+            let config = Config::load(None).expect("load should succeed");
+            assert_eq!(
+                config.trickplay.filter_threads, 2,
+                "MARINER_TRICKPLAY__FILTER_THREADS should set trickplay.filter_threads"
+            );
+        });
+
+        with_env_var("MARINER_TRICKPLAY__ENABLED", "false", || {
+            let config = Config::load(None).expect("load should succeed");
+            assert!(
+                !config.trickplay.enabled,
+                "MARINER_TRICKPLAY__ENABLED should disable trickplay"
+            );
+        });
+
+        with_env_var("MARINER_TRICKPLAY__HWACCEL", "vaapi", || {
+            let config = Config::load(None).expect("load should succeed");
+            assert_eq!(
+                config.trickplay.hwaccel, "vaapi",
+                "MARINER_TRICKPLAY__HWACCEL should set trickplay.hwaccel"
+            );
+        });
+
+        with_env_var("MARINER_TRICKPLAY__HWACCEL_DEVICE", "1", || {
+            let config = Config::load(None).expect("load should succeed");
+            assert_eq!(
+                config.trickplay.hwaccel_device, 1,
+                "MARINER_TRICKPLAY__HWACCEL_DEVICE should set trickplay.hwaccel_device"
+            );
+        });
     }
 
     // ── 7. No explicit path and no default file → no error ──
@@ -1626,6 +1813,13 @@ interval_seconds = 10
 thumb_width = 320
 thumb_height = 180
 tile_columns = 10
+jpeg_quality = 5
+max_concurrent = 4
+ffmpeg_threads = 2
+filter_threads = 2
+enabled = false
+hwaccel = "nvenc"
+hwaccel_device = 1
 
 [auth]
 session_expiry_hours = 168
@@ -1763,6 +1957,34 @@ field_enrichers = [{ name = "wikipedia" }]
             assert_eq!(
                 config.trickplay.tile_columns, 10,
                 "trickplay.tile_columns should come from the [trickplay] section"
+            );
+            assert_eq!(
+                config.trickplay.jpeg_quality, 5,
+                "trickplay.jpeg_quality should come from the [trickplay] section"
+            );
+            assert_eq!(
+                config.trickplay.max_concurrent, 4,
+                "trickplay.max_concurrent should come from the [trickplay] section"
+            );
+            assert_eq!(
+                config.trickplay.ffmpeg_threads, 2,
+                "trickplay.ffmpeg_threads should come from the [trickplay] section"
+            );
+            assert_eq!(
+                config.trickplay.filter_threads, 2,
+                "trickplay.filter_threads should come from the [trickplay] section"
+            );
+            assert!(
+                !config.trickplay.enabled,
+                "trickplay.enabled should come from the [trickplay] section"
+            );
+            assert_eq!(
+                config.trickplay.hwaccel, "nvenc",
+                "trickplay.hwaccel should come from the [trickplay] section"
+            );
+            assert_eq!(
+                config.trickplay.hwaccel_device, 1,
+                "trickplay.hwaccel_device should come from the [trickplay] section"
             );
 
             // [auth] fields.

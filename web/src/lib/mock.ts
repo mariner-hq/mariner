@@ -37,9 +37,9 @@ function item(
 }
 
 export const mockLibraries: LibraryResponse[] = [
-  { id: "lib-movies", name: "Movies", type: "movie", path: "/mnt/media/movies", last_scan_at: now - 7_200, scan_status: "idle", item_count: 248, created_at: now, updated_at: now },
-  { id: "lib-tv", name: "TV Shows", type: "tv", path: "/mnt/media/tv", last_scan_at: now - 86_400, scan_status: "idle", item_count: 86, created_at: now, updated_at: now },
-  { id: "lib-music", name: "Music", type: "music", path: "/mnt/media/music", last_scan_at: null, scan_status: "idle", item_count: 132, created_at: now, updated_at: now },
+  { id: "lib-movies", name: "Movies", type: "movie", path: "/mnt/media/movies", last_scan_at: now - 7_200, scan_status: "idle", item_count: 248, trickplay_enabled: true, created_at: now, updated_at: now },
+  { id: "lib-tv", name: "TV Shows", type: "tv", path: "/mnt/media/tv", last_scan_at: now - 86_400, scan_status: "idle", item_count: 86, trickplay_enabled: true, created_at: now, updated_at: now },
+  { id: "lib-music", name: "Music", type: "music", path: "/mnt/media/music", last_scan_at: null, scan_status: "idle", item_count: 132, trickplay_enabled: true, created_at: now, updated_at: now },
 ];
 
 export const mockItems: ItemResponse[] = [

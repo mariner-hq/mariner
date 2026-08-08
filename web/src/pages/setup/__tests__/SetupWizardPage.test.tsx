@@ -226,11 +226,11 @@ describe("SetupWizardPage", () => {
       library_id: "lib-1",
       duration_secs: 12,
       scan: { files_inserted: 120, issues: [{ path: "/a.mkv", message: "unreadable" }] },
-      enrichment: { items_failed: 1 },
+      enrichment: { items_enriched: 119, items_failed: 1 },
     });
 
     expect(screen.getByText(strings.setup.phaseComplete)).toBeInTheDocument();
-    expect(screen.getByText(strings.setup.scanSummary(120))).toBeInTheDocument();
+    expect(screen.getByText(strings.setup.scanSummaryUnified(120, 119, 0, 0))).toBeInTheDocument();
     expect(screen.getByText(strings.setup.issuesSummary(1))).toBeInTheDocument();
     expect(screen.getByText(strings.setup.enrichFailuresSummary(1))).toBeInTheDocument();
 
@@ -240,7 +240,7 @@ describe("SetupWizardPage", () => {
     expect(navigateMock).toHaveBeenCalledWith({ to: "/" });
   });
 
-  it("shows Almost done instead of a dead 100% while the pipeline finishes trickplay", async () => {
+  it("shows the reading phase when probe completes and completes on scan.completed", async () => {
     mocks("libraries.detect_folders.get").mockResolvedValue(apiOk(DETECTED));
     mocks("libraries.list.post").mockResolvedValue(apiOk(LIBRARY));
     mocks("libraries.scan.post").mockResolvedValue(apiOk({ library_id: "lib-1" }));
@@ -252,17 +252,18 @@ describe("SetupWizardPage", () => {
     emitScan("scan.walk_progress", { library_id: "lib-1", files_found: 120 });
     emitScan("probe.batch_progress", { library_id: "lib-1", done: 120, total: 120 });
 
-    expect(screen.getByText(strings.setup.phaseAlmostDone)).toBeInTheDocument();
-    expect(screen.queryByText("100%")).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: strings.setup.continue })).not.toBeInTheDocument();
+    // Probe at 100% shows the reading phase line, not "Almost done".
+    expect(screen.getByText(strings.setup.phaseReading(120, 120))).toBeInTheDocument();
 
     emitScan("scan.completed", {
       library_id: "lib-1",
       duration_secs: 30,
       scan: { files_inserted: 120, issues: [] },
-      enrichment: { items_failed: 120 },
+      enrichment: { items_enriched: 0, items_failed: 120 },
     });
+    // After scan.completed with no trickplay, shows "Scan complete" + summary.
     expect(screen.getByText(strings.setup.phaseComplete)).toBeInTheDocument();
+    expect(screen.getByText(strings.setup.scanSummaryUnified(120, 0, 0, 0))).toBeInTheDocument();
     expect(screen.getByRole("button", { name: strings.setup.continue })).toBeInTheDocument();
   });
 
@@ -295,7 +296,6 @@ describe("SetupWizardPage", () => {
       enrichment: null,
     });
     expect(screen.getByText(strings.setup.phaseAlmostDone)).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: strings.setup.continue })).not.toBeInTheDocument();
 
     emitScan("scan.completed", {
       library_id: "lib-2",
@@ -304,7 +304,7 @@ describe("SetupWizardPage", () => {
       enrichment: null,
     });
     expect(screen.getByText(strings.setup.phaseComplete)).toBeInTheDocument();
-    expect(screen.getByText(strings.setup.scanSummary(142))).toBeInTheDocument();
+    expect(screen.getByText(strings.setup.scanSummaryUnified(142, 0, 0, 0))).toBeInTheDocument();
   });
 
   it("cancels the running scans", async () => {
@@ -320,5 +320,31 @@ describe("SetupWizardPage", () => {
     fireEvent.click(screen.getByRole("button", { name: strings.setup.cancelScan }));
 
     await waitFor(() => expect(mocks("libraries.scan.cancel.post")).toHaveBeenCalledWith("lib-1"));
+  });
+
+  it("auto-advances when cancel is clicked after scan completes", async () => {
+    mocks("libraries.detect_folders.get").mockResolvedValue(apiOk(DETECTED));
+    mocks("libraries.list.post").mockResolvedValue(apiOk(LIBRARY));
+    mocks("libraries.scan.post").mockResolvedValue(apiOk({ library_id: "lib-1" }));
+    mocks("libraries.scan.cancel.post").mockResolvedValue(apiOk(undefined));
+
+    view = renderWithProvider(<SetupWizardPage />);
+    await goToScan();
+
+    // Simulate the scan completing before the user clicks cancel.
+    emitScan("scan.completed", {
+      library_id: "lib-1",
+      duration_secs: 3,
+      scan: { issues: [], files_inserted: 10 },
+      trickplay_enqueued: 10,
+    });
+
+    // The Continue button should appear now — click it.
+    fireEvent.click(screen.getByRole("button", { name: strings.setup.continue }));
+
+    // Cancel should never be called.
+    expect(mocks("libraries.scan.cancel.post")).not.toHaveBeenCalled();
+    // The wizard advances to step 4 (profiles).
+    await waitFor(() => expect(screen.getByText(strings.setup.step(4, 4))).toBeTruthy());
   });
 });

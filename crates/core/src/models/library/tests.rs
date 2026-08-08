@@ -39,6 +39,7 @@ async fn insert_duplicate_name_is_rejected() {
             name: "Movies".to_owned(),
             r#type: LibraryType::Movie,
             path: "/media/other".to_owned(),
+            trickplay_enabled: true,
             created_at: test_support::now_secs(),
             updated_at: test_support::now_secs(),
         },

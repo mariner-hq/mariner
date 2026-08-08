@@ -1,4 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useRef } from "react";
 import { client } from "@/lib/client";
 import { homeKeys, libraryKeys } from "@/lib/query-keys";
 import { useQueryCacheData } from "@/hooks/use-query-cache";
@@ -21,6 +22,8 @@ export const SCAN_EVENT_NAMES = [
   "probe.batch_progress",
   "enrichment.progress",
   "scan.completed",
+  "trickplay.batch_progress",
+  "trickplay.generated",
 ] as const;
 
 export type ScanPhase = "idle" | "walk" | "probe" | "enrich" | "complete";
@@ -41,8 +44,20 @@ export interface ScanProgressState {
   issues?: number;
   /** Items that failed enrichment (complete phase). */
   enrichmentFailures?: number;
+  /** Filesystem paths of items that failed enrichment (complete phase). */
+  enrichmentFailedPaths?: string[];
   /** Files inserted by the walk — the "N items added" summary (complete phase). */
   itemsAdded?: number;
+  /** Items successfully enriched with metadata (complete phase). */
+  itemsEnriched?: number;
+  /** Items enqueued for background trickplay generation (scan.completed). */
+  trickplayQueued?: number;
+  /** Trickplay items done so far (generated + already_fresh). */
+  trickplayDone?: number;
+  /** Trickplay items total (from batch_progress). */
+  trickplayTotal?: number;
+  /** Trickplay items that failed generation. */
+  trickplayFailed?: number;
 }
 
 export const INITIAL_SCAN_STATE: ScanProgressState = { phase: "idle" };
@@ -75,15 +90,57 @@ export function scanReducer(state: ScanProgressState, payload: SsePayload): Scan
       };
     case "scan.completed": {
       const scan = payload.scan as { issues?: unknown[]; files_inserted?: number } | undefined;
-      const enrichment = payload.enrichment as { items_failed?: number } | undefined;
+      const enrichment = payload.enrichment as {
+        items_enriched?: number;
+        items_failed?: number;
+        failures?: { path?: string }[];
+      } | undefined;
       const issues = scan?.issues?.length;
+      const enrichmentFailedPaths = enrichment?.failures
+        ?.map((f) => f.path)
+        .filter((p): p is string => typeof p === "string");
       return {
         ...state,
         phase: "complete",
         durationSecs: num(payload.duration_secs),
         issues,
         enrichmentFailures: enrichment?.items_failed,
+        enrichmentFailedPaths:
+          enrichmentFailedPaths && enrichmentFailedPaths.length > 0
+            ? enrichmentFailedPaths
+            : undefined,
         itemsAdded: num(scan?.files_inserted),
+        itemsEnriched: num(enrichment?.items_enriched),
+        trickplayQueued: num(payload.trickplay_enqueued),
+      };
+    }
+    case "trickplay.batch_progress":
+      return {
+        ...state,
+        trickplayDone: num(payload.done),
+        // The server's `total` is a live computation (processed + queued),
+        // not a fixed batch size — it can shrink as already-fresh items
+        // are processed faster than new ones. Use the largest seen so far
+        // so the progress bar never regresses.
+        trickplayTotal: Math.max(
+          state.trickplayTotal ?? 0,
+          state.trickplayQueued ?? 0,
+          num(payload.total) ?? 0,
+        ),
+        trickplayFailed: num(payload.failed),
+      };
+    case "trickplay.generated": {
+      // Per-item generation succeeded — bump the done counter by 1.
+      // Use the queued total as the ceiling (fixed at scan completion time,
+      // never fluctuates like the live batch_progress total).
+      const current = state.trickplayDone ?? 0;
+      const ceiling = Math.max(
+        state.trickplayTotal ?? 0,
+        state.trickplayQueued ?? 0,
+      );
+      return {
+        ...state,
+        trickplayDone: Math.min(current + 1, ceiling || current + 1),
       };
     }
     default:
@@ -94,12 +151,17 @@ export function scanReducer(state: ScanProgressState, payload: SsePayload): Scan
 /** Live scan progress for one library; `undefined` until the first event. */
 export function useScanProgress(libraryId: string): ScanProgressState | undefined {
   const queryClient = useQueryClient();
+  // Persist the last non-idle state across React Query cache GC — the cache
+  // expires after 5 min, but trickplay runs in background for longer.
+  const lastKnown = useRef<ScanProgressState>(INITIAL_SCAN_STATE);
 
   useSseEvents(SCAN_EVENT_NAMES, (payload) => {
     if (payload.library_id !== libraryId) return;
+    const next = scanReducer(lastKnown.current, payload);
+    lastKnown.current = next;
     queryClient.setQueryData<ScanProgressState>(
       libraryKeys.scanProgress(libraryId),
-      (current) => scanReducer(current ?? INITIAL_SCAN_STATE, payload),
+      next,
     );
     if (payload.event === "scan.completed") {
       // Item counts / last_scan_at changed — refresh the library surfaces.
@@ -109,7 +171,8 @@ export function useScanProgress(libraryId: string): ScanProgressState | undefine
     }
   });
 
-  return useQueryCacheData<ScanProgressState>(libraryKeys.scanProgress(libraryId));
+  return useQueryCacheData<ScanProgressState>(libraryKeys.scanProgress(libraryId))
+    ?? (lastKnown.current.phase !== "idle" ? lastKnown.current : undefined);
 }
 
 /** The aggregate phase widens the pipeline phases with a UI-only state: a mix
@@ -167,16 +230,23 @@ export function aggregateScanProgress(states: readonly ScanProgressState[]): Agg
     enrichTotal: sumValues(states, (state) => state.enrichTotal),
     enrichFailed: sumValues(states, (state) => state.enrichFailed),
     itemsAdded: sumValues(states, (state) => state.itemsAdded),
+    itemsEnriched: sumValues(states, (state) => state.itemsEnriched),
     issues: sumValues(states, (state) => state.issues),
     enrichmentFailures: sumValues(states, (state) => state.enrichmentFailures),
+    trickplayQueued: sumValues(states, (state) => state.trickplayQueued),
+    trickplayDone: sumValues(states, (state) => state.trickplayDone),
+    trickplayTotal: sumValues(states, (state) => state.trickplayTotal),
+    trickplayFailed: sumValues(states, (state) => state.trickplayFailed),
+    enrichmentFailedPaths: (() => {
+      const paths = states.flatMap((state) => state.enrichmentFailedPaths ?? []);
+      return paths.length > 0 ? paths : undefined;
+    })(),
   };
 }
 
-/** Whether the measured phases (probe/enrich) are done but the pipeline hasn't
- *  emitted `scan.completed` — the remaining work (e.g. trickplay sprite
- *  generation, MAR-044) publishes no progress events, so the UI must not claim
- *  100% while it is still running.
- */
+/** Whether the measured phases (probe/enrich) are done but the pipeline
+ *  hasn't emitted `scan.completed` — the UI shows "Almost done…" until
+ *  the final event arrives. */
 export function isScanMeasurementComplete(state: {
   phase: string;
   probeDone?: number;
@@ -205,16 +275,21 @@ export function useScansProgress(
   libraryIds: readonly string[],
 ): Partial<Record<string, ScanProgressState>> {
   const queryClient = useQueryClient();
+  // Persist the last known state per library across cache GC.
+  const lastKnown = useRef<Map<string, ScanProgressState>>(new Map());
 
   useSseEvents(SCAN_EVENT_NAMES, (payload) => {
     const libraryId = payload.library_id;
     if (typeof libraryId !== "string" || !libraryIds.includes(libraryId)) return;
-    queryClient.setQueryData<ScanProgressState>(libraryKeys.scanProgress(libraryId), (current) =>
-      scanReducer(current ?? INITIAL_SCAN_STATE, payload),
+    const prev = lastKnown.current.get(libraryId) ?? INITIAL_SCAN_STATE;
+    const next = scanReducer(prev, payload);
+    lastKnown.current.set(libraryId, next);
+    queryClient.setQueryData<ScanProgressState>(
+      libraryKeys.scanProgress(libraryId),
+      next,
     );
     queryClient.setQueryData<Record<string, ScanProgressState>>(libraryKeys.scansProgress, (current) => {
-      const previous = current?.[libraryId] ?? INITIAL_SCAN_STATE;
-      return { ...(current ?? {}), [libraryId]: scanReducer(previous, payload) };
+      return { ...(current ?? {}), [libraryId]: next };
     });
     // Each SSE event writes to both the per-library key (so single-library
     // consumers like the admin card stay in sync with a wizard-driven scan)
@@ -228,7 +303,16 @@ export function useScansProgress(
     }
   });
 
-  return useQueryCacheData<Record<string, ScanProgressState>>(libraryKeys.scansProgress) ?? {};
+  const cached = useQueryCacheData<Record<string, ScanProgressState>>(libraryKeys.scansProgress) ?? {};
+  // Merge the ref's last-known states as a floor — when the query cache GCs
+  // an entry after 5 min, the ref preserves the completed state so the UI
+  // never regresses to "idle".
+  for (const [id, state] of lastKnown.current) {
+    if (!(id in cached) && state.phase !== "idle") {
+      cached[id] = state;
+    }
+  }
+  return cached;
 }
 
 /** Start a scan pipeline for a library (admin only). */

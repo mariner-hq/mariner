@@ -20,6 +20,7 @@ async fn insert_test_library(pool: &SqlitePool) -> Library {
             name: format!("test_lib_person_{}", t),
             r#type: LibraryType::Movie,
             path: String::new(),
+            trickplay_enabled: true,
             created_at: t,
             updated_at: t,
         },

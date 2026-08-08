@@ -1,7 +1,8 @@
 import { AlertCircle, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
-import { isScanMeasurementComplete, type AggregateScanProgress } from "@/hooks/use-scan";
+import { Tooltip } from "@/components/ui/tooltip";
+import { type AggregateScanProgress } from "@/hooks/use-scan";
 import { strings } from "@/lib/strings";
 
 /**
@@ -25,39 +26,47 @@ export function ScanStep({
   onContinue: () => void;
 }) {
   const { phase } = state;
-  const complete = phase === "complete";
-  // Probe/enrichment may drain to 100% while the pipeline still runs (e.g.
-  // trickplay sprite generation publishes no events) — don't claim "done"
-  // until scan.completed arrives; show "Almost done…" instead.
-  const measurementComplete = !complete && isScanMeasurementComplete(state);
+  const trickplayActive =
+    (state.trickplayQueued ?? 0) > 0 &&
+    (state.trickplayDone ?? 0) < (state.trickplayTotal ?? state.trickplayQueued ?? 0);
+  const complete = phase === "complete" && !trickplayActive;
+  const ready = phase === "complete" || phase === "probe" || phase === "enrich" || phase === "finishing";
   const probeTotal = state.probeTotal ?? 0;
   const enrichTotal = state.enrichTotal ?? 0;
+  const trickplayTotal = state.trickplayTotal ?? state.trickplayQueued ?? 0;
+
+  // Per-stage percentage — restarts at zero for each pipeline phase.
   const percent = complete
     ? 100
-    : phase === "probe" && probeTotal > 0
-      ? Math.round(((state.probeDone ?? 0) / probeTotal) * 100)
-      : phase === "enrich" && enrichTotal > 0
-        ? Math.round(((state.enrichDone ?? 0) / enrichTotal) * 100)
-        : 0;
-  // The walk has no denominator — an animated sweep instead of a measured fill.
-  const indeterminate =
-    !complete && (phase === "idle" || phase === "walk" || phase === "finishing" || measurementComplete);
+    : trickplayActive && trickplayTotal > 0
+      ? Math.round(((state.trickplayDone ?? 0) / trickplayTotal) * 100)
+      : phase === "probe" && probeTotal > 0
+        ? Math.round(((state.probeDone ?? 0) / probeTotal) * 100)
+        : phase === "enrich" && enrichTotal > 0
+          ? Math.round(((state.enrichDone ?? 0) / enrichTotal) * 100)
+          : 0;
 
-  const phaseLine =
-    phase === "complete"
-      ? strings.setup.phaseComplete
-      : phase === "finishing" || measurementComplete
-        ? strings.setup.phaseAlmostDone
-        : phase === "walk"
-          ? strings.setup.phaseFinding(state.filesFound ?? 0)
-          : phase === "probe"
-            ? strings.setup.phaseReading(state.probeDone ?? 0, probeTotal)
-            : phase === "enrich"
-              ? strings.setup.phaseFetching(state.enrichDone ?? 0, enrichTotal)
+  // Walk has no denominator — animated sweep.
+  const indeterminate = !complete && (phase === "idle" || phase === "walk");
+
+  // Same title throughout; description changes per stage.
+  const phaseLine = complete
+    ? strings.setup.phaseComplete
+    : trickplayActive
+      ? strings.setup.trickplayGenerating(state.trickplayDone ?? 0, trickplayTotal)
+      : phase === "walk"
+        ? strings.setup.phaseFinding(state.filesFound ?? 0)
+        : phase === "probe"
+          ? strings.setup.phaseReading(state.probeDone ?? 0, probeTotal)
+          : phase === "enrich"
+            ? strings.setup.phaseFetching(state.enrichDone ?? 0, enrichTotal)
+            : phase === "finishing"
+              ? strings.setup.phaseAlmostDone
               : strings.setup.phasePreparing;
 
   const issues = state.issues ?? 0;
   const enrichFailures = state.enrichmentFailures ?? 0;
+  const enrichFailedPaths = state.enrichmentFailedPaths;
   const hasFailures = issues > 0 || enrichFailures > 0 || startFailures.length > 0;
 
   return (
@@ -72,7 +81,18 @@ export function ScanStep({
       </div>
       <Progress value={percent} indeterminate={indeterminate} className="h-2" />
 
-      {complete && <p className="text-sm text-on-surface">{strings.setup.scanSummary(state.itemsAdded ?? 0)}</p>}
+      {/* Live summary — updates with every event, visible from the first count. */}
+      <p className="flex items-center gap-2 text-sm text-on-surface">
+        <span className="h-2 w-2 rounded-full bg-accent-sea-glass" />
+        {strings.setup.scanSummaryUnified(
+          /* Items count: prefer scan.completed, then enrichment total, then walk count. */
+          state.itemsAdded ?? state.enrichTotal ?? state.filesFound ?? state.trickplayQueued ?? 0,
+          state.itemsEnriched ?? state.enrichDone ?? 0,
+          /* During trickplay: show actual done count. When finished: show final total. */
+          trickplayActive ? (state.trickplayDone ?? 0) : (state.trickplayTotal ?? state.trickplayQueued ?? 0),
+          state.trickplayTotal ?? state.trickplayQueued ?? 0,
+        )}
+      </p>
 
       {hasFailures && (
         <ul className="space-y-1.5 rounded-lg border border-outline-variant/30 bg-surface-container px-4 py-3 text-sm text-on-surface-variant">
@@ -85,7 +105,28 @@ export function ScanStep({
           {enrichFailures > 0 && (
             <li className="flex items-center gap-2">
               <AlertCircle className="h-4 w-4 shrink-0 text-error" aria-hidden="true" />
-              {strings.setup.enrichFailuresSummary(enrichFailures)}
+              <Tooltip
+                content={
+                  enrichFailedPaths && enrichFailedPaths.length > 0 ? (
+                    <ul className="list-disc pl-4">
+                      {enrichFailedPaths.map((p) => (
+                        <li key={p} className="text-xs">
+                          {p.split("/").pop() ?? p}
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    strings.setup.enrichFailuresSummary(enrichFailures)
+                  )
+                }
+              >
+                <span className="underline decoration-dotted underline-offset-2">
+                  {strings.setup.enrichFailuresSummary(enrichFailures)}
+                </span>
+              </Tooltip>
+              <span className="text-xs text-on-surface-variant/60">
+                {strings.setup.enrichFailuresHint}
+              </span>
             </li>
           )}
           {startFailures.map((message) => (
@@ -97,10 +138,19 @@ export function ScanStep({
         </ul>
       )}
 
-      {complete ? (
-        <Button variant="accent" className="w-full" onClick={onContinue}>
-          {strings.setup.continue}
-        </Button>
+      {ready ? (
+        <>
+          {!complete && (
+            <p className="text-sm text-on-surface-variant">
+              {trickplayActive
+                ? strings.setup.trickplayContinues
+                : strings.setup.enrichmentContinues}
+            </p>
+          )}
+          <Button variant="accent" className="w-full" onClick={onContinue}>
+            {strings.setup.continue}
+          </Button>
+        </>
       ) : (
         <Button variant="ghost" className="w-full" onClick={onCancel} disabled={cancelling}>
           {cancelling ? strings.setup.cancellingScan : strings.setup.cancelScan}

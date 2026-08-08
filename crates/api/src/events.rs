@@ -9,7 +9,7 @@
 use async_trait::async_trait;
 use mariner_core::events::{
     BulkEnrichmentProgress, DomainEvent, EventSubscriber, ItemMetadataUpdated, LibraryScanned,
-    ProbeBatchProgress, StreamStarted,
+    ProbeBatchProgress, StreamStarted, TrickplayBatchProgress, TrickplayFailed, TrickplayGenerated,
 };
 
 /// Logs every domain event with structured, event-specific fields.
@@ -61,6 +61,32 @@ impl EventSubscriber for LoggingSubscriber {
         }
         if let Some(e) = event.as_any().downcast_ref::<ProbeBatchProgress>() {
             log_probe_progress(e);
+            return;
+        }
+        if let Some(e) = event.as_any().downcast_ref::<TrickplayGenerated>() {
+            tracing::info!(
+                event = TrickplayGenerated::EVENT_NAME,
+                item_id = %e.item_id,
+                library_id = %e.library_id,
+                frame_count = e.frame_count,
+                elapsed_ms = e.elapsed_ms,
+                hwaccel = e.hwaccel_used,
+                "trickplay sprite generated"
+            );
+            return;
+        }
+        if let Some(e) = event.as_any().downcast_ref::<TrickplayFailed>() {
+            tracing::warn!(
+                event = TrickplayFailed::EVENT_NAME,
+                item_id = %e.item_id,
+                library_id = %e.library_id,
+                reason = %e.reason,
+                "trickplay sprite generation failed"
+            );
+            return;
+        }
+        if let Some(e) = event.as_any().downcast_ref::<TrickplayBatchProgress>() {
+            log_trickplay_batch_progress(e);
             return;
         }
         tracing::info!(event = event.event_name(), ?event, "domain event");
@@ -141,6 +167,33 @@ fn log_probe_progress(e: &ProbeBatchProgress) {
             already_fresh = e.already_fresh,
             failed = e.failed,
             "probe progress"
+        );
+    }
+}
+
+/// Log trickplay batch progress: debug ticks, info on the final tick.
+fn log_trickplay_batch_progress(e: &TrickplayBatchProgress) {
+    if e.done >= e.total {
+        tracing::info!(
+            event = TrickplayBatchProgress::EVENT_NAME,
+            library_id = %e.library_id,
+            done = e.done,
+            total = e.total,
+            generated = e.generated,
+            already_fresh = e.already_fresh,
+            failed = e.failed,
+            "trickplay batch finished"
+        );
+    } else {
+        tracing::debug!(
+            event = TrickplayBatchProgress::EVENT_NAME,
+            library_id = %e.library_id,
+            done = e.done,
+            total = e.total,
+            generated = e.generated,
+            already_fresh = e.already_fresh,
+            failed = e.failed,
+            "trickplay progress"
         );
     }
 }
@@ -426,5 +479,84 @@ mod tests {
         let out = cap.output();
         assert!(out.contains("domain event"), "missing generic log: {out}");
         assert!(out.contains("mystery.event"), "missing event name: {out}");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn trickplay_generated_logs_structured_fields() {
+        let cap = Capture::install(tracing::Level::INFO);
+        bus_with_logging_subscriber()
+            .publish(&TrickplayGenerated {
+                item_id: ItemId::parse_str("11111111-1111-4111-8111-111111111111").unwrap(),
+                library_id: LibraryId::parse_str("22222222-2222-4222-8222-222222222222").unwrap(),
+                frame_count: 120,
+                elapsed_ms: 3400,
+                hwaccel_used: false,
+            })
+            .await;
+
+        let out = cap.output();
+        assert!(
+            out.contains("trickplay sprite generated"),
+            "missing log: {out}"
+        );
+        assert!(
+            out.contains("item_id=11111111-1111-4111-8111-111111111111"),
+            "missing item id: {out}"
+        );
+        assert!(
+            out.contains("library_id=22222222-2222-4222-8222-222222222222"),
+            "missing library id: {out}"
+        );
+        assert!(
+            out.contains("frame_count=120"),
+            "missing frame_count: {out}"
+        );
+        assert!(out.contains("elapsed_ms=3400"), "missing elapsed_ms: {out}");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn trickplay_failed_logs_at_warn() {
+        let cap = Capture::install(tracing::Level::WARN);
+        bus_with_logging_subscriber()
+            .publish(&TrickplayFailed {
+                item_id: ItemId::parse_str("11111111-1111-4111-8111-111111111111").unwrap(),
+                library_id: LibraryId::parse_str("22222222-2222-4222-8222-222222222222").unwrap(),
+                reason: "ffmpeg exited with code 1".to_owned(),
+            })
+            .await;
+
+        let out = cap.output();
+        assert!(
+            out.contains("trickplay sprite generation failed"),
+            "missing log: {out}"
+        );
+        assert!(out.contains("WARN"), "should log at warn: {out}");
+        assert!(
+            out.contains("ffmpeg exited with code 1"),
+            "missing reason: {out}"
+        );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn trickplay_batch_progress_final_tick_logs_at_info() {
+        let cap = Capture::install(tracing::Level::INFO);
+        bus_with_logging_subscriber()
+            .publish(&TrickplayBatchProgress {
+                library_id: LibraryId::parse_str("55555555-5555-4555-8555-555555555555").unwrap(),
+                done: 10,
+                total: 10,
+                generated: 9,
+                already_fresh: 0,
+                failed: 1,
+            })
+            .await;
+
+        let out = cap.output();
+        assert!(
+            out.contains("trickplay batch finished"),
+            "missing final log: {out}"
+        );
+        assert!(out.contains("generated=9"), "missing generated: {out}");
+        assert!(out.contains("failed=1"), "missing failed: {out}");
     }
 }

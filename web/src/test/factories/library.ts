@@ -10,6 +10,7 @@ const defaults: LibraryResponse = {
   last_scan_at: null,
   scan_status: "idle",
   item_count: 0,
+  trickplay_enabled: true,
   created_at: 0,
   updated_at: 0,
 };
