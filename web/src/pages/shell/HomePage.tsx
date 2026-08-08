@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { usePresence } from "@/hooks/use-activity";
 import { useContinueWatching, useFavorites, useLatestAdditions, useProgressMap } from "@/hooks/use-items";
 import { useCurrentUser } from "@/hooks/use-auth";
+import { useLibraries } from "@/hooks/use-libraries";
 import { strings } from "@/lib/strings";
 
 /** Persisted "tour already seen" flag — the tour is first-visit only. */
@@ -32,6 +33,7 @@ export function HomePage() {
   const { data: presence = [] } = usePresence();
   const { data: progress = {} } = useProgressMap();
   const { data: favorites = [] } = useFavorites();
+  const { data: libraries = [], isLoading: librariesLoading } = useLibraries();
   const navigate = useNavigate();
   const [showTour, setShowTour] = useState(() => !readTourDone());
   const name = user?.display_name ?? user?.username ?? strings.shell.fallbackName;
@@ -49,22 +51,38 @@ export function HomePage() {
     setShowTour(false);
   }
 
-  // The empty state must only appear once the query resolved — while loading
+  // The empty state must only appear once queries resolved — while loading
   // (or on a failed fetch) `latestAdditions` is `[]` and an admin would
   // otherwise see the "Add your first library" CTA on a server that already
   // has content (or a flaky network), potentially starting a duplicate setup.
-  if (!additionsLoading && !additionsError && latestAdditions.length === 0) {
-    // P3.2: the empty state's action differs by role — the admin sets up the
-    // first library (→ setup wizard), a standard user has nothing to do.
+  const queriesLoading = additionsLoading || librariesLoading;
+  const queriesFailed = additionsError;
+
+  if (!queriesLoading && !queriesFailed && latestAdditions.length === 0) {
+    // P3.2: role-aware empty state. Two distinct cases:
+    //   (a) No libraries at all → admin can create the first.
+    //   (b) Libraries exist but have no items yet → scan them (or wait).
     const isAdmin = user?.is_admin === true;
+    const hasLibraries = libraries.length > 0;
+
     return (
       <EmptyState
-        title={strings.home.emptyTitle}
-        body={isAdmin ? strings.home.emptyBody : strings.home.emptyAskOwner}
+        title={hasLibraries ? strings.home.emptyTitle : strings.home.emptyTitle}
+        body={
+          hasLibraries
+            ? strings.home.emptyNoItems
+            : isAdmin
+              ? strings.home.emptyBody
+              : strings.home.emptyAskOwner
+        }
         action={
-          isAdmin ? (
+          isAdmin && !hasLibraries ? (
             <Button variant="accent" onClick={() => void navigate({ to: "/setup" })}>
               {strings.home.emptyAction}
+            </Button>
+          ) : isAdmin ? (
+            <Button variant="accent" onClick={() => void navigate({ to: "/admin/libraries" })}>
+              {strings.home.emptyGoToLibraries}
             </Button>
           ) : undefined
         }

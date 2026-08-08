@@ -86,10 +86,10 @@ function emitScan(name: string, payload: Record<string, unknown>): void {
 }
 
 describe("SetupWizardPage", () => {
-  it("renders the first-run setup wizard with its welcome step", () => {
+  it("renders the first-run setup wizard with its welcome step", async () => {
     mocks("libraries.detect_folders.get").mockResolvedValue(apiOk([]));
     view = renderWithProvider(<SetupWizardPage />);
-    expect(screen.getByRole("heading", { name: strings.setup.getStarted })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: strings.setup.getStarted })).toBeInTheDocument();
     expect(screen.getByText(strings.setup.brand)).toBeInTheDocument();
   });
 
@@ -99,14 +99,14 @@ describe("SetupWizardPage", () => {
     mocks("libraries.detect_folders.get").mockResolvedValue(apiOk([]));
 
     view = renderWithProvider(<SetupWizardPage />);
-    expect(screen.getByRole("heading", { name: strings.setup.getStarted })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: strings.setup.getStarted })).toBeInTheDocument();
   });
 
-  it("skips the wizard and goes home (P15.1)", () => {
+  it("skips the wizard and goes home (P15.1)", async () => {
     mocks("libraries.detect_folders.get").mockResolvedValue(apiOk([]));
 
     view = renderWithProvider(<SetupWizardPage />);
-    fireEvent.click(screen.getByRole("button", { name: strings.setup.skipForNow }));
+    fireEvent.click(await screen.findByRole("button", { name: strings.setup.skipForNow }));
 
     expect(navigateMock).toHaveBeenCalledWith({ to: "/" });
   });

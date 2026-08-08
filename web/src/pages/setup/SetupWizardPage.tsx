@@ -96,6 +96,10 @@ export function SetupWizardPage() {
   // could not start counts as finished so the step can't hang on it.
   const byId = useScansProgress(scanIds);
 
+  // Loading state: hold null while queries resolve — prevents the wizard
+  // chrome from flashing for a frame before the redirect kicks in.
+  if (sessionLoading || librariesLoading) return null;
+
   // Everything below this gate is presentation — all hooks ran above. The
   // gate mirrors the redirect effect (non-admin, or first run already done).
   if ((currentUser && !currentUser.is_admin) || (libraries.length > 0 && step === 1)) return null;
