@@ -97,7 +97,16 @@ impl Gateway {
         for mp in match_providers {
             self.pace(mp.name()).await;
 
-            let results = mp.search(&parsed.title, library_type).await;
+            // Include the year in the search query when available — this
+            // dramatically improves disambiguation for common titles and
+            // helps providers like TMDb rank the right result first.
+            let query = if let Some(year) = parsed.year {
+                format!("{} {}", parsed.title, year)
+            } else {
+                parsed.title.clone()
+            };
+
+            let results = mp.search(&query, library_type).await;
 
             match results {
                 Ok(results) if !results.is_empty() => {

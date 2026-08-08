@@ -6,7 +6,7 @@
 export const strings = {
   brand: {
     name: "Mariner",
-    tagline: "Media Server",
+    tagline: "Your media. Your server. Your rules, forever.",
     footer: "© Mariner Media Server. Community Funded.",
     footerDocs: "Documentation",
     footerPrivacy: "Privacy Policy",

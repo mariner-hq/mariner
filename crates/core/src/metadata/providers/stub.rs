@@ -190,7 +190,13 @@ impl StubProvider {
 
         self.details
             .iter()
-            .filter(|m| m.title.to_lowercase().contains(&query_lower))
+            .filter(|m| {
+                let title_lower = m.title.to_lowercase();
+                // Match if either string contains the other — title-only
+                // queries match stored records (e.g. "example_title" ⊂ "Example Title"),
+                // and year-augmented queries match too (e.g. "Example Title" ⊂ "Example Title 2010").
+                title_lower.contains(&query_lower) || query_lower.contains(&title_lower)
+            })
             .map(|m| ProviderSearchResult {
                 // Clone: `m` is a shared reference into `self.details` (Vec<ProviderMetadata>),
                 // so we need owned String/ProviderMediaType values for the returned struct.
