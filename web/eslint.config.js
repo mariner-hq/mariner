@@ -66,4 +66,14 @@ export default tseslint.config(
       "@typescript-eslint/no-unnecessary-condition": "off",
     },
   },
+  {
+    // Test files use initialData (swap insurance, ADR-047) — data is always
+    // defined at runtime but TypeScript types it as TData | undefined. The
+    // ?? guards are intentional padding against the API swap, not dead code.
+    files: ["src/**/__tests__/**"],
+    rules: {
+      "@typescript-eslint/no-unnecessary-condition": "off",
+      "@typescript-eslint/no-non-null-assertion": "off",
+    },
+  },
 );
