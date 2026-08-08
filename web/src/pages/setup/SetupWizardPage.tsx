@@ -217,17 +217,7 @@ export function SetupWizardPage() {
             <MarinerLogo size={28} aria-hidden="true" />
             {strings.setup.brand}
           </span>
-          <div className="flex flex-col items-end gap-1">
-            <span className="text-label-md text-on-surface-variant">{strings.setup.step(step, TOTAL_STEPS)}</span>
-            {/* P15.1: the wizard is skippable to the app at any step. */}
-            <button
-              type="button"
-              onClick={() => void navigate({ to: "/" })}
-              className="text-label-md text-on-surface-variant/70 transition-colors hover:text-on-surface"
-            >
-              {strings.setup.skipForNow}
-            </button>
-          </div>
+          <span className="text-label-md text-on-surface-variant">{strings.setup.step(step, TOTAL_STEPS)}</span>
         </div>
 
         <div className="mt-4 flex gap-1.5">
@@ -273,6 +263,15 @@ export function SetupWizardPage() {
         )}
 
         {step === 4 && <ProfilesStep onFinish={() => { /* setup-complete hook reserved for MAR-091 */ }} />}
+
+        {/* P15.1: the wizard is skippable to the app at any step. */}
+        <button
+          type="button"
+          onClick={() => void navigate({ to: "/" })}
+          className="mt-6 w-full text-center text-label-md text-on-surface-variant/60 transition-colors hover:text-on-surface-variant"
+        >
+          {strings.setup.skipForNow}
+        </button>
       </div>
     </div>
   );
