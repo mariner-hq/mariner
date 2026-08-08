@@ -428,6 +428,7 @@ mod tests {
             &NewLibrary {
                 name: "test-lib".into(),
                 r#type: LibraryType::Movie,
+                path: String::new(),
                 created_at: 1,
                 updated_at: 1,
             },
@@ -664,6 +665,7 @@ mod tests {
             &NewLibrary {
                 name: "transcode-lib".into(),
                 r#type: LibraryType::Movie,
+                path: String::new(),
                 created_at: 1,
                 updated_at: 1,
             },
@@ -757,6 +759,7 @@ mod tests {
             &NewLibrary {
                 name: "ts-lib".into(),
                 r#type: LibraryType::Movie,
+                path: String::new(),
                 created_at: 1,
                 updated_at: 1,
             },
@@ -844,6 +847,7 @@ mod tests {
             &NewLibrary {
                 name: "ht-lib".into(),
                 r#type: LibraryType::Movie,
+                path: String::new(),
                 created_at: 1,
                 updated_at: 1,
             },

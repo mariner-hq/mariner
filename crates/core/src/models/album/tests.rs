@@ -181,6 +181,7 @@ async fn delete_album_with_linked_media_items_fails() {
         &crate::models::NewLibrary {
             name: "Music".to_owned(),
             r#type: crate::models::LibraryType::Music,
+            path: String::new(),
             created_at: t,
             updated_at: t,
         },

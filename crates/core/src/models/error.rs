@@ -7,6 +7,11 @@ pub enum ModelError {
     #[error("library not found: {0}")]
     LibraryNotFound(String),
 
+    /// A library with the given name already exists (unique constraint on
+    /// `libraries.name`). Carries the offending name for the 409 message.
+    #[error("a library named '{0}' already exists")]
+    DuplicateLibrary(String),
+
     /// A media item with the given identifier was not found.
     #[error("media item not found: {0}")]
     MediaItemNotFound(String),

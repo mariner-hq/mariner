@@ -8,7 +8,7 @@ license.workspace = true
 # Enable this feature when depending on mariner-core from test code in another
 # crate (e.g. the API crate's dev-dependencies). Makes `test_support` available
 # and pulls in the sqlx features needed for in-memory migration setup.
-test-utils = ["sqlx/migrate", "sqlx/macros"]
+test-utils = ["dep:tempfile", "sqlx/migrate", "sqlx/macros"]
 
 [dependencies]
 argon2 = { version = "0.5", features = ["std"] }
@@ -22,7 +22,9 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sqlx = { workspace = true, features = ["json"] }
 quick-xml = { version = "0.41", features = ["serialize"] }
+tempfile = { version = "3", optional = true }
 thiserror = "2"
+futures-util = { version = "0.3", default-features = false }
 tokio = { version = "1", default-features = false, features = ["time", "macros", "process", "sync"] }
 tracing = "0.1"
 toml = "0.8"
@@ -31,6 +33,6 @@ uuid = { version = "1", features = ["v4", "v7"] }
 [dev-dependencies]
 sqlx = { workspace = true, features = ["migrate", "macros"] }
 tempfile = "3"
-tokio = { version = "1", features = ["rt", "macros"] }
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros"] }
 wiremock = "0.6"
 filetime = "0.2"

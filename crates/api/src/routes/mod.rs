@@ -27,6 +27,7 @@ pub mod overrides;
 pub mod pagination;
 pub mod people;
 pub mod playback;
+pub mod scan;
 pub mod search;
 pub mod share;
 pub mod shows;
@@ -54,6 +55,7 @@ pub fn router() -> Router<crate::AppState> {
         .merge(health::router())
         .merge(openapi::router())
         .merge(libraries::router())
+        .merge(scan::router())
         .merge(items::router())
         .merge(genres::router())
         .merge(people::router())

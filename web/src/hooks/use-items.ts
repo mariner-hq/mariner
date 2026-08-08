@@ -1,6 +1,14 @@
 import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { getItem, itemsForLibrary, mockContinueWatching, mockItems, mockLibraries, mockProgress } from "@/lib/mock";
+import {
+  getItem,
+  itemsForLibrary,
+  mockItems,
+  mockLibraries,
+  mockProgress,
+} from "@/lib/mock";
+import { assertOk } from "@/lib/api";
+import { client } from "@/lib/client";
 import { homeKeys, itemKeys, libraryKeys } from "@/lib/query-keys";
 import type { MediaFilter, MediaType, SortMode } from "@/lib/constants";
 
@@ -58,28 +66,43 @@ function searchItems(query: string, filter: MediaFilter) {
 }
 
 export function useFavorites() {
-  const favorites = useMemo(() => mockItems.filter((entry) => entry.favorited), []);
   return useQuery({
     queryKey: itemKeys.favorites,
-    queryFn: async () => favorites,
-    initialData: favorites,
+    queryFn: async () => assertOk(await client.favorites.list.get({})).items,
   });
 }
 
 export function useContinueWatching() {
   return useQuery({
     queryKey: itemKeys.continueWatching,
-    queryFn: async () => mockContinueWatching,
-    initialData: mockContinueWatching,
+    queryFn: async () => assertOk(await client.playback.continue_watching.get()),
   });
 }
 
-/** Home rows: the full fixture set as "latest additions". */
+/**
+ * Home "Recently added" row (MAR-101): real items from the first three
+ * libraries via `?sort=added`, merged by recency. There is no global
+ * "recently added" endpoint; per-library pages are the honest v1 source
+ * (smart home-row ordering is MAR-054).
+ */
 export function useLatestAdditions() {
   return useQuery({
     queryKey: homeKeys.latestAdditions,
-    queryFn: async () => mockItems,
-    initialData: mockItems,
+    queryFn: async () => {
+      const libraries = assertOk(await client.libraries.list.get());
+      const perLibrary = await Promise.all(
+        libraries.slice(0, 3).map(async (library) => {
+          const page = assertOk(
+            await client.libraries.items.get(library.id, { sort: "added", limit: 8 }),
+          );
+          return page.items;
+        }),
+      );
+      return perLibrary
+        .flat()
+        .sort((a, b) => (b.updated_at ?? 0) - (a.updated_at ?? 0))
+        .slice(0, 20);
+    },
   });
 }
 

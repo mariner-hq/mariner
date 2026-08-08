@@ -266,6 +266,7 @@ mod tests {
             &NewLibrary {
                 name: "TV".to_owned(),
                 r#type: LibraryType::Tv,
+                path: String::new(),
                 created_at: t,
                 updated_at: t,
             },

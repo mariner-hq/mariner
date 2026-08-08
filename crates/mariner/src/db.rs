@@ -203,6 +203,7 @@ mod tests {
             &models::NewLibrary {
                 name: "Movies".to_owned(),
                 r#type: models::LibraryType::Movie,
+                path: String::new(),
                 created_at: t,
                 updated_at: t,
             },
@@ -308,6 +309,7 @@ mod tests {
             &models::NewLibrary {
                 name: "TV Shows".to_owned(),
                 r#type: models::LibraryType::Tv,
+                path: String::new(),
                 created_at: t,
                 updated_at: t,
             },

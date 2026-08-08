@@ -1519,3 +1519,52 @@ When two approaches provide comparable correctness and maintainability,
 choose the simpler one.
 
 The ADRs are guardrails, not a substitute for engineering judgment.
+
+## ADR-065: Library on-ramp — scan orchestration and the setup wizard
+
+The first-run path (MAR-101) makes the library on-ramp real: libraries
+carry a root `path`, scans run as an in-process orchestrated pipeline
+with live progress events, and the setup wizard / admin pages consume the
+real endpoints.
+
+Decisions:
+
+- **Library rows own their scan lifecycle.** `libraries` gained `path`
+  (`''` = unset), `scan_status` (`idle`/`scanning` — persisted so the UI
+  survives SSE reconnects) and `last_scan_at` (null = never scanned). A
+  library with `item_count > 0` has a locked path: `PUT /libraries/{id}`
+  rejects path changes with 409 (moving is MAR-072).
+- **Scanning is an in-process pipeline, not a cron.**
+  `ScanOrchestratorService` (core) runs walk → probe → enrichment →
+  trickplay in a spawned task guarded by a per-library in-process
+  registry; cancellation is cooperative (`Arc<AtomicBool>` checked at
+  phase boundaries and inside the enrichment loop). Progress is
+  published as domain events (`scan.started` / `scan.walk_progress` /
+  `probe.batch_progress` / `enrichment.progress` / `scan.completed`),
+  each serialized with an `event` field and streamed by the existing
+  SSE endpoint. Enrichment is optional: with no metadata providers
+  configured, the pipeline skips it and the UI shows the walk-only
+  result.
+- **First boot imports `config.libraries`.** Declared paths become
+  library rows and are scanned once at startup (existing rows matched
+  by path are skipped), closing the pre-existing config hole.
+- **Per-library recency.** There is no global recently-added endpoint;
+  `GET /libraries/{id}/items?sort=added` (created_at desc) is the
+  honest v1 source for the home row, merged client-side across the
+  first few libraries.
+- **One SSE integration point feeds the UI** (ADR-046). Scan hooks
+  reduce events into per-library progress in the query cache;
+  `useScansProgress` aggregates several libraries into one state for
+  the wizard's single bar. The wizard's steps 2–3 are real: folders →
+  `POST /libraries` per folder (name = directory name) →
+  `POST /libraries/{id}/scan` per created library; failures surface
+  inline per folder; the simulated ticker is deleted.
+- **Admin pages are real.** `/admin/libraries` is a card grid (P11.1)
+  with live scan progress, delete confirmation (metadata-only warning),
+  and the add/edit form (P11.2) with the path-lock mirror and the
+  detect-folders helper.
+
+Rationale: the plan rejected fake progress and fake CRUD — every value
+shown maps to a real endpoint or SSE event. Multi-root libraries, scan
+schedules (MAR-067), and path migration (MAR-072) are explicitly
+deferred.

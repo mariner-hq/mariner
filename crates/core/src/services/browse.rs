@@ -78,6 +78,7 @@ impl BrowseService {
         library_id: LibraryId,
         offset: i64,
         limit: i64,
+        sort: media_item::LibraryItemSort,
         restriction: Option<&ContentRestriction>,
     ) -> Result<PaginatedItemsResult, ServiceError> {
         // Verify the library exists first (404 for a bad id, not an empty list).
@@ -90,6 +91,7 @@ impl BrowseService {
                 library_id,
                 offset,
                 limit,
+                sort,
             },
             restriction,
         )

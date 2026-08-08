@@ -155,6 +155,14 @@ export const client = {
     },
   },
   libraries: {
+    deleteById: {
+      delete: (id: string) =>
+        api.DELETE("/api/v1/libraries/{id}", { params: { path: { id } } }),
+    },
+    detect_folders: {
+      get: () =>
+        api.GET("/api/v1/libraries/detect-folders", {}),
+    },
     getById: {
       get: (id: string) =>
         api.GET("/api/v1/libraries/{id}", { params: { path: { id } } }),
@@ -166,6 +174,20 @@ export const client = {
     list: {
       get: () =>
         api.GET("/api/v1/libraries", {}),
+      post: (body: components["schemas"]["CreateLibraryRequest"]) =>
+        api.POST("/api/v1/libraries", { body }),
+    },
+    scan: {
+      post: (id: string) =>
+        api.POST("/api/v1/libraries/{id}/scan", { params: { path: { id } } }),
+      cancel: {
+        post: (id: string) =>
+          api.POST("/api/v1/libraries/{id}/scan/cancel", { params: { path: { id } } }),
+      },
+    },
+    update: {
+      put: (id: string, body: components["schemas"]["UpdateLibraryRequest"]) =>
+        api.PUT("/api/v1/libraries/{id}", { params: { path: { id } }, body }),
     },
   },
   metadata: {

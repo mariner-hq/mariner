@@ -214,6 +214,7 @@ async fn ensure_library(pool: &SqlitePool, target: &LibraryTarget) -> Result<Lib
             let new_lib = NewLibrary {
                 name: target.name.clone(),
                 r#type: target.lib_type,
+                path: target.root.to_string_lossy().into_owned(),
                 created_at: now,
                 updated_at: now,
             };
@@ -1021,6 +1022,7 @@ mod tests {
             &mariner_core::models::NewLibrary {
                 name: "Bench Test".to_owned(),
                 r#type: LibraryType::Movie,
+                path: String::new(),
                 created_at: t,
                 updated_at: t,
             },
@@ -1052,6 +1054,7 @@ mod tests {
             &mariner_core::models::NewLibrary {
                 name: "Incremental Test".to_owned(),
                 r#type: LibraryType::Movie,
+                path: String::new(),
                 created_at: t,
                 updated_at: t,
             },
@@ -1086,6 +1089,7 @@ mod tests {
             &mariner_core::models::NewLibrary {
                 name: "Empty".to_owned(),
                 r#type: LibraryType::Movie,
+                path: String::new(),
                 created_at: t,
                 updated_at: t,
             },

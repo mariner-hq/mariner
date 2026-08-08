@@ -21,7 +21,13 @@
 //! context; the async I/O there is purely sequential (single bench thread) and
 //! does not contend with other tasks.
 
+mod orchestrator;
 mod service;
 mod walker;
 
+pub use orchestrator::{ConfigImportReport, ScanOrchestratorError, ScanOrchestratorService};
 pub use service::{ScanError, ScanIssue, ScanReport, ScannerService};
+
+// The extension rules belong to the walker; the folder-probe (MAR-101) and
+// other crate-internal consumers reuse them instead of duplicating the lists.
+pub(crate) use walker::matching_extensions;

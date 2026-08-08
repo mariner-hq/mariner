@@ -1,12 +1,29 @@
-//! Library service — library list/detail with item counts (ADR-022).
+//! Library service — library CRUD, list/detail with item counts, and media
+//! folder detection for onboarding (ADR-022, ADR-027).
 
 use crate::domain::LibraryId;
 use crate::models::library;
 use crate::models::media_item;
-use crate::models::Library;
+use crate::models::{Library, LibraryType, NewLibrary};
 use crate::parental::ContentRestriction;
+use crate::scanner::matching_extensions;
 use crate::services::ServiceError;
 use sqlx::SqlitePool;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+/// A media folder discovered on the server filesystem during setup (MAR-101).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DetectedFolder {
+    /// Absolute path of the folder.
+    pub path: String,
+    /// Guessed library type from the folder name (Movie/Tv/Music/Other).
+    pub r#type: LibraryType,
+    /// Sum of sizes of files matching the type's extensions (bytes).
+    pub size_bytes: i64,
+    /// Number of files matching the type's extensions (capped).
+    pub item_count: i64,
+}
 
 /// A library paired with the number of media items it contains.
 #[derive(Debug, Clone)]
@@ -17,17 +34,29 @@ pub struct LibraryWithCount {
     pub item_count: i64,
 }
 
-/// Library capability: list all libraries and fetch a single library,
-/// each with its item count.
+/// Cache of the folder probe — probing walks large trees, so it only runs
+/// once per TTL window.
+struct DetectedFoldersCache {
+    at: i64,
+    folders: Vec<DetectedFolder>,
+}
+
+/// Library capability: list, fetch, create, update and delete libraries,
+/// each with its item count, plus media-folder detection for onboarding
+/// (ADR-027).
 #[derive(Clone)]
 pub struct LibraryService {
     pool: SqlitePool,
+    detect_cache: Arc<std::sync::Mutex<Option<DetectedFoldersCache>>>,
 }
 
 impl LibraryService {
     /// Create a library service backed by the given pool.
     pub fn new(pool: SqlitePool) -> Self {
-        Self { pool }
+        Self {
+            pool,
+            detect_cache: Arc::new(std::sync::Mutex::new(None)),
+        }
     }
 
     /// Return all libraries ordered by name, each with its item count.
@@ -57,5 +86,635 @@ impl LibraryService {
             library,
             item_count,
         })
+    }
+
+    /// Create a library.
+    ///
+    /// The path must be non-empty and an existing directory — validating at
+    /// form time means a typo surfaces immediately, not as a scan failure
+    /// later (the scanner re-validates at scan time for defense in depth).
+    pub async fn create(
+        &self,
+        name: String,
+        r#type: LibraryType,
+        path: String,
+    ) -> Result<LibraryWithCount, ServiceError> {
+        let path = path.trim().to_owned();
+        validate_library_path(&path)?;
+
+        let now = crate::util::now_secs()?;
+        let library = library::insert(
+            &self.pool,
+            &NewLibrary {
+                name,
+                r#type,
+                path,
+                created_at: now,
+                updated_at: now,
+            },
+        )
+        .await?;
+
+        Ok(LibraryWithCount {
+            library,
+            item_count: 0,
+        })
+    }
+
+    /// Update a library's name, type and/or path.
+    ///
+    /// Fields not provided keep their current values. The **path-lock rule**
+    /// (P11.2): a path may be set or changed only when the current path is
+    /// unset (pre-1.0 backfill) or the library has no items — otherwise 409,
+    /// pointing at the planned move/migrate feature (MAR-072).
+    pub async fn update(
+        &self,
+        id: LibraryId,
+        name: Option<String>,
+        r#type: Option<LibraryType>,
+        path: Option<String>,
+    ) -> Result<LibraryWithCount, ServiceError> {
+        let current = self.get_by_id(id.clone(), None).await?;
+
+        let new_path = match path {
+            Some(p) => {
+                let p = p.trim().to_owned();
+                if p.is_empty() {
+                    return Err(ServiceError::LibraryPathInvalid {
+                        path: p,
+                        reason: "path is required".into(),
+                    });
+                }
+                validate_library_path(&p)?;
+                if current.library.path != p
+                    && !current.library.path.is_empty()
+                    && current.item_count > 0
+                {
+                    return Err(ServiceError::LibraryPathLocked {
+                        item_count: current.item_count,
+                    });
+                }
+                Some(p)
+            }
+            None => None,
+        };
+
+        let library = library::update(
+            &self.pool,
+            &library::UpdateLibrary {
+                id,
+                name: name.unwrap_or(current.library.name),
+                r#type: r#type.unwrap_or(current.library.r#type),
+                path: new_path,
+            },
+        )
+        .await?;
+
+        Ok(LibraryWithCount {
+            item_count: current.item_count,
+            library,
+        })
+    }
+
+    /// Delete a library and all of its database rows (metadata pointers only —
+    /// media files on disk are never touched, per P11.1). See
+    /// `library::delete_cascade` for the FK-order transaction.
+    pub async fn delete(&self, id: LibraryId) -> Result<(), ServiceError> {
+        // 404 before touching anything if the library does not exist.
+        let _ = library::find_by_id(&self.pool, id.clone()).await?;
+        library::delete_cascade(&self.pool, id).await?;
+        Ok(())
+    }
+
+    /// Probe common media folders on the server for the setup/onboarding UI
+    /// (P11.2 "Detect folders").
+    ///
+    /// The probe walks at most two directory levels per candidate and caps the
+    /// file count, so it stays bounded even on large trees; results are cached
+    /// for five minutes. A folder is included even when no matching files are
+    /// found yet — an empty-but-plausible folder is still a useful suggestion.
+    pub async fn detect_folders(&self) -> Result<Vec<DetectedFolder>, ServiceError> {
+        const CACHE_TTL_SECS: i64 = 300;
+
+        {
+            let cache = self.detect_cache.lock().unwrap_or_else(|p| p.into_inner());
+            if let Some(cached) = cache.as_ref() {
+                if crate::util::now_secs().is_ok_and(|now| now - cached.at < CACHE_TTL_SECS) {
+                    return Ok(cached.folders.clone());
+                }
+            }
+        }
+
+        let folders = probe_media_folders(&candidate_media_roots()).await?;
+        let now = crate::util::now_secs()?;
+        *self.detect_cache.lock().unwrap_or_else(|p| p.into_inner()) = Some(DetectedFoldersCache {
+            at: now,
+            folders: folders.clone(),
+        });
+        Ok(folders)
+    }
+}
+
+/// Validate a library root path: non-empty and an existing directory.
+fn validate_library_path(path: &str) -> Result<(), ServiceError> {
+    if path.is_empty() {
+        return Err(ServiceError::LibraryPathInvalid {
+            path: path.to_owned(),
+            reason: "path is required".into(),
+        });
+    }
+    let path_buf = PathBuf::from(path);
+    if !path_buf.is_dir() {
+        let reason = if path_buf.exists() {
+            "not a directory".to_owned()
+        } else {
+            "does not exist".to_owned()
+        };
+        return Err(ServiceError::LibraryPathInvalid {
+            path: path.to_owned(),
+            reason,
+        });
+    }
+    Ok(())
+}
+
+/// Maximum number of files counted per candidate folder by the probe.
+const PROBE_FILE_CAP: i64 = 10_000;
+/// Maximum directory depth walked per candidate folder (root counts as 0).
+const PROBE_MAX_DEPTH: usize = 2;
+
+/// Guess the library type from a folder name (P11.2 — the user can correct
+/// the guess in the form; it never drives metadata providers directly).
+/// Also used by the startup config import (MAR-101).
+pub fn guess_library_type(dir_name: &str) -> LibraryType {
+    let lower = dir_name.to_lowercase();
+    if lower.contains("movie") || lower.contains("film") {
+        LibraryType::Movie
+    } else if lower.contains("tv") || lower.contains("series") || lower.contains("show") {
+        LibraryType::Tv
+    } else if lower.contains("music") || lower.contains("audio") {
+        LibraryType::Music
+    } else {
+        LibraryType::Other
+    }
+}
+
+/// Candidate roots to probe for media folders. Only the ones that exist on
+/// disk contribute; missing roots are skipped by the read_dir failure path.
+fn candidate_media_roots() -> Vec<PathBuf> {
+    let mut roots = vec![
+        PathBuf::from("/media"),
+        PathBuf::from("/mnt"),
+        PathBuf::from("/srv/media"),
+    ];
+    if let Ok(home) = std::env::var("HOME") {
+        roots.extend([
+            PathBuf::from(&home).join("Videos"),
+            PathBuf::from(&home).join("Movies"),
+            PathBuf::from(&home).join("Media"),
+        ]);
+    }
+    roots
+}
+
+/// Walk a folder (bounded depth + file cap) counting files matching the given
+/// extensions and summing their sizes. Returns (count, size_bytes).
+async fn count_matching_files(dir: &Path, extensions: &[&str]) -> (i64, i64) {
+    let mut count = 0i64;
+    let mut size = 0i64;
+    let mut stack = vec![(dir.to_path_buf(), 0usize)];
+
+    while let Some((current, depth)) = stack.pop() {
+        if depth > PROBE_MAX_DEPTH || count >= PROBE_FILE_CAP {
+            continue;
+        }
+        let mut entries = match tokio::fs::read_dir(&current).await {
+            Ok(entries) => entries,
+            // Unreadable directory — count nothing, do not abort the probe.
+            Err(_) => continue,
+        };
+        while let Ok(Some(entry)) = entries.next_entry().await {
+            if count >= PROBE_FILE_CAP {
+                break;
+            }
+            // Hidden files/directories are skipped, matching the scanner.
+            if entry.file_name().to_string_lossy().starts_with('.') {
+                continue;
+            }
+            let file_type = match entry.file_type().await {
+                Ok(ft) => ft,
+                Err(_) => continue,
+            };
+            if file_type.is_dir() {
+                stack.push((entry.path(), depth + 1));
+            } else if file_type.is_file() {
+                let path = entry.path();
+                let matches = path
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .is_some_and(|e| extensions.contains(&e.to_lowercase().as_str()));
+                if matches {
+                    count += 1;
+                    if let Ok(metadata) = entry.metadata().await {
+                        size += metadata.len() as i64;
+                    }
+                }
+            }
+        }
+    }
+
+    (count, size)
+}
+
+/// Probe the given roots for media folders (MAR-101).
+///
+/// One level of subdirectories under each existing root is classified; folders
+/// are returned sorted by size, largest first. Tests pass temp dirs directly;
+/// the service uses [`candidate_media_roots`].
+async fn probe_media_folders(roots: &[PathBuf]) -> Result<Vec<DetectedFolder>, ServiceError> {
+    let mut folders = Vec::new();
+
+    for root in roots {
+        let mut entries = match tokio::fs::read_dir(root).await {
+            Ok(entries) => entries,
+            // Missing/unreadable root — skip.
+            Err(_) => continue,
+        };
+        while let Ok(Some(entry)) = entries.next_entry().await {
+            if entry.file_name().to_string_lossy().starts_with('.') {
+                continue;
+            }
+            let file_type = match entry.file_type().await {
+                Ok(ft) => ft,
+                Err(_) => continue,
+            };
+            if !file_type.is_dir() {
+                continue;
+            }
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().to_string();
+            let r#type = guess_library_type(&name);
+            let extensions = matching_extensions(r#type);
+            let (item_count, size_bytes) = count_matching_files(&path, extensions).await;
+            folders.push(DetectedFolder {
+                path: path.to_string_lossy().into_owned(),
+                r#type,
+                size_bytes,
+                item_count,
+            });
+        }
+    }
+
+    folders.sort_by_key(|b| std::cmp::Reverse(b.size_bytes));
+    Ok(folders)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::{ModelError, NewMediaItem};
+    use crate::test_support;
+    use std::fs;
+
+    fn now() -> i64 {
+        test_support::now_secs()
+    }
+
+    /// Seed a media item into a library so the path-lock rule engages.
+    async fn seed_item(pool: &SqlitePool, library_id: &LibraryId) {
+        let t = now();
+        media_item::insert(
+            pool,
+            &NewMediaItem::builder()
+                .library_id(library_id.clone())
+                .path("/media/items/movie.mkv".to_owned())
+                .size(1_000_000)
+                .mtime(t)
+                .season_id(None)
+                .episode_number(None)
+                .album_id(None)
+                .track_number(None)
+                .created_at(t)
+                .updated_at(t)
+                .build()
+                .expect("valid NewMediaItem"),
+        )
+        .await
+        .expect("seed item");
+    }
+
+    #[tokio::test]
+    async fn create_requires_an_existing_directory() {
+        let pool = test_support::test_pool().await;
+        let svc = LibraryService::new(pool);
+
+        let err = svc
+            .create(
+                "Movies".into(),
+                LibraryType::Movie,
+                "/nonexistent/path".into(),
+            )
+            .await
+            .expect_err("missing path should be rejected");
+        assert!(
+            matches!(&err, ServiceError::LibraryPathInvalid { reason, .. } if reason == "does not exist"),
+            "got: {err}"
+        );
+
+        let err = svc
+            .create("Movies".into(), LibraryType::Movie, String::new())
+            .await
+            .expect_err("empty path should be rejected");
+        assert!(
+            matches!(&err, ServiceError::LibraryPathInvalid { reason, .. } if reason == "path is required"),
+            "got: {err}"
+        );
+
+        let dir = tempfile::tempdir().expect("temp dir");
+        let created = svc
+            .create(
+                "Movies".into(),
+                LibraryType::Movie,
+                dir.path().to_string_lossy().into_owned(),
+            )
+            .await
+            .expect("valid directory should create");
+        assert_eq!(created.library.name, "Movies");
+        assert_eq!(created.library.path, dir.path().to_string_lossy());
+        assert_eq!(created.item_count, 0);
+        assert_eq!(created.library.last_scan_at, None);
+    }
+
+    #[tokio::test]
+    async fn create_rejects_duplicate_names() {
+        let pool = test_support::test_pool().await;
+        let svc = LibraryService::new(pool);
+        let dir = tempfile::tempdir().expect("temp dir");
+
+        svc.create(
+            "Movies".into(),
+            LibraryType::Movie,
+            dir.path().to_string_lossy().into_owned(),
+        )
+        .await
+        .expect("first create");
+
+        let err = svc
+            .create(
+                "Movies".into(),
+                LibraryType::Movie,
+                dir.path().to_string_lossy().into_owned(),
+            )
+            .await
+            .expect_err("duplicate name");
+        assert!(
+            matches!(&err, ServiceError::Repository(ModelError::DuplicateLibrary(name)) if name == "Movies"),
+            "got: {err}"
+        );
+    }
+
+    #[tokio::test]
+    async fn update_changes_name_type_and_keeps_path_when_absent() {
+        let pool = test_support::test_pool().await;
+        let svc = LibraryService::new(pool);
+        let dir = tempfile::tempdir().expect("temp dir");
+        let created = svc
+            .create(
+                "Movies".into(),
+                LibraryType::Movie,
+                dir.path().to_string_lossy().into_owned(),
+            )
+            .await
+            .expect("create");
+
+        let updated = svc
+            .update(
+                created.library.id.clone(),
+                Some("Films".into()),
+                Some(LibraryType::Tv),
+                None,
+            )
+            .await
+            .expect("update");
+        assert_eq!(updated.library.name, "Films");
+        assert_eq!(updated.library.r#type, LibraryType::Tv);
+        assert_eq!(updated.library.path, created.library.path);
+    }
+
+    #[tokio::test]
+    async fn update_path_is_locked_once_items_exist() {
+        let pool = test_support::test_pool().await;
+        let svc = LibraryService::new(pool.clone());
+        let dir = tempfile::tempdir().expect("temp dir");
+        let created = svc
+            .create(
+                "Movies".into(),
+                LibraryType::Movie,
+                dir.path().to_string_lossy().into_owned(),
+            )
+            .await
+            .expect("create");
+        seed_item(&pool, &created.library.id).await;
+
+        let other = tempfile::tempdir().expect("other temp dir");
+        let err = svc
+            .update(
+                created.library.id.clone(),
+                None,
+                None,
+                Some(other.path().to_string_lossy().into_owned()),
+            )
+            .await
+            .expect_err("path must be locked");
+        assert!(
+            matches!(&err, ServiceError::LibraryPathLocked { item_count: 1 }),
+            "got: {err}"
+        );
+    }
+
+    #[tokio::test]
+    async fn update_path_allows_backfill_when_current_path_is_empty() {
+        let pool = test_support::test_pool().await;
+        let svc = LibraryService::new(pool.clone());
+
+        // Pre-1.0 style row: empty path, but items already present.
+        let lib = crate::models::library::insert(
+            &pool,
+            &crate::models::NewLibrary {
+                name: "Legacy".into(),
+                r#type: LibraryType::Movie,
+                path: String::new(),
+                created_at: now(),
+                updated_at: now(),
+            },
+        )
+        .await
+        .expect("insert legacy library");
+        seed_item(&pool, &lib.id).await;
+
+        let dir = tempfile::tempdir().expect("temp dir");
+        let updated = svc
+            .update(
+                lib.id,
+                None,
+                None,
+                Some(dir.path().to_string_lossy().into_owned()),
+            )
+            .await
+            .expect("backfill path is allowed");
+        assert_eq!(updated.library.path, dir.path().to_string_lossy());
+    }
+
+    #[tokio::test]
+    async fn update_missing_library_returns_not_found() {
+        let pool = test_support::test_pool().await;
+        let svc = LibraryService::new(pool);
+
+        let err = svc
+            .update(LibraryId::new(), None, None, None)
+            .await
+            .expect_err("missing library");
+        assert!(matches!(
+            &err,
+            ServiceError::Repository(ModelError::LibraryNotFound(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn delete_removes_library_and_its_items() {
+        let pool = test_support::test_pool().await;
+        let svc = LibraryService::new(pool.clone());
+        let dir = tempfile::tempdir().expect("temp dir");
+        let created = svc
+            .create(
+                "Movies".into(),
+                LibraryType::Movie,
+                dir.path().to_string_lossy().into_owned(),
+            )
+            .await
+            .expect("create");
+        seed_item(&pool, &created.library.id).await;
+
+        svc.delete(created.library.id.clone())
+            .await
+            .expect("delete");
+
+        let err = svc
+            .get_by_id(created.library.id.clone(), None)
+            .await
+            .expect_err("library gone");
+        assert!(matches!(
+            &err,
+            ServiceError::Repository(ModelError::LibraryNotFound(_))
+        ));
+
+        let items: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM media_items")
+            .fetch_one(&pool)
+            .await
+            .expect("count");
+        assert_eq!(items.0, 0, "items must be deleted with the library");
+    }
+
+    #[tokio::test]
+    async fn delete_missing_library_returns_not_found() {
+        let pool = test_support::test_pool().await;
+        let svc = LibraryService::new(pool);
+
+        let err = svc
+            .delete(LibraryId::new())
+            .await
+            .expect_err("missing library");
+        assert!(matches!(
+            &err,
+            ServiceError::Repository(ModelError::LibraryNotFound(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn media_file_on_disk_is_untouched_by_delete() {
+        let pool = test_support::test_pool().await;
+        let svc = LibraryService::new(pool);
+        let dir = tempfile::tempdir().expect("temp dir");
+        let media_file = dir.path().join("movie.mkv");
+        fs::write(&media_file, b"content").expect("write media file");
+
+        let created = svc
+            .create(
+                "Movies".into(),
+                LibraryType::Movie,
+                dir.path().to_string_lossy().into_owned(),
+            )
+            .await
+            .expect("create");
+        svc.delete(created.library.id).await.expect("delete");
+
+        assert!(media_file.exists(), "media files are never deleted");
+    }
+
+    // ── Folder detection (MAR-101) ───────────────────────────────────────────
+
+    #[test]
+    fn guess_library_type_from_folder_name() {
+        assert_eq!(guess_library_type("Movies"), LibraryType::Movie);
+        assert_eq!(guess_library_type("films"), LibraryType::Movie);
+        assert_eq!(guess_library_type("TV Shows"), LibraryType::Tv);
+        assert_eq!(guess_library_type("series"), LibraryType::Tv);
+        assert_eq!(guess_library_type("Music"), LibraryType::Music);
+        assert_eq!(guess_library_type("Home Videos"), LibraryType::Other);
+    }
+
+    #[tokio::test]
+    async fn count_matching_files_respects_extensions_and_depth() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        fs::create_dir(dir.path().join("nested")).expect("create nested");
+        fs::create_dir(dir.path().join("nested/deep")).expect("create deep");
+        fs::create_dir(dir.path().join(".hidden")).expect("create hidden");
+        fs::write(dir.path().join("a.mp4"), b"x").expect("write");
+        fs::write(dir.path().join("b.mp3"), b"x").expect("write"); // not a video
+        fs::write(dir.path().join("nested/c.mkv"), b"x").expect("write");
+        fs::write(dir.path().join("nested/deep/d.mkv"), b"x").expect("write");
+        fs::write(dir.path().join(".hidden/e.mp4"), b"x").expect("write"); // hidden → skipped
+
+        let extensions = matching_extensions(LibraryType::Movie);
+        let (count, size) = count_matching_files(dir.path(), extensions).await;
+
+        // a.mp4 + nested/c.mkv + nested/deep/d.mkv = 3; b.mp3 and hidden skipped.
+        assert_eq!(count, 3, "only video extensions within depth 2 count");
+        assert_eq!(size, 3, "each file is one byte");
+    }
+
+    #[tokio::test]
+    async fn probe_media_folders_detects_and_sorts_by_size() {
+        let root = tempfile::tempdir().expect("temp dir");
+        let movies = root.path().join("Movies");
+        let music = root.path().join("Music");
+        fs::create_dir(&movies).expect("create movies");
+        fs::create_dir(&music).expect("create music");
+        fs::write(movies.join("big.mkv"), vec![0u8; 100]).expect("write");
+        fs::write(music.join("track.flac"), vec![0u8; 10]).expect("write");
+        // A file directly under the root is not a folder — skipped.
+        fs::write(root.path().join("loose.mp4"), b"x").expect("write");
+
+        let folders = probe_media_folders(&[root.path().to_path_buf()])
+            .await
+            .expect("probe");
+
+        assert_eq!(folders.len(), 2);
+        assert_eq!(folders[0].path, movies.to_string_lossy(), "largest first");
+        assert_eq!(folders[0].r#type, LibraryType::Movie);
+        assert_eq!(folders[0].item_count, 1);
+        assert_eq!(folders[0].size_bytes, 100);
+        assert_eq!(folders[1].r#type, LibraryType::Music);
+        assert_eq!(folders[1].item_count, 1);
+        assert_eq!(folders[1].size_bytes, 10);
+    }
+
+    #[tokio::test]
+    async fn probe_media_folders_skips_missing_roots() {
+        let missing = PathBuf::from("/nonexistent/mariner-probe-root");
+        let folders = probe_media_folders(&[missing])
+            .await
+            .expect("probe with missing root");
+        assert!(folders.is_empty());
     }
 }

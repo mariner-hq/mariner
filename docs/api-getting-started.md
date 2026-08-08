@@ -143,6 +143,65 @@ file. All requests include the session cookie after login.
 
 ### 3.1 List your libraries
 
+On a fresh server the list is empty — a library must exist before items
+can be scanned in. The first-run flow: detect candidate folders, create a
+library per folder, then start a scan.
+
+```http
+GET /api/v1/libraries/detect-folders
+Cookie: mariner_session=<token>
+```
+
+→ `200 OK` (admin only) — media folders found on the server filesystem
+with a guessed type, total size, and matching-file count:
+
+```json
+[
+  {
+    "path": "/media/movies",
+    "type": "movie",
+    "size_bytes": 2400000000000,
+    "item_count": 142
+  }
+]
+```
+
+Create a library for one of them (name is unique; the path must exist and
+be a directory, otherwise `422 unprocessable_entity`):
+
+```http
+POST /api/v1/libraries
+Content-Type: application/json
+Cookie: mariner_session=<token>
+
+{
+  "name": "Movies",
+  "type": "movie",
+  "path": "/media/movies"
+}
+```
+
+→ `201 Created` with the `LibraryResponse`. Duplicate names return `409
+conflict`.
+
+Start the scan pipeline (walk → probe → enrichment → trickplay) — it runs
+in the background and returns immediately:
+
+```http
+POST /api/v1/libraries/a1b2c3d4-0000-7000-8000-000000000001/scan
+Cookie: mariner_session=<token>
+```
+
+→ `202 Accepted` with `{ "library_id": "..." }`. Progress streams over
+`GET /api/v1/events` (SSE) as `scan.started`, `scan.walk_progress`,
+`probe.batch_progress`, `enrichment.progress`, `scan.completed` — the
+`event:` field routes the message, and each payload embeds its own
+`event` name plus the `library_id`. `POST /libraries/{id}/scan/cancel`
+requests a cooperative stop. A second start while one is running returns
+`409 conflict`.
+
+Now the list is populated:
+
 ```http
 GET /api/v1/libraries
 Cookie: mariner_session=<token>
@@ -156,12 +215,18 @@ Cookie: mariner_session=<token>
     "id": "a1b2c3d4-0000-7000-8000-000000000001",
     "name": "Movies",
     "type": "movie",
+    "path": "/media/movies",
+    "scan_status": "idle",
+    "last_scan_at": 1722556800,
     "item_count": 42,
     "created_at": 1722556800,
     "updated_at": 1722556800
   }
 ]
 ```
+
+`scan_status` is `"idle"` or `"scanning"` (persisted, so it survives SSE
+reconnects); `last_scan_at` is null until the first completed scan.
 
 ### 3.2 Browse items in a library
 
@@ -172,7 +237,13 @@ Cookie: mariner_session=<token>
 
 → `200 OK` with a `PaginatedItemsResponse`. Each item includes merged
 metadata (provider values + any manual overrides), genres, cast, crew,
-and a `favorited` boolean:
+and a `favorited` boolean.
+
+The `sort` query parameter accepts `recent` (default), `title`, `year`,
+and `added` — `added` orders by insertion (`created_at` descending) and is
+the per-library source for a "recently added" row (`?sort=added&limit=8`);
+no global recently-added endpoint exists yet, so clients merge a few
+libraries themselves.
 
 ```json
 {

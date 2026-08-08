@@ -18,6 +18,7 @@ async fn seed_media_item(pool: &sqlx::SqlitePool) -> (ItemId, i64) {
         &NewLibrary {
             name: "Movies".to_owned(),
             r#type: LibraryType::Movie,
+            path: String::new(),
             created_at: t,
             updated_at: t,
         },
@@ -59,6 +60,7 @@ async fn insert_and_find_metadata_by_media_item_id() {
         &NewLibrary {
             name: "Movies".to_owned(),
             r#type: LibraryType::Movie,
+            path: String::new(),
             created_at: t,
             updated_at: t,
         },

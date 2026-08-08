@@ -28,7 +28,7 @@ export function HomePage() {
   // `?? []` guards: mock hooks always provide initialData today; these defaults
   // are the swap insurance (ADR-047) so no row crashes on undefined data.
   const { data: continueWatching = [] } = useContinueWatching();
-  const { data: latestAdditions = [] } = useLatestAdditions();
+  const { data: latestAdditions = [], isLoading: additionsLoading, isError: additionsError } = useLatestAdditions();
   const { data: presence = [] } = usePresence();
   const { data: progress = {} } = useProgressMap();
   const { data: favorites = [] } = useFavorites();
@@ -49,12 +49,25 @@ export function HomePage() {
     setShowTour(false);
   }
 
-  if (latestAdditions.length === 0) {
+  // The empty state must only appear once the query resolved — while loading
+  // (or on a failed fetch) `latestAdditions` is `[]` and an admin would
+  // otherwise see the "Add your first library" CTA on a server that already
+  // has content (or a flaky network), potentially starting a duplicate setup.
+  if (!additionsLoading && !additionsError && latestAdditions.length === 0) {
+    // P3.2: the empty state's action differs by role — the admin sets up the
+    // first library (→ setup wizard), a standard user has nothing to do.
+    const isAdmin = user?.is_admin === true;
     return (
       <EmptyState
         title={strings.home.emptyTitle}
-        body={strings.home.emptyBody}
-        action={<Button variant="accent">{strings.home.emptyAction}</Button>}
+        body={isAdmin ? strings.home.emptyBody : strings.home.emptyAskOwner}
+        action={
+          isAdmin ? (
+            <Button variant="accent" onClick={() => void navigate({ to: "/setup" })}>
+              {strings.home.emptyAction}
+            </Button>
+          ) : undefined
+        }
       />
     );
   }

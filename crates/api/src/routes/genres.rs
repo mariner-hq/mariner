@@ -161,6 +161,7 @@ mod tests {
             &NewLibrary {
                 name: format!("test_lib_genre_api_{t}"),
                 r#type: LibraryType::Movie,
+                path: String::new(),
                 created_at: t,
                 updated_at: t,
             },

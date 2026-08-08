@@ -296,7 +296,7 @@ async fn get_share_library_items(
     let (offset, limit) = clamp_pagination(params);
     let result = state
         .browse_service
-        .list_library_items(library_id, offset, limit, None)
+        .list_library_items(library_id, offset, limit, Default::default(), None)
         .await?;
 
     Ok(Json(PaginatedItemsResponse::from_result(result)))
@@ -432,6 +432,7 @@ mod tests {
             &NewLibrary {
                 name: "Shared A".into(),
                 r#type: LibraryType::Movie,
+                path: String::new(),
                 created_at: t,
                 updated_at: t,
             },
@@ -473,6 +474,7 @@ mod tests {
             &NewLibrary {
                 name: "Other B".into(),
                 r#type: LibraryType::Movie,
+                path: String::new(),
                 created_at: t,
                 updated_at: t,
             },

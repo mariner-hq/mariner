@@ -3,9 +3,30 @@
  * backend's domain values (see openapi/spec.json and docs/architecture.md).
  */
 
+import { strings } from "@/lib/strings";
+
 /** Media types used across the API surface (query filters, item cards). */
 export const MEDIA_TYPES = ["movie", "tv", "music"] as const;
 export type MediaType = (typeof MEDIA_TYPES)[number];
+
+/** Library types (backend `LibraryType`: movie/tv/music/other) — the chip-row
+ *  vocabulary shared by the setup wizard and the admin library form (P11.2). */
+export const LIBRARY_TYPES = ["movie", "tv", "music", "other"] as const;
+export type LibraryType = (typeof LIBRARY_TYPES)[number];
+
+/** Friendly chip labels per library type (i18n-ready per MAR-074). */
+export const LIBRARY_TYPE_LABELS: Record<LibraryType, string> = {
+  movie: strings.libraryTypes.movie,
+  tv: strings.libraryTypes.tv,
+  music: strings.libraryTypes.music,
+  other: strings.libraryTypes.other,
+};
+
+/** Guard a server-provided type string against unknown values (the probe only
+ *  guesses; unknown types fall back to movie). */
+export function asLibraryType(value: string): LibraryType {
+  return LIBRARY_TYPES.includes(value as LibraryType) ? (value as LibraryType) : "movie";
+}
 
 /** Media filter vocabulary (search etc.): "all" plus the media types. One
  *  definition so the URL validator, the hooks, and the page toolbar can never

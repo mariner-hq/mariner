@@ -8,6 +8,7 @@ import { ArtImage } from "@/components/ui/art-image";
 import { Badge } from "@/components/ui/badge";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
 import type { components } from "@/types/api";
 import { cn } from "@/lib/utils";
 import { SORT_MODES, type SortMode } from "@/lib/constants";
@@ -39,8 +40,15 @@ export function LibraryPage() {
 
   const { data: libraries = [] } = useLibraries();
   const { data: libraryData } = useLibrary(library);
-  const current = libraryData ?? libraries[0];
-  const { data: items } = useItemsForLibrary(current.id, sort);
+  // The route defaults the search param to "" (= first library). While the
+  // query loads — or when no libraries exist yet — `libraries[0]` is
+  // undefined at runtime even though indexing types it non-nullish (no
+  // noUncheckedIndexedAccess), and TS narrows a const initializer that it
+  // *thinks* is non-nullish. Making the fallback explicitly undefined keeps
+  // the union honest so the loading guard below is real (ADR-047).
+  const current =
+    libraryData ?? (libraries.length > 0 ? libraries[0] : undefined);
+  const { data: items = [] } = useItemsForLibrary(current?.id ?? "", sort);
   const { data: progressMap } = useProgressMap();
   const { data: downloadOptions } = useDownloadOptions();
 
@@ -55,6 +63,17 @@ export function LibraryPage() {
 
   function setView(next: "grid" | "list") {
     void navigate({ to: "/library", search: { library, sort, view: next } });
+  }
+
+  if (!current) {
+    // Libraries still loading (ADR-047: no crash on undefined data).
+    return (
+      <div className="grid grid-cols-2 gap-x-4 gap-y-8 py-4 sm:grid-cols-3 sm:gap-x-6 sm:gap-y-10 md:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6">
+        {Array.from({ length: 10 }, (_, index) => (
+          <Skeleton key={index} className="aspect-[2/3] w-full" />
+        ))}
+      </div>
+    );
   }
 
   return (

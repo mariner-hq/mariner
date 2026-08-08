@@ -83,6 +83,7 @@ mod tests {
                     SEED_COUNTER.fetch_add(1, Ordering::SeqCst)
                 ),
                 r#type: LibraryType::Movie,
+                path: String::new(),
                 created_at: t,
                 updated_at: t,
             },

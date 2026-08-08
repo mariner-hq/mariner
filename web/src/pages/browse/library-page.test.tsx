@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { screen } from "@testing-library/react";
 import {
   createMemoryHistory,
@@ -10,6 +10,53 @@ import {
 } from "@tanstack/react-router";
 import { LibraryPage } from "@/pages/browse/LibraryPage";
 import { renderWithProvider } from "@/test/render-page";
+
+vi.mock("@/lib/client", () => ({
+  client: {
+    libraries: {
+      list: { get: vi.fn() },
+      getById: { get: vi.fn() },
+    },
+  },
+}));
+
+import { client } from "@/lib/client";
+import { apiOk } from "@/test/api";
+
+const listGetMock = vi.mocked(client.libraries.list.get);
+const getByIdMock = vi.mocked(client.libraries.getById.get);
+
+const LIBRARIES = [
+  {
+    id: "lib-movies",
+    name: "Movies",
+    type: "movie",
+    path: "/media/movies",
+    last_scan_at: null,
+    scan_status: "idle",
+    item_count: 8,
+    created_at: 0,
+    updated_at: 0,
+  },
+  {
+    id: "lib-tv",
+    name: "TV Shows",
+    type: "tv",
+    path: "/media/tv",
+    last_scan_at: null,
+    scan_status: "idle",
+    item_count: 0,
+    created_at: 0,
+    updated_at: 0,
+  },
+];
+
+beforeEach(() => {
+  listGetMock.mockReset();
+  getByIdMock.mockReset();
+  listGetMock.mockResolvedValue(apiOk(LIBRARIES));
+  getByIdMock.mockResolvedValue(apiOk(LIBRARIES[1]));
+});
 
 // Mirrors the app's route nesting (router.ts) so the page's
 // `useSearch({ from: "/auth-guard/shell/library" })` resolves.

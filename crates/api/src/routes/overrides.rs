@@ -179,6 +179,7 @@ mod tests {
             &NewLibrary {
                 name: "Movies".to_owned(),
                 r#type: LibraryType::Movie,
+                path: String::new(),
                 created_at: t,
                 updated_at: t,
             },

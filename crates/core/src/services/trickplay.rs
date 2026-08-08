@@ -93,7 +93,7 @@ pub struct TrickplayBatchReport {
 }
 
 /// Details about a single trickplay generation failure.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize)]
 pub struct TrickplayFailure {
     pub item_id: ItemId,
     pub path: String,
@@ -467,6 +467,7 @@ mod tests {
             &NewLibrary {
                 name: format!("test_lib_tp_{}", t),
                 r#type: LibraryType::Movie,
+                path: String::new(),
                 created_at: t,
                 updated_at: t,
             },

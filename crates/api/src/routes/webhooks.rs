@@ -8,16 +8,17 @@
 
 use crate::error::ApiError;
 use crate::error::ErrorBody;
-use crate::middleware::auth::AuthUser;
+use crate::middleware::require_admin;
+use crate::middleware::AuthUser;
 use crate::routes::dto::{WebhookConfigResponse, WebhookConfigsResponse};
 use axum::extract::{Path, State};
 use axum::{Json, Router};
 use mariner_core::domain::WebhookConfigId;
-use mariner_core::models::ModelError;
 use mariner_core::services::WebhookService;
 use serde::Deserialize;
 use utoipa::ToSchema;
 
+/// Routes for the webhooks resource.
 pub fn router() -> Router<crate::AppState> {
     Router::new()
         .route(
@@ -28,14 +29,6 @@ pub fn router() -> Router<crate::AppState> {
             "/api/v1/webhooks/:id",
             axum::routing::delete(delete_webhook),
         )
-}
-
-/// Require that `auth` is an admin, returning 403 if not.
-fn require_admin(auth: &AuthUser) -> Result<(), ApiError> {
-    if !auth.is_admin() {
-        return Err(ApiError::Model(ModelError::InsufficientPermissions));
-    }
-    Ok(())
 }
 
 #[derive(Debug, Deserialize, ToSchema)]

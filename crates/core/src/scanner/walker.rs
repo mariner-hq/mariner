@@ -74,6 +74,10 @@ pub(crate) struct WalkDirectoryParams<'a> {
     pub(crate) scanned_files: &'a mut Vec<ScannedFile>,
     pub(crate) seen: &'a mut HashSet<String>,
     pub(crate) report: &'a mut ScanReport,
+    /// Invoked after every file with a matching extension is found (MAR-101).
+    /// The scanner uses it to publish walk progress; throttling is the
+    /// caller's job. `None` when no progress reporting is wanted.
+    pub(crate) on_file_found: Option<Box<dyn FnMut() + Send>>,
 }
 
 /// Iterative DFS over the filesystem tree. Uses a `Vec`-based stack to
@@ -142,6 +146,7 @@ pub(crate) async fn walk_directory(params: &mut WalkDirectoryParams<'_>) {
                 scanned_files: params.scanned_files,
                 seen: params.seen,
                 report: params.report,
+                on_file_found: params.on_file_found.as_mut(),
             })
             .await;
         }
@@ -160,6 +165,7 @@ struct HandleEntryParams<'a> {
     scanned_files: &'a mut Vec<ScannedFile>,
     seen: &'a mut HashSet<String>,
     report: &'a mut ScanReport,
+    on_file_found: Option<&'a mut Box<dyn FnMut() + Send>>,
 }
 
 /// Process one `DirEntry`, dispatching to directory or file handling.
@@ -238,10 +244,10 @@ async fn handle_entry(params: &mut HandleEntryParams<'_>) {
         scanned_files: params.scanned_files,
         seen: params.seen,
         report: params.report,
+        on_file_found: params.on_file_found.as_deref_mut(),
     })
     .await;
 }
-
 // ---------------------------------------------------------------------------
 // File processing (collect-only — no DB I/O)
 // ---------------------------------------------------------------------------
@@ -254,6 +260,7 @@ struct HandleFileParams<'a, 'b> {
     scanned_files: &'a mut Vec<ScannedFile>,
     seen: &'a mut HashSet<String>,
     report: &'a mut ScanReport,
+    on_file_found: Option<&'a mut Box<dyn FnMut() + Send>>,
 }
 
 /// Collect metadata for a single media file.
@@ -268,6 +275,10 @@ async fn handle_file(params: &mut HandleFileParams<'_, '_>) {
     }
 
     params.report.files_found += 1;
+
+    if let Some(cb) = params.on_file_found.as_mut() {
+        cb();
+    }
 
     let db_path = params.path.to_string_lossy().to_string();
     // Clone: `HashSet::insert` takes ownership. We need `db_path` in both the

@@ -269,6 +269,7 @@ mod tests {
             &NewLibrary {
                 name: "Music".to_owned(),
                 r#type: LibraryType::Music,
+                path: String::new(),
                 created_at: t,
                 updated_at: t,
             },

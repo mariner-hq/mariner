@@ -16,8 +16,10 @@
 # section and are ignored by serde.  This rule is validated in config.rs tests
 # (test_example_toml_structure).
 
-# One or more library root paths.
-# Default: empty (the scanner will validate these exist when it runs)
+# One or more library root paths. Declared paths are registered as
+# libraries at first boot and scanned once automatically (MAR-101); the
+# setup wizard and admin UI create libraries at runtime too.
+# Default: empty
 libraries = ["/media/movies", "/media/tv"]
 
 # Log verbosity level.  One of: trace, debug, info, warn, error

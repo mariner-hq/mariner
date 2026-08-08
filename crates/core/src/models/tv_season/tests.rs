@@ -17,6 +17,7 @@ async fn seed_show(pool: &SqlitePool) -> ShowId {
         &NewLibrary {
             name: "TV Shows".to_owned(),
             r#type: LibraryType::Tv,
+            path: String::new(),
             created_at: now(),
             updated_at: now(),
         },

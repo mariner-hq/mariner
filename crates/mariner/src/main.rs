@@ -181,6 +181,39 @@ async fn main() {
     state.events = events;
     state.event_broadcast = event_tx;
 
+    // MAR-101: build the scan orchestrator on the fully-populated bus (all
+    // subscribers registered above) and replace the placeholder built in
+    // `AppState::new` — a bus clone taken earlier would miss subscribers.
+    state.scan_orchestrator = mariner_core::scanner::ScanOrchestratorService::new(
+        pool.clone(),
+        mariner_core::scanner::ScannerService::with_event_bus(pool.clone(), state.events.clone()),
+        state.enrichment_service.clone(),
+        state.events.clone(),
+    );
+
+    // MAR-101: register config-declared library paths at first boot and scan
+    // each newly-created library once. Existing rows (matched by path) are
+    // skipped — no re-scan on every boot. This closes the long-standing hole
+    // where `config.libraries` was loaded but never acted on.
+    if !config.libraries.is_empty() {
+        match state
+            .scan_orchestrator
+            .import_config_paths(&config.libraries)
+            .await
+        {
+            Ok(report) => {
+                if report.created > 0 {
+                    tracing::info!(
+                        created = report.created,
+                        skipped = report.skipped,
+                        "registered configured libraries and started first scan"
+                    );
+                }
+            }
+            Err(e) => tracing::warn!(error = %e, "config library import failed"),
+        }
+    }
+
     // Build router.
     let router = create_router(state, vec![]);
 

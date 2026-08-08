@@ -254,6 +254,7 @@ mod tests {
             &NewLibrary {
                 name: "A".into(),
                 r#type: LibraryType::Movie,
+                path: String::new(),
                 created_at: t,
                 updated_at: t,
             },
@@ -287,6 +288,7 @@ mod tests {
             &NewLibrary {
                 name: "B".into(),
                 r#type: LibraryType::Movie,
+                path: String::new(),
                 created_at: t,
                 updated_at: t,
             },

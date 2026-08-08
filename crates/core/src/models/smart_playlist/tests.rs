@@ -34,6 +34,7 @@ async fn seed_library(pool: &SqlitePool, name: &str, type_: LibraryType) -> Libr
         &NewLibrary {
             name: name.to_owned(),
             r#type: type_,
+            path: String::new(),
             created_at: t,
             updated_at: t,
         },

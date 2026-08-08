@@ -12,6 +12,11 @@ use sqlx::SqlitePool;
 ///
 /// Call this at the start of every test that needs a real database.
 /// The pool is destroyed when it goes out of scope (no cleanup needed).
+///
+/// Note: an in-memory SQLite database is **per connection** — a pool with
+/// more than one active connection gives each connection its own empty
+/// database. Use [`test_pool_file`] for tests that run concurrent tasks
+/// against the pool.
 pub async fn test_pool() -> SqlitePool {
     let pool = SqlitePool::connect(":memory:")
         .await
@@ -23,6 +28,33 @@ pub async fn test_pool() -> SqlitePool {
         .expect("failed to run migrations on test pool");
 
     pool
+}
+
+/// Create a temporary **file-backed** SQLite database with all migrations
+/// applied, returning the pool and a guard that keeps the file alive.
+///
+/// Every connection sees the same database, so this is the right choice when
+/// a background task (e.g. a spawned scan pipeline) queries the pool while the
+/// test itself queries it too.
+pub async fn test_pool_file() -> (SqlitePool, tempfile::TempDir) {
+    let dir = tempfile::tempdir().expect("temp dir for file-backed test db");
+    let db_path = dir.path().join("test.db");
+    let pool = sqlx::sqlite::SqlitePoolOptions::new()
+        .max_connections(4)
+        .connect_with(
+            sqlx::sqlite::SqliteConnectOptions::new()
+                .filename(db_path)
+                .create_if_missing(true),
+        )
+        .await
+        .expect("failed to create file-backed SQLite pool");
+
+    sqlx::migrate!("../../migrations")
+        .run(&pool)
+        .await
+        .expect("failed to run migrations on file-backed test pool");
+
+    (pool, dir)
 }
 
 /// Return the current Unix time in seconds.

@@ -310,6 +310,7 @@ mod tests {
             &NewLibrary {
                 name: format!("test_lib_dl_{name}"),
                 r#type: LibraryType::Movie,
+                path: String::new(),
                 created_at: t,
                 updated_at: t,
             },

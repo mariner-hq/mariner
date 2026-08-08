@@ -624,3 +624,4 @@ storage.
 - MAR-046: Offline downloads / mobile sync
 - MAR-048: Webhooks / activity feed (SSE bridge + webhook dispatch + activity feed)
 - MAR-074: Web UI pipeline + scaffold (pipeline-first scope; feature pages deferred — see task section)
+- MAR-101: First run to first content — library on-ramp (mixed scope; ADR-065). Backend: library CRUD + path/scan-status columns + detect-folders probe, scan orchestrator with SSE progress events (scan.started/walk_progress/probe.batch_progress/enrichment.progress/scan.completed), scan/cancel endpoints, first-boot config-libraries import, per-library `?sort=added`. Frontend: setup wizard steps 2–3 real (folders → create → scan, ticker deleted), admin libraries card grid + form (path lock, detect-folders helper, delete confirm), role-aware home empty state. Docs synced: architecture.md (ERD/scanner/errors/gaps), api-getting-started.md walkthrough, README, mariner.toml.example, ADR-065; plan archived under docs/plans/archive/

@@ -166,6 +166,7 @@ mod tests {
             &NewLibrary {
                 name: "subs-lib".into(),
                 r#type: LibraryType::Movie,
+                path: String::new(),
                 created_at: t,
                 updated_at: t,
             },
@@ -283,6 +284,7 @@ mod tests {
             &NewLibrary {
                 name: "no-subs-lib".into(),
                 r#type: LibraryType::Movie,
+                path: String::new(),
                 created_at: t,
                 updated_at: t,
             },

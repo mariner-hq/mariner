@@ -1,0 +1,671 @@
+//! Scan orchestration (MAR-101) — runs the full pipeline for one library.
+//!
+//! The [`ScannerService`] owns the single-library filesystem walk; the
+//! [`EnrichmentService`] owns probe → enrich → trickplay. The orchestrator owns
+//! the composition of those phases into one pipeline for a library, the
+//! persisted `scan_status` lifecycle, and the in-flight registry that makes
+//! concurrent scans per library impossible (ADR-027: one business capability).
+//!
+//! Pipeline: `ScanStarted` → walk (`ScanWalkProgress` every ~100 files) →
+//! enrichment (`ProbeBatchProgress` / `BulkEnrichmentProgress` from the
+//! enrichment service) → `ScanCompleted` with both reports. Cancellation is
+//! cooperative via an [`Arc<AtomicBool>`] checked between phases and inside the
+//! enrichment loop.
+
+use crate::domain::LibraryId;
+use crate::events::{EventBus, ScanCompleted, ScanStarted, ScanWalkProgress};
+use crate::models::library;
+use crate::models::{NewLibrary, ScanStatus};
+use crate::scanner::{ScanError, ScannerService};
+use crate::services::{EnrichmentReport, EnrichmentService};
+use futures_util::FutureExt;
+use sqlx::SqlitePool;
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use thiserror::Error;
+
+/// Errors from scan orchestration (MAR-101).
+#[derive(Error, Debug)]
+pub enum ScanOrchestratorError {
+    /// A scan pipeline is already running for this library.
+    #[error("a scan is already running for this library")]
+    AlreadyScanning,
+    /// No scan pipeline is running for this library.
+    #[error("no scan is running for this library")]
+    NotScanning,
+    /// The library has no root path set (pre-1.0 row without a path).
+    #[error("library path is not set — add a path before scanning (MAR-101)")]
+    PathUnset,
+    /// A repository/domain-model error.
+    #[error(transparent)]
+    Model(#[from] crate::models::ModelError),
+    /// A scanner (walk) error.
+    #[error(transparent)]
+    Scan(#[from] ScanError),
+    /// An enrichment error (surfaced only when the pipeline itself must fail;
+    /// enrichment phase failures are normally recorded and swallowed).
+    #[error(transparent)]
+    Enrichment(#[from] crate::services::EnrichmentError),
+}
+
+/// Registry of in-flight scans: one cancellation flag per library.
+///
+/// Single-process server, so an in-process map is sufficient. Entries are
+/// removed when the pipeline finishes (success or failure).
+#[derive(Clone, Default)]
+pub struct ScanRegistry {
+    running: Arc<std::sync::Mutex<HashMap<LibraryId, Arc<AtomicBool>>>>,
+}
+
+impl ScanRegistry {
+    /// Whether a scan is currently running for the library.
+    pub fn is_running(&self, library_id: &LibraryId) -> bool {
+        self.running
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .contains_key(library_id)
+    }
+
+    /// Request cancellation of the running scan for a library.
+    pub fn request_cancel(&self, library_id: &LibraryId) -> Result<(), ScanOrchestratorError> {
+        let mut running = self.running.lock().unwrap_or_else(|p| p.into_inner());
+        match running.get_mut(library_id) {
+            Some(flag) => {
+                flag.store(true, Ordering::Relaxed);
+                Ok(())
+            }
+            None => Err(ScanOrchestratorError::NotScanning),
+        }
+    }
+
+    fn insert(&self, library_id: LibraryId) -> Arc<AtomicBool> {
+        let flag = Arc::new(AtomicBool::new(false));
+        self.running
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .insert(library_id, flag.clone());
+        flag
+    }
+
+    fn remove(&self, library_id: &LibraryId) {
+        self.running
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .remove(library_id);
+    }
+}
+
+/// Summary of a config-path import (MAR-101).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ConfigImportReport {
+    /// Libraries created at first boot (and scanned once).
+    pub created: usize,
+    /// Paths that already had a library row — skipped, not re-scanned.
+    pub skipped: usize,
+}
+
+/// Scan pipeline orchestration (ADR-027: one capability).
+#[derive(Clone)]
+pub struct ScanOrchestratorService {
+    pool: SqlitePool,
+    scanner: ScannerService,
+    enrichment: Option<EnrichmentService>,
+    events: EventBus,
+    registry: ScanRegistry,
+}
+
+impl ScanOrchestratorService {
+    /// Create the orchestrator. `events` must be the fully-populated bus (all
+    /// subscribers registered) so pipeline events reach SSE/webhook/feed.
+    pub fn new(
+        pool: SqlitePool,
+        scanner: ScannerService,
+        enrichment: Option<EnrichmentService>,
+        events: EventBus,
+    ) -> Self {
+        Self {
+            pool,
+            scanner,
+            enrichment,
+            events,
+            registry: ScanRegistry::default(),
+        }
+    }
+
+    /// Whether a scan is currently running for the library.
+    pub fn is_scanning(&self, library_id: &LibraryId) -> bool {
+        self.registry.is_running(library_id)
+    }
+
+    /// Start a scan pipeline in the background.
+    ///
+    /// Validates synchronously so the route can return 404 (unknown library),
+    /// 422 (path unset) and 409 (already running) before any work is spawned.
+    pub async fn start(&self, library_id: LibraryId) -> Result<(), ScanOrchestratorError> {
+        let library = library::find_by_id(&self.pool, library_id.clone()).await?;
+        if library.path.is_empty() {
+            return Err(ScanOrchestratorError::PathUnset);
+        }
+        if self.registry.is_running(&library_id) {
+            return Err(ScanOrchestratorError::AlreadyScanning);
+        }
+
+        let cancel = self.registry.insert(library_id.clone());
+        let this = self.clone();
+        let cleanup_id = library_id.clone();
+        tokio::spawn(async move {
+            // catch_unwind: a panic in run_pipeline must still clean up the
+            // registry entry, or the library would be stuck as "scanning"
+            // until the next server restart (ADR-016).
+            let outcome = std::panic::AssertUnwindSafe(this.run_pipeline(library_id, cancel))
+                .catch_unwind()
+                .await;
+            this.registry.remove(&cleanup_id);
+            match outcome {
+                Ok(Ok(())) => {}
+                Ok(Err(e)) => {
+                    tracing::error!(library_id = %cleanup_id, error = %e, "scan pipeline failed");
+                }
+                Err(panic) => {
+                    let msg = panic
+                        .downcast_ref::<&str>()
+                        .map(|s| s.to_string())
+                        .or_else(|| panic.downcast_ref::<String>().cloned())
+                        .unwrap_or_else(|| "unknown panic".to_owned());
+                    tracing::error!(
+                        library_id = %cleanup_id,
+                        panic = %msg,
+                        "scan pipeline panicked — library scan_status reset to idle"
+                    );
+                    // The scan_status may still be 'scanning' in the DB; reset
+                    // it so the library isn't permanently stuck.
+                    if let Err(e) =
+                        library::set_scan_status(&this.pool, cleanup_id.clone(), ScanStatus::Idle)
+                            .await
+                    {
+                        tracing::error!(library_id = %cleanup_id, error = %e, "failed to reset scan_status after panic");
+                    }
+                }
+            }
+        });
+        Ok(())
+    }
+
+    /// Request cancellation of the running scan for a library (cooperative —
+    /// takes effect at the next phase boundary or inside the enrichment loop).
+    pub fn cancel(&self, library_id: &LibraryId) -> Result<(), ScanOrchestratorError> {
+        self.registry.request_cancel(library_id)
+    }
+
+    /// Run the full pipeline synchronously — used by tests and internally by
+    /// [`start`](Self::start). Publishes `ScanStarted` / `ScanWalkProgress` /
+    /// `ScanCompleted`, persists `scan_status` and `last_scan_at`.
+    ///
+    /// An enrichment-phase failure is logged and swallowed (the scan itself
+    /// succeeded and `last_scan_at` still records); a walk failure resets the
+    /// status and propagates.
+    pub async fn run_pipeline(
+        &self,
+        library_id: LibraryId,
+        cancel: Arc<AtomicBool>,
+    ) -> Result<(), ScanOrchestratorError> {
+        let started = crate::util::now_secs()?;
+        let library = library::find_by_id(&self.pool, library_id.clone()).await?;
+        if library.path.is_empty() {
+            return Err(ScanOrchestratorError::PathUnset);
+        }
+
+        library::set_scan_status(&self.pool, library_id.clone(), ScanStatus::Scanning).await?;
+        self.events
+            .publish(&ScanStarted {
+                library_id: library_id.clone(),
+            })
+            .await;
+
+        // Walk phase — forward progress from the sync scanner callback to the
+        // async event bus via an unbounded channel.
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<ScanWalkProgress>();
+        let events = self.events.clone();
+        let forwarder = tokio::spawn(async move {
+            while let Some(progress) = rx.recv().await {
+                events.publish(&progress).await;
+            }
+        });
+
+        let root = PathBuf::from(&library.path);
+        let progress_tx = tx.clone();
+        let scan_result = self
+            .scanner
+            .scan_library_with_progress(&library, &root, move |progress| {
+                let _ = progress_tx.send(progress);
+            })
+            .await;
+
+        drop(tx);
+        let _ = forwarder.await;
+
+        let scan = match scan_result {
+            Ok(report) => report,
+            Err(e) => {
+                library::set_scan_status(&self.pool, library_id.clone(), ScanStatus::Idle).await?;
+                return Err(e.into());
+            }
+        };
+
+        // Enrichment phase (optional — skipped when no providers configured).
+        let enrichment: Option<EnrichmentReport> = if let Some(service) = self.enrichment.as_ref() {
+            if cancel.load(Ordering::Relaxed) {
+                None
+            } else {
+                match service
+                    .enrich_library(library_id.clone(), cancel.clone())
+                    .await
+                {
+                    Ok(report) => Some(report),
+                    Err(e) => {
+                        tracing::warn!(%library_id, error = %e, "enrichment phase failed");
+                        None
+                    }
+                }
+            }
+        } else {
+            None
+        };
+
+        let finished = crate::util::now_secs()?;
+        if let Err(e) =
+            library::record_scan_completed(&self.pool, library_id.clone(), finished).await
+        {
+            // The walk succeeded but the completion write failed — reset the
+            // status so the library can't stay stuck as "scanning" in the DB
+            // (that state survives reloads; a stuck status is exactly what the
+            // persisted column exists to prevent). The scan itself still
+            // completed, so publish the event and report success.
+            tracing::error!(%library_id, error = %e, "record_scan_completed failed — resetting scan_status to idle");
+            if let Err(reset_err) =
+                library::set_scan_status(&self.pool, library_id.clone(), ScanStatus::Idle).await
+            {
+                tracing::error!(%library_id, error = %reset_err, "failed to reset scan_status after completion write error");
+            }
+        }
+
+        self.events
+            .publish(&ScanCompleted {
+                library_id,
+                scan,
+                enrichment,
+                duration_secs: finished.saturating_sub(started) as u64,
+            })
+            .await;
+
+        Ok(())
+    }
+
+    /// Register config-declared root paths as libraries at first boot and scan
+    /// each newly-created library once (MAR-101 — closes the `config.libraries`
+    /// hole). Existing rows (matched by path) are skipped, so a second boot
+    /// does not re-scan or duplicate anything.
+    pub async fn import_config_paths(
+        &self,
+        paths: &[std::path::PathBuf],
+    ) -> Result<ConfigImportReport, ScanOrchestratorError> {
+        let mut report = ConfigImportReport {
+            created: 0,
+            skipped: 0,
+        };
+
+        for path in paths {
+            // Normalize so `/media/movies` and `/media/movies/` match the same
+            // row — a trailing slash (tab-completion habit) would otherwise
+            // duplicate the library on the next boot and collide on the
+            // unique `libraries.name` below.
+            let path_str = path.to_string_lossy().trim_end_matches('/').to_owned();
+            if path_str.is_empty() {
+                tracing::warn!(
+                    raw = %path.to_string_lossy(),
+                    "skipping configured library path — empty or root"
+                );
+                continue;
+            }
+            match library::find_by_path(&self.pool, &path_str).await? {
+                Some(_) => report.skipped += 1,
+                None => {
+                    let name = path
+                        .file_name()
+                        .map(|n| n.to_string_lossy().to_string())
+                        .filter(|n| !n.is_empty())
+                        .unwrap_or_else(|| "Media".to_owned());
+                    // Type heuristic from the folder name; "Other" libraries
+                    // scan nothing, so the admin is logged a reminder below.
+                    let r#type = crate::services::library::guess_library_type(&name);
+                    let now = crate::util::now_secs()?;
+                    let new_lib = NewLibrary {
+                        name,
+                        r#type,
+                        path: path_str,
+                        created_at: now,
+                        updated_at: now,
+                    };
+                    let lib = match library::insert(&self.pool, &new_lib).await {
+                        Ok(lib) => lib,
+                        // A config path whose basename collides with an existing
+                        // library name (e.g. two folders both named "movies")
+                        // must not abort the whole import — warn and move on so
+                        // the remaining paths still register this boot.
+                        Err(crate::models::ModelError::DuplicateLibrary(_)) => {
+                            tracing::warn!(
+                                path = %new_lib.path,
+                                "skipping configured library path — a library with this name already exists"
+                            );
+                            continue;
+                        }
+                        Err(e) => return Err(e.into()),
+                    };
+                    report.created += 1;
+                    if r#type == crate::models::LibraryType::Other {
+                        tracing::warn!(
+                            path = %lib.path,
+                            "configured library type guessed as 'other' — set its type in the UI so it can be scanned"
+                        );
+                    }
+                    let lib_id = lib.id.clone();
+                    let lib_path = lib.path.clone();
+                    if let Err(e) = self.start(lib.id).await {
+                        tracing::warn!(
+                            library_id = %lib_id,
+                            path = %lib_path,
+                            error = %e,
+                            "configured library scan start failed — library was created but must be scanned manually"
+                        );
+                    }
+                }
+            }
+        }
+
+        Ok(report)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::events::{DomainEvent, EventSubscriber};
+    use crate::models::media_item;
+    use crate::models::{Library, LibraryType};
+    use crate::services::LibraryService;
+    use crate::test_support;
+    use async_trait::async_trait;
+    use std::fs;
+    use std::sync::Mutex;
+    use tempfile::TempDir;
+
+    /// Test subscriber that records the names of every event it sees.
+    #[derive(Clone)]
+    struct CapturingSubscriber {
+        seen: Arc<Mutex<Vec<&'static str>>>,
+    }
+
+    #[async_trait]
+    impl EventSubscriber for CapturingSubscriber {
+        fn interested_in(&self, _event: &dyn DomainEvent) -> bool {
+            true
+        }
+
+        async fn handle(&self, event: &dyn DomainEvent) {
+            self.seen.lock().unwrap().push(event.event_name());
+        }
+    }
+
+    /// Create a library backed by a temp dir containing one matching file.
+    async fn library_with_file(pool: &SqlitePool) -> (Library, TempDir) {
+        let dir = TempDir::new().expect("temp dir");
+        fs::write(dir.path().join("movie.mkv"), b"content").expect("write file");
+        let created = LibraryService::new(pool.clone())
+            .create(
+                "Movies".into(),
+                LibraryType::Movie,
+                dir.path().to_string_lossy().into_owned(),
+            )
+            .await
+            .expect("create library");
+        (created.library, dir)
+    }
+
+    fn orchestrator(pool: &SqlitePool, bus: EventBus) -> ScanOrchestratorService {
+        ScanOrchestratorService::new(
+            pool.clone(),
+            ScannerService::with_event_bus(pool.clone(), bus.clone()),
+            None,
+            bus,
+        )
+    }
+
+    #[tokio::test]
+    async fn pipeline_inserts_items_and_publishes_events() {
+        let pool = test_support::test_pool().await;
+        let (lib, _dir) = library_with_file(&pool).await;
+
+        let mut bus = EventBus::new();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        bus.subscribe(CapturingSubscriber { seen: seen.clone() });
+        let orchestrator = orchestrator(&pool, bus);
+
+        orchestrator
+            .run_pipeline(lib.id.clone(), Arc::new(AtomicBool::new(false)))
+            .await
+            .expect("pipeline should succeed");
+
+        // The file was inserted.
+        let items = media_item::find_scan_preload_by_library_id(&pool, lib.id.clone())
+            .await
+            .expect("preload");
+        assert_eq!(items.len(), 1);
+
+        // Status is idle again and the scan is recorded.
+        let stored = library::find_by_id(&pool, lib.id).await.expect("find");
+        assert_eq!(stored.scan_status, ScanStatus::Idle);
+        assert!(stored.last_scan_at.is_some(), "last_scan_at should be set");
+
+        let events = seen.lock().unwrap();
+        assert!(events.contains(&"scan.started"), "events: {events:?}");
+        assert!(events.contains(&"library.scanned"), "events: {events:?}");
+        assert!(events.contains(&"scan.completed"), "events: {events:?}");
+    }
+
+    #[tokio::test]
+    async fn pipeline_fires_walk_progress_for_many_files() {
+        let pool = test_support::test_pool().await;
+        let dir = TempDir::new().expect("temp dir");
+        // 205 matching files → progress fires at 100 and 200.
+        for i in 0..205 {
+            fs::write(dir.path().join(format!("movie_{i:04}.mkv")), b"x").expect("write");
+        }
+        let created = LibraryService::new(pool.clone())
+            .create(
+                "Movies".into(),
+                LibraryType::Movie,
+                dir.path().to_string_lossy().into_owned(),
+            )
+            .await
+            .expect("create library");
+
+        let mut bus = EventBus::new();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        bus.subscribe(CapturingSubscriber { seen: seen.clone() });
+        let orchestrator = orchestrator(&pool, bus);
+
+        orchestrator
+            .run_pipeline(created.library.id.clone(), Arc::new(AtomicBool::new(false)))
+            .await
+            .expect("pipeline");
+
+        let progress_count = seen
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|name| **name == "scan.walk_progress")
+            .count();
+        assert_eq!(progress_count, 2, "throttled to every 100 files");
+    }
+
+    #[tokio::test]
+    async fn start_rejects_already_running_scan() {
+        let pool = test_support::test_pool().await;
+        let (lib, _dir) = library_with_file(&pool).await;
+        let orchestrator = orchestrator(&pool, EventBus::new());
+
+        // Hold a registry entry to simulate an in-flight scan deterministically
+        // (a real background scan could finish before the second call).
+        orchestrator.registry.insert(lib.id.clone());
+
+        let err = orchestrator
+            .start(lib.id.clone())
+            .await
+            .expect_err("second start");
+        assert!(matches!(err, ScanOrchestratorError::AlreadyScanning));
+        assert!(orchestrator.is_scanning(&lib.id));
+    }
+
+    #[tokio::test]
+    async fn start_rejects_missing_library_and_unset_path() {
+        let pool = test_support::test_pool().await;
+        let orchestrator = orchestrator(&pool, EventBus::new());
+
+        let err = orchestrator
+            .start(LibraryId::new())
+            .await
+            .expect_err("missing");
+        assert!(matches!(
+            err,
+            ScanOrchestratorError::Model(crate::models::ModelError::LibraryNotFound(_))
+        ));
+
+        // A row without a path (pre-1.0 backfill) cannot be scanned yet.
+        let t = test_support::now_secs();
+        let lib = library::insert(
+            &pool,
+            &NewLibrary {
+                name: "No Path".into(),
+                r#type: LibraryType::Movie,
+                path: String::new(),
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert");
+        let err = orchestrator.start(lib.id).await.expect_err("no path");
+        assert!(matches!(err, ScanOrchestratorError::PathUnset));
+    }
+
+    #[tokio::test]
+    async fn cancel_requires_a_running_scan() {
+        let pool = test_support::test_pool().await;
+        let (lib, _dir) = library_with_file(&pool).await;
+        let orchestrator = orchestrator(&pool, EventBus::new());
+
+        let err = orchestrator.cancel(&lib.id).expect_err("nothing running");
+        assert!(matches!(err, ScanOrchestratorError::NotScanning));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn import_config_paths_creates_and_scans_once() {
+        let (pool, _db_dir) = test_support::test_pool_file().await;
+        let dir = TempDir::new().expect("temp dir");
+        // The type heuristic reads the folder name — a random temp dir name
+        // would guess "other" and scan nothing, so use a hinting subfolder.
+        let movies = dir.path().join("Movies");
+        fs::create_dir(&movies).expect("create Movies");
+        fs::write(movies.join("movie.mkv"), b"x").expect("write");
+        let orchestrator = orchestrator(&pool, EventBus::new());
+
+        let first = orchestrator
+            .import_config_paths(&[movies])
+            .await
+            .expect("first import");
+        assert_eq!(first.created, 1);
+        assert_eq!(first.skipped, 0);
+
+        // Wait for the background scan to insert the file.
+        let mut items = Vec::new();
+        for _ in 0..50 {
+            let libs = library::find_all(&pool).await.expect("find_all");
+            if let Some(lib) = libs.first() {
+                items = media_item::find_scan_preload_by_library_id(&pool, lib.id.clone())
+                    .await
+                    .expect("preload");
+                if !items.is_empty() {
+                    break;
+                }
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        assert_eq!(items.len(), 1, "configured library should be scanned once");
+
+        // Second boot: row exists → skipped, no duplicate.
+        let second = orchestrator
+            .import_config_paths(&[dir.path().join("Movies")])
+            .await
+            .expect("second import");
+        assert_eq!(second.created, 0);
+        assert_eq!(second.skipped, 1);
+        assert_eq!(library::count(&pool).await.expect("count"), 1);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn import_config_paths_normalizes_trailing_slashes() {
+        let (pool, _db_dir) = test_support::test_pool_file().await;
+        let dir = TempDir::new().expect("temp dir");
+        let movies = dir.path().join("Movies");
+        fs::create_dir(&movies).expect("create Movies");
+        let orchestrator = orchestrator(&pool, EventBus::new());
+
+        // First boot with a trailing slash — must create the row (and scan it).
+        let mut with_slash = movies.as_os_str().to_os_string();
+        with_slash.push("/");
+        let first = orchestrator
+            .import_config_paths(&[PathBuf::from(with_slash)])
+            .await
+            .expect("first import");
+        assert_eq!(first.created, 1);
+        assert_eq!(first.skipped, 0);
+
+        // Second boot WITHOUT the slash — the normalized path matches the row,
+        // so it is skipped rather than duplicated (and the name stays unique).
+        let second = orchestrator
+            .import_config_paths(std::slice::from_ref(&movies))
+            .await
+            .expect("second import");
+        assert_eq!(second.created, 0);
+        assert_eq!(second.skipped, 1);
+        assert_eq!(library::count(&pool).await.expect("count"), 1);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn import_config_paths_name_collision_skips_and_continues() {
+        let (pool, _db_dir) = test_support::test_pool_file().await;
+        let dir = TempDir::new().expect("temp dir");
+        let movies_a = dir.path().join("Movies");
+        let movies_b = dir.path().join("nested").join("Movies");
+        fs::create_dir_all(&movies_b).expect("create nested Movies");
+        let orchestrator = orchestrator(&pool, EventBus::new());
+
+        let first = orchestrator
+            .import_config_paths(std::slice::from_ref(&movies_a))
+            .await
+            .expect("first import");
+        assert_eq!(first.created, 1);
+
+        // A second path with the same basename must be skipped with a warning,
+        // not abort the import — the count stays at one library.
+        let second = orchestrator
+            .import_config_paths(&[movies_b])
+            .await
+            .expect("second import must not abort");
+        assert_eq!(second.created, 0);
+        assert_eq!(second.skipped, 0);
+        assert_eq!(library::count(&pool).await.expect("count"), 1);
+    }
+}

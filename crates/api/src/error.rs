@@ -11,11 +11,11 @@ use axum::Json;
 use mariner_core::config::ConfigError;
 use mariner_core::metadata::{GatewayError, ProviderError};
 use mariner_core::models::ModelError;
-use mariner_core::scanner::ScanError;
+use mariner_core::scanner::{ScanError, ScanOrchestratorError};
 use mariner_core::services::transcode::TranscodeServiceError;
 use mariner_core::services::{
-    ActivityFeedError, DownloadServiceError, HlsServiceError, ServiceError, StreamError,
-    SubtitleServiceError, TrickplayServiceError, WebhookError,
+    ActivityFeedError, DownloadServiceError, EnrichmentError, HlsServiceError, ServiceError,
+    StreamError, SubtitleServiceError, TrickplayServiceError, WebhookError,
 };
 use mariner_core::transcode::TranscodeError;
 use serde::Serialize;
@@ -76,6 +76,11 @@ pub enum ApiError {
     #[error("{0}")]
     BadRequest(String),
 
+    /// A conflict with the current server state (e.g. a duplicate resource, or
+    /// a change blocked by a business rule such as the library path lock).
+    #[error("{0}")]
+    Conflict(String),
+
     /// The server cannot fulfil the request right now because a capability it
     /// depends on is not configured (e.g. no metadata providers).
     #[error("{0}")]
@@ -87,30 +92,55 @@ impl From<ServiceError> for ApiError {
         match e {
             ServiceError::Repository(inner) => ApiError::Model(inner),
             ServiceError::Provider(inner) => ApiError::Provider(inner),
-            ServiceError::Enrichment(inner) => {
-                use mariner_core::services::EnrichmentError;
-                match inner {
-                    EnrichmentError::Repository(e) => ApiError::Model(e),
-                    EnrichmentError::Provider(e) => ApiError::Provider(e),
-                    EnrichmentError::UnparseableFilename(msg) => {
-                        ApiError::UnprocessableEntity(format!("cannot parse filename: {msg}"))
-                    }
-                    EnrichmentError::Gateway(e) => match e {
-                        GatewayError::NoMatchProvider(_) => {
-                            ApiError::ServiceUnavailable(e.to_string())
-                        }
-                        GatewayError::Exhausted => ApiError::Internal(e.to_string()),
-                        GatewayError::Aborted(inner) => {
-                            // Delegate to ProviderError mapping for proper status codes.
-                            ApiError::Provider(inner)
-                        }
-                    },
-                    _ => ApiError::Internal(inner.to_string()),
-                }
-            }
+            ServiceError::LibraryPathInvalid { .. } => ApiError::UnprocessableEntity(e.to_string()),
+            ServiceError::LibraryPathLocked { .. } => ApiError::Conflict(e.to_string()),
+            ServiceError::Enrichment(inner) => map_enrichment_error(inner),
             // Only reachable at startup (the service is built once, before the
             // router) — map to 503 if it ever surfaces at runtime.
             ServiceError::OidcDiscovery(msg) => ApiError::ServiceUnavailable(msg),
+        }
+    }
+}
+
+/// Map an [`EnrichmentError`] to an [`ApiError`]. Shared by `ServiceError` and
+/// [`ScanOrchestratorError`] so both surfaces agree on status codes. Exhaustive
+/// match — a new variant must pick a mapping, never silently fall to 500.
+fn map_enrichment_error(inner: EnrichmentError) -> ApiError {
+    match inner {
+        EnrichmentError::Repository(e) => ApiError::Model(e),
+        EnrichmentError::Provider(e) => ApiError::Provider(e),
+        EnrichmentError::Gateway(e) => match e {
+            GatewayError::NoMatchProvider(_) => ApiError::ServiceUnavailable(e.to_string()),
+            GatewayError::Exhausted => ApiError::Internal(e.to_string()),
+            GatewayError::Aborted(inner) => {
+                // Delegate to ProviderError mapping for proper status codes.
+                ApiError::Provider(inner)
+            }
+        },
+        // NFO import failures are client-actionable (a bad file on disk) — 422,
+        // matching the UnparseableFilename precedent.
+        EnrichmentError::Nfo(e) => ApiError::UnprocessableEntity(e.to_string()),
+        EnrichmentError::UnparseableFilename(msg) => {
+            ApiError::UnprocessableEntity(format!("cannot parse filename: {msg}"))
+        }
+        // No provider for this library type is a configuration gap — 503,
+        // matching the no-providers-configured precedent.
+        EnrichmentError::NoProviderConfigured(library_type) => ApiError::ServiceUnavailable(
+            format!("no provider configured for library type: {library_type:?}"),
+        ),
+    }
+}
+
+impl From<ScanOrchestratorError> for ApiError {
+    fn from(e: ScanOrchestratorError) -> Self {
+        match e {
+            ScanOrchestratorError::AlreadyScanning | ScanOrchestratorError::NotScanning => {
+                ApiError::Conflict(e.to_string())
+            }
+            ScanOrchestratorError::PathUnset => ApiError::UnprocessableEntity(e.to_string()),
+            ScanOrchestratorError::Model(inner) => ApiError::Model(inner),
+            ScanOrchestratorError::Scan(inner) => ApiError::Scan(inner),
+            ScanOrchestratorError::Enrichment(inner) => map_enrichment_error(inner),
         }
     }
 }
@@ -273,6 +303,8 @@ impl IntoResponse for ApiError {
                 ModelError::InvalidCredentials | ModelError::InvalidPin => {
                     (StatusCode::UNAUTHORIZED, "unauthorized")
                 }
+                // A library with the same name already exists (MAR-101).
+                ModelError::DuplicateLibrary(_) => (StatusCode::CONFLICT, "conflict"),
                 // Invalid share tokens (MAR-036) — unknown, expired, and
                 // revoked are all rejected as unauthorized with distinct
                 // messages so the guest UI can tell the cases apart.
@@ -332,6 +364,9 @@ impl IntoResponse for ApiError {
             }
 
             ApiError::BadRequest(_) => (StatusCode::BAD_REQUEST, "bad_request"),
+
+            // ── Conflict (duplicate resource / locked resource) ──────────────
+            ApiError::Conflict(_) => (StatusCode::CONFLICT, "conflict"),
 
             // ── Service unavailable (missing capability) ────────────────────
             ApiError::ServiceUnavailable(_) => {
@@ -748,6 +783,28 @@ mod tests {
         assert_eq!(body["code"], "service_unavailable");
         // 503 is a 5xx: the 5xx policy hides raw detail behind a generic message.
         assert_eq!(body["message"], "internal server error");
+    }
+
+    #[tokio::test]
+    async fn enrichment_nfo_error_maps_to_422() {
+        let err: ApiError = ServiceError::Enrichment(EnrichmentError::Nfo(
+            mariner_core::metadata::NfoError::MalformedXml("bad xml".into()),
+        ))
+        .into();
+        let (status, body) = response_for(err).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(body["code"], "unprocessable_entity");
+    }
+
+    #[tokio::test]
+    async fn enrichment_no_provider_configured_maps_to_503() {
+        let err: ApiError = ServiceError::Enrichment(EnrichmentError::NoProviderConfigured(
+            mariner_core::models::LibraryType::Tv,
+        ))
+        .into();
+        let (status, body) = response_for(err).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(body["code"], "service_unavailable");
     }
 
     // ── spawn_blocking test: concurrent requests ───────────────────────────
