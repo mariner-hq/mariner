@@ -213,12 +213,25 @@ pub struct ScanPreload {
     pub missing_since: Option<i64>,
 }
 
+/// Sort order for paginated library item listings (MAR-101 adds `Added` for
+/// the home screen's "Recently added" row; `Path` remains the default so the
+/// existing browse surface is unchanged).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LibraryItemSort {
+    /// By filesystem path (stable, deterministic — the pre-existing default).
+    #[default]
+    Path,
+    /// By insert recency (newest first) — `ORDER BY created_at DESC, id DESC`.
+    Added,
+}
+
 /// Parameters for paginated media item queries.
 #[derive(Debug, Clone)]
 pub struct FindPaginated {
     pub library_id: LibraryId,
     pub offset: i64,
     pub limit: i64,
+    pub sort: LibraryItemSort,
 }
 
 /// Parameters for finding media items tagged with a given genre, paginated.

@@ -141,6 +141,21 @@
   left: var(--fill);
 }
 
+/* Indeterminate progress sweep (scan file-walk — no denominator yet). The
+   global prefers-reduced-motion rule collapses the animation. */
+@keyframes progress-sweep {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(350%);
+  }
+}
+
+.progress-indeterminate {
+  animation: progress-sweep 1.2s ease-in-out infinite;
+}
+
 /* Vertical volume slider — no stock Tailwind utility for writing-mode. */
 .volume-slider {
   writing-mode: vertical-lr;

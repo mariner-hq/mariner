@@ -103,7 +103,11 @@ subsequent requests.
 Then open `http://localhost:7797/` in a browser -- the built-in web UI
 (MAR-074) is served at `/`. On a fresh server the login screen routes
 straight to first-run admin registration (display name, username,
-password); once an admin exists, sign in with those credentials.
+password); once an admin exists, sign in with those credentials. The
+first-run setup wizard then walks you through the library on-ramp
+(MAR-101): it detects your media folders, creates a library per folder,
+scans them with live progress, and lands you on the home screen — no
+manual API calls needed.
 (Building from source? `cd web && pnpm install && pnpm run build` once so
 the binary has assets to serve; the dev workflow is `pnpm run dev` for
 hot reload.)

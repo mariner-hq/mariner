@@ -20,7 +20,9 @@ use mariner_core::models::Genre;
 use mariner_core::models::MediaItem;
 use mariner_core::models::Person;
 use mariner_core::models::SmartPlaylist;
-use mariner_core::services::{EnrichedItem, PaginatedItemsResult, TechnicalInfoDetail};
+use mariner_core::services::{
+    DetectedFolder, EnrichedItem, PaginatedItemsResult, TechnicalInfoDetail,
+};
 use serde::Serialize;
 use utoipa::ToSchema;
 
@@ -99,6 +101,12 @@ pub struct LibraryResponse {
     pub id: String,
     pub name: String,
     pub r#type: String,
+    /// Root folder on the server filesystem; `""` means unset (pre-1.0 rows).
+    pub path: String,
+    /// Unix seconds of the last completed scan; `null` = never scanned.
+    pub last_scan_at: Option<i64>,
+    /// `"idle"` or `"scanning"` — persisted so it survives SSE reconnects.
+    pub scan_status: String,
     pub item_count: i64,
     pub created_at: i64,
     pub updated_at: i64,
@@ -400,11 +408,46 @@ impl LibraryResponse {
             id: lib.id.to_string(),
             name: lib.name.clone(),
             r#type: lib.r#type.as_str().to_owned(),
+            path: lib.path.clone(),
+            last_scan_at: lib.last_scan_at,
+            scan_status: lib.scan_status.as_str().to_owned(),
             item_count,
             created_at: lib.created_at,
             updated_at: lib.updated_at,
         }
     }
+}
+
+/// A media folder found on the server filesystem during setup (MAR-101).
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct DetectedFolderResponse {
+    /// Absolute path of the folder.
+    pub path: String,
+    /// Guessed library type (`movie`/`tv`/`music`/`other`).
+    pub r#type: String,
+    /// Sum of sizes of files matching the type's extensions (bytes).
+    pub size_bytes: i64,
+    /// Number of files matching the type's extensions (capped).
+    pub item_count: i64,
+}
+
+impl DetectedFolderResponse {
+    /// Build a `DetectedFolderResponse` from a core `DetectedFolder`.
+    pub fn from_detected(folder: &DetectedFolder) -> Self {
+        DetectedFolderResponse {
+            path: folder.path.clone(),
+            r#type: folder.r#type.as_str().to_owned(),
+            size_bytes: folder.size_bytes,
+            item_count: folder.item_count,
+        }
+    }
+}
+
+/// Response body for `POST /libraries/{id}/scan` (MAR-101).
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct ScanAcceptedResponse {
+    /// The library whose scan pipeline was started.
+    pub library_id: String,
 }
 
 impl ItemResponse {

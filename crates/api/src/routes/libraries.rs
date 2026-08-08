@@ -4,15 +4,21 @@
 //! future schema changes don't become API-breaking changes.
 
 use crate::error::ApiError;
-use crate::middleware::AuthUser;
-use crate::routes::dto::{LibraryResponse, PaginatedItemsResponse};
+use crate::middleware::{require_admin, AuthUser};
+use crate::routes::dto::{DetectedFolderResponse, LibraryResponse, PaginatedItemsResponse};
 use crate::routes::pagination::clamp_pagination;
 use axum::extract::{Path, Query, State};
+use axum::http::StatusCode;
 use axum::routing::get;
 use axum::{Json, Router};
 use mariner_core::domain::LibraryId;
+use mariner_core::models::LibraryType;
 use mariner_core::parental::ContentRestriction;
+use mariner_core::scanner::ScanOrchestratorService;
 use mariner_core::services::{BrowseService, LibraryService};
+use serde::Deserialize;
+use std::str::FromStr;
+use utoipa::ToSchema;
 
 // Used in #[utoipa::path] — not referenced in non-macro Rust code.
 #[allow(unused_imports)]
@@ -24,11 +30,60 @@ use crate::error::ErrorBody;
 pub use crate::routes::pagination::PaginationParams;
 
 /// Routes for the libraries resource.
+///
+/// `detect-folders` is registered before `:id`; matchit prioritises static
+/// segments over params regardless of order, and an API test guards it.
 pub fn router() -> Router<crate::AppState> {
     Router::new()
-        .route("/api/v1/libraries", get(list_libraries))
-        .route("/api/v1/libraries/:id", get(get_library))
+        .route(
+            "/api/v1/libraries",
+            get(list_libraries).post(create_library),
+        )
+        .route("/api/v1/libraries/detect-folders", get(detect_folders))
+        .route(
+            "/api/v1/libraries/:id",
+            get(get_library).put(update_library).delete(delete_library),
+        )
         .route("/api/v1/libraries/:id/items", get(get_library_items))
+}
+
+/// Create a library (admin only, MAR-101).
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct CreateLibraryRequest {
+    /// Human-facing name (unique).
+    name: String,
+    /// `movie`, `tv`, `music` or `other`.
+    r#type: String,
+    /// Root folder on the server filesystem — must exist and be a directory.
+    path: String,
+}
+
+/// Update a library (admin only, MAR-101). Omitted fields keep their values.
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct UpdateLibraryRequest {
+    name: Option<String>,
+    r#type: Option<String>,
+    /// Changing a path is rejected (409) once the library has items and a
+    /// path — the path-lock rule (P11.2); moving a library is MAR-072.
+    path: Option<String>,
+}
+
+/// Query parameters for `GET /libraries/{id}/items` — pagination plus the
+/// optional `sort` mode (`path` default, `added` for newest-first).
+#[derive(Debug, Deserialize)]
+pub struct LibraryItemsParams {
+    pub offset: Option<i64>,
+    pub limit: Option<i64>,
+    pub sort: Option<String>,
+}
+
+impl LibraryItemsParams {
+    fn pagination(&self) -> PaginationParams {
+        PaginationParams {
+            offset: self.offset,
+            limit: self.limit,
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -99,7 +154,9 @@ pub async fn get_library(
 /// Get paginated media items in a library.
 ///
 /// Each item includes effective metadata (provider values with any manual
-/// overrides layered on top).  Items are ordered by path.
+/// overrides layered on top).  Items are ordered by path by default;
+/// `?sort=added` orders by insert recency (newest first — the home screen's
+/// "Recently added" row).
 #[utoipa::path(
     get,
     path = "/api/v1/libraries/{id}/items",
@@ -107,6 +164,7 @@ pub async fn get_library(
         ("id" = String, Path, description = "Library id"),
         ("offset" = Option<i64>, Query, description = "Number of items to skip (default: 0)"),
         ("limit" = Option<i64>, Query, description = "Maximum items to return (default: 20, max: 100)"),
+        ("sort" = Option<String>, Query, description = "Sort order: \"path\" (default) or \"added\" (newest first)"),
     ),
     responses(
         (status = 200, description = "Paginated items with effective metadata", body = PaginatedItemsResponse),
@@ -120,9 +178,13 @@ pub async fn get_library_items(
     State(service): State<BrowseService>,
     auth: AuthUser,
     Path(library_id): Path<String>,
-    Query(params): Query<PaginationParams>,
+    Query(params): Query<LibraryItemsParams>,
 ) -> Result<Json<PaginatedItemsResponse>, ApiError> {
-    let (offset, limit) = clamp_pagination(params);
+    let (offset, limit) = clamp_pagination(params.pagination());
+    let sort = match params.sort.as_deref() {
+        Some("added") => mariner_core::models::media_item::LibraryItemSort::Added,
+        _ => mariner_core::models::media_item::LibraryItemSort::Path,
+    };
     let restriction = ContentRestriction::for_session(
         auth.is_admin(),
         auth.user.max_content_rating.as_deref(),
@@ -133,11 +195,139 @@ pub async fn get_library_items(
             LibraryId::parse_str(&library_id)?,
             offset,
             limit,
+            sort,
             restriction.as_ref(),
         )
         .await?;
 
     Ok(Json(PaginatedItemsResponse::from_result(result)))
+}
+
+/// Create a library (admin only, MAR-101).
+#[utoipa::path(
+    post,
+    path = "/api/v1/libraries",
+    tag = "libraries",
+    request_body = CreateLibraryRequest,
+    responses(
+        (status = 201, description = "Library created", body = LibraryResponse),
+        (status = 401, description = "Unauthorized", body = ErrorBody),
+        (status = 403, description = "Forbidden — admin role required", body = ErrorBody),
+        (status = 409, description = "A library with this name already exists", body = ErrorBody),
+        (status = 422, description = "Invalid type or path (missing, nonexistent, not a directory)", body = ErrorBody),
+        (status = 500, description = "Internal server error", body = ErrorBody),
+    )
+)]
+pub async fn create_library(
+    State(service): State<LibraryService>,
+    auth: AuthUser,
+    Json(req): Json<CreateLibraryRequest>,
+) -> Result<(StatusCode, Json<LibraryResponse>), ApiError> {
+    require_admin(&auth)?;
+    let r#type = LibraryType::from_str(&req.r#type)?;
+    let lib = service.create(req.name, r#type, req.path).await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(LibraryResponse::from_library(&lib.library, lib.item_count)),
+    ))
+}
+
+/// Update a library's name, type and/or path (admin only, MAR-101).
+#[utoipa::path(
+    put,
+    path = "/api/v1/libraries/{id}",
+    tag = "libraries",
+    request_body = UpdateLibraryRequest,
+    responses(
+        (status = 200, description = "Library updated", body = LibraryResponse),
+        (status = 401, description = "Unauthorized", body = ErrorBody),
+        (status = 403, description = "Forbidden — admin role required", body = ErrorBody),
+        (status = 404, description = "Library not found", body = ErrorBody),
+        (status = 409, description = "Path change rejected — path is locked once the library has items (MAR-072)", body = ErrorBody),
+        (status = 422, description = "Invalid type or path", body = ErrorBody),
+        (status = 500, description = "Internal server error", body = ErrorBody),
+    )
+)]
+pub async fn update_library(
+    State(service): State<LibraryService>,
+    auth: AuthUser,
+    Path(id): Path<String>,
+    Json(req): Json<UpdateLibraryRequest>,
+) -> Result<Json<LibraryResponse>, ApiError> {
+    require_admin(&auth)?;
+    let r#type = req
+        .r#type
+        .as_deref()
+        .map(LibraryType::from_str)
+        .transpose()?;
+    let lib = service
+        .update(LibraryId::parse_str(&id)?, req.name, r#type, req.path)
+        .await?;
+    Ok(Json(LibraryResponse::from_library(
+        &lib.library,
+        lib.item_count,
+    )))
+}
+
+/// Delete a library and all of its metadata pointers (admin only, MAR-101).
+///
+/// Media files on disk are never touched. Refused (409) while a scan is
+/// running for the library — cancel the scan first. See `LibraryService::delete`.
+#[utoipa::path(
+    delete,
+    path = "/api/v1/libraries/{id}",
+    tag = "libraries",
+    responses(
+        (status = 204, description = "Library deleted"),
+        (status = 401, description = "Unauthorized", body = ErrorBody),
+        (status = 403, description = "Forbidden — admin role required", body = ErrorBody),
+        (status = 404, description = "Library not found", body = ErrorBody),
+        (status = 409, description = "Cannot delete while a scan is running for this library", body = ErrorBody),
+        (status = 500, description = "Internal server error", body = ErrorBody),
+    )
+)]
+pub async fn delete_library(
+    State(orchestrator): State<ScanOrchestratorService>,
+    State(service): State<LibraryService>,
+    auth: AuthUser,
+    Path(id): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    require_admin(&auth)?;
+    let library_id = LibraryId::parse_str(&id)?;
+    if orchestrator.is_scanning(&library_id) {
+        return Err(ApiError::Conflict(
+            "cannot delete a library while it is being scanned — cancel the scan first".into(),
+        ));
+    }
+    service.delete(library_id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Probe common media folders on the server for the setup wizard / library
+/// form "Detect folders" helper (admin only, MAR-101).
+#[utoipa::path(
+    get,
+    path = "/api/v1/libraries/detect-folders",
+    tag = "libraries",
+    responses(
+        (status = 200, description = "Detected media folders, sorted by size descending", body = Vec<DetectedFolderResponse>),
+        (status = 401, description = "Unauthorized", body = ErrorBody),
+        (status = 403, description = "Forbidden — admin role required", body = ErrorBody),
+        (status = 500, description = "Internal server error", body = ErrorBody),
+    )
+)]
+pub async fn detect_folders(
+    State(service): State<LibraryService>,
+    auth: AuthUser,
+) -> Result<Json<Vec<DetectedFolderResponse>>, ApiError> {
+    require_admin(&auth)?;
+    let folders = service.detect_folders().await?;
+    Ok(Json(
+        folders
+            .iter()
+            .map(DetectedFolderResponse::from_detected)
+            .collect(),
+    ))
 }
 
 // ---------------------------------------------------------------------------
@@ -167,6 +357,7 @@ mod tests {
             &NewLibrary {
                 name: name.to_owned(),
                 r#type: type_,
+                path: String::new(),
                 created_at: t,
                 updated_at: t,
             },
@@ -687,6 +878,52 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn library_items_sort_added_orders_newest_first() {
+        let pool = test_pool().await;
+
+        let lib = seed_library(&pool, "Movies", LibraryType::Movie).await;
+        // Insert out of path order; `sort=added` must return newest first.
+        let _a = seed_item(&pool, lib.id.clone(), "/movies/zzz.mkv", 100).await;
+        let _b = seed_item(&pool, lib.id.clone(), "/movies/aaa.mkv", 100).await;
+
+        let state = crate::AppState::new(pool, None);
+        let user = state
+            .user_service
+            .register_first_admin("admin", "password", None)
+            .await
+            .expect("register admin");
+        let token = state
+            .auth_service
+            .create_session(user.id)
+            .await
+            .expect("create session");
+        let app = router().with_state(state);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri(format!(
+                        "/api/v1/libraries/{}/items?sort=added&limit=10",
+                        lib.id
+                    ))
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        let items = body["items"].as_array().unwrap();
+        assert_eq!(items.len(), 2);
+        // Newest insert first (the seed helper uses the same second timestamp,
+        // so order falls back to id DESC — the two are distinguishable).
+        assert_eq!(items[0]["path"], "/movies/aaa.mkv");
+        assert_eq!(items[1]["path"], "/movies/zzz.mkv");
+    }
+
+    #[tokio::test]
     async fn clamp_pagination_enforces_upper_bound() {
         let params = PaginationParams {
             offset: Some(0),
@@ -715,5 +952,329 @@ mod tests {
         let (offset, limit) = clamp_pagination(params);
         assert_eq!(offset, 0);
         assert_eq!(limit, DEFAULT_PAGE_LIMIT);
+    }
+
+    // ── Library CRUD + folder detection (MAR-101) ──────────────────────────────
+
+    fn json_body(value: serde_json::Value) -> Body {
+        Body::from(value.to_string())
+    }
+
+    async fn standard_user_token(state: &crate::AppState) -> String {
+        let user = state
+            .user_service
+            .create_user("viewer", "password", None, false)
+            .await
+            .expect("create standard user");
+        state
+            .auth_service
+            .create_session(user.id)
+            .await
+            .expect("create session")
+    }
+
+    #[tokio::test]
+    async fn create_library_returns_201() {
+        let (state, token) = authenticated_test_state().await;
+        let dir = tempfile::tempdir().expect("temp dir");
+        let app = router().with_state(state);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/libraries")
+                    .header("cookie", format!("mariner_session={token}"))
+                    .header("content-type", "application/json")
+                    .body(json_body(serde_json::json!({
+                        "name": "Movies",
+                        "type": "movie",
+                        "path": dir.path().to_string_lossy(),
+                    })))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(res.status(), StatusCode::CREATED);
+        let body = body_json(res).await;
+        assert_eq!(body["name"], "Movies");
+        assert_eq!(body["type"], "movie");
+        assert_eq!(body["path"], dir.path().to_string_lossy().to_string());
+        assert_eq!(body["scan_status"], "idle");
+        assert!(body["last_scan_at"].is_null());
+        assert_eq!(body["item_count"], 0);
+    }
+
+    #[tokio::test]
+    async fn create_library_duplicate_name_returns_409() {
+        let (state, token) = authenticated_test_state().await;
+        let dir = tempfile::tempdir().expect("temp dir");
+        let app = router().with_state(state);
+
+        let request = || {
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/libraries")
+                .header("cookie", format!("mariner_session={token}"))
+                .header("content-type", "application/json")
+                .body(json_body(serde_json::json!({
+                    "name": "Movies",
+                    "type": "movie",
+                    "path": dir.path().to_string_lossy(),
+                })))
+                .unwrap()
+        };
+
+        let res = app.clone().oneshot(request()).await.unwrap();
+        assert_eq!(res.status(), StatusCode::CREATED);
+
+        let res = app.oneshot(request()).await.unwrap();
+        assert_eq!(res.status(), StatusCode::CONFLICT);
+        let body = body_json(res).await;
+        assert_eq!(body["code"], "conflict");
+    }
+
+    #[tokio::test]
+    async fn create_library_rejects_nonexistent_path_422() {
+        let (state, token) = authenticated_test_state().await;
+        let app = router().with_state(state);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/libraries")
+                    .header("cookie", format!("mariner_session={token}"))
+                    .header("content-type", "application/json")
+                    .body(json_body(serde_json::json!({
+                        "name": "Movies",
+                        "type": "movie",
+                        "path": "/nonexistent/mariner/path",
+                    })))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        let body = body_json(res).await;
+        assert_eq!(body["code"], "unprocessable_entity");
+        assert!(body["message"].as_str().unwrap().contains("does not exist"));
+    }
+
+    #[tokio::test]
+    async fn create_library_requires_admin_403() {
+        let state = crate::AppState::new(test_pool().await, None);
+        let token = standard_user_token(&state).await;
+        let dir = tempfile::tempdir().expect("temp dir");
+        let app = router().with_state(state);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/libraries")
+                    .header("cookie", format!("mariner_session={token}"))
+                    .header("content-type", "application/json")
+                    .body(json_body(serde_json::json!({
+                        "name": "Movies",
+                        "type": "movie",
+                        "path": dir.path().to_string_lossy(),
+                    })))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(res.status(), StatusCode::FORBIDDEN);
+        let body = body_json(res).await;
+        assert_eq!(body["code"], "forbidden");
+    }
+
+    #[tokio::test]
+    async fn update_library_changes_name_and_type() {
+        let pool = test_pool().await;
+        let created = seed_library(&pool, "Movies", LibraryType::Movie).await;
+
+        let state = crate::AppState::new(pool, None);
+        let user = state
+            .user_service
+            .register_first_admin("admin", "password", None)
+            .await
+            .expect("register admin");
+        let token = state
+            .auth_service
+            .create_session(user.id)
+            .await
+            .expect("create session");
+        let app = router().with_state(state);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("PUT")
+                    .uri(format!("/api/v1/libraries/{}", created.id))
+                    .header("cookie", format!("mariner_session={token}"))
+                    .header("content-type", "application/json")
+                    .body(json_body(serde_json::json!({
+                        "name": "Films",
+                        "type": "tv",
+                    })))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        assert_eq!(body["name"], "Films");
+        assert_eq!(body["type"], "tv");
+    }
+
+    #[tokio::test]
+    async fn update_library_path_locked_returns_409() {
+        let pool = test_pool().await;
+        let dir = tempfile::tempdir().expect("temp dir");
+        // Library with a real path and one item — the path is locked.
+        let created = mariner_core::services::LibraryService::new(pool.clone())
+            .create(
+                "Movies".into(),
+                LibraryType::Movie,
+                dir.path().to_string_lossy().into_owned(),
+            )
+            .await
+            .expect("create library");
+        seed_item(&pool, created.library.id.clone(), "/media/item.mkv", 100).await;
+
+        let state = crate::AppState::new(pool, None);
+        let user = state
+            .user_service
+            .register_first_admin("admin", "password", None)
+            .await
+            .expect("register admin");
+        let token = state
+            .auth_service
+            .create_session(user.id)
+            .await
+            .expect("create session");
+        let app = router().with_state(state);
+
+        let other = tempfile::tempdir().expect("other temp dir");
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("PUT")
+                    .uri(format!("/api/v1/libraries/{}", created.library.id))
+                    .header("cookie", format!("mariner_session={token}"))
+                    .header("content-type", "application/json")
+                    .body(json_body(serde_json::json!({
+                        "path": other.path().to_string_lossy(),
+                    })))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(res.status(), StatusCode::CONFLICT);
+        let body = body_json(res).await;
+        assert_eq!(body["code"], "conflict");
+        assert!(body["message"].as_str().unwrap().contains("locked"));
+    }
+
+    #[tokio::test]
+    async fn delete_library_returns_204_and_removes_it() {
+        let pool = test_pool().await;
+        let lib = seed_library(&pool, "Movies", LibraryType::Movie).await;
+
+        let state = crate::AppState::new(pool, None);
+        let user = state
+            .user_service
+            .register_first_admin("admin", "password", None)
+            .await
+            .expect("register admin");
+        let token = state
+            .auth_service
+            .create_session(user.id)
+            .await
+            .expect("create session");
+        let app = router().with_state(state);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("DELETE")
+                    .uri(format!("/api/v1/libraries/{}", lib.id))
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(res.status(), StatusCode::NO_CONTENT);
+    }
+
+    #[tokio::test]
+    async fn delete_missing_library_returns_404() {
+        let (state, token) = authenticated_test_state().await;
+        let app = router().with_state(state);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("DELETE")
+                    .uri("/api/v1/libraries/00000000-0000-4000-8000-000000000000")
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(res.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn detect_folders_static_route_wins_over_param() {
+        let (state, token) = authenticated_test_state().await;
+        let app = router().with_state(state);
+
+        // Must hit the static detect-folders handler (200 + array), never the
+        // `:id` param handler (which would 404/422 on "detect-folders").
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/libraries/detect-folders")
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        assert!(body.is_array(), "expected an array of detected folders");
+    }
+
+    #[tokio::test]
+    async fn detect_folders_requires_admin_403() {
+        let state = crate::AppState::new(test_pool().await, None);
+        let token = standard_user_token(&state).await;
+        let app = router().with_state(state);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/libraries/detect-folders")
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(res.status(), StatusCode::FORBIDDEN);
     }
 }

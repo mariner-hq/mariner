@@ -56,6 +56,47 @@ impl FromStr for LibraryType {
     }
 }
 
+/// Bridge `ScanStatus` to/from SQLite TEXT via its string representation.
+impl sqlx::Type<sqlx::Sqlite> for ScanStatus {
+    fn type_info() -> <sqlx::Sqlite as sqlx::Database>::TypeInfo {
+        <String as sqlx::Type<sqlx::Sqlite>>::type_info()
+    }
+}
+
+impl<'r> sqlx::Decode<'r, sqlx::Sqlite> for ScanStatus {
+    fn decode(
+        value: <sqlx::Sqlite as sqlx::Database>::ValueRef<'r>,
+    ) -> Result<Self, Box<dyn std::error::Error + 'static + Send + Sync>> {
+        let s = <String as sqlx::Decode<'r, sqlx::Sqlite>>::decode(value)?;
+        match s.as_str() {
+            "idle" => Ok(ScanStatus::Idle),
+            "scanning" => Ok(ScanStatus::Scanning),
+            other => Err(format!("invalid scan_status value: {other}").into()),
+        }
+    }
+}
+
+/// Persisted scan lifecycle state for a library (MAR-101). Written by the
+/// scan orchestrator; read by the libraries list so live status survives SSE
+/// reconnects (the SSE stream is live-only, MAR-048).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ScanStatus {
+    /// No scan is running for this library.
+    Idle,
+    /// A scan pipeline (walk → probe → enrich → trickplay) is in progress.
+    Scanning,
+}
+
+impl ScanStatus {
+    /// Return the SQL-compatible string representation.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            ScanStatus::Idle => "idle",
+            ScanStatus::Scanning => "scanning",
+        }
+    }
+}
+
 /// A named media root (e.g. "Movies", "TV Shows", "Music").
 /// One row per configured folder.
 /// Names are unique — they serve as the human-facing identifier in the UI.
@@ -64,6 +105,13 @@ pub struct Library {
     pub id: LibraryId,
     pub name: String,
     pub r#type: LibraryType,
+    /// Root folder of this library on the server filesystem. Empty string
+    /// means "unset" (pre-1.0 rows); the service rejects empty paths on
+    /// create/update.
+    pub path: String,
+    /// Unix seconds of the last completed scan, or `None` if never scanned.
+    pub last_scan_at: Option<i64>,
+    pub scan_status: ScanStatus,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -73,6 +121,8 @@ pub struct Library {
 pub struct NewLibrary {
     pub name: String,
     pub r#type: LibraryType,
+    /// Root folder of this library on the server filesystem.
+    pub path: String,
     pub created_at: i64,
     pub updated_at: i64,
 }

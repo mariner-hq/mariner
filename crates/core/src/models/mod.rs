@@ -38,7 +38,7 @@ pub use download::Download;
 pub use error::ModelError;
 pub use favorite::UserFavorite;
 pub use genre::{FindItemsByGenreParams, Genre, MediaItemGenre, NewGenre, NewMediaItemGenre};
-pub use library::{Library, LibraryType, NewLibrary};
+pub use library::{Library, LibraryType, NewLibrary, ScanStatus};
 pub use media_item::{
     FindByAlbumIdPaginated, FindByArtistIdPaginated, FindByGenrePaginated, FindByPersonPaginated,
     FindBySeasonIdPaginated, FindByShowIdPaginated, LinkToAlbumParams, LinkToSeasonParams,

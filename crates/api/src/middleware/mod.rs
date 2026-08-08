@@ -6,3 +6,17 @@ pub mod forwarded;
 
 pub use auth::{AuthUser, OptionalAuthUser};
 pub use forwarded::{ClientHost, ClientIp, ClientScheme, ForwardedHeadersLayer};
+
+use crate::error::ApiError;
+use mariner_core::models::ModelError;
+
+/// Require that `auth` is an admin, returning 403 if not (MAR-034 role gate).
+///
+/// Shared by every admin-only route module (webhooks, libraries, users, …)
+/// instead of each module re-implementing the check.
+pub fn require_admin(auth: &AuthUser) -> Result<(), ApiError> {
+    if !auth.is_admin() {
+        return Err(ApiError::Model(ModelError::InsufficientPermissions));
+    }
+    Ok(())
+}

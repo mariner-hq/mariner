@@ -34,6 +34,7 @@ use axum::http::{Request, Response, StatusCode};
 use axum::Json;
 use axum::Router;
 use mariner_core::events::EventBus;
+use mariner_core::scanner::ScanOrchestratorService;
 use mariner_core::services::{
     ActivityFeedService, AuthService, BrowseService, CollectionService, DownloadService,
     EnrichmentService, FavoriteService, GenreService, HlsService, LibraryService, MusicService,
@@ -70,8 +71,14 @@ use utoipa_scalar::{Scalar, Servable};
     paths(
         routes::health::health_check,
         routes::libraries::list_libraries,
+        routes::libraries::create_library,
         routes::libraries::get_library,
+        routes::libraries::update_library,
+        routes::libraries::delete_library,
+        routes::libraries::detect_folders,
         routes::libraries::get_library_items,
+        routes::scan::start_scan,
+        routes::scan::cancel_scan,
         routes::genres::list_genres,
         routes::genres::get_genre,
         routes::genres::get_genre_items,
@@ -161,6 +168,10 @@ use utoipa_scalar::{Scalar, Servable};
         schemas(
             routes::dto::HealthResponse,
             routes::dto::LibraryResponse,
+            routes::dto::DetectedFolderResponse,
+            routes::dto::ScanAcceptedResponse,
+            routes::libraries::CreateLibraryRequest,
+            routes::libraries::UpdateLibraryRequest,
             routes::dto::GenreResponse,
             routes::dto::GenreSummary,
             routes::dto::CastSummary,
@@ -308,6 +319,13 @@ pub struct AppState {
     pub activity_feed_service: ActivityFeedService,
     /// Metadata enrichment (MAR-024). Optional — set via [`AppState::with_enrichment`].
     pub enrichment_service: Option<EnrichmentService>,
+    /// Scan pipeline orchestration (MAR-101): walk → probe → enrich → trickplay,
+    /// the in-flight registry, and cancellation.
+    ///
+    /// Constructed in [`AppState::new`] with an empty event bus; the binary
+    /// replaces it with the fully-populated bus after all subscribers are
+    /// registered (the same wiring rule as enrichment).
+    pub scan_orchestrator: ScanOrchestratorService,
     /// Trickplay thumbnail generation (MAR-044). Optional — set via
     /// [`AppState::with_trickplay`]. When set, enrichment also generates
     /// trickplay sprite sheets.
@@ -374,6 +392,12 @@ impl AppState {
             webhook_service: WebhookService::new(pool.clone()),
             activity_feed_service: ActivityFeedService::new(pool.clone()),
             enrichment_service: None,
+            scan_orchestrator: ScanOrchestratorService::new(
+                pool.clone(),
+                mariner_core::scanner::ScannerService::with_event_bus(pool.clone(), events.clone()),
+                None,
+                events.clone(),
+            ),
             trickplay_service: None,
             oidc_service: None,
             events,
@@ -550,6 +574,12 @@ impl axum::extract::FromRef<AppState> for StreamService {
 impl axum::extract::FromRef<AppState> for Option<EnrichmentService> {
     fn from_ref(state: &AppState) -> Self {
         state.enrichment_service.clone()
+    }
+}
+
+impl axum::extract::FromRef<AppState> for ScanOrchestratorService {
+    fn from_ref(state: &AppState) -> Self {
+        state.scan_orchestrator.clone()
     }
 }
 

@@ -18,6 +18,7 @@ async fn seed_item(pool: &sqlx::SqlitePool, suffix: &str) -> ItemId {
         &NewLibrary {
             name: format!("SubtitleLib_{suffix}"),
             r#type: LibraryType::Movie,
+            path: String::new(),
             created_at: t,
             updated_at: t,
         },

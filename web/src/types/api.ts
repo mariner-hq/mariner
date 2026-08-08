@@ -912,6 +912,27 @@ export interface paths {
          */
         get: operations["list_libraries"];
         put?: never;
+        /** Create a library (admin only, MAR-101). */
+        post: operations["create_library"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/libraries/detect-folders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Probe common media folders on the server for the setup wizard / library
+         *     form "Detect folders" helper (admin only, MAR-101).
+         */
+        get: operations["detect_folders"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -931,9 +952,14 @@ export interface paths {
          * @description Returns detailed information including the count of media items.
          */
         get: operations["get_library"];
-        put?: never;
+        /** Update a library's name, type and/or path (admin only, MAR-101). */
+        put: operations["update_library"];
         post?: never;
-        delete?: never;
+        /**
+         * Delete a library and all of its metadata pointers (admin only, MAR-101).
+         * @description Media files on disk are never touched. See `LibraryService::delete`.
+         */
+        delete: operations["delete_library"];
         options?: never;
         head?: never;
         patch?: never;
@@ -949,11 +975,55 @@ export interface paths {
         /**
          * Get paginated media items in a library.
          * @description Each item includes effective metadata (provider values with any manual
-         *     overrides layered on top).  Items are ordered by path.
+         *     overrides layered on top).  Items are ordered by path by default;
+         *     `?sort=added` orders by insert recency (newest first — the home screen's
+         *     "Recently added" row).
          */
         get: operations["get_library_items"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/libraries/{id}/scan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start a scan pipeline for a library (admin only, MAR-101).
+         * @description Returns 202 as soon as the pipeline is registered — progress is streamed
+         *     over the SSE endpoint. A second start while one is running returns 409.
+         */
+        post: operations["start_scan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/libraries/{id}/scan/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Request cancellation of a running scan (admin only, MAR-101).
+         * @description Cancellation is cooperative: the pipeline stops at the next phase boundary
+         *     (or inside the enrichment loop). Already-scanned items persist.
+         */
+        post: operations["cancel_scan"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1575,6 +1645,15 @@ export interface components {
             /** Format: int64 */
             updated_at: number;
         };
+        /** @description Create a library (admin only, MAR-101). */
+        CreateLibraryRequest: {
+            /** @description Human-facing name (unique). */
+            name: string;
+            /** @description Root folder on the server filesystem — must exist and be a directory. */
+            path: string;
+            /** @description `movie`, `tv`, `music` or `other`. */
+            type: string;
+        };
         /** @description Body for `POST /api/v1/share-tokens`. */
         CreateShareTokenRequest: {
             /**
@@ -1607,6 +1686,23 @@ export interface components {
             job: string;
             name: string;
             person_id: string;
+        };
+        /** @description A media folder found on the server filesystem during setup (MAR-101). */
+        DetectedFolderResponse: {
+            /**
+             * Format: int64
+             * @description Number of files matching the type's extensions (capped).
+             */
+            item_count: number;
+            /** @description Absolute path of the folder. */
+            path: string;
+            /**
+             * Format: int64
+             * @description Sum of sizes of files matching the type's extensions (bytes).
+             */
+            size_bytes: number;
+            /** @description Guessed library type (`movie`/`tv`/`music`/`other`). */
+            type: string;
         };
         DownloadRequest: {
             device_id: string;
@@ -1752,7 +1848,16 @@ export interface components {
             id: string;
             /** Format: int64 */
             item_count: number;
+            /**
+             * Format: int64
+             * @description Unix seconds of the last completed scan; `null` = never scanned.
+             */
+            last_scan_at?: number | null;
             name: string;
+            /** @description Root folder on the server filesystem; `""` means unset (pre-1.0 rows). */
+            path: string;
+            /** @description `"idle"` or `"scanning"` — persisted so it survives SSE reconnects. */
+            scan_status: string;
             type: string;
             /** Format: int64 */
             updated_at: number;
@@ -1864,6 +1969,11 @@ export interface components {
         ReorderRequest: {
             /** @description New positions for every item being moved; applied in one transaction. */
             order: components["schemas"]["ReorderEntry"][];
+        };
+        /** @description Response body for `POST /libraries/{id}/scan` (MAR-101). */
+        ScanAcceptedResponse: {
+            /** @description The library whose scan pipeline was started. */
+            library_id: string;
         };
         /** @description A season with its parent show attached — the season-detail response. */
         SeasonDetailResponse: {
@@ -2087,6 +2197,16 @@ export interface components {
              * @description Number of rows in the sprite grid.
              */
             tile_rows: number;
+        };
+        /** @description Update a library (admin only, MAR-101). Omitted fields keep their values. */
+        UpdateLibraryRequest: {
+            name?: string | null;
+            /**
+             * @description Changing a path is rejected (409) once the library has items and a
+             *     path — the path-lock rule (P11.2); moving a library is MAR-072.
+             */
+            path?: string | null;
+            type?: string | null;
         };
         /**
          * @description Full-replace body for `PUT /users/{id}`: every field is set to the
@@ -4540,6 +4660,122 @@ export interface operations {
             };
         };
     };
+    create_library: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateLibraryRequest"];
+            };
+        };
+        responses: {
+            /** @description Library created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LibraryResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Forbidden — admin role required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description A library with this name already exists */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Invalid type or path (missing, nonexistent, not a directory) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    detect_folders: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Detected media folders, sorted by size descending */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DetectedFolderResponse"][];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Forbidden — admin role required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     get_library: {
         parameters: {
             query?: never;
@@ -4589,6 +4825,142 @@ export interface operations {
             };
         };
     };
+    update_library: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateLibraryRequest"];
+            };
+        };
+        responses: {
+            /** @description Library updated */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LibraryResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Forbidden — admin role required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Library not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Path change rejected — path is locked once the library has items (MAR-072) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Invalid type or path */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    delete_library: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Library deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Forbidden — admin role required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Library not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     get_library_items: {
         parameters: {
             query?: {
@@ -4596,6 +4968,8 @@ export interface operations {
                 offset?: number;
                 /** @description Maximum items to return (default: 20, max: 100) */
                 limit?: number;
+                /** @description Sort order: "path" (default) or "added" (newest first) */
+                sort?: string;
             };
             header?: never;
             path: {
@@ -4626,6 +5000,147 @@ export interface operations {
             };
             /** @description Invalid id */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    start_scan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Scan started — progress is streamed over /api/v1/events */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScanAcceptedResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Forbidden — admin role required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Library not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description A scan is already running for this library */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Library path is not set */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    cancel_scan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Cancellation requested */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Forbidden — admin role required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Library not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No scan is running for this library */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

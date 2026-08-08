@@ -7,7 +7,7 @@
 
 use crate::events::{
     BulkEnrichmentProgress, DomainEvent, ItemMetadataUpdated, LibraryScanned, ProbeBatchProgress,
-    StreamStarted,
+    ScanCompleted, ScanStarted, ScanWalkProgress, StreamStarted,
 };
 
 /// Serialize any known event to a JSON object.
@@ -42,6 +42,15 @@ fn match_event(event: &dyn DomainEvent) -> Option<serde_json::Value> {
         return serde_json::to_value(e).ok();
     }
     if let Some(e) = event.as_any().downcast_ref::<StreamStarted>() {
+        return serde_json::to_value(e).ok();
+    }
+    if let Some(e) = event.as_any().downcast_ref::<ScanStarted>() {
+        return serde_json::to_value(e).ok();
+    }
+    if let Some(e) = event.as_any().downcast_ref::<ScanWalkProgress>() {
+        return serde_json::to_value(e).ok();
+    }
+    if let Some(e) = event.as_any().downcast_ref::<ScanCompleted>() {
         return serde_json::to_value(e).ok();
     }
     None
@@ -83,7 +92,7 @@ mod tests {
     }
 
     #[test]
-    fn serialize_all_five_known_events() {
+    fn serialize_all_eight_known_events() {
         let events: Vec<Box<dyn DomainEvent>> = vec![
             Box::new(LibraryScanned {
                 library_id: LibraryId::new(),
@@ -113,6 +122,19 @@ mod tests {
                 user_id: UserId::new(),
                 item_id: ItemId::new(),
                 position_seconds: 0.0,
+            }),
+            Box::new(ScanStarted {
+                library_id: LibraryId::new(),
+            }),
+            Box::new(ScanWalkProgress {
+                library_id: LibraryId::new(),
+                files_found: 42,
+            }),
+            Box::new(ScanCompleted {
+                library_id: LibraryId::new(),
+                scan: scan_report(),
+                enrichment: None,
+                duration_secs: 7,
             }),
         ];
 

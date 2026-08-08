@@ -23,6 +23,7 @@ async fn insert_media_item_linked_to_library() {
         &NewLibrary {
             name: "TV Shows".to_owned(),
             r#type: LibraryType::Tv,
+            path: String::new(),
             created_at: t,
             updated_at: t,
         },
@@ -68,6 +69,7 @@ async fn duplicate_library_id_path_is_rejected() {
         &NewLibrary {
             name: "Music".to_owned(),
             r#type: LibraryType::Music,
+            path: String::new(),
             created_at: t,
             updated_at: t,
         },
@@ -146,6 +148,7 @@ async fn same_path_different_libraries_dont_conflict() {
         &NewLibrary {
             name: "HD Movies".to_owned(),
             r#type: LibraryType::Movie,
+            path: String::new(),
             created_at: t,
             updated_at: t,
         },
@@ -158,6 +161,7 @@ async fn same_path_different_libraries_dont_conflict() {
         &NewLibrary {
             name: "4K Movies".to_owned(),
             r#type: LibraryType::Movie,
+            path: String::new(),
             created_at: t,
             updated_at: t,
         },
@@ -260,6 +264,7 @@ async fn find_library_id_returns_items_library() {
         &NewLibrary {
             name: "Lib For Find".to_owned(),
             r#type: LibraryType::Movie,
+            path: String::new(),
             created_at: t,
             updated_at: t,
         },
@@ -315,6 +320,7 @@ async fn find_by_path_and_library_happy() {
         &NewLibrary {
             name: "Movies".to_owned(),
             r#type: LibraryType::Movie,
+            path: String::new(),
             created_at: t,
             updated_at: t,
         },
@@ -378,6 +384,7 @@ async fn find_by_library_id_happy() {
         &NewLibrary {
             name: "Music".to_owned(),
             r#type: LibraryType::Music,
+            path: String::new(),
             created_at: t,
             updated_at: t,
         },
@@ -444,6 +451,7 @@ async fn find_by_library_id_sad_empty() {
         &NewLibrary {
             name: "Empty".to_owned(),
             r#type: LibraryType::Movie,
+            path: String::new(),
             created_at: t,
             updated_at: t,
         },
@@ -472,6 +480,7 @@ async fn update_happy() {
         &NewLibrary {
             name: "Movies".to_owned(),
             r#type: LibraryType::Movie,
+            path: String::new(),
             created_at: t,
             updated_at: t,
         },
@@ -556,6 +565,7 @@ async fn delete_happy() {
         &NewLibrary {
             name: "Movies".to_owned(),
             r#type: LibraryType::Movie,
+            path: String::new(),
             created_at: t,
             updated_at: t,
         },
@@ -621,6 +631,7 @@ async fn search_by_title_finds_substring_match() {
         &NewLibrary {
             name: "Search Movies".to_owned(),
             r#type: LibraryType::Movie,
+            path: String::new(),
             created_at: t,
             updated_at: t,
         },
@@ -712,6 +723,7 @@ async fn search_by_title_respects_type_filter() {
         &NewLibrary {
             name: "Filter Movies".to_owned(),
             r#type: LibraryType::Movie,
+            path: String::new(),
             created_at: t,
             updated_at: t,
         },
@@ -725,6 +737,7 @@ async fn search_by_title_respects_type_filter() {
         &NewLibrary {
             name: "Filter TV".to_owned(),
             r#type: LibraryType::Tv,
+            path: String::new(),
             created_at: t,
             updated_at: t,
         },
@@ -872,6 +885,7 @@ async fn search_by_title_respects_pagination() {
         &NewLibrary {
             name: "Paginate Movies".to_owned(),
             r#type: LibraryType::Movie,
+            path: String::new(),
             created_at: t,
             updated_at: t,
         },
@@ -964,6 +978,7 @@ async fn count_search_by_title_returns_correct_total() {
         &NewLibrary {
             name: "Count Movies".to_owned(),
             r#type: LibraryType::Movie,
+            path: String::new(),
             created_at: t,
             updated_at: t,
         },
@@ -1091,6 +1106,7 @@ async fn seed_parental_library(pool: &SqlitePool) -> crate::models::Library {
         &NewLibrary {
             name: format!("Parental {t}"),
             r#type: LibraryType::Movie,
+            path: String::new(),
             created_at: t,
             updated_at: t,
         },
@@ -1113,6 +1129,7 @@ async fn restriction_filter_excludes_rated_items_from_library_listing_and_count(
         library_id: lib.id.clone(),
         offset: 0,
         limit: 20,
+        sort: Default::default(),
     };
     let items = find_by_library_id_paginated(&pool, &params, Some(&restriction))
         .await
@@ -1155,6 +1172,7 @@ async fn unknown_rating_is_treated_as_exceeding_the_max() {
         library_id: lib.id.clone(),
         offset: 0,
         limit: 20,
+        sort: Default::default(),
     };
     let items = find_by_library_id_paginated(&pool, &params, Some(&restriction))
         .await
@@ -1179,6 +1197,7 @@ async fn restriction_filter_is_case_insensitive_on_stored_ratings() {
         library_id: lib.id,
         offset: 0,
         limit: 20,
+        sort: Default::default(),
     };
     let items = find_by_library_id_paginated(&pool, &params, Some(&restriction))
         .await
@@ -1231,6 +1250,7 @@ async fn restriction_filter_applies_to_show_and_season_items() {
         &NewLibrary {
             name: "TV Parental".to_owned(),
             r#type: LibraryType::Tv,
+            path: String::new(),
             created_at: t,
             updated_at: t,
         },
@@ -1383,6 +1403,7 @@ async fn seed_tv_hierarchy(pool: &SqlitePool) -> TvTestContext {
         &NewLibrary {
             name: "TV Tests".to_owned(),
             r#type: LibraryType::Tv,
+            path: String::new(),
             created_at: t,
             updated_at: t,
         },
@@ -1575,6 +1596,7 @@ async fn movie_round_trips_with_null_season_id() {
         &NewLibrary {
             name: "Movies".to_owned(),
             r#type: LibraryType::Movie,
+            path: String::new(),
             created_at: t,
             updated_at: t,
         },
@@ -2017,6 +2039,7 @@ async fn insert_media_item_with_album_id_and_track_number_round_trips() {
         &NewLibrary {
             name: "Music".to_owned(),
             r#type: LibraryType::Music,
+            path: String::new(),
             created_at: t,
             updated_at: t,
         },
@@ -2058,6 +2081,7 @@ async fn insert_media_item_with_album_id_and_track_number_round_trips() {
         &NewLibrary {
             name: "Movies".to_owned(),
             r#type: LibraryType::Movie,
+            path: String::new(),
             created_at: t,
             updated_at: t,
         },

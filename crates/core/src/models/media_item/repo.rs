@@ -159,7 +159,15 @@ pub async fn find_by_library_id_paginated(
     builder.push(" WHERE mi.library_id = ");
     builder.push_bind(params.library_id.clone());
     push_content_rating_filter(&mut builder, restriction);
-    builder.push(" ORDER BY mi.path LIMIT ");
+    match params.sort {
+        super::model::LibraryItemSort::Path => {
+            builder.push(" ORDER BY mi.path ");
+        }
+        super::model::LibraryItemSort::Added => {
+            builder.push(" ORDER BY mi.created_at DESC, mi.id DESC ");
+        }
+    }
+    builder.push("LIMIT ");
     builder.push_bind(params.limit);
     builder.push(" OFFSET ");
     builder.push_bind(params.offset);

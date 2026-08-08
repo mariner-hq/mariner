@@ -68,7 +68,7 @@ pub enum EnrichmentError {
 // ---------------------------------------------------------------------------
 
 /// Summary of a bulk enrichment run.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize)]
 pub struct EnrichmentReport {
     /// Total items processed.
     pub items_processed: usize,
@@ -103,7 +103,7 @@ pub struct EnrichmentReport {
 }
 
 /// Details about a single enrichment failure.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize)]
 pub struct EnrichmentFailure {
     /// The media item that failed.
     pub item_id: ItemId,
@@ -1032,6 +1032,7 @@ mod tests {
             &NewLibrary {
                 name: format!("test-{}", lib_type.as_str()),
                 r#type: lib_type,
+                path: String::new(),
                 created_at: t,
                 updated_at: t,
             },
@@ -1379,6 +1380,7 @@ mod tests {
             &models::NewLibrary {
                 name: "test-music".to_owned(),
                 r#type: LibraryType::Music,
+                path: String::new(),
                 created_at: t,
                 updated_at: t,
             },
@@ -1787,6 +1789,7 @@ mod tests {
             &NewLibrary {
                 name: "test-cancel".to_owned(),
                 r#type: LibraryType::Movie,
+                path: String::new(),
                 created_at: t,
                 updated_at: t,
             },

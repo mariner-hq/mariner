@@ -28,6 +28,7 @@ async fn insert_test_media_item(pool: &sqlx::SqlitePool, t: i64) -> ItemId {
                 NEXT_ITEM_ID.fetch_add(1, Ordering::SeqCst)
             ),
             r#type: LibraryType::Movie,
+            path: String::new(),
             created_at: t,
             updated_at: t,
         },
@@ -910,6 +911,7 @@ async fn tag_items_batch_tags_multiple_genres() {
         &NewLibrary {
             name: "test-tag-batch".into(),
             r#type: LibraryType::Movie,
+            path: String::new(),
             created_at: t,
             updated_at: t,
         },

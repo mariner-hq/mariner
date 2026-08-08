@@ -17,6 +17,7 @@ async fn seed_media_item(pool: &SqlitePool) -> ItemId {
         &NewLibrary {
             name: "Test Library".to_owned(),
             r#type: LibraryType::Movie,
+            path: String::new(),
             created_at: t,
             updated_at: t,
         },

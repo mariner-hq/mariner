@@ -167,6 +167,7 @@ mod tests {
             &NewLibrary {
                 name: format!("Movies {}", t),
                 r#type: LibraryType::Movie,
+                path: String::new(),
                 created_at: t,
                 updated_at: t,
             },
@@ -346,6 +347,7 @@ mod tests {
             &NewLibrary {
                 name: "TV Shows".to_owned(),
                 r#type: LibraryType::Tv,
+                path: String::new(),
                 created_at: t,
                 updated_at: t,
             },

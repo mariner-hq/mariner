@@ -51,7 +51,7 @@ pub struct ProbeBatchReport {
 }
 
 /// Details about a single probe failure.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize)]
 pub struct ProbeFailure {
     /// The media item that failed to probe.
     pub item_id: ItemId,
@@ -337,6 +337,7 @@ mod tests {
             &NewLibrary {
                 name: format!("test-{}", filename),
                 r#type: LibraryType::Movie,
+                path: String::new(),
                 created_at: t,
                 updated_at: t,
             },

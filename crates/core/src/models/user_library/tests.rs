@@ -25,6 +25,7 @@ async fn setup(pool: &sqlx::SqlitePool) -> (crate::domain::UserId, LibraryId, Li
         &NewLibrary {
             name: "Movies".to_owned(),
             r#type: LibraryType::Movie,
+            path: String::new(),
             created_at: t,
             updated_at: t,
         },
@@ -37,6 +38,7 @@ async fn setup(pool: &sqlx::SqlitePool) -> (crate::domain::UserId, LibraryId, Li
         &NewLibrary {
             name: "TV".to_owned(),
             r#type: LibraryType::Tv,
+            path: String::new(),
             created_at: t,
             updated_at: t,
         },

@@ -233,6 +233,90 @@ impl DomainEvent for StreamStarted {
     }
 }
 
+/// Emitted when a scan pipeline starts for a library (MAR-101).
+///
+/// The pipeline is walk → probe → enrich → trickplay, driven by the
+/// [`ScanOrchestratorService`](crate::scanner::ScanOrchestratorService).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct ScanStarted {
+    /// The library being scanned.
+    pub library_id: LibraryId,
+}
+
+impl ScanStarted {
+    /// Stable event name for subscribers.
+    pub const EVENT_NAME: &'static str = "scan.started";
+}
+
+impl DomainEvent for ScanStarted {
+    fn event_name(&self) -> &'static str {
+        Self::EVENT_NAME
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
+/// Emitted periodically while the filesystem walk discovers files (MAR-101).
+///
+/// The walk cannot know its total up front, so this carries the cumulative
+/// count — the UI shows "Finding files… · N found", not a fake ratio.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct ScanWalkProgress {
+    /// The library being scanned.
+    pub library_id: LibraryId,
+    /// Files with a matching extension found so far.
+    pub files_found: u64,
+}
+
+impl ScanWalkProgress {
+    /// Stable event name for subscribers.
+    pub const EVENT_NAME: &'static str = "scan.walk_progress";
+}
+
+impl DomainEvent for ScanWalkProgress {
+    fn event_name(&self) -> &'static str {
+        Self::EVENT_NAME
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
+/// Emitted when a full scan pipeline completes for a library (MAR-101).
+///
+/// Carries the walk report plus the enrichment report when providers were
+/// configured. Published by the orchestrator after it has persisted
+/// `last_scan_at` and returned the status to `idle`.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct ScanCompleted {
+    /// The library that was scanned.
+    pub library_id: LibraryId,
+    /// The filesystem scan summary (inserts, updates, missing files, …).
+    pub scan: ScanReport,
+    /// Enrichment summary; `None` when no metadata providers are configured.
+    pub enrichment: Option<crate::services::EnrichmentReport>,
+    /// Wall-clock duration of the whole pipeline in seconds.
+    pub duration_secs: u64,
+}
+
+impl ScanCompleted {
+    /// Stable event name for subscribers.
+    pub const EVENT_NAME: &'static str = "scan.completed";
+}
+
+impl DomainEvent for ScanCompleted {
+    fn event_name(&self) -> &'static str {
+        Self::EVENT_NAME
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
@@ -312,6 +396,9 @@ mod tests {
         assert_eq!(BulkEnrichmentProgress::EVENT_NAME, "enrichment.progress");
         assert_eq!(ProbeBatchProgress::EVENT_NAME, "probe.batch_progress");
         assert_eq!(StreamStarted::EVENT_NAME, "stream.started");
+        assert_eq!(ScanStarted::EVENT_NAME, "scan.started");
+        assert_eq!(ScanWalkProgress::EVENT_NAME, "scan.walk_progress");
+        assert_eq!(ScanCompleted::EVENT_NAME, "scan.completed");
         assert_eq!(scanned_event().event_name(), "library.scanned");
         assert_eq!(
             ItemMetadataUpdated {

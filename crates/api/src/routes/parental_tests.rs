@@ -35,6 +35,7 @@ async fn seed_library(pool: &SqlitePool) -> Library {
         &NewLibrary {
             name: format!("parental_lib_{t}"),
             r#type: LibraryType::Movie,
+            path: String::new(),
             created_at: t,
             updated_at: t,
         },
@@ -908,6 +909,7 @@ async fn next_up_suppresses_restricted_episode() {
         &NewLibrary {
             name: format!("nextup_lib_{t}"),
             r#type: LibraryType::Tv,
+            path: String::new(),
             created_at: t,
             updated_at: t,
         },

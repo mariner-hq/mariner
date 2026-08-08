@@ -37,9 +37,9 @@ function item(
 }
 
 export const mockLibraries: LibraryResponse[] = [
-  { id: "lib-movies", name: "Movies", type: "movie", item_count: 248, created_at: now, updated_at: now },
-  { id: "lib-tv", name: "TV Shows", type: "tv", item_count: 86, created_at: now, updated_at: now },
-  { id: "lib-music", name: "Music", type: "music", item_count: 132, created_at: now, updated_at: now },
+  { id: "lib-movies", name: "Movies", type: "movie", path: "/mnt/media/movies", last_scan_at: now - 7_200, scan_status: "idle", item_count: 248, created_at: now, updated_at: now },
+  { id: "lib-tv", name: "TV Shows", type: "tv", path: "/mnt/media/tv", last_scan_at: now - 86_400, scan_status: "idle", item_count: 86, created_at: now, updated_at: now },
+  { id: "lib-music", name: "Music", type: "music", path: "/mnt/media/music", last_scan_at: null, scan_status: "idle", item_count: 132, created_at: now, updated_at: now },
 ];
 
 export const mockItems: ItemResponse[] = [
@@ -744,13 +744,13 @@ export const mockDownloads: MockDownload[] = [
 export interface DetectedFolder {
   path: string;
   type: string;
-  sizeBytes: number;
-  itemCount: number;
+  size_bytes: number;
+  item_count: number;
 }
 
 export const mockDetectedFolders: DetectedFolder[] = [
-  { path: "/mnt/media/movies", type: "movie", sizeBytes: 2_400_000_000_000, itemCount: 142 },
-  { path: "/mnt/media/tv", type: "tv", sizeBytes: 1_800_000_000_000, itemCount: 86 },
+  { path: "/mnt/media/movies", type: "movie", size_bytes: 2_400_000_000_000, item_count: 142 },
+  { path: "/mnt/media/tv", type: "tv", size_bytes: 1_800_000_000_000, item_count: 86 },
 ];
 
 export interface RoadmapRelease {

@@ -124,6 +124,9 @@ erDiagram
         TEXT id PK "UUID v7"
         TEXT name UK "unique, human-facing"
         TEXT type "movie | tv | music | other"
+        TEXT path "root folder; '' = unset (pre-1.0 rows)"
+        TEXT scan_status "idle | scanning — persisted so it survives SSE reconnects"
+        INTEGER last_scan_at "NULL = never scanned"
         INTEGER created_at
         INTEGER updated_at
     }
@@ -737,6 +740,21 @@ flowchart TD
 - Decoupling filesystem I/O from database I/O eliminates per-row fsync overhead
 - Preloaded `HashMap` provides O(1) lookup per file during the walk
 
+**Scan orchestration (MAR-101):** the scan pipeline is started through
+`ScanOrchestratorService` (core) — it validates the library, sets
+`scan_status = scanning`, then runs walk → probe → enrichment → trickplay in a
+spawned task guarded by an in-process per-library registry. Cancellation is
+cooperative (`Arc<AtomicBool>` checked at phase boundaries and inside the
+enrichment loop; a cancelled pipeline still emits `scan.completed` with the
+walk report and no enrichment). Progress is published as domain events
+(`scan.started`, `scan.walk_progress` ~ every 100 files, `probe.batch_progress`,
+`enrichment.progress`, `scan.completed`) and streamed to the UI over the SSE
+endpoint; `last_scan_at` records the finished time and `scan_status` returns
+to `idle`. Enrichment is optional — with no metadata providers configured the
+pipeline skips it and the UI shows the walk-only result. First boot imports
+`config.libraries` paths as library rows and scans each new one once (existing
+rows matched by path are skipped).
+
 ---
 
 ## 8. Configuration Resolution
@@ -837,6 +855,11 @@ graph TD
 | `WebhookConfigNotFound` (MAR-048) | 404 | `not_found` |
 | `WebhookError::InvalidUrl` (MAR-048) | 422 | `unprocessable_entity` |
 | `WebhookError::InvalidEventTypes` (MAR-048) | 422 | `unprocessable_entity` |
+| `DuplicateLibrary` (MAR-101) | 409 | `conflict` |
+| `LibraryPathInvalid` (MAR-101) | 422 | `unprocessable_entity` |
+| `LibraryPathLocked` (MAR-101 -- path change on a library with content) | 409 | `conflict` |
+| `ScanOrchestratorError::AlreadyScanning` / `NotScanning` (MAR-101) | 409 | `conflict` |
+| `ScanOrchestratorError::PathUnset` (MAR-101) | 422 | `unprocessable_entity` |
 
 **Startup dependency check (MAR-040):** before the server starts, the
 binary verifies `ffmpeg` and `ffprobe` resolve on `PATH`
@@ -955,7 +978,10 @@ write SQL themselves and never reach into another table's module.
 
 | Gap | Deferred to | Why |
 |-----|-------------|-----|
-| Automatic scan-on-startup | Not yet assigned | Fresh instance has empty DB until scan triggered externally (bench binary, future trigger-scan endpoint -- blocked on the library↔path model, see `docs/plans/api-endpoint-roadmap.md` §3) |
+| Multi-root libraries (one library spanning several paths) | MAR-101 follow-up | Libraries have a single `path`; the detect-folders probe suggests one root per library |
+| Scan scheduling (daily/weekly per library) | MAR-067 | P11.4; scans are manual or first-boot imports today (MAR-101) |
+| Library path migration / move | MAR-072 | P11.9; paths lock once a library has content (409, MAR-101) |
+| Path scrubbing for scan events | Not yet assigned | SSE walk-progress carries raw filesystem paths — no PII scrubbing yet |
 | FTS5 full-text search | MAR-015 | v1 uses `LIKE '%query%'` substring matching |
 | Transcoding | MAR-028 (shipped) | Software transcoding (ffmpeg) with capability-decision layer -- direct play when compatible, transcode when not |
 | HLS adaptive-bitrate | MAR-031 (shipped) | Fixed 1080p/720p/480p ladder, TTL-based segment cleanup, single-ffmpeg multi-rendition transcode |

@@ -30,4 +30,23 @@ pub enum ServiceError {
     /// and continue rather than fail the whole process.
     #[error("OIDC discovery failed: {0}")]
     OidcDiscovery(String),
+
+    /// A library path that is empty or not an existing directory (MAR-101).
+    #[error("invalid library path {path:?}: {reason}")]
+    LibraryPathInvalid {
+        /// The offending path.
+        path: String,
+        /// Why the path was rejected (required / does not exist / not a directory).
+        reason: String,
+    },
+
+    /// A library path change rejected by the path-lock rule (MAR-101, P11.2):
+    /// a path may only change while the library is empty or its path is unset.
+    #[error(
+        "library path is locked — it contains {item_count} item(s); moving a library is planned work (MAR-072)"
+    )]
+    LibraryPathLocked {
+        /// Number of items currently in the library.
+        item_count: i64,
+    },
 }

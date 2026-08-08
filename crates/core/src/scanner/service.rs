@@ -16,7 +16,7 @@
 //! does not contend with other tasks.
 
 use crate::domain::{ItemId, LibraryId};
-use crate::events::{EventBus, LibraryScanned};
+use crate::events::{EventBus, LibraryScanned, ScanWalkProgress};
 use crate::models::{Library, NewMediaItem, ScanPreload};
 use crate::scanner::walker;
 use sqlx::SqlitePool;
@@ -154,6 +154,24 @@ impl ScannerService {
 
     /// Scan a library's root path, inserting new files and detecting changes.
     ///
+    /// Convenience wrapper around [`scan_library_with_progress`](Self::scan_library_with_progress)
+    /// with no progress reporting — used by benchmarks and existing callers.
+    pub async fn scan_library(
+        &self,
+        library: &Library,
+        root_path: &Path,
+    ) -> Result<ScanReport, ScanError> {
+        self.scan_library_with_progress(library, root_path, |_| {})
+            .await
+    }
+
+    /// Scan a library's root path, invoking `on_progress` periodically during
+    /// the filesystem walk with the cumulative file count (MAR-101).
+    ///
+    /// The callback is invoked at most every 100 files and never for skipped
+    /// files (non-matching extension, hidden, symlink loops), so the cost is
+    /// bounded. Everything else behaves exactly like [`scan_library`](Self::scan_library).
+    ///
     /// Uses a **two-phase** approach:
     /// 1. Walk the filesystem, collecting file metadata into an in-memory buffer.
     /// 2. Process the buffer against the preloaded DB state in batched operations.
@@ -173,11 +191,15 @@ impl ScannerService {
     ///
     /// A single unreadable file or directory does not abort the whole scan —
     /// issues accumulate in the returned `ScanReport`.
-    pub async fn scan_library(
+    pub async fn scan_library_with_progress<F>(
         &self,
         library: &Library,
         root_path: &Path,
-    ) -> Result<ScanReport, ScanError> {
+        mut on_progress: F,
+    ) -> Result<ScanReport, ScanError>
+    where
+        F: FnMut(ScanWalkProgress) + Send + 'static,
+    {
         // Validate the root path — `is_dir()` already implies existence.
         if !root_path.is_dir() {
             let reason = if root_path.exists() {
@@ -213,12 +235,25 @@ impl ScannerService {
         let mut scanned_files: Vec<walker::ScannedFile> = Vec::with_capacity(estimated_capacity);
         let mut seen: HashSet<String> = HashSet::with_capacity(estimated_capacity);
 
+        // Walk progress (MAR-101): throttle to one callback per 100 files.
+        let mut files_found = 0u64;
+        let progress_library_id = library.id.clone();
+
         walker::walk_directory(&mut walker::WalkDirectoryParams {
             root: root_path,
             extensions,
             scanned_files: &mut scanned_files,
             seen: &mut seen,
             report: &mut report,
+            on_file_found: Some(Box::new(move || {
+                files_found += 1;
+                if files_found.is_multiple_of(100) {
+                    on_progress(ScanWalkProgress {
+                        library_id: progress_library_id.clone(),
+                        files_found,
+                    });
+                }
+            })),
         })
         .await;
 
@@ -331,6 +366,7 @@ mod tests {
             &NewLibrary {
                 name: name.to_owned(),
                 r#type,
+                path: String::new(),
                 created_at: t,
                 updated_at: t,
             },

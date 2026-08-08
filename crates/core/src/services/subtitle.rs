@@ -537,6 +537,7 @@ mod tests {
             &NewLibrary {
                 name: format!("SubLib_{suffix}"),
                 r#type: LibraryType::Movie,
+                path: String::new(),
                 created_at: ctx.t,
                 updated_at: ctx.t,
             },
@@ -575,6 +576,7 @@ mod tests {
             &NewLibrary {
                 name: format!("SubDirLib_{}", filename),
                 r#type: LibraryType::Movie,
+                path: String::new(),
                 created_at: ctx.t,
                 updated_at: ctx.t,
             },

@@ -47,6 +47,7 @@ async fn insert_test_media_item(pool: &SqlitePool, t: i64, suffix: &str) -> Item
         &crate::models::NewLibrary {
             name: format!("TestLib_{suffix}"),
             r#type: crate::models::LibraryType::Movie,
+            path: String::new(),
             created_at: t,
             updated_at: t,
         },

@@ -668,6 +668,7 @@ mod tests {
             &NewLibrary {
                 name: format!("test-lib-{}", LIB_COUNTER.fetch_add(1, Ordering::SeqCst)),
                 r#type: LibraryType::Movie,
+                path: String::new(),
                 created_at: 1,
                 updated_at: 1,
             },

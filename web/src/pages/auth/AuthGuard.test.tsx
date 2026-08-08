@@ -14,6 +14,25 @@ import { HomePage } from "@/pages/shell/HomePage";
 import { LoginPage } from "@/pages/auth/LoginPage";
 import { strings } from "@/lib/strings";
 
+vi.mock("@/lib/client", () => ({
+  client: {
+    libraries: {
+      list: { get: vi.fn() },
+      items: { get: vi.fn() },
+    },
+    playback: { continue_watching: { get: vi.fn() } },
+    favorites: { list: { get: vi.fn() } },
+  },
+}));
+
+import { client } from "@/lib/client";
+import { apiOk } from "@/test/api";
+
+const listGetMock = vi.mocked(client.libraries.list.get);
+const itemsGetMock = vi.mocked(client.libraries.items.get);
+const continueWatchingMock = vi.mocked(client.playback.continue_watching.get);
+const favoritesMock = vi.mocked(client.favorites.list.get);
+
 vi.mock("@/hooks/use-auth", () => ({
   useCurrentUser: vi.fn(),
   useLogin: () => ({ mutateAsync: vi.fn(), isPending: false, error: null }),
@@ -62,10 +81,53 @@ function renderApp() {
 describe("AuthGuard", () => {
   it("renders the protected content for an authenticated session", async () => {
     currentUserMock.mockReturnValue({
-      data: { id: "u1", username: "alice", display_name: "Alice" },
+      data: { id: "u1", username: "alice", display_name: "Alice", is_admin: true },
       error: undefined,
       isLoading: false,
     } as unknown as ReturnType<typeof useCurrentUser>);
+
+    listGetMock.mockResolvedValue(
+      apiOk([
+        {
+          id: "lib-1",
+          name: "Movies",
+          type: "movie",
+          path: "/media/movies",
+          last_scan_at: null,
+          scan_status: "idle",
+          item_count: 1,
+          created_at: 0,
+          updated_at: 0,
+        },
+      ]),
+    );
+    itemsGetMock.mockResolvedValue(
+      apiOk({
+        items: [
+          {
+            id: "i1",
+            library_id: "lib-1",
+            path: "/media/movies/movie.mkv",
+            title: "Example Title",
+            updated_at: 10,
+            size: 1,
+            mtime: 0,
+            missing_since: null,
+            created_at: 0,
+            has_overrides: false,
+            genres: [],
+            cast: [],
+            crew: [],
+            favorited: false,
+          },
+        ],
+        total: 1,
+        offset: 0,
+        limit: 8,
+      }),
+    );
+    continueWatchingMock.mockResolvedValue(apiOk([]));
+    favoritesMock.mockResolvedValue(apiOk({ items: [], total: 0, offset: 0, limit: 20 }));
 
     renderApp();
 
