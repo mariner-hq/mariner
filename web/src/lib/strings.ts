@@ -91,6 +91,8 @@ export const strings = {
     emptyBody: "Point us at your media folders and we'll scan them in.",
     emptyAction: "Add your first library",
     emptyAskOwner: "When the server owner adds a library, your media will show up here.",
+    emptyNoItems: "Libraries are set up — run a scan to see your media here.",
+    emptyGoToLibraries: "Manage libraries",
   },
   library: {
     items: (n: number) => `${n} items`,
