@@ -517,6 +517,89 @@ fn default_trickplay_hwaccel() -> String {
 }
 
 // ---------------------------------------------------------------------------
+// Enrichment configuration
+// ---------------------------------------------------------------------------
+
+/// Enrichment pipeline configuration.
+///
+/// Controls the metadata enrichment phase of library scans: concurrency,
+/// timeouts, technical probing, and provider language.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct EnrichmentConfig {
+    /// Maximum number of concurrent `enrich_item` calls that can hold a
+    /// queue permit. Provider-level rate limiting (per-provider `RateLimiter`
+    /// in the gateway) still gates individual API calls — this controls
+    /// how many concurrent enrichment operations can run. When the background
+    /// worker pool is active (production), this is the number of persistent
+    /// workers processing items end-to-end (metadata → probe → trickplay).
+    /// Default: 1 (safe, serial — current behaviour).
+    #[serde(default = "default_enrichment_max_concurrent")]
+    pub max_concurrent: usize,
+
+    /// Per-item timeout for metadata provider calls (search + fetch).
+    /// After this many seconds, the item is marked failed and the loop
+    /// continues. Default: 120.
+    #[serde(default = "default_enrichment_per_item_timeout")]
+    pub per_item_timeout_seconds: u64,
+
+    /// Maximum number of concurrent ffprobe processes during the probe
+    /// batch phase. Default: 8.
+    #[serde(default = "default_enrichment_probe_max_concurrent")]
+    pub probe_max_concurrent: usize,
+
+    /// Per-file timeout for ffprobe (hung NFS mount / corrupt file guard).
+    /// Default: 30 seconds.
+    #[serde(default = "default_enrichment_probe_timeout")]
+    pub probe_timeout_seconds: u64,
+
+    /// Whether to run the technical probe phase (ffprobe) during enrichment.
+    /// When false, codec/bitrate/resolution info is not collected.
+    /// Default: true.
+    #[serde(default = "default_true")]
+    pub probe_enabled: bool,
+
+    /// Language tag for metadata provider API calls (TMDb, Wikipedia).
+    /// Controls the language of titles, overviews, genres, and cast names.
+    /// Uses BCP 47 / IETF language tags: "en-US", "fr-FR", "de-DE", etc.
+    /// Default: "en-US".
+    #[serde(default = "default_metadata_language")]
+    pub metadata_language: String,
+}
+
+impl Default for EnrichmentConfig {
+    fn default() -> Self {
+        Self {
+            max_concurrent: default_enrichment_max_concurrent(),
+            per_item_timeout_seconds: default_enrichment_per_item_timeout(),
+            probe_max_concurrent: default_enrichment_probe_max_concurrent(),
+            probe_timeout_seconds: default_enrichment_probe_timeout(),
+            probe_enabled: default_true(),
+            metadata_language: default_metadata_language(),
+        }
+    }
+}
+
+const fn default_enrichment_max_concurrent() -> usize {
+    1
+}
+
+const fn default_enrichment_per_item_timeout() -> u64 {
+    120
+}
+
+const fn default_enrichment_probe_max_concurrent() -> usize {
+    8
+}
+
+const fn default_enrichment_probe_timeout() -> u64 {
+    30
+}
+
+fn default_metadata_language() -> String {
+    "en-US".into()
+}
+
+// ---------------------------------------------------------------------------
 // Top-level config
 // ---------------------------------------------------------------------------
 
@@ -665,6 +748,10 @@ pub struct Config {
     /// the OIDC login flow is enabled.
     #[serde(default)]
     pub oidc: OidcConfig,
+
+    /// Enrichment pipeline configuration.
+    #[serde(default)]
+    pub enrichment: EnrichmentConfig,
 
     /// Provider gateway configuration.
     #[serde(default)]
@@ -1180,6 +1267,84 @@ impl Config {
             self.oidc.auto_provision = ap;
         }
 
+        // ── enrichment ──
+        if let Ok(val) = std::env::var("MARINER_ENRICHMENT__MAX_CONCURRENT") {
+            let n: usize = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_ENRICHMENT__MAX_CONCURRENT".into(),
+                value: val,
+                detail: "expected positive integer".into(),
+            })?;
+            if n == 0 {
+                return Err(ConfigError::InvalidEnvVar {
+                    key: "MARINER_ENRICHMENT__MAX_CONCURRENT".into(),
+                    value: n.to_string(),
+                    detail: "max_concurrent must be >= 1".into(),
+                });
+            }
+            self.enrichment.max_concurrent = n;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_ENRICHMENT__PER_ITEM_TIMEOUT_SECONDS") {
+            let n: u64 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_ENRICHMENT__PER_ITEM_TIMEOUT_SECONDS".into(),
+                value: val,
+                detail: "expected positive integer (seconds)".into(),
+            })?;
+            if n == 0 {
+                return Err(ConfigError::InvalidEnvVar {
+                    key: "MARINER_ENRICHMENT__PER_ITEM_TIMEOUT_SECONDS".into(),
+                    value: n.to_string(),
+                    detail: "per_item_timeout_seconds must be >= 1".into(),
+                });
+            }
+            self.enrichment.per_item_timeout_seconds = n;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_ENRICHMENT__PROBE_MAX_CONCURRENT") {
+            let n: usize = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_ENRICHMENT__PROBE_MAX_CONCURRENT".into(),
+                value: val,
+                detail: "expected positive integer".into(),
+            })?;
+            if n == 0 {
+                return Err(ConfigError::InvalidEnvVar {
+                    key: "MARINER_ENRICHMENT__PROBE_MAX_CONCURRENT".into(),
+                    value: n.to_string(),
+                    detail: "probe_max_concurrent must be >= 1".into(),
+                });
+            }
+            self.enrichment.probe_max_concurrent = n;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_ENRICHMENT__PROBE_TIMEOUT_SECONDS") {
+            let n: u64 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_ENRICHMENT__PROBE_TIMEOUT_SECONDS".into(),
+                value: val,
+                detail: "expected positive integer (seconds)".into(),
+            })?;
+            if n == 0 {
+                return Err(ConfigError::InvalidEnvVar {
+                    key: "MARINER_ENRICHMENT__PROBE_TIMEOUT_SECONDS".into(),
+                    value: n.to_string(),
+                    detail: "probe_timeout_seconds must be >= 1".into(),
+                });
+            }
+            self.enrichment.probe_timeout_seconds = n;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_ENRICHMENT__PROBE_ENABLED") {
+            let b: bool = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_ENRICHMENT__PROBE_ENABLED".into(),
+                value: val,
+                detail: "expected true or false".into(),
+            })?;
+            self.enrichment.probe_enabled = b;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_ENRICHMENT__METADATA_LANGUAGE") {
+            self.enrichment.metadata_language = val;
+        }
+
         Ok(())
     }
 }
@@ -1244,6 +1409,12 @@ mod tests {
         "MARINER_OIDC__CLIENT_SECRET",
         "MARINER_OIDC__REDIRECT_URI",
         "MARINER_OIDC__AUTO_PROVISION",
+        "MARINER_ENRICHMENT__MAX_CONCURRENT",
+        "MARINER_ENRICHMENT__PER_ITEM_TIMEOUT_SECONDS",
+        "MARINER_ENRICHMENT__PROBE_MAX_CONCURRENT",
+        "MARINER_ENRICHMENT__PROBE_TIMEOUT_SECONDS",
+        "MARINER_ENRICHMENT__PROBE_ENABLED",
+        "MARINER_ENRICHMENT__METADATA_LANGUAGE",
     ];
 
     /// Create a temporary directory for test artifacts.
@@ -1831,6 +2002,14 @@ client_secret = "test-secret"
 redirect_uri = "http://localhost:7797/api/v1/auth/oidc/callback"
 auto_provision = true
 
+[enrichment]
+max_concurrent = 3
+per_item_timeout_seconds = 90
+probe_max_concurrent = 4
+probe_timeout_seconds = 15
+probe_enabled = false
+metadata_language = "fr-FR"
+
 [providers.movie]
 match_providers = [{ name = "tmdb", key = "tmdb-key-123" }]
 field_enrichers = [{ name = "wikipedia" }]
@@ -2007,6 +2186,32 @@ field_enrichers = [{ name = "wikipedia" }]
             assert!(
                 config.oidc.auto_provision,
                 "oidc.auto_provision should default to true"
+            );
+
+            // [enrichment] fields.
+            assert_eq!(
+                config.enrichment.max_concurrent, 3,
+                "enrichment.max_concurrent should come from the [enrichment] section"
+            );
+            assert_eq!(
+                config.enrichment.per_item_timeout_seconds, 90,
+                "enrichment.per_item_timeout_seconds should come from the [enrichment] section"
+            );
+            assert_eq!(
+                config.enrichment.probe_max_concurrent, 4,
+                "enrichment.probe_max_concurrent should come from the [enrichment] section"
+            );
+            assert_eq!(
+                config.enrichment.probe_timeout_seconds, 15,
+                "enrichment.probe_timeout_seconds should come from the [enrichment] section"
+            );
+            assert!(
+                !config.enrichment.probe_enabled,
+                "enrichment.probe_enabled should come from the [enrichment] section"
+            );
+            assert_eq!(
+                config.enrichment.metadata_language, "fr-FR",
+                "enrichment.metadata_language should come from the [enrichment] section"
             );
 
             // [providers] fields.

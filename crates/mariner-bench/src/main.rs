@@ -418,9 +418,6 @@ fn print_grand_summary(summary: &BenchSummary) {
         let mut total_enriched = 0usize;
         let mut total_failed = 0usize;
         let mut total_skipped = 0usize;
-        let mut total_probed = 0usize;
-        let mut total_probe_failed = 0usize;
-        let mut total_probe_elapsed = std::time::Duration::ZERO;
 
         eprintln!();
         eprintln!("  ─────────────────────────────────────────────────────────────");
@@ -433,25 +430,16 @@ fn print_grand_summary(summary: &BenchSummary) {
             total_enriched += report.items_enriched;
             total_failed += report.items_failed;
             total_skipped += report.items_skipped;
-            total_probed += report.items_probed;
-            total_probe_failed += report.probe_failed;
-            total_probe_elapsed += report.probe_elapsed;
 
             let items_per_sec = report.items_processed as f64 / elapsed.as_secs_f64().max(0.001);
-            let probe_elapsed = report.probe_elapsed;
-            let meta_elapsed = elapsed.saturating_sub(probe_elapsed);
             eprintln!(
-                "  {:<20}  {:>6} proc  {:>6} enr  {:>6} fail  {:>6} skip  {:>6} probed  {:>6} probe-fail  {}  (meta {} + probe {})  ({:.0} items/sec)",
+                "  {:<20}  {:>6} proc  {:>6} enr  {:>6} fail  {:>6} skip  {}  ({:.0} items/sec)",
                 format!("[{:?}] {}", lib_type, name),
                 report.items_processed,
                 report.items_enriched,
                 report.items_failed,
                 report.items_skipped,
-                report.items_probed,
-                report.probe_failed,
                 fmt_duration(*elapsed),
-                fmt_duration(meta_elapsed),
-                fmt_duration(probe_elapsed),
                 items_per_sec,
             );
         }
@@ -466,14 +454,10 @@ fn print_grand_summary(summary: &BenchSummary) {
         eprintln!("    Items enriched:      {:>15}", total_enriched);
         eprintln!("    Items failed:        {:>15}", total_failed);
         eprintln!("    Items skipped:       {:>15}", total_skipped);
-        eprintln!("    Items probed:        {:>15}", total_probed);
-        eprintln!("    Probe failed:        {:>15}", total_probe_failed);
         eprintln!(
             "    Throughput:          {:>15.0} items/sec",
             overall_items_per_sec
         );
-        let probe_rate = total_probed as f64 / total_probe_elapsed.as_secs_f64().max(0.001);
-        eprintln!("    Probe throughput:    {:>15.0} probes/sec", probe_rate);
     }
 
     // The true wall-clock includes enrichment when it ran — the scan-only
@@ -701,15 +685,17 @@ fn build_live_enrichment_service(
     }
 
     let tmdb: Arc<dyn MatchProvider> = match resolve_key(config, "tmdb") {
-        Some(key) => match TmdbProvider::new(key) {
-            Ok(p) => Arc::new(p),
-            Err(e) => {
-                eprintln!(
-                    "  WARN  TMDb provider init failed ({e}) — movie/TV enrichment will fail"
-                );
-                into_match(NotFoundProvider::new())
+        Some(key) => {
+            match TmdbProvider::new(key, Some(config.enrichment.metadata_language.clone())) {
+                Ok(p) => Arc::new(p),
+                Err(e) => {
+                    eprintln!(
+                        "  WARN  TMDb provider init failed ({e}) — movie/TV enrichment will fail"
+                    );
+                    into_match(NotFoundProvider::new())
+                }
             }
-        },
+        }
         None => {
             eprintln!("  WARN  No TMDb key in config — movie/TV enrichment will fail");
             into_match(NotFoundProvider::new())
@@ -917,17 +903,11 @@ async fn main() {
                     eprintln!();
                     eprintln!("  [{:?}] {}", lib.r#type, lib.name);
                     eprintln!("       Duration:     {:>15}", fmt_duration(elapsed));
-                    eprintln!(
-                        "       Probe phase:  {:>15}",
-                        fmt_duration(report.probe_elapsed)
-                    );
                     eprintln!("       Throughput:   {:>15.0} items/sec", items_per_sec);
                     eprintln!("       Processed:    {:>15}", report.items_processed);
                     eprintln!("       Enriched:     {:>15}", report.items_enriched);
                     eprintln!("       Failed:       {:>15}", report.items_failed);
                     eprintln!("       Skipped:      {:>15}", report.items_skipped);
-                    eprintln!("       Probed:       {:>15}", report.items_probed);
-                    eprintln!("       Probe failed: {:>15}", report.probe_failed);
                     if !report.failures.is_empty() {
                         eprintln!("       Failures:");
                         let max_show = report.failures.len().min(5);
@@ -936,19 +916,6 @@ async fn main() {
                         }
                         if report.failures.len() > max_show {
                             eprintln!("         ... and {} more", report.failures.len() - max_show);
-                        }
-                    }
-                    if !report.probe_failures.is_empty() {
-                        eprintln!("       Probe failures:");
-                        let max_show = report.probe_failures.len().min(5);
-                        for f in report.probe_failures.iter().take(max_show) {
-                            eprintln!("         - {}: {}", f.path, f.reason);
-                        }
-                        if report.probe_failures.len() > max_show {
-                            eprintln!(
-                                "         ... and {} more",
-                                report.probe_failures.len() - max_show
-                            );
                         }
                     }
 

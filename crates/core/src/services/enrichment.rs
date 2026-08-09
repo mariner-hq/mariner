@@ -2,8 +2,8 @@
 //! fully-populated ones by querying providers for metadata (genres, cast,
 //! crew, seasons, artist/album linkage).
 //!
-//! Technical probing is handled by the separate [`super::probe::ProbeService`],
-//! which runs as a parallel batch after metadata processing completes.
+//! Technical probing is handled by the standalone [`super::probe::ProbeService`]
+//! and its [`ProbeWorkerPool`] — independent of enrichment.
 //!
 //! This is the central use case of MAR-024, wired as a distinct operation
 //! (not auto-chained to scanning per the task's design decision).
@@ -17,19 +17,21 @@ use crate::models::genre::{self, NewGenre, NewMediaItemGenre};
 use crate::models::media_item::{self, LinkToAlbumParams, LinkToSeasonParams, MediaItem};
 use crate::models::media_metadata::{self, UpsertMetadata};
 use crate::models::person::{self, NewMediaItemCast, NewMediaItemCrew, NewPerson};
+// `models` imported as `self` for test code that references `models::Library`.
+#[allow(unused_imports)]
 use crate::models::{self, album, artist, tv_season, tv_show, LibraryType, ModelError};
 use crate::parental::ContentRestriction;
 use crate::services::parental::assert_item_viewable;
+use futures_util::FutureExt;
 use sqlx::SqlitePool;
 use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::str::FromStr;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 use thiserror::Error;
-
-use super::probe::{ProbeFailure, ProbeInput, ProbeService};
-use super::trickplay::{TrickplayTask, TrickplayWorkerPool};
+use tokio::sync::mpsc;
 
 // ---------------------------------------------------------------------------
 // Error type
@@ -78,18 +80,6 @@ pub struct EnrichmentReport {
     pub items_skipped: usize,
     /// Items that failed enrichment.
     pub items_failed: usize,
-    /// Items that have fresh technical probe data after this run (stored
-    /// now, or already present and newer than the file's mtime — see
-    /// [`ProbeService::probe_batch`]). Independent of metadata outcome.
-    pub items_probed: usize,
-    /// Items whose technical probe failed (ffprobe missing, unreadable file).
-    pub probe_failed: usize,
-    /// Per-item probe failure details (which file and why).
-    pub probe_failures: Vec<ProbeFailure>,
-    /// Wall-clock time spent in the parallel batch-probe phase.
-    pub probe_elapsed: std::time::Duration,
-    /// Number of items enqueued for background trickplay generation.
-    pub trickplay_enqueued: usize,
     /// Per-item failure details.
     pub failures: Vec<EnrichmentFailure>,
 }
@@ -143,16 +133,70 @@ impl EnrichmentQueue {
 }
 
 // ---------------------------------------------------------------------------
+// Background worker pool
+// ---------------------------------------------------------------------------
+
+/// A task enqueued into the background enrichment worker pool.
+#[derive(Debug, Clone)]
+pub struct EnrichmentTask {
+    pub item_id: ItemId,
+    pub library_id: LibraryId,
+    pub path: String,
+    pub mtime: i64,
+}
+
+/// Background worker pool for metadata enrichment.
+///
+/// Accepts tasks via [`enqueue`](EnrichmentWorkerPool::enqueue) and processes
+/// each item's metadata (provider search + fetch + DB write). Publishes
+/// [`BulkEnrichmentProgress`] events for SSE. Workers exit when the pool is
+/// dropped.
+#[derive(Clone)]
+pub struct EnrichmentWorkerPool {
+    tx: mpsc::UnboundedSender<EnrichmentTask>,
+    #[allow(dead_code)]
+    pending: Arc<AtomicU64>,
+    #[allow(dead_code)]
+    total_processed: Arc<AtomicU64>,
+    #[allow(dead_code)]
+    enriched: Arc<AtomicU64>,
+    #[allow(dead_code)]
+    failed: Arc<AtomicU64>,
+}
+
+impl EnrichmentWorkerPool {
+    /// Enqueue a batch of enrichment tasks. Non-blocking — returns immediately.
+    pub fn enqueue(&self, tasks: Vec<EnrichmentTask>) {
+        let count = tasks.len() as u64;
+        self.pending
+            .fetch_add(count, std::sync::atomic::Ordering::Relaxed);
+        for (i, task) in tasks.into_iter().enumerate() {
+            if self.tx.send(task).is_err() {
+                let unsent = count - i as u64;
+                self.pending
+                    .fetch_sub(unsent, std::sync::atomic::Ordering::Relaxed);
+                tracing::warn!(
+                    "enrichment pool channel closed — {} of {} tasks could not be enqueued",
+                    unsent,
+                    count
+                );
+                break;
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Enrichment service
 // ---------------------------------------------------------------------------
 
 /// Metadata enrichment capability — turns a freshly-scanned, metadata-less
 /// media_item into a fully populated one.
 ///
-/// Owns the database pool, the provider gateway, and the
-/// rate-limiting queue. Probing is delegated to [`ProbeService`].
-/// Trickplay generation is enqueued into a background [`TrickplayWorkerPool`]
-/// so the scan completes immediately.
+/// Owns the database pool, the provider gateway, and the rate-limiting queue.
+/// For batch enrichment in production, use [`EnrichmentWorkerPool`] via
+/// [`spawn_pool`](Self::spawn_pool); the synchronous
+/// [`enrich_library`](Self::enrich_library) method is a convenience for tests.
 #[derive(Clone)]
 pub struct EnrichmentService {
     pool: SqlitePool,
@@ -161,55 +205,177 @@ pub struct EnrichmentService {
 
     queue: Arc<EnrichmentQueue>,
     events: EventBus,
-    probe_service: ProbeService,
-    trickplay_pool: Option<TrickplayWorkerPool>,
+    per_item_timeout: Duration,
+    /// Maximum concurrent enrichment operations for the worker pool.
+    pub max_concurrent: usize,
 }
 
 impl EnrichmentService {
     /// Create the service. The gateway is injected so the caller controls
     /// provider configuration, auth/credentials, and testability.
-    ///
-    /// Probing is delegated to a [`ProbeService`] built with default settings
-    /// (8 concurrent probes via the real `ffprobe` binary).
     pub fn new(pool: SqlitePool, gateway: Gateway, events: EventBus) -> Self {
-        let probe_service = ProbeService::new(pool.clone(), 8).with_events(events.clone());
         Self {
             pool,
             gateway,
             queue: Arc::new(EnrichmentQueue::new(1)),
             events,
-            probe_service,
-            trickplay_pool: None,
+            per_item_timeout: Duration::from_secs(120),
+            max_concurrent: 1,
         }
     }
 
-    /// Override the probe service (e.g. a mock in tests).
-    pub fn with_probe_service(mut self, svc: ProbeService) -> Self {
-        self.probe_service = svc;
+    /// Override the per-item enrichment timeout (default: 120s).
+    pub fn with_per_item_timeout(mut self, secs: u64) -> Self {
+        self.per_item_timeout = Duration::from_secs(secs);
         self
     }
 
-    /// Inject a trickplay worker pool (MAR-044). When set, enrichment
-    /// enqueues trickplay tasks at the end of the scan — scan completion
-    /// is not blocked on generation.
-    pub fn with_trickplay_pool(mut self, pool: TrickplayWorkerPool) -> Self {
-        self.trickplay_pool = Some(pool);
+    /// Override the enrichment queue concurrency (default: 1).
+    pub fn with_max_concurrent(mut self, max_concurrent: usize) -> Self {
+        self.queue = Arc::new(EnrichmentQueue::new(max_concurrent));
+        self.max_concurrent = max_concurrent;
         self
+    }
+
+    /// Spawn a background worker pool that processes enrichment tasks.
+    ///
+    /// The pool lives until dropped. Workers pull from an unbounded channel,
+    /// acquire semaphore permits to bound concurrency, and process each item's
+    /// metadata (provider search + fetch + DB write). Publishes
+    /// [`BulkEnrichmentProgress`] events for SSE every 10 items.
+    ///
+    /// Consumes `self` — the caller should clone the service first if it
+    /// needs a handle for API-triggered enrichment.
+    pub fn spawn_pool(self) -> EnrichmentWorkerPool {
+        let (tx, rx) = mpsc::unbounded_channel::<EnrichmentTask>();
+        let rx = Arc::new(tokio::sync::Mutex::new(rx));
+
+        let pending = Arc::new(AtomicU64::new(0));
+        let total_processed = Arc::new(AtomicU64::new(0));
+        let enriched = Arc::new(AtomicU64::new(0));
+        let failed_cnt = Arc::new(AtomicU64::new(0));
+
+        let events = self.events.clone();
+        let sem = Arc::new(tokio::sync::Semaphore::new(self.max_concurrent));
+        let max_concurrent = self.max_concurrent;
+
+        if max_concurrent == 0 {
+            tracing::warn!(
+                "enrichment pool spawned with max_concurrent=0 — no workers will process tasks"
+            );
+        }
+
+        for _ in 0..max_concurrent {
+            let svc = self.clone();
+            let rx = Arc::clone(&rx);
+            let pending = Arc::clone(&pending);
+            let total_processed = Arc::clone(&total_processed);
+            let enriched = Arc::clone(&enriched);
+            let failed_cnt = Arc::clone(&failed_cnt);
+            let events = events.clone();
+            let sem = Arc::clone(&sem);
+
+            tokio::spawn(async move {
+                loop {
+                    let task = {
+                        let mut rx = rx.lock().await;
+                        rx.recv().await
+                    };
+                    let task = match task {
+                        Some(t) => t,
+                        None => break,
+                    };
+
+                    pending.fetch_sub(1, Ordering::Relaxed);
+
+                    let _permit = match sem.acquire().await {
+                        Ok(p) => p,
+                        Err(_) => break,
+                    };
+
+                    let svc = svc.clone();
+                    let events = events.clone();
+                    let pending = Arc::clone(&pending);
+                    let total_processed = Arc::clone(&total_processed);
+                    let enriched = Arc::clone(&enriched);
+                    let failed_cnt = Arc::clone(&failed_cnt);
+
+                    let outcome = std::panic::AssertUnwindSafe(async {
+                        // Metadata enrichment.
+                        let enrich_result = tokio::time::timeout(
+                            svc.per_item_timeout,
+                            svc.enrich_item(task.item_id.clone(), None),
+                        )
+                        .await;
+
+                        match enrich_result {
+                            Ok(Ok(())) => {
+                                enriched.fetch_add(1, Ordering::Relaxed);
+                            }
+                            Ok(Err(_)) | Err(_) => {
+                                failed_cnt.fetch_add(1, Ordering::Relaxed);
+                            }
+                        }
+
+                        total_processed.fetch_add(1, Ordering::Relaxed);
+                        let tp = total_processed.load(Ordering::Relaxed);
+
+                        // Publish batch progress periodically (every 10 items).
+                        if tp.is_multiple_of(10) {
+                            let pen = pending.load(Ordering::Relaxed);
+                            events
+                                .publish(&BulkEnrichmentProgress {
+                                    library_id: task.library_id.clone(),
+                                    done: tp,
+                                    total: tp + pen,
+                                    enriched: enriched.load(Ordering::Relaxed),
+                                    skipped: 0,
+                                    failed: failed_cnt.load(Ordering::Relaxed),
+                                })
+                                .await;
+                        }
+                    })
+                    .catch_unwind()
+                    .await;
+
+                    if let Err(panic) = outcome {
+                        failed_cnt.fetch_add(1, Ordering::Relaxed);
+                        total_processed.fetch_add(1, Ordering::Relaxed);
+                        let msg = panic
+                            .downcast_ref::<&str>()
+                            .map(|s| s.to_string())
+                            .or_else(|| panic.downcast_ref::<String>().cloned())
+                            .unwrap_or_else(|| "unknown panic".to_owned());
+                        tracing::error!(
+                            item_id = %task.item_id,
+                            path = %task.path,
+                            panic = %msg,
+                            "enrichment pool worker: task panicked — continuing"
+                        );
+                    }
+                }
+            });
+        }
+
+        EnrichmentWorkerPool {
+            tx,
+            pending,
+            total_processed,
+            enriched,
+            failed: failed_cnt,
+        }
     }
 
     /// Enrich a single media item by its ID.
     ///
-    /// Metadata only — technical probing is orchestrated by
-    /// [`EnrichmentService::enrich_library`] via a parallel batch probe phase.
-    /// Direct callers that want probe data must invoke [`ProbeService`]
-    /// separately.
+    /// Metadata only — probing is handled independently by [`ProbeService`].
     ///
     /// Network I/O (provider search + fetch) is gated through the
     /// rate-limiting queue so concurrent callers don't hammer providers.
     /// All database writes happen inside a single transaction — a crash
     /// mid-enrichment rolls back, leaving no partial state. A `restriction`
     /// (MAR-034) rejects restricted items (404) so a restricted user cannot
-    /// probe the existence of content via the enrichment trigger.
+    /// access the content via the enrichment trigger.
     pub async fn enrich_item(
         &self,
         item_id: ItemId,
@@ -272,10 +438,7 @@ impl EnrichmentService {
             .await
             .map_err(|e| EnrichmentError::Repository(ModelError::DatabaseError(e.to_string())))?;
 
-        // 8. Publish the enrichment fact. Technical probing is NOT part of
-        //    enrich_item — `enrich_library` probes every processed item
-        //    (success or failure). Probing is local (ffprobe) and must not
-        //    depend on metadata fetching succeeding.
+        // 8. Publish the enrichment fact.
         self.events
             .publish(&ItemMetadataUpdated {
                 item_id,
@@ -288,21 +451,14 @@ impl EnrichmentService {
 
     /// Enrich all items in a library that lack metadata (or are flagged `needs_review`).
     ///
-    /// Each item is enriched via [`EnrichmentService::enrich_item`], which handles its own
-    /// rate-limiting queue acquisition. Progress events are published every
-    /// N items. If `cancel` is set to `true` by the caller (e.g. on server
-    /// shutdown), the loop returns early with a partial report.
-    ///
-    /// A per-item re-check before each `enrich_item` call prevents redundant
-    /// work on items that were enriched between the pre-filter and now.
+    /// Synchronous convenience for tests and benchmarks. Production scans use
+    /// [`EnrichmentWorkerPool`] via [`spawn_pool`](Self::spawn_pool) — the
+    /// orchestrator enqueues tasks and the scan completes immediately.
     pub async fn enrich_library(
         &self,
         library_id: LibraryId,
         cancel: Arc<AtomicBool>,
     ) -> Result<EnrichmentReport, EnrichmentError> {
-        // Verify library exists and capture its row for per-library config checks.
-        let library = models::library::find_by_id(&self.pool, library_id.clone()).await?;
-
         let items = self.find_enrichable_items(library_id.clone()).await?;
         let total = items.len();
 
@@ -311,41 +467,20 @@ impl EnrichmentService {
             items_enriched: 0,
             items_skipped: 0,
             items_failed: 0,
-            items_probed: 0,
-            probe_failed: 0,
-            probe_failures: Vec::new(),
-            probe_elapsed: std::time::Duration::ZERO,
-            trickplay_enqueued: 0,
             failures: Vec::new(),
         };
 
-        // Phase 1: metadata enrichment (sequential, rate-limited). Collect
-        // probe inputs for every item — probing runs as a parallel batch
-        // afterward so unchanged files skip ffprobe via the freshness guard.
-        let mut probe_inputs: Vec<ProbeInput> = Vec::with_capacity(total);
-
+        // Phase 1: metadata enrichment (sequential, rate-limited).
         // Progress logging interval: every 100 items or every item for small libs.
         let log_interval = if total <= 100 { 1 } else { 100 };
 
         for (i, item) in items.iter().enumerate() {
             // Check for cancellation before dispatching.
             if cancel.load(Ordering::Relaxed) {
-                // Items before the break still get probed (they're already in
-                // `probe_inputs`). Items after the break are not processed at
-                // all — `items_processed` was set to `total` from the query,
-                // so the probe coverage in the report will reflect only items
-                // that were actually iterated.
+                // Items before the break were already enriched; items after
+                // the break are skipped entirely.
                 break;
             }
-
-            // Collect for batch probe — includes items we skip for metadata
-            // (raced enrichment). The freshness guard handles those correctly.
-            probe_inputs.push(ProbeInput {
-                library_id: library_id.clone(),
-                item_id: item.id.clone(),
-                path: item.path.clone(),
-                mtime: item.mtime,
-            });
 
             // Per-item pre-check: skip items that were enriched between the
             // pre-filter and now (rare race, but cheap to catch).
@@ -362,12 +497,9 @@ impl EnrichmentService {
             let item_id = item.id.clone();
             let item_path = item.path.clone();
 
-            // Per-item timeout: 120s should be ample for metadata provider calls.
-            let result = tokio::time::timeout(
-                std::time::Duration::from_secs(120),
-                self.enrich_item(item_id, None),
-            )
-            .await;
+            // Per-item timeout: configurable via [enrichment] per_item_timeout_seconds.
+            let result =
+                tokio::time::timeout(self.per_item_timeout, self.enrich_item(item_id, None)).await;
 
             match result {
                 Ok(Ok(())) => report.items_enriched += 1,
@@ -387,16 +519,18 @@ impl EnrichmentService {
                 }
                 Err(_elapsed) => {
                     // Timeout.
+                    let timeout_secs = self.per_item_timeout.as_secs();
                     report.items_failed += 1;
                     tracing::warn!(
                         item_id = %item.id,
                         path = %item_path,
-                        "item enrichment timed out after 120s"
+                        timeout_s = timeout_secs,
+                        "item enrichment timed out"
                     );
                     report.failures.push(EnrichmentFailure {
                         item_id: item.id.clone(),
                         path: item_path,
-                        reason: "enrichment timed out after 120s".into(),
+                        reason: format!("enrichment timed out after {timeout_secs}s"),
                     });
                 }
             }
@@ -415,41 +549,6 @@ impl EnrichmentService {
                         failed: report.items_failed as u64,
                     })
                     .await;
-            }
-        }
-
-        // Phase 2: parallel batch probe. Runs for every item encountered in
-        // the loop (including metadata-failed and pre-check-skipped items).
-        // The ProbeService's internal freshness guard skips unchanged files,
-        // so bulk re-runs avoid re-spawning ffprobe per item.
-        let probe_start = std::time::Instant::now();
-        let probe_report = self.probe_service.probe_batch(&probe_inputs).await;
-        report.probe_elapsed = probe_start.elapsed();
-        report.items_probed = probe_report.probed + probe_report.already_fresh;
-        report.probe_failed = probe_report.failed;
-        report.probe_failures = probe_report.failures;
-
-        // Phase 3: enqueue trickplay tasks into the background worker pool.
-        // This does NOT block scan completion — workers process them asynchronously.
-        // Respects the per-library `trickplay_enabled` toggle.
-        //
-        // Queries ALL items in the library, not just the enrichment-eligible
-        // subset — trickplay generation is independent of metadata status.
-        if let Some(ref pool) = self.trickplay_pool {
-            if library.trickplay_enabled {
-                let all_items =
-                    models::media_item::find_by_library_id(&self.pool, library_id.clone()).await?;
-                let tasks: Vec<TrickplayTask> = all_items
-                    .iter()
-                    .map(|item| TrickplayTask {
-                        item_id: item.id.clone(),
-                        library_id: library_id.clone(),
-                        path: PathBuf::from(&item.path),
-                        mtime: item.mtime,
-                    })
-                    .collect();
-                report.trickplay_enqueued = tasks.len();
-                pool.enqueue(tasks);
             }
         }
 
@@ -1803,265 +1902,6 @@ mod tests {
         assert_eq!(report.items_failed, 0, "cancellation is not a failure");
     }
 
-    // ---- probe decoupling (MAR-024 follow-up) ----
-
-    // Test doubles for the ProbeRunner trait — shared with the ProbeService tests.
-    use crate::probe::ProbeRunner;
-    use crate::services::probe::{FailingProbeRunner, OkProbeRunner};
-
-    fn probe_service_with_mock(pool: SqlitePool, runner: Arc<dyn ProbeRunner>) -> ProbeService {
-        ProbeService::new(pool, 1).with_runner(runner)
-    }
-
-    #[tokio::test]
-    async fn failed_metadata_still_stores_technical_probe() {
-        let pool = test_support::test_pool().await;
-        let dir = TempDir::new().expect("temp dir");
-
-        // Two movies whose titles do NOT match any stub record — metadata fails.
-        let (lib, item1) =
-            setup_library_with_item(&pool, LibraryType::Movie, &dir, "Unknown Movie (2015).mkv")
-                .await;
-        // Second item goes into the same library (library name is UNIQUE).
-        let file_path = dir.path().join("Another Unknown.mkv");
-        std::fs::write(&file_path, b"test content").expect("write test file");
-        let meta = std::fs::metadata(&file_path).expect("metadata");
-        let t = test_support::now_secs();
-        let item2 = media_item::insert(
-            &pool,
-            &models::NewMediaItem::builder()
-                .library_id(lib.id.clone())
-                .path(file_path.to_string_lossy().to_string())
-                .size(meta.len() as i64)
-                .mtime(
-                    meta.modified()
-                        .unwrap()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .unwrap()
-                        .as_secs() as i64,
-                )
-                .season_id(None)
-                .episode_number(None)
-                .album_id(None)
-                .track_number(None)
-                .created_at(t)
-                .updated_at(t)
-                .build()
-                .unwrap(),
-        )
-        .await
-        .expect("insert second item");
-
-        let not_found: Arc<dyn MatchProvider> = Arc::new(crate::metadata::NotFoundProvider::new());
-        let runner = OkProbeRunner {
-            calls: AtomicUsize::new(0),
-        };
-
-        let gateway = Gateway::new()
-            .with_match_providers(LibraryType::Movie, vec![not_found.clone()])
-            .with_match_providers(LibraryType::Tv, vec![not_found.clone(), not_found.clone()])
-            .with_match_providers(LibraryType::Music, vec![not_found.clone()]);
-        let service = EnrichmentService::new(pool.clone(), gateway, EventBus::new())
-            .with_probe_service(probe_service_with_mock(pool.clone(), Arc::new(runner)));
-
-        let report = service
-            .enrich_library(lib.id, Arc::new(AtomicBool::new(false)))
-            .await
-            .expect("enrich_library should complete");
-
-        // Metadata failed for both items…
-        assert_eq!(report.items_failed, 2);
-        assert_eq!(report.items_enriched, 0);
-        // …but the probe still ran and was stored for both.
-        assert_eq!(report.items_probed, 2);
-        assert_eq!(report.probe_failed, 0);
-        assert!(
-            report.probe_elapsed >= std::time::Duration::ZERO,
-            "probe_elapsed must be populated after the batch probe phase"
-        );
-
-        // And the rows actually landed in the DB.
-        for item in [item1, item2] {
-            let stored =
-                models::technical_info::find_optional_by_media_item_id(&pool, item.id.clone())
-                    .await
-                    .expect("query probe result");
-            assert!(
-                stored.is_some(),
-                "item {} should have a probe row despite failed metadata",
-                item.id
-            );
-        }
-    }
-
-    #[tokio::test]
-    async fn probe_failure_is_recorded_without_failing_enrichment() {
-        let pool = test_support::test_pool().await;
-        let dir = TempDir::new().expect("temp dir");
-
-        // "Full Test Movie" matches the stub's full enrichment record.
-        let (lib, item) = setup_library_with_item(
-            &pool,
-            LibraryType::Movie,
-            &dir,
-            "Full Test Movie (2020).mkv",
-        )
-        .await;
-
-        let service = enrichment_service(pool.clone()).with_probe_service(probe_service_with_mock(
-            pool.clone(),
-            Arc::new(FailingProbeRunner),
-        ));
-
-        let report = service
-            .enrich_library(lib.id, Arc::new(AtomicBool::new(false)))
-            .await
-            .expect("enrich_library should complete");
-
-        assert_eq!(report.items_enriched, 1, "metadata must succeed");
-        assert_eq!(report.items_failed, 0);
-        assert_eq!(report.items_probed, 0, "probe failed, so nothing stored");
-        assert_eq!(report.probe_failed, 1);
-        assert_eq!(
-            report.probe_failures.len(),
-            1,
-            "probe failure detail captured"
-        );
-        assert_eq!(report.probe_failures[0].item_id, item.id);
-        assert_eq!(report.probe_failures[0].path, item.path);
-        assert!(
-            report.probe_failures[0].reason.contains("ffprobe"),
-            "reason should name the failing probe, got: {}",
-            report.probe_failures[0].reason
-        );
-
-        // Metadata is present despite the failed probe.
-        let meta = media_metadata::find_by_media_item_id(&pool, item.id.clone())
-            .await
-            .expect("metadata should exist");
-        assert_eq!(meta.title, "Full Test Movie");
-
-        // No probe row.
-        let stored = models::technical_info::find_optional_by_media_item_id(&pool, item.id)
-            .await
-            .expect("query probe result");
-        assert!(stored.is_none(), "probe failed so no technical_info row");
-    }
-
-    #[tokio::test]
-    async fn already_probed_item_is_not_reprobed_on_rerun() {
-        let pool = test_support::test_pool().await;
-        let dir = TempDir::new().expect("temp dir");
-
-        // Metadata will fail (title not in the stub) — the item stays
-        // enrichable across runs, so it exercises the probe guard directly.
-        let (lib, _item) =
-            setup_library_with_item(&pool, LibraryType::Movie, &dir, "Unknown Movie (2015).mkv")
-                .await;
-
-        let not_found: Arc<dyn MatchProvider> = Arc::new(crate::metadata::NotFoundProvider::new());
-        let runner = OkProbeRunner {
-            calls: AtomicUsize::new(0),
-        };
-
-        let gateway = Gateway::new()
-            .with_match_providers(LibraryType::Movie, vec![not_found.clone()])
-            .with_match_providers(LibraryType::Tv, vec![not_found.clone(), not_found.clone()])
-            .with_match_providers(LibraryType::Music, vec![not_found.clone()]);
-        let service = EnrichmentService::new(pool.clone(), gateway, EventBus::new())
-            .with_probe_service(probe_service_with_mock(pool.clone(), Arc::new(runner)));
-
-        // First run: metadata fails, probe runs once and stores a row.
-        let first = service
-            .enrich_library(lib.id.clone(), Arc::new(AtomicBool::new(false)))
-            .await
-            .expect("first run");
-        assert_eq!(first.items_failed, 1);
-        assert_eq!(first.items_probed, 1);
-
-        // Second run: the item is still enrichable (no metadata), but the
-        // probe row is fresh — ffprobe must NOT be re-spawned.
-        let second = service
-            .enrich_library(lib.id, Arc::new(AtomicBool::new(false)))
-            .await
-            .expect("second run");
-        assert_eq!(second.items_probed, 1, "probe coverage still reported");
-        assert_eq!(second.probe_failed, 0);
-    }
-
-    #[tokio::test]
-    async fn file_with_newer_mtime_is_reprobed() {
-        let pool = test_support::test_pool().await;
-        let dir = TempDir::new().expect("temp dir");
-
-        // Metadata will fail (title not in the stub) — the item stays
-        // enrichable across runs.
-        let (lib, item) =
-            setup_library_with_item(&pool, LibraryType::Movie, &dir, "Unknown Movie (2015).mkv")
-                .await;
-
-        let not_found: Arc<dyn MatchProvider> = Arc::new(crate::metadata::NotFoundProvider::new());
-        let runner = OkProbeRunner {
-            calls: AtomicUsize::new(0),
-        };
-
-        let gateway = Gateway::new()
-            .with_match_providers(LibraryType::Movie, vec![not_found.clone()])
-            .with_match_providers(LibraryType::Tv, vec![not_found.clone(), not_found.clone()])
-            .with_match_providers(LibraryType::Music, vec![not_found.clone()]);
-        let service = EnrichmentService::new(pool.clone(), gateway, EventBus::new())
-            .with_probe_service(probe_service_with_mock(pool.clone(), Arc::new(runner)));
-
-        // First run: metadata fails, probe runs once and stores a row.
-        let first = service
-            .enrich_library(lib.id.clone(), Arc::new(AtomicBool::new(false)))
-            .await
-            .expect("first run");
-        assert_eq!(first.items_probed, 1);
-
-        // Sleep so the filesystem mtime (+ DB mtime written below) are
-        // guaranteed to be later than the probe row's `updated_at`
-        // (both are second-precision).
-        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-
-        // Touch the file and bump the DB mtime so the probe row is now stale.
-        std::fs::write(
-            dir.path().join("Unknown Movie (2015).mkv"),
-            b"changed content",
-        )
-        .expect("touch file");
-        let new_meta = std::fs::metadata(dir.path().join("Unknown Movie (2015).mkv"))
-            .expect("metadata after touch");
-        let new_mtime = new_meta
-            .modified()
-            .unwrap()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_secs() as i64;
-        let item_size = media_item::find_by_id(&pool, item.id.clone())
-            .await
-            .expect("find item")
-            .size;
-        media_item::update_size_mtime(
-            &pool,
-            &media_item::UpdateSizeMtime {
-                id: item.id,
-                size: item_size,
-                mtime: new_mtime,
-            },
-        )
-        .await
-        .expect("update mtime");
-
-        // Second run: mtime > stored probe updated_at, so ffprobe must re-run.
-        let second = service
-            .enrich_library(lib.id, Arc::new(AtomicBool::new(false)))
-            .await
-            .expect("second run");
-        assert_eq!(second.items_probed, 1, "probe coverage still reported");
-        assert_eq!(second.probe_failed, 0);
-    }
-
     // ---- Parental controls (MAR-034) ----
 
     #[tokio::test]
@@ -2106,5 +1946,303 @@ mod tests {
             .enrich_item(item.id, None)
             .await
             .expect("unrestricted enrichment should succeed");
+    }
+
+    // ---- Enrichment concurrency configuration tests ----
+
+    /// Helper: build a minimal ProviderMetadata with the given provider name.
+    fn stub_meta(provider_name: &str) -> ProviderMetadata {
+        ProviderMetadata {
+            provider_id: format!("{provider_name}-1"),
+            title: "Test Title".into(),
+            year: Some(2020),
+            media_type: ProviderMediaType::Movie,
+            runtime: None,
+            overview: None,
+            poster_url: None,
+            provider: provider_name.into(),
+            release_date: None,
+            vote_average: None,
+            vote_count: None,
+            content_rating: None,
+            genres: vec![],
+            cast: vec![],
+            crew: vec![],
+            seasons: vec![],
+            artist_credits: vec![],
+        }
+    }
+
+    /// Verify that `with_max_concurrent` parallelises concurrent
+    /// `enrich_item` callers. With max_concurrent=3 and a provider
+    /// taking 500ms per fetch, three concurrent `enrich_item` calls
+    /// should complete in < 1.5s (serial would be ≥ 1.5s).
+    #[tokio::test]
+    async fn enrichment_concurrency_parallelises_within_timing_budget() {
+        use std::sync::atomic::AtomicUsize;
+        use std::sync::atomic::Ordering;
+        use std::time::Duration;
+        use std::time::Instant;
+
+        let pool = test_support::test_pool().await;
+        let dir = TempDir::new().expect("temp dir");
+        let lib = test_support::seed_library(&pool, "concurrent-lib", LibraryType::Movie, "").await;
+
+        // Slow provider that takes 500ms per fetch_details.
+        struct SlowProvider {
+            call_count: AtomicUsize,
+        }
+        #[async_trait::async_trait]
+        impl MatchProvider for SlowProvider {
+            fn name(&self) -> &'static str {
+                "slow"
+            }
+            async fn search(
+                &self,
+                _query: &str,
+                _media_type: &LibraryType,
+            ) -> Result<Vec<ProviderSearchResult>, ProviderError> {
+                Ok(vec![ProviderSearchResult {
+                    provider_id: "slow-1".into(),
+                    title: "Slow Movie".into(),
+                    year: Some(2020),
+                    media_type: ProviderMediaType::Movie,
+                }])
+            }
+            async fn fetch_details(
+                &self,
+                _provider_id: &str,
+            ) -> Result<ProviderMetadata, ProviderError> {
+                self.call_count.fetch_add(1, Ordering::SeqCst);
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                Ok(stub_meta("slow"))
+            }
+        }
+
+        let slow_provider = Arc::new(SlowProvider {
+            call_count: AtomicUsize::new(0),
+        });
+        let slow: Arc<dyn MatchProvider> = slow_provider.clone();
+
+        // Seed 3 items.
+        let mut item_ids = Vec::new();
+        for i in 0..3 {
+            let filename = format!("Movie {i} (2020).mkv");
+            let path = dir.path().join(&filename);
+            std::fs::write(&path, b"dummy content").unwrap();
+            let item = test_support::seed_media_item(&pool, &lib.id, filename.as_str()).await;
+            item_ids.push(item.id);
+        }
+
+        let gateway = Gateway::new()
+            .with_match_providers(LibraryType::Movie, vec![slow.clone()])
+            .with_match_providers(LibraryType::Tv, vec![slow.clone(), slow.clone()])
+            .with_match_providers(LibraryType::Music, vec![slow.clone()]);
+        let service =
+            EnrichmentService::new(pool.clone(), gateway, EventBus::new()).with_max_concurrent(3);
+
+        let start = Instant::now();
+        let (r1, r2, r3) = tokio::join!(
+            service.enrich_item(item_ids[0].clone(), None),
+            service.enrich_item(item_ids[1].clone(), None),
+            service.enrich_item(item_ids[2].clone(), None),
+        );
+        let elapsed = start.elapsed();
+
+        r1.expect("enrich_item 1 should succeed");
+        r2.expect("enrich_item 2 should succeed");
+        r3.expect("enrich_item 3 should succeed");
+
+        assert_eq!(
+            slow_provider.call_count.load(Ordering::SeqCst),
+            3,
+            "all 3 items should be enriched"
+        );
+        // With 3 concurrent and 500ms per item, parallel should complete in ~500ms.
+        // Serial would be 3 × 500ms = 1.5s. Allow generous margin.
+        assert!(
+            elapsed < Duration::from_millis(1500),
+            "3 items at 500ms each with max_concurrent=3 should finish in < 1.5s, took {:?}",
+            elapsed
+        );
+    }
+
+    /// Verify that `with_per_item_timeout` takes effect — a slow provider
+    /// that exceeds the timeout is marked failed, but the loop continues.
+    #[tokio::test]
+    async fn per_item_timeout_marks_slow_item_as_failed() {
+        use std::time::Duration;
+
+        let pool = test_support::test_pool().await;
+        let dir = TempDir::new().expect("temp dir");
+        let lib = test_support::seed_library(&pool, "timeout-lib", LibraryType::Movie, "").await;
+
+        // Provider that takes 5s per fetch_details — way over a 1s timeout.
+        struct HangProvider;
+        #[async_trait::async_trait]
+        impl MatchProvider for HangProvider {
+            fn name(&self) -> &'static str {
+                "hang"
+            }
+            async fn search(
+                &self,
+                _query: &str,
+                _media_type: &LibraryType,
+            ) -> Result<Vec<ProviderSearchResult>, ProviderError> {
+                Ok(vec![ProviderSearchResult {
+                    provider_id: "hang-1".into(),
+                    title: "Slow Movie".into(),
+                    year: Some(2020),
+                    media_type: ProviderMediaType::Movie,
+                }])
+            }
+            async fn fetch_details(
+                &self,
+                _provider_id: &str,
+            ) -> Result<ProviderMetadata, ProviderError> {
+                tokio::time::sleep(Duration::from_secs(5)).await;
+                Ok(stub_meta("hang"))
+            }
+        }
+
+        let hang: Arc<dyn MatchProvider> = Arc::new(HangProvider);
+
+        // Seed 1 item.
+        let path = dir.path().join("Timeout Movie (2020).mkv");
+        std::fs::write(&path, b"dummy content").unwrap();
+        test_support::seed_media_item(&pool, &lib.id, "Timeout Movie (2020).mkv").await;
+
+        let gateway = Gateway::new()
+            .with_match_providers(LibraryType::Movie, vec![hang.clone()])
+            .with_match_providers(LibraryType::Tv, vec![hang.clone(), hang.clone()])
+            .with_match_providers(LibraryType::Music, vec![hang.clone()]);
+        let service =
+            EnrichmentService::new(pool.clone(), gateway, EventBus::new()).with_per_item_timeout(1); // 1s timeout
+
+        let start = std::time::Instant::now();
+        let report = service
+            .enrich_library(lib.id, Arc::new(AtomicBool::new(false)))
+            .await
+            .expect("enrich_library should complete");
+        let elapsed = start.elapsed();
+
+        assert_eq!(report.items_failed, 1, "item should be marked failed");
+        assert_eq!(report.failures.len(), 1, "one failure record");
+        assert!(
+            report.failures[0].reason.contains("timed out"),
+            "failure reason should mention timeout, got: {}",
+            report.failures[0].reason
+        );
+        // The loop should return quickly — the timeout kills at 1s, not 5s.
+        assert!(
+            elapsed < Duration::from_secs(3),
+            "timeout should cut off before the 5s provider finishes, took {:?}",
+            elapsed
+        );
+    }
+
+    /// Integration test: spawn a pool, enqueue items, verify workers
+    /// process them asynchronously. Covers the full production path
+    /// (walk → enqueue → pool workers → enriched items).
+    #[tokio::test]
+    async fn worker_pool_processes_enqueued_items() {
+        use std::time::Duration;
+
+        let pool = test_support::test_pool().await;
+        let dir = TempDir::new().expect("temp dir");
+        let lib = test_support::seed_library(&pool, "pool-test-lib", LibraryType::Movie, "").await;
+
+        // Provider that succeeds immediately.
+        struct QuickProvider;
+        #[async_trait::async_trait]
+        impl MatchProvider for QuickProvider {
+            fn name(&self) -> &'static str {
+                "quick"
+            }
+            async fn search(
+                &self,
+                _query: &str,
+                _media_type: &LibraryType,
+            ) -> Result<Vec<ProviderSearchResult>, ProviderError> {
+                Ok(vec![ProviderSearchResult {
+                    provider_id: "quick-1".into(),
+                    title: "Quick Movie".into(),
+                    year: Some(2020),
+                    media_type: ProviderMediaType::Movie,
+                }])
+            }
+            async fn fetch_details(
+                &self,
+                _provider_id: &str,
+            ) -> Result<ProviderMetadata, ProviderError> {
+                Ok(stub_meta("quick"))
+            }
+        }
+
+        let quick: Arc<dyn MatchProvider> = Arc::new(QuickProvider);
+
+        // Seed 3 items.
+        let mut item_ids = Vec::new();
+        for i in 0..3 {
+            let filename = format!("Movie {i} (2020).mkv");
+            let path = dir.path().join(&filename);
+            std::fs::write(&path, b"dummy content").unwrap();
+            let item = test_support::seed_media_item(&pool, &lib.id, filename.as_str()).await;
+            item_ids.push(item.id);
+        }
+
+        let gateway = Gateway::new()
+            .with_match_providers(LibraryType::Movie, vec![quick.clone()])
+            .with_match_providers(LibraryType::Tv, vec![quick.clone(), quick.clone()])
+            .with_match_providers(LibraryType::Music, vec![quick.clone()]);
+        let service =
+            EnrichmentService::new(pool.clone(), gateway, EventBus::new()).with_max_concurrent(2);
+
+        // Spawn the pool — production path.
+        let worker_pool = service.clone().spawn_pool();
+
+        // Enqueue tasks — what the orchestrator does after the walk.
+        let tasks: Vec<EnrichmentTask> = item_ids
+            .iter()
+            .map(|id| EnrichmentTask {
+                item_id: id.clone(),
+                library_id: lib.id.clone(),
+                path: String::new(),
+                mtime: 0,
+            })
+            .collect();
+        worker_pool.enqueue(tasks);
+
+        // Poll until all items are enriched (with timeout).
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let mut enriched = 0usize;
+            for id in &item_ids {
+                if media_metadata::find_optional_by_media_item_id(&pool, id.clone())
+                    .await
+                    .ok()
+                    .flatten()
+                    .is_some()
+                {
+                    enriched += 1;
+                }
+            }
+            if enriched == 3 {
+                break;
+            }
+            if tokio::time::Instant::now() > deadline {
+                panic!("workers did not enrich all items within 5s: {enriched}/3 enriched");
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+
+        // All items should now have metadata.
+        for id in &item_ids {
+            let meta = media_metadata::find_optional_by_media_item_id(&pool, id.clone())
+                .await
+                .expect("query should succeed")
+                .expect("item should be enriched");
+            assert!(!meta.needs_review, "item should not be flagged for review");
+        }
     }
 }

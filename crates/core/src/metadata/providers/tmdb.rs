@@ -273,6 +273,9 @@ pub struct TmdbProvider {
     /// Base URL for API requests.  Defaults to `https://api.themoviedb.org/3`.
     /// Overridable in tests via `with_mock_base`.
     base_url: String,
+    /// Language tag for metadata (BCP 47, e.g. "en-US", "fr-FR").
+    /// Passed as the `language` query parameter to TMDb API calls.
+    language: String,
 }
 
 /// Configuration for constructing a [`TmdbProvider`] pointed at a mock server.
@@ -283,6 +286,7 @@ pub struct MockBaseConfig {
     pub access_token: String,
     pub client: HttpClient,
     pub base_url: String,
+    pub language: String,
 }
 
 impl TmdbProvider {
@@ -291,16 +295,20 @@ impl TmdbProvider {
     /// The `access_token` is a TMDb API Read Access Token (v4 auth), not a
     /// legacy v3 `api_key`.
     ///
+    /// `language` is a BCP 47 language tag (e.g. "en-US", "fr-FR").
+    /// Pass `None` for the default ("en-US").
+    ///
     /// # Errors
     ///
     /// Returns [`ProviderError::ProviderFailure`] if the HTTP client cannot
     /// be initialised (e.g. TLS backend failure).
-    pub fn new(access_token: String) -> Result<Self, ProviderError> {
+    pub fn new(access_token: String, language: Option<String>) -> Result<Self, ProviderError> {
         let client = build_http_client()?;
         Ok(Self {
             client,
             access_token,
             base_url: TMDB_API_BASE.to_string(),
+            language: language.unwrap_or_else(|| "en-US".to_string()),
         })
     }
 
@@ -308,11 +316,12 @@ impl TmdbProvider {
     ///
     /// Useful when the caller manages its own client pool or wants custom
     /// timeouts / TLS settings.
-    pub fn with_client(access_token: String, client: HttpClient) -> Self {
+    pub fn with_client(access_token: String, client: HttpClient, language: Option<String>) -> Self {
         Self {
             client,
             access_token,
             base_url: TMDB_API_BASE.to_string(),
+            language: language.unwrap_or_else(|| "en-US".to_string()),
         }
     }
 
@@ -326,6 +335,7 @@ impl TmdbProvider {
             client: config.client,
             access_token: config.access_token,
             base_url: config.base_url,
+            language: config.language,
         }
     }
 
@@ -585,14 +595,13 @@ impl MatchProvider for TmdbProvider {
                 // `append_to_response=credits` nests cast + crew in the response.
                 let details_path = format!("movie/{tmdb_id}");
                 let rating_path = format!("movie/{tmdb_id}/release_dates");
+                let lang = self.language.as_str();
+                let movie_params = &[("language", lang), ("append_to_response", "credits")];
                 let (detail, content_rating): (
                     Result<TmdbMovieDetail, ProviderError>,
                     Option<String>,
                 ) = tokio::join!(
-                    self.get_json(
-                        &details_path,
-                        &[("language", "en-US"), ("append_to_response", "credits")]
-                    ),
+                    self.get_json(&details_path, movie_params),
                     self.fetch_movie_content_rating(&rating_path),
                 );
 
@@ -669,14 +678,13 @@ impl MatchProvider for TmdbProvider {
                 // `append_to_response=credits` nests cast + crew in the response.
                 let details_path = format!("tv/{tmdb_id}");
                 let rating_path = format!("tv/{tmdb_id}/content_ratings");
+                let lang = self.language.as_str();
+                let tv_params = &[("language", lang), ("append_to_response", "credits")];
                 let (detail, content_rating): (
                     Result<TmdbTvDetail, ProviderError>,
                     Option<String>,
                 ) = tokio::join!(
-                    self.get_json(
-                        &details_path,
-                        &[("language", "en-US"), ("append_to_response", "credits")]
-                    ),
+                    self.get_json(&details_path, tv_params),
                     self.fetch_tv_content_rating(&rating_path),
                 );
 
@@ -944,6 +952,7 @@ mod tests {
             access_token: "test-token".into(),
             client,
             base_url: base,
+            language: "en-US".into(),
         });
         (server, provider)
     }

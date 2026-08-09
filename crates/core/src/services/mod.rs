@@ -45,6 +45,7 @@ pub use collection::{CollectionService, CollectionWithCount};
 pub use download::{DownloadService, DownloadServiceError, ServedDownload};
 pub use enrichment::{
     EnrichmentError, EnrichmentFailure, EnrichmentQueue, EnrichmentReport, EnrichmentService,
+    EnrichmentTask, EnrichmentWorkerPool,
 };
 pub use error::ServiceError;
 pub use favorite::FavoriteService;
@@ -57,7 +58,10 @@ pub use oidc::{OidcCallbackResult, OidcService};
 pub use overrides::{OverrideDetail, OverrideService};
 pub use person::{PersonService, PersonWithCount};
 pub use playback::{PlaybackService, PositionUpdate};
-pub use probe::{ProbeBatchReport, ProbeFailure, ProbeInput, ProbeService};
+pub use probe::{
+    ProbeBatchReport, ProbeFailure, ProbeInput, ProbeOutcome, ProbeService, ProbeTask,
+    ProbeWorkerPool,
+};
 pub use search::SearchService;
 pub use share::ShareService;
 pub use show::{ShowDetail, ShowService, ShowWithCount};

@@ -16,10 +16,13 @@ use crate::domain::{ItemId, LibraryId};
 use crate::events::{EventBus, ProbeBatchProgress};
 use crate::models;
 use crate::probe::{FfprobeRunner, ProbeRunner};
+use futures_util::FutureExt;
 use sqlx::SqlitePool;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
+use tokio::sync::mpsc;
 use tokio::sync::Semaphore;
 use tokio::time::timeout;
 
@@ -59,6 +62,59 @@ pub struct ProbeFailure {
     pub path: String,
     /// Human-readable reason (ffprobe error, unreadable file, timeout, …).
     pub reason: String,
+}
+
+// ---------------------------------------------------------------------------
+// Background worker pool
+// ---------------------------------------------------------------------------
+
+/// A task enqueued into the background probe worker pool.
+#[derive(Debug, Clone)]
+pub struct ProbeTask {
+    pub library_id: LibraryId,
+    pub item_id: ItemId,
+    pub path: String,
+    pub mtime: i64,
+}
+
+/// Background worker pool for technical probing.
+///
+/// Accepts tasks via [`enqueue`](ProbeWorkerPool::enqueue) and processes
+/// each item with ffprobe. Publishes [`ProbeBatchProgress`] events for SSE.
+/// Workers exit when the pool is dropped.
+#[derive(Clone)]
+pub struct ProbeWorkerPool {
+    tx: mpsc::UnboundedSender<ProbeTask>,
+    #[allow(dead_code)]
+    pending: Arc<AtomicU64>,
+    #[allow(dead_code)]
+    total_processed: Arc<AtomicU64>,
+    #[allow(dead_code)]
+    probed: Arc<AtomicU64>,
+    #[allow(dead_code)]
+    already_fresh: Arc<AtomicU64>,
+    #[allow(dead_code)]
+    failed: Arc<AtomicU64>,
+}
+
+impl ProbeWorkerPool {
+    /// Enqueue a batch of probe tasks. Non-blocking — returns immediately.
+    pub fn enqueue(&self, tasks: Vec<ProbeTask>) {
+        let count = tasks.len() as u64;
+        self.pending.fetch_add(count, Ordering::Relaxed);
+        for (i, task) in tasks.into_iter().enumerate() {
+            if self.tx.send(task).is_err() {
+                let unsent = count - i as u64;
+                self.pending.fetch_sub(unsent, Ordering::Relaxed);
+                tracing::warn!(
+                    "probe pool channel closed — {} of {} tasks could not be enqueued",
+                    unsent,
+                    count
+                );
+                break;
+            }
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -112,6 +168,172 @@ impl ProbeService {
     pub fn with_events(mut self, events: EventBus) -> Self {
         self.events = Some(events);
         self
+    }
+
+    /// Override the per-probe timeout (default: 30s).
+    pub fn with_per_probe_timeout(mut self, dur: Duration) -> Self {
+        self.per_probe_timeout = dur;
+        self
+    }
+
+    /// Current per-probe timeout (for callers that need to preserve it
+    /// when rebuilding the service, e.g. `EnrichmentService::with_probe_max_concurrent`).
+    pub fn per_probe_timeout(&self) -> Duration {
+        self.per_probe_timeout
+    }
+
+    /// Probe a single file. Respects the freshness guard (skips if stored
+    /// probe data is newer than the file's mtime). Returns the outcome.
+    ///
+    /// This is the per-item entry point used by the enrichment worker pool —
+    /// bulk callers should use [`probe_batch`](Self::probe_batch) for better
+    /// throughput via parallel spawn.
+    pub async fn probe_single(&self, input: &ProbeInput) -> ProbeOutcome {
+        probe_one(
+            &self.pool,
+            self.runner.as_ref(),
+            input,
+            self.per_probe_timeout,
+        )
+        .await
+    }
+
+    /// Spawn a background worker pool that processes probe tasks.
+    ///
+    /// The pool lives until dropped. Workers pull from an unbounded channel,
+    /// acquire semaphore permits to bound concurrency, and call
+    /// [`probe_single`](Self::probe_single) per task. Publishes
+    /// [`ProbeBatchProgress`] events for SSE.
+    ///
+    /// Consumes `self` — the caller should clone the service first if it
+    /// needs a handle for the batch API.
+    pub fn spawn_pool(self) -> ProbeWorkerPool {
+        let (tx, rx) = mpsc::unbounded_channel::<ProbeTask>();
+        let rx = Arc::new(tokio::sync::Mutex::new(rx));
+
+        let pending = Arc::new(AtomicU64::new(0));
+        let total_processed = Arc::new(AtomicU64::new(0));
+        let probed = Arc::new(AtomicU64::new(0));
+        let already_fresh = Arc::new(AtomicU64::new(0));
+        let failed_cnt = Arc::new(AtomicU64::new(0));
+
+        let events = self.events.clone();
+        let sem = Arc::new(Semaphore::new(self.max_concurrent));
+        let max_concurrent = self.max_concurrent;
+
+        if max_concurrent == 0 {
+            tracing::warn!(
+                "probe pool spawned with max_concurrent=0 — no workers will process tasks"
+            );
+        }
+
+        for _ in 0..max_concurrent {
+            let svc = self.clone();
+            let rx = Arc::clone(&rx);
+            let pending = Arc::clone(&pending);
+            let total_processed = Arc::clone(&total_processed);
+            let probed = Arc::clone(&probed);
+            let already_fresh = Arc::clone(&already_fresh);
+            let failed_cnt = Arc::clone(&failed_cnt);
+            let events = events.clone();
+            let sem = Arc::clone(&sem);
+
+            tokio::spawn(async move {
+                loop {
+                    let task = {
+                        let mut rx = rx.lock().await;
+                        rx.recv().await
+                    };
+                    let task = match task {
+                        Some(t) => t,
+                        None => break,
+                    };
+
+                    pending.fetch_sub(1, Ordering::Relaxed);
+
+                    let _permit = match sem.acquire().await {
+                        Ok(p) => p,
+                        Err(_) => break,
+                    };
+
+                    let svc = svc.clone();
+                    let events = events.clone();
+                    let pending = Arc::clone(&pending);
+                    let total_processed = Arc::clone(&total_processed);
+                    let probed = Arc::clone(&probed);
+                    let already_fresh = Arc::clone(&already_fresh);
+                    let failed_cnt = Arc::clone(&failed_cnt);
+
+                    let outcome = std::panic::AssertUnwindSafe(async {
+                        let outcome = svc
+                            .probe_single(&ProbeInput {
+                                library_id: task.library_id.clone(),
+                                item_id: task.item_id.clone(),
+                                path: task.path.clone(),
+                                mtime: task.mtime,
+                            })
+                            .await;
+                        match outcome {
+                            ProbeOutcome::Probed => {
+                                probed.fetch_add(1, Ordering::Relaxed);
+                            }
+                            ProbeOutcome::AlreadyFresh => {
+                                already_fresh.fetch_add(1, Ordering::Relaxed);
+                            }
+                            ProbeOutcome::Failed(_) => {
+                                failed_cnt.fetch_add(1, Ordering::Relaxed);
+                            }
+                        }
+
+                        total_processed.fetch_add(1, Ordering::Relaxed);
+                        let tp = total_processed.load(Ordering::Relaxed);
+
+                        // Publish batch progress periodically (every 10 items).
+                        if tp.is_multiple_of(10) {
+                            let pen = pending.load(Ordering::Relaxed);
+                            if let Some(bus) = &events {
+                                bus.publish(&ProbeBatchProgress {
+                                    library_id: task.library_id.clone(),
+                                    done: tp,
+                                    total: tp + pen,
+                                    probed: probed.load(Ordering::Relaxed),
+                                    already_fresh: already_fresh.load(Ordering::Relaxed),
+                                    failed: failed_cnt.load(Ordering::Relaxed),
+                                })
+                                .await;
+                            }
+                        }
+                    })
+                    .catch_unwind()
+                    .await;
+
+                    if let Err(panic) = outcome {
+                        failed_cnt.fetch_add(1, Ordering::Relaxed);
+                        total_processed.fetch_add(1, Ordering::Relaxed);
+                        let msg = panic
+                            .downcast_ref::<&str>()
+                            .map(|s| s.to_string())
+                            .or_else(|| panic.downcast_ref::<String>().cloned())
+                            .unwrap_or_else(|| "unknown panic".to_owned());
+                        tracing::error!(
+                            item_id = %task.item_id,
+                            path = %task.path,
+                            panic = %msg,
+                            "probe pool worker: task panicked — continuing"
+                        );
+                    }
+                }
+            });
+        }
+
+        ProbeWorkerPool {
+            tx,
+            pending,
+            total_processed,
+            probed,
+            already_fresh,
+            failed: failed_cnt,
+        }
     }
 
     /// Probe a batch of items in parallel, skipping those whose stored probe
@@ -206,7 +428,8 @@ impl ProbeService {
 // Internal helpers
 // ---------------------------------------------------------------------------
 
-enum ProbeOutcome {
+/// Outcome of a single probe attempt.
+pub enum ProbeOutcome {
     Probed,
     AlreadyFresh,
     Failed(ProbeFailure),

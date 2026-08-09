@@ -1,10 +1,12 @@
 //! Scan orchestration endpoints (MAR-101).
 //!
-//! `POST /libraries/{id}/scan` starts the walk → probe → enrich → trickplay
-//! pipeline in the background and returns 202 immediately; live progress
-//! arrives over the SSE stream (`/events`) as `scan.started`,
-//! `scan.walk_progress`, `probe.batch_progress`, `enrichment.progress` and
-//! `scan.completed`. `POST /libraries/{id}/scan/cancel` requests a
+//! `POST /libraries/{id}/scan` starts a walk → enqueue pipeline in the
+//! background and returns 202 immediately. After the filesystem walk, items
+//! are enqueued into independent worker pools (enrichment, probe, trickplay)
+//! and the scan completes. Live progress arrives over the SSE stream
+//! (`/events`) as `scan.started`, `scan.walk_progress`,
+//! `enrichment.progress`, `probe.batch_progress`,
+//! `trickplay.batch_progress`, and `scan.completed`.
 //! cooperative stop (takes effect at the next phase boundary).
 
 use crate::error::ApiError;

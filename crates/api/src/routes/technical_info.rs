@@ -11,8 +11,10 @@ use axum::extract::{Path, State};
 use axum::routing::get;
 use axum::{Json, Router};
 use mariner_core::domain::ItemId;
+use mariner_core::models::media_item;
 use mariner_core::parental::ContentRestriction;
-use mariner_core::services::BrowseService;
+use mariner_core::services::{BrowseService, ProbeTask, ProbeWorkerPool};
+use sqlx::SqlitePool;
 
 // Used in #[utoipa::path] — not referenced in non-macro Rust code.
 #[allow(unused_imports)]
@@ -42,6 +44,8 @@ pub fn router() -> Router<crate::AppState> {
 )]
 pub async fn get_technical_info(
     State(service): State<BrowseService>,
+    State(pool): State<SqlitePool>,
+    State(probe_pool): State<Option<ProbeWorkerPool>>,
     auth: AuthUser,
     Path(id): Path<String>,
 ) -> Result<Json<TechnicalInfoResponse>, ApiError> {
@@ -50,17 +54,29 @@ pub async fn get_technical_info(
         auth.user.max_content_rating.as_deref(),
         auth.pin_override_active,
     );
+    let item_id = ItemId::parse_str(&id)?;
     let detail = service
-        .get_technical_info(ItemId::parse_str(&id)?, restriction.as_ref())
+        .get_technical_info(item_id.clone(), restriction.as_ref())
         .await?;
     match detail {
         Some(detail) => Ok(Json(TechnicalInfoResponse::from_detail(&detail))),
-        // Item exists but was never probed — null summary, empty tracks.
-        None => Ok(Json(TechnicalInfoResponse {
-            summary: None,
-            audio_tracks: Vec::new(),
-            subtitle_tracks: Vec::new(),
-        })),
+        None => {
+            if let Some(probe) = probe_pool {
+                if let Ok(item) = media_item::find_by_id(&pool, item_id.clone()).await {
+                    probe.enqueue(vec![ProbeTask {
+                        library_id: item.library_id,
+                        item_id: item.id,
+                        path: item.path,
+                        mtime: item.mtime,
+                    }]);
+                }
+            }
+            Ok(Json(TechnicalInfoResponse {
+                summary: None,
+                audio_tracks: Vec::new(),
+                subtitle_tracks: Vec::new(),
+            }))
+        }
     }
 }
 

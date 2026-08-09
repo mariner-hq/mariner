@@ -204,6 +204,48 @@ hwaccel = "none"
 # Environment variable: MARINER_TRICKPLAY__HWACCEL_DEVICE
 hwaccel_device = 0
 
+# ── [enrichment] ────────────────────────────────────────────────────────────
+# Metadata enrichment pipeline configuration.
+# Controls concurrency, timeouts, technical probing, and provider language
+# during the enrichment phase of library scans.
+[enrichment]
+# Maximum number of items enriched in parallel (network I/O phase).
+# Provider-level rate limiting (per-provider RateLimiter in the gateway)
+# still gates individual API calls — this controls how many items can be
+# in-flight simultaneously.
+# Default: 1
+# Environment variable: MARINER_ENRICHMENT__MAX_CONCURRENT
+max_concurrent = 1
+
+# Per-item timeout for metadata provider calls (search + fetch), in seconds.
+# After this many seconds, the item is marked failed and the loop continues.
+# Default: 120
+# Environment variable: MARINER_ENRICHMENT__PER_ITEM_TIMEOUT_SECONDS
+per_item_timeout_seconds = 120
+
+# Maximum number of concurrent ffprobe processes during the probe batch phase.
+# Default: 8
+# Environment variable: MARINER_ENRICHMENT__PROBE_MAX_CONCURRENT
+probe_max_concurrent = 8
+
+# Per-file timeout for ffprobe (hung NFS mount / corrupt file guard), in seconds.
+# Default: 30
+# Environment variable: MARINER_ENRICHMENT__PROBE_TIMEOUT_SECONDS
+probe_timeout_seconds = 30
+
+# Whether to run the technical probe phase (ffprobe) during enrichment.
+# When false, codec/bitrate/resolution info is not collected.
+# Default: true
+# Environment variable: MARINER_ENRICHMENT__PROBE_ENABLED
+probe_enabled = true
+
+# Language tag for metadata provider API calls (TMDb, Wikipedia).
+# Controls the language of titles, overviews, genres, and cast names.
+# Uses BCP 47 / IETF language tags: "en-US", "fr-FR", "de-DE", etc.
+# Default: "en-US"
+# Environment variable: MARINER_ENRICHMENT__METADATA_LANGUAGE
+metadata_language = "en-US"
+
 # ── [auth] ───────────────────────────────────────────────────────────────────
 # Session expiry in hours. Login sessions are valid for this duration
 # after creation (no sliding renewal in v1).
