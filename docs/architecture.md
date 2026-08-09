@@ -597,7 +597,7 @@ graph TD
 
 **Traits:** `MatchProvider`, `FieldEnricher`, `ArtworkFetcher` in `crates/core/src/metadata/traits.rs`. `RateLimit` config struct declares per-provider limits used by the `RateLimiter` (`crates/core/src/metadata/pacing.rs`).
 
-**MAR-024 enrichment data:** `ProviderMetadata` was extended with `genres` (`Vec<ProviderGenre>`), `cast` (`Vec<ProviderCastMember>`), `crew` (`Vec<ProviderCrewMember>`), `seasons` (`Vec<ProviderSeason>`), and `artist_credits` (`Vec<ProviderArtistCredit>`). All providers populate these from their respective APIs (TMDb: `append_to_response=credits`; TVDb: extended records; MusicBrainz: `inc=tags`).
+**MAR-024 enrichment data:** `ProviderMetadata` was extended with `genres` (`Vec<ProviderGenre>`), `cast` (`Vec<ProviderCastMember>`), `crew` (`Vec<ProviderCrewMember>`), `seasons` (`Vec<ProviderSeason>`), and `artist_credits` (`Vec<ProviderArtistCredit>`). All providers populate these from their respective APIs (TMDb: `append_to_response=credits`; TVDb: extended records; MusicBrainz: `inc=tags`). TMDb and Wikipedia respect the `[enrichment].metadata_language` config (default `"en-US"`).
 
 **External provider research:** [`docs/metadata-provider.md`](metadata-provider.md) is the verified survey of the whole provider universe (free tiers, key requirements, rate limits, doc URLs, recommendations) -- consult it before adding any new provider.
 
@@ -629,25 +629,31 @@ Key architectural decisions:
   transaction, re-enrichment of `needs_review=true` items is idempotent.
 - **Rate-limit queue placement:** The `EnrichmentQueue` semaphore is acquired
   inside `enrich_item` (around network I/O), not in `enrich_library`. Both
-  direct calls and bulk runs benefit from throttling.
+  direct calls and bulk runs benefit from throttling. Concurrency is
+  configurable via `[enrichment].max_concurrent` (default 1 — safe, serial).
 - **Bulk enrichment:** `enrich_library` finds enrichable items via
   `find_enrichable_by_library_id` (LEFT JOIN SQL pushdown), processes each
-  with a 120s per-item timeout, `Arc<AtomicBool>` cancellation, and publishes
+  with a configurable per-item timeout (`[enrichment].per_item_timeout_seconds`,
+  default 120s), `Arc<AtomicBool>` cancellation, and publishes
   `BulkEnrichmentProgress` domain events per interval.
 - **Probe decoupling (2026-08-01):** Technical probing moved out of
   `enrich_item`'s success path into `enrich_library`, running for every
   processed item (success, failure, or timeout) outside the per-item timeout.
   A metadata miss no longer skips the probe. Probe-if-missing: files whose
   stored probe `updated_at` is ≥ their `mtime` are not re-probed on bulk
-  re-runs. `EnrichmentReport` gains `items_probed` / `probe_failed`; the
-  probe executable is injectable via the `ProbeRunner` trait for tests.
+  re-runs. `EnrichmentReport` gains `items_probed` / `probe_failed` /
+  `probe_skipped`. Probing can be disabled entirely via
+  `[enrichment].probe_enabled = false`. The probe executable is injectable
+  via the `ProbeRunner` trait for tests.
 - **ProbeService extraction (2026-08-01):** Probing is now a dedicated
   service (`crates/core/src/services/probe.rs`, ADR-027) rather than a
   private method of `EnrichmentService`. `enrich_library` collects probe
   inputs during its metadata phase, then hands them to
-  `ProbeService::probe_batch` as a parallel batch -- a `Semaphore(8)` gates
-  concurrent ffprobe spawns (8 is a production-safe balance for
-  SSD/HDD/NAS), with a 30s per-probe timeout against hung mounts. The
+  `ProbeService::probe_batch` as a parallel batch — a `Semaphore(N)` gates
+  concurrent ffprobe spawns (`N` is configurable via
+  `[enrichment].probe_max_concurrent`, default 8), with a configurable
+  per-probe timeout (`[enrichment].probe_timeout_seconds`, default 30s)
+  against hung mounts. The
   batch returns a `ProbeBatchReport` (`probed` / `already_fresh` /
   `failed`, plus per-file `failures: Vec<ProbeFailure>` with path and
   reason) merged into `EnrichmentReport` (`items_probed` /
@@ -743,10 +749,11 @@ flowchart TD
 
 **Scan orchestration (MAR-101):** the scan pipeline is started through
 `ScanOrchestratorService` (core) — it validates the library, sets
-`scan_status = scanning`, then runs walk → enrich → probe in a spawned task
-guarded by an in-process per-library registry. After probing, trickplay tasks
-are enqueued into a [`TrickplayWorkerPool`](features/trickplay.md) that runs
-independently — the scan completes without waiting for trickplay generation.
+`scan_status = scanning`, then runs the filesystem walk. After the walk,
+items are enqueued into independent background worker pools —
+`EnrichmentWorkerPool` (metacore), `ProbeWorkerPool` (ffprobe), and
+`TrickplayWorkerPool` (ffmpeg sprites) — and the scan completes immediately.
+Each pool has its own concurrency and publishes SSE progress events.
 Cancellation is
 cooperative (`Arc<AtomicBool>` checked at phase boundaries and inside the
 enrichment loop; a cancelled pipeline still emits `scan.completed` with the

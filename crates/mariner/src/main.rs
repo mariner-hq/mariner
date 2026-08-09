@@ -96,6 +96,17 @@ async fn main() {
 
     // Build optional enrichment service.
     let enrichment = build_enrichment_service(pool.clone(), &config, &events);
+    if enrichment.is_some() {
+        tracing::info!(
+            max_concurrent = config.enrichment.max_concurrent,
+            per_item_timeout_s = config.enrichment.per_item_timeout_seconds,
+            probe_max_concurrent = config.enrichment.probe_max_concurrent,
+            probe_timeout_s = config.enrichment.probe_timeout_seconds,
+            probe_enabled = config.enrichment.probe_enabled,
+            metadata_language = %config.enrichment.metadata_language,
+            "enrichment service configured"
+        );
+    }
 
     // Build trickplay service and background worker pool (MAR-044).
     // The pool lives for the lifetime of the server — workers pull from an
@@ -112,14 +123,24 @@ async fn main() {
         Some(config.auth.session_expiry_hours as i64 * 3600),
     );
     if let Some(svc) = enrichment {
-        // Wire trickplay pool into enrichment so scan completes immediately
-        // while workers generate sprites in the background.
-        let svc = if let Some(ref tp_pool) = trickplay_pool {
-            svc.with_trickplay_pool(tp_pool.clone())
-        } else {
-            svc
-        };
         state = state.with_enrichment(svc);
+    }
+
+    // Build probe service independently — probe is a first-class service,
+    // not a child of enrichment.
+    {
+        use mariner_core::services::ProbeService;
+        let probe_svc = ProbeService::new(pool.clone(), config.enrichment.probe_max_concurrent)
+            .with_events(state.events.clone())
+            .with_per_probe_timeout(std::time::Duration::from_secs(
+                config.enrichment.probe_timeout_seconds,
+            ));
+        tracing::info!(
+            max_concurrent = config.enrichment.probe_max_concurrent,
+            timeout_s = config.enrichment.probe_timeout_seconds,
+            "probe service configured"
+        );
+        state = state.with_probe(probe_svc);
     }
 
     if let Some(svc) = trickplay_svc {
@@ -190,19 +211,53 @@ async fn main() {
 
     // Wire the trickplay worker pool into the API state so the status
     // endpoint can report it.
-    if let Some(pool) = trickplay_pool {
+    let trickplay_pool_for_state = trickplay_pool.clone();
+    if let Some(pool) = trickplay_pool_for_state {
         state = state.with_trickplay_pool(pool);
     }
 
     // MAR-101: build the scan orchestrator on the fully-populated bus (all
-    // subscribers registered above) and replace the placeholder built in
-    // `AppState::new` — a bus clone taken earlier would miss subscribers.
-    state.scan_orchestrator = mariner_core::scanner::ScanOrchestratorService::new(
+    // subscribers registered above). Spawn independent background worker
+    // pools for enrichment, probing, and trickplay — each pool has its own
+    // concurrency and processes items from the shared queue populated by the
+    // walk phase. Pools are plug-and-play: omit a pool and that stage is
+    // skipped with zero code changes elsewhere.
+    let mut orch = mariner_core::scanner::ScanOrchestratorService::new(
         pool.clone(),
         mariner_core::scanner::ScannerService::with_event_bus(pool.clone(), state.events.clone()),
-        state.enrichment_service.clone(),
         state.events.clone(),
     );
+
+    // Enrichment pool: metadata (provider search + fetch + DB write).
+    if let Some(ref svc) = state.enrichment_service {
+        let pool = svc.clone().spawn_pool();
+        tracing::info!(
+            workers = svc.max_concurrent,
+            "enrichment worker pool spawned"
+        );
+        orch = orch.with_enrichment_pool(pool);
+    }
+
+    // Probe pool: ffprobe technical info. Gated by probe_enabled config.
+    // The pool is shared between the scan orchestrator (batch enqueue)
+    // and AppState (on-demand probe from the API).
+    if config.enrichment.probe_enabled {
+        if let Some(ref svc) = state.probe_service {
+            let pool = svc.clone().spawn_pool();
+            tracing::info!("probe worker pool spawned");
+            state = state.with_probe_pool(pool.clone());
+            orch = orch.with_probe_pool(pool);
+        }
+    } else {
+        tracing::info!("probe disabled by config — pool not spawned");
+    }
+
+    // Trickplay pool: ffmpeg sprite generation.
+    if let Some(pool) = trickplay_pool {
+        orch = orch.with_trickplay_pool(pool);
+    }
+
+    state.scan_orchestrator = orch;
 
     // MAR-101: register config-declared library paths at first boot and scan
     // each newly-created library once. Existing rows (matched by path) are
@@ -320,9 +375,12 @@ fn build_enrichment_service(
 
     // TMDb (keyed).
     let tmdb: Arc<dyn MatchProvider> = if let Some(key) = resolve_key(config, "tmdb") {
-        match TmdbProvider::new(key) {
+        match TmdbProvider::new(key, Some(config.enrichment.metadata_language.clone())) {
             Ok(p) => {
-                tracing::info!("TMDb provider configured");
+                tracing::info!(
+                    "TMDb provider configured (language={})",
+                    config.enrichment.metadata_language
+                );
                 Arc::new(p)
             }
             Err(e) => {
@@ -377,22 +435,31 @@ fn build_enrichment_service(
     };
 
     // Wikipedia (keyless — field enricher for all types).
-    let wikipedia: Arc<dyn FieldEnricher> =
-        match WikipediaEnricher::new(config.server.public_url.as_deref()) {
-            Ok(e) => {
-                tracing::info!("Wikipedia enricher configured");
-                Arc::new(e)
-            }
-            Err(_e) => {
-                tracing::warn!("Wikipedia enricher init failed (non-fatal) — skipping");
-                // Build gateway without enricher.
-                let gateway = Gateway::new()
-                    .with_match_providers(LibraryType::Movie, vec![tmdb.clone()])
-                    .with_match_providers(LibraryType::Tv, vec![tvdb, tmdb.clone()])
-                    .with_match_providers(LibraryType::Music, vec![musicbrainz, itunes]);
-                return Some(EnrichmentService::new(pool, gateway, events.clone()));
-            }
-        };
+    let wikipedia: Arc<dyn FieldEnricher> = match WikipediaEnricher::new(
+        config.server.public_url.as_deref(),
+        Some(&config.enrichment.metadata_language),
+    ) {
+        Ok(e) => {
+            tracing::info!(
+                "Wikipedia enricher configured (language={})",
+                config.enrichment.metadata_language
+            );
+            Arc::new(e)
+        }
+        Err(_e) => {
+            tracing::warn!("Wikipedia enricher init failed (non-fatal) — skipping");
+            // Build gateway without enricher.
+            let gateway = Gateway::new()
+                .with_match_providers(LibraryType::Movie, vec![tmdb.clone()])
+                .with_match_providers(LibraryType::Tv, vec![tvdb, tmdb.clone()])
+                .with_match_providers(LibraryType::Music, vec![musicbrainz, itunes]);
+            return Some(
+                EnrichmentService::new(pool, gateway, events.clone())
+                    .with_max_concurrent(config.enrichment.max_concurrent)
+                    .with_per_item_timeout(config.enrichment.per_item_timeout_seconds),
+            );
+        }
+    };
 
     // ── Gateway assembly ─────────────────────────────────────────────────
 
@@ -404,7 +471,11 @@ fn build_enrichment_service(
         .with_match_providers(LibraryType::Music, vec![musicbrainz, itunes])
         .with_field_enrichers(LibraryType::Music, vec![wikipedia]);
 
-    Some(EnrichmentService::new(pool, gateway, events.clone()))
+    Some(
+        EnrichmentService::new(pool, gateway, events.clone())
+            .with_max_concurrent(config.enrichment.max_concurrent)
+            .with_per_item_timeout(config.enrichment.per_item_timeout_seconds),
+    )
 }
 
 // ── Trickplay service builder (MAR-044) ────────────────────────────────────

@@ -38,9 +38,9 @@ use mariner_core::scanner::ScanOrchestratorService;
 use mariner_core::services::{
     ActivityFeedService, AuthService, BrowseService, CollectionService, DownloadService,
     EnrichmentService, FavoriteService, GenreService, HlsService, LibraryService, MusicService,
-    OidcService, OverrideService, PersonService, PlaybackService, SearchService, ShareService,
-    ShowService, SmartPlaylistService, StreamService, SubtitleService, TranscodeService,
-    TrickplayService, TrickplayWorkerPool, UserService, WebhookService,
+    OidcService, OverrideService, PersonService, PlaybackService, ProbeService, ProbeWorkerPool,
+    SearchService, ShareService, ShowService, SmartPlaylistService, StreamService, SubtitleService,
+    TranscodeService, TrickplayService, TrickplayWorkerPool, UserService, WebhookService,
 };
 use sqlx::SqlitePool;
 use std::net::{IpAddr, SocketAddr};
@@ -272,6 +272,8 @@ pub struct ApiDoc;
 /// service they need via `FromRef`.
 #[derive(Clone)]
 pub struct AppState {
+    /// Database connection pool — available for handlers that need direct DB access.
+    pub pool: SqlitePool,
     /// Item browsing: paginated listings and detail with enrichment.
     pub browse_service: BrowseService,
     /// Genre listing/detail.
@@ -321,6 +323,9 @@ pub struct AppState {
     pub activity_feed_service: ActivityFeedService,
     /// Metadata enrichment (MAR-024). Optional — set via [`AppState::with_enrichment`].
     pub enrichment_service: Option<EnrichmentService>,
+    /// Technical probing — ffprobe codec/bitrate/resolution data (MAR-021).
+    /// Optional — set via [`AppState::with_probe`].
+    pub probe_service: Option<ProbeService>,
     /// Scan pipeline orchestration (MAR-101): walk → probe → enrich → trickplay,
     /// the in-flight registry, and cancellation.
     ///
@@ -336,6 +341,10 @@ pub struct AppState {
     /// set via [`AppState::with_trickplay_pool`]. Workers process enqueued
     /// tasks from the scan pipeline without blocking scan completion.
     pub trickplay_pool: Option<TrickplayWorkerPool>,
+    /// Probe background worker pool. Optional — set via [`AppState::with_probe_pool`].
+    /// On-demand probes and scan-enqueued probes route through this pool for
+    /// consistent concurrency control and SSE progress events.
+    pub probe_pool: Option<ProbeWorkerPool>,
     /// In-process domain-event bus. Subscribers are registered in
     /// [`AppState::new`] — today that is the logging subscriber; future
     /// subscribers (search index, websockets, …) register here too.
@@ -371,6 +380,7 @@ impl AppState {
             .unwrap_or(mariner_core::services::auth::DEFAULT_SESSION_EXPIRY_SECONDS);
 
         Self {
+            pool: pool.clone(),
             browse_service: BrowseService::new(pool.clone()),
             genre_service: GenreService::new(pool.clone()),
             library_service: LibraryService::new(pool.clone()),
@@ -398,10 +408,11 @@ impl AppState {
             webhook_service: WebhookService::new(pool.clone()),
             activity_feed_service: ActivityFeedService::new(pool.clone()),
             enrichment_service: None,
+            probe_service: None,
+            probe_pool: None,
             scan_orchestrator: ScanOrchestratorService::new(
                 pool.clone(),
                 mariner_core::scanner::ScannerService::with_event_bus(pool.clone(), events.clone()),
-                None,
                 events.clone(),
             ),
             trickplay_service: None,
@@ -417,6 +428,18 @@ impl AppState {
     /// providers are constructed from config.
     pub fn with_enrichment(mut self, service: EnrichmentService) -> Self {
         self.enrichment_service = Some(service);
+        self
+    }
+
+    /// Attach a probe service (MAR-021).
+    pub fn with_probe(mut self, service: ProbeService) -> Self {
+        self.probe_service = Some(service);
+        self
+    }
+
+    /// Attach a probe worker pool.
+    pub fn with_probe_pool(mut self, pool: ProbeWorkerPool) -> Self {
+        self.probe_pool = Some(pool);
         self
     }
 
@@ -579,6 +602,12 @@ impl axum::extract::FromRef<AppState> for ShareService {
     }
 }
 
+impl axum::extract::FromRef<AppState> for SqlitePool {
+    fn from_ref(state: &AppState) -> Self {
+        state.pool.clone()
+    }
+}
+
 impl axum::extract::FromRef<AppState> for StreamService {
     fn from_ref(state: &AppState) -> Self {
         state.stream_service.clone()
@@ -588,6 +617,18 @@ impl axum::extract::FromRef<AppState> for StreamService {
 impl axum::extract::FromRef<AppState> for Option<EnrichmentService> {
     fn from_ref(state: &AppState) -> Self {
         state.enrichment_service.clone()
+    }
+}
+
+impl axum::extract::FromRef<AppState> for Option<ProbeService> {
+    fn from_ref(state: &AppState) -> Self {
+        state.probe_service.clone()
+    }
+}
+
+impl axum::extract::FromRef<AppState> for Option<ProbeWorkerPool> {
+    fn from_ref(state: &AppState) -> Self {
+        state.probe_pool.clone()
     }
 }
 

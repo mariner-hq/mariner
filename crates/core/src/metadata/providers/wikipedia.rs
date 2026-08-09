@@ -7,6 +7,8 @@
 //!
 //! - **Movies/TV:** Use the MediaWiki Action API to search for the title +
 //!   year and fetch the first paragraph of the matching article as overview.
+//!   The Wikipedia language subdomain is derived from the configured
+//!   `metadata_language` (e.g. "fr-FR" → "fr.wikipedia.org").
 //! - **Music:** Use Wikidata SPARQL to query genre tags for the matched
 //!   artist (requires a Wikidata Q-ID; MusicBrainz provides this via
 //!   cross-references in a future enhancement). If no Q-ID is available,
@@ -37,8 +39,6 @@ use crate::metadata::http_client::{build_http_client, HttpClient};
 use crate::metadata::traits::{FieldEnricher, RateLimit};
 use crate::metadata::types::ProviderMetadata;
 use crate::models::LibraryType;
-
-const WIKIPEDIA_API_BASE: &str = "https://en.wikipedia.org/w/api.php";
 
 // ── Response types ──────────────────────────────────────────────────────────
 
@@ -83,13 +83,19 @@ pub struct WikipediaEnricher {
 impl WikipediaEnricher {
     /// `public_url` is the server's externally-visible URL (from config).
     /// Pass `None` to use a global default contact URL.
-    pub fn new(public_url: Option<&str>) -> Result<Self, ProviderError> {
+    ///
+    /// `language` is a BCP 47 language tag (e.g. "en-US", "fr-FR").
+    /// The Wikipedia language subdomain is derived from the primary language
+    /// component ("en-US" → "en", "fr-FR" → "fr"). Pass `None` for "en".
+    pub fn new(public_url: Option<&str>, language: Option<&str>) -> Result<Self, ProviderError> {
         let client = build_http_client()
             .map_err(|e| ProviderError::ProviderFailure(format!("http client: {e}")))?;
         let contact = public_url.unwrap_or("https://github.com/nouralhadi/mariner");
+        let lang = language.and_then(|l| l.split('-').next()).unwrap_or("en");
+        let base_url = format!("https://{lang}.wikipedia.org/w/api.php");
         Ok(Self {
             client,
-            base_url: WIKIPEDIA_API_BASE.to_string(),
+            base_url,
             user_agent: format!("Mariner/0.1.0 ({contact})"),
         })
     }
@@ -255,13 +261,13 @@ mod tests {
 
     #[tokio::test]
     async fn wikipedia_enricher_has_correct_name() {
-        let e = WikipediaEnricher::new(None).unwrap();
+        let e = WikipediaEnricher::new(None, None).unwrap();
         assert_eq!(e.name(), "wikipedia");
     }
 
     #[tokio::test]
     async fn wikipedia_enricher_skips_when_overview_already_present() {
-        let e = WikipediaEnricher::new(None).unwrap();
+        let e = WikipediaEnricher::new(None, None).unwrap();
         let mut meta = ProviderMetadata {
             provider_id: "test".into(),
             title: "Test Movie".into(),
