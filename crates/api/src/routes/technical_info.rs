@@ -11,10 +11,8 @@ use axum::extract::{Path, State};
 use axum::routing::get;
 use axum::{Json, Router};
 use mariner_core::domain::ItemId;
-use mariner_core::models::media_item;
 use mariner_core::parental::ContentRestriction;
-use mariner_core::services::{BrowseService, ProbeTask, ProbeWorkerPool};
-use sqlx::SqlitePool;
+use mariner_core::services::{BrowseService, ProbeWorkerPool};
 
 // Used in #[utoipa::path] — not referenced in non-macro Rust code.
 #[allow(unused_imports)]
@@ -44,7 +42,6 @@ pub fn router() -> Router<crate::AppState> {
 )]
 pub async fn get_technical_info(
     State(service): State<BrowseService>,
-    State(pool): State<SqlitePool>,
     State(probe_pool): State<Option<ProbeWorkerPool>>,
     auth: AuthUser,
     Path(id): Path<String>,
@@ -56,28 +53,15 @@ pub async fn get_technical_info(
     );
     let item_id = ItemId::parse_str(&id)?;
     let detail = service
-        .get_technical_info(item_id.clone(), restriction.as_ref())
+        .get_technical_info_or_request_probe(item_id, restriction.as_ref(), probe_pool.as_ref())
         .await?;
     match detail {
         Some(detail) => Ok(Json(TechnicalInfoResponse::from_detail(&detail))),
-        None => {
-            if let Some(probe) = probe_pool {
-                if let Ok(item) = media_item::find_by_id(&pool, item_id.clone()).await {
-                    probe.enqueue(vec![ProbeTask {
-                        library_id: item.library_id,
-                        item_id: item.id,
-                        path: item.path,
-                        mtime: item.mtime,
-                        generation: 0,
-                    }]);
-                }
-            }
-            Ok(Json(TechnicalInfoResponse {
-                summary: None,
-                audio_tracks: Vec::new(),
-                subtitle_tracks: Vec::new(),
-            }))
-        }
+        None => Ok(Json(TechnicalInfoResponse {
+            summary: None,
+            audio_tracks: Vec::new(),
+            subtitle_tracks: Vec::new(),
+        })),
     }
 }
 

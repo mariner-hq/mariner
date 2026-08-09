@@ -144,7 +144,6 @@ mod tests {
             Box::new(ScanCompleted {
                 library_id: LibraryId::new(),
                 scan: scan_report(),
-                enrichment: None,
                 duration_secs: 7,
                 trickplay_enqueued: 0,
             }),
