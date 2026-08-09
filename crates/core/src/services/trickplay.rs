@@ -592,8 +592,6 @@ impl TrickplayService {
                         let c = trickplay_counters_for(&counters, &lid);
                         c.failed.fetch_add(1, Ordering::Relaxed);
                         c.total_processed.fetch_add(1, Ordering::Relaxed);
-                        c.total_processed
-                            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                         let msg = panic
                             .downcast_ref::<&str>()
                             .map(|s| s.to_string())

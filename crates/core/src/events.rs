@@ -287,20 +287,20 @@ impl DomainEvent for ScanWalkProgress {
     }
 }
 
-/// Emitted when a full scan pipeline completes for a library (MAR-101).
+/// Emitted when a scan pipeline's walk phase completes for a library
+/// (MAR-101). Enrichment, probing, and trickplay run as independent
+/// background pools and publish their own progress events — this event
+/// signals only that the filesystem walk finished and items were enqueued.
 ///
-/// Carries the walk report plus the enrichment report when providers were
-/// configured. Published by the orchestrator after it has persisted
-/// `last_scan_at` and returned the status to `idle`.
+/// Published by the orchestrator after it has persisted `last_scan_at`
+/// and returned the status to `idle`.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct ScanCompleted {
     /// The library that was scanned.
     pub library_id: LibraryId,
     /// The filesystem scan summary (inserts, updates, missing files, …).
     pub scan: ScanReport,
-    /// Enrichment summary; `None` when no metadata providers are configured.
-    pub enrichment: Option<crate::services::EnrichmentReport>,
-    /// Wall-clock duration of the whole pipeline in seconds.
+    /// Wall-clock duration of the walk phase in seconds.
     pub duration_secs: u64,
     /// Number of items enqueued for background trickplay generation.
     pub trickplay_enqueued: u64,

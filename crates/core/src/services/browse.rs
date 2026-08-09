@@ -19,6 +19,7 @@ use crate::models::{Genre, MediaItem};
 use crate::parental::ContentRestriction;
 use crate::services::parental::assert_item_viewable;
 use crate::services::playback::PlaybackService;
+use crate::services::probe::{ProbeTask, ProbeWorkerPool};
 use crate::services::ServiceError;
 use sqlx::SqlitePool;
 use std::collections::HashSet;
@@ -236,6 +237,38 @@ impl BrowseService {
             audio_tracks,
             subtitle_tracks,
         }))
+    }
+
+    /// Technical info for an item, with lazy-probe enqueue when not yet probed.
+    ///
+    /// Behaves identically to [`get_technical_info`](Self::get_technical_info) but
+    /// when the item has no stored probe data and a probe worker pool is
+    /// available, looks up the item's path/mtime and enqueues a probe task
+    /// for eventual ffprobe. Returns the same `None` response — the probe
+    /// will populate data for the next request.
+    pub async fn get_technical_info_or_request_probe(
+        &self,
+        item_id: ItemId,
+        restriction: Option<&ContentRestriction>,
+        probe_pool: Option<&ProbeWorkerPool>,
+    ) -> Result<Option<TechnicalInfoDetail>, ServiceError> {
+        let detail = self
+            .get_technical_info(item_id.clone(), restriction)
+            .await?;
+        if detail.is_none() {
+            if let Some(probe) = probe_pool {
+                if let Ok(item) = media_item::find_by_id(&self.pool, item_id).await {
+                    probe.enqueue(vec![ProbeTask {
+                        library_id: item.library_id,
+                        item_id: item.id,
+                        path: item.path,
+                        mtime: item.mtime,
+                        generation: 0,
+                    }]);
+                }
+            }
+        }
+        Ok(detail)
     }
 
     /// Attach effective metadata, genres, cast, crew, and favorites to a page

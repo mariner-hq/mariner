@@ -334,7 +334,6 @@ impl ScanOrchestratorService {
             .publish(&ScanCompleted {
                 library_id,
                 scan,
-                enrichment: None,
                 duration_secs: finished.saturating_sub(started) as u64,
                 trickplay_enqueued: 0,
             })
