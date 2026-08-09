@@ -68,6 +68,7 @@ pub async fn get_technical_info(
                         item_id: item.id,
                         path: item.path,
                         mtime: item.mtime,
+                        generation: 0,
                     }]);
                 }
             }

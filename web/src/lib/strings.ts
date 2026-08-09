@@ -371,22 +371,8 @@ export const strings = {
     scan: {
       title: "Scan & schedule",
       runNow: "Scan now",
-      scanning: "Scanning Library",
-      summary: (located: number, done: number, total: number) =>
-        `Located ${located} new items · Reading ${done} of ${total}…`,
-      steps: {
-        find: "Finding files…",
-        extract: "Extracting media info",
-        posters: "Fetching posters and details…",
-        waiting: "Waiting for previous steps",
-      },
-      scheduleTitle: "Per-library schedule",
-      frequency: "Frequency",
-      daily: "Daily",
-      weekly: "Weekly",
-      manual: "Manual",
-      at: "Time",
-      running: "Scanning…",
+      scanning: "Scanning…",
+      lastComplete: "Last scan complete",
     },
     storage: {
       title: "Storage & health",
@@ -623,27 +609,44 @@ export const strings = {
     removeFolder: "Remove",
     creatingLibrary: "Adding…",
     addFailed: (message: string) => `Couldn't add this folder: ${message}`,
-    // Step 3 — guided scan phase lines, one per real pipeline phase (P11.3/P15.3).
+    // Step 3 — guided scan phase lines (P11.3/P15.3). Walk is the only
+    // blocking phase; background pools report progress independently.
     phasePreparing: "Preparing your library…",
     phaseFinding: (found: number) => `Finding files… · ${found} found`,
-    phaseReading: (done: number, total: number) => `Reading ${done} of ${total} items…`,
-    phaseFetching: (done: number, total: number) => `Fetching posters and details… · ${done} of ${total}`,
-    phaseAlmostDone: "Almost done…",
     phaseComplete: "Scan complete",
-    enrichmentContinues: "Posters and details will keep loading in the background.",
-    trickplayContinues: "Seek previews will keep generating in the background.",
-    trickplayGenerating: (done: number, total: number) => `Generating seek previews… · ${done} of ${total}`,
-    trickplayDone: (count: number) => `${count} seek previews ready`,
-    trickplayFailed: (count: number) => `${count} failed`,
+    scanComplete: "Scan complete",
     cancelScan: "Cancel scan",
     cancellingScan: "Cancelling…",
-    scanSummary: (added: number) => `${added} items added`,
-    scanSummaryUnified: (added: number, enriched: number, trickplayDone: number, trickplayTotal: number) =>
-      `${added} items added${enriched > 0 ? ` · ${enriched} enriched with metadata` : ""}${trickplayTotal > 0 ? ` · ${trickplayDone} seek previews ready` : ""}`,
     issuesSummary: (count: number) => `${count} files couldn't be read`,
-    enrichFailuresSummary: (count: number) => `${count} items couldn't fetch posters and details`,
-    enrichFailuresHint: "Review them in the admin scan panel.",
+    enrichFailuresSummary: (count: number) => `${count} items couldn't fetch posters and details — review in admin scan panel.`,
     scanStartFailed: (message: string) => `Couldn't start the scan: ${message}`,
+  },
+  /** Live scan progress labels — used by the setup wizard and admin pages. */
+  scan: {
+    bgMetadata: (done: number, total: number, failed?: number) => {
+      if (done >= total) {
+        let s = `Metadata · ${done} processed`;
+        if (failed && failed > 0) s += ` · ${failed} failed`;
+        s += " · ✓ Complete";
+        return s;
+      }
+      let s = `Metadata · ${done} processed`;
+      if (failed && failed > 0) s += ` · ${failed} failed`;
+      s += " · Fetching posters…";
+      return s;
+    },
+    bgProbe: (done: number, total: number) => {
+      if (done >= total) return `Codec info · ${done} processed · ✓ Complete`;
+      return `Codec info · ${done} processed · Reading files…`;
+    },
+    bgTrickplay: (done: number, total: number) => {
+      if (done >= total) return `Seek previews · ${done} processed · ✓ Complete`;
+      return `Seek previews · ${done} processed · Generating…`;
+    },
+    backgroundTooltip: "Metadata, codec info, and seek previews will keep loading in the background.",
+    /** Shown when a re-scan processes fewer items than the library contains —
+     *  the rest already have metadata from a previous scan. */
+    bgMetadataPartial: "Items that previously failed or are awaiting review are re-processed. Successfully enriched items are skipped.",
   },
   support: {
     title: "Community Support",

@@ -216,28 +216,108 @@ describe("SetupWizardPage", () => {
     emitScan("scan.walk_progress", { library_id: "lib-1", files_found: 142 });
     expect(screen.getByText(strings.setup.phaseFinding(142))).toBeInTheDocument();
 
+    // Pool events arrive during walk — they update counters, not the phase line.
     emitScan("probe.batch_progress", { library_id: "lib-1", done: 40, total: 120 });
-    expect(screen.getByText(strings.setup.phaseReading(40, 120))).toBeInTheDocument();
-
     emitScan("enrichment.progress", { library_id: "lib-1", done: 20, total: 120, failed: 1 });
-    expect(screen.getByText(strings.setup.phaseFetching(20, 120))).toBeInTheDocument();
 
     emitScan("scan.completed", {
       library_id: "lib-1",
       duration_secs: 12,
       scan: { files_inserted: 120, issues: [{ path: "/a.mkv", message: "unreadable" }] },
-      enrichment: { items_enriched: 119, items_failed: 1 },
     });
 
-    expect(screen.getByText(strings.setup.phaseComplete)).toBeInTheDocument();
-    expect(screen.getByText(strings.setup.scanSummaryUnified(120, 119, 0, 0))).toBeInTheDocument();
+    expect(screen.getAllByText(/Scan complete/).length).toBeGreaterThan(0);
+    expect(screen.getByText(`${strings.setup.phaseComplete} · 120 items found`)).toBeInTheDocument();
     expect(screen.getByText(strings.setup.issuesSummary(1))).toBeInTheDocument();
-    expect(screen.getByText(strings.setup.enrichFailuresSummary(1))).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: strings.setup.continue }));
     expect(screen.getByText(strings.setup.whoWatches)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: strings.setup.finish }));
     expect(navigateMock).toHaveBeenCalledWith({ to: "/" });
+  });
+
+  it("shows enrichment failure paths in a hoverable tooltip", async () => {
+    mocks("libraries.detect_folders.get").mockResolvedValue(apiOk(DETECTED));
+    mocks("libraries.list.post").mockResolvedValue(apiOk(LIBRARY));
+    mocks("libraries.scan.post").mockResolvedValue(apiOk({ library_id: "lib-1" }));
+
+    view = renderWithProvider(<SetupWizardPage />);
+    await goToScan();
+
+    emitScan("scan.started", { library_id: "lib-1" });
+    emitScan("enrichment.progress", {
+      library_id: "lib-1",
+      done: 8,
+      total: 17,
+      failed: 2,
+      failed_paths: ["/media/movies/Bad Rip (2020)/Bad Rip.mp4", "/media/tv/Corrupt/Corrupt S01E01.mkv"],
+    });
+    emitScan("scan.completed", {
+      library_id: "lib-1",
+      duration_secs: 5,
+      scan: { files_inserted: 120, issues: [] },
+    });
+
+    // The failure summary is visible.
+    expect(
+      screen.getByText(strings.setup.enrichFailuresSummary(2)),
+    ).toBeInTheDocument();
+
+    // Hovering reveals the failed filenames (extracted from paths).
+    const failureText = screen.getByText(strings.setup.enrichFailuresSummary(2));
+    fireEvent.mouseOver(failureText);
+    expect(await screen.findByText("Bad Rip.mp4")).toBeInTheDocument();
+    expect(screen.getByText("Corrupt S01E01.mkv")).toBeInTheDocument();
+  });
+
+  it("hides pool lines when no events arrive (disabled pools / all already fresh)", async () => {
+    mocks("libraries.detect_folders.get").mockResolvedValue(apiOk(DETECTED));
+    mocks("libraries.list.post").mockResolvedValue(apiOk(LIBRARY));
+    mocks("libraries.scan.post").mockResolvedValue(apiOk({ library_id: "lib-1" }));
+
+    view = renderWithProvider(<SetupWizardPage />);
+    await goToScan();
+
+    emitScan("scan.started", { library_id: "lib-1" });
+    emitScan("scan.completed", {
+      library_id: "lib-1",
+      duration_secs: 2,
+      scan: { files_inserted: 120, issues: [] },
+    });
+
+    // No enrichment, probe, or trickplay events — all lines should be hidden.
+    expect(screen.queryByText(/Metadata/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Codec info/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Seek previews/)).not.toBeInTheDocument();
+
+    // Continue button should still be visible.
+    expect(screen.getByRole("button", { name: strings.setup.continue })).toBeInTheDocument();
+  });
+
+  it("shows only enrichment when probe and trickplay are disabled", async () => {
+    mocks("libraries.detect_folders.get").mockResolvedValue(apiOk(DETECTED));
+    mocks("libraries.list.post").mockResolvedValue(apiOk(LIBRARY));
+    mocks("libraries.scan.post").mockResolvedValue(apiOk({ library_id: "lib-1" }));
+
+    view = renderWithProvider(<SetupWizardPage />);
+    await goToScan();
+
+    emitScan("scan.started", { library_id: "lib-1" });
+    emitScan("scan.completed", {
+      library_id: "lib-1",
+      duration_secs: 2,
+      scan: { files_inserted: 120, issues: [] },
+    });
+    // Only enrichment events arrive.
+    emitScan("enrichment.progress", {
+      library_id: "lib-1",
+      done: 5,
+      total: 17,
+    });
+
+    expect(screen.getByText(/Metadata/)).toBeInTheDocument();
+    expect(screen.queryByText(/Codec info/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Seek previews/)).not.toBeInTheDocument();
   });
 
   it("shows the reading phase when probe completes and completes on scan.completed", async () => {
@@ -252,18 +332,15 @@ describe("SetupWizardPage", () => {
     emitScan("scan.walk_progress", { library_id: "lib-1", files_found: 120 });
     emitScan("probe.batch_progress", { library_id: "lib-1", done: 120, total: 120 });
 
-    // Probe at 100% shows the reading phase line, not "Almost done".
-    expect(screen.getByText(strings.setup.phaseReading(120, 120))).toBeInTheDocument();
+    // Probe at 100% during walk — phase is still "walk".
+    expect(screen.getByText(strings.setup.phaseFinding(120))).toBeInTheDocument();
 
     emitScan("scan.completed", {
       library_id: "lib-1",
       duration_secs: 30,
       scan: { files_inserted: 120, issues: [] },
-      enrichment: { items_enriched: 0, items_failed: 120 },
     });
-    // After scan.completed with no trickplay, shows "Scan complete" + summary.
-    expect(screen.getByText(strings.setup.phaseComplete)).toBeInTheDocument();
-    expect(screen.getByText(strings.setup.scanSummaryUnified(120, 0, 0, 0))).toBeInTheDocument();
+    expect(screen.getAllByText(/Scan complete/).length).toBeGreaterThan(0);
     expect(screen.getByRole("button", { name: strings.setup.continue })).toBeInTheDocument();
   });
 
@@ -293,18 +370,18 @@ describe("SetupWizardPage", () => {
       library_id: "lib-1",
       duration_secs: 5,
       scan: { files_inserted: 100, issues: [] },
-      enrichment: null,
     });
-    expect(screen.getByText(strings.setup.phaseAlmostDone)).toBeInTheDocument();
+    // One complete, one still walking: phase is "walk".
+    expect(screen.getByText(strings.setup.phaseFinding(142))).toBeInTheDocument();
 
     emitScan("scan.completed", {
       library_id: "lib-2",
       duration_secs: 8,
       scan: { files_inserted: 42, issues: [] },
-      enrichment: null,
     });
-    expect(screen.getByText(strings.setup.phaseComplete)).toBeInTheDocument();
-    expect(screen.getByText(strings.setup.scanSummaryUnified(142, 0, 0, 0))).toBeInTheDocument();
+    // Both complete, no background processing: phase is "complete".
+    expect(screen.getAllByText(/Scan complete/).length).toBeGreaterThan(0);
+    expect(screen.getByText(`${strings.setup.phaseComplete} · 142 items found`)).toBeInTheDocument();
   });
 
   it("cancels the running scans", async () => {

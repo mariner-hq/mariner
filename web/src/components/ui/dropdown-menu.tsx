@@ -127,12 +127,14 @@ export function DropdownMenuItem({
   onSelect,
   destructive = false,
   checked,
+  disabled = false,
 }: {
   children: ReactNode;
   onSelect?: () => void;
   destructive?: boolean;
   /** Renders a `menuitemcheckbox` with `aria-checked` (stateful toggles). */
   checked?: boolean;
+  disabled?: boolean;
 }) {
   const menu = useContext(DropdownMenuContext);
   return (
@@ -140,15 +142,19 @@ export function DropdownMenuItem({
       type="button"
       role={checked === undefined ? "menuitem" : "menuitemcheckbox"}
       aria-checked={checked}
+      aria-disabled={disabled || undefined}
       // Focus is moved programmatically (arrows / open); one tab stop per menu.
       tabIndex={-1}
+      disabled={disabled}
       onClick={() => {
+        if (disabled) return;
         onSelect?.();
         // Selection closes the menu and returns focus to the trigger.
         menu?.close();
       }}
       className={cn(
         "flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm transition-colors",
+        disabled && "cursor-not-allowed opacity-50",
         destructive
           ? "text-error hover:bg-error-container/40"
           : "text-on-surface hover:bg-surface-container",

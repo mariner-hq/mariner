@@ -1,14 +1,15 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { AlertCircle, HardDrive, MoreVertical, Pencil, Play, Plus, Trash2 } from "lucide-react";
+import { AlertCircle, Check, HardDrive, HelpCircle, Loader2, MoreVertical, Pencil, Play, Plus, Trash2 } from "lucide-react";
 import { AdminPageLayout } from "@/components/admin/admin-page-layout";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { Progress } from "@/components/ui/progress";
+import { Tooltip } from "@/components/ui/tooltip";
 import { useDeleteLibrary, useLibraries } from "@/hooks/use-libraries";
-import { isScanMeasurementComplete, useScanProgress, useStartScan } from "@/hooks/use-scan";
+import { isBackgroundProcessing, useScanProgress, useStartScan } from "@/hooks/use-scan";
 import { isApiError } from "@/lib/api";
 import { LIBRARY_TYPE_LABELS, asLibraryType } from "@/lib/constants";
 import { formatRelativeTime } from "@/lib/format";
@@ -17,8 +18,7 @@ import type { components } from "@/types/api";
 
 type LibraryResponse = components["schemas"]["LibraryResponse"];
 
-/** Admin library list — source cards with live scan state (11 libraries list,
- *  P11.1/P11.3, MAR-101). */
+/** Admin library list — source cards with live scan state (P11.1/P11.3, MAR-101). */
 export function AdminLibrariesPage() {
   const { data: libraries = [] } = useLibraries();
   const [deleteTarget, setDeleteTarget] = useState<LibraryResponse | null>(null);
@@ -92,32 +92,37 @@ export function AdminLibrariesPage() {
   );
 }
 
-/** One library card: name, type badge, path, item count, status line — and a
- *  live progress bar while a scan runs (each card owns its scan subscription). */
+/** One library card: name, type badge, path, item count, status line — and
+ *  live scan progress while a walk runs. After scan completes, background
+ *  pool progress (enrichment, probe, trickplay) is shown as passive status. */
 function LibraryCard({ library, onDelete }: { library: LibraryResponse; onDelete: () => void }) {
   const navigate = useNavigate();
   const startScan = useStartScan();
   const scanState = useScanProgress(library.id);
   const [scanError, setScanError] = useState<string | null>(null);
-  const scanning = library.scan_status === "scanning" || (scanState !== undefined && scanState.phase !== "complete");
-  // Probe/enrichment may drain to 100% while the pipeline still runs (trickplay
-  // publishes no progress events) — don't show a dead "100%" until completion.
-  const measurementComplete = scanState !== undefined && isScanMeasurementComplete(scanState);
+  // Scanning: persisted status is "scanning" OR SSE shows the walk phase.
+  const scanning = library.scan_status === "scanning" || scanState?.phase === "walk";
+  const walkPercent = scanning ? 0 : 100;
+  // Show pool status lines while background pools are actively processing.
+  // After they finish, fall through to "last scan" even though phase is
+  // still "complete" in React state (localStorage was cleaned up on completion).
+  const processing = scanState !== undefined && isBackgroundProcessing(scanState);
 
-  // Clear any stale start-scan error once the pipeline begins producing events.
+  // Clear any stale start-scan error once the walk begins.
   useEffect(() => {
     if (scanState !== undefined && scanState.phase !== "idle") {
       setScanError(null);
     }
   }, [scanState]);
-  const percent =
-    scanState?.phase === "probe" && (scanState.probeTotal ?? 0) > 0
-      ? Math.round(((scanState.probeDone ?? 0) / (scanState.probeTotal ?? 0)) * 100)
-      : scanState?.phase === "enrich" && (scanState.enrichTotal ?? 0) > 0
-        ? Math.round(((scanState.enrichDone ?? 0) / (scanState.enrichTotal ?? 0)) * 100)
-        : scanState?.phase === "complete"
-          ? 100
-          : 0;
+
+  const enrichDone = scanState?.enrichDone ?? 0;
+  const enrichTotal = scanState?.enrichTotal ?? 0;
+  const enrichFailed = scanState?.enrichFailed ?? 0;
+  const probeDone = scanState?.probeDone ?? 0;
+  const probeTotal = scanState?.probeTotal ?? 0;
+  const trickplayQueued = scanState?.trickplayQueued ?? 0;
+  const trickplayDone = scanState?.trickplayDone ?? 0;
+  const trickplayTotal = Math.max(scanState?.trickplayTotal ?? 0, trickplayQueued);
 
   return (
     <article className="flex flex-col rounded-xl border border-outline-variant/30 bg-surface-container p-5">
@@ -131,21 +136,25 @@ function LibraryCard({ library, onDelete }: { library: LibraryResponse; onDelete
         <DropdownMenu
           label={strings.admin.libraries.cardMenu(library.name)}
           trigger={
-            <span className="rounded-md p-1.5 text-on-surface-variant transition-colors hover:bg-surface-container-high hover:text-on-surface">
+            <span className="flex size-9 items-center justify-center rounded-lg text-on-surface-variant transition-colors hover:bg-surface-container-high hover:text-on-surface">
               <MoreVertical className="h-4 w-4" aria-hidden="true" />
             </span>
           }
         >
-          <DropdownMenuItem onSelect={() => {
+          <DropdownMenuItem
+            onSelect={() => {
+              if (scanning || processing) return;
               setScanError(null);
               startScan.mutate(library.id, {
                 onError: (error) => {
                   setScanError(isApiError(error) ? error.message : strings.common.unknownError);
                 },
               });
-            }}>
+            }}
+            disabled={scanning || processing}
+          >
             <Play className="h-4 w-4" aria-hidden="true" />
-            {strings.admin.scan.runNow}
+            {scanning || processing ? strings.admin.scan.scanning : strings.admin.scan.runNow}
           </DropdownMenuItem>
           <DropdownMenuItem
             onSelect={() => {
@@ -168,11 +177,40 @@ function LibraryCard({ library, onDelete }: { library: LibraryResponse; onDelete
       <div className="mt-auto pt-4">
         {scanning ? (
           <div className="space-y-1.5">
-            <Progress value={percent} indeterminate={percent === 0 || measurementComplete} className="h-1.5" />
+            <Progress value={walkPercent} indeterminate className="h-1.5" />
             <p className="flex items-center gap-1.5 text-xs text-accent-sea-glass">
               {strings.admin.libraries.scanning}
-              {!measurementComplete && percent > 0 && `${percent}%`}
             </p>
+          </div>
+        ) : processing ? (
+          // Pools actively processing — show live counters.
+          <div className="space-y-1 text-xs text-on-surface-variant">
+            {enrichTotal > 0 && (
+              <p className="flex items-center gap-1.5">
+                {enrichDone >= enrichTotal ? <Check className="h-3 w-3 text-accent-sea-glass" /> : <Loader2 className="h-3 w-3 animate-spin text-accent-sea-glass" />}
+                {strings.scan.bgMetadata(enrichDone, enrichTotal, enrichFailed)}
+                {enrichTotal < library.item_count && (
+                  <Tooltip
+                    content={strings.scan.bgMetadataPartial}
+                    side="top"
+                  >
+                    <HelpCircle className="h-3 w-3 shrink-0 cursor-help text-on-surface-variant" />
+                  </Tooltip>
+                )}
+              </p>
+            )}
+            {probeTotal > 0 && (
+              <p className="flex items-center gap-1.5">
+                {probeDone >= probeTotal ? <Check className="h-3 w-3 text-accent-sea-glass" /> : <Loader2 className="h-3 w-3 animate-spin text-accent-sea-glass" />}
+                {strings.scan.bgProbe(probeDone, probeTotal)}
+              </p>
+            )}
+            {trickplayTotal > 0 && (
+              <p className="flex items-center gap-1.5">
+                {trickplayDone >= trickplayTotal ? <Check className="h-3 w-3 text-accent-sea-glass" /> : <Loader2 className="h-3 w-3 animate-spin text-accent-sea-glass" />}
+                {strings.scan.bgTrickplay(trickplayDone, trickplayTotal)}
+              </p>
+            )}
           </div>
         ) : (
           <p className="text-xs text-on-surface-variant">
