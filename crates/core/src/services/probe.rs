@@ -16,15 +16,60 @@ use crate::domain::{ItemId, LibraryId};
 use crate::events::{EventBus, ProbeBatchProgress};
 use crate::models;
 use crate::probe::{FfprobeRunner, ProbeRunner};
+use crate::services::trickplay::{TrickplayTask, TrickplayWorkerPool};
 use futures_util::FutureExt;
 use sqlx::SqlitePool;
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::mpsc;
 use tokio::sync::Semaphore;
 use tokio::time::timeout;
+
+struct ProbeCounters {
+    total_processed: AtomicU64,
+    enqueued_total: AtomicU64,
+    probed: AtomicU64,
+    already_fresh: AtomicU64,
+    failed: AtomicU64,
+    generation: AtomicU64,
+}
+
+impl Default for ProbeCounters {
+    fn default() -> Self {
+        Self {
+            total_processed: AtomicU64::new(0),
+            enqueued_total: AtomicU64::new(0),
+            probed: AtomicU64::new(0),
+            already_fresh: AtomicU64::new(0),
+            failed: AtomicU64::new(0),
+            generation: AtomicU64::new(0),
+        }
+    }
+}
+
+impl ProbeCounters {
+    fn reset(&self) {
+        self.total_processed.store(0, Ordering::Relaxed);
+        self.enqueued_total.store(0, Ordering::Relaxed);
+        self.probed.store(0, Ordering::Relaxed);
+        self.already_fresh.store(0, Ordering::Relaxed);
+        self.failed.store(0, Ordering::Relaxed);
+        self.generation.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+fn probe_counters_for(
+    map: &Mutex<HashMap<LibraryId, Arc<ProbeCounters>>>,
+    id: &LibraryId,
+) -> Arc<ProbeCounters> {
+    let mut m = map.lock().unwrap_or_else(|e| e.into_inner());
+    m.entry(id.clone())
+        .or_insert_with(|| Arc::new(ProbeCounters::default()))
+        .clone()
+}
 
 // ---------------------------------------------------------------------------
 // Public types
@@ -68,13 +113,15 @@ pub struct ProbeFailure {
 // Background worker pool
 // ---------------------------------------------------------------------------
 
-/// A task enqueued into the background probe worker pool.
+/// A task for one item to the probe pool.
 #[derive(Debug, Clone)]
 pub struct ProbeTask {
     pub library_id: LibraryId,
     pub item_id: ItemId,
     pub path: String,
     pub mtime: i64,
+    /// Scan generation — set by [`ProbeWorkerPool::enqueue`].
+    pub generation: u64,
 }
 
 /// Background worker pool for technical probing.
@@ -86,34 +133,36 @@ pub struct ProbeTask {
 pub struct ProbeWorkerPool {
     tx: mpsc::UnboundedSender<ProbeTask>,
     #[allow(dead_code)]
-    pending: Arc<AtomicU64>,
-    #[allow(dead_code)]
-    total_processed: Arc<AtomicU64>,
-    #[allow(dead_code)]
-    probed: Arc<AtomicU64>,
-    #[allow(dead_code)]
-    already_fresh: Arc<AtomicU64>,
-    #[allow(dead_code)]
-    failed: Arc<AtomicU64>,
+    counters: Arc<Mutex<HashMap<LibraryId, Arc<ProbeCounters>>>>,
 }
 
 impl ProbeWorkerPool {
     /// Enqueue a batch of probe tasks. Non-blocking — returns immediately.
+    /// Stamps each task with the pool's current scan generation.
     pub fn enqueue(&self, tasks: Vec<ProbeTask>) {
+        if tasks.is_empty() {
+            return;
+        }
+        let lid = tasks[0].library_id.clone();
+        let c = probe_counters_for(&self.counters, &lid);
+        let gen = c.generation.load(Ordering::Relaxed);
         let count = tasks.len() as u64;
-        self.pending.fetch_add(count, Ordering::Relaxed);
-        for (i, task) in tasks.into_iter().enumerate() {
+        c.enqueued_total.fetch_add(count, Ordering::Relaxed);
+        for (i, mut task) in tasks.into_iter().enumerate() {
+            task.generation = gen;
             if self.tx.send(task).is_err() {
-                let unsent = count - i as u64;
-                self.pending.fetch_sub(unsent, Ordering::Relaxed);
                 tracing::warn!(
                     "probe pool channel closed — {} of {} tasks could not be enqueued",
-                    unsent,
+                    i,
                     count
                 );
                 break;
             }
         }
+    }
+
+    pub fn reset_counters(&self, library_id: &LibraryId) {
+        probe_counters_for(&self.counters, library_id).reset();
     }
 }
 
@@ -139,6 +188,9 @@ pub struct ProbeService {
     max_concurrent: usize,
     per_probe_timeout: Duration,
     events: Option<EventBus>,
+    /// Optional trickplay pool — after a successful probe, the item is
+    /// enqueued for sprite generation.
+    trickplay_pool: Option<TrickplayWorkerPool>,
 }
 
 impl ProbeService {
@@ -155,6 +207,7 @@ impl ProbeService {
             max_concurrent,
             per_probe_timeout: Duration::from_secs(30),
             events: None,
+            trickplay_pool: None,
         }
     }
 
@@ -173,6 +226,14 @@ impl ProbeService {
     /// Override the per-probe timeout (default: 30s).
     pub fn with_per_probe_timeout(mut self, dur: Duration) -> Self {
         self.per_probe_timeout = dur;
+        self
+    }
+
+    /// Attach a trickplay worker pool. After a successful probe, the item
+    /// is enqueued for sprite generation — removing the timing race between
+    /// parallel pools.
+    pub fn with_trickplay_pool(mut self, pool: TrickplayWorkerPool) -> Self {
+        self.trickplay_pool = Some(pool);
         self
     }
 
@@ -211,11 +272,8 @@ impl ProbeService {
         let (tx, rx) = mpsc::unbounded_channel::<ProbeTask>();
         let rx = Arc::new(tokio::sync::Mutex::new(rx));
 
-        let pending = Arc::new(AtomicU64::new(0));
-        let total_processed = Arc::new(AtomicU64::new(0));
-        let probed = Arc::new(AtomicU64::new(0));
-        let already_fresh = Arc::new(AtomicU64::new(0));
-        let failed_cnt = Arc::new(AtomicU64::new(0));
+        let counters: Arc<Mutex<HashMap<LibraryId, Arc<ProbeCounters>>>> =
+            Arc::new(Mutex::new(HashMap::new()));
 
         let events = self.events.clone();
         let sem = Arc::new(Semaphore::new(self.max_concurrent));
@@ -230,11 +288,7 @@ impl ProbeService {
         for _ in 0..max_concurrent {
             let svc = self.clone();
             let rx = Arc::clone(&rx);
-            let pending = Arc::clone(&pending);
-            let total_processed = Arc::clone(&total_processed);
-            let probed = Arc::clone(&probed);
-            let already_fresh = Arc::clone(&already_fresh);
-            let failed_cnt = Arc::clone(&failed_cnt);
+            let counters = Arc::clone(&counters);
             let events = events.clone();
             let sem = Arc::clone(&sem);
 
@@ -249,7 +303,11 @@ impl ProbeService {
                         None => break,
                     };
 
-                    pending.fetch_sub(1, Ordering::Relaxed);
+                    let c = probe_counters_for(&counters, &task.library_id);
+                    let cur_gen = c.generation.load(Ordering::Relaxed);
+                    if task.generation != cur_gen {
+                        continue;
+                    }
 
                     let _permit = match sem.acquire().await {
                         Ok(p) => p,
@@ -258,14 +316,11 @@ impl ProbeService {
 
                     let svc = svc.clone();
                     let events = events.clone();
-                    let pending = Arc::clone(&pending);
-                    let total_processed = Arc::clone(&total_processed);
-                    let probed = Arc::clone(&probed);
-                    let already_fresh = Arc::clone(&already_fresh);
-                    let failed_cnt = Arc::clone(&failed_cnt);
+                    let counters = Arc::clone(&counters);
+                    let lid = task.library_id.clone();
 
                     let outcome = std::panic::AssertUnwindSafe(async {
-                        let outcome = svc
+                        let result = svc
                             .probe_single(&ProbeInput {
                                 library_id: task.library_id.clone(),
                                 item_id: task.item_id.clone(),
@@ -273,32 +328,44 @@ impl ProbeService {
                                 mtime: task.mtime,
                             })
                             .await;
-                        match outcome {
+
+                        let c = probe_counters_for(&counters, &lid);
+
+                        match result {
                             ProbeOutcome::Probed => {
-                                probed.fetch_add(1, Ordering::Relaxed);
+                                c.probed.fetch_add(1, Ordering::Relaxed);
+                                if let Some(ref tp) = svc.trickplay_pool {
+                                    tp.enqueue(vec![TrickplayTask {
+                                        item_id: task.item_id.clone(),
+                                        library_id: task.library_id.clone(),
+                                        path: std::path::PathBuf::from(&task.path),
+                                        mtime: task.mtime,
+                                        generation: 0,
+                                    }]);
+                                }
                             }
                             ProbeOutcome::AlreadyFresh => {
-                                already_fresh.fetch_add(1, Ordering::Relaxed);
+                                c.already_fresh.fetch_add(1, Ordering::Relaxed);
                             }
                             ProbeOutcome::Failed(_) => {
-                                failed_cnt.fetch_add(1, Ordering::Relaxed);
+                                c.failed.fetch_add(1, Ordering::Relaxed);
                             }
                         }
 
-                        total_processed.fetch_add(1, Ordering::Relaxed);
-                        let tp = total_processed.load(Ordering::Relaxed);
+                        let prev = c.total_processed.fetch_add(1, Ordering::Relaxed);
+                        let tp = prev + 1;
+                        let total = c.enqueued_total.load(Ordering::Relaxed);
 
-                        // Publish batch progress periodically (every 10 items).
-                        if tp.is_multiple_of(10) {
-                            let pen = pending.load(Ordering::Relaxed);
+                        let interval = crate::util::progress_interval(tp);
+                        if tp.is_multiple_of(interval) || tp >= total {
                             if let Some(bus) = &events {
                                 bus.publish(&ProbeBatchProgress {
-                                    library_id: task.library_id.clone(),
+                                    library_id: lid.clone(),
                                     done: tp,
-                                    total: tp + pen,
-                                    probed: probed.load(Ordering::Relaxed),
-                                    already_fresh: already_fresh.load(Ordering::Relaxed),
-                                    failed: failed_cnt.load(Ordering::Relaxed),
+                                    total,
+                                    probed: c.probed.load(Ordering::Relaxed),
+                                    already_fresh: c.already_fresh.load(Ordering::Relaxed),
+                                    failed: c.failed.load(Ordering::Relaxed),
                                 })
                                 .await;
                             }
@@ -308,8 +375,9 @@ impl ProbeService {
                     .await;
 
                     if let Err(panic) = outcome {
-                        failed_cnt.fetch_add(1, Ordering::Relaxed);
-                        total_processed.fetch_add(1, Ordering::Relaxed);
+                        let c = probe_counters_for(&counters, &lid);
+                        c.failed.fetch_add(1, Ordering::Relaxed);
+                        c.total_processed.fetch_add(1, Ordering::Relaxed);
                         let msg = panic
                             .downcast_ref::<&str>()
                             .map(|s| s.to_string())
@@ -326,14 +394,7 @@ impl ProbeService {
             });
         }
 
-        ProbeWorkerPool {
-            tx,
-            pending,
-            total_processed,
-            probed,
-            already_fresh,
-            failed: failed_cnt,
-        }
+        ProbeWorkerPool { tx, counters }
     }
 
     /// Probe a batch of items in parallel, skipping those whose stored probe
@@ -370,9 +431,8 @@ impl ProbeService {
 
         let mut report = ProbeBatchReport::default();
 
-        // Progress publishing interval: every completion for small batches,
-        // every 100 otherwise (matches the metadata phase's cadence).
-        let progress_interval = if items.len() <= 100 { 1 } else { 100 };
+        // Progress publishing: dynamic interval — per-item for small
+        // batches, throttled for larger ones.
         let mut done = 0usize;
 
         for (input, handle) in items.iter().zip(handles) {
@@ -406,7 +466,8 @@ impl ProbeService {
             }
             done += 1;
 
-            if done.is_multiple_of(progress_interval) || done == items.len() {
+            let interval = crate::util::progress_interval(done as u64);
+            if (done as u64).is_multiple_of(interval) || done == items.len() {
                 if let Some(bus) = &self.events {
                     bus.publish(&ProbeBatchProgress {
                         library_id: batch_library_id.clone(),

@@ -119,6 +119,7 @@ mod tests {
                 enriched: 1,
                 skipped: 0,
                 failed: 0,
+                failed_paths: vec![],
             }),
             Box::new(ProbeBatchProgress {
                 library_id: LibraryId::new(),

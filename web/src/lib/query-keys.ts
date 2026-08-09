@@ -18,10 +18,6 @@ export const libraryKeys = {
   items: (id: string, sort: string) => ["libraries", id, "items", sort] as const,
   /** Media folders detected for first-run/import flows. */
   detectedFolders: ["libraries", "detected-folders"] as const,
-  /** Live scan-pipeline state (walk → probe → enrich), fed by SSE events (MAR-101). */
-  scanProgress: (id: string) => ["libraries", id, "scan", "progress"] as const,
-  /** Aggregate scan progress across several libraries (wizard step 3, admin list). */
-  scansProgress: ["libraries", "scan", "progress", "all"] as const,
 };
 
 export const itemKeys = {

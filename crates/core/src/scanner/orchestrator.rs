@@ -15,7 +15,6 @@ use crate::models::library;
 use crate::models::media_item;
 use crate::models::{NewLibrary, ScanStatus};
 use crate::scanner::{ScanError, ScannerService};
-use crate::services::trickplay::{TrickplayTask, TrickplayWorkerPool};
 use crate::services::{EnrichmentTask, EnrichmentWorkerPool};
 use crate::services::{ProbeTask, ProbeWorkerPool};
 use futures_util::FutureExt;
@@ -113,7 +112,6 @@ pub struct ScanOrchestratorService {
     scanner: ScannerService,
     enrichment_pool: Option<EnrichmentWorkerPool>,
     probe_pool: Option<ProbeWorkerPool>,
-    trickplay_pool: Option<TrickplayWorkerPool>,
     events: EventBus,
     registry: ScanRegistry,
 }
@@ -128,7 +126,6 @@ impl ScanOrchestratorService {
             scanner,
             enrichment_pool: None,
             probe_pool: None,
-            trickplay_pool: None,
             events,
             registry: ScanRegistry::default(),
         }
@@ -143,12 +140,6 @@ impl ScanOrchestratorService {
     /// Attach a probe worker pool (ffprobe).
     pub fn with_probe_pool(mut self, pool: ProbeWorkerPool) -> Self {
         self.probe_pool = Some(pool);
-        self
-    }
-
-    /// Attach a trickplay worker pool (sprite generation).
-    pub fn with_trickplay_pool(mut self, pool: TrickplayWorkerPool) -> Self {
-        self.trickplay_pool = Some(pool);
         self
     }
 
@@ -272,14 +263,16 @@ impl ScanOrchestratorService {
             }
         };
 
-        // Post-walk: enqueue items into all configured background worker pools.
-        // Each pool processes items independently with its own concurrency.
-        // The scan completes immediately after enqueuing.
-        let trickplay_enqueued: u64;
+        // Post-walk: enqueue items into configured background worker pools.
+        // The scan completes immediately after enqueuing. Counters are reset
+        // before enqueuing so each scan starts from zero.
+        // Note: trickplay is NOT enqueued here — it's fed by the probe pool
+        // (each successfully probed item is automatically enqueued for
+        // sprite generation, eliminating the timing race).
         if !cancel.load(Ordering::Relaxed) {
-            // Enrichment pool: only items that actually need metadata
-            // (no metadata yet, or flagged needs_review).
+            // Enrichment pool: only items that need metadata.
             if let Some(ref pool) = self.enrichment_pool {
+                pool.reset_counters(&library_id);
                 let items =
                     media_item::find_enrichable_by_library_id(&self.pool, library_id.clone())
                         .await?;
@@ -290,16 +283,18 @@ impl ScanOrchestratorService {
                         library_id: library_id.clone(),
                         path: item.path.clone(),
                         mtime: item.mtime,
+                        generation: 0,
                     })
                     .collect();
                 pool.enqueue(tasks);
             }
 
-            // Probe and trickplay pools: ALL items (independent of enrichment status).
-            let all_items = media_item::find_by_library_id(&self.pool, library_id.clone()).await?;
-            let count = all_items.len() as u64;
-
+            // Probe pool: ALL items (independent of enrichment status).
             if let Some(ref pool) = self.probe_pool {
+                pool.reset_counters(&library_id);
+                let all_items =
+                    media_item::find_by_library_id(&self.pool, library_id.clone()).await?;
+                let count = all_items.len() as u64;
                 let tasks: Vec<ProbeTask> = all_items
                     .iter()
                     .map(|item| ProbeTask {
@@ -307,39 +302,20 @@ impl ScanOrchestratorService {
                         item_id: item.id.clone(),
                         path: item.path.clone(),
                         mtime: item.mtime,
+                        generation: 0,
                     })
                     .collect();
                 pool.enqueue(tasks);
+
+                tracing::info!(
+                    %library_id,
+                    items = count,
+                    enrichment = self.enrichment_pool.is_some(),
+                    probe = true,
+                    "scan: {} items enqueued into background worker pools",
+                    count
+                );
             }
-
-            trickplay_enqueued = if let Some(ref pool) = self.trickplay_pool {
-                let tasks: Vec<TrickplayTask> = all_items
-                    .iter()
-                    .map(|item| TrickplayTask {
-                        item_id: item.id.clone(),
-                        library_id: library_id.clone(),
-                        path: PathBuf::from(&item.path),
-                        mtime: item.mtime,
-                    })
-                    .collect();
-                let n = tasks.len() as u64;
-                pool.enqueue(tasks);
-                n
-            } else {
-                0
-            };
-
-            tracing::info!(
-                %library_id,
-                items = count,
-                enrichment = self.enrichment_pool.is_some(),
-                probe = self.probe_pool.is_some(),
-                trickplay = self.trickplay_pool.is_some(),
-                "scan: {} items enqueued into background worker pools",
-                count
-            );
-        } else {
-            trickplay_enqueued = 0;
         }
 
         let finished = crate::util::now_secs()?;
@@ -360,7 +336,7 @@ impl ScanOrchestratorService {
                 scan,
                 enrichment: None,
                 duration_secs: finished.saturating_sub(started) as u64,
-                trickplay_enqueued,
+                trickplay_enqueued: 0,
             })
             .await;
 

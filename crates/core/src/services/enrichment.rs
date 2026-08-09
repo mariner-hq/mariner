@@ -28,10 +28,63 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::str::FromStr;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use thiserror::Error;
 use tokio::sync::mpsc;
+
+// ---------------------------------------------------------------------------
+// Per-library counters
+// ---------------------------------------------------------------------------
+
+struct EnrichmentCounters {
+    total_processed: AtomicU64,
+    enqueued_total: AtomicU64,
+    enriched: AtomicU64,
+    failed: AtomicU64,
+    generation: AtomicU64,
+    /// std::sync::Mutex — held for microseconds. `unwrap_or_else`
+    /// recovers the guard even if poisoned (panics in critical sections
+    /// don't happen and wouldn't corrupt the data if they did).
+    failed_paths: Mutex<Vec<String>>,
+}
+
+impl Default for EnrichmentCounters {
+    fn default() -> Self {
+        Self {
+            total_processed: AtomicU64::new(0),
+            enqueued_total: AtomicU64::new(0),
+            enriched: AtomicU64::new(0),
+            failed: AtomicU64::new(0),
+            generation: AtomicU64::new(0),
+            failed_paths: Mutex::new(Vec::new()),
+        }
+    }
+}
+
+impl EnrichmentCounters {
+    fn reset(&self) {
+        self.total_processed.store(0, Ordering::Relaxed);
+        self.enqueued_total.store(0, Ordering::Relaxed);
+        self.enriched.store(0, Ordering::Relaxed);
+        self.failed.store(0, Ordering::Relaxed);
+        self.generation.fetch_add(1, Ordering::Relaxed);
+        self.failed_paths
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
+    }
+}
+
+fn enrichment_counters_for(
+    map: &std::sync::Mutex<HashMap<LibraryId, Arc<EnrichmentCounters>>>,
+    id: &LibraryId,
+) -> Arc<EnrichmentCounters> {
+    let mut m = map.lock().unwrap_or_else(|e| e.into_inner());
+    m.entry(id.clone())
+        .or_insert_with(|| Arc::new(EnrichmentCounters::default()))
+        .clone()
+}
 
 // ---------------------------------------------------------------------------
 // Error type
@@ -136,13 +189,18 @@ impl EnrichmentQueue {
 // Background worker pool
 // ---------------------------------------------------------------------------
 
-/// A task enqueued into the background enrichment worker pool.
+/// A task for one item to the enrichment pool.
 #[derive(Debug, Clone)]
 pub struct EnrichmentTask {
     pub item_id: ItemId,
     pub library_id: LibraryId,
     pub path: String,
     pub mtime: i64,
+    /// Scan generation — set by [`EnrichmentWorkerPool::enqueue`].
+    /// Workers discard tasks whose generation doesn't match the pool's
+    /// current generation, preventing duplicate processing when a new
+    /// scan starts while items from the previous scan are still queued.
+    pub generation: u64,
 }
 
 /// Background worker pool for metadata enrichment.
@@ -155,34 +213,39 @@ pub struct EnrichmentTask {
 pub struct EnrichmentWorkerPool {
     tx: mpsc::UnboundedSender<EnrichmentTask>,
     #[allow(dead_code)]
-    pending: Arc<AtomicU64>,
-    #[allow(dead_code)]
-    total_processed: Arc<AtomicU64>,
-    #[allow(dead_code)]
-    enriched: Arc<AtomicU64>,
-    #[allow(dead_code)]
-    failed: Arc<AtomicU64>,
+    counters: Arc<Mutex<HashMap<LibraryId, Arc<EnrichmentCounters>>>>,
 }
 
 impl EnrichmentWorkerPool {
     /// Enqueue a batch of enrichment tasks. Non-blocking — returns immediately.
+    /// Stamps each task with the pool's current scan generation so workers
+    /// discard stale tasks when a new scan starts mid-processing.
     pub fn enqueue(&self, tasks: Vec<EnrichmentTask>) {
+        if tasks.is_empty() {
+            return;
+        }
+        let lid = tasks[0].library_id.clone();
+        let c = enrichment_counters_for(&self.counters, &lid);
+        let gen = c.generation.load(Ordering::Relaxed);
         let count = tasks.len() as u64;
-        self.pending
-            .fetch_add(count, std::sync::atomic::Ordering::Relaxed);
-        for (i, task) in tasks.into_iter().enumerate() {
+        c.enqueued_total.fetch_add(count, Ordering::Relaxed);
+        for (i, mut task) in tasks.into_iter().enumerate() {
+            task.generation = gen;
             if self.tx.send(task).is_err() {
-                let unsent = count - i as u64;
-                self.pending
-                    .fetch_sub(unsent, std::sync::atomic::Ordering::Relaxed);
                 tracing::warn!(
                     "enrichment pool channel closed — {} of {} tasks could not be enqueued",
-                    unsent,
+                    i,
                     count
                 );
                 break;
             }
         }
+    }
+
+    /// Reset per-library counters and bump the scan generation. Called by
+    /// the orchestrator before enqueuing items for a new scan.
+    pub fn reset_counters(&self, library_id: &LibraryId) {
+        enrichment_counters_for(&self.counters, library_id).reset();
     }
 }
 
@@ -250,10 +313,8 @@ impl EnrichmentService {
         let (tx, rx) = mpsc::unbounded_channel::<EnrichmentTask>();
         let rx = Arc::new(tokio::sync::Mutex::new(rx));
 
-        let pending = Arc::new(AtomicU64::new(0));
-        let total_processed = Arc::new(AtomicU64::new(0));
-        let enriched = Arc::new(AtomicU64::new(0));
-        let failed_cnt = Arc::new(AtomicU64::new(0));
+        let counters: Arc<Mutex<HashMap<LibraryId, Arc<EnrichmentCounters>>>> =
+            Arc::new(Mutex::new(HashMap::new()));
 
         let events = self.events.clone();
         let sem = Arc::new(tokio::sync::Semaphore::new(self.max_concurrent));
@@ -268,10 +329,7 @@ impl EnrichmentService {
         for _ in 0..max_concurrent {
             let svc = self.clone();
             let rx = Arc::clone(&rx);
-            let pending = Arc::clone(&pending);
-            let total_processed = Arc::clone(&total_processed);
-            let enriched = Arc::clone(&enriched);
-            let failed_cnt = Arc::clone(&failed_cnt);
+            let counters = Arc::clone(&counters);
             let events = events.clone();
             let sem = Arc::clone(&sem);
 
@@ -286,7 +344,11 @@ impl EnrichmentService {
                         None => break,
                     };
 
-                    pending.fetch_sub(1, Ordering::Relaxed);
+                    let c = enrichment_counters_for(&counters, &task.library_id);
+                    let cur_gen = c.generation.load(Ordering::Relaxed);
+                    if task.generation != cur_gen {
+                        continue;
+                    }
 
                     let _permit = match sem.acquire().await {
                         Ok(p) => p,
@@ -295,42 +357,51 @@ impl EnrichmentService {
 
                     let svc = svc.clone();
                     let events = events.clone();
-                    let pending = Arc::clone(&pending);
-                    let total_processed = Arc::clone(&total_processed);
-                    let enriched = Arc::clone(&enriched);
-                    let failed_cnt = Arc::clone(&failed_cnt);
+                    let counters = Arc::clone(&counters);
+                    let lid = task.library_id.clone();
 
                     let outcome = std::panic::AssertUnwindSafe(async {
-                        // Metadata enrichment.
                         let enrich_result = tokio::time::timeout(
                             svc.per_item_timeout,
                             svc.enrich_item(task.item_id.clone(), None),
                         )
                         .await;
 
+                        let c = enrichment_counters_for(&counters, &lid);
+
                         match enrich_result {
                             Ok(Ok(())) => {
-                                enriched.fetch_add(1, Ordering::Relaxed);
+                                c.enriched.fetch_add(1, Ordering::Relaxed);
                             }
                             Ok(Err(_)) | Err(_) => {
-                                failed_cnt.fetch_add(1, Ordering::Relaxed);
+                                c.failed.fetch_add(1, Ordering::Relaxed);
+                                c.failed_paths
+                                    .lock()
+                                    .unwrap_or_else(|e| e.into_inner())
+                                    .push(task.path.clone());
                             }
                         }
 
-                        total_processed.fetch_add(1, Ordering::Relaxed);
-                        let tp = total_processed.load(Ordering::Relaxed);
+                        let prev = c.total_processed.fetch_add(1, Ordering::Relaxed);
+                        let tp = prev + 1;
+                        let total = c.enqueued_total.load(Ordering::Relaxed);
 
-                        // Publish batch progress periodically (every 10 items).
-                        if tp.is_multiple_of(10) {
-                            let pen = pending.load(Ordering::Relaxed);
+                        let interval = crate::util::progress_interval(tp);
+                        if tp.is_multiple_of(interval) || tp >= total {
+                            let paths = c
+                                .failed_paths
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner())
+                                .clone();
                             events
                                 .publish(&BulkEnrichmentProgress {
-                                    library_id: task.library_id.clone(),
+                                    library_id: lid.clone(),
                                     done: tp,
-                                    total: tp + pen,
-                                    enriched: enriched.load(Ordering::Relaxed),
+                                    total,
+                                    enriched: c.enriched.load(Ordering::Relaxed),
                                     skipped: 0,
-                                    failed: failed_cnt.load(Ordering::Relaxed),
+                                    failed: c.failed.load(Ordering::Relaxed),
+                                    failed_paths: paths,
                                 })
                                 .await;
                         }
@@ -339,8 +410,9 @@ impl EnrichmentService {
                     .await;
 
                     if let Err(panic) = outcome {
-                        failed_cnt.fetch_add(1, Ordering::Relaxed);
-                        total_processed.fetch_add(1, Ordering::Relaxed);
+                        let c = enrichment_counters_for(&counters, &lid);
+                        c.failed.fetch_add(1, Ordering::Relaxed);
+                        c.total_processed.fetch_add(1, Ordering::Relaxed);
                         let msg = panic
                             .downcast_ref::<&str>()
                             .map(|s| s.to_string())
@@ -357,13 +429,7 @@ impl EnrichmentService {
             });
         }
 
-        EnrichmentWorkerPool {
-            tx,
-            pending,
-            total_processed,
-            enriched,
-            failed: failed_cnt,
-        }
+        EnrichmentWorkerPool { tx, counters }
     }
 
     /// Enrich a single media item by its ID.
@@ -547,6 +613,7 @@ impl EnrichmentService {
                         enriched: report.items_enriched as u64,
                         skipped: report.items_skipped as u64,
                         failed: report.items_failed as u64,
+                        failed_paths: Vec::new(),
                     })
                     .await;
             }
@@ -1096,13 +1163,16 @@ pub(crate) fn normalize_name(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::events::{DomainEvent, EventSubscriber};
     use crate::metadata::gateway::Gateway;
     use crate::metadata::{
-        MatchProvider, ProviderMediaType, ProviderMetadata, ProviderSearchResult, StubProvider,
+        MatchProvider, ProviderMediaType, ProviderMetadata, ProviderSearchResult, RateLimit,
+        StubProvider,
     };
     use crate::models::media_item;
     use crate::test_support;
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Mutex;
     use std::time::Instant;
     use tempfile::TempDir;
 
@@ -2209,6 +2279,7 @@ mod tests {
                 library_id: lib.id.clone(),
                 path: String::new(),
                 mtime: 0,
+                generation: 0,
             })
             .collect();
         worker_pool.enqueue(tasks);
@@ -2243,6 +2314,389 @@ mod tests {
                 .expect("query should succeed")
                 .expect("item should be enriched");
             assert!(!meta.needs_review, "item should not be flagged for review");
+        }
+    }
+
+    /// Verifies that tasks enqueued before [`EnrichmentWorkerPool::reset_counters`]
+    /// are discarded by workers after the reset — only tasks enqueued after the
+    /// reset (with the bumped generation) are processed.
+    #[tokio::test]
+    async fn reset_counters_discards_stale_tasks() {
+        let pool = test_support::test_pool().await;
+        let dir = TempDir::new().unwrap();
+        let lib = test_support::seed_library(&pool, "gen-reset", LibraryType::Movie, "").await;
+
+        // A provider that blocks until we release a gate, letting us control
+        // exactly when workers make progress.
+        let gate = Arc::new(tokio::sync::Semaphore::new(0));
+        struct GatedProvider {
+            gate: Arc<tokio::sync::Semaphore>,
+        }
+        #[async_trait::async_trait]
+        impl MatchProvider for GatedProvider {
+            fn name(&self) -> &'static str {
+                "gated"
+            }
+            fn rate_limit(&self) -> Option<RateLimit> {
+                None
+            }
+            async fn search(
+                &self,
+                _query: &str,
+                _media_type: &LibraryType,
+            ) -> Result<Vec<ProviderSearchResult>, ProviderError> {
+                // Block until we release the gate.
+                let _permit = self.gate.acquire().await.unwrap();
+                Ok(vec![ProviderSearchResult {
+                    provider_id: "gtd-1".into(),
+                    title: "Gated Movie".into(),
+                    year: Some(2020),
+                    media_type: ProviderMediaType::Movie,
+                }])
+            }
+            async fn fetch_details(
+                &self,
+                _provider_id: &str,
+            ) -> Result<ProviderMetadata, ProviderError> {
+                Ok(stub_meta("gated"))
+            }
+        }
+
+        let provider: Arc<dyn MatchProvider> = Arc::new(GatedProvider {
+            gate: Arc::clone(&gate),
+        });
+        let gateway =
+            Gateway::new().with_match_providers(LibraryType::Movie, vec![provider.clone()]);
+        // Single worker so we can control ordering deterministically.
+        let service =
+            EnrichmentService::new(pool.clone(), gateway, EventBus::new()).with_max_concurrent(1);
+        let worker_pool = service.spawn_pool();
+
+        // Seed 4 items: 2 "old" (before reset), 2 "new" (after reset).
+        let mut old_ids = Vec::new();
+        let mut new_ids = Vec::new();
+        for i in 0..2 {
+            let filename = format!("Old {i} (2020).mkv");
+            let path = dir.path().join(&filename);
+            std::fs::write(&path, b"old").unwrap();
+            let item = test_support::seed_media_item(&pool, &lib.id, filename.as_str()).await;
+            old_ids.push(item.id);
+        }
+        for i in 0..2 {
+            let filename = format!("New {i} (2020).mkv");
+            let path = dir.path().join(&filename);
+            std::fs::write(&path, b"new").unwrap();
+            let item = test_support::seed_media_item(&pool, &lib.id, filename.as_str()).await;
+            new_ids.push(item.id);
+        }
+
+        // Enqueue old tasks (gen=0).
+        let old_tasks: Vec<EnrichmentTask> = old_ids
+            .iter()
+            .map(|id| EnrichmentTask {
+                item_id: id.clone(),
+                library_id: lib.id.clone(),
+                path: String::new(),
+                mtime: 0,
+                generation: 0,
+            })
+            .collect();
+        worker_pool.enqueue(old_tasks);
+
+        // The single worker picks up the first old task and blocks in search().
+        tokio::time::sleep(Duration::from_millis(100)).await;
+
+        // Reset bumps generation to 1.
+        worker_pool.reset_counters(&lib.id);
+
+        // Enqueue new tasks — enqueue stamps them with gen=1.
+        let new_tasks: Vec<EnrichmentTask> = new_ids
+            .iter()
+            .map(|id| EnrichmentTask {
+                item_id: id.clone(),
+                library_id: lib.id.clone(),
+                path: String::new(),
+                mtime: 0,
+                generation: 0,
+            })
+            .collect();
+        worker_pool.enqueue(new_tasks);
+
+        // Release the gate — the in-flight task completes (gen was valid
+        // when it was picked), then the worker discards the second old task
+        // (gen=0 != pool gen=1) and processes the two new tasks.
+        gate.add_permits(10);
+
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let mut new_enriched = 0usize;
+            for id in &new_ids {
+                if media_metadata::find_optional_by_media_item_id(&pool, id.clone())
+                    .await
+                    .ok()
+                    .flatten()
+                    .is_some()
+                {
+                    new_enriched += 1;
+                }
+            }
+            if new_enriched == 2 {
+                break;
+            }
+            if tokio::time::Instant::now() > deadline {
+                let old0 =
+                    media_metadata::find_optional_by_media_item_id(&pool, old_ids[0].clone())
+                        .await
+                        .ok()
+                        .flatten()
+                        .is_some();
+                let old1 =
+                    media_metadata::find_optional_by_media_item_id(&pool, old_ids[1].clone())
+                        .await
+                        .ok()
+                        .flatten()
+                        .is_some();
+                panic!(
+                    "new tasks not enriched within 5s: {new_enriched}/2; old0={old0} old1={old1}"
+                );
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+
+        // The first old task was in-flight — it may or may not have completed
+        // depending on timing. The second old task MUST be discarded (its
+        // generation check fails after reset).
+        let old1_enriched =
+            media_metadata::find_optional_by_media_item_id(&pool, old_ids[1].clone())
+                .await
+                .ok()
+                .flatten()
+                .is_some();
+        assert!(
+            !old1_enriched,
+            "second old task should have been discarded by generation bump"
+        );
+    }
+
+    /// Verifies that `enqueued_total` stays stable throughout processing —
+    /// the progress event's `total` field should be the fixed batch size,
+    /// not `tp + pen` which fluctuates as items are popped from the channel.
+    #[tokio::test]
+    async fn enqueued_total_stays_stable_in_progress_events() {
+        let pool = test_support::test_pool().await;
+        let dir = TempDir::new().unwrap();
+        let lib = test_support::seed_library(&pool, "total-stable", LibraryType::Movie, "").await;
+
+        // Seed 3 items.
+        let mut item_ids = Vec::new();
+        for i in 0..3 {
+            let filename = format!("Item {i} (2020).mkv");
+            let path = dir.path().join(&filename);
+            std::fs::write(&path, b"data").unwrap();
+            let item = test_support::seed_media_item(&pool, &lib.id, filename.as_str()).await;
+            item_ids.push(item.id);
+        }
+
+        // Capture progress events.
+        let captured: Arc<Mutex<Vec<u64>>> = Arc::new(Mutex::new(Vec::new()));
+        struct TotalCapture {
+            totals: Arc<Mutex<Vec<u64>>>,
+        }
+        #[async_trait::async_trait]
+        impl EventSubscriber for TotalCapture {
+            fn interested_in(&self, _event: &dyn DomainEvent) -> bool {
+                true
+            }
+            async fn handle(&self, event: &dyn DomainEvent) {
+                if let Some(e) = event
+                    .as_any()
+                    .downcast_ref::<crate::events::BulkEnrichmentProgress>()
+                {
+                    self.totals.lock().unwrap().push(e.total);
+                }
+            }
+        }
+        let mut bus = EventBus::new();
+        bus.subscribe(TotalCapture {
+            totals: Arc::clone(&captured),
+        });
+
+        let gateway = Gateway::new().with_match_providers(
+            LibraryType::Movie,
+            vec![Arc::new(StubProvider::new()) as Arc<dyn MatchProvider>],
+        );
+        let service = EnrichmentService::new(pool.clone(), gateway, bus).with_max_concurrent(3);
+        let worker_pool = service.spawn_pool();
+
+        let tasks: Vec<EnrichmentTask> = item_ids
+            .iter()
+            .map(|id| EnrichmentTask {
+                item_id: id.clone(),
+                library_id: lib.id.clone(),
+                path: String::new(),
+                mtime: 0,
+                generation: 0,
+            })
+            .collect();
+        let expected_total = tasks.len() as u64;
+        worker_pool.enqueue(tasks);
+
+        // Wait for processing to finish.
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let done = {
+                let totals = captured.lock().unwrap();
+                !totals.is_empty() && totals.last() == Some(&expected_total)
+            };
+            if done {
+                break;
+            }
+            if tokio::time::Instant::now() > deadline {
+                let totals = captured.lock().unwrap();
+                panic!(
+                    "events never reached total={expected_total} within 5s; captured totals: {totals:?}"
+                );
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+
+        // Every captured total must be the batch size — never tp+pen which
+        // would show 1, 2, 3.
+        let totals = captured.lock().unwrap();
+        for (i, &t) in totals.iter().enumerate() {
+            assert_eq!(
+                t, expected_total,
+                "total at event {i} should be {expected_total}, got {t}"
+            );
+        }
+    }
+
+    /// Verifies that when two libraries share the same pool, progress
+    /// events report per-library counts — not pool-wide totals.
+    #[tokio::test]
+    async fn per_library_counters_are_independent() {
+        let pool = test_support::test_pool().await;
+        let dir_a = TempDir::new().unwrap();
+        let dir_b = TempDir::new().unwrap();
+        let lib_a = test_support::seed_library(&pool, "lib-a", LibraryType::Movie, "").await;
+        let lib_b = test_support::seed_library(&pool, "lib-b", LibraryType::Movie, "").await;
+
+        // Seed 2 items for lib A, 3 items for lib B.
+        let mut ids_a = Vec::new();
+        let mut ids_b = Vec::new();
+        for i in 0..2 {
+            let f = format!("A{i}.mkv");
+            std::fs::write(dir_a.path().join(&f), b"a").unwrap();
+            ids_a.push(test_support::seed_media_item(&pool, &lib_a.id, &f).await.id);
+        }
+        for i in 0..3 {
+            let f = format!("B{i}.mkv");
+            std::fs::write(dir_b.path().join(&f), b"b").unwrap();
+            ids_b.push(test_support::seed_media_item(&pool, &lib_b.id, &f).await.id);
+        }
+
+        // Capture progress events keyed by library_id.
+        let captured: Arc<Mutex<Vec<(LibraryId, u64, u64)>>> = Arc::new(Mutex::new(Vec::new()));
+        struct Capture {
+            events: Arc<Mutex<Vec<(LibraryId, u64, u64)>>>,
+        }
+        #[async_trait::async_trait]
+        impl EventSubscriber for Capture {
+            fn interested_in(&self, _event: &dyn DomainEvent) -> bool {
+                true
+            }
+            async fn handle(&self, event: &dyn DomainEvent) {
+                if let Some(e) = event
+                    .as_any()
+                    .downcast_ref::<crate::events::BulkEnrichmentProgress>()
+                {
+                    self.events
+                        .lock()
+                        .unwrap()
+                        .push((e.library_id.clone(), e.done, e.total));
+                }
+            }
+        }
+        let mut bus = EventBus::new();
+        bus.subscribe(Capture {
+            events: Arc::clone(&captured),
+        });
+
+        let gateway = Gateway::new().with_match_providers(
+            LibraryType::Movie,
+            vec![Arc::new(StubProvider::new()) as Arc<dyn MatchProvider>],
+        );
+        let service = EnrichmentService::new(pool.clone(), gateway, bus).with_max_concurrent(2);
+        let worker_pool = service.spawn_pool();
+
+        // Enqueue lib A items.
+        worker_pool.reset_counters(&lib_a.id);
+        let tasks_a: Vec<EnrichmentTask> = ids_a
+            .iter()
+            .map(|id| EnrichmentTask {
+                item_id: id.clone(),
+                library_id: lib_a.id.clone(),
+                path: String::new(),
+                mtime: 0,
+                generation: 0,
+            })
+            .collect();
+        worker_pool.enqueue(tasks_a);
+
+        // Enqueue lib B items.
+        worker_pool.reset_counters(&lib_b.id);
+        let tasks_b: Vec<EnrichmentTask> = ids_b
+            .iter()
+            .map(|id| EnrichmentTask {
+                item_id: id.clone(),
+                library_id: lib_b.id.clone(),
+                path: String::new(),
+                mtime: 0,
+                generation: 0,
+            })
+            .collect();
+        worker_pool.enqueue(tasks_b);
+
+        // Wait for all 5 items to be processed.
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let (a_done, b_done) = {
+                let events = captured.lock().unwrap();
+                let a = events
+                    .iter()
+                    .filter(|(lid, _, _)| *lid == lib_a.id)
+                    .map(|(_, done, _)| *done)
+                    .fold(0, u64::max);
+                let b = events
+                    .iter()
+                    .filter(|(lid, _, _)| *lid == lib_b.id)
+                    .map(|(_, done, _)| *done)
+                    .fold(0, u64::max);
+                (a, b)
+            };
+            if a_done >= 2 && b_done >= 3 {
+                break;
+            }
+            if tokio::time::Instant::now() > deadline {
+                panic!("timed out: a_done={a_done}, b_done={b_done}");
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+
+        let events = captured.lock().unwrap();
+        // Every event for lib A must have total=2.
+        for (lid, _, total) in events.iter().filter(|(lid, _, _)| *lid == lib_a.id) {
+            assert_eq!(
+                *total, 2,
+                "lib A event should have total=2, got {total} (library_id={lid})"
+            );
+        }
+        // Every event for lib B must have total=3.
+        for (lid, _, total) in events.iter().filter(|(lid, _, _)| *lid == lib_b.id) {
+            assert_eq!(
+                *total, 3,
+                "lib B event should have total=3, got {total} (library_id={lid})"
+            );
         }
     }
 }

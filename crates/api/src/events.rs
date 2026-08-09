@@ -388,6 +388,7 @@ mod tests {
             enriched: 1,
             skipped: 0,
             failed: 0,
+            failed_paths: vec![],
         })
         .await;
         assert!(
@@ -403,6 +404,7 @@ mod tests {
             enriched: 4,
             skipped: 0,
             failed: 1,
+            failed_paths: vec![],
         })
         .await;
         let out = cap.output();
@@ -426,6 +428,7 @@ mod tests {
                 enriched: 1,
                 skipped: 0,
                 failed: 0,
+                failed_paths: vec![],
             })
             .await;
 

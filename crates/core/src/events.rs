@@ -149,6 +149,8 @@ pub struct BulkEnrichmentProgress {
     pub skipped: u64,
     /// Items that failed enrichment.
     pub failed: u64,
+    /// Filesystem paths of items that failed (empty when none).
+    pub failed_paths: Vec<String>,
 }
 
 impl BulkEnrichmentProgress {

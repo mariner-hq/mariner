@@ -127,11 +127,13 @@ async fn main() {
     }
 
     // Build probe service independently — probe is a first-class service,
-    // not a child of enrichment.
+    // not a child of enrichment. Must use the fully-populated bus (events)
+    // not state.events — state.events only has LoggingSubscriber at this
+    // point; the SseSubscriber is registered on the `events` bus above.
     {
         use mariner_core::services::ProbeService;
         let probe_svc = ProbeService::new(pool.clone(), config.enrichment.probe_max_concurrent)
-            .with_events(state.events.clone())
+            .with_events(events.clone())
             .with_per_probe_timeout(std::time::Duration::from_secs(
                 config.enrichment.probe_timeout_seconds,
             ));
@@ -240,21 +242,23 @@ async fn main() {
 
     // Probe pool: ffprobe technical info. Gated by probe_enabled config.
     // The pool is shared between the scan orchestrator (batch enqueue)
-    // and AppState (on-demand probe from the API).
+    // and AppState (on-demand probe from the API). When trickplay is
+    // configured, successfully probed items are automatically enqueued
+    // for sprite generation — probe feeds trickplay.
     if config.enrichment.probe_enabled {
         if let Some(ref svc) = state.probe_service {
-            let pool = svc.clone().spawn_pool();
+            let svc = if let Some(ref tp) = trickplay_pool {
+                svc.clone().with_trickplay_pool(tp.clone())
+            } else {
+                svc.clone()
+            };
+            let pool = svc.spawn_pool();
             tracing::info!("probe worker pool spawned");
             state = state.with_probe_pool(pool.clone());
             orch = orch.with_probe_pool(pool);
         }
     } else {
         tracing::info!("probe disabled by config — pool not spawned");
-    }
-
-    // Trickplay pool: ffmpeg sprite generation.
-    if let Some(pool) = trickplay_pool {
-        orch = orch.with_trickplay_pool(pool);
     }
 
     state.scan_orchestrator = orch;

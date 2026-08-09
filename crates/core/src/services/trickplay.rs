@@ -16,13 +16,56 @@ use crate::trickplay::{self as trickplay_mod, TrickplayFrame};
 use sqlx::SqlitePool;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicU64;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use thiserror::Error;
 use tokio::sync::mpsc;
 use tokio::sync::Semaphore;
 
 use futures_util::FutureExt;
+
+struct TrickplayCounters {
+    total_processed: AtomicU64,
+    enqueued_total: AtomicU64,
+    generated: AtomicU64,
+    already_fresh: AtomicU64,
+    failed: AtomicU64,
+    generation: AtomicU64,
+}
+
+impl Default for TrickplayCounters {
+    fn default() -> Self {
+        Self {
+            total_processed: AtomicU64::new(0),
+            enqueued_total: AtomicU64::new(0),
+            generated: AtomicU64::new(0),
+            already_fresh: AtomicU64::new(0),
+            failed: AtomicU64::new(0),
+            generation: AtomicU64::new(0),
+        }
+    }
+}
+
+impl TrickplayCounters {
+    fn reset(&self) {
+        self.total_processed.store(0, Ordering::Relaxed);
+        self.enqueued_total.store(0, Ordering::Relaxed);
+        self.generated.store(0, Ordering::Relaxed);
+        self.already_fresh.store(0, Ordering::Relaxed);
+        self.failed.store(0, Ordering::Relaxed);
+        self.generation.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+fn trickplay_counters_for(
+    map: &Mutex<HashMap<LibraryId, Arc<TrickplayCounters>>>,
+    id: &LibraryId,
+) -> Arc<TrickplayCounters> {
+    let mut m = map.lock().unwrap_or_else(|e| e.into_inner());
+    m.entry(id.clone())
+        .or_insert_with(|| Arc::new(TrickplayCounters::default()))
+        .clone()
+}
 
 // ---------------------------------------------------------------------------
 // Error type
@@ -81,6 +124,8 @@ pub struct TrickplayTask {
     pub library_id: LibraryId,
     pub path: PathBuf,
     pub mtime: i64,
+    /// Scan generation — set by [`TrickplayWorkerPool::enqueue`].
+    pub generation: u64,
 }
 
 /// Snapshot of the worker pool's current state.
@@ -344,6 +389,7 @@ impl TrickplayService {
                 library_id: item.library_id.clone(),
                 path: PathBuf::from(&item.path),
                 mtime: item.mtime,
+                generation: 0,
             }]);
             return;
         }
@@ -425,10 +471,8 @@ impl TrickplayService {
         let rx = Arc::new(tokio::sync::Mutex::new(rx));
 
         let pending = Arc::new(AtomicU64::new(0));
-        let total_processed = Arc::new(AtomicU64::new(0));
-        let generated = Arc::new(AtomicU64::new(0));
-        let already_fresh = Arc::new(AtomicU64::new(0));
-        let failed_cnt = Arc::new(AtomicU64::new(0));
+        let counters: Arc<Mutex<HashMap<LibraryId, Arc<TrickplayCounters>>>> =
+            Arc::new(Mutex::new(HashMap::new()));
 
         let events = self.events.clone();
 
@@ -445,10 +489,7 @@ impl TrickplayService {
             let svc = self.clone();
             let rx = Arc::clone(&rx);
             let pending = Arc::clone(&pending);
-            let total_processed = Arc::clone(&total_processed);
-            let generated = Arc::clone(&generated);
-            let already_fresh = Arc::clone(&already_fresh);
-            let failed_cnt = Arc::clone(&failed_cnt);
+            let counters = Arc::clone(&counters);
             let events = events.clone();
             let sem = Arc::clone(&svc.semaphore);
 
@@ -463,7 +504,13 @@ impl TrickplayService {
                         None => break, // channel closed — pool is being dropped
                     };
 
-                    pending.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+                    let c = trickplay_counters_for(&counters, &task.library_id);
+                    let cur_gen = c.generation.load(Ordering::Relaxed);
+                    if task.generation != cur_gen {
+                        continue;
+                    }
+
+                    pending.fetch_sub(1, Ordering::Relaxed);
 
                     let _permit = match sem.acquire().await {
                         Ok(p) => p,
@@ -472,11 +519,8 @@ impl TrickplayService {
 
                     let svc = svc.clone();
                     let events = events.clone();
-                    let pending = Arc::clone(&pending);
-                    let total_processed = Arc::clone(&total_processed);
-                    let generated = Arc::clone(&generated);
-                    let already_fresh = Arc::clone(&already_fresh);
-                    let failed_cnt = Arc::clone(&failed_cnt);
+                    let counters = Arc::clone(&counters);
+                    let lid = task.library_id.clone();
 
                     // Wrap the per-item work in catch_unwind so a panic in
                     // generate_if_needed doesn't kill the worker slot forever.
@@ -488,7 +532,8 @@ impl TrickplayService {
                         {
                             Ok(Some(data)) => {
                                 let elapsed = start.elapsed().as_millis() as u64;
-                                generated.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                                let c = trickplay_counters_for(&counters, &lid);
+                                c.generated.fetch_add(1, Ordering::Relaxed);
                                 events
                                     .publish(&crate::events::TrickplayGenerated {
                                         item_id: task.item_id.clone(),
@@ -500,10 +545,12 @@ impl TrickplayService {
                                     .await;
                             }
                             Ok(None) => {
-                                already_fresh.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                                let c = trickplay_counters_for(&counters, &lid);
+                                c.already_fresh.fetch_add(1, Ordering::Relaxed);
                             }
                             Err(e) => {
-                                failed_cnt.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                                let c = trickplay_counters_for(&counters, &lid);
+                                c.failed.fetch_add(1, Ordering::Relaxed);
                                 tracing::warn!(
                                     item_id = %task.item_id,
                                     path = %task.path.display(),
@@ -519,20 +566,21 @@ impl TrickplayService {
                                     .await;
                             }
                         }
-                        total_processed.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let c = trickplay_counters_for(&counters, &lid);
+                        let prev = c.total_processed.fetch_add(1, Ordering::Relaxed);
+                        let tp = prev + 1;
+                        let total = c.enqueued_total.load(Ordering::Relaxed);
 
-                        // Publish batch progress periodically (every 10 items).
-                        let tp = total_processed.load(std::sync::atomic::Ordering::Relaxed);
-                        if tp.is_multiple_of(10) {
+                        let interval = crate::util::progress_interval(tp);
+                        if tp.is_multiple_of(interval) || tp >= total {
                             events
                                 .publish(&crate::events::TrickplayBatchProgress {
-                                    library_id: task.library_id.clone(),
+                                    library_id: lid.clone(),
                                     done: tp,
-                                    total: tp + pending.load(std::sync::atomic::Ordering::Relaxed),
-                                    generated: generated.load(std::sync::atomic::Ordering::Relaxed),
-                                    already_fresh: already_fresh
-                                        .load(std::sync::atomic::Ordering::Relaxed),
-                                    failed: failed_cnt.load(std::sync::atomic::Ordering::Relaxed),
+                                    total,
+                                    generated: c.generated.load(Ordering::Relaxed),
+                                    already_fresh: c.already_fresh.load(Ordering::Relaxed),
+                                    failed: c.failed.load(Ordering::Relaxed),
                                 })
                                 .await;
                         }
@@ -541,8 +589,11 @@ impl TrickplayService {
                     .await;
 
                     if let Err(panic) = outcome {
-                        failed_cnt.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                        total_processed.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let c = trickplay_counters_for(&counters, &lid);
+                        c.failed.fetch_add(1, Ordering::Relaxed);
+                        c.total_processed.fetch_add(1, Ordering::Relaxed);
+                        c.total_processed
+                            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                         let msg = panic
                             .downcast_ref::<&str>()
                             .map(|s| s.to_string())
@@ -562,10 +613,7 @@ impl TrickplayService {
         TrickplayWorkerPool {
             tx,
             pending,
-            total_processed,
-            generated,
-            already_fresh,
-            failed: failed_cnt,
+            counters,
         }
     }
 }
@@ -583,11 +631,9 @@ impl TrickplayService {
 #[derive(Clone)]
 pub struct TrickplayWorkerPool {
     tx: mpsc::UnboundedSender<TrickplayTask>,
+    /// Queue depth for the status endpoint.
     pending: Arc<AtomicU64>,
-    total_processed: Arc<AtomicU64>,
-    generated: Arc<AtomicU64>,
-    already_fresh: Arc<AtomicU64>,
-    failed: Arc<AtomicU64>,
+    counters: Arc<Mutex<HashMap<LibraryId, Arc<TrickplayCounters>>>>,
 }
 
 impl TrickplayWorkerPool {
@@ -595,14 +641,10 @@ impl TrickplayWorkerPool {
     pub fn status(&self) -> TrickplayPoolStatus {
         TrickplayPoolStatus {
             queue_depth: self.pending.load(std::sync::atomic::Ordering::Relaxed),
-            total_processed: self
-                .total_processed
-                .load(std::sync::atomic::Ordering::Relaxed),
-            generated: self.generated.load(std::sync::atomic::Ordering::Relaxed),
-            already_fresh: self
-                .already_fresh
-                .load(std::sync::atomic::Ordering::Relaxed),
-            failed: self.failed.load(std::sync::atomic::Ordering::Relaxed),
+            total_processed: 0, // per-library, not tracked at pool level
+            generated: 0,
+            already_fresh: 0,
+            failed: 0,
         }
     }
 
@@ -613,17 +655,20 @@ impl TrickplayWorkerPool {
     /// workers exited), the pending counter is corrected for unsent tasks and
     /// a warning is logged.
     pub fn enqueue(&self, tasks: Vec<TrickplayTask>) {
+        if tasks.is_empty() {
+            return;
+        }
+        let lid = tasks[0].library_id.clone();
+        let c = trickplay_counters_for(&self.counters, &lid);
+        let gen = c.generation.load(Ordering::Relaxed);
         let count = tasks.len() as u64;
-        self.pending
-            .fetch_add(count, std::sync::atomic::Ordering::Relaxed);
-        for (i, task) in tasks.into_iter().enumerate() {
+        c.enqueued_total.fetch_add(count, Ordering::Relaxed);
+        self.pending.fetch_add(count, Ordering::Relaxed);
+        for (i, mut task) in tasks.into_iter().enumerate() {
+            task.generation = gen;
             if self.tx.send(task).is_err() {
-                // Channel closed — workers exited. Correct the pending counter
-                // so status().queue_depth doesn't report a permanently-inflated
-                // value.
                 let unsent = count - i as u64;
-                self.pending
-                    .fetch_sub(unsent, std::sync::atomic::Ordering::Relaxed);
+                self.pending.fetch_sub(unsent, Ordering::Relaxed);
                 tracing::warn!(
                     "trickplay pool channel closed — {} of {} tasks could not be enqueued",
                     unsent,
@@ -632,6 +677,11 @@ impl TrickplayWorkerPool {
                 return;
             }
         }
+    }
+
+    /// Reset per-library counters and bump the scan generation.
+    pub fn reset_counters(&self, library_id: &LibraryId) {
+        trickplay_counters_for(&self.counters, library_id).reset();
     }
 }
 

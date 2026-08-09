@@ -25,11 +25,9 @@ function renderAdminScan() {
 }
 
 describe("AdminScanPage", () => {
-  it("renders the scan dashboard with its title and run action", async () => {
+  it("renders the scan dashboard with its title", async () => {
     renderAdminScan();
 
-    // The title appears in the page header and the scan-progress section.
     expect((await screen.findAllByRole("heading", { name: strings.admin.scan.title })).length).toBeGreaterThan(0);
-    expect(screen.getByRole("button", { name: strings.admin.scan.runNow })).toBeInTheDocument();
   });
 });

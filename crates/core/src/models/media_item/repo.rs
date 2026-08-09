@@ -408,7 +408,7 @@ pub async fn find_enrichable_by_library_id(
              LEFT JOIN media_metadata mm ON mm.media_item_id = mi.id \
              WHERE mi.library_id = ?1 \
                AND mi.missing_since IS NULL \
-               AND (mm.media_item_id IS NULL OR mm.needs_review = 1)",
+               AND mm.media_item_id IS NULL",
     )
     .bind(library_id)
     .fetch_all(pool)
