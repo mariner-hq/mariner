@@ -69,18 +69,17 @@ mod tests {
     use mariner_core::scanner::ScanReport;
     use tower::util::ServiceExt;
 
-    async fn test_state_with_subscriber() -> (crate::AppState, String) {
+    async fn test_state_with_subscriber() -> (crate::AppState, String, ActivityFeedSubscriber) {
         let pool = mariner_core::test_support::test_pool().await;
         let user = mariner_core::test_support::seed_user(&pool, "admin", true).await;
         let session = mariner_core::test_support::seed_session(&pool, &user.id).await;
         let mut state = crate::AppState::new(pool, None);
         // Register the activity-feed subscriber on the same bus the router
         // serves, mirroring the binary crate's wiring.
-        state.events.subscribe(ActivityFeedSubscriber::new(
-            state.activity_feed_service.clone(),
-        ));
+        let sub = ActivityFeedSubscriber::new(state.activity_feed_service.clone());
+        state.events.subscribe(sub.clone());
 
-        (state, session.token)
+        (state, session.token, sub)
     }
 
     fn test_app(state: crate::AppState) -> axum::Router {
@@ -89,7 +88,7 @@ mod tests {
 
     #[tokio::test]
     async fn published_events_appear_in_the_feed() {
-        let (state, token) = test_state_with_subscriber().await;
+        let (state, token, sub) = test_state_with_subscriber().await;
         let app = test_app(state.clone());
 
         state
@@ -100,6 +99,9 @@ mod tests {
                 position_seconds: 0.0,
             })
             .await;
+
+        // Wait for the background worker to persist.
+        sub.flush().await;
 
         let res = app
             .oneshot(
@@ -123,7 +125,7 @@ mod tests {
 
     #[tokio::test]
     async fn feed_is_paginated_newest_first() {
-        let (state, token) = test_state_with_subscriber().await;
+        let (state, token, sub) = test_state_with_subscriber().await;
         let app = test_app(state.clone());
 
         for i in 0..3 {
@@ -143,6 +145,9 @@ mod tests {
                 })
                 .await;
         }
+
+        // Wait for the background worker to persist.
+        sub.flush().await;
 
         // Page 0 with per_page=2: newest two entries.
         let res = app
@@ -167,7 +172,7 @@ mod tests {
 
     #[tokio::test]
     async fn unauthenticated_feed_request_is_rejected() {
-        let (state, _token) = test_state_with_subscriber().await;
+        let (state, _token, _sub) = test_state_with_subscriber().await;
         let app = test_app(state);
 
         let res = app
