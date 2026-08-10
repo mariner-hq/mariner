@@ -155,16 +155,29 @@ pub async fn find_by_library_id_paginated(
                     mi.created_at, mi.updated_at \
              FROM media_items mi",
     );
-    push_content_rating_join(&mut builder, restriction, "mi.id");
+
+    // Join media_metadata when needed for sort or content-rating filter.
+    // Both paths use the same alias `mm` — add it once.
+    let needs_mm = matches!(
+        params.sort,
+        super::model::LibraryItemSort::Title | super::model::LibraryItemSort::Year
+    ) || restriction.is_some();
+    if needs_mm {
+        builder.push(" LEFT JOIN media_metadata mm ON mm.media_item_id = mi.id");
+    }
+
     builder.push(" WHERE mi.library_id = ");
     builder.push_bind(params.library_id.clone());
     push_content_rating_filter(&mut builder, restriction);
     match params.sort {
-        super::model::LibraryItemSort::Path => {
-            builder.push(" ORDER BY mi.path ");
-        }
         super::model::LibraryItemSort::Added => {
             builder.push(" ORDER BY mi.created_at DESC, mi.id DESC ");
+        }
+        super::model::LibraryItemSort::Title => {
+            builder.push(" ORDER BY mm.title ASC NULLS LAST, mi.id ");
+        }
+        super::model::LibraryItemSort::Year => {
+            builder.push(" ORDER BY mm.year DESC NULLS LAST, mi.id ");
         }
     }
     builder.push("LIMIT ");

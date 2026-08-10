@@ -232,7 +232,7 @@ async fn main() {
 
     // Enrichment pool: metadata (provider search + fetch + DB write).
     if let Some(ref svc) = state.enrichment_service {
-        let pool = svc.clone().spawn_pool();
+        let pool = svc.spawn_pool();
         tracing::info!(
             workers = svc.max_concurrent,
             "enrichment worker pool spawned"

@@ -207,3 +207,44 @@ async fn delete_show_with_seasons_fails() {
         .await
         .expect("cleanup season");
 }
+
+#[tokio::test]
+async fn find_by_title_and_library_is_case_insensitive() {
+    let pool = test_support::test_pool().await;
+    let t = now();
+    let lib_id = seed_library(&pool).await;
+
+    // Insert with mixed case.
+    insert(
+        &pool,
+        &NewTvShow {
+            library_id: lib_id.clone(),
+            title: "Example Title".to_owned(),
+            provider_id: None,
+            provider: None,
+            created_at: t,
+            updated_at: t,
+        },
+    )
+    .await
+    .expect("insert show");
+
+    // Query with lowercase.
+    let found = find_by_title_and_library(&pool, "example_title", lib_id.clone())
+        .await
+        .expect("find");
+    assert!(found.is_some(), "should find by lowercase");
+    assert_eq!(found.unwrap().title, "Example Title");
+
+    // Query with uppercase.
+    let found = find_by_title_and_library(&pool, "EXAMPLE TITLE", lib_id.clone())
+        .await
+        .expect("find");
+    assert!(found.is_some(), "should find by uppercase");
+
+    // Non-matching title returns None.
+    let found = find_by_title_and_library(&pool, "Nonsense", lib_id)
+        .await
+        .expect("find");
+    assert!(found.is_none(), "should not find non-matching title");
+}

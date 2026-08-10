@@ -14,6 +14,9 @@ pub struct TvSeason {
     pub show_id: ShowId,
     pub season_number: i64,
     pub provider_id: Option<String>,
+    pub poster_url: Option<String>,
+    pub overview: Option<String>,
+    pub name: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
 }

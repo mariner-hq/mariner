@@ -13,7 +13,8 @@ use crate::domain::LibraryId;
 use crate::events::{EventBus, ScanCompleted, ScanStarted, ScanWalkProgress};
 use crate::models::library;
 use crate::models::media_item;
-use crate::models::{NewLibrary, ScanStatus};
+use crate::models::tv_show;
+use crate::models::{LibraryType, NewLibrary, ScanStatus};
 use crate::scanner::{ScanError, ScannerService};
 use crate::services::{EnrichmentTask, EnrichmentWorkerPool};
 use crate::services::{ProbeTask, ProbeWorkerPool};
@@ -278,7 +279,7 @@ impl ScanOrchestratorService {
                         .await?;
                 let tasks: Vec<EnrichmentTask> = items
                     .iter()
-                    .map(|item| EnrichmentTask {
+                    .map(|item| EnrichmentTask::Item {
                         item_id: item.id.clone(),
                         library_id: library_id.clone(),
                         path: item.path.clone(),
@@ -287,6 +288,30 @@ impl ScanOrchestratorService {
                     })
                     .collect();
                 pool.enqueue(tasks);
+
+                // TV libraries: enqueue shows that need enrichment
+                // (missing poster or seasons with NULL name from re-scan).
+                if library.r#type == LibraryType::Tv {
+                    let shows =
+                        tv_show::find_shows_needing_enrichment(&self.pool, library_id.clone())
+                            .await?;
+                    if !shows.is_empty() {
+                        let show_tasks: Vec<EnrichmentTask> = shows
+                            .into_iter()
+                            .map(|show| EnrichmentTask::Show {
+                                show_id: show.id,
+                                library_id: library_id.clone(),
+                            })
+                            .collect();
+                        let show_count = show_tasks.len();
+                        pool.enqueue(show_tasks);
+                        tracing::info!(
+                            %library_id,
+                            shows = show_count,
+                            "scan: enqueued show enrichment tasks"
+                        );
+                    }
+                }
             }
 
             // Probe pool: ALL items (independent of enrichment status).

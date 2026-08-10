@@ -29,6 +29,7 @@ export function createClientMockShape() {
       deleteById: { delete: vi.fn() },
       detect_folders: { get: vi.fn() },
       items: { get: vi.fn() },
+      shows: { get: vi.fn() },
       scan: {
         post: vi.fn(),
         cancel: { post: vi.fn() },

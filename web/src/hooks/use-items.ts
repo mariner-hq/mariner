@@ -1,8 +1,7 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   getItem,
-  itemsForLibrary,
   mockItems,
   mockLibraries,
   mockProgress,
@@ -10,15 +9,18 @@ import {
 import { assertOk } from "@/lib/api";
 import { client } from "@/lib/client";
 import { homeKeys, itemKeys, libraryKeys } from "@/lib/query-keys";
+import type { components } from "@/types/api";
 import type { MediaFilter, MediaType, SortMode } from "@/lib/constants";
 
-function bySort(sort: SortMode) {
-  return (a: (typeof mockItems)[number], b: (typeof mockItems)[number]) => {
-    if (sort === "title") return (a.title ?? "").localeCompare(b.title ?? "");
-    if (sort === "year") return (b.year ?? 0) - (a.year ?? 0);
-    return (b.updated_at ?? 0) - (a.updated_at ?? 0);
-  };
-}
+/** Map frontend SortMode → API sort query param. */
+const API_SORT = {
+  recent: "added",
+  title: "title",
+  year: "year",
+} as const satisfies Record<SortMode, "added" | "title" | "year">;
+
+/** Page size for library grid pagination. */
+const ITEMS_PER_PAGE = 20;
 
 export function useItem(id: string) {
   return useQuery({
@@ -28,16 +30,64 @@ export function useItem(id: string) {
   });
 }
 
-/** Items of one library, sorted per the URL sort mode (server-side at swap). */
+/** Items of one library, server-sorted and paginated.
+ *
+ *  Accumulates pages in local state so "Load more" appends rather than
+ *  replacing. Resets on library-id or sort changes. */
 export function useItemsForLibrary(libraryId: string, sort: SortMode = "recent") {
-  // Shared by queryFn and initialData and memoized so grid re-renders don't
-  // re-sort on every pass (trivial at fixture scale, wasteful at real scale).
-  const items = useMemo(() => itemsForLibrary(libraryId).sort(bySort(sort)), [libraryId, sort]);
-  return useQuery({
-    queryKey: libraryKeys.items(libraryId, sort),
-    queryFn: async () => items,
-    initialData: items,
+  const [offset, setOffset] = useState(0);
+  const [allItems, setAllItems] = useState<components["schemas"]["ItemResponse"][]>([]);
+
+  const query = useQuery({
+    queryKey: [...libraryKeys.items(libraryId, sort), offset] as const,
+    queryFn: async () => {
+      const page = assertOk(
+        await client.libraries.items.get(libraryId, {
+          sort: API_SORT[sort],
+          limit: ITEMS_PER_PAGE,
+          offset,
+        }),
+      );
+      return page;
+    },
+    enabled: libraryId.length > 0,
   });
+
+  // Reset item accumulator + offset when library or sort changes.
+  const prevKey = useRef<string>("");
+  const pageKey = `${libraryId}-${sort}`;
+  useEffect(() => {
+    if (pageKey !== prevKey.current) {
+      setAllItems([]);
+      setOffset(0);
+      prevKey.current = pageKey;
+    }
+  }, [pageKey]);
+
+  // Append new page items when the response offset matches the request.
+  // The guard prevents double-appending when offset changes but the query
+  // still holds the previous page's data (placeholderData).
+  useEffect(() => {
+    if (query.data && query.data.offset === offset) {
+      const page = query.data;
+      setAllItems((prev) => (offset === 0 ? page.items : [...prev, ...page.items]));
+    }
+  }, [query.data, offset]);
+
+  const hasMore = query.data ? query.data.offset + query.data.items.length < query.data.total : false;
+  const total = query.data?.total ?? 0;
+
+  return {
+    ...query,
+    items: allItems,
+    hasMore,
+    total,
+    loadMore: () => {
+      if (!query.isFetching && hasMore) {
+        setOffset((prev) => prev + ITEMS_PER_PAGE);
+      }
+    },
+  };
 }
 
 function libraryIdForType(type: MediaType): string | undefined {
@@ -113,4 +163,97 @@ export function useProgressMap() {
     queryFn: async () => mockProgress,
     initialData: mockProgress,
   });
+}
+
+/** Shows for a TV library — paginated, server-sorted.
+ *  Uses `GET /libraries/{id}/shows?sort=&limit=&offset=`. */
+export function useShowsForLibrary(libraryId: string, sort: SortMode = "recent") {
+  const [offset, setOffset] = useState(0);
+  const [allItems, setAllItems] = useState<components["schemas"]["ShowResponse"][]>([]);
+
+  const query = useQuery({
+    queryKey: [...libraryKeys.items(libraryId, "shows-paginated"), sort, offset] as const,
+    queryFn: async () => {
+      const result = await client.libraries.shows.get(libraryId, {
+        sort: API_SORT[sort], limit: ITEMS_PER_PAGE, offset,
+      });
+      return assertOk(result);
+    },
+    enabled: libraryId.length > 0,
+  });
+
+  // Reset on sort/library change.
+  const prevKey = useRef<string>("");
+  const pageKey = `${libraryId}-${sort}`;
+  useEffect(() => {
+    if (pageKey !== prevKey.current) {
+      setAllItems([]);
+      setOffset(0);
+      prevKey.current = pageKey;
+    }
+  }, [pageKey]);
+
+  // Accumulate pages.
+  useEffect(() => {
+    if (query.data && query.data.offset === offset) {
+      const page = query.data.shows;
+      setAllItems((prev) => (offset === 0 ? page : [...prev, ...page]));
+    }
+  }, [query.data, offset]);
+
+  const hasMore = query.data ? query.data.offset + query.data.shows.length < query.data.total : false;
+
+  return {
+    entries: allItems,
+    total: query.data?.total ?? 0,
+    hasMore,
+    loadMore: () => {
+      if (!query.isFetching && hasMore) {
+        setOffset((prev) => prev + ITEMS_PER_PAGE);
+      }
+    },
+    isLoading: query.isLoading || query.isPlaceholderData,
+    isError: query.isError,
+    refetch: query.refetch,
+    view: "shows" as const,
+  };
+}
+
+/** Browse content for a library — routes to the right endpoint by type. */
+export function useLibraryContent(libraryId: string, sort: SortMode) {
+  const { data: library } = useQuery({
+    queryKey: libraryKeys.detail(libraryId),
+    queryFn: async () => assertOk(await client.libraries.getById.get(libraryId)),
+    enabled: libraryId.length > 0,
+  });
+  const isShows = library?.type === "tv";
+
+  // Don't fire either hook until we know the library type (prevents a
+  // wasted items-query that gets cancelled when library resolves as TV).
+  const resolvedId = library ? libraryId : "";
+  const items = useItemsForLibrary(isShows ? "" : resolvedId, sort);
+  const shows = useShowsForLibrary(isShows ? resolvedId : "", sort);
+
+  if (!isShows) {
+    return {
+      entries: items.items,
+      total: items.total,
+      hasMore: items.hasMore,
+      loadMore: items.loadMore,
+      isLoading: items.isLoading || !library,
+      isError: items.isError,
+      refetch: items.refetch,
+      view: "movies" as const,
+    };
+  }
+  return {
+    entries: shows.entries,
+    total: shows.total,
+    hasMore: shows.hasMore,
+    loadMore: shows.loadMore,
+    isLoading: shows.isLoading || !library,
+    isError: shows.isError,
+    refetch: shows.refetch,
+    view: "shows" as const,
+  };
 }

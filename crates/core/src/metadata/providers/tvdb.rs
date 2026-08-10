@@ -168,6 +168,8 @@ struct TvdbSeason {
     #[serde(default)]
     name: Option<String>,
     number: i64,
+    #[serde(default)]
+    image: Option<String>,
 }
 
 /// Movie detail from `GET /movies/{id}/extended` (extended record).
@@ -181,6 +183,8 @@ struct TvdbMovieExtendedDetail {
     runtime: Option<i32>,
     #[serde(default)]
     image: Option<String>,
+    #[serde(default)]
+    overview: Option<String>,
     #[serde(default)]
     score: Option<f64>,
     #[serde(rename = "contentRatings", default)]
@@ -206,6 +210,8 @@ struct TvdbSeriesExtendedDetail {
     average_runtime: Option<i32>,
     #[serde(default)]
     image: Option<String>,
+    #[serde(default)]
+    overview: Option<String>,
     #[serde(default)]
     score: Option<f64>,
     #[serde(rename = "contentRatings", default)]
@@ -621,7 +627,7 @@ impl MatchProvider for TvdbProvider {
                     year,
                     media_type: ProviderMediaType::Movie,
                     runtime: detail.runtime.map(|r| r as i64),
-                    overview: None,
+                    overview: detail.overview,
                     poster_url: detail.image,
                     provider: "tvdb".to_string(),
                     release_date: None,
@@ -677,6 +683,8 @@ impl MatchProvider for TvdbProvider {
                         episode_count: None,
                         provider_id: Some(s.id.to_string()),
                         name: s.name,
+                        poster_url: s.image,
+                        overview: None,
                     })
                     .collect();
 
@@ -686,7 +694,7 @@ impl MatchProvider for TvdbProvider {
                     year,
                     media_type: ProviderMediaType::Tv,
                     runtime: detail.average_runtime.map(|r| r as i64),
-                    overview: None,
+                    overview: detail.overview,
                     poster_url: detail.image,
                     provider: "tvdb".to_string(),
                     release_date: detail.first_aired,

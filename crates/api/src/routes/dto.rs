@@ -171,6 +171,34 @@ pub struct PaginatedItemsResponse {
     pub limit: i64,
 }
 
+/// Paginated wrapper for show lists.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct PaginatedShowsResponse {
+    pub shows: Vec<ShowResponse>,
+    pub total: i64,
+    pub offset: i64,
+    pub limit: i64,
+}
+
+impl PaginatedShowsResponse {
+    pub fn from_show_list(
+        shows: &[mariner_core::services::ShowWithCount],
+        total: i64,
+        offset: i64,
+        limit: i64,
+    ) -> Self {
+        PaginatedShowsResponse {
+            shows: shows
+                .iter()
+                .map(|s| ShowResponse::from_show(&s.show, s.episode_count))
+                .collect(),
+            total,
+            offset,
+            limit,
+        }
+    }
+}
+
 /// A smart playlist as exposed over the API (MAR-026).
 ///
 /// `rules` is the stored JSON verbatim — the same `[{field, operator, value}]`
@@ -607,6 +635,10 @@ pub struct ShowResponse {
     pub provider_id: Option<String>,
     pub provider: Option<String>,
     pub episode_count: i64,
+    pub poster_url: Option<String>,
+    pub overview: Option<String>,
+    pub year: Option<i64>,
+    pub content_rating: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -618,6 +650,9 @@ pub struct SeasonResponse {
     pub show_id: String,
     pub season_number: i64,
     pub provider_id: Option<String>,
+    pub poster_url: Option<String>,
+    pub overview: Option<String>,
+    pub name: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -654,6 +689,10 @@ impl ShowResponse {
             provider_id: show.provider_id.clone(),
             provider: show.provider.clone(),
             episode_count,
+            poster_url: show.poster_url.clone(),
+            overview: show.overview.clone(),
+            year: show.year,
+            content_rating: show.content_rating.clone(),
             created_at: show.created_at,
             updated_at: show.updated_at,
         }
@@ -668,6 +707,9 @@ impl SeasonResponse {
             show_id: season.show_id.to_string(),
             season_number: season.season_number,
             provider_id: season.provider_id.clone(),
+            poster_url: season.poster_url.clone(),
+            overview: season.overview.clone(),
+            name: season.name.clone(),
             created_at: season.created_at,
             updated_at: season.updated_at,
         }

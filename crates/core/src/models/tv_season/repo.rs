@@ -14,9 +14,11 @@ pub async fn insert(
 ) -> Result<TvSeason, ModelError> {
     let id = SeasonId::new();
     sqlx::query_as::<_, TvSeason>(
-        "INSERT INTO tv_seasons (id, show_id, season_number, provider_id, created_at, updated_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6) \
-             RETURNING id, show_id, season_number, provider_id, created_at, updated_at",
+        "INSERT INTO tv_seasons (id, show_id, season_number, provider_id, \
+             poster_url, overview, name, created_at, updated_at) \
+             VALUES (?1, ?2, ?3, ?4, NULL, NULL, NULL, ?5, ?6) \
+             RETURNING id, show_id, season_number, provider_id, \
+             poster_url, overview, name, created_at, updated_at",
     )
     .bind(id)
     .bind(&new.show_id)
@@ -35,7 +37,8 @@ pub async fn find_by_id(
     id: SeasonId,
 ) -> Result<TvSeason, ModelError> {
     sqlx::query_as::<_, TvSeason>(
-        "SELECT id, show_id, season_number, provider_id, created_at, updated_at \
+        "SELECT id, show_id, season_number, provider_id, \
+             poster_url, overview, name, created_at, updated_at \
              FROM tv_seasons WHERE id = ?1",
     )
     .bind(&id)
@@ -51,7 +54,8 @@ pub async fn find_by_show_id(
     show_id: ShowId,
 ) -> Result<Vec<TvSeason>, ModelError> {
     sqlx::query_as::<_, TvSeason>(
-        "SELECT id, show_id, season_number, provider_id, created_at, updated_at \
+        "SELECT id, show_id, season_number, provider_id, \
+             poster_url, overview, name, created_at, updated_at \
              FROM tv_seasons WHERE show_id = ?1 ORDER BY season_number",
     )
     .bind(show_id)
@@ -67,7 +71,8 @@ pub async fn find_by_show_id_and_season_number(
     season_number: i64,
 ) -> Result<Option<TvSeason>, ModelError> {
     sqlx::query_as::<_, TvSeason>(
-        "SELECT id, show_id, season_number, provider_id, created_at, updated_at \
+        "SELECT id, show_id, season_number, provider_id, \
+             poster_url, overview, name, created_at, updated_at \
              FROM tv_seasons WHERE show_id = ?1 AND season_number = ?2",
     )
     .bind(show_id)
@@ -88,5 +93,29 @@ pub async fn delete(pool: &SqlitePool, id: SeasonId) -> Result<(), ModelError> {
         .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
 
+    Ok(())
+}
+
+/// Update a season's metadata fields (poster, overview, name).
+pub async fn update_metadata(
+    executor: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
+    id: SeasonId,
+    poster_url: Option<&str>,
+    overview: Option<&str>,
+    name: Option<&str>,
+) -> Result<(), ModelError> {
+    let now = crate::util::now_secs()?;
+    sqlx::query(
+        "UPDATE tv_seasons SET poster_url = ?2, overview = ?3, name = ?4, \
+             updated_at = ?5 WHERE id = ?1",
+    )
+    .bind(&id)
+    .bind(poster_url)
+    .bind(overview)
+    .bind(name)
+    .bind(now)
+    .execute(executor)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
     Ok(())
 }

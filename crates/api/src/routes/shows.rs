@@ -5,17 +5,18 @@
 //! paginated and fully enriched through the shared batch path.
 
 use crate::error::ApiError;
-use crate::middleware::AuthUser;
+use crate::middleware::{require_admin, AuthUser};
 use crate::routes::dto::{
     PaginatedItemsResponse, SeasonDetailResponse, SeasonResponse, ShowDetailResponse, ShowResponse,
 };
 use crate::routes::pagination::{clamp_pagination, PaginationParams};
 use axum::extract::{Path, Query, State};
-use axum::routing::get;
+use axum::http::StatusCode;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use mariner_core::domain::{LibraryId, SeasonId, ShowId};
 use mariner_core::parental::ContentRestriction;
-use mariner_core::services::ShowService;
+use mariner_core::services::{EnrichmentService, ShowService};
 use serde::Deserialize;
 
 // Used in #[utoipa::path] — not referenced in non-macro Rust code.
@@ -36,6 +37,7 @@ pub fn router() -> Router<crate::AppState> {
         .route("/api/v1/shows/:id", get(get_show))
         .route("/api/v1/shows/:id/seasons", get(get_show_seasons))
         .route("/api/v1/shows/:id/items", get(get_show_items))
+        .route("/api/v1/shows/:id/enrich", post(enrich_show))
         .route("/api/v1/seasons/:id", get(get_season))
         .route("/api/v1/seasons/:id/items", get(get_season_items))
 }
@@ -232,6 +234,39 @@ pub async fn get_season_items(
         )
         .await?;
     Ok(Json(PaginatedItemsResponse::from_result(result)))
+}
+
+/// Admin-triggered show enrichment — re-fetches provider metadata for a show
+/// and its seasons without checking the deduplication set.
+#[utoipa::path(
+    post,
+    path = "/api/v1/shows/{id}/enrich",
+    params(("id" = String, Path, description = "Show id")),
+    responses(
+        (status = 202, description = "Enrichment queued"),
+        (status = 404, description = "Show not found", body = ErrorBody),
+        (status = 422, description = "Invalid id", body = ErrorBody),
+        (status = 503, description = "Enrichment not configured", body = ErrorBody),
+        (status = 500, description = "Internal server error", body = ErrorBody),
+    ),
+    tag = "shows"
+)]
+pub async fn enrich_show(
+    State(service): State<Option<EnrichmentService>>,
+    auth: AuthUser,
+    Path(id): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    require_admin(&auth)?;
+    let svc = service.ok_or_else(|| {
+        ApiError::ServiceUnavailable("no metadata providers configured".to_owned())
+    })?;
+    let show_id = ShowId::parse_str(&id)?;
+    // Enqueue through the enrichment pool — same worker pool as batch scans.
+    svc.enqueue_show(show_id).await.map_err(|e| {
+        tracing::warn!(error = %e, "failed to enqueue show enrichment");
+        ApiError::Internal("failed to enqueue show enrichment".to_owned())
+    })?;
+    Ok(StatusCode::ACCEPTED)
 }
 
 // ---------------------------------------------------------------------------

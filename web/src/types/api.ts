@@ -989,6 +989,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/libraries/{id}/movies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Paginated items for a movie library. */
+        get: operations["get_movie_library_items"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/libraries/{id}/scan": {
         parameters: {
             query?: never;
@@ -1025,6 +1042,23 @@ export interface paths {
          *     (or inside the enrichment loop). Already-scanned items persist.
          */
         post: operations["cancel_scan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/libraries/{id}/shows": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Paginated shows for a TV library. */
+        get: operations["get_tv_library_shows"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1345,6 +1379,26 @@ export interface paths {
         get: operations["get_show"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/shows/{id}/enrich": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Admin-triggered show enrichment — re-fetches provider metadata for a show
+         *     and its seasons without checking the deduplication set.
+         */
+        post: operations["enrich_show"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1913,6 +1967,16 @@ export interface components {
             /** Format: int64 */
             total: number;
         };
+        /** @description Paginated wrapper for show lists. */
+        PaginatedShowsResponse: {
+            /** Format: int64 */
+            limit: number;
+            /** Format: int64 */
+            offset: number;
+            shows: components["schemas"]["ShowResponse"][];
+            /** Format: int64 */
+            total: number;
+        };
         /** @description A person as exposed over the API — includes credit count for UI badges. */
         PersonResponse: {
             /** Format: int64 */
@@ -2010,6 +2074,9 @@ export interface components {
             /** Format: int64 */
             created_at: number;
             id: string;
+            name?: string | null;
+            overview?: string | null;
+            poster_url?: string | null;
             provider_id?: string | null;
             /** Format: int64 */
             season_number: number;
@@ -2060,17 +2127,22 @@ export interface components {
         };
         /** @description A TV show as exposed over the API — includes episode count for UI badges. */
         ShowResponse: {
+            content_rating?: string | null;
             /** Format: int64 */
             created_at: number;
             /** Format: int64 */
             episode_count: number;
             id: string;
             library_id: string;
+            overview?: string | null;
+            poster_url?: string | null;
             provider?: string | null;
             provider_id?: string | null;
             title: string;
             /** Format: int64 */
             updated_at: number;
+            /** Format: int64 */
+            year?: number | null;
         };
         /** @description Lightweight show reference for embedding in season detail. */
         ShowSummary: {
@@ -5030,7 +5102,7 @@ export interface operations {
                 offset?: number;
                 /** @description Maximum items to return (default: 20, max: 100) */
                 limit?: number;
-                /** @description Sort order: "path" (default) or "added" (newest first) */
+                /** @description Sort order: 'title' (default), 'added' (newest first), or 'year' */
                 sort?: string;
             };
             header?: never;
@@ -5043,6 +5115,63 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description Paginated items with effective metadata */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedItemsResponse"];
+                };
+            };
+            /** @description Library not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Invalid id */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_movie_library_items: {
+        parameters: {
+            query?: {
+                /** @description Sort order: added, title, or year */
+                sort?: string;
+                /** @description Number of items to skip (default: 0) */
+                offset?: number;
+                /** @description Maximum items to return (default: 20, max: 100) */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description Library id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Paginated items */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -5203,6 +5332,63 @@ export interface operations {
             };
             /** @description No scan is running for this library */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_tv_library_shows: {
+        parameters: {
+            query?: {
+                /** @description Sort order: added, title, or year */
+                sort?: string;
+                /** @description Number of items to skip (default: 0) */
+                offset?: number;
+                /** @description Maximum items to return (default: 20, max: 100) */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description Library id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Paginated shows with episode counts */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedShowsResponse"];
+                };
+            };
+            /** @description Library not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Invalid id */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -5962,6 +6148,63 @@ export interface operations {
             };
             /** @description Internal server error */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    enrich_show: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Show id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Enrichment queued */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Show not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Invalid id */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Enrichment not configured */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
