@@ -6,7 +6,9 @@
 //! listings through the same batch path as every other item-returning surface.
 
 use crate::domain::{LibraryId, SeasonId, ShowId};
-use crate::models::media_item::{self, FindBySeasonIdPaginated, FindByShowIdPaginated};
+use crate::models::media_item::{
+    self, FindBySeasonIdPaginated, FindByShowIdPaginated, LibraryItemSort,
+};
 use crate::models::tv_season::{self, TvSeason};
 use crate::models::tv_show::{self, TvShow};
 use crate::parental::ContentRestriction;
@@ -66,6 +68,32 @@ impl ShowService {
                 show,
             })
             .collect())
+    }
+
+    /// List shows for a library, paginated and sorted, each with its episode count.
+    pub async fn list_shows_paginated(
+        &self,
+        library_id: LibraryId,
+        sort: LibraryItemSort,
+        offset: i64,
+        limit: i64,
+    ) -> Result<(Vec<ShowWithCount>, i64), ServiceError> {
+        let (shows, total) =
+            tv_show::find_by_library_id_paginated(&self.pool, library_id, sort, offset, limit)
+                .await?;
+        let ids: Vec<ShowId> = shows.iter().map(|s| s.id.clone()).collect();
+        let counts = media_item::counts_by_show_ids(&self.pool, &ids).await?;
+
+        Ok((
+            shows
+                .into_iter()
+                .map(|show| ShowWithCount {
+                    episode_count: counts.get(&show.id).copied().unwrap_or(0),
+                    show,
+                })
+                .collect(),
+            total,
+        ))
     }
 
     /// Fetch a show with its seasons (ordered by season number) and episode

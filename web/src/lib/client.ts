@@ -177,6 +177,10 @@ export const client = {
       post: (body: components["schemas"]["CreateLibraryRequest"]) =>
         api.POST("/api/v1/libraries", { body }),
     },
+    movies: {
+      get: (id: string, query: paths["/api/v1/libraries/{id}/movies"]["get"]["parameters"]["query"]) =>
+        api.GET("/api/v1/libraries/{id}/movies", { params: { path: { id }, query } }),
+    },
     scan: {
       post: (id: string) =>
         api.POST("/api/v1/libraries/{id}/scan", { params: { path: { id } } }),
@@ -184,6 +188,10 @@ export const client = {
         post: (id: string) =>
           api.POST("/api/v1/libraries/{id}/scan/cancel", { params: { path: { id } } }),
       },
+    },
+    shows: {
+      get: (id: string, query: paths["/api/v1/libraries/{id}/shows"]["get"]["parameters"]["query"]) =>
+        api.GET("/api/v1/libraries/{id}/shows", { params: { path: { id }, query } }),
     },
     trickplay_status: {
       get: (id: string) =>
@@ -303,6 +311,10 @@ export const client = {
     },
   },
   shows: {
+    enrich: {
+      post: (id: string) =>
+        api.POST("/api/v1/shows/{id}/enrich", { params: { path: { id } } }),
+    },
     getById: {
       get: (id: string) =>
         api.GET("/api/v1/shows/{id}", { params: { path: { id } } }),

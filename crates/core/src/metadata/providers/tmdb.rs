@@ -241,6 +241,10 @@ struct TmdbSeason {
     id: i64,
     #[serde(default)]
     name: Option<String>,
+    #[serde(default)]
+    poster_path: Option<String>,
+    #[serde(default)]
+    overview: Option<String>,
 }
 
 /// TMDb error response body.
@@ -719,6 +723,8 @@ impl MatchProvider for TmdbProvider {
                         episode_count: s.episode_count,
                         provider_id: Some(s.id.to_string()),
                         name: s.name,
+                        poster_url: Self::poster_url(s.poster_path.as_deref()),
+                        overview: s.overview,
                     })
                     .collect();
 

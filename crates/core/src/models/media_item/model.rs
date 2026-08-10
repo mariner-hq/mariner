@@ -213,16 +213,16 @@ pub struct ScanPreload {
     pub missing_since: Option<i64>,
 }
 
-/// Sort order for paginated library item listings (MAR-101 adds `Added` for
-/// the home screen's "Recently added" row; `Path` remains the default so the
-/// existing browse surface is unchanged).
+/// Sort order for paginated library item listings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum LibraryItemSort {
-    /// By filesystem path (stable, deterministic — the pre-existing default).
+    /// By title alphabetically — `ORDER BY title ASC NULLS LAST, id`.
     #[default]
-    Path,
+    Title,
     /// By insert recency (newest first) — `ORDER BY created_at DESC, id DESC`.
     Added,
+    /// By release year descending — `ORDER BY year DESC NULLS LAST, id`.
+    Year,
 }
 
 /// Parameters for paginated media item queries.

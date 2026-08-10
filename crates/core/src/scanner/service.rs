@@ -15,9 +15,10 @@
 //! context; the async I/O there is purely sequential (single bench thread) and
 //! does not contend with other tasks.
 
-use crate::domain::{ItemId, LibraryId};
+use crate::domain::{ItemId, LibraryId, SeasonId, ShowId};
 use crate::events::{EventBus, LibraryScanned, ScanWalkProgress};
-use crate::models::{Library, NewMediaItem, ScanPreload};
+use crate::filename_parser;
+use crate::models::{tv_season, tv_show, Library, LibraryType, NewMediaItem, ScanPreload};
 use crate::scanner::walker;
 use sqlx::SqlitePool;
 use std::collections::{HashMap, HashSet};
@@ -26,8 +27,6 @@ use thiserror::Error;
 
 #[cfg(test)]
 use crate::events::{DomainEvent, EventSubscriber};
-#[cfg(test)]
-use crate::models::LibraryType;
 #[cfg(test)]
 use async_trait::async_trait;
 #[cfg(test)]
@@ -98,6 +97,11 @@ fn now_secs() -> Result<i64, ScanError> {
         .map_err(|e| ScanError::DatabaseError(format!("system clock error: {e}")))
 }
 
+/// Normalize a show title for case-insensitive dedup.
+fn normalize_name(s: &str) -> String {
+    s.trim().to_lowercase()
+}
+
 // ---------------------------------------------------------------------------
 // Preload
 // ---------------------------------------------------------------------------
@@ -150,6 +154,117 @@ impl ScannerService {
     /// Create a scanner that publishes domain events to the given bus.
     pub fn with_event_bus(pool: SqlitePool, events: EventBus) -> Self {
         Self { pool, events }
+    }
+
+    /// Parse TV filenames from scanned files and scaffold `tv_shows` and
+    /// `tv_seasons` rows. Returns a map of (show_title, season_number) →
+    /// `SeasonId` so items can carry their `season_id` at insert time.
+    async fn scaffold_tv_hierarchy(
+        &self,
+        library_id: LibraryId,
+        scanned_files: &[crate::scanner::walker::ScannedFile],
+    ) -> Result<HashMap<(String, i64), SeasonId>, ScanError> {
+        // Collect unique (normalized_title, season_num, original_title) triples.
+        // The normalized form is used for dedup; the original case is stored
+        // so provider search and UI display use proper-cased names.
+        let mut seen: HashSet<(String, i64)> = HashSet::new();
+        let mut entries: Vec<(String, i64, String)> = Vec::new();
+        for sf in scanned_files {
+            if let Some(parsed) =
+                filename_parser::parse_filename(Path::new(&sf.db_path), &LibraryType::Tv)
+            {
+                if let Some(season_num) = parsed.season {
+                    let key = (normalize_name(&parsed.title), season_num);
+                    if seen.insert(key.clone()) {
+                        entries.push((key.0, season_num, parsed.title.clone()));
+                    }
+                }
+            }
+        }
+
+        if entries.is_empty() {
+            return Ok(HashMap::new());
+        }
+
+        let mut map: HashMap<(String, i64), SeasonId> = HashMap::new();
+        let now = now_secs()?;
+
+        // Create shows and seasons in one transaction.
+        let mut tx = self
+            .pool
+            .begin()
+            .await
+            .map_err(|e| ScanError::DatabaseError(format!("begin tx: {e}")))?;
+
+        // Track created shows to avoid duplicate inserts for the same title.
+        let mut created_shows: HashMap<String, ShowId> = HashMap::new();
+
+        for (normalized_title, season_num, original_title) in &entries {
+            // Upsert show — look up by normalized title (case-insensitive query),
+            // store original-case title in the DB.
+            let show_id = if let Some(id) = created_shows.get(normalized_title) {
+                id.clone()
+            } else if let Some(existing) =
+                tv_show::find_by_title_and_library(&mut *tx, normalized_title, library_id.clone())
+                    .await
+                    .map_err(|e| ScanError::DatabaseError(e.to_string()))?
+            {
+                let id = existing.id;
+                created_shows.insert(normalized_title.clone(), id.clone());
+                id
+            } else {
+                let show = tv_show::insert(
+                    &mut *tx,
+                    &tv_show::NewTvShow {
+                        library_id: library_id.clone(),
+                        title: original_title.clone(),
+                        provider_id: None,
+                        provider: None,
+                        created_at: now,
+                        updated_at: now,
+                    },
+                )
+                .await
+                .map_err(|e| ScanError::DatabaseError(e.to_string()))?;
+                let id = show.id;
+                created_shows.insert(normalized_title.clone(), id.clone());
+                id
+            };
+
+            // Upsert season.
+            let existing_season = tv_season::find_by_show_id_and_season_number(
+                &mut *tx,
+                show_id.clone(),
+                *season_num,
+            )
+            .await
+            .map_err(|e| ScanError::DatabaseError(e.to_string()))?;
+
+            let sid = if let Some(s) = existing_season {
+                s.id
+            } else {
+                let season = tv_season::insert(
+                    &mut *tx,
+                    &tv_season::NewTvSeason {
+                        show_id,
+                        season_number: *season_num,
+                        provider_id: None,
+                        created_at: now,
+                        updated_at: now,
+                    },
+                )
+                .await
+                .map_err(|e| ScanError::DatabaseError(e.to_string()))?;
+                season.id
+            };
+            map.insert((normalized_title.clone(), *season_num), sid);
+        }
+
+        tx.commit()
+            .await
+            .map_err(|e| ScanError::DatabaseError(format!("commit tx: {e}")))?;
+
+        Ok(map)
     }
 
     /// Scan a library's root path, inserting new files and detecting changes.
@@ -257,6 +372,17 @@ impl ScannerService {
         })
         .await;
 
+        // ── Phase 1.5: TV hierarchy — scaffold shows & seasons from filenames ──
+
+        // Map of (show_title, season_number) → SeasonId, built by parsing
+        // filenames before the batch insert so items can carry season_id.
+        let tv_seasons: HashMap<(String, i64), SeasonId> = if library.r#type == LibraryType::Tv {
+            self.scaffold_tv_hierarchy(library.id.clone(), &scanned_files)
+                .await?
+        } else {
+            HashMap::new()
+        };
+
         // ── Phase 2: batch-process collected files against DB state ──────────
 
         let now = now_secs()?;
@@ -278,14 +404,26 @@ impl ScannerService {
                 }
             } else {
                 // New file.
+                let (season_id, episode_number) = if library.r#type == LibraryType::Tv {
+                    filename_parser::parse_filename(Path::new(&sf.db_path), &LibraryType::Tv)
+                        .and_then(|parsed| {
+                            let key = (normalize_name(&parsed.title), parsed.season?);
+                            tv_seasons
+                                .get(&key)
+                                .map(|sid| (Some(sid.clone()), parsed.episodes.first().copied()))
+                        })
+                        .unwrap_or((None, None))
+                } else {
+                    (None, None)
+                };
                 to_insert.push(
                     NewMediaItem::builder()
                         .library_id(library.id.clone())
                         .path(sf.db_path.clone())
                         .size(sf.size)
                         .mtime(sf.mtime)
-                        .season_id(None)
-                        .episode_number(None)
+                        .season_id(season_id)
+                        .episode_number(episode_number)
                         .album_id(None)
                         .track_number(None)
                         .created_at(now)
@@ -1058,5 +1196,264 @@ mod tests {
         );
         assert_eq!(report.files_inserted, 1);
         assert_no_issues(&report);
+    }
+
+    // ------------------------------------------------------------------
+    // TV hierarchy scaffold (Phase 1.5)
+    // ------------------------------------------------------------------
+
+    #[tokio::test]
+    async fn tv_scan_scaffolds_show_and_season() {
+        let pool = test_support::test_pool().await;
+        let lib = create_library(&pool, "TV", LibraryType::Tv).await;
+        let dir = TempDir::new().expect("create temp dir");
+
+        // Create a realistic TV structure: /tv/Vikings/s01/E01.mkv
+        let show_dir = dir.path().join("Vikings");
+        let season_dir = show_dir.join("s01");
+        fs::create_dir_all(&season_dir).expect("create dirs");
+        touch(&season_dir.join("E01.mkv"));
+
+        let report = ScannerService::new(pool.clone())
+            .scan_library(&lib, dir.path())
+            .await
+            .expect("scan should succeed");
+
+        assert_eq!(report.files_inserted, 1);
+
+        // Verify the show was created with original-case title.
+        let shows = crate::models::tv_show::find_by_library_id(&pool, lib.id.clone())
+            .await
+            .expect("find shows");
+        assert_eq!(shows.len(), 1, "one show created");
+        assert_eq!(shows[0].title, "Vikings", "title stored original-case");
+
+        // Verify the season was created.
+        let seasons = crate::models::tv_season::find_by_show_id(&pool, shows[0].id.clone())
+            .await
+            .expect("find seasons");
+        assert_eq!(seasons.len(), 1, "one season created");
+        assert_eq!(seasons[0].season_number, 1);
+
+        // Verify the media item is linked to the season.
+        let items = crate::models::media_item::find_by_library_id_paginated(
+            &pool,
+            &crate::models::media_item::FindPaginated {
+                library_id: lib.id,
+                offset: 0,
+                limit: 10,
+                sort: Default::default(),
+            },
+            None,
+        )
+        .await
+        .expect("find items");
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].season_id, Some(seasons[0].id.clone()));
+    }
+
+    #[tokio::test]
+    async fn tv_scan_deduplicates_show_across_seasons() {
+        let pool = test_support::test_pool().await;
+        let lib = create_library(&pool, "TV", LibraryType::Tv).await;
+        let dir = TempDir::new().expect("create temp dir");
+
+        // Two seasons of the same show.
+        let show_dir = dir.path().join("Vikings");
+        fs::create_dir_all(show_dir.join("s01")).expect("create s01");
+        fs::create_dir_all(show_dir.join("s02")).expect("create s02");
+        touch(&show_dir.join("s01").join("E01.mkv"));
+        touch(&show_dir.join("s02").join("E01.mkv"));
+
+        let report = ScannerService::new(pool.clone())
+            .scan_library(&lib, dir.path())
+            .await
+            .expect("scan should succeed");
+
+        assert_eq!(report.files_inserted, 2);
+
+        let shows = crate::models::tv_show::find_by_library_id(&pool, lib.id)
+            .await
+            .expect("find shows");
+        assert_eq!(shows.len(), 1, "only one show row");
+
+        let seasons = crate::models::tv_season::find_by_show_id(&pool, shows[0].id.clone())
+            .await
+            .expect("find seasons");
+        assert_eq!(seasons.len(), 2, "two seasons");
+        let nums: Vec<i64> = seasons.iter().map(|s| s.season_number).collect();
+        assert!(nums.contains(&1));
+        assert!(nums.contains(&2));
+    }
+
+    // ------------------------------------------------------------------
+    // Library items sort order (Title / Year)
+    // ------------------------------------------------------------------
+
+    #[tokio::test]
+    async fn library_items_sort_by_title() {
+        let pool = test_support::test_pool().await;
+        let lib = create_library(&pool, "Movies", LibraryType::Movie).await;
+        let dir = TempDir::new().expect("create temp dir");
+
+        // Create files that will get metadata titles in reverse order.
+        touch(&dir.path().join("Zulu (2020).mkv"));
+        touch(&dir.path().join("Alpha (2020).mkv"));
+        touch(&dir.path().join("Mike (2020).mkv"));
+
+        // Scan to create items.
+        let report = ScannerService::new(pool.clone())
+            .scan_library(&lib, dir.path())
+            .await
+            .expect("scan");
+        assert_eq!(report.files_inserted, 3);
+
+        // Give each item metadata with its title.
+        let items = crate::models::media_item::find_by_library_id_paginated(
+            &pool,
+            &crate::models::media_item::FindPaginated {
+                library_id: lib.id.clone(),
+                offset: 0,
+                limit: 10,
+                sort: Default::default(),
+            },
+            None,
+        )
+        .await
+        .expect("find items");
+
+        let titles = ["Zulu", "Alpha", "Mike"];
+        for (item, title) in items.iter().zip(titles.iter()) {
+            let now = crate::util::now_secs().expect("now");
+            crate::models::media_metadata::insert(
+                &pool,
+                &crate::models::NewMediaMetadata::builder()
+                    .media_item_id(item.id.clone())
+                    .title(title.to_string())
+                    .year(Some(2020))
+                    .runtime(None)
+                    .overview(None)
+                    .poster_url(None)
+                    .provider_id(None)
+                    .provider(None)
+                    .release_date(None)
+                    .vote_average(None)
+                    .vote_count(None)
+                    .created_at(now)
+                    .updated_at(now)
+                    .build()
+                    .expect("valid metadata"),
+            )
+            .await
+            .expect("insert metadata");
+        }
+
+        // Query sorted by title.
+        let sorted = crate::models::media_item::find_by_library_id_paginated(
+            &pool,
+            &crate::models::media_item::FindPaginated {
+                library_id: lib.id,
+                offset: 0,
+                limit: 10,
+                sort: crate::models::media_item::LibraryItemSort::Title,
+            },
+            None,
+        )
+        .await
+        .expect("find sorted");
+
+        assert_eq!(sorted.len(), 3);
+        // Verify alphabetical order by looking up metadata for each item.
+        let mut sorted_titles: Vec<String> = Vec::new();
+        for item in &sorted {
+            let meta = crate::models::media_metadata::find_by_media_item_id(&pool, item.id.clone())
+                .await
+                .expect("find metadata");
+            sorted_titles.push(meta.title);
+        }
+        assert_eq!(sorted_titles, vec!["Alpha", "Mike", "Zulu"]);
+    }
+
+    #[tokio::test]
+    async fn library_items_sort_by_year() {
+        let pool = test_support::test_pool().await;
+        let lib = create_library(&pool, "Movies", LibraryType::Movie).await;
+        let dir = TempDir::new().expect("create temp dir");
+
+        touch(&dir.path().join("Old (1999).mkv"));
+        touch(&dir.path().join("New (2020).mkv"));
+        touch(&dir.path().join("NoYear.mkv"));
+
+        let report = ScannerService::new(pool.clone())
+            .scan_library(&lib, dir.path())
+            .await
+            .expect("scan");
+        assert_eq!(report.files_inserted, 3);
+
+        let items = crate::models::media_item::find_by_library_id_paginated(
+            &pool,
+            &crate::models::media_item::FindPaginated {
+                library_id: lib.id.clone(),
+                offset: 0,
+                limit: 10,
+                sort: Default::default(),
+            },
+            None,
+        )
+        .await
+        .expect("find items");
+
+        let years = [Some(1999i64), Some(2020i64), None];
+        for (item, year) in items.iter().zip(years.iter()) {
+            let now = crate::util::now_secs().expect("now");
+            crate::models::media_metadata::insert(
+                &pool,
+                &crate::models::NewMediaMetadata::builder()
+                    .media_item_id(item.id.clone())
+                    .title(item.path.clone())
+                    .year(*year)
+                    .runtime(None)
+                    .overview(None)
+                    .poster_url(None)
+                    .provider_id(None)
+                    .provider(None)
+                    .release_date(None)
+                    .vote_average(None)
+                    .vote_count(None)
+                    .created_at(now)
+                    .updated_at(now)
+                    .build()
+                    .expect("valid metadata"),
+            )
+            .await
+            .expect("insert metadata");
+        }
+
+        let sorted = crate::models::media_item::find_by_library_id_paginated(
+            &pool,
+            &crate::models::media_item::FindPaginated {
+                library_id: lib.id,
+                offset: 0,
+                limit: 10,
+                sort: crate::models::media_item::LibraryItemSort::Year,
+            },
+            None,
+        )
+        .await
+        .expect("find sorted");
+
+        assert_eq!(sorted.len(), 3);
+        let mut sorted_years: Vec<Option<i64>> = Vec::new();
+        for item in &sorted {
+            let meta = crate::models::media_metadata::find_by_media_item_id(&pool, item.id.clone())
+                .await
+                .expect("find metadata");
+            sorted_years.push(meta.year);
+        }
+        assert_eq!(
+            sorted_years,
+            vec![Some(2020), Some(1999), None],
+            "newest first, nulls last"
+        );
     }
 }

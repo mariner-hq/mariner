@@ -206,6 +206,10 @@ pub struct ProviderSeason {
     pub provider_id: Option<String>,
     /// Season name, if the provider supplies one (e.g. "The Final Season").
     pub name: Option<String>,
+    /// Season poster image URL, if the provider supplies one.
+    pub poster_url: Option<String>,
+    /// Season overview / synopsis, if the provider supplies one.
+    pub overview: Option<String>,
 }
 
 /// A music artist credit from a provider (e.g. MusicBrainz artist-credits).
@@ -318,6 +322,8 @@ mod tests {
             episode_count: None,
             provider_id: None,
             name: None,
+            poster_url: None,
+            overview: None,
         };
         assert_eq!(s.season_number, 1);
         assert_eq!(s.episode_count, None);

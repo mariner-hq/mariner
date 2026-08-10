@@ -8,7 +8,7 @@
 //! This is the central use case of MAR-024, wired as a distinct operation
 //! (not auto-chained to scanning per the task's design decision).
 
-use crate::domain::{GenreId, ItemId, LibraryId, PersonId};
+use crate::domain::{GenreId, ItemId, LibraryId, PersonId, ShowId};
 use crate::events::{BulkEnrichmentProgress, EventBus, ItemMetadataUpdated};
 use crate::filename_parser::{self, ParsedFilename};
 use crate::metadata::gateway::Gateway;
@@ -189,18 +189,30 @@ impl EnrichmentQueue {
 // Background worker pool
 // ---------------------------------------------------------------------------
 
-/// A task for one item to the enrichment pool.
+/// A task for the enrichment pool — either an item or a TV show.
 #[derive(Debug, Clone)]
-pub struct EnrichmentTask {
-    pub item_id: ItemId,
-    pub library_id: LibraryId,
-    pub path: String,
-    pub mtime: i64,
-    /// Scan generation — set by [`EnrichmentWorkerPool::enqueue`].
-    /// Workers discard tasks whose generation doesn't match the pool's
-    /// current generation, preventing duplicate processing when a new
-    /// scan starts while items from the previous scan are still queued.
-    pub generation: u64,
+pub enum EnrichmentTask {
+    /// Enrich a single media item (movie, episode, track, …).
+    Item {
+        item_id: ItemId,
+        library_id: LibraryId,
+        path: String,
+        mtime: i64,
+        /// Scan generation — set by [`EnrichmentWorkerPool::enqueue`].
+        /// Workers discard item tasks whose generation doesn't match the
+        /// pool's current generation, preventing duplicate processing when
+        /// a new scan starts while items from the previous scan are still
+        /// queued.
+        generation: u64,
+    },
+    /// Enrich a TV show (poster, overview, year) and its seasons (name).
+    /// Not subject to scan-generation gating — always processed once
+    /// enqueued (show enrichment has its own idempotency via the early-exit
+    /// in [`EnrichmentService::enrich_show`]).
+    Show {
+        show_id: ShowId,
+        library_id: LibraryId,
+    },
 }
 
 /// Background worker pool for metadata enrichment.
@@ -218,19 +230,39 @@ pub struct EnrichmentWorkerPool {
 
 impl EnrichmentWorkerPool {
     /// Enqueue a batch of enrichment tasks. Non-blocking — returns immediately.
-    /// Stamps each task with the pool's current scan generation so workers
-    /// discard stale tasks when a new scan starts mid-processing.
+    /// Stamps each [`EnrichmentTask::Item`] with the pool's current scan
+    /// generation so workers discard stale item tasks when a new scan starts
+    /// mid-processing. Show tasks are never generation-gated.
     pub fn enqueue(&self, tasks: Vec<EnrichmentTask>) {
         if tasks.is_empty() {
             return;
         }
-        let lid = tasks[0].library_id.clone();
+        let lid = match &tasks[0] {
+            EnrichmentTask::Item { library_id, .. } | EnrichmentTask::Show { library_id, .. } => {
+                library_id.clone()
+            }
+        };
         let c = enrichment_counters_for(&self.counters, &lid);
         let gen = c.generation.load(Ordering::Relaxed);
         let count = tasks.len() as u64;
         c.enqueued_total.fetch_add(count, Ordering::Relaxed);
-        for (i, mut task) in tasks.into_iter().enumerate() {
-            task.generation = gen;
+        for (i, task) in tasks.into_iter().enumerate() {
+            let task = match task {
+                EnrichmentTask::Item {
+                    item_id,
+                    library_id,
+                    path,
+                    mtime,
+                    ..
+                } => EnrichmentTask::Item {
+                    item_id,
+                    library_id,
+                    path,
+                    mtime,
+                    generation: gen,
+                },
+                show @ EnrichmentTask::Show { .. } => show,
+            };
             if self.tx.send(task).is_err() {
                 tracing::warn!(
                     "enrichment pool channel closed — {} of {} tasks could not be enqueued",
@@ -271,6 +303,10 @@ pub struct EnrichmentService {
     per_item_timeout: Duration,
     /// Maximum concurrent enrichment operations for the worker pool.
     pub max_concurrent: usize,
+    /// Sender into the enrichment pool — populated by [`spawn_pool`].
+    /// API handlers use this to enqueue on-demand show enrichment
+    /// through the same worker pool as batch scans.
+    pool_tx: Arc<Mutex<Option<mpsc::UnboundedSender<EnrichmentTask>>>>,
 }
 
 impl EnrichmentService {
@@ -284,6 +320,7 @@ impl EnrichmentService {
             events,
             per_item_timeout: Duration::from_secs(120),
             max_concurrent: 1,
+            pool_tx: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -307,11 +344,28 @@ impl EnrichmentService {
     /// metadata (provider search + fetch + DB write). Publishes
     /// [`BulkEnrichmentProgress`] events for SSE every 10 items.
     ///
-    /// Consumes `self` — the caller should clone the service first if it
-    /// needs a handle for API-triggered enrichment.
-    pub fn spawn_pool(self) -> EnrichmentWorkerPool {
+    /// Spawn background workers that process tasks from the pool's internal
+    /// channel. Returns a handle the orchestrator uses to enqueue batches.
+    ///
+    /// Stores a clone of the sender on `self` so API handlers can enqueue
+    /// on-demand show enrichment through the same pool.
+    pub fn spawn_pool(&self) -> EnrichmentWorkerPool {
+        {
+            let tx_guard = self.pool_tx.lock().unwrap_or_else(|e| e.into_inner());
+            assert!(
+                tx_guard.is_none(),
+                "spawn_pool called twice on the same EnrichmentService — \
+                 each service clone produces exactly one pool; \
+                 clone the service first if you need a second pool"
+            );
+        }
+
         let (tx, rx) = mpsc::unbounded_channel::<EnrichmentTask>();
         let rx = Arc::new(tokio::sync::Mutex::new(rx));
+
+        // Store a clone so `enqueue_show` (and the admin endpoint) can send
+        // show tasks through the same channel.
+        *self.pool_tx.lock().unwrap_or_else(|e| e.into_inner()) = Some(tx.clone());
 
         let counters: Arc<Mutex<HashMap<LibraryId, Arc<EnrichmentCounters>>>> =
             Arc::new(Mutex::new(HashMap::new()));
@@ -344,10 +398,25 @@ impl EnrichmentService {
                         None => break,
                     };
 
-                    let c = enrichment_counters_for(&counters, &task.library_id);
-                    let cur_gen = c.generation.load(Ordering::Relaxed);
-                    if task.generation != cur_gen {
-                        continue;
+                    let (lid, generation) = match &task {
+                        EnrichmentTask::Item {
+                            library_id,
+                            generation,
+                            ..
+                        } => (library_id.clone(), *generation),
+                        EnrichmentTask::Show { library_id, .. } => (library_id.clone(), 0),
+                    };
+
+                    // Item tasks are generation-gated to discard stale
+                    // tasks from a previous scan. Show tasks are never
+                    // gated — they have their own idempotency via the
+                    // early-exit in `enrich_show`.
+                    if matches!(task, EnrichmentTask::Item { .. }) {
+                        let c = enrichment_counters_for(&counters, &lid);
+                        let cur_gen = c.generation.load(Ordering::Relaxed);
+                        if generation != cur_gen {
+                            continue;
+                        }
                     }
 
                     let _permit = match sem.acquire().await {
@@ -358,30 +427,51 @@ impl EnrichmentService {
                     let svc = svc.clone();
                     let events = events.clone();
                     let counters = Arc::clone(&counters);
-                    let lid = task.library_id.clone();
+                    let lid2 = lid.clone();
 
                     let outcome = std::panic::AssertUnwindSafe(async {
-                        let enrich_result = tokio::time::timeout(
-                            svc.per_item_timeout,
-                            svc.enrich_item(task.item_id.clone(), None),
-                        )
-                        .await;
+                        match &task {
+                            EnrichmentTask::Item { item_id, path, .. } => {
+                                let enrich_result = tokio::time::timeout(
+                                    svc.per_item_timeout,
+                                    svc.enrich_item(item_id.clone(), None),
+                                )
+                                .await;
 
-                        let c = enrichment_counters_for(&counters, &lid);
+                                let c = enrichment_counters_for(&counters, &lid2);
 
-                        match enrich_result {
-                            Ok(Ok(())) => {
-                                c.enriched.fetch_add(1, Ordering::Relaxed);
+                                match enrich_result {
+                                    Ok(Ok(())) => {
+                                        c.enriched.fetch_add(1, Ordering::Relaxed);
+                                    }
+                                    Ok(Err(_)) | Err(_) => {
+                                        c.failed.fetch_add(1, Ordering::Relaxed);
+                                        c.failed_paths
+                                            .lock()
+                                            .unwrap_or_else(|e| e.into_inner())
+                                            .push(path.clone());
+                                    }
+                                }
                             }
-                            Ok(Err(_)) | Err(_) => {
-                                c.failed.fetch_add(1, Ordering::Relaxed);
-                                c.failed_paths
-                                    .lock()
-                                    .unwrap_or_else(|e| e.into_inner())
-                                    .push(task.path.clone());
+                            EnrichmentTask::Show { show_id, .. } => {
+                                let c = enrichment_counters_for(&counters, &lid2);
+                                match svc.enrich_show(show_id.clone()).await {
+                                    Ok(()) => {
+                                        c.enriched.fetch_add(1, Ordering::Relaxed);
+                                    }
+                                    Err(e) => {
+                                        c.failed.fetch_add(1, Ordering::Relaxed);
+                                        tracing::warn!(
+                                            show_id = %show_id,
+                                            error = %e,
+                                            "show enrichment failed"
+                                        );
+                                    }
+                                }
                             }
                         }
 
+                        let c = enrichment_counters_for(&counters, &lid2);
                         let prev = c.total_processed.fetch_add(1, Ordering::Relaxed);
                         let tp = prev + 1;
                         let total = c.enqueued_total.load(Ordering::Relaxed);
@@ -395,7 +485,7 @@ impl EnrichmentService {
                                 .clone();
                             events
                                 .publish(&BulkEnrichmentProgress {
-                                    library_id: lid.clone(),
+                                    library_id: lid2.clone(),
                                     done: tp,
                                     total,
                                     enriched: c.enriched.load(Ordering::Relaxed),
@@ -418,18 +508,65 @@ impl EnrichmentService {
                             .map(|s| s.to_string())
                             .or_else(|| panic.downcast_ref::<String>().cloned())
                             .unwrap_or_else(|| "unknown panic".to_owned());
-                        tracing::error!(
-                            item_id = %task.item_id,
-                            path = %task.path,
-                            panic = %msg,
-                            "enrichment pool worker: task panicked — continuing"
-                        );
+                        match &task {
+                            EnrichmentTask::Item { item_id, path, .. } => {
+                                tracing::error!(
+                                    item_id = %item_id,
+                                    path = %path,
+                                    panic = %msg,
+                                    "enrichment pool worker: task panicked — continuing"
+                                );
+                            }
+                            EnrichmentTask::Show { show_id, .. } => {
+                                tracing::error!(
+                                    show_id = %show_id,
+                                    panic = %msg,
+                                    "enrichment pool worker: show task panicked — continuing"
+                                );
+                            }
+                        }
                     }
                 }
             });
         }
 
         EnrichmentWorkerPool { tx, counters }
+    }
+
+    /// Enqueue a show for enrichment through the worker pool.
+    ///
+    /// Looks up the show's library to stamp the correct enqueued-total
+    /// counter, then sends a [`EnrichmentTask::Show`] through the pool
+    /// channel. Returns immediately — the actual enrichment runs
+    /// asynchronously in a background worker. Used by the
+    /// `POST /shows/{id}/enrich` admin endpoint.
+    pub async fn enqueue_show(&self, show_id: ShowId) -> Result<(), EnrichmentError> {
+        let tx = self
+            .pool_tx
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+            .ok_or_else(|| {
+                EnrichmentError::Provider(ProviderError::ProviderFailure(
+                    "enrichment pool not spawned — call spawn_pool first".into(),
+                ))
+            })?;
+
+        let show = tv_show::find_by_id(&self.pool, show_id).await?;
+        let library_id = show.library_id;
+
+        let task = EnrichmentTask::Show {
+            show_id: show.id,
+            library_id,
+        };
+
+        tx.send(task).map_err(|_| {
+            EnrichmentError::Provider(ProviderError::ProviderFailure(
+                "enrichment pool channel closed".into(),
+            ))
+        })?;
+
+        Ok(())
     }
 
     /// Enrich a single media item by its ID.
@@ -492,7 +629,7 @@ impl EnrichmentService {
         self.write_linked_tables_in_tx(
             &mut tx,
             item_id.clone(),
-            library_id,
+            library_id.clone(),
             &provider_metadata,
             &parsed,
             &library_type,
@@ -511,6 +648,90 @@ impl EnrichmentService {
                 provider: provider_metadata.provider.clone(),
             })
             .await;
+
+        Ok(())
+    }
+
+    /// Enrich a show with metadata from the provider.
+    ///
+    /// Searches providers using the show's title, then populates poster_url,
+    /// overview, year, content_rating on the show and name on each season.
+    ///
+    /// Idempotent: returns immediately if the show already has poster
+    /// metadata and all seasons have names (avoids redundant provider calls
+    /// on re-scans).
+    pub async fn enrich_show(&self, show_id: ShowId) -> Result<(), EnrichmentError> {
+        let show = tv_show::find_by_id(&self.pool, show_id.clone()).await?;
+
+        // Early-exit: if the show already has poster metadata AND every
+        // season has a name, there's nothing to do.
+        if show.poster_url.is_some() {
+            let seasons = tv_season::find_by_show_id(&self.pool, show.id.clone()).await?;
+            if seasons.iter().all(|s| s.name.is_some()) {
+                return Ok(());
+            }
+        }
+
+        // Search providers for show-level metadata.
+        let parsed = ParsedFilename {
+            title: show.title.clone(),
+            year: show.year,
+            season: None,
+            episodes: vec![],
+            album_hint: None,
+            artist_hint: None,
+            track_number: None,
+        };
+
+        let (metadata, _needs_review) = self
+            .gateway
+            .resolve(&parsed, &LibraryType::Tv)
+            .await
+            .map_err(EnrichmentError::Gateway)?;
+
+        let mut tx =
+            self.pool.begin().await.map_err(|e| {
+                EnrichmentError::Repository(ModelError::DatabaseError(e.to_string()))
+            })?;
+
+        // Update show metadata.
+        tv_show::update_metadata(
+            &mut *tx,
+            show.id.clone(),
+            &tv_show::ShowMetadataUpdate {
+                provider_id: Some(metadata.provider_id.as_str()),
+                provider: Some(metadata.provider.as_str()),
+                poster_url: metadata.poster_url.as_deref(),
+                overview: metadata.overview.as_deref(),
+                year: metadata.year,
+                content_rating: metadata.content_rating.as_deref(),
+            },
+        )
+        .await?;
+
+        // Update season metadata from provider season list.
+        for s in &metadata.seasons {
+            if let Some(season) = tv_season::find_by_show_id_and_season_number(
+                &mut *tx,
+                show.id.clone(),
+                s.season_number,
+            )
+            .await?
+            {
+                tv_season::update_metadata(
+                    &mut *tx,
+                    season.id,
+                    s.poster_url.as_deref(),
+                    s.overview.as_deref(),
+                    s.name.as_deref(),
+                )
+                .await?;
+            }
+        }
+
+        tx.commit()
+            .await
+            .map_err(|e| EnrichmentError::Repository(ModelError::DatabaseError(e.to_string())))?;
 
         Ok(())
     }
@@ -746,10 +967,16 @@ impl EnrichmentService {
         tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
         item_id: ItemId,
         library_id: LibraryId,
-        metadata: &ProviderMetadata,
+        // Passed for signature compatibility; show metadata is now handled
+        // by `enrich_show` (Phase 5) — episode provider IDs no longer leak
+        // into the show record.
+        _metadata: &ProviderMetadata,
         parsed: &ParsedFilename,
     ) -> Result<(), EnrichmentError> {
         let show_name = crate::services::enrichment::normalize_name(&parsed.title);
+
+        // Scanner already created the show scaffold — just look it up.
+        // Fallback: create if somehow missing (shouldn't happen).
         let show =
             match tv_show::find_by_title_and_library(&mut **tx, &show_name, library_id.clone())
                 .await?
@@ -761,9 +988,9 @@ impl EnrichmentService {
                         &mut **tx,
                         &tv_show::NewTvShow {
                             library_id,
-                            title: show_name,
-                            provider_id: Some(metadata.provider_id.clone()),
-                            provider: Some(metadata.provider.clone()),
+                            title: parsed.title.clone(),
+                            provider_id: None,
+                            provider: None,
                             created_at: now,
                             updated_at: now,
                         },
@@ -772,51 +999,49 @@ impl EnrichmentService {
                 }
             };
 
-        for season in &metadata.seasons {
-            if tv_season::find_by_show_id_and_season_number(
+        // Link episode to season. The scanner already created the season scaffold
+        // and set season_id on new items. For items scanned before Phase 1, this
+        // is the first time they get linked — scanner-created items already have
+        // the link and this is a no-op update.
+        if let Some(season_number) = parsed.season {
+            // Try to find the scanner-created season first.
+            let season = match tv_season::find_by_show_id_and_season_number(
                 &mut **tx,
                 show.id.clone(),
-                season.season_number,
+                season_number,
             )
             .await?
-            .is_none()
             {
-                let now = crate::util::now_secs()?;
-                tv_season::insert(
-                    &mut **tx,
-                    &tv_season::NewTvSeason {
-                        show_id: show.id.clone(),
-                        season_number: season.season_number,
-                        provider_id: season.provider_id.clone(),
-                        created_at: now,
-                        updated_at: now,
+                Some(s) => s,
+                None => {
+                    // Scanner didn't create this season (shouldn't happen, but
+                    // handle gracefully — e.g. multi-episode file, or the
+                    // filename parser extracted a season the scanner missed).
+                    let now = crate::util::now_secs()?;
+                    tv_season::insert(
+                        &mut **tx,
+                        &tv_season::NewTvSeason {
+                            show_id: show.id.clone(),
+                            season_number,
+                            provider_id: None,
+                            created_at: now,
+                            updated_at: now,
+                        },
+                    )
+                    .await?
+                }
+            };
+
+            for &episode_number in &parsed.episodes {
+                media_item::link_to_season(
+                    tx,
+                    &LinkToSeasonParams {
+                        id: item_id.clone(),
+                        season_id: season.id.clone(),
+                        episode_number,
                     },
                 )
                 .await?;
-            }
-        }
-
-        if let Some(season_number) = parsed.season {
-            if let Some(season) =
-                tv_season::find_by_show_id_and_season_number(&mut **tx, show.id, season_number)
-                    .await?
-            {
-                for &episode_number in &parsed.episodes {
-                    media_item::link_to_season(
-                        tx,
-                        &LinkToSeasonParams {
-                            id: item_id.clone(),
-                            season_id: season.id.clone(),
-                            episode_number,
-                        },
-                    )
-                    .await?;
-                }
-            } else {
-                // Season from filename not found in provider data.
-                // Item remains unlinked to a season — operator must verify
-                // that the provider has the correct season data or the
-                // filename season number matches what the provider returned.
             }
         }
 
@@ -2274,7 +2499,7 @@ mod tests {
         // Enqueue tasks — what the orchestrator does after the walk.
         let tasks: Vec<EnrichmentTask> = item_ids
             .iter()
-            .map(|id| EnrichmentTask {
+            .map(|id| EnrichmentTask::Item {
                 item_id: id.clone(),
                 library_id: lib.id.clone(),
                 path: String::new(),
@@ -2393,7 +2618,7 @@ mod tests {
         // Enqueue old tasks (gen=0).
         let old_tasks: Vec<EnrichmentTask> = old_ids
             .iter()
-            .map(|id| EnrichmentTask {
+            .map(|id| EnrichmentTask::Item {
                 item_id: id.clone(),
                 library_id: lib.id.clone(),
                 path: String::new(),
@@ -2412,7 +2637,7 @@ mod tests {
         // Enqueue new tasks — enqueue stamps them with gen=1.
         let new_tasks: Vec<EnrichmentTask> = new_ids
             .iter()
-            .map(|id| EnrichmentTask {
+            .map(|id| EnrichmentTask::Item {
                 item_id: id.clone(),
                 library_id: lib.id.clone(),
                 path: String::new(),
@@ -2530,7 +2755,7 @@ mod tests {
 
         let tasks: Vec<EnrichmentTask> = item_ids
             .iter()
-            .map(|id| EnrichmentTask {
+            .map(|id| EnrichmentTask::Item {
                 item_id: id.clone(),
                 library_id: lib.id.clone(),
                 path: String::new(),
@@ -2633,7 +2858,7 @@ mod tests {
         worker_pool.reset_counters(&lib_a.id);
         let tasks_a: Vec<EnrichmentTask> = ids_a
             .iter()
-            .map(|id| EnrichmentTask {
+            .map(|id| EnrichmentTask::Item {
                 item_id: id.clone(),
                 library_id: lib_a.id.clone(),
                 path: String::new(),
@@ -2647,7 +2872,7 @@ mod tests {
         worker_pool.reset_counters(&lib_b.id);
         let tasks_b: Vec<EnrichmentTask> = ids_b
             .iter()
-            .map(|id| EnrichmentTask {
+            .map(|id| EnrichmentTask::Item {
                 item_id: id.clone(),
                 library_id: lib_b.id.clone(),
                 path: String::new(),
@@ -2698,5 +2923,78 @@ mod tests {
                 "lib B event should have total=3, got {total} (library_id={lid})"
             );
         }
+    }
+
+    // ------------------------------------------------------------------
+    // enrich_show — show-level metadata
+    // ------------------------------------------------------------------
+
+    #[tokio::test]
+    async fn enrich_show_populates_show_metadata() {
+        let pool = test_support::test_pool().await;
+        let lib = test_support::seed_library(&pool, "TV", LibraryType::Tv, "").await;
+        let t = test_support::now_secs();
+
+        // Pre-create a show with no metadata.
+        let show = tv_show::insert(
+            &pool,
+            &tv_show::NewTvShow {
+                library_id: lib.id.clone(),
+                title: "Test Show".to_owned(),
+                provider_id: None,
+                provider: None,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert show");
+
+        // Create a season.
+        let _season = tv_season::insert(
+            &pool,
+            &tv_season::NewTvSeason {
+                show_id: show.id.clone(),
+                season_number: 1,
+                provider_id: None,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert season");
+
+        // The stub provider has a fixed "Test Show" entry with known metadata.
+        let service = enrichment_service(pool.clone());
+        service
+            .enrich_show(show.id.clone())
+            .await
+            .expect("enrich_show should succeed");
+
+        // Verify the show was updated.
+        let updated = tv_show::find_by_id(&pool, show.id.clone())
+            .await
+            .expect("find show");
+        assert!(
+            updated.poster_url.is_some(),
+            "poster_url should be populated"
+        );
+        assert!(updated.overview.is_some(), "overview should be populated");
+        assert!(updated.year.is_some(), "year should be populated");
+        assert_eq!(
+            updated.provider.as_deref(),
+            Some("stub"),
+            "provider should be set"
+        );
+
+        // Verify the season name was populated from provider seasons list.
+        let seasons = tv_season::find_by_show_id(&pool, show.id)
+            .await
+            .expect("find seasons");
+        assert!(!seasons.is_empty());
+        assert!(
+            seasons.iter().any(|s| s.name.is_some()),
+            "at least one season should have a name"
+        );
     }
 }

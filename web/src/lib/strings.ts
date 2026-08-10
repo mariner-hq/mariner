@@ -105,6 +105,9 @@ export const strings = {
     emptyTitle: "Nothing here yet",
     emptyBody: "This library has no items.",
     emptyAction: "Scan now",
+    loadMore: "Load more",
+    loading: "Loading…",
+    shows: (n: number) => `${n} shows`,
   },
   detail: {
     overview: "Overview",

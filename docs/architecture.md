@@ -1,6 +1,6 @@
 # Mariner -- Architecture
 
-Last updated: 2026-08-03
+Last updated: 2026-08-10
 
 ---
 
@@ -226,6 +226,10 @@ erDiagram
         TEXT title
         TEXT provider_id
         TEXT provider
+        TEXT poster_url "from enrichment"
+        TEXT overview "from enrichment"
+        INTEGER year "from enrichment"
+        TEXT content_rating "from enrichment, e.g. TV-MA"
         INTEGER created_at
         INTEGER updated_at
     }
@@ -235,6 +239,9 @@ erDiagram
         TEXT show_id FK
         INTEGER season_number
         TEXT provider_id
+        TEXT poster_url "from enrichment"
+        TEXT overview "from enrichment"
+        TEXT name "from enrichment, e.g. Season 1"
         INTEGER created_at
         INTEGER updated_at
     }
@@ -409,7 +416,7 @@ erDiagram
 - `missing_since` on `media_items` implements soft-delete: files that disappear from disk are marked, not deleted. If they reappear, the flag is cleared.
 - `media_items` stays the single source of truth for files -- TV episodes reuse the same table with `season_id`/`episode_number` populated (MAR-017). No separate `episodes` table.
 - **OIDC SSO:** `users.oidc_subject` and `users.oidc_issuer` link Mariner accounts to external identity providers, with a partial unique index `idx_users_oidc_identity ON (oidc_issuer, oidc_subject) WHERE oidc_subject IS NOT NULL` preventing duplicate OIDC account linking.
-- `TV_SHOWS` and `TV_SEASONS` are logical groupings populated by the enrichment pipeline (MAR-024), not by the scanner.
+- `TV_SHOWS` and `TV_SEASONS` are scaffolded by the scanner from filenames and enriched by the pipeline (MAR-024). `TV_SHOWS.title` is stored original-case; `find_by_title_and_library` uses `LOWER(title) = LOWER(?1)` for case-insensitive lookup.
 - A partial unique index on `media_items(season_id, episode_number) WHERE season_id IS NOT NULL` prevents two files claiming the same episode slot within a season.
 - `media_items.library_id` and `media_items.season_id → tv_seasons.show_id → tv_shows.library_id` are expected to be consistent (both point to the same library). This invariant is enforced by the enrichment pipeline (MAR-024) -- not by the schema itself -- since the scanner creates items with `season_id = NULL` and enrichment sets both fields in the same library context.
 - `ARTISTS` and `ALBUMS` are logical groupings populated by the enrichment pipeline (MAR-024), not by the scanner.
@@ -704,7 +711,7 @@ Key architectural decisions:
 
 ---
 
-## 7. Scanner Architecture (Two-Phase)
+## 7. Scanner Architecture (Three-Phase)
 
 ```mermaid
 flowchart TD
@@ -720,11 +727,20 @@ flowchart TD
         WALK --> FILTER
     end
 
-    PHASE1 --> PHASE2
+    PHASE1 --> PHASE1_5
+
+    subgraph PHASE1_5["Phase 1.5: TV hierarchy scaffold (one TX)<br/>only for LibraryType::Tv"]
+        PARSE[Parse filenames → show title + season]
+        DEDUP[Deduplicate by (norm-title, season_num)]
+        UPSERT[Upsert tv_shows + tv_seasons<br/>title stored original-case]
+        PARSE --> DEDUP --> UPSERT
+    end
+
+    PHASE1_5 --> PHASE2
 
     subgraph PHASE2["Phase 2: Batch DB operations"]
         COMPARE[Compare ScannedFile vs Preloaded]
-        COMPARE --> NEW[to_insert Vec]
+        COMPARE --> NEW[to_insert Vec<br/>with season_id from Phase 1.5]
         COMPARE --> CHANGED[to_update Vec]
         COMPARE --> REAPP[reappeared_ids Vec]
         COMPARE --> SKIPPED[files_skipped++]
