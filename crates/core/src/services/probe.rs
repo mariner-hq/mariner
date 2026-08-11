@@ -686,7 +686,9 @@ mod tests {
 
     #[tokio::test]
     async fn empty_batch_returns_zeros() {
-        let (pool, handle, _dir) = test_support::test_pool_with_actor().await;
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
         let svc = ProbeService::new_for_test(pool, 1, handle).await;
         let report = svc.probe_batch(&[]).await;
         assert_eq!(report.probed, 0);
@@ -696,7 +698,9 @@ mod tests {
 
     #[tokio::test]
     async fn single_item_probed_and_stored() {
-        let (pool, handle, _dir) = test_support::test_pool_with_actor().await;
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
         let dir = TempDir::new().expect("temp dir");
         let (lib_id, item) = setup_item(&pool, &dir, "movie.mkv").await;
 
@@ -726,7 +730,9 @@ mod tests {
 
     #[tokio::test]
     async fn fresh_item_is_skipped_on_rerun() {
-        let (pool, handle, _dir) = test_support::test_pool_with_actor().await;
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
         let dir = TempDir::new().expect("temp dir");
         let (lib_id, item) = setup_item(&pool, &dir, "movie.mkv").await;
 
@@ -787,7 +793,9 @@ mod tests {
             }
         }
 
-        let (pool, handle, _dir) = test_support::test_pool_with_actor().await;
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
         let dir = TempDir::new().expect("temp dir");
         let (lib_id, item) = setup_item(&pool, &dir, "movie.mkv").await;
 
@@ -826,7 +834,9 @@ mod tests {
 
     #[tokio::test]
     async fn stale_mtime_triggers_reprobe() {
-        let (pool, handle, _dir) = test_support::test_pool_with_actor().await;
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
         let dir = TempDir::new().expect("temp dir");
         let (lib_id, item) = setup_item(&pool, &dir, "movie.mkv").await;
 
@@ -887,7 +897,9 @@ mod tests {
 
     #[tokio::test]
     async fn probe_failure_is_counted_not_propagated() {
-        let (pool, handle, _dir) = test_support::test_pool_with_actor().await;
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
         let dir = TempDir::new().expect("temp dir");
         let (lib_id, item) = setup_item(&pool, &dir, "movie.mkv").await;
 
@@ -924,7 +936,9 @@ mod tests {
 
     #[tokio::test]
     async fn batch_mixed_outcomes_are_counted_correctly() {
-        let (pool, handle, _dir) = test_support::test_pool_with_actor().await;
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
         let dir = TempDir::new().expect("temp dir");
 
         // Item A: will be probed (no prior data).
@@ -989,7 +1003,9 @@ mod tests {
 
     #[tokio::test]
     async fn parallel_execution_is_faster_than_serial() {
-        let (pool, handle, _dir) = test_support::test_pool_with_actor().await;
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
         let dir = TempDir::new().expect("temp dir");
 
         // Create 4 items — each probe sleeps 100ms.

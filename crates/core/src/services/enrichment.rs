@@ -1013,7 +1013,9 @@ mod tests {
 
     #[tokio::test]
     async fn enrich_item_with_nfo_skips_provider() {
-        let (pool, handle, _dir) = test_support::test_pool_with_actor().await;
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
         let dir = TempDir::new().expect("temp dir");
 
         let (_lib, _item) =
@@ -1086,7 +1088,9 @@ mod tests {
 
     #[tokio::test]
     async fn ambiguous_match_is_auto_resolved_and_flagged_needs_review() {
-        let (pool, handle, _dir) = test_support::test_pool_with_actor().await;
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
         let dir = TempDir::new().expect("temp dir");
 
         // Use "Example Title" which matches 2 stub results (movie + TV).
@@ -1111,7 +1115,9 @@ mod tests {
 
     #[tokio::test]
     async fn successful_match_populates_all_related_tables() {
-        let (pool, handle, _dir) = test_support::test_pool_with_actor().await;
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
         let dir = TempDir::new().expect("temp dir");
 
         // Use "Full Test Movie" which matches the stub-full record with genres/cast/crew.
@@ -1160,7 +1166,9 @@ mod tests {
 
     #[tokio::test]
     async fn already_enriched_item_is_skipped() {
-        let (pool, handle, _dir) = test_support::test_pool_with_actor().await;
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
         let dir = TempDir::new().expect("temp dir");
 
         let (_lib, item) =
@@ -1200,7 +1208,9 @@ mod tests {
 
     #[tokio::test]
     async fn tv_falls_back_to_tmdb_when_tvdb_has_no_match() {
-        let (pool, handle, _dir) = test_support::test_pool_with_actor().await;
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
         let dir = TempDir::new().expect("temp dir");
 
         let (_lib, item) =
@@ -1300,7 +1310,9 @@ mod tests {
     async fn music_enrichment_respects_rate_limit() {
         use std::time::Duration;
 
-        let (pool, handle, _dir) = test_support::test_pool_with_actor().await;
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
         let dir = TempDir::new().expect("temp dir");
 
         let t = test_support::now_secs();
@@ -1433,7 +1445,9 @@ mod tests {
 
     #[tokio::test]
     async fn movie_uses_tmdb_only() {
-        let (pool, handle, _dir) = test_support::test_pool_with_actor().await;
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
         let dir = TempDir::new().expect("temp dir");
 
         let (_lib, item) =
@@ -1485,7 +1499,9 @@ mod tests {
 
     #[tokio::test]
     async fn tv_uses_tvdb_first_when_match_found() {
-        let (pool, handle, _dir) = test_support::test_pool_with_actor().await;
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
         let dir = TempDir::new().expect("temp dir");
 
         let (_lib, item) =
@@ -1581,7 +1597,9 @@ mod tests {
 
     #[tokio::test]
     async fn needs_review_item_is_re_enriched() {
-        let (pool, handle, _dir) = test_support::test_pool_with_actor().await;
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
         let dir = TempDir::new().expect("temp dir");
 
         let (_lib, item) =
@@ -1626,7 +1644,9 @@ mod tests {
         // TV fallback (TVDb→TMDb) should only activate on NotFound/empty results,
         // NOT on ProviderFailure (network error) or RateLimited. This negative
         // test proves the code doesn't silently retry on transient errors.
-        let (pool, handle, _dir) = test_support::test_pool_with_actor().await;
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
         let dir = TempDir::new().expect("temp dir");
 
         let (_lib, item) =
@@ -1706,7 +1726,9 @@ mod tests {
 
     #[tokio::test]
     async fn enrich_library_cancellation_stops_early() {
-        let (pool, handle, _dir) = test_support::test_pool_with_actor().await;
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
         let dir = TempDir::new().expect("temp dir");
 
         let t = test_support::now_secs();
@@ -1765,7 +1787,9 @@ mod tests {
 
     #[tokio::test]
     async fn enrich_item_rejects_restricted_items() {
-        let (pool, handle, _dir) = test_support::test_pool_with_actor().await;
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
         let dir = TempDir::new().expect("temp dir");
         let (_lib, item) =
             setup_library_with_item(&pool, LibraryType::Movie, &dir, "Example Title (2010).mkv").await;
@@ -1843,7 +1867,9 @@ mod tests {
         use std::time::Duration;
         use std::time::Instant;
 
-        let (pool, handle, _dir) = test_support::test_pool_with_actor().await;
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
         let dir = TempDir::new().expect("temp dir");
         let lib = test_support::seed_library(&pool, "concurrent-lib", LibraryType::Movie, "").await;
 
@@ -1934,7 +1960,9 @@ mod tests {
     async fn per_item_timeout_marks_slow_item_as_failed() {
         use std::time::Duration;
 
-        let (pool, handle, _dir) = test_support::test_pool_with_actor().await;
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
         let dir = TempDir::new().expect("temp dir");
         let lib = test_support::seed_library(&pool, "timeout-lib", LibraryType::Movie, "").await;
 
@@ -2011,7 +2039,9 @@ mod tests {
     async fn worker_pool_processes_enqueued_items() {
         use std::time::Duration;
 
-        let (pool, handle, _dir) = test_support::test_pool_with_actor().await;
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
         let dir = TempDir::new().expect("temp dir");
         let lib = test_support::seed_library(&pool, "pool-test-lib", LibraryType::Movie, "").await;
 
@@ -2117,7 +2147,9 @@ mod tests {
     /// reset (with the bumped generation) are processed.
     #[tokio::test]
     async fn reset_counters_discards_stale_tasks() {
-        let (pool, handle, _dir) = test_support::test_pool_with_actor().await;
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
         let dir = TempDir::new().unwrap();
         let lib = test_support::seed_library(&pool, "gen-reset", LibraryType::Movie, "").await;
 
@@ -2280,7 +2312,9 @@ mod tests {
     /// not `tp + pen` which fluctuates as items are popped from the channel.
     #[tokio::test]
     async fn enqueued_total_stays_stable_in_progress_events() {
-        let (pool, handle, _dir) = test_support::test_pool_with_actor().await;
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
         let dir = TempDir::new().unwrap();
         let lib = test_support::seed_library(&pool, "total-stable", LibraryType::Movie, "").await;
 
@@ -2374,7 +2408,9 @@ mod tests {
     /// events report per-library counts — not pool-wide totals.
     #[tokio::test]
     async fn per_library_counters_are_independent() {
-        let (pool, handle, _dir) = test_support::test_pool_with_actor().await;
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
         let dir_a = TempDir::new().unwrap();
         let dir_b = TempDir::new().unwrap();
         let lib_a = test_support::seed_library(&pool, "lib-a", LibraryType::Movie, "").await;
@@ -2507,7 +2543,9 @@ mod tests {
 
     #[tokio::test]
     async fn enrich_show_populates_show_metadata() {
-        let (pool, handle, _dir) = test_support::test_pool_with_actor().await;
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
         let lib = test_support::seed_library(&pool, "TV", LibraryType::Tv, "").await;
         let t = test_support::now_secs();
 
