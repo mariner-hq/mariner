@@ -10,6 +10,7 @@ use crate::models::user::{self, NewUser, UpdateUser, User};
 use crate::models::user_library;
 use crate::services::ServiceError;
 use crate::util;
+use crate::write_actor::WriteActorHandle;
 use argon2::{
     password_hash::{rand_core::OsRng, PasswordHash, PasswordHasher, PasswordVerifier, SaltString},
     Argon2,
@@ -21,6 +22,7 @@ use sqlx::SqlitePool;
 #[derive(Debug, Clone)]
 pub struct UserService {
     pool: SqlitePool,
+    write_actor: Option<WriteActorHandle>,
     /// PIN lockout window in seconds (MAR-034 production hardening).
     pin_lockout_seconds: i64,
 }
@@ -52,8 +54,16 @@ impl UserService {
     pub fn new(pool: SqlitePool) -> Self {
         Self {
             pool,
+            write_actor: None,
             pin_lockout_seconds: DEFAULT_PIN_LOCKOUT_SECONDS,
         }
+    }
+
+    /// Attach a WriteActor handle — all library-access writes route through
+    /// the actor. Called from `main.rs` after `AppState` construction.
+    pub fn with_write_actor(mut self, handle: WriteActorHandle) -> Self {
+        self.write_actor = Some(handle);
+        self
     }
 
     /// Create a user service with a custom PIN lockout window — used by tests
@@ -61,6 +71,7 @@ impl UserService {
     pub fn with_pin_lockout_seconds(pool: SqlitePool, seconds: i64) -> Self {
         Self {
             pool,
+            write_actor: None,
             pin_lockout_seconds: seconds.max(1),
         }
     }
@@ -419,7 +430,11 @@ impl UserService {
     ) -> Result<(), ServiceError> {
         // Verify the user exists.
         user::find_by_id(&self.pool, user_id.clone()).await?;
-        Ok(user_library::grant(&self.pool, user_id, library_id).await?)
+        let wa = self
+            .write_actor
+            .as_ref()
+            .expect("write_actor not set — call with_write_actor() before any write");
+        Ok(user_library::grant(wa, user_id, library_id).await?)
     }
 
     /// Revoke a user's access to a library.
@@ -428,7 +443,11 @@ impl UserService {
         user_id: UserId,
         library_id: LibraryId,
     ) -> Result<(), ServiceError> {
-        Ok(user_library::revoke(&self.pool, user_id, library_id).await?)
+        let wa = self
+            .write_actor
+            .as_ref()
+            .expect("write_actor not set — call with_write_actor() before any write");
+        Ok(user_library::revoke(wa, user_id, library_id).await?)
     }
 
     /// Replace a user's entire library access list.
@@ -438,7 +457,11 @@ impl UserService {
         library_ids: &[LibraryId],
     ) -> Result<(), ServiceError> {
         user::find_by_id(&self.pool, user_id.clone()).await?;
-        Ok(user_library::set_libraries(&self.pool, user_id, library_ids).await?)
+        let wa = self
+            .write_actor
+            .as_ref()
+            .expect("write_actor not set — call with_write_actor() before any write");
+        Ok(user_library::set_libraries(wa, user_id, library_ids).await?)
     }
 
     /// Return the library IDs a user is explicitly granted access to.
@@ -453,7 +476,11 @@ impl UserService {
     /// for potential future use.
     #[allow(dead_code)]
     pub(crate) async fn delete_user_libraries(&self, user_id: UserId) -> Result<(), ServiceError> {
-        Ok(user_library::delete_by_user(&self.pool, user_id).await?)
+        let wa = self
+            .write_actor
+            .as_ref()
+            .expect("write_actor not set — call with_write_actor() before any write");
+        Ok(user_library::delete_by_user(wa, user_id).await?)
     }
 }
 
@@ -656,15 +683,15 @@ mod tests {
 
     #[tokio::test]
     async fn grant_and_list_libraries() {
-        let pool = test_support::test_pool().await;
-        let svc = UserService::new(pool.clone());
+        let db = test_support::test_db().await;
+        let svc = UserService::new(db.pool.clone()).with_write_actor(db.handle.clone());
 
         let user = svc
             .register_first_admin("admin", "password", None)
             .await
             .expect("register");
 
-        let lib = test_support::seed_library(&pool, "Movies", LibraryType::Movie, "").await;
+        let lib = test_support::seed_library(&db.pool, "Movies", LibraryType::Movie, "").await;
 
         svc.grant_library(user.id.clone(), lib.id.clone())
             .await
@@ -676,15 +703,15 @@ mod tests {
 
     #[tokio::test]
     async fn revoke_library_removes_access() {
-        let pool = test_support::test_pool().await;
-        let svc = UserService::new(pool.clone());
+        let db = test_support::test_db().await;
+        let svc = UserService::new(db.pool.clone()).with_write_actor(db.handle.clone());
 
         let user = svc
             .register_first_admin("admin", "password", None)
             .await
             .expect("register");
 
-        let lib = test_support::seed_library(&pool, "TV", LibraryType::Tv, "").await;
+        let lib = test_support::seed_library(&db.pool, "TV", LibraryType::Tv, "").await;
 
         svc.grant_library(user.id.clone(), lib.id.clone())
             .await

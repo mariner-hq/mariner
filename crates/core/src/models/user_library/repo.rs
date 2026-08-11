@@ -2,73 +2,81 @@
 
 use crate::domain::{LibraryId, UserId};
 use crate::models::error::ModelError;
+use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand};
 use sqlx::SqlitePool;
+use tokio::sync::oneshot;
 
 /// Grant a user access to a library. Idempotent — inserting a duplicate
 /// (user_id, library_id) pair is a no-op (ON CONFLICT IGNORE).
 pub async fn grant(
-    pool: &SqlitePool,
+    write_actor: &WriteActorHandle,
     user_id: UserId,
     library_id: LibraryId,
 ) -> Result<(), ModelError> {
-    sqlx::query("INSERT OR IGNORE INTO user_libraries (user_id, library_id) VALUES (?1, ?2)")
-        .bind(user_id)
-        .bind(library_id)
-        .execute(pool)
-        .await
+    let (tx, rx) = oneshot::channel();
+    write_actor
+        .send_high(WriteCommand::GenericInsert {
+            table: TableName::UserLibraries,
+            columns: vec!["user_id", "library_id"],
+            values: vec![
+                SqlValue::text(user_id.to_string()),
+                SqlValue::text(library_id.to_string()),
+            ],
+            reply: tx,
+        })
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
-    Ok(())
+    match rx.await {
+        Ok(Ok(_)) => Ok(()),
+        Ok(Err(e)) => {
+            let msg = e.to_string();
+            if msg.contains("UNIQUE constraint failed") {
+                // Idempotent — duplicate insert is a no-op.
+                Ok(())
+            } else {
+                Err(ModelError::DatabaseError(msg))
+            }
+        }
+        Err(_) => Err(ModelError::DatabaseError("write actor stopped".to_string())),
+    }
 }
 
 /// Revoke a user's access to a library. Idempotent — deleting a row that
 /// does not exist is a no-op.
 pub async fn revoke(
-    pool: &SqlitePool,
+    write_actor: &WriteActorHandle,
     user_id: UserId,
     library_id: LibraryId,
 ) -> Result<(), ModelError> {
-    sqlx::query("DELETE FROM user_libraries WHERE user_id = ?1 AND library_id = ?2")
-        .bind(user_id)
-        .bind(library_id)
-        .execute(pool)
-        .await
+    let (tx, rx) = oneshot::channel();
+    write_actor
+        .send_high(WriteCommand::GenericDelete {
+            table: TableName::UserLibraries,
+            filter_columns: vec!["user_id", "library_id"],
+            filter_values: vec![
+                SqlValue::text(user_id.to_string()),
+                SqlValue::text(library_id.to_string()),
+            ],
+            reply: tx,
+        })
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    rx.await
+        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
     Ok(())
 }
 
-/// Replace a user's entire library access list. Atomically deletes all
-/// existing rows for the user, then inserts the new set.
-///
-/// The sqlx `Transaction` auto-rolls back on drop if any mid-loop insert
-/// fails and the error propagates via `?` — no explicit rollback needed.
+/// Replace a user's entire library access list. Deletes all existing rows for
+/// the user, then inserts the new set. Each individual write goes through the
+/// WriteActor, which opportunistically batches commands into one transaction.
 pub async fn set_libraries(
-    pool: &SqlitePool,
+    write_actor: &WriteActorHandle,
     user_id: UserId,
     library_ids: &[LibraryId],
 ) -> Result<(), ModelError> {
-    let mut tx = pool
-        .begin()
-        .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
-
-    sqlx::query("DELETE FROM user_libraries WHERE user_id = ?1")
-        .bind(user_id.clone())
-        .execute(&mut *tx)
-        .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
-
+    delete_by_user(write_actor, user_id.clone()).await?;
     for lib_id in library_ids {
-        sqlx::query("INSERT OR IGNORE INTO user_libraries (user_id, library_id) VALUES (?1, ?2)")
-            .bind(user_id.clone())
-            .bind(lib_id)
-            .execute(&mut *tx)
-            .await
-            .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        grant(write_actor, user_id.clone(), lib_id.clone()).await?;
     }
-
-    tx.commit()
-        .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
     Ok(())
 }
 
@@ -89,11 +97,21 @@ pub async fn find_for_user(
 }
 
 /// Delete all library grants for a user (e.g. when deleting a user account).
-pub async fn delete_by_user(pool: &SqlitePool, user_id: UserId) -> Result<(), ModelError> {
-    sqlx::query("DELETE FROM user_libraries WHERE user_id = ?1")
-        .bind(user_id)
-        .execute(pool)
-        .await
+pub async fn delete_by_user(
+    write_actor: &WriteActorHandle,
+    user_id: UserId,
+) -> Result<(), ModelError> {
+    let (tx, rx) = oneshot::channel();
+    write_actor
+        .send_high(WriteCommand::GenericDelete {
+            table: TableName::UserLibraries,
+            filter_columns: vec!["user_id"],
+            filter_values: vec![SqlValue::text(user_id.to_string())],
+            reply: tx,
+        })
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    rx.await
+        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
     Ok(())
 }

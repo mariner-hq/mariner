@@ -143,10 +143,13 @@ async fn main() {
         pool.clone(),
         Some(config.auth.session_expiry_hours as i64 * 3600),
     );
-    // Inject the WriteActor handle into the webhook service after AppState
-    // construction — all other services keep their default constructors.
+    // Inject the WriteActor handle into services after AppState construction
+    // so AppState::new can keep its original signature (builder pattern).
     state.webhook_service = state
         .webhook_service
+        .with_write_actor(write_actor_handle.clone());
+    state.user_service = state
+        .user_service
         .with_write_actor(write_actor_handle.clone());
     if let Some(svc) = enrichment {
         state = state.with_enrichment(svc);
