@@ -14,10 +14,15 @@ use crate::events::{EventBus, ScanCompleted, ScanStarted, ScanWalkProgress};
 use crate::models::library;
 use crate::models::media_item;
 use crate::models::tv_show;
-use crate::models::{LibraryType, NewLibrary, ScanStatus};
+use crate::models::{LibraryType, NewLibrary};
+
+// Re-imported for tests below.
+#[allow(unused_imports)]
+use crate::models::ScanStatus;
 use crate::scanner::{ScanError, ScannerService};
 use crate::services::{EnrichmentTask, EnrichmentWorkerPool};
 use crate::services::{ProbeTask, ProbeWorkerPool};
+use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand};
 use futures_util::FutureExt;
 use sqlx::SqlitePool;
 use std::collections::HashMap;
@@ -115,13 +120,19 @@ pub struct ScanOrchestratorService {
     probe_pool: Option<ProbeWorkerPool>,
     events: EventBus,
     registry: ScanRegistry,
+    write_actor: Option<WriteActorHandle>,
 }
 
 impl ScanOrchestratorService {
     /// Create the orchestrator. `events` must be the fully-populated bus (all
     /// subscribers registered) so pipeline events reach SSE/webhook/feed.
     /// Pools are attached via the builder methods below.
-    pub fn new(pool: SqlitePool, scanner: ScannerService, events: EventBus) -> Self {
+    pub fn new(
+        pool: SqlitePool,
+        scanner: ScannerService,
+        events: EventBus,
+        write_actor: Option<WriteActorHandle>,
+    ) -> Self {
         Self {
             pool,
             scanner,
@@ -129,6 +140,7 @@ impl ScanOrchestratorService {
             probe_pool: None,
             events,
             registry: ScanRegistry::default(),
+            write_actor,
         }
     }
 
@@ -191,11 +203,19 @@ impl ScanOrchestratorService {
                     );
                     // The scan_status may still be 'scanning' in the DB; reset
                     // it so the library isn't permanently stuck.
-                    if let Err(e) =
-                        library::set_scan_status(&this.pool, cleanup_id.clone(), ScanStatus::Idle)
-                            .await
-                    {
-                        tracing::error!(library_id = %cleanup_id, error = %e, "failed to reset scan_status after panic");
+                    if let Some(ref wa) = this.write_actor {
+                        let (tx, rx) = tokio::sync::oneshot::channel();
+                        let _ = wa.send_low(WriteCommand::GenericUpdate {
+                            table: TableName::Libraries,
+                            set_columns: vec!["scan_status"],
+                            set_values: vec![SqlValue::text("idle")],
+                            filter_columns: vec!["id"],
+                            filter_values: vec![SqlValue::text(cleanup_id.as_str())],
+                            reply: tx,
+                        });
+                        if let Ok(Err(e)) = rx.await {
+                            tracing::error!(library_id = %cleanup_id, error = %e, "failed to reset scan_status after panic");
+                        }
                     }
                 }
             }
@@ -207,6 +227,69 @@ impl ScanOrchestratorService {
     /// takes effect at the next phase boundary or inside the enrichment loop).
     pub fn cancel(&self, library_id: &LibraryId) -> Result<(), ScanOrchestratorError> {
         self.registry.request_cancel(library_id)
+    }
+
+    /// Set the scan_status column on a library via the WriteActor.
+    /// Fire-and-forget: logs errors but does not propagate them.
+    async fn write_scan_status(&self, library_id: &LibraryId, status: &str) {
+        let wa = match &self.write_actor {
+            Some(wa) => wa,
+            None => {
+                tracing::warn!(library_id = %library_id, "no WriteActor — scan_status write skipped");
+                return;
+            }
+        };
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        if wa
+            .send_low(WriteCommand::GenericUpdate {
+                table: TableName::Libraries,
+                set_columns: vec!["scan_status"],
+                set_values: vec![SqlValue::text(status)],
+                filter_columns: vec!["id"],
+                filter_values: vec![SqlValue::text(library_id.as_str())],
+                reply: tx,
+            })
+            .is_err()
+        {
+            tracing::error!(library_id = %library_id, "write_actor not running — scan_status not updated");
+            return;
+        }
+        if let Ok(Err(e)) = rx.await {
+            tracing::error!(library_id = %library_id, status = %status, error = %e, "scan_status update failed");
+        }
+    }
+
+    /// Record scan completion in the libraries row via the WriteActor.
+    async fn write_scan_completed(&self, library_id: &LibraryId, now: i64) {
+        let wa = match &self.write_actor {
+            Some(wa) => wa,
+            None => {
+                tracing::warn!(library_id = %library_id, "no WriteActor — scan_completed write skipped");
+                return;
+            }
+        };
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        if wa
+            .send_low(WriteCommand::GenericUpdate {
+                table: TableName::Libraries,
+                set_columns: vec!["last_scan_at", "scan_status", "updated_at"],
+                set_values: vec![
+                    SqlValue::integer(now),
+                    SqlValue::text("idle"),
+                    SqlValue::integer(now),
+                ],
+                filter_columns: vec!["id"],
+                filter_values: vec![SqlValue::text(library_id.as_str())],
+                reply: tx,
+            })
+            .is_err()
+        {
+            tracing::error!(library_id = %library_id, "write_actor not running — scan_completed not recorded");
+            return;
+        }
+        if let Ok(Err(e)) = rx.await {
+            tracing::error!(library_id = %library_id, error = %e, "record_scan_completed failed");
+        }
     }
 
     /// Run the full pipeline synchronously — used by tests and internally by
@@ -227,7 +310,7 @@ impl ScanOrchestratorService {
             return Err(ScanOrchestratorError::PathUnset);
         }
 
-        library::set_scan_status(&self.pool, library_id.clone(), ScanStatus::Scanning).await?;
+        self.write_scan_status(&library_id, "scanning").await;
         self.events
             .publish(&ScanStarted {
                 library_id: library_id.clone(),
@@ -259,7 +342,7 @@ impl ScanOrchestratorService {
         let scan = match scan_result {
             Ok(report) => report,
             Err(e) => {
-                library::set_scan_status(&self.pool, library_id.clone(), ScanStatus::Idle).await?;
+                self.write_scan_status(&library_id, "idle").await;
                 return Err(e.into());
             }
         };
@@ -344,16 +427,7 @@ impl ScanOrchestratorService {
         }
 
         let finished = crate::util::now_secs()?;
-        if let Err(e) =
-            library::record_scan_completed(&self.pool, library_id.clone(), finished).await
-        {
-            tracing::error!(%library_id, error = %e, "record_scan_completed failed — resetting scan_status to idle");
-            if let Err(reset_err) =
-                library::set_scan_status(&self.pool, library_id.clone(), ScanStatus::Idle).await
-            {
-                tracing::error!(%library_id, error = %reset_err, "failed to reset scan_status after completion write error");
-            }
-        }
+        self.write_scan_completed(&library_id, finished).await;
 
         self.events
             .publish(&ScanCompleted {
@@ -413,20 +487,75 @@ impl ScanOrchestratorService {
                         created_at: now,
                         updated_at: now,
                     };
-                    let lib = match library::insert(&self.pool, &new_lib).await {
-                        Ok(lib) => lib,
-                        // A config path whose basename collides with an existing
-                        // library name (e.g. two folders both named "movies")
-                        // must not abort the whole import — warn and move on so
-                        // the remaining paths still register this boot.
-                        Err(crate::models::ModelError::DuplicateLibrary(_)) => {
-                            tracing::warn!(
-                                path = %new_lib.path,
-                                "skipping configured library path — a library with this name already exists"
-                            );
-                            continue;
+                    let lib_id = crate::domain::LibraryId::new();
+                    let lib = if let Some(wa) = &self.write_actor {
+                        let (tx, rx) = tokio::sync::oneshot::channel();
+                        if wa
+                            .send_low(WriteCommand::GenericInsert {
+                                table: TableName::Libraries,
+                                columns: vec![
+                                    "id",
+                                    "name",
+                                    "type",
+                                    "path",
+                                    "trickplay_enabled",
+                                    "scan_status",
+                                    "created_at",
+                                    "updated_at",
+                                ],
+                                values: vec![
+                                    SqlValue::text(lib_id.as_str()),
+                                    SqlValue::text(&new_lib.name),
+                                    SqlValue::text(new_lib.r#type.as_str()),
+                                    SqlValue::text(&new_lib.path),
+                                    SqlValue::integer(1),
+                                    SqlValue::text("idle"),
+                                    SqlValue::integer(now),
+                                    SqlValue::integer(now),
+                                ],
+                                reply: tx,
+                            })
+                            .is_err()
+                        {
+                            return Err(crate::models::ModelError::DatabaseError(
+                                "write_actor not running".to_owned(),
+                            )
+                            .into());
                         }
-                        Err(e) => return Err(e.into()),
+                        match rx.await {
+                            Ok(Ok(_)) => library::find_by_id(&self.pool, lib_id).await?,
+                            Ok(Err(e)) => {
+                                if format!("{e}").contains("UNIQUE") {
+                                    tracing::warn!(
+                                        path = %new_lib.path,
+                                        "skipping configured library path — a library with this name already exists"
+                                    );
+                                    continue;
+                                }
+                                return Err(crate::models::ModelError::DatabaseError(
+                                    e.to_string(),
+                                )
+                                .into());
+                            }
+                            Err(_) => {
+                                return Err(crate::models::ModelError::DatabaseError(
+                                    "write_actor channel closed".to_owned(),
+                                )
+                                .into());
+                            }
+                        }
+                    } else {
+                        match library::insert(&self.pool, &new_lib).await {
+                            Ok(lib) => lib,
+                            Err(crate::models::ModelError::DuplicateLibrary(_)) => {
+                                tracing::warn!(
+                                    path = %new_lib.path,
+                                    "skipping configured library path — a library with this name already exists"
+                                );
+                                continue;
+                            }
+                            Err(e) => return Err(e.into()),
+                        }
                     };
                     report.created += 1;
                     if r#type == crate::models::LibraryType::Other {
@@ -498,23 +627,28 @@ mod tests {
         (created.library, dir)
     }
 
-    fn orchestrator(pool: &SqlitePool, bus: EventBus) -> ScanOrchestratorService {
+    async fn orchestrator(
+        pool: &SqlitePool,
+        write_actor: WriteActorHandle,
+        bus: EventBus,
+    ) -> ScanOrchestratorService {
         ScanOrchestratorService::new(
             pool.clone(),
             ScannerService::with_event_bus(pool.clone(), bus.clone()),
             bus,
+            Some(write_actor),
         )
     }
 
     #[tokio::test]
     async fn pipeline_inserts_items_and_publishes_events() {
-        let pool = test_support::test_pool().await;
-        let (lib, _dir) = library_with_file(&pool).await;
+        let (pool, handle, _dir) = test_support::test_pool_with_actor().await;
+        let (lib, _media_dir) = library_with_file(&pool).await;
 
         let mut bus = EventBus::new();
         let seen = Arc::new(Mutex::new(Vec::new()));
         bus.subscribe(CapturingSubscriber { seen: seen.clone() });
-        let orchestrator = orchestrator(&pool, bus);
+        let orchestrator = orchestrator(&pool, handle, bus).await;
 
         orchestrator
             .run_pipeline(lib.id.clone(), Arc::new(AtomicBool::new(false)))
@@ -540,7 +674,7 @@ mod tests {
 
     #[tokio::test]
     async fn pipeline_fires_walk_progress_for_many_files() {
-        let pool = test_support::test_pool().await;
+        let (pool, handle, _dir) = test_support::test_pool_with_actor().await;
         let dir = TempDir::new().expect("temp dir");
         // 205 matching files → progress fires at 100 and 200.
         for i in 0..205 {
@@ -558,7 +692,7 @@ mod tests {
         let mut bus = EventBus::new();
         let seen = Arc::new(Mutex::new(Vec::new()));
         bus.subscribe(CapturingSubscriber { seen: seen.clone() });
-        let orchestrator = orchestrator(&pool, bus);
+        let orchestrator = orchestrator(&pool, handle.clone(), bus).await;
 
         orchestrator
             .run_pipeline(created.library.id.clone(), Arc::new(AtomicBool::new(false)))
@@ -576,9 +710,9 @@ mod tests {
 
     #[tokio::test]
     async fn start_rejects_already_running_scan() {
-        let pool = test_support::test_pool().await;
-        let (lib, _dir) = library_with_file(&pool).await;
-        let orchestrator = orchestrator(&pool, EventBus::new());
+        let (pool, handle, _dir) = test_support::test_pool_with_actor().await;
+        let (lib, _media_dir) = library_with_file(&pool).await;
+        let orchestrator = orchestrator(&pool, handle, EventBus::new()).await;
 
         // Hold a registry entry to simulate an in-flight scan deterministically
         // (a real background scan could finish before the second call).
@@ -594,8 +728,8 @@ mod tests {
 
     #[tokio::test]
     async fn start_rejects_missing_library_and_unset_path() {
-        let pool = test_support::test_pool().await;
-        let orchestrator = orchestrator(&pool, EventBus::new());
+        let (pool, handle, _dir) = test_support::test_pool_with_actor().await;
+        let orchestrator = orchestrator(&pool, handle, EventBus::new()).await;
 
         let err = orchestrator
             .start(LibraryId::new())
@@ -614,9 +748,9 @@ mod tests {
 
     #[tokio::test]
     async fn cancel_requires_a_running_scan() {
-        let pool = test_support::test_pool().await;
-        let (lib, _dir) = library_with_file(&pool).await;
-        let orchestrator = orchestrator(&pool, EventBus::new());
+        let (pool, handle, _dir) = test_support::test_pool_with_actor().await;
+        let (lib, _media_dir) = library_with_file(&pool).await;
+        let orchestrator = orchestrator(&pool, handle, EventBus::new()).await;
 
         let err = orchestrator.cancel(&lib.id).expect_err("nothing running");
         assert!(matches!(err, ScanOrchestratorError::NotScanning));
@@ -624,14 +758,14 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn import_config_paths_creates_and_scans_once() {
-        let (pool, _db_dir) = test_support::test_pool_file().await;
+        let (pool, handle, _db_dir) = test_support::test_pool_with_actor().await;
         let dir = TempDir::new().expect("temp dir");
         // The type heuristic reads the folder name — a random temp dir name
         // would guess "other" and scan nothing, so use a hinting subfolder.
         let movies = dir.path().join("Movies");
         fs::create_dir(&movies).expect("create Movies");
         fs::write(movies.join("movie.mkv"), b"x").expect("write");
-        let orchestrator = orchestrator(&pool, EventBus::new());
+        let orchestrator = orchestrator(&pool, handle, EventBus::new()).await;
 
         let first = orchestrator
             .import_config_paths(&[movies])
@@ -668,11 +802,11 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn import_config_paths_normalizes_trailing_slashes() {
-        let (pool, _db_dir) = test_support::test_pool_file().await;
+        let (pool, handle, _db_dir) = test_support::test_pool_with_actor().await;
         let dir = TempDir::new().expect("temp dir");
         let movies = dir.path().join("Movies");
         fs::create_dir(&movies).expect("create Movies");
-        let orchestrator = orchestrator(&pool, EventBus::new());
+        let orchestrator = orchestrator(&pool, handle, EventBus::new()).await;
 
         // First boot with a trailing slash — must create the row (and scan it).
         let mut with_slash = movies.as_os_str().to_os_string();
@@ -697,12 +831,12 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn import_config_paths_name_collision_skips_and_continues() {
-        let (pool, _db_dir) = test_support::test_pool_file().await;
+        let (pool, handle, _db_dir) = test_support::test_pool_with_actor().await;
         let dir = TempDir::new().expect("temp dir");
         let movies_a = dir.path().join("Movies");
         let movies_b = dir.path().join("nested").join("Movies");
         fs::create_dir_all(&movies_b).expect("create nested Movies");
-        let orchestrator = orchestrator(&pool, EventBus::new());
+        let orchestrator = orchestrator(&pool, handle, EventBus::new()).await;
 
         let first = orchestrator
             .import_config_paths(std::slice::from_ref(&movies_a))
@@ -792,6 +926,7 @@ mod tests {
             pool.clone(),
             ScannerService::with_event_bus(pool.clone(), bus.clone()),
             bus,
+            Some(handle),
         )
         .with_enrichment_pool(enrichment_pool);
 

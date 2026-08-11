@@ -252,6 +252,7 @@ async fn main() {
         pool.clone(),
         mariner_core::scanner::ScannerService::with_event_bus(pool.clone(), state.events.clone()),
         state.events.clone(),
+        Some(write_actor_handle.clone()),
     );
 
     // Enrichment pool: metadata (provider search + fetch + DB write).

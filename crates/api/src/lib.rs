@@ -418,6 +418,7 @@ impl AppState {
                 pool.clone(),
                 mariner_core::scanner::ScannerService::with_event_bus(pool.clone(), events.clone()),
                 events.clone(),
+                None,
             ),
             trickplay_service: None,
             trickplay_pool: None,
