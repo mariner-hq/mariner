@@ -233,8 +233,8 @@ pub enum WriteCommand {
     },
 
     /// Test-only: panics on execution to verify catch_unwind recovery.
-    /// Never constructed outside tests — included unconditionally so
-    /// match arms in the lib compile.
+    /// Gated behind `test-utils` so it never ships in release builds.
+    #[cfg(any(test, feature = "test-utils"))]
     TestPanic {
         reply: oneshot::Sender<Result<u64, WriteError>>,
     },
@@ -430,9 +430,13 @@ impl WriteActor {
     /// rolls back that command — unrelated commands in the batch are unaffected.
     ///
     /// Commands execute in drain order (high-priority first, then low — D1).
-    /// On infrastructure error (connection loss): ROLLBACK and reply Err to all.
-    /// On panic: ROLLBACK and reply ActorPanicked to all (D5).
+    ///
+    /// Panic recovery (D5): each command has its own `catch_unwind`. A panic
+    /// in one command rolls back to its savepoint, replies `ActorPanicked` to
+    /// that command's caller, and the loop continues. The outer `catch_unwind`
+    /// covers only infrastructure failures (SAVEPOINT/COMMIT connection loss).
     async fn execute_batch(&mut self, batch: Vec<WriteCommand>) {
+        // Outer catch_unwind: infrastructure-only (SAVEPOINT/COMMIT errors).
         let result = {
             let batch_ref = &batch;
             std::panic::AssertUnwindSafe(async {
@@ -452,25 +456,38 @@ impl WriteActor {
                         .await
                         .map_err(WriteError::Connection)?;
 
-                    let r = self.execute_one(cmd).await;
+                    // Per-command catch_unwind: a panic here only affects
+                    // this command's savepoint. Adjacent commands continue.
+                    let r = std::panic::AssertUnwindSafe(self.execute_one(cmd))
+                        .catch_unwind()
+                        .await;
 
-                    match &r {
-                        Ok(_) => {
+                    match r {
+                        Ok(Ok(rows)) => {
                             sqlx::QueryBuilder::<sqlx::Sqlite>::new(format!("RELEASE {sp}"))
                                 .build()
                                 .execute(&mut self.conn)
                                 .await
                                 .map_err(WriteError::Connection)?;
+                            outcomes.push(Ok(rows));
                         }
-                        Err(_) => {
+                        Ok(Err(e)) => {
                             sqlx::QueryBuilder::<sqlx::Sqlite>::new(format!("ROLLBACK TO {sp}"))
                                 .build()
                                 .execute(&mut self.conn)
                                 .await
                                 .map_err(WriteError::Connection)?;
+                            outcomes.push(Err(e));
+                        }
+                        Err(_panic) => {
+                            sqlx::QueryBuilder::<sqlx::Sqlite>::new(format!("ROLLBACK TO {sp}"))
+                                .build()
+                                .execute(&mut self.conn)
+                                .await
+                                .map_err(WriteError::Connection)?;
+                            outcomes.push(Err(WriteError::ActorPanicked));
                         }
                     }
-                    outcomes.push(r);
                 }
 
                 sqlx::query("COMMIT")
@@ -494,6 +511,7 @@ impl WriteActor {
                 }
             }
             Ok(Err(e)) => {
+                // Infrastructure failure — entire batch lost.
                 let _ = sqlx::query("ROLLBACK").execute(&mut self.conn).await;
                 let msg = e.to_string();
                 for cmd in batch {
@@ -504,6 +522,7 @@ impl WriteActor {
                 }
             }
             Err(_panic) => {
+                // Outer-loop panic — entire batch lost.
                 let _ = sqlx::query("ROLLBACK").execute(&mut self.conn).await;
                 for cmd in batch {
                     Self::reply_panicked(cmd);
@@ -610,6 +629,7 @@ impl WriteActor {
                 )
                 .await
             }
+            #[cfg(any(test, feature = "test-utils"))]
             WriteCommand::TestPanic { .. } => {
                 panic!("intentional test panic in WriteActor");
             }
@@ -1364,8 +1384,9 @@ impl WriteActor {
             | WriteCommand::GenericInsert { reply, .. }
             | WriteCommand::GenericUpdate { reply, .. }
             | WriteCommand::GenericDelete { reply, .. }
-            | WriteCommand::GenericUpsert { reply, .. }
-            | WriteCommand::TestPanic { reply, .. } => reply,
+            | WriteCommand::GenericUpsert { reply, .. } => reply,
+            #[cfg(any(test, feature = "test-utils"))]
+            WriteCommand::TestPanic { reply, .. } => reply,
         }
     }
 }
@@ -1602,7 +1623,6 @@ mod tests {
         tokio::spawn(async move { actor.run().await });
         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
 
-        // Send a TestPanic command.
         let (tx_panic, rx_panic) = oneshot::channel();
         handle
             .send_low(WriteCommand::TestPanic { reply: tx_panic })
@@ -1614,7 +1634,7 @@ mod tests {
             "panic must yield ActorPanicked, got: {r:?}"
         );
 
-        // The actor must still be alive — send a normal command and verify it works.
+        // The actor must still be alive — send a normal command.
         let (tx_ok, rx_ok) = oneshot::channel();
         handle
             .send_low(WriteCommand::ClearMissingBatch {
@@ -1625,6 +1645,60 @@ mod tests {
 
         let r2 = rx_ok.await.unwrap();
         assert!(r2.is_ok(), "actor must still process commands after panic");
+    }
+
+    /// D5: a panic in one command does NOT affect other commands in the
+    /// same batch. cmd1 succeeds, cmd2 panics → cmd1's work is committed,
+    /// cmd2's caller gets ActorPanicked.
+    #[tokio::test]
+    async fn panic_isolation_in_batch_does_not_affect_sibling_commands() {
+        let (mut actor, handle) = new_test_actor().await;
+
+        // Queue both commands before spawning → same batch.
+        let (tx_ok, rx_ok) = oneshot::channel();
+        handle
+            .send_low(WriteCommand::GenericInsert {
+                table: TableName::MediaItems,
+                columns: vec![
+                    "id",
+                    "library_id",
+                    "path",
+                    "size",
+                    "mtime",
+                    "created_at",
+                    "updated_at",
+                ],
+                values: vec![
+                    SqlValue::text("panic-isolation-ok"),
+                    SqlValue::text("lib-1"),
+                    SqlValue::text("/tmp/ok.mkv"),
+                    SqlValue::integer(100),
+                    SqlValue::integer(1000),
+                    SqlValue::integer(1),
+                    SqlValue::integer(1),
+                ],
+                reply: tx_ok,
+            })
+            .unwrap();
+
+        let (tx_panic, rx_panic) = oneshot::channel();
+        handle
+            .send_low(WriteCommand::TestPanic { reply: tx_panic })
+            .unwrap();
+
+        tokio::spawn(async move { actor.run().await });
+
+        let r_ok = rx_ok.await.unwrap();
+        let r_panic = rx_panic.await.unwrap();
+
+        assert!(
+            r_ok.is_ok(),
+            "cmd1 (valid insert) must succeed despite sibling panic, got: {r_ok:?}"
+        );
+        assert!(
+            matches!(r_panic, Err(WriteError::ActorPanicked)),
+            "cmd2 (TestPanic) must yield ActorPanicked, got: {r_panic:?}"
+        );
     }
 
     /// D4-adjacent: GenericInsert produces a correct row in the database.
