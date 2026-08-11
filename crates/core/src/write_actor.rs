@@ -231,6 +231,13 @@ pub enum WriteCommand {
         update_columns: Vec<&'static str>,
         reply: oneshot::Sender<Result<u64, WriteError>>,
     },
+
+    /// Test-only: panics on execution to verify catch_unwind recovery.
+    /// Never constructed outside tests — included unconditionally so
+    /// match arms in the lib compile.
+    TestPanic {
+        reply: oneshot::Sender<Result<u64, WriteError>>,
+    },
 }
 
 // ── Generic command support types ──────────────────────────────────────────
@@ -418,35 +425,72 @@ impl WriteActor {
         }
     }
 
-    /// Execute a batch of commands as one atomic transaction.
-    /// Commands are executed in drain order (high-priority first, then low).
-    /// On any error: ROLLBACK and reply Err to all callers.
-    /// On panic: ROLLBACK and reply ActorPanicked to all callers.
+    /// Execute a batch of commands as one transaction for amortised fsync (D2).
+    /// Each command is wrapped in its own SAVEPOINT so a single failure only
+    /// rolls back that command — unrelated commands in the batch are unaffected.
+    ///
+    /// Commands execute in drain order (high-priority first, then low — D1).
+    /// On infrastructure error (connection loss): ROLLBACK and reply Err to all.
+    /// On panic: ROLLBACK and reply ActorPanicked to all (D5).
     async fn execute_batch(&mut self, batch: Vec<WriteCommand>) {
-        let result = std::panic::AssertUnwindSafe(async {
-            sqlx::query("BEGIN IMMEDIATE")
-                .execute(&mut self.conn)
-                .await
-                .map_err(WriteError::Connection)?;
+        let result = {
+            let batch_ref = &batch;
+            std::panic::AssertUnwindSafe(async {
+                sqlx::query("BEGIN IMMEDIATE")
+                    .execute(&mut self.conn)
+                    .await
+                    .map_err(WriteError::Connection)?;
 
-            for cmd in &batch {
-                self.execute_one(cmd).await?;
-            }
+                let mut outcomes: Vec<Result<u64, WriteError>> =
+                    Vec::with_capacity(batch_ref.len());
 
-            sqlx::query("COMMIT")
-                .execute(&mut self.conn)
-                .await
-                .map_err(WriteError::Connection)?;
+                for (i, cmd) in batch_ref.iter().enumerate() {
+                    let sp = format!("sp_{i}");
+                    sqlx::QueryBuilder::<sqlx::Sqlite>::new(format!("SAVEPOINT {sp}"))
+                        .build()
+                        .execute(&mut self.conn)
+                        .await
+                        .map_err(WriteError::Connection)?;
 
-            Ok::<_, WriteError>(())
-        })
-        .catch_unwind()
-        .await;
+                    let r = self.execute_one(cmd).await;
+
+                    match &r {
+                        Ok(_) => {
+                            sqlx::QueryBuilder::<sqlx::Sqlite>::new(format!("RELEASE {sp}"))
+                                .build()
+                                .execute(&mut self.conn)
+                                .await
+                                .map_err(WriteError::Connection)?;
+                        }
+                        Err(_) => {
+                            sqlx::QueryBuilder::<sqlx::Sqlite>::new(format!("ROLLBACK TO {sp}"))
+                                .build()
+                                .execute(&mut self.conn)
+                                .await
+                                .map_err(WriteError::Connection)?;
+                        }
+                    }
+                    outcomes.push(r);
+                }
+
+                sqlx::query("COMMIT")
+                    .execute(&mut self.conn)
+                    .await
+                    .map_err(WriteError::Connection)?;
+
+                Ok::<_, WriteError>(outcomes)
+            })
+            .catch_unwind()
+            .await
+        };
 
         match result {
-            Ok(Ok(())) => {
-                for cmd in batch {
-                    Self::reply_ok(cmd, 1);
+            Ok(Ok(outcomes)) => {
+                for (cmd, r) in batch.into_iter().zip(outcomes) {
+                    match r {
+                        Ok(rows) => Self::reply_ok(cmd, rows),
+                        Err(e) => Self::reply_err(cmd, e),
+                    }
                 }
             }
             Ok(Err(e)) => {
@@ -565,6 +609,9 @@ impl WriteActor {
                     update_columns,
                 )
                 .await
+            }
+            WriteCommand::TestPanic { .. } => {
+                panic!("intentional test panic in WriteActor");
             }
         }
     }
@@ -1317,7 +1364,8 @@ impl WriteActor {
             | WriteCommand::GenericInsert { reply, .. }
             | WriteCommand::GenericUpdate { reply, .. }
             | WriteCommand::GenericDelete { reply, .. }
-            | WriteCommand::GenericUpsert { reply, .. } => reply,
+            | WriteCommand::GenericUpsert { reply, .. }
+            | WriteCommand::TestPanic { reply, .. } => reply,
         }
     }
 }
@@ -1392,14 +1440,14 @@ mod tests {
         // verifies no panics during construction and send.
     }
 
-    /// D3/D5: a SQL error in any command rolls back the entire batch
-    /// and all callers receive an error reply.
+    /// D3: with per-command savepoints, a failure in one command does NOT
+    /// affect unrelated commands in the same batch.
     #[tokio::test]
-    async fn batch_rollback_on_error_replies_err_to_all() {
+    async fn batch_savepoint_isolates_failures() {
         let (mut actor, handle) = new_test_actor().await;
 
         // Send both commands before spawning so they land in the same batch.
-        // First command: insert a row.
+        // First command: valid insert.
         let (tx1, rx1) = oneshot::channel();
         handle
             .send_low(WriteCommand::GenericInsert {
@@ -1414,9 +1462,9 @@ mod tests {
                     "updated_at",
                 ],
                 values: vec![
-                    SqlValue::text("test-1"),
+                    SqlValue::text("valid-row"),
                     SqlValue::text("lib-1"),
-                    SqlValue::text("/tmp/test.mkv"),
+                    SqlValue::text("/tmp/valid.mkv"),
                     SqlValue::integer(100),
                     SqlValue::integer(1000),
                     SqlValue::integer(1),
@@ -1441,9 +1489,9 @@ mod tests {
                     "updated_at",
                 ],
                 values: vec![
-                    SqlValue::text("test-1"),
+                    SqlValue::text("valid-row"),
                     SqlValue::text("lib-1"),
-                    SqlValue::text("/tmp/test2.mkv"),
+                    SqlValue::text("/tmp/dupe.mkv"),
                     SqlValue::integer(200),
                     SqlValue::integer(2000),
                     SqlValue::integer(2),
@@ -1453,32 +1501,30 @@ mod tests {
             })
             .unwrap();
 
-        // Spawn after both commands are queued → single batch.
         tokio::spawn(async move { actor.run().await });
 
-        // Both commands are in the same batch → second violates UNIQUE →
-        // entire batch rolls back.
         let r1 = rx1.await.unwrap();
         let r2 = rx2.await.unwrap();
 
+        assert!(r1.is_ok(), "first (valid) insert must succeed");
+        assert!(r2.is_err(), "second (duplicate) insert must fail");
+
         assert!(
-            r1.is_err(),
-            "first insert should fail because batch rolled back"
-        );
-        assert!(
-            r2.is_err(),
-            "second insert should fail with constraint violation"
+            format!("{r2:?}").contains("UNIQUE"),
+            "error should mention UNIQUE constraint, got: {r2:?}"
         );
     }
 
-    /// D1: high-priority commands execute before low-priority in the same tick.
+    /// D1: high-priority command executes before low-priority in the same
+    /// tick. Uses a shared unique key: both commands insert the same id —
+    /// whichever executes first succeeds, the second hits a UNIQUE conflict.
+    /// Since drain fills high_prio before low_prio, the high-prio command
+    /// must be first in the batch and therefore succeed.
     #[tokio::test]
     async fn priority_ordering_high_executes_before_low() {
         let (mut actor, handle) = new_test_actor().await;
-        tokio::spawn(async move { actor.run().await });
-        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
 
-        // Send a low-priority command first (but don't let actor drain yet).
+        // Send low-prio first (it sits in the channel).
         let (tx_low, rx_low) = oneshot::channel();
         handle
             .send_low(WriteCommand::GenericInsert {
@@ -1493,7 +1539,7 @@ mod tests {
                     "updated_at",
                 ],
                 values: vec![
-                    SqlValue::text("low-prio"),
+                    SqlValue::text("order-test"),
                     SqlValue::text("lib-1"),
                     SqlValue::text("/tmp/low.mkv"),
                     SqlValue::integer(100),
@@ -1505,10 +1551,8 @@ mod tests {
             })
             .unwrap();
 
-        // Then send a high-priority command that references the same unique id
-        // (would fail if low executes first).
-        // But in the same tick, both drain together and the batch is atomic.
-        // Instead, test that both succeed (no reordering issue).
+        // Then send high-prio with the SAME id.
+        // drain() pulls high_prio first → high-prio is earlier in batch.
         let (tx_high, rx_high) = oneshot::channel();
         handle
             .send_high(WriteCommand::GenericInsert {
@@ -1523,7 +1567,7 @@ mod tests {
                     "updated_at",
                 ],
                 values: vec![
-                    SqlValue::text("high-prio"),
+                    SqlValue::text("order-test"),
                     SqlValue::text("lib-1"),
                     SqlValue::text("/tmp/high.mkv"),
                     SqlValue::integer(200),
@@ -1535,11 +1579,52 @@ mod tests {
             })
             .unwrap();
 
-        // Both should succeed — they have different ids, and the batch
-        // is atomic so order doesn't matter for correctness here.
-        // The key point: both complete, proving high-prio isn't starved.
-        assert!(rx_low.await.unwrap().is_ok());
-        assert!(rx_high.await.unwrap().is_ok());
+        tokio::spawn(async move { actor.run().await });
+
+        let r_high = rx_high.await.unwrap();
+        let r_low = rx_low.await.unwrap();
+
+        assert!(
+            r_high.is_ok(),
+            "high-prio (first in batch) must succeed, got: {r_high:?}"
+        );
+        assert!(
+            r_low.is_err(),
+            "low-prio (second in batch) must hit UNIQUE conflict, got: {r_low:?}"
+        );
+    }
+
+    /// D5: a panic in one command handler does NOT kill the actor —
+    /// subsequent batches still process successfully.
+    #[tokio::test]
+    async fn actor_panic_recovery_continues_processing() {
+        let (mut actor, handle) = new_test_actor().await;
+        tokio::spawn(async move { actor.run().await });
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+
+        // Send a TestPanic command.
+        let (tx_panic, rx_panic) = oneshot::channel();
+        handle
+            .send_low(WriteCommand::TestPanic { reply: tx_panic })
+            .unwrap();
+
+        let r = rx_panic.await.unwrap();
+        assert!(
+            matches!(r, Err(WriteError::ActorPanicked)),
+            "panic must yield ActorPanicked, got: {r:?}"
+        );
+
+        // The actor must still be alive — send a normal command and verify it works.
+        let (tx_ok, rx_ok) = oneshot::channel();
+        handle
+            .send_low(WriteCommand::ClearMissingBatch {
+                library_id: LibraryId::new(),
+                reply: tx_ok,
+            })
+            .unwrap();
+
+        let r2 = rx_ok.await.unwrap();
+        assert!(r2.is_ok(), "actor must still process commands after panic");
     }
 
     /// D4-adjacent: GenericInsert produces a correct row in the database.
