@@ -96,7 +96,7 @@ async fn seed_item(
 /// and an unrated movie (no rating data to enforce).
 async fn restricted_fixture() -> (AppState, String, String, String, LibraryId) {
     let pool = test_pool().await;
-    let state = AppState::new(pool.clone(), None);
+    let state = crate::AppState::new(pool.clone(), None);
 
     let admin = state
         .user_service
@@ -426,7 +426,7 @@ async fn restriction_returns_on_a_new_session_after_override() {
 #[tokio::test]
 async fn pin_override_rejected_when_account_unrestricted_or_pin_unset() {
     let pool = test_pool().await;
-    let state = AppState::new(pool, None);
+    let state = crate::AppState::new(pool, None);
     let admin = state
         .user_service
         .register_first_admin("admin", "password", None)
@@ -486,7 +486,7 @@ async fn pin_override_rejected_when_account_unrestricted_or_pin_unset() {
 #[tokio::test]
 async fn admin_can_set_restriction_via_users_endpoint() {
     let pool = test_pool().await;
-    let state = AppState::new(pool, None);
+    let state = crate::AppState::new(pool, None);
     let admin = state
         .user_service
         .register_first_admin("admin", "password", None)
@@ -590,7 +590,7 @@ async fn admin_can_set_restriction_via_users_endpoint() {
 /// file survives for the whole test process.
 async fn streaming_fixture() -> (AppState, String, String) {
     let pool = test_pool().await;
-    let state = AppState::new(pool.clone(), None);
+    let state = crate::AppState::new(pool.clone(), None);
 
     let admin = state
         .user_service
@@ -868,7 +868,7 @@ async fn continue_watching_excludes_restricted_items() {
 #[tokio::test]
 async fn next_up_suppresses_restricted_episode() {
     let pool = test_pool().await;
-    let state = AppState::new(pool.clone(), None);
+    let state = crate::AppState::new(pool.clone(), None);
 
     let admin = state
         .user_service

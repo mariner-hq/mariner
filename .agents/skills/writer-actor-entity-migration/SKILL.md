@@ -100,7 +100,7 @@ The entity writes to exactly ONE table, one row at a time. Examples:
 | `collection` | `collections` + `collection_items` | Note: two tables but simple — use two generic commands |
 | `download` | `downloads` | `insert`, `update`, `delete` |
 | `library` | `libraries` | `insert`, `update`, `delete` |
-| `webhook_config` | `webhook_config` | `insert`, `update`, `delete` |
+| `webhook_config` | `webhook_configs` | `insert`, `delete` |
 | `metadata_override` | `metadata_overrides` | `apply_override` (upsert), `clear_override` (delete) |
 
 For simple entities: **rewrite the repo's write functions** to use the
@@ -146,23 +146,24 @@ Before migrating, answer:
    - Most simple entities have NO cross-entity write dependency. They write to
      their own table and the FK targets already exist at write time.
 
-2. **Does the service constructor signature need to change?**
-   - The service struct gains a `write_actor: WriteActorHandle` field.
-   - `new()` gains a `write_actor: WriteActorHandle` parameter.
-   - `main.rs` likely already has `write_actor_handle` — check that the call
-     site passes it to the updated constructor.
+2. **Is the service constructed inside `AppState::new()`?**
+   - If YES: use the **builder pattern** (see Step 2). Do NOT change
+     `AppState::new`'s signature — that forces every test call site across
+     dozens of route files to change. Instead, leave `AppState::new(pool, expiry)`
+     as-is and inject the handle via a builder after construction in `main.rs`.
+   - If NO (service only constructed directly in `main.rs`): add the handle to
+     `new()` directly.
 
 3. **Does anything outside the repo+service directly call the repo's write
    functions?**
    - Check `test_support.rs` for `seed_*` factories that call the repo
-     directly. These need updating to pass the handle (or use a test-only
-     path).
+     directly. These need updating to pass the handle.
    - Check for direct repo calls in scanner/enrichment/probe code.
 
 4. **Are there API routes that call this service (in `crates/api/`)?**
    - Check `crates/api/src/routes/` for handlers that construct or call the
-     service. If the service constructor changed, those handlers need the
-     `WriteActorHandle` too (which comes from `AppState`).
+     service. If the handler just extracts via `State<MyService>`, no change
+     is needed — the service already carries the handle internally.
 
 ---
 
@@ -205,7 +206,13 @@ For **simple** entities:
    columns, bind values, and which ones are idempotent (`INSERT OR IGNORE`,
    `ON CONFLICT`).
 
-2. **Rewrite each write function** to take `&WriteActorHandle` instead of
+2. **Verify the `TableName` mapping.** Open `crates/core/src/write_actor.rs`,
+   find the entity's variant in `enum TableName`, and check `as_str()` matches
+   the actual table name from the migration SQL. **The `as_str()` mapping may
+   have a pre-existing bug** — it was never exercised before this migration.
+   Fix any mismatch before proceeding.
+
+3. **Rewrite each write function** to take `&WriteActorHandle` instead of
    `impl sqlx::Executor`, and use the actor's generic commands internally.
    The function keeps its typed signature (parameters, return type, error
    type) — only the implementation body changes.
@@ -231,17 +238,19 @@ For **simple** entities:
 
    **After:**
    ```rust
-   use crate::write_actor::{SqlValue, TableName, WriteActorHandle};
+   use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand};
+   use tokio::sync::oneshot;
 
    pub async fn insert(
        write_actor: &WriteActorHandle,
        config: &NewWebhookConfig,
    ) -> Result<WebhookConfig, ModelError> {
+       let (tx, rx) = oneshot::channel();
        write_actor
-           .insert(
-               TableName::WebhookConfigs,
-               vec!["id", "url", "event_types", "created_by", "created_at", "enabled"],
-               vec![
+           .send_high(WriteCommand::GenericInsert {
+               table: TableName::WebhookConfigs,
+               columns: vec!["id", "url", "event_types", "created_by", "created_at", "enabled"],
+               values: vec![
                    SqlValue::text(config.id.to_string()),
                    SqlValue::text(&config.url),
                    SqlValue::text(&config.event_types),
@@ -249,11 +258,16 @@ For **simple** entities:
                    SqlValue::integer(config.created_at),
                    SqlValue::integer(1),
                ],
-           )
-           .await
+               reply: tx,
+           })
            .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
-       // Construct return value from the known inputs — the actor returns ()
-       // so if the caller needs the entity back, build it from the input.
+       // Two chained ? operators: first unwraps RecvError (actor stopped),
+       // second unwraps WriteError (sqlx error from the actor's handler).
+       rx.await
+           .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
+           .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+       // Construct return value from the known inputs — the actor returns u64
+       // (rows affected), not the inserted entity.
        Ok(WebhookConfig {
            id: config.id.clone(),
            url: config.url.clone(),
@@ -275,7 +289,7 @@ For **simple** entities:
    | `DELETE FROM t WHERE ...` | `handle.delete(table, filter_cols, filter_vals)` |
    | `INSERT ... ON CONFLICT DO UPDATE` | `handle.upsert(table, cols, vals, conflict_cols, update_cols)` |
 
-3. **Return values:** The actor's generic commands return `u64` (rows affected),
+4. **Return values:** The actor's generic commands return `u64` (rows affected),
    not the inserted/updated entity. If the caller (service) needs the entity
    back, the repo function must construct it from the input parameters.
    - If all fields are known from the input (common for inserts where `id` and
@@ -285,15 +299,25 @@ For **simple** entities:
      have (rare — we use UUIDs, not autoincrement), report this as a blocker in
      Phase 3.
 
-4. **Priority:** Use `send_high()` for user-initiated writes (toggling a
+5. **Priority:** Use `send_high()` for user-initiated writes (toggling a
    favorite, updating playback position). Use `send_low()` for background
    writes (enrichment, probe, scan). The convenience methods (`insert`,
    `update`, `delete`, `upsert`) use `send_low()` by default — for user
    actions, construct the `WriteCommand::GenericInsert { ... }` manually and
    send through `send_high()`.
 
-   Add a `use crate::write_actor::WriteCommand;` import when sending through
-   `send_high()`.
+   Add `use crate::write_actor::WriteCommand;` and `use tokio::sync::oneshot;`
+   when sending through `send_high()`.
+
+6. **Error handling for oneshot channels:** The pattern is:
+   ```rust
+   rx.await
+       .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
+       .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+   ```
+   The first `?` unwraps `RecvError` (actor stopped / channel closed). The
+   second `?` unwraps `WriteError` (sqlx error from the actor's handler).
+   Do NOT use `??` — it doesn't chain cleanly across the two error types.
 
 For **complex** entities: skip the repo step entirely — these already have
 specific `WriteCommand` handlers in `write_actor.rs`. Move to Step 2.
@@ -303,70 +327,141 @@ specific `WriteCommand` handlers in `write_actor.rs`. Move to Step 2.
 The service does NOT construct `SqlValue`s or `TableName`s. It only gains a
 `write_actor` field and passes it to the repo functions.
 
+**CRITICAL — choose the right injection strategy:**
+
+**If the service is constructed inside `AppState::new()`:** use the **builder
+pattern**. Do NOT change `AppState::new`'s signature — that forces every test
+call site across dozens of route files to change. Instead, leave
+`AppState::new(pool, expiry)` as-is and inject the handle via a builder method
+after construction in `main.rs`.
+
+```rust
+// In the service — use Option<WriteActorHandle>.
+pub struct MyService {
+    pool: SqlitePool,
+    write_actor: Option<WriteActorHandle>,
+    // ... other fields ...
+}
+
+impl MyService {
+    /// Create without a handle — must call with_write_actor() before writes.
+    pub fn new(pool: SqlitePool) -> Self {
+        Self { pool, write_actor: None, /* ... */ }
+    }
+
+    /// Attach the handle. Called from main.rs after AppState construction.
+    pub fn with_write_actor(mut self, handle: WriteActorHandle) -> Self {
+        self.write_actor = Some(handle);
+        self
+    }
+
+    // In write methods:
+    // self.write_actor.as_ref().expect("write_actor not set — call with_write_actor()")
+}
+
+// In AppState::new — unchanged from original:
+webhook_service: WebhookService::new(pool.clone()),
+
+// In main.rs — inject after AppState construction:
+let mut state = AppState::new(pool.clone(), Some(expiry));
+state.webhook_service = state
+    .webhook_service
+    .with_write_actor(write_actor_handle.clone());
+```
+
+**If the service is NOT constructed inside `AppState::new()`** (only exists as
+a standalone in `main.rs`): add the handle to `new()` directly.
+
+```rust
+pub fn new(pool: SqlitePool, write_actor: WriteActorHandle) -> Self {
+    Self { pool, write_actor, /* ... */ }
+}
+
+// In write methods: &self.write_actor
+```
+
+General steps:
+
 1. Add `use crate::write_actor::WriteActorHandle;` to the service imports.
 
-2. Add `write_actor: WriteActorHandle` to the service struct.
-
-3. Update `new()` to accept `WriteActorHandle` and store it.
-
-4. Update each write call site to pass `&self.write_actor` instead of
+2. Update each write call site to pass `&self.write_actor` instead of
    `&self.pool`:
-
    - **Before:** `my_entity::insert(&self.pool, &config).await?;`
    - **After:**  `my_entity::insert(&self.write_actor, &config).await?;`
+   (With the builder pattern: `self.write_actor.as_ref().expect(...)`)
 
-   That's it — one word changes. The repo function owns everything else.
-
-5. Keep `pool` on the struct for read calls:
+3. Keep `pool` on the struct for read calls:
    - `my_entity::find_all(&self.pool).await?` stays unchanged.
 
-6. **Error mapping:** The repo function already returns `ModelError`. The
+4. **Error mapping:** The repo function already returns `ModelError`. The
    service's `?` and `#[from]` on the service error type handle conversion
    automatically — no new `.map_err(...)` needed at the service boundary.
 
 ### Step 3: test_support.rs (seed factories)
 
 The `seed_*` factory in `crates/core/src/test_support.rs` calls the repo's
-write function directly. Update it to pass `&WriteActorHandle`. The factory
-runs inside a test that uses `test_db()` — the canonical actor-aware test
-setup that returns a `TestDb { pool, handle, _dir }`.
+write function directly. Update it to accept `&WriteActorHandle` alongside
+`&SqlitePool`. The pool parameter is still needed because other seed functions
+(like `seed_user`) read from the pool. If the factory only writes (no queries),
+prefix the pool with `_`.
 
 ```rust
-// After migration — use test_db() which spawns the actor for you:
-let db = test_support::test_db().await;
-let pool = db.pool.clone();
-let user = test_support::seed_user(&pool, "admin", true).await;
-let config = test_support::seed_webhook_config(&db.handle, &pool, "https://...", &["evt"], &user.id).await;
+// After migration — factory takes both handle and pool:
+pub async fn seed_webhook_config(
+    handle: &WriteActorHandle,
+    pool: &SqlitePool,  // or _pool if unused
+    url: &str,
+    event_filter: &[&str],
+    created_by: &UserId,
+) -> WebhookConfig {
+    let now = now_secs();
+    webhook_config::insert(handle, &NewWebhookConfig::from_event_types(/* ... */))
+        .await
+        .expect("seed_webhook_config: insert must succeed")
+}
 ```
 
-If a `seed_*` factory is used from repo-level tests that predate the actor and
-can't easily spawn one, gate a direct-pool fallback behind `#[cfg(test)]`.
-These fallbacks are temporary — they disappear when the repo's own test module
-is rewritten post-migration.
+Test callers use `test_db()` which gives both pool and handle:
+```rust
+let db = test_support::test_db().await;
+let config = test_support::seed_webhook_config(&db.handle, &db.pool, "https://...", &["evt"], &user.id).await;
+```
 
 ### Step 4: Callers (main.rs)
 
 1. Check `crates/mariner/src/main.rs` for the service construction site.
-   The handle is available as `write_actor_handle` in `main()` (it was created
-   when `WriteActor::new()` was called and `.spawn()` was invoked).
+   The handle is available as `write_actor_handle` in `main()`.
 
-2. Update the constructor call to pass the handle:
-   - **Before:** `WebhookService::new(pool.clone())`
-   - **After:**  `WebhookService::new(pool.clone(), write_actor_handle.clone())`
+2. **If using the builder pattern** (service in `AppState::new`):
+   ```rust
+   // Before:
+   let webhook_service = WebhookService::new(pool.clone());
+   // After:
+   let webhook_service = WebhookService::new(pool.clone())
+       .with_write_actor(write_actor_handle.clone());
 
-3. Check `AppState` in `crates/api/src/` — if the service is stored there,
-   the construction call inside `AppState::new()` needs the handle too.
+   // For the AppState copy, inject after construction:
+   let mut state = AppState::new(pool.clone(), Some(expiry));
+   state.webhook_service = state
+       .webhook_service
+       .with_write_actor(write_actor_handle.clone());
+   ```
+
+3. **If NOT using the builder** (service only in main.rs):
+   - **Before:** `MyService::new(pool.clone())`
+   - **After:**  `MyService::new(pool.clone(), write_actor_handle.clone())`
 
 ### Step 5: API routes
 
 1. Check `crates/api/src/routes/` for handlers that call this service.
 
-2. If the handler constructs the service directly (not via `AppState`), it
+2. If the handler extracts the service via `State<MyService>`, no change is
+   needed — the service already carries the handle internally (either via
+   the builder or direct injection).
+
+3. If the handler constructs the service directly (not via `AppState`), it
    needs access to the `WriteActorHandle`. The handle should come from
    `AppState` (add it there if not already present).
-
-3. If the handler just calls methods on a pre-constructed service stored in
-   state, no change is needed — the service already carries the handle.
 
 ### Step 6: Verify
 
@@ -379,18 +474,42 @@ is rewritten post-migration.
    - Tests that only exercise read paths (no writes) may continue using
      `test_pool()` during transitional periods, but prefer `test_db()` for
      consistency.
-   - Route-level tests in `crates/api/src/routes/` that call the service
-     through `AppState` must override the webhook_service (or equivalent)
-     field after construction with a service built from `test_db()`.
 
-3. Run `cargo test --workspace` — all existing tests must pass.
+3. **Route-level tests with helper functions — TestDb lifetime:** If a test
+   helper function (like `test_state_with_admin()`) calls `test_db()` and
+   constructs the AppState, the `TestDb` MUST be returned to the caller.
+   Otherwise `_dir` (the `TempDir`) is dropped when the helper returns,
+   deleting the database file — and all subsequent writes fail with
+   `no such table`.
 
-4. Run `bash scripts/verify.sh` to pass the full gate (ADR-032).
+   **Correct pattern:**
+   ```rust
+   // Helper returns TestDb so the temp dir stays alive.
+   async fn test_state_with_admin() -> (crate::AppState, String, TestDb) {
+       let db = test_support::test_db().await;
+       let user = seed_user(&db.pool, "admin", true).await;
+       let session = seed_session(&db.pool, &user.id).await;
+       let mut state = crate::AppState::new(db.pool.clone(), None);
+       state.webhook_service = state
+           .webhook_service
+           .with_write_actor(db.handle.clone());  // clone, don't move
+       (state, session.token, db)  // return db so _dir stays alive
+   }
 
-5. Run the grep completion check from the write-actor plan (§5) to verify no
+   // Caller destructures with _db to hold the lifetime.
+   let (state, token, _db) = test_state_with_admin().await;
+   ```
+
+   All callers must update their destructuring to include the extra `_db` field.
+
+4. Run `cargo test --workspace` — all existing tests must pass.
+
+5. Run `bash scripts/verify.sh` to pass the full gate (ADR-032).
+
+6. Run the grep completion check from the write-actor plan (§5) to verify no
    direct write path remains for this entity's table outside the actor.
 
-6. **Audit for leftover `test_pool()` calls** in test files touching the
+7. **Audit for leftover `test_pool()` calls** in test files touching the
    migrated entity. Every `test_pool()` that creates a service doing writes
    must become `test_db()`.
 
@@ -411,6 +530,15 @@ After the migration compiles and tests pass:
 ---
 
 ## Edge cases
+
+### Service is constructed inside `AppState::new()` (common)
+
+The service's `new()` is called inside `AppState::new()`. Changing
+`AppState::new`'s signature to accept `WriteActorHandle` forces every test
+call site (`AppState::new(pool, None)`) across dozens of route test files to
+change. **Use the builder pattern instead** — see Step 2 for the full
+approach. The handle is injected via a `with_write_actor()` builder called
+in `main.rs` after `AppState` construction.
 
 ### Entity needs a custom WriteCommand variant
 
@@ -446,31 +574,34 @@ id, a timestamp generated by a DEFAULT expression), you must either:
 
 Report which approach you'll take in Phase 3 before proceeding.
 
-### test_support::seed_* factory needs the handle
+### Pre-existing `TableName::as_str()` bug
 
-The `seed_*` factory currently calls the repo's write function with `pool`.
-After migration, the repo function takes `&WriteActorHandle`. The canonical
-path:
+The `TableName::as_str()` mapping in `write_actor.rs` may return the wrong
+table name — it was never exercised before the first entity migration. In
+Phase 0, when you note the table name from the repo SQL, cross-check it
+against `TableName::as_str()`. If there's a mismatch (e.g. `"webhook_config"`
+vs `"webhook_configs"`), fix the `as_str()` mapping. This is a pre-existing
+bug uncovered by the migration, not a migration error.
 
-1. **Change the factory to accept `&WriteActorHandle`** — the factory
-   signature changes from `seed_foo(pool, ...)` to `seed_foo(handle, pool, ...)`
-   (or `seed_foo(db: &TestDb, ...)` if you prefer passing the whole `TestDb`).
-   Every test that calls the factory already uses `test_db()`, so it has both
-   `pool` and `handle` available:
-   
-   ```rust
-   let db = test_support::test_db().await;
-   let user = test_support::seed_user(&db.pool, "admin", true).await;
-   let config = test_support::seed_webhook_config(&db.handle, &db.pool, "https://...", &["evt"], &user.id).await;
-   ```
+### Route-level test helpers and TestDb lifetime
 
----
+If a test helper function creates state from `test_db()` and returns it,
+the `TestDb` (specifically its `_dir: TempDir`) must stay alive for the
+entire test duration. If the helper drops `TestDb`, the temp directory is
+deleted and all subsequent writes fail with `no such table`.
+
+**Always return `TestDb` from helpers that call `test_db()`.** The caller
+binds it as `let (state, token, _db) = helper().await;` — the `_db` variable
+(underscore-prefixed to suppress unused-variable warnings) keeps the temp
+directory alive.
 
 ## Quick reference: actor convenience methods
 
 These are called inside the **repo** functions, not the service.
 
 ```rust
+// Low-priority convenience methods (background work) — call handle.xxx() and await.
+
 // Insert one row.
 handle.insert(
     TableName::UserFavorites,
@@ -481,9 +612,9 @@ handle.insert(
 // Update rows matching a filter.
 handle.update(
     TableName::PlaybackState,
-    vec!["position_seconds", "updated_at"],      // SET columns
+    vec!["position_seconds", "updated_at"],            // SET columns
     vec![SqlValue::real(pos), SqlValue::integer(now)], // SET values
-    vec!["user_id", "media_item_id"],            // WHERE columns
+    vec!["user_id", "media_item_id"],                  // WHERE columns
     vec![SqlValue::text(uid), SqlValue::text(iid)],    // WHERE values
 ).await?;
 
@@ -504,12 +635,16 @@ handle.upsert(
 ).await?;
 
 // High-priority send (user actions) — construct the command manually.
+// Use this pattern when the write is triggered by a user action.
 let (tx, rx) = oneshot::channel();
 handle.send_high(WriteCommand::GenericInsert {
     table: TableName::UserFavorites,
     columns: vec!["id", "user_id", "media_item_id", "created_at"],
     values: vec![SqlValue::text(id), SqlValue::text(uid), SqlValue::text(iid), SqlValue::integer(now)],
     reply: tx,
-})?;
-rx.await.map_err(|_| WriteError::NotRunning)??;
+}).map_err(|e| MyModelError::DatabaseError(e.to_string()))?;
+// Two chained ? — first unwraps RecvError, second unwraps WriteError.
+rx.await
+    .map_err(|_| MyModelError::DatabaseError("write actor stopped".to_string()))?
+    .map_err(|e| MyModelError::DatabaseError(e.to_string()))?;
 ```

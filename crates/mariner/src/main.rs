@@ -105,7 +105,8 @@ async fn main() {
     // enrichment clones the bus, and clones taken earlier would miss
     // subscribers registered later.
     let (event_tx, _) = tokio::sync::broadcast::channel(SSE_CHANNEL_CAPACITY);
-    let webhook_service = WebhookService::new(pool.clone());
+    let webhook_service =
+        WebhookService::new(pool.clone()).with_write_actor(write_actor_handle.clone());
     let activity_feed_service = ActivityFeedService::new(events_pool.clone());
     let mut events = EventBus::new();
     events.subscribe(LoggingSubscriber);
@@ -142,6 +143,11 @@ async fn main() {
         pool.clone(),
         Some(config.auth.session_expiry_hours as i64 * 3600),
     );
+    // Inject the WriteActor handle into the webhook service after AppState
+    // construction — all other services keep their default constructors.
+    state.webhook_service = state
+        .webhook_service
+        .with_write_actor(write_actor_handle.clone());
     if let Some(svc) = enrichment {
         state = state.with_enrichment(svc);
     }

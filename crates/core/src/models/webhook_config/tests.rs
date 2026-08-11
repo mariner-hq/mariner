@@ -15,18 +15,20 @@ fn config(user_id: &UserId, url: &str, event_types: &[&str]) -> NewWebhookConfig
 
 #[tokio::test]
 async fn insert_and_find_by_id() {
-    let pool = test_support::test_pool().await;
-    let user = test_support::seed_user(&pool, "admin", true).await;
+    let db = test_support::test_db().await;
+    let user = test_support::seed_user(&db.pool, "admin", true).await;
 
     let inserted = repo::insert(
-        &pool,
+        &db.handle,
         &config(&user.id, "https://example.com/hook", &["library.scanned"]),
     )
     .await
     .unwrap();
     assert!(inserted.enabled, "new configs start enabled");
 
-    let found = repo::find_by_id(&pool, inserted.id.clone()).await.unwrap();
+    let found = repo::find_by_id(&db.pool, inserted.id.clone())
+        .await
+        .unwrap();
     assert_eq!(found.id, inserted.id);
     assert_eq!(found.url, "https://example.com/hook");
     assert_eq!(found.parsed_event_types(), vec!["library.scanned"]);
@@ -47,38 +49,41 @@ async fn find_by_id_missing_returns_webhook_config_not_found() {
 
 #[tokio::test]
 async fn find_enabled_for_event_matches_subscribed_configs() {
-    let pool = test_support::test_pool().await;
-    let user = test_support::seed_user(&pool, "admin", true).await;
+    let db = test_support::test_db().await;
+    let user = test_support::seed_user(&db.pool, "admin", true).await;
 
     test_support::seed_webhook_config(
-        &pool,
+        &db.handle,
+        &db.pool,
         "https://example.com/a",
         &["library.scanned"],
         &user.id,
     )
     .await;
     test_support::seed_webhook_config(
-        &pool,
+        &db.handle,
+        &db.pool,
         "https://example.com/b",
         &["stream.started"],
         &user.id,
     )
     .await;
     test_support::seed_webhook_config(
-        &pool,
+        &db.handle,
+        &db.pool,
         "https://example.com/c",
         &["library.scanned", "stream.started"],
         &user.id,
     )
     .await;
 
-    let for_scan = repo::find_enabled_for_event(&pool, "library.scanned")
+    let for_scan = repo::find_enabled_for_event(&db.pool, "library.scanned")
         .await
         .unwrap();
     let urls: Vec<&str> = for_scan.iter().map(|c| c.url.as_str()).collect();
     assert_eq!(urls, vec!["https://example.com/a", "https://example.com/c"]);
 
-    let for_unknown = repo::find_enabled_for_event(&pool, "no.such.event")
+    let for_unknown = repo::find_enabled_for_event(&db.pool, "no.such.event")
         .await
         .unwrap();
     assert!(for_unknown.is_empty());
@@ -86,22 +91,23 @@ async fn find_enabled_for_event_matches_subscribed_configs() {
 
 #[tokio::test]
 async fn delete_by_id_removes_row_and_reports_whether_it_existed() {
-    let pool = test_support::test_pool().await;
-    let user = test_support::seed_user(&pool, "admin", true).await;
+    let db = test_support::test_db().await;
+    let user = test_support::seed_user(&db.pool, "admin", true).await;
 
     let inserted = test_support::seed_webhook_config(
-        &pool,
+        &db.handle,
+        &db.pool,
         "https://example.com/a",
         &["stream.started"],
         &user.id,
     )
     .await;
 
-    let deleted = repo::delete_by_id(&pool, inserted.id.clone())
+    let deleted = repo::delete_by_id(&db.handle, inserted.id.clone())
         .await
         .unwrap();
     assert!(deleted, "row existed");
-    let again = repo::delete_by_id(&pool, inserted.id).await.unwrap();
+    let again = repo::delete_by_id(&db.handle, inserted.id).await.unwrap();
     assert!(!again, "row already gone");
 }
 

@@ -10,6 +10,7 @@ use crate::domain::{UserId, WebhookConfigId};
 use crate::models::webhook_config::{NewWebhookConfig, WebhookConfig};
 use crate::models::ModelError;
 use crate::util;
+use crate::write_actor::WriteActorHandle;
 use reqwest::Url;
 use sqlx::SqlitePool;
 use thiserror::Error;
@@ -39,6 +40,7 @@ pub enum WebhookError {
 #[derive(Clone)]
 pub struct WebhookService {
     pool: SqlitePool,
+    write_actor: Option<WriteActorHandle>,
     client: reqwest::Client,
     max_retries: u32,
     base_delay_secs: u64,
@@ -46,13 +48,24 @@ pub struct WebhookService {
 
 impl WebhookService {
     /// Create the service with the default delivery policy (3 retries, 1s base).
+    ///
+    /// Call [`Self::with_write_actor`] to attach a WriteActor handle before
+    /// any write operations are performed.
     pub fn new(pool: SqlitePool) -> Self {
         Self {
             pool,
+            write_actor: None,
             client: reqwest::Client::new(),
             max_retries: WEBHOOK_MAX_RETRIES,
             base_delay_secs: WEBHOOK_RETRY_BASE_DELAY_SECS,
         }
+    }
+
+    /// Attach a WriteActor handle — all writes route through the actor.
+    /// Called from `main.rs` after the actor is spawned.
+    pub fn with_write_actor(mut self, handle: WriteActorHandle) -> Self {
+        self.write_actor = Some(handle);
+        self
     }
 
     /// Override the retry policy — used by tests to keep retry loops fast.
@@ -84,7 +97,13 @@ impl WebhookService {
             created_by,
             util::now_secs()?,
         );
-        Ok(crate::models::webhook_config::insert(&self.pool, &config).await?)
+        Ok(crate::models::webhook_config::insert(
+            self.write_actor
+                .as_ref()
+                .expect("write_actor not set — call with_write_actor() before any write"),
+            &config,
+        )
+        .await?)
     }
 
     /// List all configs, newest first (includes disabled ones — admins need
@@ -96,7 +115,13 @@ impl WebhookService {
     /// Delete a config by id. Deleting a nonexistent config is an error so
     /// stale client state is surfaced (404) rather than silently ignored.
     pub async fn delete(&self, id: WebhookConfigId) -> Result<(), WebhookError> {
-        let deleted = crate::models::webhook_config::delete_by_id(&self.pool, id.clone()).await?;
+        let deleted = crate::models::webhook_config::delete_by_id(
+            self.write_actor
+                .as_ref()
+                .expect("write_actor not set — call with_write_actor() before any write"),
+            id.clone(),
+        )
+        .await?;
         if !deleted {
             return Err(ModelError::WebhookConfigNotFound(id.to_string()).into());
         }
@@ -184,8 +209,8 @@ mod tests {
 
     #[tokio::test]
     async fn create_rejects_invalid_urls() {
-        let pool = test_support::test_pool().await;
-        let service = WebhookService::new(pool);
+        let db = test_support::test_db().await;
+        let service = WebhookService::new(db.pool).with_write_actor(db.handle);
 
         for bad in ["not-a-url", "ftp://example.com/hook", "http://"] {
             let err = service
@@ -209,8 +234,8 @@ mod tests {
 
     #[tokio::test]
     async fn create_accepts_http_and_https() {
-        let pool = test_support::test_pool().await;
-        let service = WebhookService::new(pool);
+        let db = test_support::test_db().await;
+        let service = WebhookService::new(db.pool.clone()).with_write_actor(db.handle);
 
         let user = test_support::seed_user(&service.pool, "admin", true).await;
 
@@ -238,9 +263,11 @@ mod tests {
             .mount(&server)
             .await;
 
-        let pool = test_support::test_pool().await;
+        let db = test_support::test_db().await;
         // 0s base delay + 1 retry keeps the test fast even on the failure path.
-        let service = WebhookService::new(pool).with_backoff(1, 0);
+        let service = WebhookService::new(db.pool)
+            .with_write_actor(db.handle)
+            .with_backoff(1, 0);
         let payload_json = r#"{"event":"library.scanned"}"#;
 
         let ok = service
@@ -259,9 +286,11 @@ mod tests {
             .mount(&server)
             .await;
 
-        let pool = test_support::test_pool().await;
+        let db = test_support::test_db().await;
         // Default policy: 3 retries. 0s base delay keeps the test instant.
-        let service = WebhookService::new(pool).with_backoff(3, 0);
+        let service = WebhookService::new(db.pool)
+            .with_write_actor(db.handle)
+            .with_backoff(3, 0);
         let payload_json = r#"{"event":"library.scanned"}"#;
 
         let ok = service
@@ -288,8 +317,10 @@ mod tests {
             .mount(&server)
             .await;
 
-        let pool = test_support::test_pool().await;
-        let service = WebhookService::new(pool).with_backoff(3, 0);
+        let db = test_support::test_db().await;
+        let service = WebhookService::new(db.pool)
+            .with_write_actor(db.handle)
+            .with_backoff(3, 0);
         let payload_json = r#"{"event":"library.scanned"}"#;
 
         let ok = service
@@ -300,8 +331,8 @@ mod tests {
 
     #[tokio::test]
     async fn find_enabled_for_event_filters_by_event_name() {
-        let pool = test_support::test_pool().await;
-        let service = WebhookService::new(pool);
+        let db = test_support::test_db().await;
+        let service = WebhookService::new(db.pool.clone()).with_write_actor(db.handle);
 
         let user = test_support::seed_user(&service.pool, "admin", true).await;
 
