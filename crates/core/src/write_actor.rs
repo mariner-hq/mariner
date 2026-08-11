@@ -283,7 +283,7 @@ impl TableName {
             TableName::Collections => "collections",
             TableName::CollectionItems => "collection_items",
             TableName::SmartPlaylists => "smart_playlists",
-            TableName::WebhookConfigs => "webhook_config",
+            TableName::WebhookConfigs => "webhook_configs",
             TableName::MetadataOverrides => "metadata_overrides",
             TableName::MediaMetadata => "media_metadata",
             TableName::ShareTokens => "share_tokens",

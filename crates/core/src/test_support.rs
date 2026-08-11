@@ -693,14 +693,15 @@ pub async fn seed_download(
 /// The repo always inserts `enabled = 1` — no additional `enabled` field
 /// exists on the input struct.
 pub async fn seed_webhook_config(
-    pool: &SqlitePool,
+    handle: &crate::write_actor::WriteActorHandle,
+    _pool: &SqlitePool,
     url: &str,
     event_filter: &[&str],
     created_by: &UserId,
 ) -> WebhookConfig {
     let now = now_secs();
     webhook_config::insert(
-        pool,
+        handle,
         &NewWebhookConfig::from_event_types(
             WebhookConfigId::new(),
             url.to_owned(),

@@ -126,13 +126,16 @@ mod tests {
     use serde_json::json;
     use tower::util::ServiceExt;
 
-    async fn test_state_with_admin() -> (crate::AppState, String) {
-        let pool = mariner_core::test_support::test_pool().await;
-        let user = mariner_core::test_support::seed_user(&pool, "admin", true).await;
-        let session = mariner_core::test_support::seed_session(&pool, &user.id).await;
-        let state = crate::AppState::new(pool, None);
+    use mariner_core::test_support::TestDb;
 
-        (state, session.token)
+    async fn test_state_with_admin() -> (crate::AppState, String, TestDb) {
+        let db = mariner_core::test_support::test_db().await;
+        let user = mariner_core::test_support::seed_user(&db.pool, "admin", true).await;
+        let session = mariner_core::test_support::seed_session(&db.pool, &user.id).await;
+        let mut state = crate::AppState::new(db.pool.clone(), None);
+        state.webhook_service = state.webhook_service.with_write_actor(db.handle.clone());
+
+        (state, session.token, db)
     }
 
     fn test_app(state: crate::AppState) -> axum::Router {
@@ -174,7 +177,7 @@ mod tests {
 
     #[tokio::test]
     async fn admin_can_create_list_and_delete_webhooks() {
-        let (state, token) = test_state_with_admin().await;
+        let (state, token, _db) = test_state_with_admin().await;
         let app = test_app(state);
 
         let res = app
@@ -242,7 +245,7 @@ mod tests {
 
     #[tokio::test]
     async fn unauthenticated_webhook_requests_are_rejected() {
-        let (state, _token) = test_state_with_admin().await;
+        let (state, _token, _db) = test_state_with_admin().await;
         let app = test_app(state);
 
         for req in [
@@ -268,7 +271,7 @@ mod tests {
 
     #[tokio::test]
     async fn create_rejects_invalid_url() {
-        let (state, token) = test_state_with_admin().await;
+        let (state, token, _db) = test_state_with_admin().await;
         let app = test_app(state);
 
         let res = app
@@ -284,7 +287,7 @@ mod tests {
 
     #[tokio::test]
     async fn create_rejects_empty_event_types() {
-        let (state, token) = test_state_with_admin().await;
+        let (state, token, _db) = test_state_with_admin().await;
         let app = test_app(state);
 
         let res = app
@@ -300,7 +303,7 @@ mod tests {
 
     #[tokio::test]
     async fn delete_missing_webhook_returns_404() {
-        let (state, token) = test_state_with_admin().await;
+        let (state, token, _db) = test_state_with_admin().await;
         let app = test_app(state);
 
         let res = app
