@@ -32,6 +32,9 @@ Status: **Day 1-10 complete** (core implementation). Remaining: Day 11-14
 
 - [x] Migrate `webhook_config` entity: repo, service, test_support, AppState injection
   via `with_write_actor` builder (MAR-048).
+- [x] Migrate `user_library` entity: grant/revoke/set_libraries/delete_by_user
+  through WriteActor with `send_high` (MAR-033). Idempotent grant catches UNIQUE
+  violation at repo layer.
 - [ ] Day 11-12 — Grep completion check + CI enforcement (Section 5 of plan)
 - [ ] Day 13-14 — Load test scenario, docs/architecture.md update,
   docs/benchmarks.md entry, archive the plan
