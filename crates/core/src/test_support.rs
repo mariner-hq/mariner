@@ -21,13 +21,8 @@ use sqlx::SqlitePool;
 
 /// Create an in-memory SQLite database with all migrations applied.
 ///
-/// Call this at the start of every test that needs a real database.
-/// The pool is destroyed when it goes out of scope (no cleanup needed).
-///
-/// Note: an in-memory SQLite database is **per connection** — a pool with
-/// more than one active connection gives each connection its own empty
-/// database. Use [`test_pool_file`] for tests that run concurrent tasks
-/// against the pool.
+/// For tests that don't yet use the WriteActor. When the test's service is
+/// migrated to the actor, switch to [`test_db`].
 pub async fn test_pool() -> SqlitePool {
     let pool = SqlitePool::connect(":memory:")
         .await
@@ -41,12 +36,74 @@ pub async fn test_pool() -> SqlitePool {
     pool
 }
 
-/// Create a temporary **file-backed** SQLite database with all migrations
-/// applied, returning the pool and a guard that keeps the file alive.
+// ---------------------------------------------------------------------------
+// TestDb — canonical actor-aware test database
+// ---------------------------------------------------------------------------
+
+/// A test database that owns a file-backed pool, a spawned WriteActor on the
+/// same file, and the [`TempDir`] that keeps everything alive.
 ///
-/// Every connection sees the same database, so this is the right choice when
-/// a background task (e.g. a spawned scan pipeline) queries the pool while the
-/// test itself queries it too.
+/// `TestDb` is dropped at the end of the test — the directory, pool, and
+/// actor are all cleaned up automatically.
+///
+/// `SqlitePool` is `Arc`-backed — `db.pool.clone()` is cheap.
+#[cfg(any(test, feature = "test-utils"))]
+pub struct TestDb {
+    pub pool: SqlitePool,
+    pub handle: crate::write_actor::WriteActorHandle,
+    _dir: tempfile::TempDir,
+}
+
+/// Canonical actor-aware test database: file-backed pool + WriteActor on the
+/// **same** database, migrations applied, actor spawned.
+///
+/// Every test of an actor-backed service calls this. For tests of services
+/// not yet migrated, use [`test_pool`] and switch to `test_db` on migration.
+///
+/// ```ignore
+/// let db = test_support::test_db().await;
+/// let pool = db.pool.clone(); // cheap Arc clone
+/// // db.handle for the WriteActor
+/// ```
+#[cfg(any(test, feature = "test-utils"))]
+pub async fn test_db() -> TestDb {
+    let dir = tempfile::tempdir().expect("temp dir for test database");
+    let db_path = dir.path().join("test.db");
+
+    let pool = sqlx::sqlite::SqlitePoolOptions::new()
+        .max_connections(4)
+        .connect_with(
+            sqlx::sqlite::SqliteConnectOptions::new()
+                .filename(&db_path)
+                .create_if_missing(true)
+                .pragma("journal_mode", "WAL")
+                .pragma("synchronous", "NORMAL")
+                .busy_timeout(std::time::Duration::from_secs(5)),
+        )
+        .await
+        .expect("failed to create file-backed SQLite pool");
+
+    sqlx::migrate!("../../migrations")
+        .run(&pool)
+        .await
+        .expect("failed to run migrations on test database");
+
+    let (actor, handle) = crate::write_actor::WriteActor::new(&db_path)
+        .await
+        .expect("WriteActor");
+    actor.spawn();
+
+    TestDb {
+        pool,
+        handle,
+        _dir: dir,
+    }
+}
+
+/// File-backed pool without an actor — only for tests that need the
+/// `TempDir` and pool separately (currently just `scan.rs`).
+/// Prefer [`test_db`] for new tests.
+#[doc(hidden)]
 pub async fn test_pool_file() -> (SqlitePool, tempfile::TempDir) {
     let dir = tempfile::tempdir().expect("temp dir for file-backed test db");
     let db_path = dir.path().join("test.db");
@@ -55,7 +112,8 @@ pub async fn test_pool_file() -> (SqlitePool, tempfile::TempDir) {
         .connect_with(
             sqlx::sqlite::SqliteConnectOptions::new()
                 .filename(db_path)
-                .create_if_missing(true),
+                .create_if_missing(true)
+                .pragma("journal_mode", "WAL"),
         )
         .await
         .expect("failed to create file-backed SQLite pool");
@@ -63,45 +121,12 @@ pub async fn test_pool_file() -> (SqlitePool, tempfile::TempDir) {
     sqlx::migrate!("../../migrations")
         .run(&pool)
         .await
-        .expect("failed to run migrations on file-backed SQLite pool");
+        .expect("failed to run migrations on test pool");
 
     (pool, dir)
 }
 
-/// Create a WriteActor connected to a temp file-backed database.
-/// Returns the handle (actor is spawned) and the temp dir guard.
-#[cfg(any(test, feature = "test-utils"))]
-pub async fn test_write_actor() -> (crate::write_actor::WriteActorHandle, tempfile::TempDir) {
-    let dir = tempfile::tempdir().expect("temp dir for WriteActor test db");
-    let db_path = dir.path().join("test.db");
-    let handle = test_write_actor_at(&db_path).await;
-    (handle, dir)
-}
-
-/// Create a WriteActor connected to an **existing** database file.
-/// The file must already exist with migrations applied.
-#[cfg(any(test, feature = "test-utils"))]
-pub async fn test_write_actor_at(db_path: &Path) -> crate::write_actor::WriteActorHandle {
-    let (actor, handle) = crate::write_actor::WriteActor::new(db_path)
-        .await
-        .expect("WriteActor");
-    actor.spawn();
-    handle
-}
-
-/// Create a file-backed pool AND a WriteActor connected to the **same** DB.
-#[cfg(any(test, feature = "test-utils"))]
-pub async fn test_pool_with_actor() -> (
-    SqlitePool,
-    crate::write_actor::WriteActorHandle,
-    tempfile::TempDir,
-) {
-    let (pool, dir) = test_pool_file().await;
-    let db_path = dir.path().join("test.db");
-    let handle = test_write_actor_at(&db_path).await;
-    (pool, handle, dir)
-}
-
+// ---------------------------------------------------------------------------
 /// Return the current Unix time in seconds.
 ///
 /// In tests this is infallible — `SystemTime::now` always returns a time

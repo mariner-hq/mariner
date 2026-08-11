@@ -642,7 +642,9 @@ mod tests {
 
     #[tokio::test]
     async fn pipeline_inserts_items_and_publishes_events() {
-        let (pool, handle, _dir) = test_support::test_pool_with_actor().await;
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
         let (lib, _media_dir) = library_with_file(&pool).await;
 
         let mut bus = EventBus::new();
@@ -674,7 +676,9 @@ mod tests {
 
     #[tokio::test]
     async fn pipeline_fires_walk_progress_for_many_files() {
-        let (pool, handle, _dir) = test_support::test_pool_with_actor().await;
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
         let dir = TempDir::new().expect("temp dir");
         // 205 matching files → progress fires at 100 and 200.
         for i in 0..205 {
@@ -710,7 +714,9 @@ mod tests {
 
     #[tokio::test]
     async fn start_rejects_already_running_scan() {
-        let (pool, handle, _dir) = test_support::test_pool_with_actor().await;
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
         let (lib, _media_dir) = library_with_file(&pool).await;
         let orchestrator = orchestrator(&pool, handle, EventBus::new()).await;
 
@@ -728,7 +734,9 @@ mod tests {
 
     #[tokio::test]
     async fn start_rejects_missing_library_and_unset_path() {
-        let (pool, handle, _dir) = test_support::test_pool_with_actor().await;
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
         let orchestrator = orchestrator(&pool, handle, EventBus::new()).await;
 
         let err = orchestrator
@@ -748,7 +756,9 @@ mod tests {
 
     #[tokio::test]
     async fn cancel_requires_a_running_scan() {
-        let (pool, handle, _dir) = test_support::test_pool_with_actor().await;
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
         let (lib, _media_dir) = library_with_file(&pool).await;
         let orchestrator = orchestrator(&pool, handle, EventBus::new()).await;
 
@@ -758,7 +768,9 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn import_config_paths_creates_and_scans_once() {
-        let (pool, handle, _db_dir) = test_support::test_pool_with_actor().await;
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
         let dir = TempDir::new().expect("temp dir");
         // The type heuristic reads the folder name — a random temp dir name
         // would guess "other" and scan nothing, so use a hinting subfolder.
@@ -802,7 +814,9 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn import_config_paths_normalizes_trailing_slashes() {
-        let (pool, handle, _db_dir) = test_support::test_pool_with_actor().await;
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
         let dir = TempDir::new().expect("temp dir");
         let movies = dir.path().join("Movies");
         fs::create_dir(&movies).expect("create Movies");
@@ -831,7 +845,9 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn import_config_paths_name_collision_skips_and_continues() {
-        let (pool, handle, _db_dir) = test_support::test_pool_with_actor().await;
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
         let dir = TempDir::new().expect("temp dir");
         let movies_a = dir.path().join("Movies");
         let movies_b = dir.path().join("nested").join("Movies");
@@ -866,7 +882,9 @@ mod tests {
         use crate::models::media_metadata;
         use crate::services::EnrichmentService;
 
-        let (pool, handle, _tmp) = test_support::test_pool_with_actor().await;
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
         let (lib, _dir) = library_with_file(&pool).await;
 
         // Provider that succeeds immediately.
