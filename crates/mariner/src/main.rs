@@ -14,6 +14,7 @@ use mariner_core::services::{
     ActivityFeedService, DownloadService, EnrichmentService, OidcService, ServiceError,
     TrickplayService, TrickplayWorkerPool, WebhookService,
 };
+use mariner_core::write_actor::WriteActor;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
@@ -81,13 +82,31 @@ async fn main() {
             std::process::exit(1);
         });
 
+    // Open the events DB (activity_feed on separate file — write-actor plan §7).
+    let events_pool = db::init_event_pool(&config.database.events_path)
+        .await
+        .unwrap_or_else(|e| {
+            tracing::error!("events database error: {e}");
+            std::process::exit(1);
+        });
+
+    // Create and spawn the WriteActor — single serial writer for SQLite.
+    let (write_actor, write_actor_handle) = WriteActor::new(&config.database.path)
+        .await
+        .unwrap_or_else(|e| {
+            tracing::error!("write actor creation failed: {e}");
+            std::process::exit(1);
+        });
+    write_actor.spawn();
+    tracing::info!("write actor started");
+
     // Build the event bus and register every subscriber (MAR-048). The bus
     // must be fully populated BEFORE the enrichment service is constructed —
     // enrichment clones the bus, and clones taken earlier would miss
     // subscribers registered later.
     let (event_tx, _) = tokio::sync::broadcast::channel(SSE_CHANNEL_CAPACITY);
     let webhook_service = WebhookService::new(pool.clone());
-    let activity_feed_service = ActivityFeedService::new(pool.clone());
+    let activity_feed_service = ActivityFeedService::new(events_pool.clone());
     let mut events = EventBus::new();
     events.subscribe(LoggingSubscriber);
     events.subscribe(SseSubscriber::new(event_tx.clone()));
@@ -95,7 +114,8 @@ async fn main() {
     events.subscribe(ActivityFeedSubscriber::new(activity_feed_service.clone()));
 
     // Build optional enrichment service.
-    let enrichment = build_enrichment_service(pool.clone(), &config, &events);
+    let enrichment =
+        build_enrichment_service(pool.clone(), &config, &events, write_actor_handle.clone());
     if enrichment.is_some() {
         tracing::info!(
             max_concurrent = config.enrichment.max_concurrent,
@@ -132,11 +152,15 @@ async fn main() {
     // point; the SseSubscriber is registered on the `events` bus above.
     {
         use mariner_core::services::ProbeService;
-        let probe_svc = ProbeService::new(pool.clone(), config.enrichment.probe_max_concurrent)
-            .with_events(events.clone())
-            .with_per_probe_timeout(std::time::Duration::from_secs(
-                config.enrichment.probe_timeout_seconds,
-            ));
+        let probe_svc = ProbeService::new(
+            pool.clone(),
+            config.enrichment.probe_max_concurrent,
+            write_actor_handle.clone(),
+        )
+        .with_events(events.clone())
+        .with_per_probe_timeout(std::time::Duration::from_secs(
+            config.enrichment.probe_timeout_seconds,
+        ));
         tracing::info!(
             max_concurrent = config.enrichment.probe_max_concurrent,
             timeout_s = config.enrichment.probe_timeout_seconds,
@@ -346,6 +370,7 @@ fn build_enrichment_service(
     pool: sqlx::SqlitePool,
     config: &Config,
     events: &EventBus,
+    write_actor: mariner_core::write_actor::WriteActorHandle,
 ) -> Option<EnrichmentService> {
     use mariner_core::metadata::gateway::Gateway;
     use mariner_core::metadata::providers::{
@@ -458,7 +483,7 @@ fn build_enrichment_service(
                 .with_match_providers(LibraryType::Tv, vec![tvdb, tmdb.clone()])
                 .with_match_providers(LibraryType::Music, vec![musicbrainz, itunes]);
             return Some(
-                EnrichmentService::new(pool, gateway, events.clone())
+                EnrichmentService::new(pool, gateway, events.clone(), write_actor.clone())
                     .with_max_concurrent(config.enrichment.max_concurrent)
                     .with_per_item_timeout(config.enrichment.per_item_timeout_seconds),
             );
@@ -476,7 +501,7 @@ fn build_enrichment_service(
         .with_field_enrichers(LibraryType::Music, vec![wikipedia]);
 
     Some(
-        EnrichmentService::new(pool, gateway, events.clone())
+        EnrichmentService::new(pool, gateway, events.clone(), write_actor)
             .with_max_concurrent(config.enrichment.max_concurrent)
             .with_per_item_timeout(config.enrichment.per_item_timeout_seconds),
     )

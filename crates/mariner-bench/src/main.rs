@@ -27,6 +27,7 @@ use mariner_core::metadata::StubProvider;
 use mariner_core::models::{self, library, media_item, Library, LibraryType, NewLibrary};
 use mariner_core::scanner::{ScanError, ScanReport, ScannerService};
 use mariner_core::services::{EnrichmentReport, EnrichmentService};
+use mariner_core::write_actor::{WriteActor, WriteActorHandle};
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use sqlx::SqlitePool;
 use std::path::{Path, PathBuf};
@@ -641,14 +642,18 @@ fn enrichment_event_bus(lib_name: &str) -> EventBus {
 /// Build an enrichment service backed only by the StubProvider — zero
 /// network cost, useful for measuring pipeline overhead.
 /// Registers a live-progress subscriber on the event bus.
-fn build_stub_enrichment_service(pool: &SqlitePool, lib_name: &str) -> EnrichmentService {
+fn build_stub_enrichment_service(
+    pool: &SqlitePool,
+    lib_name: &str,
+    wa: WriteActorHandle,
+) -> EnrichmentService {
     use mariner_core::metadata::Gateway;
     let stub = Arc::new(StubProvider::new());
     let gateway = Gateway::new()
         .with_match_providers(LibraryType::Movie, vec![stub.clone()])
         .with_match_providers(LibraryType::Tv, vec![stub.clone(), stub.clone()])
         .with_match_providers(LibraryType::Music, vec![stub.clone()]);
-    EnrichmentService::new(pool.clone(), gateway, enrichment_event_bus(lib_name))
+    EnrichmentService::new(pool.clone(), gateway, enrichment_event_bus(lib_name), wa)
 }
 
 /// Build an enrichment service with real providers from the config.
@@ -659,6 +664,7 @@ fn build_live_enrichment_service(
     pool: &SqlitePool,
     config: &Config,
     lib_name: &str,
+    wa: WriteActorHandle,
 ) -> EnrichmentService {
     use mariner_core::metadata::providers::{
         ItunesProvider, MusicBrainzProvider, NotFoundProvider, TmdbProvider, TvdbProvider,
@@ -736,7 +742,7 @@ fn build_live_enrichment_service(
         .with_match_providers(LibraryType::Tv, vec![tvdb, tmdb.clone()])
         .with_match_providers(LibraryType::Music, vec![musicbrainz, itunes]);
 
-    EnrichmentService::new(pool.clone(), gateway, enrichment_event_bus(lib_name))
+    EnrichmentService::new(pool.clone(), gateway, enrichment_event_bus(lib_name), wa)
 }
 
 // ---------------------------------------------------------------------------
@@ -811,6 +817,13 @@ async fn main() {
         std::process::exit(1);
     });
     eprintln!("  DB    Database ready at: {}", db_path.display());
+
+    // Create WriteActor for enrichment (same architecture as production).
+    let (write_actor, write_actor_handle) = WriteActor::new(&db_path).await.unwrap_or_else(|e| {
+        eprintln!("  ERROR WriteActor creation failed: {e}");
+        std::process::exit(1);
+    });
+    write_actor.spawn();
     eprintln!();
 
     // 6. Ensure DB rows for each library, count existing items.
@@ -884,9 +897,14 @@ async fn main() {
 
         for (target, lib, _) in &library_map {
             let enrichment_service = if args.live {
-                build_live_enrichment_service(&pool, &config, &target.name)
+                build_live_enrichment_service(
+                    &pool,
+                    &config,
+                    &target.name,
+                    write_actor_handle.clone(),
+                )
             } else {
-                build_stub_enrichment_service(&pool, &target.name)
+                build_stub_enrichment_service(&pool, &target.name, write_actor_handle.clone())
             };
             let start = Instant::now();
             let result = enrichment_service

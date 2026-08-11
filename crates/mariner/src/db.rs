@@ -50,11 +50,44 @@ pub async fn init_pool(path: &Path) -> Result<SqlitePool, DbError> {
                 .filename(path)
                 .create_if_missing(true)
                 .pragma("journal_mode", "WAL")
-                .pragma("synchronous", "NORMAL"),
+                .pragma("synchronous", "NORMAL")
+                .pragma("busy_timeout", "5000")
+                .busy_timeout(std::time::Duration::from_secs(5)),
         )
         .await?;
 
     run_migrations(&pool).await?;
+
+    Ok(pool)
+}
+
+/// Open (or create) the activity-feed / events SQLite database.
+///
+/// This is a standalone database with no migrations — the activity_feed
+/// table is created by the first `INSERT` (or by `ActivityFeedService`).
+/// It lives in its own file (`events.db`) so the most frequent writer in
+/// the system does not contend with the main database.
+///
+/// See `docs/plans/write-actor.md` §7 for rationale.
+pub async fn init_event_pool(path: &Path) -> Result<SqlitePool, DbError> {
+    // Ensure parent directory exists.
+    if let Some(parent) = path.parent() {
+        tokio::fs::create_dir_all(parent)
+            .await
+            .map_err(|e| DbError::PoolError(sqlx::Error::Io(e)))?;
+    }
+
+    let pool = SqlitePoolOptions::new()
+        .connect_with(
+            SqliteConnectOptions::new()
+                .filename(path)
+                .create_if_missing(true)
+                .pragma("journal_mode", "WAL")
+                .pragma("synchronous", "NORMAL")
+                .pragma("busy_timeout", "5000")
+                .busy_timeout(std::time::Duration::from_secs(5)),
+        )
+        .await?;
 
     Ok(pool)
 }
