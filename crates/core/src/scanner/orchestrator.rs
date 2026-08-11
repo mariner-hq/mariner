@@ -732,9 +732,10 @@ mod tests {
         use crate::models::media_metadata;
         use crate::services::EnrichmentService;
 
-        let pool = test_support::test_pool().await;
+        let (pool, handle, _tmp) = test_support::test_pool_with_actor().await;
         let (lib, _dir) = library_with_file(&pool).await;
 
+        // Provider that succeeds immediately.
         struct QuickProvider;
         #[async_trait]
         impl MatchProvider for QuickProvider {
@@ -781,7 +782,9 @@ mod tests {
 
         let gateway =
             Gateway::new().with_match_providers(LibraryType::Movie, vec![Arc::new(QuickProvider)]);
-        let service = EnrichmentService::new(pool.clone(), gateway, EventBus::new());
+        let service =
+            EnrichmentService::new_for_test(pool.clone(), gateway, EventBus::new(), handle.clone())
+                .await;
         let enrichment_pool = service.spawn_pool();
 
         let bus = EventBus::new();

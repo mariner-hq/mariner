@@ -267,24 +267,39 @@ const fn default_port() -> u16 {
 /// Database configuration.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct DatabaseConfig {
-    /// Path to the SQLite database file.
+    /// Path to the main SQLite database file.
     ///
     /// Default: `./data/mariner.db` — a relative path under `data/` in the
     /// current working directory. Absolute paths are also accepted.
     #[serde(default = "default_database_path")]
     pub path: PathBuf,
+
+    /// Path to the activity-feed / events database file.
+    ///
+    /// The activity_feed table lives in its own SQLite file to eliminate the
+    /// most frequent colliding writer (ActivityFeedSubscriber fires 4+ INSERTs
+    /// per scan). See `docs/plans/write-actor.md` §7.
+    ///
+    /// Default: `./data/events.db`
+    #[serde(default = "default_events_path")]
+    pub events_path: PathBuf,
 }
 
 impl Default for DatabaseConfig {
     fn default() -> Self {
         Self {
             path: default_database_path(),
+            events_path: default_events_path(),
         }
     }
 }
 
 fn default_database_path() -> PathBuf {
     PathBuf::from("./data/mariner.db")
+}
+
+fn default_events_path() -> PathBuf {
+    PathBuf::from("./data/events.db")
 }
 
 /// Logging configuration.

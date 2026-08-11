@@ -17,6 +17,7 @@ use crate::events::{EventBus, ProbeBatchProgress};
 use crate::models;
 use crate::probe::{FfprobeRunner, ProbeRunner};
 use crate::services::trickplay::{TrickplayTask, TrickplayWorkerPool};
+use crate::write_actor::{WriteActorHandle, WriteCommand};
 use futures_util::FutureExt;
 use sqlx::SqlitePool;
 use std::collections::HashMap;
@@ -25,7 +26,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::mpsc;
-use tokio::sync::Semaphore;
+use tokio::sync::{oneshot, Semaphore};
 use tokio::time::timeout;
 
 struct ProbeCounters {
@@ -175,7 +176,7 @@ impl ProbeWorkerPool {
 /// # Example
 ///
 /// ```ignore
-/// let svc = ProbeService::new(pool, 8);
+/// let svc = ProbeService::new_for_test(pool, 8).await;
 /// let report = svc.probe_batch(&[
 ///     ProbeInput { item_id: ItemId::new(), library_id: LibraryId::new(), path: "/mnt/media/movie.mkv".into(), mtime: 1722000000 },
 /// ]).await;
@@ -191,15 +192,12 @@ pub struct ProbeService {
     /// Optional trickplay pool — after a successful probe, the item is
     /// enqueued for sprite generation.
     trickplay_pool: Option<TrickplayWorkerPool>,
+    /// WriteActor handle — all probe writes go through the actor.
+    write_actor: WriteActorHandle,
 }
 
 impl ProbeService {
-    /// Create a service that probes up to `max_concurrent` files in parallel.
-    ///
-    /// Uses the default [`FfprobeRunner`] — real `ffprobe` resolved from
-    /// `PATH`. Production callers should use 8; tests can pass 1 for
-    /// deterministic execution order.
-    pub fn new(pool: SqlitePool, max_concurrent: usize) -> Self {
+    pub fn new(pool: SqlitePool, max_concurrent: usize, write_actor: WriteActorHandle) -> Self {
         assert!(max_concurrent > 0, "max_concurrent must be at least 1");
         Self {
             pool,
@@ -208,7 +206,17 @@ impl ProbeService {
             per_probe_timeout: Duration::from_secs(30),
             events: None,
             trickplay_pool: None,
+            write_actor,
         }
+    }
+
+    #[cfg(any(test, feature = "test-utils"))]
+    pub async fn new_for_test(
+        pool: SqlitePool,
+        max_concurrent: usize,
+        write_actor: WriteActorHandle,
+    ) -> Self {
+        Self::new(pool, max_concurrent, write_actor)
     }
 
     /// Override the probe runner (e.g. a mock in tests).
@@ -255,6 +263,7 @@ impl ProbeService {
             self.runner.as_ref(),
             input,
             self.per_probe_timeout,
+            &self.write_actor,
         )
         .await
     }
@@ -421,11 +430,12 @@ impl ProbeService {
             let runner = Arc::clone(&self.runner);
             let sem = Arc::clone(&semaphore);
             let timeout_dur = self.per_probe_timeout;
+            let write_actor = self.write_actor.clone();
             let input = input.clone();
 
             handles.push(tokio::spawn(async move {
                 let _permit = sem.acquire().await;
-                probe_one(&pool, runner.as_ref(), &input, timeout_dur).await
+                probe_one(&pool, runner.as_ref(), &input, timeout_dur, &write_actor).await
             }));
         }
 
@@ -502,6 +512,7 @@ async fn probe_one(
     runner: &dyn ProbeRunner,
     input: &ProbeInput,
     per_timeout: Duration,
+    write_actor: &WriteActorHandle,
 ) -> ProbeOutcome {
     // Freshness guard — skip if the stored probe row is newer than the file's
     // mtime, meaning the file hasn't changed since it was last probed.
@@ -517,14 +528,33 @@ async fn probe_one(
 
     match probe_result {
         Ok(Ok(probed)) => {
-            match models::technical_info::store_probe_result(pool, input.item_id.clone(), &probed)
-                .await
+            let (tx, rx) = oneshot::channel();
+            if write_actor
+                .send_low(WriteCommand::ProbeItem {
+                    item_id: input.item_id.clone(),
+                    library_id: input.library_id.clone(),
+                    probed: Box::new(probed),
+                    reply: tx,
+                })
+                .is_err()
             {
-                Ok(_) => ProbeOutcome::Probed,
-                Err(e) => ProbeOutcome::Failed(ProbeFailure {
+                return ProbeOutcome::Failed(ProbeFailure {
+                    item_id: input.item_id.clone(),
+                    path: input.path.clone(),
+                    reason: "write actor not running".into(),
+                });
+            }
+            match rx.await {
+                Ok(Ok(_)) => ProbeOutcome::Probed,
+                Ok(Err(e)) => ProbeOutcome::Failed(ProbeFailure {
                     item_id: input.item_id.clone(),
                     path: input.path.clone(),
                     reason: format!("store failed: {e}"),
+                }),
+                Err(_) => ProbeOutcome::Failed(ProbeFailure {
+                    item_id: input.item_id.clone(),
+                    path: input.path.clone(),
+                    reason: "write actor disconnected".into(),
                 }),
             }
         }
@@ -656,8 +686,8 @@ mod tests {
 
     #[tokio::test]
     async fn empty_batch_returns_zeros() {
-        let pool = test_support::test_pool().await;
-        let svc = ProbeService::new(pool, 1);
+        let (pool, handle, _dir) = test_support::test_pool_with_actor().await;
+        let svc = ProbeService::new_for_test(pool, 1, handle).await;
         let report = svc.probe_batch(&[]).await;
         assert_eq!(report.probed, 0);
         assert_eq!(report.already_fresh, 0);
@@ -666,13 +696,15 @@ mod tests {
 
     #[tokio::test]
     async fn single_item_probed_and_stored() {
-        let pool = test_support::test_pool().await;
+        let (pool, handle, _dir) = test_support::test_pool_with_actor().await;
         let dir = TempDir::new().expect("temp dir");
         let (lib_id, item) = setup_item(&pool, &dir, "movie.mkv").await;
 
-        let svc = ProbeService::new(pool.clone(), 1).with_runner(Arc::new(OkProbeRunner {
-            calls: AtomicUsize::new(0),
-        }));
+        let svc = ProbeService::new_for_test(pool.clone(), 1, handle)
+            .await
+            .with_runner(Arc::new(OkProbeRunner {
+                calls: AtomicUsize::new(0),
+            }));
         let report = svc
             .probe_batch(&[ProbeInput {
                 library_id: lib_id,
@@ -694,13 +726,15 @@ mod tests {
 
     #[tokio::test]
     async fn fresh_item_is_skipped_on_rerun() {
-        let pool = test_support::test_pool().await;
+        let (pool, handle, _dir) = test_support::test_pool_with_actor().await;
         let dir = TempDir::new().expect("temp dir");
         let (lib_id, item) = setup_item(&pool, &dir, "movie.mkv").await;
 
-        let svc = ProbeService::new(pool.clone(), 1).with_runner(Arc::new(OkProbeRunner {
-            calls: AtomicUsize::new(0),
-        }));
+        let svc = ProbeService::new_for_test(pool.clone(), 1, handle)
+            .await
+            .with_runner(Arc::new(OkProbeRunner {
+                calls: AtomicUsize::new(0),
+            }));
 
         // First run: probe succeeds.
         let first = svc
@@ -753,7 +787,7 @@ mod tests {
             }
         }
 
-        let pool = test_support::test_pool().await;
+        let (pool, handle, _dir) = test_support::test_pool_with_actor().await;
         let dir = TempDir::new().expect("temp dir");
         let (lib_id, item) = setup_item(&pool, &dir, "movie.mkv").await;
 
@@ -763,7 +797,8 @@ mod tests {
         };
         bus.subscribe(capture.clone());
 
-        let svc = ProbeService::new(pool.clone(), 1)
+        let svc = ProbeService::new_for_test(pool.clone(), 1, handle)
+            .await
             .with_runner(Arc::new(OkProbeRunner {
                 calls: AtomicUsize::new(0),
             }))
@@ -791,13 +826,15 @@ mod tests {
 
     #[tokio::test]
     async fn stale_mtime_triggers_reprobe() {
-        let pool = test_support::test_pool().await;
+        let (pool, handle, _dir) = test_support::test_pool_with_actor().await;
         let dir = TempDir::new().expect("temp dir");
         let (lib_id, item) = setup_item(&pool, &dir, "movie.mkv").await;
 
-        let svc = ProbeService::new(pool.clone(), 1).with_runner(Arc::new(OkProbeRunner {
-            calls: AtomicUsize::new(0),
-        }));
+        let svc = ProbeService::new_for_test(pool.clone(), 1, handle)
+            .await
+            .with_runner(Arc::new(OkProbeRunner {
+                calls: AtomicUsize::new(0),
+            }));
 
         // First run: probe succeeds.
         svc.probe_batch(&[ProbeInput {
@@ -850,11 +887,13 @@ mod tests {
 
     #[tokio::test]
     async fn probe_failure_is_counted_not_propagated() {
-        let pool = test_support::test_pool().await;
+        let (pool, handle, _dir) = test_support::test_pool_with_actor().await;
         let dir = TempDir::new().expect("temp dir");
         let (lib_id, item) = setup_item(&pool, &dir, "movie.mkv").await;
 
-        let svc = ProbeService::new(pool.clone(), 1).with_runner(Arc::new(FailingProbeRunner));
+        let svc = ProbeService::new_for_test(pool.clone(), 1, handle)
+            .await
+            .with_runner(Arc::new(FailingProbeRunner));
         let report = svc
             .probe_batch(&[ProbeInput {
                 library_id: lib_id,
@@ -885,7 +924,7 @@ mod tests {
 
     #[tokio::test]
     async fn batch_mixed_outcomes_are_counted_correctly() {
-        let pool = test_support::test_pool().await;
+        let (pool, handle, _dir) = test_support::test_pool_with_actor().await;
         let dir = TempDir::new().expect("temp dir");
 
         // Item A: will be probed (no prior data).
@@ -893,9 +932,11 @@ mod tests {
 
         // Item B: probe it once so it's fresh, then include it.
         let (lib_b, item_b) = setup_item(&pool, &dir, "b.mkv").await;
-        let svc = ProbeService::new(pool.clone(), 2).with_runner(Arc::new(OkProbeRunner {
-            calls: AtomicUsize::new(0),
-        }));
+        let svc = ProbeService::new_for_test(pool.clone(), 2, handle.clone())
+            .await
+            .with_runner(Arc::new(OkProbeRunner {
+                calls: AtomicUsize::new(0),
+            }));
         svc.probe_batch(&[ProbeInput {
             library_id: lib_b.clone(),
             item_id: item_b.id.clone(),
@@ -906,8 +947,9 @@ mod tests {
 
         // Item C: will fail (use FailingProbeRunner).
         let (lib_c, item_c) = setup_item(&pool, &dir, "c.mkv").await;
-        let failing_svc =
-            ProbeService::new(pool.clone(), 1).with_runner(Arc::new(FailingProbeRunner));
+        let failing_svc = ProbeService::new_for_test(pool.clone(), 1, handle)
+            .await
+            .with_runner(Arc::new(FailingProbeRunner));
 
         // Probe A + B with the real runner.
         let report_ab = svc
@@ -947,7 +989,7 @@ mod tests {
 
     #[tokio::test]
     async fn parallel_execution_is_faster_than_serial() {
-        let pool = test_support::test_pool().await;
+        let (pool, handle, _dir) = test_support::test_pool_with_actor().await;
         let dir = TempDir::new().expect("temp dir");
 
         // Create 4 items — each probe sleeps 100ms.
@@ -981,7 +1023,9 @@ mod tests {
         }
 
         // Serial: concurrency 1, 4 × 100ms ≈ 400ms.
-        let serial_svc = ProbeService::new(pool.clone(), 1).with_runner(Arc::new(SlowProbeRunner));
+        let serial_svc = ProbeService::new_for_test(pool.clone(), 1, handle.clone())
+            .await
+            .with_runner(Arc::new(SlowProbeRunner));
         let t0 = std::time::Instant::now();
         serial_svc.probe_batch(&inputs).await;
         let serial_dur = t0.elapsed();
@@ -992,8 +1036,9 @@ mod tests {
         );
 
         // Parallel: concurrency 4, 1 × 100ms ≈ 100ms.
-        let parallel_svc =
-            ProbeService::new(pool.clone(), 4).with_runner(Arc::new(SlowProbeRunner));
+        let parallel_svc = ProbeService::new_for_test(pool.clone(), 4, handle)
+            .await
+            .with_runner(Arc::new(SlowProbeRunner));
         let t0 = std::time::Instant::now();
         parallel_svc.probe_batch(&inputs).await;
         let parallel_dur = t0.elapsed();

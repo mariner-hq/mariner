@@ -68,6 +68,40 @@ pub async fn test_pool_file() -> (SqlitePool, tempfile::TempDir) {
     (pool, dir)
 }
 
+/// Create a WriteActor connected to a temp file-backed database.
+/// Returns the handle (actor is spawned) and the temp dir guard.
+#[cfg(any(test, feature = "test-utils"))]
+pub async fn test_write_actor() -> (crate::write_actor::WriteActorHandle, tempfile::TempDir) {
+    let dir = tempfile::tempdir().expect("temp dir for WriteActor test db");
+    let db_path = dir.path().join("test.db");
+    let handle = test_write_actor_at(&db_path).await;
+    (handle, dir)
+}
+
+/// Create a WriteActor connected to an **existing** database file.
+/// The file must already exist with migrations applied.
+#[cfg(any(test, feature = "test-utils"))]
+pub async fn test_write_actor_at(db_path: &Path) -> crate::write_actor::WriteActorHandle {
+    let (actor, handle) = crate::write_actor::WriteActor::new(db_path)
+        .await
+        .expect("WriteActor");
+    actor.spawn();
+    handle
+}
+
+/// Create a file-backed pool AND a WriteActor connected to the **same** DB.
+#[cfg(any(test, feature = "test-utils"))]
+pub async fn test_pool_with_actor() -> (
+    SqlitePool,
+    crate::write_actor::WriteActorHandle,
+    tempfile::TempDir,
+) {
+    let (pool, dir) = test_pool_file().await;
+    let db_path = dir.path().join("test.db");
+    let handle = test_write_actor_at(&db_path).await;
+    (pool, handle, dir)
+}
+
 /// Return the current Unix time in seconds.
 ///
 /// In tests this is infallible — `SystemTime::now` always returns a time

@@ -99,10 +99,15 @@ port = 7797
 #public_url = "https://media.example.com"
 
 # ── [database] ──────────────────────────────────────────────────────────────
-# Path to the SQLite database file.
+# Path to the main SQLite database file.
 # Default: ./data/mariner.db
 [database]
 path = "./data/mariner.db"
+
+# Path to the activity-feed / events database (separate file to avoid
+# write contention with the main database — write-actor plan §7).
+# Default: ./data/events.db
+events_path = "./data/events.db"
 
 # ── [logging] ────────────────────────────────────────────────────────────────
 # Log output format: "text" (human-readable, ANSI colours for terminals) or

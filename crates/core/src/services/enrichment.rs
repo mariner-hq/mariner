@@ -17,11 +17,11 @@ use crate::models::genre::{self, NewGenre, NewMediaItemGenre};
 use crate::models::media_item::{self, LinkToAlbumParams, LinkToSeasonParams, MediaItem};
 use crate::models::media_metadata::{self, UpsertMetadata};
 use crate::models::person::{self, NewMediaItemCast, NewMediaItemCrew, NewPerson};
-// `models` imported as `self` for test code that references `models::Library`.
 #[allow(unused_imports)]
 use crate::models::{self, album, artist, tv_season, tv_show, LibraryType, ModelError};
 use crate::parental::ContentRestriction;
 use crate::services::parental::assert_item_viewable;
+use crate::write_actor::{WriteActorHandle, WriteCommand};
 use futures_util::FutureExt;
 use sqlx::SqlitePool;
 use std::collections::{HashMap, HashSet};
@@ -31,7 +31,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use thiserror::Error;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 
 // ---------------------------------------------------------------------------
 // Per-library counters
@@ -307,12 +307,17 @@ pub struct EnrichmentService {
     /// API handlers use this to enqueue on-demand show enrichment
     /// through the same worker pool as batch scans.
     pool_tx: Arc<Mutex<Option<mpsc::UnboundedSender<EnrichmentTask>>>>,
+    /// WriteActor handle — all enrichment writes go through the actor.
+    write_actor: WriteActorHandle,
 }
 
 impl EnrichmentService {
-    /// Create the service. The gateway is injected so the caller controls
-    /// provider configuration, auth/credentials, and testability.
-    pub fn new(pool: SqlitePool, gateway: Gateway, events: EventBus) -> Self {
+    pub fn new(
+        pool: SqlitePool,
+        gateway: Gateway,
+        events: EventBus,
+        write_actor: WriteActorHandle,
+    ) -> Self {
         Self {
             pool,
             gateway,
@@ -321,7 +326,18 @@ impl EnrichmentService {
             per_item_timeout: Duration::from_secs(120),
             max_concurrent: 1,
             pool_tx: Arc::new(Mutex::new(None)),
+            write_actor,
         }
+    }
+
+    #[cfg(any(test, feature = "test-utils"))]
+    pub async fn new_for_test(
+        pool: SqlitePool,
+        gateway: Gateway,
+        events: EventBus,
+        write_actor: WriteActorHandle,
+    ) -> Self {
+        Self::new(pool, gateway, events, write_actor)
     }
 
     /// Override the per-item enrichment timeout (default: 120s).
@@ -615,33 +631,39 @@ impl EnrichmentService {
                 .await?
         };
 
-        // 4. BEGIN TRANSACTION — all writes from here are atomic.
-        let mut tx =
-            self.pool.begin().await.map_err(|e| {
-                EnrichmentError::Repository(ModelError::DatabaseError(e.to_string()))
+        // 4. Send write command to the WriteActor — all writes atomic.
+        let (tx, rx) = oneshot::channel();
+        self.write_actor
+            .send_low(WriteCommand::EnrichItem {
+                item_id: item_id.clone(),
+                library_id,
+                metadata: provider_metadata.clone(),
+                parsed,
+                library_type,
+                needs_review,
+                reply: tx,
+            })
+            .map_err(|e| {
+                EnrichmentError::Provider(ProviderError::ProviderFailure(format!(
+                    "write actor not available: {e}"
+                )))
             })?;
 
-        // 5. Write metadata inside the transaction.
-        self.write_metadata_in_tx(&mut tx, item_id.clone(), &provider_metadata, needs_review)
-            .await?;
+        match rx.await {
+            Ok(Ok(_)) => {}
+            Ok(Err(e)) => {
+                return Err(EnrichmentError::Repository(ModelError::DatabaseError(
+                    e.to_string(),
+                )));
+            }
+            Err(_) => {
+                return Err(EnrichmentError::Provider(ProviderError::ProviderFailure(
+                    "write actor disconnected".into(),
+                )));
+            }
+        }
 
-        // 6. Write linked tables (TV show/season, artist/album, genres, cast/crew).
-        self.write_linked_tables_in_tx(
-            &mut tx,
-            item_id.clone(),
-            library_id.clone(),
-            &provider_metadata,
-            &parsed,
-            &library_type,
-        )
-        .await?;
-
-        // 7. COMMIT — all writes succeed together or none do.
-        tx.commit()
-            .await
-            .map_err(|e| EnrichmentError::Repository(ModelError::DatabaseError(e.to_string())))?;
-
-        // 8. Publish the enrichment fact.
+        // 5. Publish the enrichment fact.
         self.events
             .publish(&ItemMetadataUpdated {
                 item_id,
@@ -689,51 +711,30 @@ impl EnrichmentService {
             .await
             .map_err(EnrichmentError::Gateway)?;
 
-        let mut tx =
-            self.pool.begin().await.map_err(|e| {
-                EnrichmentError::Repository(ModelError::DatabaseError(e.to_string()))
+        // Send write command to the WriteActor — all writes atomic.
+        let (tx, rx) = oneshot::channel();
+        self.write_actor
+            .send_low(WriteCommand::EnrichShow {
+                show_id: show.id,
+                library_id: show.library_id,
+                metadata,
+                reply: tx,
+            })
+            .map_err(|e| {
+                EnrichmentError::Provider(ProviderError::ProviderFailure(format!(
+                    "write actor not available: {e}"
+                )))
             })?;
 
-        // Update show metadata.
-        tv_show::update_metadata(
-            &mut *tx,
-            show.id.clone(),
-            &tv_show::ShowMetadataUpdate {
-                provider_id: Some(metadata.provider_id.as_str()),
-                provider: Some(metadata.provider.as_str()),
-                poster_url: metadata.poster_url.as_deref(),
-                overview: metadata.overview.as_deref(),
-                year: metadata.year,
-                content_rating: metadata.content_rating.as_deref(),
-            },
-        )
-        .await?;
-
-        // Update season metadata from provider season list.
-        for s in &metadata.seasons {
-            if let Some(season) = tv_season::find_by_show_id_and_season_number(
-                &mut *tx,
-                show.id.clone(),
-                s.season_number,
-            )
-            .await?
-            {
-                tv_season::update_metadata(
-                    &mut *tx,
-                    season.id,
-                    s.poster_url.as_deref(),
-                    s.overview.as_deref(),
-                    s.name.as_deref(),
-                )
-                .await?;
-            }
+        match rx.await {
+            Ok(Ok(_)) => Ok(()),
+            Ok(Err(e)) => Err(EnrichmentError::Repository(ModelError::DatabaseError(
+                e.to_string(),
+            ))),
+            Err(_) => Err(EnrichmentError::Provider(ProviderError::ProviderFailure(
+                "write actor disconnected".into(),
+            ))),
         }
-
-        tx.commit()
-            .await
-            .map_err(|e| EnrichmentError::Repository(ModelError::DatabaseError(e.to_string())))?;
-
-        Ok(())
     }
 
     /// Enrich all items in a library that lack metadata (or are flagged `needs_review`).
@@ -886,6 +887,7 @@ impl EnrichmentService {
     }
 
     /// Write metadata inside a transaction.
+    #[allow(dead_code)]
     async fn write_metadata_in_tx(
         &self,
         tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
@@ -906,6 +908,7 @@ impl EnrichmentService {
     }
 
     /// Write linked tables inside a transaction.
+    #[allow(dead_code)]
     async fn write_linked_tables_in_tx(
         &self,
         tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
@@ -962,6 +965,7 @@ impl EnrichmentService {
 
     // ---- write helpers (all inside transaction) ----
 
+    #[allow(dead_code)]
     async fn write_tv_linkage_in_tx(
         &self,
         tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
@@ -1048,6 +1052,7 @@ impl EnrichmentService {
         Ok(())
     }
 
+    #[allow(dead_code)]
     async fn write_music_linkage_in_tx(
         &self,
         tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
@@ -1134,6 +1139,7 @@ impl EnrichmentService {
         Ok(())
     }
 
+    #[allow(dead_code)]
     async fn write_genres_in_tx(
         &self,
         tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
@@ -1202,6 +1208,7 @@ impl EnrichmentService {
         Ok(())
     }
 
+    #[allow(dead_code)]
     async fn write_cast_in_tx(
         &self,
         tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
@@ -1288,6 +1295,7 @@ impl EnrichmentService {
         Ok(())
     }
 
+    #[allow(dead_code)]
     async fn write_crew_in_tx(
         &self,
         tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
@@ -1449,19 +1457,22 @@ mod tests {
         Arc::new(StubProvider::new())
     }
 
-    fn enrichment_service(pool: SqlitePool) -> EnrichmentService {
+    async fn enrichment_service(
+        pool: SqlitePool,
+        write_actor: WriteActorHandle,
+    ) -> EnrichmentService {
         let gateway = Gateway::new()
             .with_match_providers(LibraryType::Movie, vec![stub_provider()])
             .with_match_providers(LibraryType::Tv, vec![stub_provider(), stub_provider()])
             .with_match_providers(LibraryType::Music, vec![stub_provider()]);
-        EnrichmentService::new(pool, gateway, EventBus::new())
+        EnrichmentService::new_for_test(pool, gateway, EventBus::new(), write_actor).await
     }
 
     // ---- NFO-first test ----
 
     #[tokio::test]
     async fn enrich_item_with_nfo_skips_provider() {
-        let pool = test_support::test_pool().await;
+        let (pool, handle, _dir) = test_support::test_pool_with_actor().await;
         let dir = TempDir::new().expect("temp dir");
 
         let (_lib, _item) =
@@ -1508,7 +1519,9 @@ mod tests {
                 vec![Arc::new(PanicProvider), Arc::new(PanicProvider)],
             )
             .with_match_providers(LibraryType::Music, vec![Arc::new(PanicProvider)]);
-        let service = EnrichmentService::new(pool.clone(), gateway, EventBus::new());
+        let service =
+            EnrichmentService::new_for_test(pool.clone(), gateway, EventBus::new(), handle.clone())
+                .await;
 
         let item = media_item::find_by_id(&pool, _item.id)
             .await
@@ -1532,7 +1545,7 @@ mod tests {
 
     #[tokio::test]
     async fn ambiguous_match_is_auto_resolved_and_flagged_needs_review() {
-        let pool = test_support::test_pool().await;
+        let (pool, handle, _dir) = test_support::test_pool_with_actor().await;
         let dir = TempDir::new().expect("temp dir");
 
         // Use "Example Title" which matches 2 stub results (movie + TV).
@@ -1540,7 +1553,7 @@ mod tests {
         let (_lib, item) =
             setup_library_with_item(&pool, LibraryType::Movie, &dir, "Example Title.mkv").await;
 
-        let service = enrichment_service(pool.clone());
+        let service = enrichment_service(pool.clone(), handle.clone()).await;
         service
             .enrich_item(item.id.clone(), None)
             .await
@@ -1557,7 +1570,7 @@ mod tests {
 
     #[tokio::test]
     async fn successful_match_populates_all_related_tables() {
-        let pool = test_support::test_pool().await;
+        let (pool, handle, _dir) = test_support::test_pool_with_actor().await;
         let dir = TempDir::new().expect("temp dir");
 
         // Use "Full Test Movie" which matches the stub-full record with genres/cast/crew.
@@ -1569,7 +1582,7 @@ mod tests {
         )
         .await;
 
-        let service = enrichment_service(pool.clone());
+        let service = enrichment_service(pool.clone(), handle.clone()).await;
         service
             .enrich_item(item.id.clone(), None)
             .await
@@ -1606,7 +1619,7 @@ mod tests {
 
     #[tokio::test]
     async fn already_enriched_item_is_skipped() {
-        let pool = test_support::test_pool().await;
+        let (pool, handle, _dir) = test_support::test_pool_with_actor().await;
         let dir = TempDir::new().expect("temp dir");
 
         let (_lib, item) =
@@ -1628,7 +1641,7 @@ mod tests {
         .expect("upsert");
 
         // Enrich the library — should skip this item.
-        let service = enrichment_service(pool.clone());
+        let service = enrichment_service(pool.clone(), handle.clone()).await;
         let report = service
             .enrich_library(_lib.id, Arc::new(AtomicBool::new(false)))
             .await
@@ -1646,7 +1659,7 @@ mod tests {
 
     #[tokio::test]
     async fn tv_falls_back_to_tmdb_when_tvdb_has_no_match() {
-        let pool = test_support::test_pool().await;
+        let (pool, handle, _dir) = test_support::test_pool_with_actor().await;
         let dir = TempDir::new().expect("temp dir");
 
         let (_lib, item) =
@@ -1729,7 +1742,9 @@ mod tests {
                 ],
             )
             .with_match_providers(LibraryType::Music, vec![Arc::new(NotFoundProvider)]);
-        let service = EnrichmentService::new(pool.clone(), gateway, EventBus::new());
+        let service =
+            EnrichmentService::new_for_test(pool.clone(), gateway, EventBus::new(), handle.clone())
+                .await;
 
         let result = service.enrich_item(item.id.clone(), None).await;
         assert!(result.is_ok(), "fallback to TMDb should succeed");
@@ -1744,7 +1759,7 @@ mod tests {
     async fn music_enrichment_respects_rate_limit() {
         use std::time::Duration;
 
-        let pool = test_support::test_pool().await;
+        let (pool, handle, _dir) = test_support::test_pool_with_actor().await;
         let dir = TempDir::new().expect("temp dir");
 
         let t = test_support::now_secs();
@@ -1840,7 +1855,9 @@ mod tests {
             .with_match_providers(LibraryType::Movie, vec![paced.clone()])
             .with_match_providers(LibraryType::Tv, vec![paced.clone(), paced.clone()])
             .with_match_providers(LibraryType::Music, vec![paced.clone()]);
-        let service = EnrichmentService::new(pool.clone(), gateway, EventBus::new());
+        let service =
+            EnrichmentService::new_for_test(pool.clone(), gateway, EventBus::new(), handle.clone())
+                .await;
 
         let s1 = service.clone();
         let s2 = service.clone();
@@ -1875,7 +1892,7 @@ mod tests {
 
     #[tokio::test]
     async fn movie_uses_tmdb_only() {
-        let pool = test_support::test_pool().await;
+        let (pool, handle, _dir) = test_support::test_pool_with_actor().await;
         let dir = TempDir::new().expect("temp dir");
 
         let (_lib, item) =
@@ -1913,7 +1930,9 @@ mod tests {
                 ],
             )
             .with_match_providers(LibraryType::Music, vec![Arc::new(PanicProvider)]); // music
-        let service = EnrichmentService::new(pool.clone(), gateway, EventBus::new());
+        let service =
+            EnrichmentService::new_for_test(pool.clone(), gateway, EventBus::new(), handle.clone())
+                .await;
 
         let result = service.enrich_item(item.id, None).await;
         assert!(
@@ -1925,7 +1944,7 @@ mod tests {
 
     #[tokio::test]
     async fn tv_uses_tvdb_first_when_match_found() {
-        let pool = test_support::test_pool().await;
+        let (pool, handle, _dir) = test_support::test_pool_with_actor().await;
         let dir = TempDir::new().expect("temp dir");
 
         let (_lib, item) =
@@ -2002,12 +2021,14 @@ mod tests {
             .with_match_providers(
                 LibraryType::Tv,
                 vec![
-                    Arc::new(PrimaryOkProvider),     // TVDb → success
-                    Arc::new(PanicFallbackProvider), // TMDb fallback → must not be called
+                    Arc::new(PrimaryOkProvider),     // TVDb → match
+                    Arc::new(PanicFallbackProvider), // TMDb fallback (should not be called)
                 ],
             )
             .with_match_providers(LibraryType::Music, vec![stub_provider()]);
-        let service = EnrichmentService::new(pool.clone(), gateway, EventBus::new());
+        let service =
+            EnrichmentService::new_for_test(pool.clone(), gateway, EventBus::new(), handle.clone())
+                .await;
 
         let result = service.enrich_item(item.id, None).await;
         assert!(
@@ -2019,7 +2040,7 @@ mod tests {
 
     #[tokio::test]
     async fn needs_review_item_is_re_enriched() {
-        let pool = test_support::test_pool().await;
+        let (pool, handle, _dir) = test_support::test_pool_with_actor().await;
         let dir = TempDir::new().expect("temp dir");
 
         let (_lib, item) =
@@ -2041,7 +2062,7 @@ mod tests {
         .expect("upsert");
 
         // Re-run enrichment — should NOT skip the item.
-        let service = enrichment_service(pool.clone());
+        let service = enrichment_service(pool.clone(), handle.clone()).await;
         service
             .enrich_item(item.id.clone(), None)
             .await
@@ -2064,7 +2085,7 @@ mod tests {
         // TV fallback (TVDb→TMDb) should only activate on NotFound/empty results,
         // NOT on ProviderFailure (network error) or RateLimited. This negative
         // test proves the code doesn't silently retry on transient errors.
-        let pool = test_support::test_pool().await;
+        let (pool, handle, _dir) = test_support::test_pool_with_actor().await;
         let dir = TempDir::new().expect("temp dir");
 
         let (_lib, item) =
@@ -2119,17 +2140,19 @@ mod tests {
             .with_match_providers(
                 LibraryType::Tv,
                 vec![
-                    Arc::new(FailingPrimaryProvider), // TVDb → ProviderFailure
-                    Arc::new(PanicFallbackProvider),  // TMDb → must not be called
+                    Arc::new(FailingPrimaryProvider), // TVDb → Fails
+                    Arc::new(PanicFallbackProvider),  // TMDb (should NOT be reached)
                 ],
             )
             .with_match_providers(LibraryType::Music, vec![stub_provider()]);
-        let service = EnrichmentService::new(pool.clone(), gateway, EventBus::new());
+        let service =
+            EnrichmentService::new_for_test(pool.clone(), gateway, EventBus::new(), handle.clone())
+                .await;
 
-        let result = service.enrich_item(item.id, None).await;
+        let result = service.enrich_item(item.id.clone(), None).await;
         assert!(
             result.is_err(),
-            "enrichment should fail on ProviderFailure without falling back"
+            "tv enrichment should fail when primary provider errors"
         );
         // Verify it's the ProviderFailure, not a fallback NotFound.
         match result.unwrap_err() {
@@ -2142,7 +2165,7 @@ mod tests {
 
     #[tokio::test]
     async fn enrich_library_cancellation_stops_early() {
-        let pool = test_support::test_pool().await;
+        let (pool, handle, _dir) = test_support::test_pool_with_actor().await;
         let dir = TempDir::new().expect("temp dir");
 
         let t = test_support::now_secs();
@@ -2179,7 +2202,7 @@ mod tests {
             .expect("insert item");
         }
 
-        let service = enrichment_service(pool.clone());
+        let service = enrichment_service(pool.clone(), handle.clone()).await;
 
         // Set cancel = true before starting — the loop must break
         // immediately on the first iteration without enriching anything.
@@ -2201,7 +2224,7 @@ mod tests {
 
     #[tokio::test]
     async fn enrich_item_rejects_restricted_items() {
-        let pool = test_support::test_pool().await;
+        let (pool, handle, _dir) = test_support::test_pool_with_actor().await;
         let dir = TempDir::new().expect("temp dir");
         let (_lib, item) =
             setup_library_with_item(&pool, LibraryType::Movie, &dir, "Example Title (2010).mkv").await;
@@ -2221,7 +2244,7 @@ mod tests {
         .await
         .expect("insert metadata");
 
-        let service = enrichment_service(pool.clone());
+        let service = enrichment_service(pool.clone(), handle.clone()).await;
         let restriction = crate::parental::ContentRestriction::from_max_rating("PG-13");
 
         let err = service
@@ -2279,7 +2302,7 @@ mod tests {
         use std::time::Duration;
         use std::time::Instant;
 
-        let pool = test_support::test_pool().await;
+        let (pool, handle, _dir) = test_support::test_pool_with_actor().await;
         let dir = TempDir::new().expect("temp dir");
         let lib = test_support::seed_library(&pool, "concurrent-lib", LibraryType::Movie, "").await;
 
@@ -2334,7 +2357,9 @@ mod tests {
             .with_match_providers(LibraryType::Tv, vec![slow.clone(), slow.clone()])
             .with_match_providers(LibraryType::Music, vec![slow.clone()]);
         let service =
-            EnrichmentService::new(pool.clone(), gateway, EventBus::new()).with_max_concurrent(3);
+            EnrichmentService::new_for_test(pool.clone(), gateway, EventBus::new(), handle.clone())
+                .await
+                .with_max_concurrent(3);
 
         let start = Instant::now();
         let (r1, r2, r3) = tokio::join!(
@@ -2368,7 +2393,7 @@ mod tests {
     async fn per_item_timeout_marks_slow_item_as_failed() {
         use std::time::Duration;
 
-        let pool = test_support::test_pool().await;
+        let (pool, handle, _dir) = test_support::test_pool_with_actor().await;
         let dir = TempDir::new().expect("temp dir");
         let lib = test_support::seed_library(&pool, "timeout-lib", LibraryType::Movie, "").await;
 
@@ -2412,7 +2437,9 @@ mod tests {
             .with_match_providers(LibraryType::Tv, vec![hang.clone(), hang.clone()])
             .with_match_providers(LibraryType::Music, vec![hang.clone()]);
         let service =
-            EnrichmentService::new(pool.clone(), gateway, EventBus::new()).with_per_item_timeout(1); // 1s timeout
+            EnrichmentService::new_for_test(pool.clone(), gateway, EventBus::new(), handle.clone())
+                .await
+                .with_per_item_timeout(1); // 1s timeout
 
         let start = std::time::Instant::now();
         let report = service
@@ -2443,7 +2470,7 @@ mod tests {
     async fn worker_pool_processes_enqueued_items() {
         use std::time::Duration;
 
-        let pool = test_support::test_pool().await;
+        let (pool, handle, _dir) = test_support::test_pool_with_actor().await;
         let dir = TempDir::new().expect("temp dir");
         let lib = test_support::seed_library(&pool, "pool-test-lib", LibraryType::Movie, "").await;
 
@@ -2491,7 +2518,9 @@ mod tests {
             .with_match_providers(LibraryType::Tv, vec![quick.clone(), quick.clone()])
             .with_match_providers(LibraryType::Music, vec![quick.clone()]);
         let service =
-            EnrichmentService::new(pool.clone(), gateway, EventBus::new()).with_max_concurrent(2);
+            EnrichmentService::new_for_test(pool.clone(), gateway, EventBus::new(), handle.clone())
+                .await
+                .with_max_concurrent(2);
 
         // Spawn the pool — production path.
         let worker_pool = service.clone().spawn_pool();
@@ -2547,7 +2576,7 @@ mod tests {
     /// reset (with the bumped generation) are processed.
     #[tokio::test]
     async fn reset_counters_discards_stale_tasks() {
-        let pool = test_support::test_pool().await;
+        let (pool, handle, _dir) = test_support::test_pool_with_actor().await;
         let dir = TempDir::new().unwrap();
         let lib = test_support::seed_library(&pool, "gen-reset", LibraryType::Movie, "").await;
 
@@ -2594,7 +2623,9 @@ mod tests {
             Gateway::new().with_match_providers(LibraryType::Movie, vec![provider.clone()]);
         // Single worker so we can control ordering deterministically.
         let service =
-            EnrichmentService::new(pool.clone(), gateway, EventBus::new()).with_max_concurrent(1);
+            EnrichmentService::new_for_test(pool.clone(), gateway, EventBus::new(), handle.clone())
+                .await
+                .with_max_concurrent(1);
         let worker_pool = service.spawn_pool();
 
         // Seed 4 items: 2 "old" (before reset), 2 "new" (after reset).
@@ -2708,7 +2739,7 @@ mod tests {
     /// not `tp + pen` which fluctuates as items are popped from the channel.
     #[tokio::test]
     async fn enqueued_total_stays_stable_in_progress_events() {
-        let pool = test_support::test_pool().await;
+        let (pool, handle, _dir) = test_support::test_pool_with_actor().await;
         let dir = TempDir::new().unwrap();
         let lib = test_support::seed_library(&pool, "total-stable", LibraryType::Movie, "").await;
 
@@ -2750,7 +2781,9 @@ mod tests {
             LibraryType::Movie,
             vec![Arc::new(StubProvider::new()) as Arc<dyn MatchProvider>],
         );
-        let service = EnrichmentService::new(pool.clone(), gateway, bus).with_max_concurrent(3);
+        let service = EnrichmentService::new_for_test(pool.clone(), gateway, bus, handle.clone())
+            .await
+            .with_max_concurrent(3);
         let worker_pool = service.spawn_pool();
 
         let tasks: Vec<EnrichmentTask> = item_ids
@@ -2800,7 +2833,7 @@ mod tests {
     /// events report per-library counts — not pool-wide totals.
     #[tokio::test]
     async fn per_library_counters_are_independent() {
-        let pool = test_support::test_pool().await;
+        let (pool, handle, _dir) = test_support::test_pool_with_actor().await;
         let dir_a = TempDir::new().unwrap();
         let dir_b = TempDir::new().unwrap();
         let lib_a = test_support::seed_library(&pool, "lib-a", LibraryType::Movie, "").await;
@@ -2851,7 +2884,9 @@ mod tests {
             LibraryType::Movie,
             vec![Arc::new(StubProvider::new()) as Arc<dyn MatchProvider>],
         );
-        let service = EnrichmentService::new(pool.clone(), gateway, bus).with_max_concurrent(2);
+        let service = EnrichmentService::new_for_test(pool.clone(), gateway, bus, handle.clone())
+            .await
+            .with_max_concurrent(2);
         let worker_pool = service.spawn_pool();
 
         // Enqueue lib A items.
@@ -2931,7 +2966,7 @@ mod tests {
 
     #[tokio::test]
     async fn enrich_show_populates_show_metadata() {
-        let pool = test_support::test_pool().await;
+        let (pool, handle, _dir) = test_support::test_pool_with_actor().await;
         let lib = test_support::seed_library(&pool, "TV", LibraryType::Tv, "").await;
         let t = test_support::now_secs();
 
@@ -2965,7 +3000,7 @@ mod tests {
         .expect("insert season");
 
         // The stub provider has a fixed "Test Show" entry with known metadata.
-        let service = enrichment_service(pool.clone());
+        let service = enrichment_service(pool.clone(), handle.clone()).await;
         service
             .enrich_show(show.id.clone())
             .await

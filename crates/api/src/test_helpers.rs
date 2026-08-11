@@ -5,6 +5,17 @@
 
 use crate::AppState;
 use mariner_core::test_support;
+use mariner_core::write_actor::WriteActorHandle;
+
+/// Create a WriteActorHandle for tests — connected to the same temp DB as the pool.
+pub async fn test_actor_handle() -> (WriteActorHandle, tempfile::TempDir) {
+    test_support::test_write_actor().await
+}
+
+/// Shortcut: create a pool, actor handle, and temp dir for tests.
+pub async fn test_pool_and_actor() -> (sqlx::SqlitePool, WriteActorHandle, tempfile::TempDir) {
+    test_support::test_pool_with_actor().await
+}
 
 /// Create an `AppState` backed by an in-memory SQLite pool with migrations,
 /// register the first admin account, create a session, and return both the

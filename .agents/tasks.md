@@ -7,6 +7,35 @@
 
 ## Active
 
+## WriteActor: Single-Writer Architecture
+
+Scope: backend
+
+Status: **Day 1-10 complete** (core implementation). Remaining: Day 11-14
+(sweep/CI enforcement, load test, docs/architecture.md update).
+
+### Implemented
+
+- [x] Day 1 — `activity_feed` separation: `events_path` config, `init_event_pool`,
+  wired in `main.rs` (ActivityFeedService on events_pool)
+- [x] Day 2 — `BEGIN IMMEDIATE` + `busy_timeout` on pool connections
+- [x] Day 3-4 — `WriteActor` module: `WriteCommand` enum, `WriteError`,
+  `WriteActorHandle`, priority channels, batching, `catch_unwind` recovery,
+  unit tests
+- [x] Day 5-10 — Migrate enrichment: `EnrichItem`/`EnrichShow` commands built
+  by `EnrichmentService`, applied atomically by actor. Migrate probe:
+  `ProbeItem` command. Migrate scan batch ops: `InsertBatch`,
+  `UpdateSizeMtimeBatch`, `ClearMissingBatch`, `MarkMissingBatch`.
+  `new_for_test()` constructors keep tests green (868 passing).
+
+### Pending
+
+- [ ] Day 11-12 — Grep completion check + CI enforcement (Section 5 of plan)
+- [ ] Day 13-14 — Load test scenario, docs/architecture.md update,
+  docs/benchmarks.md entry, archive the plan
+
+See: `docs/plans/write-actor.md`
+
 ## MAR-074: Web UI
 
 Scope: mixed (rust + web) — API surface, static serving, and the SPA itself.
