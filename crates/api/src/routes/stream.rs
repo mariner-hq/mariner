@@ -419,11 +419,17 @@ mod tests {
     use mariner_core::test_support;
     use tower::ServiceExt;
 
-    async fn test_app() -> (axum::Router, ItemId, String, tempfile::TempDir) {
-        let pool = test_support::test_pool().await;
+    async fn test_app() -> (
+        axum::Router,
+        ItemId,
+        String,
+        tempfile::TempDir,
+        test_support::TestDb,
+    ) {
+        let db = test_support::test_db().await;
         let dir = tempfile::tempdir().expect("tempdir");
 
-        let lib = test_support::seed_library(&pool, "test-lib", LibraryType::Movie, "").await;
+        let lib = test_support::seed_library(&db.pool, "test-lib", LibraryType::Movie, "").await;
 
         let file_path = dir.path().join("test.mp4");
         let content: Vec<u8> = (0..1024u32).map(|i| (i % 256) as u8).collect();
@@ -439,11 +445,11 @@ mod tests {
             .build()
             .expect("build NewMediaItem");
 
-        let item = mariner_core::models::media_item::insert(&pool, &item)
+        let item = mariner_core::models::media_item::insert(&db.pool, &item)
             .await
             .expect("insert item");
 
-        let state = crate::AppState::new(pool, None);
+        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
         let user = state
             .user_service
             .register_first_admin("admin", "password", None)
@@ -456,7 +462,7 @@ mod tests {
             .expect("create session");
         let app = crate::create_router(state, Vec::new());
 
-        (app, item.id, token, dir)
+        (app, item.id, token, dir, db)
     }
 
     // ----------------------------------------------------------------
@@ -465,7 +471,7 @@ mod tests {
 
     #[tokio::test]
     async fn full_file_200_with_content_length() {
-        let (app, item_id, token, _dir) = test_app().await;
+        let (app, item_id, token, _dir, _db) = test_app().await;
         let response = app
             .oneshot(
                 Request::builder()
@@ -485,7 +491,7 @@ mod tests {
 
     #[tokio::test]
     async fn range_206_with_content_range() {
-        let (app, item_id, token, _dir) = test_app().await;
+        let (app, item_id, token, _dir, _db) = test_app().await;
         let response = app
             .oneshot(
                 Request::builder()
@@ -502,7 +508,7 @@ mod tests {
 
     #[tokio::test]
     async fn out_of_bounds_range_416() {
-        let (app, item_id, token, _dir) = test_app().await;
+        let (app, item_id, token, _dir, _db) = test_app().await;
         let response = app
             .oneshot(
                 Request::builder()
@@ -519,7 +525,7 @@ mod tests {
 
     #[tokio::test]
     async fn head_request_returns_headers_no_body() {
-        let (app, item_id, token, _dir) = test_app().await;
+        let (app, item_id, token, _dir, _db) = test_app().await;
         let response = app
             .oneshot(
                 Request::builder()
@@ -540,8 +546,8 @@ mod tests {
 
     #[tokio::test]
     async fn missing_item_404() {
-        let pool = test_support::test_pool().await;
-        let state = crate::AppState::new(pool, None);
+        let db = test_support::test_db().await;
+        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
         let user = state
             .user_service
             .register_first_admin("admin", "password", None)
@@ -568,7 +574,7 @@ mod tests {
 
     #[tokio::test]
     async fn open_ended_range_206() {
-        let (app, item_id, token, _dir) = test_app().await;
+        let (app, item_id, token, _dir, _db) = test_app().await;
         let response = app
             .oneshot(
                 Request::builder()
@@ -585,7 +591,7 @@ mod tests {
 
     #[tokio::test]
     async fn suffix_range_206() {
-        let (app, item_id, token, _dir) = test_app().await;
+        let (app, item_id, token, _dir, _db) = test_app().await;
         let response = app
             .oneshot(
                 Request::builder()
@@ -606,7 +612,7 @@ mod tests {
 
     #[tokio::test]
     async fn no_profile_direct_plays() {
-        let (app, item_id, token, _dir) = test_app().await;
+        let (app, item_id, token, _dir, _db) = test_app().await;
         let response = app
             .oneshot(
                 Request::builder()
@@ -624,7 +630,7 @@ mod tests {
 
     #[tokio::test]
     async fn compatible_profile_direct_plays() {
-        let (app, item_id, token, _dir) = test_app().await;
+        let (app, item_id, token, _dir, _db) = test_app().await;
         // Source is .mp4 with h264+aac (probe data not seeded, so this tests
         // the "no probe data → direct play" fallback).
         let response = app
@@ -645,11 +651,12 @@ mod tests {
 
     #[tokio::test]
     async fn incompatible_profile_transcodes() {
-        let pool = test_support::test_pool().await;
+        let db = test_support::test_db().await;
         let dir = tempfile::tempdir().expect("tempdir");
 
         // Seed a library + item with probe data showing mkv/h264/aac source.
-        let lib = test_support::seed_library(&pool, "transcode-lib", LibraryType::Movie, "").await;
+        let lib =
+            test_support::seed_library(&db.pool, "transcode-lib", LibraryType::Movie, "").await;
 
         let file_path = dir.path().join("test.mkv");
         std::fs::write(&file_path, b"fake media content for transcode test").expect("write file");
@@ -664,7 +671,7 @@ mod tests {
             .build()
             .expect("build item");
 
-        let item = mariner_core::models::media_item::insert(&pool, &item)
+        let item = mariner_core::models::media_item::insert(&db.pool, &item)
             .await
             .expect("insert item");
 
@@ -679,11 +686,11 @@ mod tests {
             audio_tracks: vec![],
             subtitle_tracks: vec![],
         };
-        mariner_core::models::technical_info::store_probe_result(&pool, item.id.clone(), &probe)
+        mariner_core::models::technical_info::store_probe_result(&db.pool, item.id.clone(), &probe)
             .await
             .expect("store probe");
 
-        let state = crate::AppState::new(pool, None);
+        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
         let user = state
             .user_service
             .register_first_admin("admin", "password", None)
@@ -727,12 +734,12 @@ mod tests {
 
     #[tokio::test]
     async fn transcode_creates_playback_session() {
-        let pool = test_support::test_pool().await;
+        let db = test_support::test_db().await;
         let dir = tempfile::tempdir().expect("tempdir");
         let file_path = dir.path().join("session_transcode.mkv");
         std::fs::write(&file_path, b"session transcode content").expect("write file");
 
-        let lib = test_support::seed_library(&pool, "ts-lib", LibraryType::Movie, "").await;
+        let lib = test_support::seed_library(&db.pool, "ts-lib", LibraryType::Movie, "").await;
 
         let item = NewMediaItem::builder()
             .library_id(lib.id)
@@ -744,7 +751,7 @@ mod tests {
             .build()
             .expect("build item");
 
-        let item = mariner_core::models::media_item::insert(&pool, &item)
+        let item = mariner_core::models::media_item::insert(&db.pool, &item)
             .await
             .expect("insert item");
 
@@ -759,11 +766,11 @@ mod tests {
             audio_tracks: vec![],
             subtitle_tracks: vec![],
         };
-        mariner_core::models::technical_info::store_probe_result(&pool, item.id.clone(), &probe)
+        mariner_core::models::technical_info::store_probe_result(&db.pool, item.id.clone(), &probe)
             .await
             .expect("store probe");
 
-        let state = crate::AppState::new(pool.clone(), None);
+        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
         let user = state
             .user_service
             .register_first_admin("admin", "password", None)
@@ -793,7 +800,7 @@ mod tests {
         assert_eq!(response.status(), StatusCode::OK);
 
         let state_row =
-            mariner_core::models::playback_state::find_by_user_and_item(&pool, user.id, item.id)
+            mariner_core::models::playback_state::find_by_user_and_item(&db.pool, user.id, item.id)
                 .await
                 .expect("find playback state")
                 .expect("playback state should exist");
@@ -804,12 +811,12 @@ mod tests {
 
     #[tokio::test]
     async fn transcode_head_returns_headers_no_body() {
-        let pool = test_support::test_pool().await;
+        let db = test_support::test_db().await;
         let dir = tempfile::tempdir().expect("tempdir");
         let file_path = dir.path().join("head_transcode.mkv");
         std::fs::write(&file_path, b"head transcode test").expect("write file");
 
-        let lib = test_support::seed_library(&pool, "ht-lib", LibraryType::Movie, "").await;
+        let lib = test_support::seed_library(&db.pool, "ht-lib", LibraryType::Movie, "").await;
 
         let item = NewMediaItem::builder()
             .library_id(lib.id)
@@ -821,7 +828,7 @@ mod tests {
             .build()
             .expect("build item");
 
-        let item = mariner_core::models::media_item::insert(&pool, &item)
+        let item = mariner_core::models::media_item::insert(&db.pool, &item)
             .await
             .expect("insert item");
 
@@ -835,11 +842,11 @@ mod tests {
             audio_tracks: vec![],
             subtitle_tracks: vec![],
         };
-        mariner_core::models::technical_info::store_probe_result(&pool, item.id.clone(), &probe)
+        mariner_core::models::technical_info::store_probe_result(&db.pool, item.id.clone(), &probe)
             .await
             .expect("store probe");
 
-        let state = crate::AppState::new(pool, None);
+        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
         let user = state
             .user_service
             .register_first_admin("admin", "password", None)

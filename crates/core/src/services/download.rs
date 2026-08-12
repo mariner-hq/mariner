@@ -419,10 +419,10 @@ mod tests {
         test_support::now_secs()
     }
 
-    async fn seed_user(pool: &sqlx::SqlitePool) -> crate::UserId {
+    async fn seed_user(db: &test_support::TestDb) -> crate::UserId {
         let t = now();
         crate::models::user::insert(
-            pool,
+            &db.handle,
             &NewUser {
                 username: "dl-test-user".to_owned(),
                 password_hash: "$argon2id$v=19$m=65536,t=3,p=4$c29tZXNhbHQ$c29tZWhhc2g".to_owned(),
@@ -438,18 +438,18 @@ mod tests {
     }
 
     async fn seed_media_item(
-        pool: &sqlx::SqlitePool,
+        db: &test_support::TestDb,
         source_path: &std::path::Path,
     ) -> crate::ItemId {
         let t = now();
-        let lib = test_support::seed_library(pool, "dl-test-lib", LibraryType::Movie, "").await;
+        let lib = test_support::seed_library(&db.pool, "dl-test-lib", LibraryType::Movie, "").await;
 
         let size = std::fs::metadata(source_path)
             .map(|m| m.len() as i64)
             .unwrap_or(0);
 
         crate::models::media_item::insert(
-            pool,
+            &db.pool,
             &NewMediaItem::builder()
                 .library_id(lib.id)
                 .path(source_path.to_string_lossy().to_string())
@@ -521,11 +521,11 @@ mod tests {
             return;
         }
 
-        let pool = test_support::test_pool().await;
-        let user_id = seed_user(&pool).await;
-        let item_id = seed_media_item(&pool, &input).await;
+        let db = test_support::test_db().await;
+        let user_id = seed_user(&db).await;
+        let item_id = seed_media_item(&db, &input).await;
 
-        let service = DownloadService::new(pool.clone(), cache_dir.clone(), 3600);
+        let service = DownloadService::new(db.pool.clone(), cache_dir.clone(), 3600);
         let device_id = "test-device-001";
 
         // Request the download.

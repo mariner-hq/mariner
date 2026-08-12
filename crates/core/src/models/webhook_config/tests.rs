@@ -16,7 +16,7 @@ fn config(user_id: &UserId, url: &str, event_types: &[&str]) -> NewWebhookConfig
 #[tokio::test]
 async fn insert_and_find_by_id() {
     let db = test_support::test_db().await;
-    let user = test_support::seed_user(&db.pool, "admin", true).await;
+    let user = test_support::seed_user(&db.handle, &db.pool, "admin", true).await;
 
     let inserted = repo::insert(
         &db.handle,
@@ -50,7 +50,7 @@ async fn find_by_id_missing_returns_webhook_config_not_found() {
 #[tokio::test]
 async fn find_enabled_for_event_matches_subscribed_configs() {
     let db = test_support::test_db().await;
-    let user = test_support::seed_user(&db.pool, "admin", true).await;
+    let user = test_support::seed_user(&db.handle, &db.pool, "admin", true).await;
 
     test_support::seed_webhook_config(
         &db.handle,
@@ -92,7 +92,7 @@ async fn find_enabled_for_event_matches_subscribed_configs() {
 #[tokio::test]
 async fn delete_by_id_removes_row_and_reports_whether_it_existed() {
     let db = test_support::test_db().await;
-    let user = test_support::seed_user(&db.pool, "admin", true).await;
+    let user = test_support::seed_user(&db.handle, &db.pool, "admin", true).await;
 
     let inserted = test_support::seed_webhook_config(
         &db.handle,

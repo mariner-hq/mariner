@@ -14,6 +14,7 @@ use crate::parental::ContentRestriction;
 use crate::services::parental::{assert_item_viewable, item_is_viewable};
 use crate::services::ServiceError;
 use crate::util;
+use crate::write_actor::WriteActorHandle;
 use sqlx::SqlitePool;
 
 /// A position update at or above this fraction of the item's duration marks
@@ -56,12 +57,26 @@ pub enum PositionUpdate {
 #[derive(Clone)]
 pub struct PlaybackService {
     pool: SqlitePool,
+    write_actor: Option<WriteActorHandle>,
 }
 
 impl PlaybackService {
     /// Create a playback service backed by the given pool.
     pub fn new(pool: SqlitePool) -> Self {
-        Self { pool }
+        Self {
+            pool,
+            write_actor: None,
+        }
+    }
+
+    /// Attach a WriteActor handle.
+    pub fn with_write_actor(mut self, handle: WriteActorHandle) -> Self {
+        self.write_actor = Some(handle);
+        self
+    }
+
+    fn wa(&self) -> &WriteActorHandle {
+        self.write_actor.as_ref().expect("write_actor not set")
     }
 
     /// Ensure the single default owner account exists, creating it on first
@@ -76,7 +91,7 @@ impl PlaybackService {
             Err(ModelError::UserNotFound(_)) => {
                 let now = util::now_secs()?;
                 let owner = user::insert(
-                    &self.pool,
+                    self.wa(),
                     &NewUser {
                         username: OWNER_USERNAME.to_owned(),
                         password_hash: OWNER_PLACEHOLDER_HASH.to_owned(),
@@ -304,14 +319,23 @@ mod tests {
     const DURATION: f64 = 1000.0;
 
     struct TestContext {
+        #[allow(dead_code)]
+        _db: test_support::TestDb,
         pool: sqlx::SqlitePool,
+        #[allow(dead_code)]
+        handle: crate::write_actor::WriteActorHandle,
         user_id: UserId,
         t: i64,
     }
 
-    async fn insert_user(pool: &sqlx::SqlitePool, username: &str, t: i64) -> UserId {
+    async fn insert_user(
+        handle: &crate::write_actor::WriteActorHandle,
+        _pool: &sqlx::SqlitePool,
+        username: &str,
+        t: i64,
+    ) -> UserId {
         user::insert(
-            pool,
+            handle,
             &NewUser {
                 username: username.to_owned(),
                 password_hash: "$argon2id$v=19$m=65536,t=3,p=4$c29tZXNhbHQ$c29tZWhhc2g".to_owned(),
@@ -327,10 +351,16 @@ mod tests {
     }
 
     async fn setup() -> TestContext {
-        let pool = test_support::test_pool().await;
+        let db = test_support::test_db().await;
         let t = test_support::now_secs();
-        let user_id = insert_user(&pool, "testuser", t).await;
-        TestContext { pool, user_id, t }
+        let user_id = insert_user(&db.handle, &db.pool, "testuser", t).await;
+        TestContext {
+            pool: db.pool.clone(),
+            handle: db.handle.clone(),
+            user_id,
+            t,
+            _db: db,
+        }
     }
 
     /// Insert a movie library + item, returning the item id.
@@ -464,8 +494,8 @@ mod tests {
 
     #[tokio::test]
     async fn ensure_default_owner_creates_owner_on_first_run() {
-        let pool = test_support::test_pool().await;
-        let service = PlaybackService::new(pool);
+        let db = test_support::test_db().await;
+        let service = PlaybackService::new(db.pool).with_write_actor(db.handle);
 
         let owner = service.ensure_default_owner().await.expect("ensure owner");
 
@@ -475,8 +505,8 @@ mod tests {
 
     #[tokio::test]
     async fn ensure_default_owner_is_idempotent() {
-        let pool = test_support::test_pool().await;
-        let service = PlaybackService::new(pool);
+        let db = test_support::test_db().await;
+        let service = PlaybackService::new(db.pool).with_write_actor(db.handle);
 
         let first = service.ensure_default_owner().await.expect("first run");
         let second = service.ensure_default_owner().await.expect("second run");

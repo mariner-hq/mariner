@@ -35,6 +35,12 @@ Status: **Day 1-10 complete** (core implementation). Remaining: Day 11-14
 - [x] Migrate `user_library` entity: grant/revoke/set_libraries/delete_by_user
   through WriteActor with `send_high` (MAR-033). Idempotent grant catches UNIQUE
   violation at repo layer.
+- [x] Migrate `user` entity: insert/update/delete/link_oidc/PIN state ops through
+  WriteActor (MAR-032/033/034). `update` and `record_pin_failure` use read-back
+  pattern. Added `with_write_actor_all()` to `AppState` for centralized handle
+  injection. Cascaded to PlaybackService, BrowseService, CollectionService,
+  FavoriteService, ShareService, AuthService, SmartPlaylistService,
+  SearchService, ShowService, MusicService, OidcService.
 - [ ] Day 11-12 — Grep completion check + CI enforcement (Section 5 of plan)
 - [ ] Day 13-14 — Load test scenario, docs/architecture.md update,
   docs/benchmarks.md entry, archive the plan

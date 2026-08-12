@@ -12,6 +12,7 @@ use crate::models::media_item::{self, FindByAlbumIdPaginated, FindByArtistIdPagi
 use crate::parental::ContentRestriction;
 use crate::services::browse::{enrich_items, PaginatedItemsResult};
 use crate::services::ServiceError;
+use crate::write_actor::WriteActorHandle;
 use sqlx::SqlitePool;
 
 /// An artist paired with its album count.
@@ -27,12 +28,28 @@ pub struct ArtistWithCount {
 #[derive(Clone)]
 pub struct MusicService {
     pool: SqlitePool,
+    write_actor: Option<WriteActorHandle>,
 }
 
 impl MusicService {
     /// Create a music service backed by the given pool.
     pub fn new(pool: SqlitePool) -> Self {
-        Self { pool }
+        Self {
+            pool,
+            write_actor: None,
+        }
+    }
+
+    /// Attach the handle. Called from main.rs after AppState construction.
+    pub fn with_write_actor(mut self, handle: WriteActorHandle) -> Self {
+        self.write_actor = Some(handle);
+        self
+    }
+
+    fn wa(&self) -> &WriteActorHandle {
+        self.write_actor
+            .as_ref()
+            .expect("write_actor not set — call with_write_actor() before any write")
     }
 
     /// List all artists, ordered by name, each with its album count.
@@ -83,7 +100,7 @@ impl MusicService {
             restriction,
         )
         .await?;
-        let items = enrich_items(&self.pool, items).await?;
+        let items = enrich_items(&self.pool, self.wa(), items).await?;
         Ok(PaginatedItemsResult {
             items,
             total,
@@ -124,7 +141,7 @@ impl MusicService {
             restriction,
         )
         .await?;
-        let items = enrich_items(&self.pool, items).await?;
+        let items = enrich_items(&self.pool, self.wa(), items).await?;
         Ok(PaginatedItemsResult {
             items,
             total,

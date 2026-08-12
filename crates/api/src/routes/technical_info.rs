@@ -80,7 +80,7 @@ mod tests {
     use mariner_core::models::media_item::{self, NewMediaItem};
     use mariner_core::models::technical_info;
     use mariner_core::probe::{ProbedAudioTrack, ProbedSubtitleTrack, ProbedTechnicalInfo};
-    use mariner_core::test_support::{now_secs, test_pool};
+    use mariner_core::test_support::now_secs;
     use tower::util::ServiceExt;
 
     async fn body_json(response: axum::response::Response) -> serde_json::Value {
@@ -90,13 +90,14 @@ mod tests {
 
     #[tokio::test]
     async fn returns_probed_technical_info() {
-        let pool = test_pool().await;
+        let (state, token, _db) = authenticated_test_state().await;
 
         let t = now_secs();
         let lib =
-            mariner_core::test_support::seed_library(&pool, "Movies", LibraryType::Movie, "").await;
+            mariner_core::test_support::seed_library(&_db.pool, "Movies", LibraryType::Movie, "")
+                .await;
         let item = media_item::insert(
-            &pool,
+            &_db.pool,
             &NewMediaItem::builder()
                 .library_id(lib.id)
                 .path("/movies/inception.mkv".to_owned())
@@ -115,7 +116,7 @@ mod tests {
         .expect("seed item");
 
         technical_info::store_probe_result(
-            &pool,
+            &_db.pool,
             item.id.clone(),
             &ProbedTechnicalInfo {
                 container: Some("matroska".to_owned()),
@@ -147,18 +148,6 @@ mod tests {
         )
         .await
         .expect("store probe result");
-
-        let state = crate::AppState::new(pool, None);
-        let user = state
-            .user_service
-            .register_first_admin("admin", "password", None)
-            .await
-            .expect("register admin");
-        let token = state
-            .auth_service
-            .create_session(user.id)
-            .await
-            .expect("create session");
         let app = router().with_state(state);
 
         let res = app
@@ -183,14 +172,14 @@ mod tests {
 
     #[tokio::test]
     async fn returns_null_summary_when_not_probed() {
-        let pool = test_pool().await;
+        let (state, token, _db) = authenticated_test_state().await;
 
         let t = now_secs();
         let lib =
-            mariner_core::test_support::seed_library(&pool, "Movies 2", LibraryType::Movie, "")
+            mariner_core::test_support::seed_library(&_db.pool, "Movies 2", LibraryType::Movie, "")
                 .await;
         let item = media_item::insert(
-            &pool,
+            &_db.pool,
             &NewMediaItem::builder()
                 .library_id(lib.id)
                 .path("/movies/unprobed.mkv".to_owned())
@@ -207,18 +196,6 @@ mod tests {
         )
         .await
         .expect("seed item");
-
-        let state = crate::AppState::new(pool, None);
-        let user = state
-            .user_service
-            .register_first_admin("admin", "password", None)
-            .await
-            .expect("register admin");
-        let token = state
-            .auth_service
-            .create_session(user.id)
-            .await
-            .expect("create session");
         let app = router().with_state(state);
 
         let res = app
@@ -239,7 +216,7 @@ mod tests {
 
     #[tokio::test]
     async fn returns_404_for_nonexistent_item() {
-        let (state, token) = authenticated_test_state().await;
+        let (state, token, _db) = authenticated_test_state().await;
         let app = router().with_state(state);
 
         let res = app

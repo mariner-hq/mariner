@@ -117,10 +117,10 @@ mod tests {
 
     /// File-backed state (a spawned scan task shares the DB — in-memory pools
     /// are per-connection and would hand it an empty database). Returns the
-    /// pool + its temp-dir guard so tests can seed/poll while the scan runs.
-    async fn file_state() -> (crate::AppState, String, SqlitePool, tempfile::TempDir) {
-        let (pool, db_dir) = test_support::test_pool_file().await;
-        let state = crate::AppState::new(pool.clone(), None);
+    /// TestDb so tests can seed/poll while the scan runs.
+    async fn file_state() -> (crate::AppState, String, mariner_core::test_support::TestDb) {
+        let db = test_support::test_db().await;
+        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
         let user = state
             .user_service
             .register_first_admin("admin", "password", None)
@@ -131,7 +131,7 @@ mod tests {
             .create_session(user.id)
             .await
             .expect("create session");
-        (state, token, pool, db_dir)
+        (state, token, db)
     }
 
     /// Create a library with `file_count` movie files, returning (id, dir).
@@ -195,8 +195,8 @@ mod tests {
 
     #[tokio::test]
     async fn start_scan_returns_202_and_populates_the_library() {
-        let (state, token, pool, _db_dir) = file_state().await;
-        let (lib_id, _dir) = seed_scan_library(&pool, 3).await;
+        let (state, token, db) = file_state().await;
+        let (lib_id, _dir) = seed_scan_library(&db.pool, 3).await;
         let app = router().with_state(state);
 
         let res = app
@@ -218,7 +218,7 @@ mod tests {
         // Wait for the background pipeline to insert the files.
         let mut count = 0i64;
         for _ in 0..100 {
-            let preloads = media_item::find_scan_preload_by_library_id(&pool, lib_id.clone())
+            let preloads = media_item::find_scan_preload_by_library_id(&db.pool, lib_id.clone())
                 .await
                 .expect("preload");
             count = preloads.len() as i64;
@@ -232,10 +232,10 @@ mod tests {
 
     #[tokio::test]
     async fn start_scan_while_running_returns_409() {
-        let (state, token, pool, _db_dir) = file_state().await;
+        let (state, token, db) = file_state().await;
         // Enough files that the first walk cannot finish between two
         // sequential in-process HTTP calls (registry entry still held).
-        let (lib_id, _dir) = seed_scan_library(&pool, 3_000).await;
+        let (lib_id, _dir) = seed_scan_library(&db.pool, 3_000).await;
         let app = router().with_state(state.clone());
 
         let first = app.clone().oneshot(
@@ -257,7 +257,7 @@ mod tests {
 
     #[tokio::test]
     async fn start_scan_missing_library_returns_404() {
-        let (state, token, _pool, _db_dir) = file_state().await;
+        let (state, token, _db) = file_state().await;
         let app = router().with_state(state);
 
         let res = app
@@ -277,9 +277,9 @@ mod tests {
 
     #[tokio::test]
     async fn start_scan_unset_path_returns_422() {
-        let (state, token, pool, _db_dir) = file_state().await;
+        let (state, token, db) = file_state().await;
         // Pre-1.0 style row: no path.
-        let lib = test_support::seed_library(&pool, "No Path", LibraryType::Movie, "").await;
+        let lib = test_support::seed_library(&db.pool, "No Path", LibraryType::Movie, "").await;
         let app = router().with_state(state);
 
         let res = app
@@ -301,7 +301,7 @@ mod tests {
 
     #[tokio::test]
     async fn start_scan_requires_admin_403() {
-        let (state, _token, pool, _db_dir) = file_state().await;
+        let (state, _token, db) = file_state().await;
         let user = state
             .user_service
             .create_user("viewer", "password", None, false)
@@ -312,7 +312,7 @@ mod tests {
             .create_session(user.id)
             .await
             .expect("create session");
-        let (lib_id, _dir) = seed_scan_library(&pool, 1).await;
+        let (lib_id, _dir) = seed_scan_library(&db.pool, 1).await;
         let app = router().with_state(state);
 
         let res = app
@@ -334,8 +334,8 @@ mod tests {
 
     #[tokio::test]
     async fn cancel_scan_returns_202_when_running() {
-        let (state, token, pool, _db_dir) = file_state().await;
-        let (lib_id, _dir) = seed_scan_library(&pool, 3_000).await;
+        let (state, token, db) = file_state().await;
+        let (lib_id, _dir) = seed_scan_library(&db.pool, 3_000).await;
         let app = router().with_state(state.clone());
 
         let start = app.clone().oneshot(
@@ -354,8 +354,8 @@ mod tests {
 
     #[tokio::test]
     async fn cancel_scan_returns_409_when_nothing_running() {
-        let (state, token, pool, _db_dir) = file_state().await;
-        let (lib_id, _dir) = seed_scan_library(&pool, 1).await;
+        let (state, token, db) = file_state().await;
+        let (lib_id, _dir) = seed_scan_library(&db.pool, 1).await;
         let app = router().with_state(state);
 
         let res = app
@@ -377,7 +377,7 @@ mod tests {
 
     #[tokio::test]
     async fn cancel_scan_missing_library_returns_404() {
-        let (state, token, _pool, _db_dir) = file_state().await;
+        let (state, token, _db) = file_state().await;
         let app = router().with_state(state);
 
         let res = app
@@ -397,7 +397,7 @@ mod tests {
 
     #[tokio::test]
     async fn cancel_scan_requires_admin_403() {
-        let (state, _token, pool, _db_dir) = file_state().await;
+        let (state, _token, db) = file_state().await;
         let user = state
             .user_service
             .create_user("viewer", "password", None, false)
@@ -408,7 +408,7 @@ mod tests {
             .create_session(user.id)
             .await
             .expect("create session");
-        let (lib_id, _dir) = seed_scan_library(&pool, 1).await;
+        let (lib_id, _dir) = seed_scan_library(&db.pool, 1).await;
         let app = router().with_state(state);
 
         let res = app

@@ -130,10 +130,9 @@ mod tests {
 
     async fn test_state_with_admin() -> (crate::AppState, String, TestDb) {
         let db = mariner_core::test_support::test_db().await;
-        let user = mariner_core::test_support::seed_user(&db.pool, "admin", true).await;
+        let user = mariner_core::test_support::seed_user(&db.handle, &db.pool, "admin", true).await;
         let session = mariner_core::test_support::seed_session(&db.pool, &user.id).await;
-        let mut state = crate::AppState::new(db.pool.clone(), None);
-        state.webhook_service = state.webhook_service.with_write_actor(db.handle.clone());
+        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
 
         (state, session.token, db)
     }
@@ -224,12 +223,14 @@ mod tests {
 
     #[tokio::test]
     async fn standard_user_cannot_manage_webhooks() {
-        let pool = mariner_core::test_support::test_pool().await;
-        let admin = mariner_core::test_support::seed_user(&pool, "admin", true).await;
-        let _admin_session = mariner_core::test_support::seed_session(&pool, &admin.id).await;
-        let std_user = mariner_core::test_support::seed_user(&pool, "bob", false).await;
-        let bob_session = mariner_core::test_support::seed_session(&pool, &std_user.id).await;
-        let state = crate::AppState::new(pool, None);
+        let db = mariner_core::test_support::test_db().await;
+        let admin =
+            mariner_core::test_support::seed_user(&db.handle, &db.pool, "admin", true).await;
+        let _admin_session = mariner_core::test_support::seed_session(&db.pool, &admin.id).await;
+        let std_user =
+            mariner_core::test_support::seed_user(&db.handle, &db.pool, "bob", false).await;
+        let bob_session = mariner_core::test_support::seed_session(&db.pool, &std_user.id).await;
+        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
 
         let app = test_app(state);
         let res = app

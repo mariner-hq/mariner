@@ -257,7 +257,7 @@ mod tests {
     use mariner_core::models::media_item::{self, NewMediaItem};
     use mariner_core::models::media_metadata::{self, NewMediaMetadata};
     use mariner_core::models::{SmartPlaylistRule, SmartPlaylistSort};
-    use mariner_core::test_support::{now_secs, test_pool};
+    use mariner_core::test_support::now_secs;
     use sqlx::SqlitePool;
     use tower::util::ServiceExt;
 
@@ -334,7 +334,7 @@ mod tests {
 
     #[tokio::test]
     async fn create_playlist_returns_201_with_echoed_rules() {
-        let (state, token) = authenticated_test_state().await;
+        let (state, token, _db) = authenticated_test_state().await;
         let app = router().with_state(state);
 
         let body = serde_json::json!({
@@ -358,7 +358,7 @@ mod tests {
 
     #[tokio::test]
     async fn create_playlist_rejects_unknown_rule_field_with_422() {
-        let (state, token) = authenticated_test_state().await;
+        let (state, token, _db) = authenticated_test_state().await;
         let app = router().with_state(state);
 
         let body = serde_json::json!({
@@ -371,7 +371,7 @@ mod tests {
 
     #[tokio::test]
     async fn create_playlist_rejects_bad_sort_order_with_422() {
-        let (state, token) = authenticated_test_state().await;
+        let (state, token, _db) = authenticated_test_state().await;
         let app = router().with_state(state);
 
         let body = serde_json::json!({
@@ -385,7 +385,7 @@ mod tests {
 
     #[tokio::test]
     async fn list_playlists_returns_created_playlists() {
-        let (state, token) = authenticated_test_state().await;
+        let (state, token, _db) = authenticated_test_state().await;
         state
             .smart_playlist_service
             .create(
@@ -432,7 +432,7 @@ mod tests {
 
     #[tokio::test]
     async fn get_playlist_returns_playlist_and_404_when_missing() {
-        let (state, token) = authenticated_test_state().await;
+        let (state, token, _db) = authenticated_test_state().await;
         let created = state
             .smart_playlist_service
             .create("Solo", vec![], None)
@@ -471,7 +471,7 @@ mod tests {
 
     #[tokio::test]
     async fn update_playlist_replaces_definition() {
-        let (state, token) = authenticated_test_state().await;
+        let (state, token, _db) = authenticated_test_state().await;
         let created = state
             .smart_playlist_service
             .create(
@@ -511,7 +511,7 @@ mod tests {
 
     #[tokio::test]
     async fn delete_playlist_returns_204_then_404() {
-        let (state, token) = authenticated_test_state().await;
+        let (state, token, _db) = authenticated_test_state().await;
         let created = state
             .smart_playlist_service
             .create("Doomed", vec![], None)
@@ -549,24 +549,12 @@ mod tests {
 
     #[tokio::test]
     async fn playlist_items_returns_matching_enriched_items() {
-        let pool = test_pool().await;
-        let lib = seed_library(&pool, "Movies", LibraryType::Movie).await;
-        let die_hard = seed_item(&pool, lib.id.clone(), "/movies/die-hard.mkv").await;
-        seed_metadata(&pool, die_hard.id, "Die Hard", Some(1988)).await;
-        let gladiator = seed_item(&pool, lib.id, "/movies/gladiator.mkv").await;
-        seed_metadata(&pool, gladiator.id, "Gladiator", Some(2000)).await;
-
-        let state = crate::AppState::new(pool, None);
-        let user = state
-            .user_service
-            .register_first_admin("admin", "password", None)
-            .await
-            .expect("register admin");
-        let token = state
-            .auth_service
-            .create_session(user.id)
-            .await
-            .expect("create session");
+        let (state, token, _db) = authenticated_test_state().await;
+        let lib = seed_library(&_db.pool, "Movies", LibraryType::Movie).await;
+        let die_hard = seed_item(&_db.pool, lib.id.clone(), "/movies/die-hard.mkv").await;
+        seed_metadata(&_db.pool, die_hard.id, "Die Hard", Some(1988)).await;
+        let gladiator = seed_item(&_db.pool, lib.id, "/movies/gladiator.mkv").await;
+        seed_metadata(&_db.pool, gladiator.id, "Gladiator", Some(2000)).await;
 
         let playlist = state
             .smart_playlist_service
@@ -603,7 +591,7 @@ mod tests {
 
     #[tokio::test]
     async fn playlist_items_returns_404_for_missing_playlist() {
-        let (state, token) = authenticated_test_state().await;
+        let (state, token, _db) = authenticated_test_state().await;
         let app = router().with_state(state);
 
         let res = app

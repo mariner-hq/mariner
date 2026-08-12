@@ -285,7 +285,7 @@ mod tests {
     use mariner_core::models::media_item::{self, NewMediaItem};
     use mariner_core::models::tv_season::{self, NewTvSeason};
     use mariner_core::models::tv_show::{self, NewTvShow};
-    use mariner_core::test_support::{now_secs, test_pool};
+    use mariner_core::test_support::now_secs;
     use sqlx::SqlitePool;
     use tower::util::ServiceExt;
 
@@ -345,20 +345,8 @@ mod tests {
 
     #[tokio::test]
     async fn show_list_detail_and_episodes() {
-        let pool = test_pool().await;
-        let (show_id, season_id, episode_id) = seed_show(&pool).await;
-
-        let state = crate::AppState::new(pool, None);
-        let user = state
-            .user_service
-            .register_first_admin("admin", "password", None)
-            .await
-            .expect("register admin");
-        let token = state
-            .auth_service
-            .create_session(user.id)
-            .await
-            .expect("create session");
+        let (state, token, _db) = authenticated_test_state().await;
+        let (show_id, season_id, episode_id) = seed_show(&_db.pool).await;
         let app = router().with_state(state);
 
         // List shows.
@@ -461,7 +449,7 @@ mod tests {
 
     #[tokio::test]
     async fn show_endpoints_return_404_for_nonexistent_ids() {
-        let (state, token) = authenticated_test_state().await;
+        let (state, token, _db) = authenticated_test_state().await;
         let app = router().with_state(state);
 
         for path in [

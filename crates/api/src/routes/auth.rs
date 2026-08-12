@@ -471,10 +471,11 @@ mod tests {
     use serde_json::json;
     use tower::util::ServiceExt;
 
-    /// Create an AppState backed by an in-memory SQLite pool with migrations.
-    async fn test_state() -> crate::AppState {
-        let pool = mariner_core::test_support::test_pool().await;
-        crate::AppState::new(pool, None)
+    /// Create an AppState with a spawned WriteActor and all handles injected.
+    async fn test_state() -> (crate::AppState, mariner_core::test_support::TestDb) {
+        let db = mariner_core::test_support::test_db().await;
+        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
+        (state, db)
     }
 
     /// Build a test app with all auth routes.
@@ -484,7 +485,7 @@ mod tests {
 
     #[tokio::test]
     async fn first_run_register_creates_admin() {
-        let state = test_state().await;
+        let (state, _db) = test_state().await;
         let app = test_app(state);
 
         let res = app
@@ -513,12 +514,8 @@ mod tests {
 
     #[tokio::test]
     async fn second_register_is_rejected() {
-        let pool = mariner_core::test_support::test_pool().await;
-        // Register the first admin through the service directly so we can
-        // test the endpoint's rejection.
-        let _ = mariner_core::test_support::seed_user(&pool, "admin", true).await;
-
-        let state = crate::AppState::new(pool, None);
+        let (state, _token, _db) = crate::test_helpers::authenticated_test_state().await;
+        // Already has an admin from authenticated_test_state registration.
 
         let app = test_app(state);
 
@@ -541,8 +538,8 @@ mod tests {
 
     #[tokio::test]
     async fn login_with_correct_credentials_returns_token() {
-        let pool = mariner_core::test_support::test_pool().await;
-        let state = crate::AppState::new(pool, None);
+        let db = mariner_core::test_support::test_db().await;
+        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
         let _ = state
             .user_service
             .register_first_admin("admin", "hunter22", None)
@@ -575,8 +572,8 @@ mod tests {
 
     #[tokio::test]
     async fn login_with_wrong_password_returns_401() {
-        let pool = mariner_core::test_support::test_pool().await;
-        let state = crate::AppState::new(pool, None);
+        let db = mariner_core::test_support::test_db().await;
+        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
         let _ = state
             .user_service
             .register_first_admin("admin", "correct1", None)
@@ -604,9 +601,7 @@ mod tests {
 
     #[tokio::test]
     async fn login_with_nonexistent_user_returns_401() {
-        let pool = mariner_core::test_support::test_pool().await;
-        let _ = mariner_core::test_support::seed_user(&pool, "admin", true).await;
-        let state = crate::AppState::new(pool, None);
+        let (state, _token, _db) = crate::test_helpers::authenticated_test_state().await;
 
         let app = test_app(state);
 
@@ -630,8 +625,8 @@ mod tests {
 
     #[tokio::test]
     async fn me_returns_authenticated_user() {
-        let pool = mariner_core::test_support::test_pool().await;
-        let state = crate::AppState::new(pool, None);
+        let db = mariner_core::test_support::test_db().await;
+        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
         let user = state
             .user_service
             .register_first_admin("admin", "password", Some("Admin User"))
@@ -667,8 +662,7 @@ mod tests {
 
     #[tokio::test]
     async fn me_without_session_returns_401() {
-        let pool = mariner_core::test_support::test_pool().await;
-        let state = crate::AppState::new(pool, None);
+        let (state, _token, _db) = crate::test_helpers::authenticated_test_state().await;
         let app = test_app(state);
 
         let res = app

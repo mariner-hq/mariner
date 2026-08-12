@@ -69,17 +69,23 @@ mod tests {
     use mariner_core::scanner::ScanReport;
     use tower::util::ServiceExt;
 
-    async fn test_state_with_subscriber() -> (crate::AppState, String, ActivityFeedSubscriber) {
-        let pool = mariner_core::test_support::test_pool().await;
-        let user = mariner_core::test_support::seed_user(&pool, "admin", true).await;
-        let session = mariner_core::test_support::seed_session(&pool, &user.id).await;
-        let mut state = crate::AppState::new(pool, None);
+    async fn test_state_with_subscriber() -> (
+        crate::AppState,
+        String,
+        ActivityFeedSubscriber,
+        mariner_core::test_support::TestDb,
+    ) {
+        let db = mariner_core::test_support::test_db().await;
+        let user = mariner_core::test_support::seed_user(&db.handle, &db.pool, "admin", true).await;
+        let session = mariner_core::test_support::seed_session(&db.pool, &user.id).await;
+        let mut state =
+            crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
         // Register the activity-feed subscriber on the same bus the router
         // serves, mirroring the binary crate's wiring.
         let sub = ActivityFeedSubscriber::new(state.activity_feed_service.clone());
         state.events.subscribe(sub.clone());
 
-        (state, session.token, sub)
+        (state, session.token, sub, db)
     }
 
     fn test_app(state: crate::AppState) -> axum::Router {
@@ -88,7 +94,7 @@ mod tests {
 
     #[tokio::test]
     async fn published_events_appear_in_the_feed() {
-        let (state, token, sub) = test_state_with_subscriber().await;
+        let (state, token, sub, _db) = test_state_with_subscriber().await;
         let app = test_app(state.clone());
 
         state
@@ -125,7 +131,7 @@ mod tests {
 
     #[tokio::test]
     async fn feed_is_paginated_newest_first() {
-        let (state, token, sub) = test_state_with_subscriber().await;
+        let (state, token, sub, _db) = test_state_with_subscriber().await;
         let app = test_app(state.clone());
 
         for i in 0..3 {
@@ -172,7 +178,7 @@ mod tests {
 
     #[tokio::test]
     async fn unauthenticated_feed_request_is_rejected() {
-        let (state, _token, _sub) = test_state_with_subscriber().await;
+        let (state, _token, _sub, _db) = test_state_with_subscriber().await;
         let app = test_app(state);
 
         let res = app

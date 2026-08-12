@@ -21,6 +21,7 @@ use crate::services::parental::assert_item_viewable;
 use crate::services::playback::PlaybackService;
 use crate::services::probe::{ProbeTask, ProbeWorkerPool};
 use crate::services::ServiceError;
+use crate::write_actor::WriteActorHandle;
 use sqlx::SqlitePool;
 use std::collections::HashSet;
 
@@ -61,12 +62,28 @@ pub struct PaginatedItemsResult {
 #[derive(Clone)]
 pub struct BrowseService {
     pool: SqlitePool,
+    write_actor: Option<WriteActorHandle>,
 }
 
 impl BrowseService {
     /// Create a browse service backed by the given pool.
     pub fn new(pool: SqlitePool) -> Self {
-        Self { pool }
+        Self {
+            pool,
+            write_actor: None,
+        }
+    }
+
+    /// Attach the handle. Called from main.rs after AppState construction.
+    pub fn with_write_actor(mut self, handle: WriteActorHandle) -> Self {
+        self.write_actor = Some(handle);
+        self
+    }
+
+    fn wa(&self) -> &WriteActorHandle {
+        self.write_actor
+            .as_ref()
+            .expect("write_actor not set — call with_write_actor() before any write")
     }
 
     /// List items in a library, paginated and enriched.
@@ -208,7 +225,7 @@ impl BrowseService {
         let mut by_id: std::collections::HashMap<ItemId, MediaItem> =
             items.into_iter().map(|i| (i.id.clone(), i)).collect();
         let ordered: Vec<MediaItem> = item_ids.iter().filter_map(|id| by_id.remove(id)).collect();
-        enrich_items(&self.pool, ordered).await
+        enrich_items(&self.pool, self.wa(), ordered).await
     }
 
     /// Get an item's probed technical data (MAR-021): the summary row plus
@@ -274,7 +291,7 @@ impl BrowseService {
     /// Attach effective metadata, genres, cast, crew, and favorites to a page
     /// of items in parallel batch round-trips (no N+1 per-item queries).
     async fn enrich_batch(&self, items: Vec<MediaItem>) -> Result<Vec<EnrichedItem>, ServiceError> {
-        enrich_items(&self.pool, items).await
+        enrich_items(&self.pool, self.wa(), items).await
     }
 }
 
@@ -294,8 +311,12 @@ pub struct TechnicalInfoDetail {
 /// Reuses [`PlaybackService::ensure_default_owner`] so the owner row is
 /// created exactly once and every user-scoped capability shares the same
 /// helper. MAR-033/034 replaces this with the authenticated user.
-pub(crate) async fn default_owner_id(pool: &SqlitePool) -> Result<UserId, ServiceError> {
+pub(crate) async fn default_owner_id(
+    pool: &SqlitePool,
+    wa: &WriteActorHandle,
+) -> Result<UserId, ServiceError> {
     Ok(PlaybackService::new(pool.clone())
+        .with_write_actor(wa.clone())
         .ensure_default_owner()
         .await?
         .id)
@@ -305,6 +326,7 @@ pub(crate) async fn default_owner_id(pool: &SqlitePool) -> Result<UserId, Servic
 /// the same batch round-trip without owning a browse capability.
 pub(crate) async fn enrich_items(
     pool: &SqlitePool,
+    wa: &WriteActorHandle,
     items: Vec<MediaItem>,
 ) -> Result<Vec<EnrichedItem>, ServiceError> {
     let item_ids: Vec<ItemId> = items.iter().map(|i| i.id.clone()).collect();
@@ -318,7 +340,7 @@ pub(crate) async fn enrich_items(
     // Favorites (MAR-022): one bounded IN query per page for the default
     // owner, so every item-returning surface can stamp `favorited` without an
     // N+1. Under multi-user this becomes the authenticated user's id.
-    let owner_id = default_owner_id(pool).await?;
+    let owner_id = default_owner_id(pool, wa).await?;
     let favorited: HashSet<ItemId> =
         favorite::find_favorited_item_ids(pool, owner_id, &item_ids).await?;
 

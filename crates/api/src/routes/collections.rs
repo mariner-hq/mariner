@@ -353,7 +353,6 @@ mod tests {
     use axum::http::{Request, StatusCode};
     use http_body_util::BodyExt;
     use mariner_core::models::library::LibraryType;
-    use mariner_core::test_support::test_pool;
     use sqlx::SqlitePool;
     use tower::util::ServiceExt;
 
@@ -381,7 +380,7 @@ mod tests {
 
     #[tokio::test]
     async fn create_and_list_collection() {
-        let (state, token) = authenticated_test_state().await;
+        let (state, token, _db) = authenticated_test_state().await;
         let app = router().with_state(state);
 
         let res = app
@@ -419,7 +418,7 @@ mod tests {
 
     #[tokio::test]
     async fn create_collection_rejects_empty_name() {
-        let (state, token) = authenticated_test_state().await;
+        let (state, token, _db) = authenticated_test_state().await;
         let app = router().with_state(state);
 
         let res = app
@@ -439,7 +438,7 @@ mod tests {
 
     #[tokio::test]
     async fn get_collection_returns_404_for_nonexistent_id() {
-        let (state, token) = authenticated_test_state().await;
+        let (state, token, _db) = authenticated_test_state().await;
         let app = router().with_state(state);
 
         let res = app
@@ -457,21 +456,9 @@ mod tests {
 
     #[tokio::test]
     async fn add_item_then_list_items() {
-        let pool = test_pool().await;
+        let (state, token, _db) = authenticated_test_state().await;
 
-        let item_id = seed_item(&pool, "inception").await;
-
-        let state = crate::AppState::new(pool, None);
-        let user = state
-            .user_service
-            .register_first_admin("admin", "password", None)
-            .await
-            .expect("register admin");
-        let token = state
-            .auth_service
-            .create_session(user.id)
-            .await
-            .expect("create session");
+        let item_id = seed_item(&_db.pool, "inception").await;
         let app = router().with_state(state);
 
         // Create a collection.
@@ -607,7 +594,7 @@ mod tests {
 
     #[tokio::test]
     async fn add_item_returns_404_for_nonexistent_item() {
-        let (state, token) = authenticated_test_state().await;
+        let (state, token, _db) = authenticated_test_state().await;
         let app = router().with_state(state);
 
         let res = app
@@ -644,22 +631,10 @@ mod tests {
 
     #[tokio::test]
     async fn reorder_items_changes_positions() {
-        let pool = test_pool().await;
+        let (state, token, _db) = authenticated_test_state().await;
 
-        let item_a = seed_item(&pool, "first").await;
-        let item_b = seed_item(&pool, "second").await;
-
-        let state = crate::AppState::new(pool, None);
-        let user = state
-            .user_service
-            .register_first_admin("admin", "password", None)
-            .await
-            .expect("register admin");
-        let token = state
-            .auth_service
-            .create_session(user.id)
-            .await
-            .expect("create session");
+        let item_a = seed_item(&_db.pool, "first").await;
+        let item_b = seed_item(&_db.pool, "second").await;
         let app = router().with_state(state);
 
         // Create a collection.

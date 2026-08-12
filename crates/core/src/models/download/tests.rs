@@ -3,20 +3,20 @@ use crate::models::LibraryType;
 use crate::test_support;
 use crate::{DownloadId, ItemId, UserId};
 
-async fn setup(pool: &sqlx::SqlitePool) -> (UserId, ItemId) {
-    let user = test_support::seed_user(pool, "testuser", false).await;
-    let lib = test_support::seed_library(pool, "testlib", LibraryType::Movie, "/testlib").await;
-    let item = test_support::seed_media_item(pool, &lib.id, "/test/movie.mkv").await;
+async fn setup(db: &test_support::TestDb) -> (UserId, ItemId) {
+    let user = test_support::seed_user(&db.handle, &db.pool, "testuser", false).await;
+    let lib = test_support::seed_library(&db.pool, "testlib", LibraryType::Movie, "/testlib").await;
+    let item = test_support::seed_media_item(&db.pool, &lib.id, "/test/movie.mkv").await;
     (user.id, item.id)
 }
 
 #[tokio::test]
 async fn insert_and_find_download() {
-    let pool = test_support::test_pool().await;
-    let (user_id, item_id) = setup(&pool).await;
+    let db = test_support::test_db().await;
+    let (user_id, item_id) = setup(&db).await;
 
     let inserted = test_support::seed_download(
-        &pool,
+        &db.pool,
         &user_id,
         &item_id,
         "device-abc",
@@ -30,7 +30,7 @@ async fn insert_and_find_download() {
     assert_eq!(inserted.device_id, "device-abc");
     assert_eq!(inserted.file_size, 123456);
 
-    let found = super::repo::find_by_id(&pool, inserted.id.clone())
+    let found = super::repo::find_by_id(&db.pool, inserted.id.clone())
         .await
         .unwrap();
     assert_eq!(found.id, inserted.id);
@@ -48,12 +48,12 @@ async fn find_by_id_not_found() {
 
 #[tokio::test]
 async fn find_active_by_user_and_device_filters_expired() {
-    let pool = test_support::test_pool().await;
-    let (user_id, item_id) = setup(&pool).await;
+    let db = test_support::test_db().await;
+    let (user_id, item_id) = setup(&db).await;
 
     // Active download.
     test_support::seed_download(
-        &pool,
+        &db.pool,
         &user_id,
         &item_id,
         "device-1",
@@ -65,7 +65,7 @@ async fn find_active_by_user_and_device_filters_expired() {
 
     // Expired download.
     test_support::seed_download(
-        &pool,
+        &db.pool,
         &user_id,
         &item_id,
         "device-1",
@@ -77,7 +77,7 @@ async fn find_active_by_user_and_device_filters_expired() {
 
     // Different device — same user, should not appear.
     test_support::seed_download(
-        &pool,
+        &db.pool,
         &user_id,
         &item_id,
         "device-2",
@@ -87,7 +87,7 @@ async fn find_active_by_user_and_device_filters_expired() {
     )
     .await;
 
-    let active = super::repo::find_active_by_user_and_device(&pool, user_id, "device-1", 2000)
+    let active = super::repo::find_active_by_user_and_device(&db.pool, user_id, "device-1", 2000)
         .await
         .unwrap();
     assert_eq!(
@@ -100,12 +100,12 @@ async fn find_active_by_user_and_device_filters_expired() {
 
 #[tokio::test]
 async fn find_active_by_user_returns_across_all_devices() {
-    let pool = test_support::test_pool().await;
-    let (user_id, item_id) = setup(&pool).await;
+    let db = test_support::test_db().await;
+    let (user_id, item_id) = setup(&db).await;
 
     // Two downloads on different devices.
     test_support::seed_download(
-        &pool,
+        &db.pool,
         &user_id,
         &item_id,
         "device-a",
@@ -115,7 +115,7 @@ async fn find_active_by_user_returns_across_all_devices() {
     )
     .await;
     test_support::seed_download(
-        &pool,
+        &db.pool,
         &user_id,
         &item_id,
         "device-b",
@@ -127,7 +127,7 @@ async fn find_active_by_user_returns_across_all_devices() {
 
     // Expired — should not appear.
     test_support::seed_download(
-        &pool,
+        &db.pool,
         &user_id,
         &item_id,
         "device-c",
@@ -137,7 +137,7 @@ async fn find_active_by_user_returns_across_all_devices() {
     )
     .await;
 
-    let all = super::repo::find_active_by_user(&pool, user_id, 2000)
+    let all = super::repo::find_active_by_user(&db.pool, user_id, 2000)
         .await
         .unwrap();
     assert_eq!(
@@ -149,12 +149,12 @@ async fn find_active_by_user_returns_across_all_devices() {
 
 #[tokio::test]
 async fn count_active_by_user_and_device() {
-    let pool = test_support::test_pool().await;
-    let (user_id, item_id) = setup(&pool).await;
+    let db = test_support::test_db().await;
+    let (user_id, item_id) = setup(&db).await;
 
     for i in 0..3 {
         test_support::seed_download(
-            &pool,
+            &db.pool,
             &user_id,
             &item_id,
             "phone-1",
@@ -166,12 +166,12 @@ async fn count_active_by_user_and_device() {
     }
 
     let count =
-        super::repo::count_active_by_user_and_device(&pool, user_id.clone(), "phone-1", 2000)
+        super::repo::count_active_by_user_and_device(&db.pool, user_id.clone(), "phone-1", 2000)
             .await
             .unwrap();
     assert_eq!(count, 3);
 
-    let count = super::repo::count_active_by_user_and_device(&pool, user_id, "phone-1", 6000)
+    let count = super::repo::count_active_by_user_and_device(&db.pool, user_id, "phone-1", 6000)
         .await
         .unwrap();
     assert_eq!(count, 0, "all expired at time 6000");
@@ -179,26 +179,33 @@ async fn count_active_by_user_and_device() {
 
 #[tokio::test]
 async fn delete_by_id_removes_row() {
-    let pool = test_support::test_pool().await;
-    let (user_id, item_id) = setup(&pool).await;
+    let db = test_support::test_db().await;
+    let (user_id, item_id) = setup(&db).await;
 
-    let inserted =
-        test_support::seed_download(&pool, &user_id, &item_id, "dev", "/tmp/dl.mp4", 100, 5000)
-            .await;
+    let inserted = test_support::seed_download(
+        &db.pool,
+        &user_id,
+        &item_id,
+        "dev",
+        "/tmp/dl.mp4",
+        100,
+        5000,
+    )
+    .await;
 
-    let deleted = super::repo::delete_by_id(&pool, inserted.id.clone())
+    let deleted = super::repo::delete_by_id(&db.pool, inserted.id.clone())
         .await
         .unwrap();
     assert!(deleted);
 
     // Second delete should return false.
-    let deleted_again = super::repo::delete_by_id(&pool, inserted.id.clone())
+    let deleted_again = super::repo::delete_by_id(&db.pool, inserted.id.clone())
         .await
         .unwrap();
     assert!(!deleted_again);
 
     // Should not be found.
-    let err = super::repo::find_by_id(&pool, inserted.id)
+    let err = super::repo::find_by_id(&db.pool, inserted.id)
         .await
         .unwrap_err();
     assert!(matches!(err, ModelError::DownloadNotFound(_)));
@@ -206,11 +213,11 @@ async fn delete_by_id_removes_row() {
 
 #[tokio::test]
 async fn find_expired_returns_only_expired() {
-    let pool = test_support::test_pool().await;
-    let (user_id, item_id) = setup(&pool).await;
+    let db = test_support::test_db().await;
+    let (user_id, item_id) = setup(&db).await;
 
     test_support::seed_download(
-        &pool,
+        &db.pool,
         &user_id,
         &item_id,
         "dev",
@@ -221,7 +228,7 @@ async fn find_expired_returns_only_expired() {
     .await;
 
     test_support::seed_download(
-        &pool,
+        &db.pool,
         &user_id,
         &item_id,
         "dev",
@@ -231,7 +238,7 @@ async fn find_expired_returns_only_expired() {
     )
     .await;
 
-    let expired_rows = super::repo::find_expired(&pool, 2000).await.unwrap();
+    let expired_rows = super::repo::find_expired(&db.pool, 2000).await.unwrap();
     assert_eq!(expired_rows.len(), 1);
     assert_eq!(expired_rows[0].file_size, 200);
 }

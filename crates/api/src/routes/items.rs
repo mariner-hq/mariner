@@ -57,13 +57,14 @@ pub async fn get_item(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_helpers::authenticated_test_state;
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
     use http_body_util::BodyExt;
     use mariner_core::models::library::LibraryType;
     use mariner_core::models::media_item::{self, NewMediaItem};
     use mariner_core::models::media_metadata::{self, NewMediaMetadata};
-    use mariner_core::test_support::{now_secs, test_pool};
+    use mariner_core::test_support::now_secs;
     use tower::util::ServiceExt;
 
     async fn body_json(response: axum::response::Response) -> serde_json::Value {
@@ -73,14 +74,15 @@ mod tests {
 
     #[tokio::test]
     async fn get_item_returns_item_with_metadata() {
-        let pool = test_pool().await;
+        let (state, token, _db) = authenticated_test_state().await;
 
         let lib =
-            mariner_core::test_support::seed_library(&pool, "Movies", LibraryType::Movie, "").await;
+            mariner_core::test_support::seed_library(&_db.pool, "Movies", LibraryType::Movie, "")
+                .await;
 
         let t = now_secs();
         let item = media_item::insert(
-            &pool,
+            &_db.pool,
             &NewMediaItem::builder()
                 .library_id(lib.id.clone())
                 .path("/movies/inception.mkv".to_owned())
@@ -99,7 +101,7 @@ mod tests {
         .expect("seed item");
 
         media_metadata::insert(
-            &pool,
+            &_db.pool,
             &NewMediaMetadata::builder()
                 .media_item_id(item.id.clone())
                 .title("Inception".to_owned())
@@ -120,18 +122,6 @@ mod tests {
         )
         .await
         .expect("seed metadata");
-
-        let state = crate::AppState::new(pool, None);
-        let user = state
-            .user_service
-            .register_first_admin("admin", "password", None)
-            .await
-            .expect("register admin");
-        let token = state
-            .auth_service
-            .create_session(user.id)
-            .await
-            .expect("create session");
         let app = router().with_state(state);
 
         let res = app
@@ -174,7 +164,7 @@ mod tests {
 
     #[tokio::test]
     async fn get_item_returns_404_for_nonexistent_id() {
-        let (state, token) = crate::test_helpers::authenticated_test_state().await;
+        let (state, token, _db) = crate::test_helpers::authenticated_test_state().await;
         let app = router().with_state(state);
 
         let res = app
@@ -199,7 +189,7 @@ mod tests {
 
     #[tokio::test]
     async fn get_item_returns_422_for_malformed_id() {
-        let (state, token) = crate::test_helpers::authenticated_test_state().await;
+        let (state, token, _db) = crate::test_helpers::authenticated_test_state().await;
         let app = router().with_state(state);
 
         // A non-UUID path segment is a client error (422), not a missing
@@ -223,14 +213,15 @@ mod tests {
 
     #[tokio::test]
     async fn get_item_returns_null_metadata_when_no_metadata_row() {
-        let pool = test_pool().await;
+        let (state, token, _db) = authenticated_test_state().await;
 
         let lib =
-            mariner_core::test_support::seed_library(&pool, "Movies", LibraryType::Movie, "").await;
+            mariner_core::test_support::seed_library(&_db.pool, "Movies", LibraryType::Movie, "")
+                .await;
 
         let t = now_secs();
         let item = media_item::insert(
-            &pool,
+            &_db.pool,
             &NewMediaItem::builder()
                 .library_id(lib.id.clone())
                 .path("/movies/unknown.mkv".to_owned())
@@ -247,18 +238,6 @@ mod tests {
         )
         .await
         .expect("seed item");
-
-        let state = crate::AppState::new(pool, None);
-        let user = state
-            .user_service
-            .register_first_admin("admin", "password", None)
-            .await
-            .expect("register admin");
-        let token = state
-            .auth_service
-            .create_session(user.id)
-            .await
-            .expect("create session");
         let app = router().with_state(state);
 
         let res = app

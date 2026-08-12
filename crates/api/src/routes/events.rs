@@ -92,11 +92,13 @@ mod tests {
     use mariner_core::events::StreamStarted;
     use tower::util::ServiceExt;
 
-    async fn test_state_with_subscriber() -> (crate::AppState, String) {
-        let pool = mariner_core::test_support::test_pool().await;
-        let user = mariner_core::test_support::seed_user(&pool, "admin", true).await;
-        let session = mariner_core::test_support::seed_session(&pool, &user.id).await;
-        let mut state = crate::AppState::new(pool, None);
+    async fn test_state_with_subscriber(
+    ) -> (crate::AppState, String, mariner_core::test_support::TestDb) {
+        let db = mariner_core::test_support::test_db().await;
+        let user = mariner_core::test_support::seed_user(&db.handle, &db.pool, "admin", true).await;
+        let session = mariner_core::test_support::seed_session(&db.pool, &user.id).await;
+        let mut state =
+            crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
         // Mirror the binary crate's wiring: the SSE subscriber pushes onto
         // the channel the route reads from.
         let (tx, _) =
@@ -104,12 +106,12 @@ mod tests {
         state.event_broadcast = tx.clone();
         state.events.subscribe(SseSubscriber::new(tx));
 
-        (state, session.token)
+        (state, session.token, db)
     }
 
     #[tokio::test]
     async fn unauthenticated_events_request_is_rejected() {
-        let (state, _token) = test_state_with_subscriber().await;
+        let (state, _token, _db) = test_state_with_subscriber().await;
         let app = create_router(state, Vec::new());
 
         let res = app
@@ -127,7 +129,7 @@ mod tests {
 
     #[tokio::test]
     async fn sse_delivers_published_event_to_connected_client() {
-        let (state, token) = test_state_with_subscriber().await;
+        let (state, token, _db) = test_state_with_subscriber().await;
         let app = create_router(state.clone(), Vec::new());
 
         // The handler subscribes while building the response; the event is
@@ -175,10 +177,11 @@ mod tests {
     async fn sse_lag_emits_error_event_then_ends_stream() {
         // A capacity-1 channel forces a lag: two events published before the
         // client reads means the first is overwritten.
-        let pool = mariner_core::test_support::test_pool().await;
-        let user = mariner_core::test_support::seed_user(&pool, "admin", true).await;
-        let session = mariner_core::test_support::seed_session(&pool, &user.id).await;
-        let mut state = crate::AppState::new(pool, None);
+        let db = mariner_core::test_support::test_db().await;
+        let user = mariner_core::test_support::seed_user(&db.handle, &db.pool, "admin", true).await;
+        let session = mariner_core::test_support::seed_session(&db.pool, &user.id).await;
+        let mut state =
+            crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
         let (tx, _) = tokio::sync::broadcast::channel(1);
         state.event_broadcast = tx.clone();
         state.events.subscribe(SseSubscriber::new(tx));
