@@ -1,4 +1,5 @@
 use crate::models::error::ModelError;
+use crate::write_actor::WriteActorHandle;
 use uuid::Uuid;
 
 use super::*;
@@ -17,9 +18,9 @@ fn now() -> i64 {
 static NEXT_ITEM_ID: AtomicU64 = AtomicU64::new(0);
 
 /// Helper: insert a media item in a temporary library and return its id.
-async fn insert_test_media_item(pool: &sqlx::SqlitePool, t: i64) -> ItemId {
+async fn insert_test_media_item(handle: &WriteActorHandle, t: i64) -> ItemId {
     let lib = test_support::seed_library(
-        pool,
+        handle,
         &format!(
             "test_lib_genre_{}_{}",
             t,
@@ -31,7 +32,7 @@ async fn insert_test_media_item(pool: &sqlx::SqlitePool, t: i64) -> ItemId {
     .await;
 
     let item = media_item::insert(
-        pool,
+        handle,
         &NewMediaItem::builder()
             .library_id(lib.id)
             .path("/tmp/test.mkv".to_owned())
@@ -162,10 +163,11 @@ async fn delete_nonexistent_genre_is_noop() {
 
 #[tokio::test]
 async fn tag_item_with_genre() {
-    let pool = test_support::test_pool().await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
     let t = now();
 
-    let item_id = insert_test_media_item(&pool, t).await;
+    let item_id = insert_test_media_item(&db.handle, t).await;
     let genre = test_support::seed_genre(&pool, "Sci-Fi").await;
 
     let tag = tag_item(
@@ -191,10 +193,11 @@ async fn tag_item_with_genre() {
 
 #[tokio::test]
 async fn tag_item_with_multiple_genres() {
-    let pool = test_support::test_pool().await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
     let t = now();
 
-    let item_id = insert_test_media_item(&pool, t).await;
+    let item_id = insert_test_media_item(&db.handle, t).await;
 
     let action = test_support::seed_genre(&pool, "Action").await;
 
@@ -233,10 +236,11 @@ async fn tag_item_with_multiple_genres() {
 
 #[tokio::test]
 async fn duplicate_tag_rejected() {
-    let pool = test_support::test_pool().await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
     let t = now();
 
-    let item_id = insert_test_media_item(&pool, t).await;
+    let item_id = insert_test_media_item(&db.handle, t).await;
     let genre = test_support::seed_genre(&pool, "Thriller").await;
 
     tag_item(
@@ -270,10 +274,11 @@ async fn duplicate_tag_rejected() {
 
 #[tokio::test]
 async fn untag_item_removes_tag() {
-    let pool = test_support::test_pool().await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
     let t = now();
 
-    let item_id = insert_test_media_item(&pool, t).await;
+    let item_id = insert_test_media_item(&db.handle, t).await;
     let genre = test_support::seed_genre(&pool, "Adventure").await;
 
     tag_item(
@@ -300,10 +305,11 @@ async fn untag_item_removes_tag() {
 
 #[tokio::test]
 async fn untag_nonexistent_tag_is_idempotent() {
-    let pool = test_support::test_pool().await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
     let t = now();
 
-    let item_id = insert_test_media_item(&pool, t).await;
+    let item_id = insert_test_media_item(&db.handle, t).await;
     let genre = test_support::seed_genre(&pool, "Animation").await;
 
     // Untag without ever tagging.
@@ -319,11 +325,12 @@ async fn untag_nonexistent_tag_is_idempotent() {
 
 #[tokio::test]
 async fn find_items_by_genre_returns_tagged_items() {
-    let pool = test_support::test_pool().await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
     let t = now();
 
-    let item_a = insert_test_media_item(&pool, t).await;
-    let item_b = insert_test_media_item(&pool, t).await;
+    let item_a = insert_test_media_item(&db.handle, t).await;
+    let item_b = insert_test_media_item(&db.handle, t).await;
 
     let genre = test_support::seed_genre(&pool, "Musical").await;
 
@@ -384,10 +391,11 @@ async fn find_items_by_genre_returns_empty_when_no_tags() {
 
 #[tokio::test]
 async fn count_items_by_genre_works() {
-    let pool = test_support::test_pool().await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
     let t = now();
 
-    let item = insert_test_media_item(&pool, t).await;
+    let item = insert_test_media_item(&db.handle, t).await;
     let genre = test_support::seed_genre(&pool, "Western").await;
 
     assert_eq!(
@@ -420,11 +428,12 @@ async fn count_items_by_genre_works() {
 
 #[tokio::test]
 async fn count_items_by_genre_respects_content_restriction() {
-    let pool = test_support::test_pool().await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
     let t = now();
 
-    let allowed = insert_test_media_item(&pool, t).await;
-    let restricted = insert_test_media_item(&pool, t).await;
+    let allowed = insert_test_media_item(&db.handle, t).await;
+    let restricted = insert_test_media_item(&db.handle, t).await;
     let genre = test_support::seed_genre(&pool, "Sci-Fi").await;
 
     for item_id in [allowed, restricted.clone()] {
@@ -472,7 +481,8 @@ async fn count_items_by_genre_respects_content_restriction() {
 
 #[tokio::test]
 async fn find_items_by_genre_paginates_correctly() {
-    let pool = test_support::test_pool().await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
     let t = now();
 
     let genre = test_support::seed_genre(&pool, "Paginated").await;
@@ -480,7 +490,7 @@ async fn find_items_by_genre_paginates_correctly() {
     // Tag 5 items with the genre.
     let mut item_ids = Vec::with_capacity(5);
     for _ in 0..5 {
-        let item_id = insert_test_media_item(&pool, t).await;
+        let item_id = insert_test_media_item(&db.handle, t).await;
         tag_item(
             &pool,
             &NewMediaItemGenre {
@@ -574,10 +584,11 @@ async fn find_items_by_genre_paginates_correctly() {
 
 #[tokio::test]
 async fn deleting_media_item_removes_genre_tags_but_not_genre() {
-    let pool = test_support::test_pool().await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
     let t = now();
 
-    let item_id = insert_test_media_item(&pool, t).await;
+    let item_id = insert_test_media_item(&db.handle, t).await;
     let genre = test_support::seed_genre(&pool, "Crime").await;
 
     tag_item(
@@ -592,7 +603,7 @@ async fn deleting_media_item_removes_genre_tags_but_not_genre() {
     .expect("tag item");
 
     // Delete the media item.
-    media_item::delete(&pool, item_id)
+    media_item::delete(&db.handle, item_id)
         .await
         .expect("delete media item");
 
@@ -621,10 +632,11 @@ async fn deleting_media_item_removes_genre_tags_but_not_genre() {
 
 #[tokio::test]
 async fn deleting_genre_cascades_its_tags() {
-    let pool = test_support::test_pool().await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
     let t = now();
 
-    let item_id = insert_test_media_item(&pool, t).await;
+    let item_id = insert_test_media_item(&db.handle, t).await;
     let genre = test_support::seed_genre(&pool, "Fantasy").await;
 
     tag_item(
@@ -740,13 +752,15 @@ async fn insert_batch_empty_input_returns_empty() {
 
 #[tokio::test]
 async fn tag_items_batch_tags_multiple_genres() {
-    let pool = test_support::test_pool().await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
     let t = now();
 
-    let _lib = test_support::seed_library(&pool, "test-tag-batch", LibraryType::Movie, "").await;
+    let _lib =
+        test_support::seed_library(&db.handle, "test-tag-batch", LibraryType::Movie, "").await;
 
     // Insert two items in the same library.
-    let item_id = insert_test_media_item(&pool, t).await;
+    let item_id = insert_test_media_item(&db.handle, t).await;
 
     // Insert genres first.
     let g1 = insert(
@@ -801,10 +815,11 @@ async fn tag_items_batch_empty_input_is_noop() {
 async fn full_batch_write_cycle_clear_insert_tag() {
     // Simulate what write_genres_in_tx does: clear -> batch lookup ->
     // batch insert new -> batch tag. Proves the whole cycle is coherent.
-    let pool = test_support::test_pool().await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
     let t = now();
 
-    let item_id = insert_test_media_item(&pool, t).await;
+    let item_id = insert_test_media_item(&db.handle, t).await;
 
     // Pre-populate a stale genre tag.
     let stale = insert(

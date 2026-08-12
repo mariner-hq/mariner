@@ -11,9 +11,9 @@ fn now() -> i64 {
     test_support::now_secs()
 }
 
-async fn seed_item(pool: &sqlx::SqlitePool, suffix: &str) -> ItemId {
+async fn seed_item(handle: &crate::write_actor::WriteActorHandle, suffix: &str) -> ItemId {
     let lib = test_support::seed_library(
-        pool,
+        handle,
         &format!("SubtitleLib_{suffix}"),
         LibraryType::Movie,
         "",
@@ -22,7 +22,7 @@ async fn seed_item(pool: &sqlx::SqlitePool, suffix: &str) -> ItemId {
     let t = lib.created_at;
 
     media_item::insert(
-        pool,
+        handle,
         &NewMediaItem::builder()
             .library_id(lib.id)
             .path(format!("/movies/{suffix}.mkv"))
@@ -78,7 +78,7 @@ fn new_external(item_id: &ItemId, path: &str, language: Option<&str>) -> NewSubt
 async fn insert_and_find_round_trip_with_ordering() {
     let db = test_support::test_db().await;
     let pool = db.pool.clone();
-    let item_id = seed_item(&pool, "roundtrip").await;
+    let item_id = seed_item(&db.handle, "roundtrip").await;
 
     insert_or_ignore(
         &db.handle,
@@ -115,7 +115,7 @@ async fn insert_and_find_round_trip_with_ordering() {
 async fn insert_or_ignore_deduplicates_embedded_tracks() {
     let db = test_support::test_db().await;
     let pool = db.pool.clone();
-    let item_id = seed_item(&pool, "dedupe").await;
+    let item_id = seed_item(&db.handle, "dedupe").await;
 
     insert_or_ignore(&db.handle, &new_embedded(&item_id, 1, "eng"))
         .await
@@ -138,7 +138,7 @@ async fn insert_or_ignore_deduplicates_embedded_tracks() {
 async fn insert_or_ignore_does_not_dedupe_distinct_external_paths() {
     let db = test_support::test_db().await;
     let pool = db.pool.clone();
-    let item_id = seed_item(&pool, "externals").await;
+    let item_id = seed_item(&db.handle, "externals").await;
 
     insert_or_ignore(&db.handle, &new_external(&item_id, "/movies/a.srt", None))
         .await
@@ -157,8 +157,8 @@ async fn insert_or_ignore_does_not_dedupe_distinct_external_paths() {
 async fn find_by_id_and_item_scopes_to_owning_item() {
     let db = test_support::test_db().await;
     let pool = db.pool.clone();
-    let item_a = seed_item(&pool, "owner_a").await;
-    let item_b = seed_item(&pool, "owner_b").await;
+    let item_a = seed_item(&db.handle, "owner_a").await;
+    let item_b = seed_item(&db.handle, "owner_b").await;
 
     insert_or_ignore(&db.handle, &new_embedded(&item_a, 1, "eng"))
         .await
@@ -184,7 +184,7 @@ async fn find_by_id_and_item_scopes_to_owning_item() {
 async fn mark_extracted_and_mark_converted_update_paths() {
     let db = test_support::test_db().await;
     let pool = db.pool.clone();
-    let item_id = seed_item(&pool, "paths").await;
+    let item_id = seed_item(&db.handle, "paths").await;
 
     insert_or_ignore(&db.handle, &new_embedded(&item_id, 1, "eng"))
         .await
@@ -212,7 +212,7 @@ async fn mark_extracted_and_mark_converted_update_paths() {
 async fn find_by_media_item_id_returns_empty_for_unscanned_item() {
     let db = test_support::test_db().await;
     let pool = db.pool.clone();
-    let item_id = seed_item(&pool, "empty").await;
+    let item_id = seed_item(&db.handle, "empty").await;
 
     let rows = find_by_media_item_id(&pool, item_id)
         .await

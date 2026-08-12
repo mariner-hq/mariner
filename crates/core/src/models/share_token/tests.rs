@@ -8,18 +8,15 @@ use crate::test_support;
 use crate::write_actor::WriteActorHandle;
 
 /// Seed an admin user, a library, and an item. Returns their ids.
-async fn setup(
-    handle: &WriteActorHandle,
-    pool: &sqlx::SqlitePool,
-) -> (crate::domain::UserId, LibraryId, ItemId) {
+async fn setup(handle: &WriteActorHandle) -> (crate::domain::UserId, LibraryId, ItemId) {
     let t = test_support::now_secs();
 
     let user = test_support::seed_user(handle, "share-admin", true).await;
 
-    let lib = test_support::seed_library(pool, "Shared Movies", LibraryType::Movie, "").await;
+    let lib = test_support::seed_library(handle, "Shared Movies", LibraryType::Movie, "").await;
 
     let item = media_item::insert(
-        pool,
+        handle,
         &NewMediaItem::builder()
             .library_id(lib.id.clone())
             .path("/media/shared.mp4".to_owned())
@@ -51,7 +48,7 @@ fn new_token(created_by: crate::domain::UserId) -> NewShareToken {
 #[tokio::test]
 async fn insert_and_find_round_trips() {
     let db = test_support::test_db().await;
-    let (user_id, lib_id, _) = setup(&db.handle, &db.pool).await;
+    let (user_id, lib_id, _) = setup(&db.handle).await;
     let pool = &db.pool;
 
     let mut new = new_token(user_id.clone());
@@ -77,7 +74,7 @@ async fn insert_and_find_round_trips() {
 #[tokio::test]
 async fn item_token_round_trips_with_item_scope() {
     let db = test_support::test_db().await;
-    let (user_id, _, item_id) = setup(&db.handle, &db.pool).await;
+    let (user_id, _, item_id) = setup(&db.handle).await;
 
     let mut new = new_token(user_id.clone());
     new.scope = ShareScope::Item;
@@ -101,7 +98,7 @@ async fn find_missing_token_returns_none() {
 #[tokio::test]
 async fn list_by_creator_returns_only_own_tokens_newest_first() {
     let db = test_support::test_db().await;
-    let (user_id, lib_id, _) = setup(&db.handle, &db.pool).await;
+    let (user_id, lib_id, _) = setup(&db.handle).await;
     let pool = &db.pool;
 
     let other_admin = user::insert(
@@ -138,7 +135,7 @@ async fn list_by_creator_returns_only_own_tokens_newest_first() {
 #[tokio::test]
 async fn revoke_sets_revoked_at_and_is_idempotent() {
     let db = test_support::test_db().await;
-    let (user_id, lib_id, _) = setup(&db.handle, &db.pool).await;
+    let (user_id, lib_id, _) = setup(&db.handle).await;
     let pool = &db.pool;
 
     let mut new = new_token(user_id);
@@ -179,7 +176,7 @@ async fn revoke_missing_token_returns_not_found() {
 #[tokio::test]
 async fn schema_check_rejects_token_with_both_scope_ids() {
     let db = test_support::test_db().await;
-    let (user_id, lib_id, item_id) = setup(&db.handle, &db.pool).await;
+    let (user_id, lib_id, item_id) = setup(&db.handle).await;
 
     // Violates the CHECK: a 'library' token with an item_id set too.
     let mut bad = new_token(user_id);
@@ -198,7 +195,7 @@ async fn schema_check_rejects_token_with_both_scope_ids() {
 #[tokio::test]
 async fn schema_check_rejects_scope_without_matching_id() {
     let db = test_support::test_db().await;
-    let (user_id, _, _) = setup(&db.handle, &db.pool).await;
+    let (user_id, _, _) = setup(&db.handle).await;
 
     // Violates the CHECK: scope_type is 'library' but library_id is NULL.
     let bad = new_token(user_id);

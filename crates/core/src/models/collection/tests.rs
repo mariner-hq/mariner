@@ -34,9 +34,13 @@ async fn setup() -> TestContext {
 }
 
 /// Helper: insert a library and a media item, returning the media_item_id.
-async fn insert_test_media_item(pool: &SqlitePool, t: i64, suffix: &str) -> ItemId {
+async fn insert_test_media_item(
+    handle: &crate::write_actor::WriteActorHandle,
+    t: i64,
+    suffix: &str,
+) -> ItemId {
     let lib = test_support::seed_library(
-        pool,
+        handle,
         &format!("TestLib_{suffix}"),
         crate::models::LibraryType::Movie,
         "",
@@ -44,7 +48,7 @@ async fn insert_test_media_item(pool: &SqlitePool, t: i64, suffix: &str) -> Item
     .await;
 
     let item = crate::models::media_item::insert(
-        pool,
+        handle,
         &crate::models::NewMediaItem::builder()
             .library_id(lib.id)
             .path(format!("/test/movie_{suffix}.mkv"))
@@ -290,7 +294,7 @@ async fn count_collections_by_owner() {
 #[tokio::test]
 async fn add_item_to_collection() {
     let ctx = setup().await;
-    let media_item_id = insert_test_media_item(&ctx.pool, ctx.t, "add_test").await;
+    let media_item_id = insert_test_media_item(&ctx.handle, ctx.t, "add_test").await;
 
     let col = insert(
         &ctx.handle,
@@ -326,7 +330,7 @@ async fn add_item_to_collection() {
 #[tokio::test]
 async fn add_duplicate_item_to_collection_rejected() {
     let ctx = setup().await;
-    let media_item_id = insert_test_media_item(&ctx.pool, ctx.t, "dup_test").await;
+    let media_item_id = insert_test_media_item(&ctx.handle, ctx.t, "dup_test").await;
 
     let col = insert(
         &ctx.handle,
@@ -374,7 +378,7 @@ async fn add_duplicate_item_to_collection_rejected() {
 #[tokio::test]
 async fn remove_item_from_collection() {
     let ctx = setup().await;
-    let media_item_id = insert_test_media_item(&ctx.pool, ctx.t, "remove_test").await;
+    let media_item_id = insert_test_media_item(&ctx.handle, ctx.t, "remove_test").await;
 
     let col = insert(
         &ctx.handle,
@@ -474,8 +478,8 @@ async fn update_item_position_idempotent_on_nonexistent_row() {
 #[tokio::test]
 async fn update_item_position_works() {
     let ctx = setup().await;
-    let item_a = insert_test_media_item(&ctx.pool, ctx.t, "pos_a").await;
-    let item_b = insert_test_media_item(&ctx.pool, ctx.t, "pos_b").await;
+    let item_a = insert_test_media_item(&ctx.handle, ctx.t, "pos_a").await;
+    let item_b = insert_test_media_item(&ctx.handle, ctx.t, "pos_b").await;
 
     let col = insert(
         &ctx.handle,
@@ -551,9 +555,9 @@ async fn update_item_position_works() {
 #[tokio::test]
 async fn reorder_items_in_transaction() {
     let ctx = setup().await;
-    let item_a = insert_test_media_item(&ctx.pool, ctx.t, "reorder_a").await;
-    let item_b = insert_test_media_item(&ctx.pool, ctx.t, "reorder_b").await;
-    let item_c = insert_test_media_item(&ctx.pool, ctx.t, "reorder_c").await;
+    let item_a = insert_test_media_item(&ctx.handle, ctx.t, "reorder_a").await;
+    let item_b = insert_test_media_item(&ctx.handle, ctx.t, "reorder_b").await;
+    let item_c = insert_test_media_item(&ctx.handle, ctx.t, "reorder_c").await;
 
     let col = insert(
         &ctx.handle,
@@ -656,8 +660,8 @@ async fn find_items_by_collection_id_returns_empty_for_empty_collection() {
 #[tokio::test]
 async fn count_items_by_collection_id_works() {
     let ctx = setup().await;
-    let item_a = insert_test_media_item(&ctx.pool, ctx.t, "count_a").await;
-    let item_b = insert_test_media_item(&ctx.pool, ctx.t, "count_b").await;
+    let item_a = insert_test_media_item(&ctx.handle, ctx.t, "count_a").await;
+    let item_b = insert_test_media_item(&ctx.handle, ctx.t, "count_b").await;
 
     let col = insert(
         &ctx.handle,
@@ -714,8 +718,8 @@ async fn count_items_by_collection_id_works() {
 #[tokio::test]
 async fn collection_items_respect_content_restriction() {
     let ctx = setup().await;
-    let allowed = insert_test_media_item(&ctx.pool, ctx.t, "restrict_ok").await;
-    let restricted = insert_test_media_item(&ctx.pool, ctx.t, "restrict_no").await;
+    let allowed = insert_test_media_item(&ctx.handle, ctx.t, "restrict_ok").await;
+    let restricted = insert_test_media_item(&ctx.handle, ctx.t, "restrict_no").await;
 
     let col = insert(
         &ctx.handle,
@@ -789,7 +793,7 @@ async fn collection_items_respect_content_restriction() {
 #[tokio::test]
 async fn deleting_media_item_cascades_from_collection_items() {
     let ctx = setup().await;
-    let media_item_id = insert_test_media_item(&ctx.pool, ctx.t, "cascade_test").await;
+    let media_item_id = insert_test_media_item(&ctx.handle, ctx.t, "cascade_test").await;
 
     let col = insert(
         &ctx.handle,
@@ -817,7 +821,7 @@ async fn deleting_media_item_cascades_from_collection_items() {
     .expect("add item");
 
     // Delete the media item — the membership row should cascade.
-    crate::models::media_item::delete(&ctx.pool, media_item_id.clone())
+    crate::models::media_item::delete(&ctx.handle, media_item_id.clone())
         .await
         .expect("delete media item");
 
@@ -840,7 +844,7 @@ async fn deleting_media_item_cascades_from_collection_items() {
 #[tokio::test]
 async fn deleting_collection_cascades_its_items() {
     let ctx = setup().await;
-    let media_item_id = insert_test_media_item(&ctx.pool, ctx.t, "col_cascade").await;
+    let media_item_id = insert_test_media_item(&ctx.handle, ctx.t, "col_cascade").await;
 
     let col = insert(
         &ctx.handle,

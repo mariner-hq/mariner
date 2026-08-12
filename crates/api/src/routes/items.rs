@@ -77,12 +77,12 @@ mod tests {
         let (state, token, _db) = authenticated_test_state().await;
 
         let lib =
-            mariner_core::test_support::seed_library(&_db.pool, "Movies", LibraryType::Movie, "")
+            mariner_core::test_support::seed_library(&_db.handle, "Movies", LibraryType::Movie, "")
                 .await;
 
         let t = now_secs();
         let item = media_item::insert(
-            &_db.pool,
+            &_db.handle,
             &NewMediaItem::builder()
                 .library_id(lib.id.clone())
                 .path("/movies/example_title.mkv".to_owned())
@@ -216,12 +216,12 @@ mod tests {
         let (state, token, _db) = authenticated_test_state().await;
 
         let lib =
-            mariner_core::test_support::seed_library(&_db.pool, "Movies", LibraryType::Movie, "")
+            mariner_core::test_support::seed_library(&_db.handle, "Movies", LibraryType::Movie, "")
                 .await;
 
         let t = now_secs();
         let item = media_item::insert(
-            &_db.pool,
+            &_db.handle,
             &NewMediaItem::builder()
                 .library_id(lib.id.clone())
                 .path("/movies/unknown.mkv".to_owned())

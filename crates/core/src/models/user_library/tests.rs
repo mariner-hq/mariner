@@ -3,12 +3,8 @@ use crate::domain::LibraryId;
 use crate::models::library::LibraryType;
 use crate::test_support;
 use crate::write_actor::WriteActorHandle;
-use sqlx::SqlitePool;
 
-async fn setup(
-    handle: &WriteActorHandle,
-    pool: &SqlitePool,
-) -> (crate::domain::UserId, LibraryId, LibraryId) {
+async fn setup(handle: &WriteActorHandle) -> (crate::domain::UserId, LibraryId, LibraryId) {
     let t = test_support::now_secs();
 
     let user = crate::models::user::insert(
@@ -25,9 +21,9 @@ async fn setup(
     .await
     .expect("insert user");
 
-    let lib1 = test_support::seed_library(pool, "Movies", LibraryType::Movie, "").await;
+    let lib1 = test_support::seed_library(handle, "Movies", LibraryType::Movie, "").await;
 
-    let lib2 = test_support::seed_library(pool, "TV", LibraryType::Tv, "").await;
+    let lib2 = test_support::seed_library(handle, "TV", LibraryType::Tv, "").await;
 
     (user.id, lib1.id, lib2.id)
 }
@@ -35,7 +31,7 @@ async fn setup(
 #[tokio::test]
 async fn grant_and_find_round_trips() {
     let db = test_support::test_db().await;
-    let (user_id, lib1_id, lib2_id) = setup(&db.handle, &db.pool).await;
+    let (user_id, lib1_id, lib2_id) = setup(&db.handle).await;
 
     grant(&db.handle, user_id.clone(), lib1_id.clone())
         .await
@@ -55,7 +51,7 @@ async fn grant_and_find_round_trips() {
 #[tokio::test]
 async fn grant_is_idempotent() {
     let db = test_support::test_db().await;
-    let (user_id, lib1_id, _) = setup(&db.handle, &db.pool).await;
+    let (user_id, lib1_id, _) = setup(&db.handle).await;
 
     grant(&db.handle, user_id.clone(), lib1_id.clone())
         .await
@@ -77,7 +73,7 @@ async fn grant_is_idempotent() {
 #[tokio::test]
 async fn revoke_removes_access() {
     let db = test_support::test_db().await;
-    let (user_id, lib1_id, lib2_id) = setup(&db.handle, &db.pool).await;
+    let (user_id, lib1_id, lib2_id) = setup(&db.handle).await;
 
     grant(&db.handle, user_id.clone(), lib1_id.clone())
         .await
@@ -100,7 +96,7 @@ async fn revoke_removes_access() {
 #[tokio::test]
 async fn set_libraries_replaces_entire_list() {
     let db = test_support::test_db().await;
-    let (user_id, lib1_id, lib2_id) = setup(&db.handle, &db.pool).await;
+    let (user_id, lib1_id, lib2_id) = setup(&db.handle).await;
 
     // Start with one library.
     grant(&db.handle, user_id.clone(), lib1_id.clone())
@@ -121,7 +117,7 @@ async fn set_libraries_replaces_entire_list() {
 #[tokio::test]
 async fn new_user_sees_zero_libraries() {
     let db = test_support::test_db().await;
-    let (user_id, _, _) = setup(&db.handle, &db.pool).await;
+    let (user_id, _, _) = setup(&db.handle).await;
 
     let libs = find_for_user(&db.pool, user_id)
         .await
@@ -135,7 +131,7 @@ async fn new_user_sees_zero_libraries() {
 #[tokio::test]
 async fn delete_by_user_cleans_all_grants() {
     let db = test_support::test_db().await;
-    let (user_id, lib1_id, lib2_id) = setup(&db.handle, &db.pool).await;
+    let (user_id, lib1_id, lib2_id) = setup(&db.handle).await;
 
     grant(&db.handle, user_id.clone(), lib1_id.clone())
         .await

@@ -201,7 +201,7 @@ mod tests {
     use mariner_core::models::library::LibraryType;
     use mariner_core::models::media_item::{self, NewMediaItem};
     use mariner_core::test_support::now_secs;
-    use sqlx::SqlitePool;
+    use mariner_core::write_actor::WriteActorHandle;
     use tower::util::ServiceExt;
 
     async fn body_json(response: axum::response::Response) -> serde_json::Value {
@@ -209,16 +209,16 @@ mod tests {
         serde_json::from_slice(&bytes).unwrap()
     }
 
-    async fn seed_item(pool: &SqlitePool, name: &str) -> ItemId {
+    async fn seed_item(handle: &WriteActorHandle, name: &str) -> ItemId {
         let lib = mariner_core::test_support::seed_library(
-            pool,
+            handle,
             &format!("test_lib_playback_{name}"),
             LibraryType::Movie,
             "",
         )
         .await;
         let item = mariner_core::test_support::seed_media_item(
-            pool,
+            handle,
             &lib.id,
             &format!("/movies/{name}.mkv"),
         )
@@ -229,7 +229,7 @@ mod tests {
     #[tokio::test]
     async fn update_position_then_get_state_and_continue_watching() {
         let (state, token, _db) = authenticated_test_state().await;
-        let item = seed_item(&_db.pool, "movie_a").await;
+        let item = seed_item(&_db.handle, "movie_a").await;
         let item_id = item;
         let app = router().with_state(state);
 
@@ -291,7 +291,7 @@ mod tests {
     #[tokio::test]
     async fn position_below_ignore_floor_is_noop() {
         let (state, token, _db) = authenticated_test_state().await;
-        let item = seed_item(&_db.pool, "movie_b").await;
+        let item = seed_item(&_db.handle, "movie_b").await;
         let item_id = item;
         let app = router().with_state(state);
 
@@ -330,7 +330,7 @@ mod tests {
     #[tokio::test]
     async fn completion_threshold_flips_completed_and_drops_from_continue_watching() {
         let (state, token, _db) = authenticated_test_state().await;
-        let item = seed_item(&_db.pool, "movie_c").await;
+        let item = seed_item(&_db.handle, "movie_c").await;
         let item_id = item;
         let app = router().with_state(state);
 
@@ -374,14 +374,18 @@ mod tests {
         let (state, token, _db) = authenticated_test_state().await;
 
         let t = now_secs();
-        let lib =
-            mariner_core::test_support::seed_library(&_db.pool, "TV Playback", LibraryType::Tv, "")
-                .await;
+        let lib = mariner_core::test_support::seed_library(
+            &_db.handle,
+            "TV Playback",
+            LibraryType::Tv,
+            "",
+        )
+        .await;
         let show = mariner_core::test_support::seed_tv_show(&_db.pool, &lib.id, "Serial").await;
         let season = mariner_core::test_support::seed_tv_season(&_db.pool, &show.id, 1).await;
 
         let ep1 = media_item::insert(
-            &_db.pool,
+            &_db.handle,
             &NewMediaItem::builder()
                 .library_id(lib.id.clone())
                 .path("/tv/serial/s01e01.mkv".to_owned())
@@ -399,7 +403,7 @@ mod tests {
         .await
         .expect("seed ep1");
         let ep2 = media_item::insert(
-            &_db.pool,
+            &_db.handle,
             &NewMediaItem::builder()
                 .library_id(lib.id)
                 .path("/tv/serial/s01e02.mkv".to_owned())

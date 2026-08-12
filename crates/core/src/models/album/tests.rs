@@ -157,12 +157,13 @@ async fn delete_nonexistent_album_is_noop() {
 
 #[tokio::test]
 async fn delete_album_with_linked_media_items_fails() {
-    let pool = test_support::test_pool().await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
     let t = now();
     let artist_id = seed_artist(&pool).await;
 
     // Seed a library for the media item.
-    let lib = test_support::seed_library(&pool, "Music", LibraryType::Music, "").await;
+    let lib = test_support::seed_library(&db.handle, "Music", LibraryType::Music, "").await;
 
     let album = insert_via_pool(
         &pool,
@@ -181,7 +182,7 @@ async fn delete_album_with_linked_media_items_fails() {
 
     // Link a media item to the album.
     let _item = crate::models::media_item::insert(
-        &pool,
+        &db.handle,
         &crate::models::NewMediaItem::builder()
             .library_id(lib.id)
             .path("/music/kid_a/01_everything_in_its_right_place.flac".to_owned())

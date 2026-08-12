@@ -156,6 +156,14 @@ impl ScanOrchestratorService {
         self
     }
 
+    /// Attach a WriteActor handle to both this orchestrator and its inner
+    /// scanner. Called from `main.rs` and test helpers.
+    pub fn with_write_actor(mut self, handle: WriteActorHandle) -> Self {
+        self.write_actor = Some(handle.clone());
+        self.scanner = self.scanner.with_write_actor(handle);
+        self
+    }
+
     /// Whether a scan is currently running for the library.
     pub fn is_scanning(&self, library_id: &LibraryId) -> bool {
         self.registry.is_running(library_id)
@@ -487,75 +495,25 @@ impl ScanOrchestratorService {
                         created_at: now,
                         updated_at: now,
                     };
-                    let lib_id = crate::domain::LibraryId::new();
-                    let lib = if let Some(wa) = &self.write_actor {
-                        let (tx, rx) = tokio::sync::oneshot::channel();
-                        if wa
-                            .send_low(WriteCommand::GenericInsert {
-                                table: TableName::Libraries,
-                                columns: vec![
-                                    "id",
-                                    "name",
-                                    "type",
-                                    "path",
-                                    "trickplay_enabled",
-                                    "scan_status",
-                                    "created_at",
-                                    "updated_at",
-                                ],
-                                values: vec![
-                                    SqlValue::text(lib_id.as_str()),
-                                    SqlValue::text(&new_lib.name),
-                                    SqlValue::text(new_lib.r#type.as_str()),
-                                    SqlValue::text(&new_lib.path),
-                                    SqlValue::integer(1),
-                                    SqlValue::text("idle"),
-                                    SqlValue::integer(now),
-                                    SqlValue::integer(now),
-                                ],
-                                reply: tx,
-                            })
-                            .is_err()
-                        {
+                    let wa = match &self.write_actor {
+                        Some(wa) => wa,
+                        None => {
                             return Err(crate::models::ModelError::DatabaseError(
-                                "write_actor not running".to_owned(),
+                                "write_actor required to create library".to_owned(),
                             )
                             .into());
                         }
-                        match rx.await {
-                            Ok(Ok(_)) => library::find_by_id(&self.pool, lib_id).await?,
-                            Ok(Err(e)) => {
-                                if format!("{e}").contains("UNIQUE") {
-                                    tracing::warn!(
-                                        path = %new_lib.path,
-                                        "skipping configured library path — a library with this name already exists"
-                                    );
-                                    continue;
-                                }
-                                return Err(crate::models::ModelError::DatabaseError(
-                                    e.to_string(),
-                                )
-                                .into());
-                            }
-                            Err(_) => {
-                                return Err(crate::models::ModelError::DatabaseError(
-                                    "write_actor channel closed".to_owned(),
-                                )
-                                .into());
-                            }
+                    };
+                    let lib = match library::insert(wa, &new_lib).await {
+                        Ok(lib) => lib,
+                        Err(crate::models::ModelError::DuplicateLibrary(_)) => {
+                            tracing::warn!(
+                                path = %new_lib.path,
+                                "skipping configured library path — a library with this name already exists"
+                            );
+                            continue;
                         }
-                    } else {
-                        match library::insert(&self.pool, &new_lib).await {
-                            Ok(lib) => lib,
-                            Err(crate::models::ModelError::DuplicateLibrary(_)) => {
-                                tracing::warn!(
-                                    path = %new_lib.path,
-                                    "skipping configured library path — a library with this name already exists"
-                                );
-                                continue;
-                            }
-                            Err(e) => return Err(e.into()),
-                        }
+                        Err(e) => return Err(e.into()),
                     };
                     report.created += 1;
                     if r#type == crate::models::LibraryType::Other {
@@ -613,10 +571,11 @@ mod tests {
     }
 
     /// Create a library backed by a temp dir containing one matching file.
-    async fn library_with_file(pool: &SqlitePool) -> (Library, TempDir) {
+    async fn library_with_file(pool: &SqlitePool, handle: WriteActorHandle) -> (Library, TempDir) {
         let dir = TempDir::new().expect("temp dir");
         fs::write(dir.path().join("movie.mkv"), b"content").expect("write file");
         let created = LibraryService::new(pool.clone())
+            .with_write_actor(handle)
             .create(
                 "Movies".into(),
                 LibraryType::Movie,
@@ -634,7 +593,8 @@ mod tests {
     ) -> ScanOrchestratorService {
         ScanOrchestratorService::new(
             pool.clone(),
-            ScannerService::with_event_bus(pool.clone(), bus.clone()),
+            ScannerService::with_event_bus(pool.clone(), bus.clone())
+                .with_write_actor(write_actor.clone()),
             bus,
             Some(write_actor),
         )
@@ -645,7 +605,7 @@ mod tests {
         let db = test_support::test_db().await;
         let pool = db.pool.clone();
         let handle = db.handle.clone();
-        let (lib, _media_dir) = library_with_file(&pool).await;
+        let (lib, _media_dir) = library_with_file(&pool, handle.clone()).await;
 
         let mut bus = EventBus::new();
         let seen = Arc::new(Mutex::new(Vec::new()));
@@ -685,6 +645,7 @@ mod tests {
             fs::write(dir.path().join(format!("movie_{i:04}.mkv")), b"x").expect("write");
         }
         let created = LibraryService::new(pool.clone())
+            .with_write_actor(handle.clone())
             .create(
                 "Movies".into(),
                 LibraryType::Movie,
@@ -717,7 +678,7 @@ mod tests {
         let db = test_support::test_db().await;
         let pool = db.pool.clone();
         let handle = db.handle.clone();
-        let (lib, _media_dir) = library_with_file(&pool).await;
+        let (lib, _media_dir) = library_with_file(&pool, handle.clone()).await;
         let orchestrator = orchestrator(&pool, handle, EventBus::new()).await;
 
         // Hold a registry entry to simulate an in-flight scan deterministically
@@ -749,7 +710,7 @@ mod tests {
         ));
 
         // A row without a path (pre-1.0 backfill) cannot be scanned yet.
-        let lib = test_support::seed_library(&pool, "No Path", LibraryType::Movie, "").await;
+        let lib = test_support::seed_library(&db.handle, "No Path", LibraryType::Movie, "").await;
         let err = orchestrator.start(lib.id).await.expect_err("no path");
         assert!(matches!(err, ScanOrchestratorError::PathUnset));
     }
@@ -759,7 +720,7 @@ mod tests {
         let db = test_support::test_db().await;
         let pool = db.pool.clone();
         let handle = db.handle.clone();
-        let (lib, _media_dir) = library_with_file(&pool).await;
+        let (lib, _media_dir) = library_with_file(&pool, handle.clone()).await;
         let orchestrator = orchestrator(&pool, handle, EventBus::new()).await;
 
         let err = orchestrator.cancel(&lib.id).expect_err("nothing running");
@@ -885,7 +846,7 @@ mod tests {
         let db = test_support::test_db().await;
         let pool = db.pool.clone();
         let handle = db.handle.clone();
-        let (lib, _dir) = library_with_file(&pool).await;
+        let (lib, _dir) = library_with_file(&pool, handle.clone()).await;
 
         // Provider that succeeds immediately.
         struct QuickProvider;
@@ -942,7 +903,8 @@ mod tests {
         let bus = EventBus::new();
         let orchestrator = ScanOrchestratorService::new(
             pool.clone(),
-            ScannerService::with_event_bus(pool.clone(), bus.clone()),
+            ScannerService::with_event_bus(pool.clone(), bus.clone())
+                .with_write_actor(handle.clone()),
             bus,
             Some(handle),
         )

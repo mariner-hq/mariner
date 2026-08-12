@@ -434,12 +434,16 @@ mod tests {
             .expect("admin session");
 
         let t = mariner_core::test_support::now_secs();
-        let lib_a =
-            mariner_core::test_support::seed_library(&db.pool, "Shared A", LibraryType::Movie, "")
-                .await;
+        let lib_a = mariner_core::test_support::seed_library(
+            &db.handle,
+            "Shared A",
+            LibraryType::Movie,
+            "",
+        )
+        .await;
 
         async fn insert_item(
-            pool: &sqlx::SqlitePool,
+            handle: &mariner_core::write_actor::WriteActorHandle,
             path: &str,
             lib: LibraryId,
             t: i64,
@@ -453,18 +457,18 @@ mod tests {
                 .updated_at(t)
                 .build()
                 .expect("valid NewMediaItem");
-            media_item::insert(pool, &item)
+            media_item::insert(handle, &item)
                 .await
                 .expect("insert item")
                 .id
         }
 
-        let item_a = insert_item(&db.pool, "/media/a.mp4", lib_a.id.clone(), t).await;
+        let item_a = insert_item(&db.handle, "/media/a.mp4", lib_a.id.clone(), t).await;
 
         let lib_b =
-            mariner_core::test_support::seed_library(&db.pool, "Other B", LibraryType::Movie, "")
+            mariner_core::test_support::seed_library(&db.handle, "Other B", LibraryType::Movie, "")
                 .await;
-        let item_b = insert_item(&db.pool, "/media/b.mp4", lib_b.id, t).await;
+        let item_b = insert_item(&db.handle, "/media/b.mp4", lib_b.id, t).await;
 
         (state, admin_token, lib_a.id, item_a, item_b, db)
     }

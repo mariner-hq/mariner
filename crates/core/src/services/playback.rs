@@ -366,13 +366,21 @@ mod tests {
     }
 
     /// Insert a movie library + item, returning the item id.
-    async fn insert_movie_item(pool: &sqlx::SqlitePool, t: i64, suffix: &str) -> ItemId {
-        let lib =
-            test_support::seed_library(pool, &format!("MovieLib_{suffix}"), LibraryType::Movie, "")
-                .await;
+    async fn insert_movie_item(
+        handle: &crate::write_actor::WriteActorHandle,
+        t: i64,
+        suffix: &str,
+    ) -> ItemId {
+        let lib = test_support::seed_library(
+            handle,
+            &format!("MovieLib_{suffix}"),
+            LibraryType::Movie,
+            "",
+        )
+        .await;
 
         media_item::insert(
-            pool,
+            handle,
             &NewMediaItem::builder()
                 .library_id(lib.id)
                 .path(format!("/movies/{suffix}.mkv"))
@@ -396,6 +404,7 @@ mod tests {
     /// per season. Returns (library_id, show_id, season1_id, season2_id).
     async fn seed_tv(
         pool: &sqlx::SqlitePool,
+        handle: &crate::write_actor::WriteActorHandle,
         t: i64,
         season1_episodes: &[i64],
         season2_episodes: &[i64],
@@ -405,7 +414,7 @@ mod tests {
         crate::domain::SeasonId,
         crate::domain::SeasonId,
     ) {
-        let lib = test_support::seed_library(pool, "TVLib", LibraryType::Tv, "").await;
+        let lib = test_support::seed_library(handle, "TVLib", LibraryType::Tv, "").await;
 
         let show = tv_show::insert(
             pool,
@@ -448,24 +457,24 @@ mod tests {
         .expect("insert season 2");
 
         for &ep in season1_episodes {
-            insert_episode(pool, lib.id.clone(), season1.id.clone(), ep, t).await;
+            insert_episode(handle, lib.id.clone(), season1.id.clone(), ep, t).await;
         }
         for &ep in season2_episodes {
-            insert_episode(pool, lib.id.clone(), season2.id.clone(), ep, t).await;
+            insert_episode(handle, lib.id.clone(), season2.id.clone(), ep, t).await;
         }
 
         (lib.id, show.id, season1.id, season2.id)
     }
 
     async fn insert_episode(
-        pool: &sqlx::SqlitePool,
+        handle: &crate::write_actor::WriteActorHandle,
         library_id: crate::domain::LibraryId,
         season_id: crate::domain::SeasonId,
         episode_number: i64,
         t: i64,
     ) -> ItemId {
         media_item::insert(
-            pool,
+            handle,
             &NewMediaItem::builder()
                 .library_id(library_id)
                 // season id in the path keeps rows unique across seasons
@@ -524,7 +533,7 @@ mod tests {
     async fn update_position_below_ignore_floor_creates_no_row() {
         let ctx = setup().await;
         let service = PlaybackService::new(ctx.pool.clone()).with_write_actor(ctx.handle.clone());
-        let item_id = insert_movie_item(&ctx.pool, ctx.t, "floor").await;
+        let item_id = insert_movie_item(&ctx.handle, ctx.t, "floor").await;
 
         // 4% of 1000s = 40s — below the 5% floor.
         let outcome = service
@@ -544,7 +553,7 @@ mod tests {
     async fn update_position_at_ignore_floor_creates_row() {
         let ctx = setup().await;
         let service = PlaybackService::new(ctx.pool.clone()).with_write_actor(ctx.handle.clone());
-        let item_id = insert_movie_item(&ctx.pool, ctx.t, "floor_edge").await;
+        let item_id = insert_movie_item(&ctx.handle, ctx.t, "floor_edge").await;
 
         // Exactly 5% of 1000s = 50s — at/above the floor creates a row.
         let outcome = service
@@ -565,7 +574,7 @@ mod tests {
     async fn update_position_between_floor_and_threshold_is_in_progress() {
         let ctx = setup().await;
         let service = PlaybackService::new(ctx.pool.clone()).with_write_actor(ctx.handle.clone());
-        let item_id = insert_movie_item(&ctx.pool, ctx.t, "in_progress").await;
+        let item_id = insert_movie_item(&ctx.handle, ctx.t, "in_progress").await;
 
         // 50% of 1000s = 500s — in progress, not completed.
         let outcome = service
@@ -584,7 +593,7 @@ mod tests {
     ) {
         let ctx = setup().await;
         let service = PlaybackService::new(ctx.pool.clone()).with_write_actor(ctx.handle.clone());
-        let item_id = insert_movie_item(&ctx.pool, ctx.t, "complete").await;
+        let item_id = insert_movie_item(&ctx.handle, ctx.t, "complete").await;
 
         // 95% of 1000s = 950s — at/above the completion threshold.
         let outcome = service
@@ -613,7 +622,7 @@ mod tests {
     async fn update_position_upserts_a_single_row() {
         let ctx = setup().await;
         let service = PlaybackService::new(ctx.pool.clone()).with_write_actor(ctx.handle.clone());
-        let item_id = insert_movie_item(&ctx.pool, ctx.t, "single_row").await;
+        let item_id = insert_movie_item(&ctx.handle, ctx.t, "single_row").await;
 
         service
             .update_position(ctx.user_id.clone(), item_id.clone(), 100.0, DURATION, None)
@@ -638,7 +647,7 @@ mod tests {
     async fn update_position_rejects_non_finite_duration() {
         let ctx = setup().await;
         let service = PlaybackService::new(ctx.pool.clone()).with_write_actor(ctx.handle.clone());
-        let item_id = insert_movie_item(&ctx.pool, ctx.t, "bad_duration_nan").await;
+        let item_id = insert_movie_item(&ctx.handle, ctx.t, "bad_duration_nan").await;
 
         let err = service
             .update_position(ctx.user_id.clone(), item_id.clone(), 100.0, f64::NAN, None)
@@ -663,7 +672,7 @@ mod tests {
     async fn update_position_rejects_non_positive_duration() {
         let ctx = setup().await;
         let service = PlaybackService::new(ctx.pool.clone()).with_write_actor(ctx.handle.clone());
-        let item_id = insert_movie_item(&ctx.pool, ctx.t, "bad_duration").await;
+        let item_id = insert_movie_item(&ctx.handle, ctx.t, "bad_duration").await;
 
         let err = service
             .update_position(ctx.user_id.clone(), item_id.clone(), 100.0, 0.0, None)
@@ -688,7 +697,7 @@ mod tests {
     async fn update_position_rejects_non_finite_position() {
         let ctx = setup().await;
         let service = PlaybackService::new(ctx.pool.clone()).with_write_actor(ctx.handle.clone());
-        let item_id = insert_movie_item(&ctx.pool, ctx.t, "bad_position_nan").await;
+        let item_id = insert_movie_item(&ctx.handle, ctx.t, "bad_position_nan").await;
 
         let err = service
             .update_position(
@@ -719,7 +728,7 @@ mod tests {
     async fn update_position_rejects_negative_position() {
         let ctx = setup().await;
         let service = PlaybackService::new(ctx.pool.clone()).with_write_actor(ctx.handle.clone());
-        let item_id = insert_movie_item(&ctx.pool, ctx.t, "bad_position").await;
+        let item_id = insert_movie_item(&ctx.handle, ctx.t, "bad_position").await;
 
         let err = service
             .update_position(ctx.user_id, item_id, -5.0, DURATION, None)
@@ -735,7 +744,7 @@ mod tests {
     async fn get_state_returns_saved_position() {
         let ctx = setup().await;
         let service = PlaybackService::new(ctx.pool.clone()).with_write_actor(ctx.handle.clone());
-        let item_id = insert_movie_item(&ctx.pool, ctx.t, "get_state").await;
+        let item_id = insert_movie_item(&ctx.handle, ctx.t, "get_state").await;
 
         service
             .update_position(ctx.user_id.clone(), item_id.clone(), 300.5, DURATION, None)
@@ -759,8 +768,8 @@ mod tests {
     async fn continue_watching_lists_in_progress_above_floor() {
         let ctx = setup().await;
         let service = PlaybackService::new(ctx.pool.clone()).with_write_actor(ctx.handle.clone());
-        let item_a = insert_movie_item(&ctx.pool, ctx.t, "cw_a").await;
-        let item_b = insert_movie_item(&ctx.pool, ctx.t, "cw_b").await;
+        let item_a = insert_movie_item(&ctx.handle, ctx.t, "cw_a").await;
+        let item_b = insert_movie_item(&ctx.handle, ctx.t, "cw_b").await;
 
         // A: 10% (in progress). B: 4% (below floor).
         service
@@ -788,7 +797,8 @@ mod tests {
     async fn next_up_returns_next_episode_in_same_season() {
         let ctx = setup().await;
         let service = PlaybackService::new(ctx.pool.clone()).with_write_actor(ctx.handle.clone());
-        let (_lib, _show, season1, _season2) = seed_tv(&ctx.pool, ctx.t, &[1, 2, 3], &[]).await;
+        let (_lib, _show, season1, _season2) =
+            seed_tv(&ctx.pool, &ctx.handle, ctx.t, &[1, 2, 3], &[]).await;
 
         let s1e2 = media_item::find_by_season_id(&ctx.pool, season1.clone())
             .await
@@ -810,7 +820,8 @@ mod tests {
     async fn next_up_resolves_across_season_boundary() {
         let ctx = setup().await;
         let service = PlaybackService::new(ctx.pool.clone()).with_write_actor(ctx.handle.clone());
-        let (_lib, _show, season1, season2) = seed_tv(&ctx.pool, ctx.t, &[1], &[1]).await;
+        let (_lib, _show, season1, season2) =
+            seed_tv(&ctx.pool, &ctx.handle, ctx.t, &[1], &[1]).await;
 
         // s01e01 is the only episode of season 1 — next up falls back to
         // season 2's first episode.
@@ -833,7 +844,8 @@ mod tests {
     async fn next_up_returns_none_for_last_episode_of_show() {
         let ctx = setup().await;
         let service = PlaybackService::new(ctx.pool.clone()).with_write_actor(ctx.handle.clone());
-        let (_lib, _show, season1, _season2) = seed_tv(&ctx.pool, ctx.t, &[1], &[]).await;
+        let (_lib, _show, season1, _season2) =
+            seed_tv(&ctx.pool, &ctx.handle, ctx.t, &[1], &[]).await;
 
         let s1e1 = media_item::find_by_season_id(&ctx.pool, season1)
             .await
@@ -849,7 +861,7 @@ mod tests {
     async fn next_up_returns_none_for_movie() {
         let ctx = setup().await;
         let service = PlaybackService::new(ctx.pool.clone()).with_write_actor(ctx.handle.clone());
-        let item_id = insert_movie_item(&ctx.pool, ctx.t, "movie").await;
+        let item_id = insert_movie_item(&ctx.handle, ctx.t, "movie").await;
 
         let next = service.next_up(item_id, None).await.expect("next_up");
         assert!(next.is_none(), "movies have no episode sequence");

@@ -1,5 +1,5 @@
 use crate::models::error::ModelError;
-use sqlx::SqlitePool;
+use crate::write_actor::WriteActorHandle;
 use uuid::Uuid;
 
 use super::*;
@@ -12,10 +12,10 @@ fn now() -> i64 {
     now_secs()
 }
 
-async fn insert_test_library(pool: &SqlitePool) -> Library {
+async fn insert_test_library(handle: &WriteActorHandle) -> Library {
     let t = now();
     insert_lib(
-        pool,
+        handle,
         &NewLibrary {
             name: format!("test_lib_person_{}", t),
             r#type: LibraryType::Movie,
@@ -30,13 +30,13 @@ async fn insert_test_library(pool: &SqlitePool) -> Library {
 }
 
 async fn insert_test_item(
-    pool: &SqlitePool,
+    handle: &WriteActorHandle,
     library_id: LibraryId,
     path: &str,
 ) -> media_item::MediaItem {
     let t = now();
     media_item::insert(
-        pool,
+        handle,
         &NewMediaItem::builder()
             .library_id(library_id)
             .path(path.to_owned())
@@ -160,9 +160,10 @@ async fn delete_nonexistent_person_is_noop() {
 
 #[tokio::test]
 async fn credit_person_as_cast_with_character() {
-    let pool = test_pool().await;
-    let lib = insert_test_library(&pool).await;
-    let item = insert_test_item(&pool, lib.id, "/movies/example_title.mkv").await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
+    let lib = insert_test_library(&db.handle).await;
+    let item = insert_test_item(&db.handle, lib.id, "/movies/example_title.mkv").await;
     let t = now();
 
     let person = test_support::seed_person(&pool, "Keanu Reeves").await;
@@ -193,9 +194,10 @@ async fn credit_person_as_cast_with_character() {
 
 #[tokio::test]
 async fn credit_person_as_cast_without_character_name() {
-    let pool = test_pool().await;
-    let lib = insert_test_library(&pool).await;
-    let item = insert_test_item(&pool, lib.id, "/movies/unknown.mkv").await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
+    let lib = insert_test_library(&db.handle).await;
+    let item = insert_test_item(&db.handle, lib.id, "/movies/unknown.mkv").await;
     let t = now();
 
     let person = test_support::seed_person(&pool, "Extra Actor").await;
@@ -220,9 +222,10 @@ async fn credit_person_as_cast_without_character_name() {
 
 #[tokio::test]
 async fn cast_ordered_by_billing_order() {
-    let pool = test_pool().await;
-    let lib = insert_test_library(&pool).await;
-    let item = insert_test_item(&pool, lib.id, "/movies/example_title.mkv").await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
+    let lib = insert_test_library(&db.handle).await;
+    let item = insert_test_item(&db.handle, lib.id, "/movies/example_title.mkv").await;
     let t = now();
 
     let person1 = test_support::seed_person(&pool, "Keanu Reeves").await;
@@ -264,9 +267,10 @@ async fn cast_ordered_by_billing_order() {
 
 #[tokio::test]
 async fn same_actor_different_characters_on_same_item() {
-    let pool = test_pool().await;
-    let lib = insert_test_library(&pool).await;
-    let item = insert_test_item(&pool, lib.id, "/movies/nutty_professor.mkv").await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
+    let lib = insert_test_library(&db.handle).await;
+    let item = insert_test_item(&db.handle, lib.id, "/movies/nutty_professor.mkv").await;
     let t = now();
 
     let person = test_support::seed_person(&pool, "Eddie Murphy").await;
@@ -303,9 +307,10 @@ async fn same_actor_different_characters_on_same_item() {
 
 #[tokio::test]
 async fn duplicate_cast_credit_rejected() {
-    let pool = test_pool().await;
-    let lib = insert_test_library(&pool).await;
-    let item = insert_test_item(&pool, lib.id, "/movies/example_title.mkv").await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
+    let lib = insert_test_library(&db.handle).await;
+    let item = insert_test_item(&db.handle, lib.id, "/movies/example_title.mkv").await;
     let t = now();
 
     let person = test_support::seed_person(&pool, "Keanu Reeves").await;
@@ -340,9 +345,10 @@ async fn duplicate_cast_credit_rejected() {
 
 #[tokio::test]
 async fn credit_as_cast_rejects_negative_billing_order() {
-    let pool = test_pool().await;
-    let lib = insert_test_library(&pool).await;
-    let item = insert_test_item(&pool, lib.id, "/movies/example_title.mkv").await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
+    let lib = insert_test_library(&db.handle).await;
+    let item = insert_test_item(&db.handle, lib.id, "/movies/example_title.mkv").await;
     let t = now();
 
     let person = test_support::seed_person(&pool, "Keanu Reeves").await;
@@ -364,9 +370,10 @@ async fn credit_as_cast_rejects_negative_billing_order() {
 
 #[tokio::test]
 async fn null_billing_order_sorts_last() {
-    let pool = test_pool().await;
-    let lib = insert_test_library(&pool).await;
-    let item = insert_test_item(&pool, lib.id, "/movies/example_title.mkv").await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
+    let lib = insert_test_library(&db.handle).await;
+    let item = insert_test_item(&db.handle, lib.id, "/movies/example_title.mkv").await;
     let t = now();
 
     let person1 = test_support::seed_person(&pool, "Extra Actor").await;
@@ -411,9 +418,10 @@ async fn null_billing_order_sorts_last() {
 
 #[tokio::test]
 async fn uncredit_cast_removes_existing_credit() {
-    let pool = test_pool().await;
-    let lib = insert_test_library(&pool).await;
-    let item = insert_test_item(&pool, lib.id, "/movies/example_title.mkv").await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
+    let lib = insert_test_library(&db.handle).await;
+    let item = insert_test_item(&db.handle, lib.id, "/movies/example_title.mkv").await;
     let t = now();
 
     let person = test_support::seed_person(&pool, "Keanu Reeves").await;
@@ -449,9 +457,10 @@ async fn uncredit_cast_removes_existing_credit() {
 
 #[tokio::test]
 async fn uncredit_cast_returns_false_for_nonexistent_credit() {
-    let pool = test_pool().await;
-    let lib = insert_test_library(&pool).await;
-    let item = insert_test_item(&pool, lib.id, "/movies/example_title.mkv").await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
+    let lib = insert_test_library(&db.handle).await;
+    let item = insert_test_item(&db.handle, lib.id, "/movies/example_title.mkv").await;
 
     let removed = uncredit_cast(
         &pool,
@@ -469,9 +478,10 @@ async fn uncredit_cast_returns_false_for_nonexistent_credit() {
 
 #[tokio::test]
 async fn uncredit_cast_with_null_character_name() {
-    let pool = test_pool().await;
-    let lib = insert_test_library(&pool).await;
-    let item = insert_test_item(&pool, lib.id, "/movies/unknown.mkv").await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
+    let lib = insert_test_library(&db.handle).await;
+    let item = insert_test_item(&db.handle, lib.id, "/movies/unknown.mkv").await;
     let t = now();
 
     let person = test_support::seed_person(&pool, "Extra").await;
@@ -508,9 +518,10 @@ async fn uncredit_cast_with_null_only_removes_one_when_duplicates_exist() {
     // SQLite UNIQUE treats NULLs as distinct, so two credit_as_cast calls
     // with character_name=None for the same (media_item_id, person_id) both
     // succeed. uncredit_cast must only remove one row (LIMIT 1 guard).
-    let pool = test_pool().await;
-    let lib = insert_test_library(&pool).await;
-    let item = insert_test_item(&pool, lib.id, "/movies/unknown.mkv").await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
+    let lib = insert_test_library(&db.handle).await;
+    let item = insert_test_item(&db.handle, lib.id, "/movies/unknown.mkv").await;
     let t = now();
 
     let person = test_support::seed_person(&pool, "Extra").await;
@@ -580,9 +591,10 @@ async fn uncredit_cast_with_null_only_removes_one_when_duplicates_exist() {
 
 #[tokio::test]
 async fn credit_person_as_crew_with_job() {
-    let pool = test_pool().await;
-    let lib = insert_test_library(&pool).await;
-    let item = insert_test_item(&pool, lib.id, "/movies/example_title.mkv").await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
+    let lib = insert_test_library(&db.handle).await;
+    let item = insert_test_item(&db.handle, lib.id, "/movies/example_title.mkv").await;
     let t = now();
 
     let person = test_support::seed_person(&pool, "Christopher Nolan").await;
@@ -609,9 +621,10 @@ async fn credit_person_as_crew_with_job() {
 
 #[tokio::test]
 async fn same_person_multiple_crew_roles_on_same_item() {
-    let pool = test_pool().await;
-    let lib = insert_test_library(&pool).await;
-    let item = insert_test_item(&pool, lib.id, "/movies/example_title.mkv").await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
+    let lib = insert_test_library(&db.handle).await;
+    let item = insert_test_item(&db.handle, lib.id, "/movies/example_title.mkv").await;
     let t = now();
 
     let person = test_support::seed_person(&pool, "Christopher Nolan").await;
@@ -649,9 +662,10 @@ async fn same_person_multiple_crew_roles_on_same_item() {
 
 #[tokio::test]
 async fn duplicate_crew_credit_rejected() {
-    let pool = test_pool().await;
-    let lib = insert_test_library(&pool).await;
-    let item = insert_test_item(&pool, lib.id, "/movies/example_title.mkv").await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
+    let lib = insert_test_library(&db.handle).await;
+    let item = insert_test_item(&db.handle, lib.id, "/movies/example_title.mkv").await;
     let t = now();
 
     let person = test_support::seed_person(&pool, "Christopher Nolan").await;
@@ -684,9 +698,10 @@ async fn duplicate_crew_credit_rejected() {
 
 #[tokio::test]
 async fn uncredit_crew_removes_existing_credit() {
-    let pool = test_pool().await;
-    let lib = insert_test_library(&pool).await;
-    let item = insert_test_item(&pool, lib.id, "/movies/example_title.mkv").await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
+    let lib = insert_test_library(&db.handle).await;
+    let item = insert_test_item(&db.handle, lib.id, "/movies/example_title.mkv").await;
     let t = now();
 
     let person = test_support::seed_person(&pool, "Christopher Nolan").await;
@@ -721,9 +736,10 @@ async fn uncredit_crew_removes_existing_credit() {
 
 #[tokio::test]
 async fn uncredit_crew_returns_false_for_nonexistent_credit() {
-    let pool = test_pool().await;
-    let lib = insert_test_library(&pool).await;
-    let item = insert_test_item(&pool, lib.id, "/movies/example_title.mkv").await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
+    let lib = insert_test_library(&db.handle).await;
+    let item = insert_test_item(&db.handle, lib.id, "/movies/example_title.mkv").await;
 
     let removed = uncredit_crew(
         &pool,
@@ -745,9 +761,10 @@ async fn uncredit_crew_returns_false_for_nonexistent_credit() {
 
 #[tokio::test]
 async fn deleting_media_item_removes_cast_credits_but_not_person() {
-    let pool = test_pool().await;
-    let lib = insert_test_library(&pool).await;
-    let item = insert_test_item(&pool, lib.id, "/movies/example_title.mkv").await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
+    let lib = insert_test_library(&db.handle).await;
+    let item = insert_test_item(&db.handle, lib.id, "/movies/example_title.mkv").await;
     let t = now();
 
     let person = test_support::seed_person(&pool, "Keanu Reeves").await;
@@ -766,7 +783,7 @@ async fn deleting_media_item_removes_cast_credits_but_not_person() {
     .expect("credit");
 
     // Delete the media item.
-    media_item::delete(&pool, item.id.clone())
+    media_item::delete(&db.handle, item.id.clone())
         .await
         .expect("delete item");
 
@@ -781,9 +798,10 @@ async fn deleting_media_item_removes_cast_credits_but_not_person() {
 
 #[tokio::test]
 async fn deleting_person_cascades_cast_and_crew_credits() {
-    let pool = test_pool().await;
-    let lib = insert_test_library(&pool).await;
-    let item = insert_test_item(&pool, lib.id, "/movies/example_title.mkv").await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
+    let lib = insert_test_library(&db.handle).await;
+    let item = insert_test_item(&db.handle, lib.id, "/movies/example_title.mkv").await;
     let t = now();
 
     let person = test_support::seed_person(&pool, "Keanu Reeves").await;
@@ -826,10 +844,11 @@ async fn deleting_person_cascades_cast_and_crew_credits() {
 
 #[tokio::test]
 async fn batch_fetch_cast_for_multiple_items() {
-    let pool = test_pool().await;
-    let lib = insert_test_library(&pool).await;
-    let item1 = insert_test_item(&pool, lib.id.clone(), "/movies/example_title.mkv").await;
-    let item2 = insert_test_item(&pool, lib.id, "/movies/john_wick.mkv").await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
+    let lib = insert_test_library(&db.handle).await;
+    let item1 = insert_test_item(&db.handle, lib.id.clone(), "/movies/example_title.mkv").await;
+    let item2 = insert_test_item(&db.handle, lib.id, "/movies/john_wick.mkv").await;
     let t = now();
 
     let keanu = test_support::seed_person(&pool, "Keanu Reeves").await;
@@ -874,9 +893,10 @@ async fn batch_fetch_cast_for_multiple_items() {
 
 #[tokio::test]
 async fn count_credits_by_person_counts_both_cast_and_crew() {
-    let pool = test_pool().await;
-    let lib = insert_test_library(&pool).await;
-    let item = insert_test_item(&pool, lib.id, "/movies/example_title.mkv").await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
+    let lib = insert_test_library(&db.handle).await;
+    let item = insert_test_item(&db.handle, lib.id, "/movies/example_title.mkv").await;
     let t = now();
 
     let person = test_support::seed_person(&pool, "Keanu Reeves").await;
@@ -926,9 +946,10 @@ async fn count_credits_by_person_zero_when_no_credits() {
 
 #[tokio::test]
 async fn count_credits_by_people_batch_works() {
-    let pool = test_pool().await;
-    let lib = insert_test_library(&pool).await;
-    let item = insert_test_item(&pool, lib.id, "/movies/example_title.mkv").await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
+    let lib = insert_test_library(&db.handle).await;
+    let item = insert_test_item(&db.handle, lib.id, "/movies/example_title.mkv").await;
     let t = now();
 
     let keanu = test_support::seed_person(&pool, "Keanu Reeves").await;
@@ -958,9 +979,10 @@ async fn count_credits_by_people_batch_works() {
 
 #[tokio::test]
 async fn count_items_by_person_deduplicates_cast_and_crew() {
-    let pool = test_pool().await;
-    let lib = insert_test_library(&pool).await;
-    let item = insert_test_item(&pool, lib.id, "/movies/example_title.mkv").await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
+    let lib = insert_test_library(&db.handle).await;
+    let item = insert_test_item(&db.handle, lib.id, "/movies/example_title.mkv").await;
     let t = now();
 
     let person = test_support::seed_person(&pool, "Keanu Reeves").await;
@@ -1000,10 +1022,11 @@ async fn count_items_by_person_deduplicates_cast_and_crew() {
 
 #[tokio::test]
 async fn count_items_by_person_respects_content_restriction() {
-    let pool = test_pool().await;
-    let lib = insert_test_library(&pool).await;
-    let allowed = insert_test_item(&pool, lib.id.clone(), "/movies/good.mkv").await;
-    let restricted = insert_test_item(&pool, lib.id, "/movies/scary.mkv").await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
+    let lib = insert_test_library(&db.handle).await;
+    let allowed = insert_test_item(&db.handle, lib.id.clone(), "/movies/good.mkv").await;
+    let restricted = insert_test_item(&db.handle, lib.id, "/movies/scary.mkv").await;
     let t = now();
 
     let person = test_support::seed_person(&pool, "Dual Role").await;
@@ -1150,11 +1173,12 @@ async fn insert_batch_empty_input_returns_empty() {
 
 #[tokio::test]
 async fn cast_and_crew_batch_credits_work() {
-    let pool = test_pool().await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
     let t = now();
 
-    let lib = insert_test_library(&pool).await;
-    let item = insert_test_item(&pool, lib.id, "/test/batch_credit.mkv").await;
+    let lib = insert_test_library(&db.handle).await;
+    let item = insert_test_item(&db.handle, lib.id, "/test/batch_credit.mkv").await;
 
     // Insert persons first.
     let person = insert(

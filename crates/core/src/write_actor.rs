@@ -194,11 +194,12 @@ pub enum WriteCommand {
         reply: oneshot::Sender<Result<u64, WriteError>>,
     },
     ClearMissingBatch {
-        library_id: LibraryId,
+        item_ids: Vec<ItemId>,
         reply: oneshot::Sender<Result<u64, WriteError>>,
     },
     MarkMissingBatch {
         item_ids: Vec<ItemId>,
+        missing_since: i64,
         reply: oneshot::Sender<Result<u64, WriteError>>,
     },
     ActivatePinOverride {
@@ -206,6 +207,10 @@ pub enum WriteCommand {
         reply: oneshot::Sender<Result<u64, WriteError>>,
     },
     DeleteExpiredSessions {
+        reply: oneshot::Sender<Result<u64, WriteError>>,
+    },
+    DeleteLibrary {
+        library_id: LibraryId,
         reply: oneshot::Sender<Result<u64, WriteError>>,
     },
 
@@ -573,25 +578,30 @@ impl WriteActor {
                 .execute_probe_item(item_id.clone(), probed)
                 .await
                 .map(|()| 1),
-            WriteCommand::InsertBatch { items, .. } => {
-                self.execute_insert_batch(items).await.map(|()| 1)
-            }
+            WriteCommand::InsertBatch { items, .. } => self.execute_insert_batch(items).await,
             WriteCommand::UpdateSizeMtimeBatch { updates, .. } => self
                 .execute_update_size_mtime_batch(updates)
                 .await
                 .map(|()| 1),
-            WriteCommand::ClearMissingBatch { library_id, .. } => self
-                .execute_clear_missing_batch(library_id)
+            WriteCommand::ClearMissingBatch { item_ids, .. } => {
+                self.execute_clear_missing_batch(item_ids).await.map(|()| 1)
+            }
+            WriteCommand::MarkMissingBatch {
+                item_ids,
+                missing_since,
+                ..
+            } => self
+                .execute_mark_missing_batch(item_ids, *missing_since)
                 .await
                 .map(|()| 1),
-            WriteCommand::MarkMissingBatch { item_ids, .. } => {
-                self.execute_mark_missing_batch(item_ids).await.map(|()| 1)
-            }
             WriteCommand::ActivatePinOverride { token, .. } => {
                 self.execute_activate_pin_override(token.as_str()).await
             }
             WriteCommand::DeleteExpiredSessions { .. } => {
                 self.execute_delete_expired_sessions().await
+            }
+            WriteCommand::DeleteLibrary { library_id, .. } => {
+                self.execute_delete_library(library_id).await.map(|()| 1)
             }
             WriteCommand::GenericInsert {
                 table,
@@ -814,18 +824,15 @@ impl WriteActor {
         Ok(())
     }
 
-    async fn execute_insert_batch(&mut self, items: &[NewMediaItem]) -> Result<(), WriteError> {
+    async fn execute_insert_batch(&mut self, items: &[NewMediaItem]) -> Result<u64, WriteError> {
         if items.is_empty() {
-            return Ok(());
+            return Ok(0);
         }
 
         use sqlx::QueryBuilder;
         const CHUNK_SIZE: usize = 500;
 
-        sqlx::query("BEGIN IMMEDIATE")
-            .execute(&mut self.conn)
-            .await?;
-
+        let mut total_inserted: u64 = 0;
         for chunk in items.chunks(CHUNK_SIZE) {
             let mut qb = QueryBuilder::<sqlx::Sqlite>::new(
                 "INSERT OR IGNORE INTO media_items \
@@ -847,12 +854,11 @@ impl WriteActor {
                     .push_bind(item.track_number());
             });
 
-            qb.build().execute(&mut self.conn).await?;
+            let r = qb.build().execute(&mut self.conn).await?;
+            total_inserted += r.rows_affected();
         }
 
-        sqlx::query("COMMIT").execute(&mut self.conn).await?;
-
-        Ok(())
+        Ok(total_inserted)
     }
 
     async fn execute_update_size_mtime_batch(
@@ -862,33 +868,47 @@ impl WriteActor {
         let now = crate::util::now_secs()
             .map_err(|e| WriteError::Repository(ModelError::DatabaseError(e.to_string())))?;
         for (id, size, mtime) in updates {
-            sqlx::query(
-                "UPDATE media_items SET file_size = ?, file_mtime = ?, updated_at = ? WHERE id = ?",
-            )
-            .bind(size)
-            .bind(mtime)
-            .bind(now)
-            .bind(id)
-            .execute(&mut self.conn)
-            .await?;
+            sqlx::query("UPDATE media_items SET size = ?, mtime = ?, updated_at = ? WHERE id = ?")
+                .bind(size)
+                .bind(mtime)
+                .bind(now)
+                .bind(id)
+                .execute(&mut self.conn)
+                .await?;
         }
         Ok(())
     }
 
-    async fn execute_clear_missing_batch(
-        &mut self,
-        library_id: &LibraryId,
-    ) -> Result<(), WriteError> {
-        sqlx::query("UPDATE media_items SET missing = 0 WHERE library_id = ?")
-            .bind(library_id)
-            .execute(&mut self.conn)
-            .await?;
+    async fn execute_clear_missing_batch(&mut self, item_ids: &[ItemId]) -> Result<(), WriteError> {
+        if item_ids.is_empty() {
+            return Ok(());
+        }
+
+        let now = crate::util::now_secs()
+            .map_err(|e| WriteError::Repository(ModelError::DatabaseError(e.to_string())))?;
+        for id in item_ids {
+            sqlx::query("UPDATE media_items SET missing_since = NULL, updated_at = ? WHERE id = ?")
+                .bind(now)
+                .bind(id)
+                .execute(&mut self.conn)
+                .await?;
+        }
         Ok(())
     }
 
-    async fn execute_mark_missing_batch(&mut self, item_ids: &[ItemId]) -> Result<(), WriteError> {
+    async fn execute_mark_missing_batch(
+        &mut self,
+        item_ids: &[ItemId],
+        missing_since: i64,
+    ) -> Result<(), WriteError> {
+        if item_ids.is_empty() {
+            return Ok(());
+        }
+
         for id in item_ids {
-            sqlx::query("UPDATE media_items SET missing = 1 WHERE id = ?")
+            sqlx::query("UPDATE media_items SET missing_since = ?, updated_at = ? WHERE id = ?")
+                .bind(missing_since)
+                .bind(missing_since)
                 .bind(id)
                 .execute(&mut self.conn)
                 .await?;
@@ -918,6 +938,32 @@ impl WriteActor {
             .execute(&mut self.conn)
             .await?;
         Ok(r.rows_affected())
+    }
+
+    /// Delete a library and every database row that references it or its
+    /// media items, in FK order (MAR-101). Mirrors `library::delete_cascade`.
+    async fn execute_delete_library(&mut self, library_id: &LibraryId) -> Result<(), WriteError> {
+        let statements = [
+            "DELETE FROM share_tokens WHERE library_id = ?1 \
+                 OR item_id IN (SELECT id FROM media_items WHERE library_id = ?1)",
+            "DELETE FROM metadata_overrides \
+                 WHERE media_item_id IN (SELECT id FROM media_items WHERE library_id = ?1)",
+            "DELETE FROM media_metadata \
+                 WHERE media_item_id IN (SELECT id FROM media_items WHERE library_id = ?1)",
+            "DELETE FROM media_items WHERE library_id = ?1",
+            "DELETE FROM tv_seasons \
+                 WHERE show_id IN (SELECT id FROM tv_shows WHERE library_id = ?1)",
+            "DELETE FROM tv_shows WHERE library_id = ?1",
+            "DELETE FROM libraries WHERE id = ?1",
+        ];
+
+        for statement in statements {
+            sqlx::query(statement)
+                .bind(library_id.clone())
+                .execute(&mut self.conn)
+                .await?;
+        }
+        Ok(())
     }
 
     // ── Generic single-table commands ─────────────────────────────────────
@@ -1420,6 +1466,7 @@ impl WriteActor {
             | WriteCommand::MarkMissingBatch { reply, .. }
             | WriteCommand::ActivatePinOverride { reply, .. }
             | WriteCommand::DeleteExpiredSessions { reply, .. }
+            | WriteCommand::DeleteLibrary { reply, .. }
             | WriteCommand::GenericInsert { reply, .. }
             | WriteCommand::GenericUpdate { reply, .. }
             | WriteCommand::GenericDelete { reply, .. }
@@ -1448,7 +1495,7 @@ mod tests {
         let (tx, rx) = oneshot::channel();
         handle
             .send_low(WriteCommand::ClearMissingBatch {
-                library_id: LibraryId::new(),
+                item_ids: Vec::new(),
                 reply: tx,
             })
             .unwrap();
@@ -1469,13 +1516,13 @@ mod tests {
 
         handle
             .send_low(WriteCommand::ClearMissingBatch {
-                library_id: LibraryId::new(),
+                item_ids: Vec::new(),
                 reply: tx1,
             })
             .unwrap();
         handle
             .send_high(WriteCommand::ClearMissingBatch {
-                library_id: LibraryId::new(),
+                item_ids: Vec::new(),
                 reply: tx2,
             })
             .unwrap();
@@ -1491,7 +1538,7 @@ mod tests {
         let (tx, _rx) = oneshot::channel();
         handle
             .send_low(WriteCommand::ClearMissingBatch {
-                library_id: LibraryId::new(),
+                item_ids: Vec::new(),
                 reply: tx,
             })
             .unwrap();
@@ -1677,7 +1724,7 @@ mod tests {
         let (tx_ok, rx_ok) = oneshot::channel();
         handle
             .send_low(WriteCommand::ClearMissingBatch {
-                library_id: LibraryId::new(),
+                item_ids: Vec::new(),
                 reply: tx_ok,
             })
             .unwrap();

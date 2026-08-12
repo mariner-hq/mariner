@@ -548,7 +548,7 @@ mod tests {
 
     async fn insert_movie(ctx: &TestContext, suffix: &str) -> ItemId {
         let lib = test_support::seed_library(
-            &ctx.pool,
+            &ctx.handle,
             &format!("SubLib_{suffix}"),
             LibraryType::Movie,
             "",
@@ -556,7 +556,7 @@ mod tests {
         .await;
 
         media_item::insert(
-            &ctx.pool,
+            &ctx.handle,
             &NewMediaItem::builder()
                 .library_id(lib.id)
                 .path(format!("/movies/{suffix}.mkv"))
@@ -582,7 +582,7 @@ mod tests {
         std::fs::write(&path, b"dummy media").expect("write dummy media file");
 
         let lib = test_support::seed_library(
-            &ctx.pool,
+            &ctx.handle,
             &format!("SubDirLib_{}", filename),
             LibraryType::Movie,
             "",
@@ -590,7 +590,7 @@ mod tests {
         .await;
 
         media_item::insert(
-            &ctx.pool,
+            &ctx.handle,
             &NewMediaItem::builder()
                 .library_id(lib.id)
                 .path(path.to_string_lossy().to_string())

@@ -227,6 +227,7 @@ mod tests {
     use mariner_core::models::library::LibraryType;
     use mariner_core::models::media_item::{self, NewMediaItem};
     use mariner_core::test_support::now_secs;
+    use mariner_core::write_actor::WriteActorHandle;
     use sqlx::SqlitePool;
     use tower::util::ServiceExt;
 
@@ -235,7 +236,7 @@ mod tests {
         serde_json::from_slice(&bytes).unwrap()
     }
 
-    async fn seed_artist(pool: &SqlitePool) -> (String, String, ItemId) {
+    async fn seed_artist(handle: &WriteActorHandle, pool: &SqlitePool) -> (String, String, ItemId) {
         let t = now_secs();
         let artist = artist::insert(
             pool,
@@ -265,9 +266,9 @@ mod tests {
         .await
         .expect("seed album");
         let lib =
-            mariner_core::test_support::seed_library(pool, "Music", LibraryType::Music, "").await;
+            mariner_core::test_support::seed_library(handle, "Music", LibraryType::Music, "").await;
         let track = media_item::insert(
-            pool,
+            handle,
             &NewMediaItem::builder()
                 .library_id(lib.id)
                 .path("/music/beethoven/symphony9/01-ode-to-joy.flac".to_owned())
@@ -290,7 +291,7 @@ mod tests {
     #[tokio::test]
     async fn artist_and_album_browsing() {
         let (state, token, _db) = authenticated_test_state().await;
-        let (artist_id, album_id, track_id) = seed_artist(&_db.pool).await;
+        let (artist_id, album_id, track_id) = seed_artist(&_db.handle, &_db.pool).await;
         let app = router().with_state(state);
 
         // List artists.

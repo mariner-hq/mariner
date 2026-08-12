@@ -258,21 +258,22 @@ mod tests {
     use mariner_core::models::media_metadata::{self, NewMediaMetadata};
     use mariner_core::models::{SmartPlaylistRule, SmartPlaylistSort};
     use mariner_core::test_support::now_secs;
+    use mariner_core::write_actor::WriteActorHandle;
     use sqlx::SqlitePool;
     use tower::util::ServiceExt;
 
-    async fn seed_library(pool: &SqlitePool, name: &str, type_: LibraryType) -> Library {
-        mariner_core::test_support::seed_library(pool, name, type_, "").await
+    async fn seed_library(handle: &WriteActorHandle, name: &str, type_: LibraryType) -> Library {
+        mariner_core::test_support::seed_library(handle, name, type_, "").await
     }
 
     async fn seed_item(
-        pool: &SqlitePool,
+        handle: &WriteActorHandle,
         library_id: LibraryId,
         path: &str,
     ) -> mariner_core::models::MediaItem {
         let t = now_secs();
         media_item::insert(
-            pool,
+            handle,
             &NewMediaItem::builder()
                 .library_id(library_id)
                 .path(path.to_owned())
@@ -550,10 +551,10 @@ mod tests {
     #[tokio::test]
     async fn playlist_items_returns_matching_enriched_items() {
         let (state, token, _db) = authenticated_test_state().await;
-        let lib = seed_library(&_db.pool, "Movies", LibraryType::Movie).await;
-        let die_hard = seed_item(&_db.pool, lib.id.clone(), "/movies/die-hard.mkv").await;
+        let lib = seed_library(&_db.handle, "Movies", LibraryType::Movie).await;
+        let die_hard = seed_item(&_db.handle, lib.id.clone(), "/movies/die-hard.mkv").await;
         seed_metadata(&_db.pool, die_hard.id, "Die Hard", Some(1988)).await;
-        let gladiator = seed_item(&_db.pool, lib.id, "/movies/gladiator.mkv").await;
+        let gladiator = seed_item(&_db.handle, lib.id, "/movies/gladiator.mkv").await;
         seed_metadata(&_db.pool, gladiator.id, "Gladiator", Some(2000)).await;
 
         let playlist = state

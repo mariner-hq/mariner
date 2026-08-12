@@ -142,14 +142,15 @@ mod tests {
     use mariner_core::models::media_metadata::{self, NewMediaMetadata};
     use mariner_core::models::person::{self as person_repo, NewMediaItemCast, NewMediaItemCrew};
     use mariner_core::test_support::now_secs;
+    use mariner_core::write_actor::WriteActorHandle;
     use serde_json::Value;
     use sqlx::SqlitePool;
     use tower::util::ServiceExt;
 
-    async fn seed_library(pool: &SqlitePool) -> Library {
+    async fn seed_library(handle: &WriteActorHandle) -> Library {
         let t = now_secs();
         mariner_core::test_support::seed_library(
-            pool,
+            handle,
             &format!("test_lib_person_api_{}", t),
             LibraryType::Movie,
             "",
@@ -157,10 +158,10 @@ mod tests {
         .await
     }
 
-    async fn seed_item(pool: &SqlitePool, library_id: LibraryId) -> ItemId {
+    async fn seed_item(handle: &WriteActorHandle, library_id: LibraryId) -> ItemId {
         let t = now_secs();
         let item = mariner_core::test_support::seed_media_item(
-            pool,
+            handle,
             &library_id,
             &format!("/tmp/test_{}.mkv", t),
         )
@@ -230,8 +231,8 @@ mod tests {
     #[tokio::test]
     async fn list_people_returns_all_with_credit_counts() {
         let (state, token, _db) = authenticated_test_state().await;
-        let lib = seed_library(&_db.pool).await;
-        let item_id = seed_item(&_db.pool, lib.id).await;
+        let lib = seed_library(&_db.handle).await;
+        let item_id = seed_item(&_db.handle, lib.id).await;
 
         let keanu = seed_person(&_db.pool, "Keanu Reeves").await;
         let nolan = seed_person(&_db.pool, "Christopher Nolan").await;
@@ -295,8 +296,8 @@ mod tests {
     #[tokio::test]
     async fn get_person_returns_person_by_id() {
         let (state, token, _db) = authenticated_test_state().await;
-        let lib = seed_library(&_db.pool).await;
-        let item_id = seed_item(&_db.pool, lib.id).await;
+        let lib = seed_library(&_db.handle).await;
+        let item_id = seed_item(&_db.handle, lib.id).await;
 
         let person = seed_person(&_db.pool, "Keanu Reeves").await;
         let t = now_secs();
@@ -360,8 +361,8 @@ mod tests {
     #[tokio::test]
     async fn person_credits_returns_paginated_items_with_metadata() {
         let (state, token, _db) = authenticated_test_state().await;
-        let lib = seed_library(&_db.pool).await;
-        let item_id = seed_item(&_db.pool, lib.id).await;
+        let lib = seed_library(&_db.handle).await;
+        let item_id = seed_item(&_db.handle, lib.id).await;
         seed_metadata(&_db.pool, item_id.clone(), "Example Title").await;
 
         let keanu = seed_person(&_db.pool, "Keanu Reeves").await;
@@ -448,8 +449,8 @@ mod tests {
     #[tokio::test]
     async fn person_credits_returns_items_with_crew_only_credits() {
         let (state, token, _db) = authenticated_test_state().await;
-        let lib = seed_library(&_db.pool).await;
-        let item_id = seed_item(&_db.pool, lib.id).await;
+        let lib = seed_library(&_db.handle).await;
+        let item_id = seed_item(&_db.handle, lib.id).await;
         seed_metadata(&_db.pool, item_id.clone(), "Example Title").await;
 
         let nolan = seed_person(&_db.pool, "Christopher Nolan").await;
@@ -494,8 +495,8 @@ mod tests {
     #[tokio::test]
     async fn person_credits_deduplicates_cast_and_crew_on_same_item() {
         let (state, token, _db) = authenticated_test_state().await;
-        let lib = seed_library(&_db.pool).await;
-        let item_id = seed_item(&_db.pool, lib.id).await;
+        let lib = seed_library(&_db.handle).await;
+        let item_id = seed_item(&_db.handle, lib.id).await;
         seed_metadata(&_db.pool, item_id.clone(), "Example Title").await;
 
         let keanu = seed_person(&_db.pool, "Keanu Reeves").await;

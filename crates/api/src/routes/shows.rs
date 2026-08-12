@@ -286,6 +286,7 @@ mod tests {
     use mariner_core::models::tv_season::{self, NewTvSeason};
     use mariner_core::models::tv_show::{self, NewTvShow};
     use mariner_core::test_support::now_secs;
+    use mariner_core::write_actor::WriteActorHandle;
     use sqlx::SqlitePool;
     use tower::util::ServiceExt;
 
@@ -294,9 +295,9 @@ mod tests {
         serde_json::from_slice(&bytes).unwrap()
     }
 
-    async fn seed_show(pool: &SqlitePool) -> (String, String, ItemId) {
+    async fn seed_show(handle: &WriteActorHandle, pool: &SqlitePool) -> (String, String, ItemId) {
         let t = now_secs();
-        let lib = mariner_core::test_support::seed_library(pool, "TV", LibraryType::Tv, "").await;
+        let lib = mariner_core::test_support::seed_library(handle, "TV", LibraryType::Tv, "").await;
         let show = tv_show::insert(
             pool,
             &NewTvShow {
@@ -323,7 +324,7 @@ mod tests {
         .await
         .expect("seed season");
         let episode = media_item::insert(
-            pool,
+            handle,
             &NewMediaItem::builder()
                 .library_id(lib.id.clone())
                 .path("/tv/the-show/s01e01.mkv".to_owned())
@@ -346,7 +347,7 @@ mod tests {
     #[tokio::test]
     async fn show_list_detail_and_episodes() {
         let (state, token, _db) = authenticated_test_state().await;
-        let (show_id, season_id, episode_id) = seed_show(&_db.pool).await;
+        let (show_id, season_id, episode_id) = seed_show(&_db.handle, &_db.pool).await;
         let app = router().with_state(state);
 
         // List shows.

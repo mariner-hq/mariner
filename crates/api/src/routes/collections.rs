@@ -353,7 +353,7 @@ mod tests {
     use axum::http::{Request, StatusCode};
     use http_body_util::BodyExt;
     use mariner_core::models::library::LibraryType;
-    use sqlx::SqlitePool;
+    use mariner_core::write_actor::WriteActorHandle;
     use tower::util::ServiceExt;
 
     async fn body_json(response: axum::response::Response) -> serde_json::Value {
@@ -361,16 +361,16 @@ mod tests {
         serde_json::from_slice(&bytes).unwrap()
     }
 
-    async fn seed_item(pool: &SqlitePool, name: &str) -> ItemId {
+    async fn seed_item(handle: &WriteActorHandle, name: &str) -> ItemId {
         let lib = mariner_core::test_support::seed_library(
-            pool,
+            handle,
             &format!("test_lib_{name}"),
             LibraryType::Movie,
             "",
         )
         .await;
         let item = mariner_core::test_support::seed_media_item(
-            pool,
+            handle,
             &lib.id,
             &format!("/movies/{name}.mkv"),
         )
@@ -458,7 +458,7 @@ mod tests {
     async fn add_item_then_list_items() {
         let (state, token, _db) = authenticated_test_state().await;
 
-        let item_id = seed_item(&_db.pool, "example_title").await;
+        let item_id = seed_item(&_db.handle, "example_title").await;
         let app = router().with_state(state);
 
         // Create a collection.
@@ -633,8 +633,8 @@ mod tests {
     async fn reorder_items_changes_positions() {
         let (state, token, _db) = authenticated_test_state().await;
 
-        let item_a = seed_item(&_db.pool, "first").await;
-        let item_b = seed_item(&_db.pool, "second").await;
+        let item_a = seed_item(&_db.handle, "first").await;
+        let item_b = seed_item(&_db.handle, "second").await;
         let app = router().with_state(state);
 
         // Create a collection.

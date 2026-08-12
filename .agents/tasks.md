@@ -58,12 +58,33 @@ Status: **Day 1-10 complete** (core implementation). Remaining: Day 11-14
 - [x] Migrate `smart_playlist`: `insert`/`update`/`delete` via generics.
 - [x] Migrate `subtitle`: `insert_or_ignore` (catch UNIQUE), `mark_extracted`,
   `mark_converted`; `SubtitleService` gained with_write_actor.
-- [ ] Migrate `library`: `delete_cascade` is multi-table atomic — needs a dedicated
-  `WriteCommand::DeleteLibrary` variant (not a generic command).
-- [ ] Audit enrichment/probe/scan-linked repos (`album`/`artist`/`genre`/`person`/
-  `tv_show`/`tv_season`/`media_metadata`/`media_item`/`technical_info`) — verify
-  the specific `WriteCommand` variants actually cover every write path.
-- [ ] Migrate `trickplay`: `store_trickplay_data` needs a new `WriteCommand` variant.
+- [x] Migrate `library` entity: `insert`/`update`/`set_scan_status`/
+  `record_scan_completed` via GenericInsert/GenericUpdate; `delete_cascade` via a
+  new dedicated `WriteCommand::DeleteLibrary` variant (multi-table atomic).
+  `LibraryService` gained `with_write_actor`; wired in `with_write_actor_all`.
+- [x] Migrate `trickplay`: `store_trickplay_data` via `GenericUpsert` + read-back
+  (single-table — no new variant needed). `TrickplayService` gained
+  `with_write_actor`, wired in `build_trickplay_service`.
+- [x] Migrate `media_item` single-item writes: `insert` (GenericInsert +
+  construct return), `update`/`update_size_mtime`/`mark_missing`/`clear_missing`
+  (GenericUpdate + read-back), `delete` (GenericDelete). Batch ops
+  `insert_batch`/`update_size_mtime_batch`/`clear_missing_batch`/
+  `mark_missing_batch` now send `WriteCommand::InsertBatch`/`UpdateSizeMtimeBatch`/
+  `ClearMissingBatch`/`MarkMissingBatch`; scanner rewired via `ScannerService::with_write_actor`.
+- [x] Fix the scan-batch `WriteCommand` handlers (they were broken and never wired):
+  `execute_insert_batch` dropped nested BEGIN/COMMIT and now returns rows-affected;
+  `execute_update_size_mtime_batch`/`execute_clear_missing_batch`/
+  `execute_mark_missing_batch` corrected to `size`/`mtime`/`missing_since` columns
+  matching `models/media_item/repo.rs`.
+- [ ] `scaffold_tv_hierarchy` (scanner) still writes `tv_shows`/`tv_seasons` in a
+  pool transaction (read-modify-write returning a `(show,season)→SeasonId` map).
+  Needs a decision: a typed-reply `WriteCommand` variant, or accept this one
+  scan-time write outside the actor (D3/D4 tension).
+- [ ] Remove dead `delete` write functions in enrichment/probe-linked repos
+  (`album`/`artist`/`genre`/`person`/`media_metadata`/`technical_info`/
+  `tv_show`/`tv_season`) — dead code that still trips the §5 grep. Also inline
+  `genre::clear_genres_for_item` (actor-invoked) so the §5 grep is zero outside
+  `write_actor.rs` + `activity_feed`.
 - [ ] Day 11-12 — Grep completion check + CI enforcement (Section 5 of plan)
 - [ ] Day 13-14 — Load test scenario, docs/architecture.md update,
   docs/benchmarks.md entry, archive the plan

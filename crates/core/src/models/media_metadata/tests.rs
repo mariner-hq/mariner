@@ -1,4 +1,5 @@
 use crate::models::error::ModelError;
+use crate::write_actor::WriteActorHandle;
 
 use super::*;
 use crate::domain::{ItemId, MediaMetadataId};
@@ -9,12 +10,12 @@ use crate::models::{
 use crate::test_support;
 
 /// Helper: insert a library + media item and return (item_id, t).
-async fn seed_media_item(pool: &sqlx::SqlitePool) -> (ItemId, i64) {
-    let lib = test_support::seed_library(pool, "Movies", LibraryType::Movie, "").await;
+async fn seed_media_item(handle: &WriteActorHandle) -> (ItemId, i64) {
+    let lib = test_support::seed_library(handle, "Movies", LibraryType::Movie, "").await;
     let t = lib.created_at;
 
     let item = media_item::insert(
-        pool,
+        handle,
         &NewMediaItem::builder()
             .library_id(lib.id)
             .path("/movies/test.mkv".to_owned())
@@ -39,13 +40,14 @@ async fn seed_media_item(pool: &sqlx::SqlitePool) -> (ItemId, i64) {
 
 #[tokio::test]
 async fn insert_and_find_metadata_by_media_item_id() {
-    let pool = test_support::test_pool().await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
 
-    let lib = test_support::seed_library(&pool, "Movies", LibraryType::Movie, "").await;
+    let lib = test_support::seed_library(&db.handle, "Movies", LibraryType::Movie, "").await;
     let t = lib.created_at;
 
     let item = media_item::insert(
-        &pool,
+        &db.handle,
         &NewMediaItem::builder()
             .library_id(lib.id)
             .path("/movies/test.mkv".to_owned())
@@ -106,8 +108,9 @@ async fn insert_and_find_metadata_by_media_item_id() {
 
 #[tokio::test]
 async fn insert_minimal_fields() {
-    let pool = test_support::test_pool().await;
-    let (item_id, t) = seed_media_item(&pool).await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
+    let (item_id, t) = seed_media_item(&db.handle).await;
 
     let meta = insert(
         &pool,
@@ -160,8 +163,9 @@ async fn find_by_media_item_id_nonexistent_returns_not_found() {
 
 #[tokio::test]
 async fn update_changes_title_and_year_and_bumps_updated_at() {
-    let pool = test_support::test_pool().await;
-    let (item_id, t) = seed_media_item(&pool).await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
+    let (item_id, t) = seed_media_item(&db.handle).await;
 
     // Insert initial metadata.
     let original = insert(
@@ -232,8 +236,9 @@ async fn update_changes_title_and_year_and_bumps_updated_at() {
 /// Updating only the title leaves all other fields unchanged.
 #[tokio::test]
 async fn update_partial_fields_preserve_unchanged_values() {
-    let pool = test_support::test_pool().await;
-    let (item_id, _t) = seed_media_item(&pool).await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
+    let (item_id, _t) = seed_media_item(&db.handle).await;
     let t = test_support::now_secs();
 
     let original = insert(
@@ -354,8 +359,9 @@ async fn update_nonexistent_returns_not_found() {
 
 #[tokio::test]
 async fn insert_with_content_rating_round_trips() {
-    let pool = test_support::test_pool().await;
-    let (item_id, t) = seed_media_item(&pool).await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
+    let (item_id, t) = seed_media_item(&db.handle).await;
 
     let meta = insert(
         &pool,
@@ -381,8 +387,9 @@ async fn insert_with_content_rating_round_trips() {
 
 #[tokio::test]
 async fn insert_without_content_rating_stores_null() {
-    let pool = test_support::test_pool().await;
-    let (item_id, t) = seed_media_item(&pool).await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
+    let (item_id, t) = seed_media_item(&db.handle).await;
 
     let meta = insert(
         &pool,
@@ -410,8 +417,9 @@ async fn insert_without_content_rating_stores_null() {
 
 #[tokio::test]
 async fn update_carries_content_rating() {
-    let pool = test_support::test_pool().await;
-    let (item_id, t) = seed_media_item(&pool).await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
+    let (item_id, t) = seed_media_item(&db.handle).await;
 
     let original = insert(
         &pool,
@@ -459,8 +467,9 @@ async fn update_carries_content_rating() {
 
 #[tokio::test]
 async fn delete_removes_metadata_then_find_returns_not_found() {
-    let pool = test_support::test_pool().await;
-    let (item_id, t) = seed_media_item(&pool).await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
+    let (item_id, t) = seed_media_item(&db.handle).await;
 
     insert(
         &pool,
@@ -499,8 +508,9 @@ async fn delete_removes_metadata_then_find_returns_not_found() {
 
 #[tokio::test]
 async fn upsert_creates_new_row() {
-    let pool = test_support::test_pool().await;
-    let (item_id, _t) = seed_media_item(&pool).await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
+    let (item_id, _t) = seed_media_item(&db.handle).await;
 
     let metadata = ProviderMetadata {
         provider_id: "tmdb-550".to_owned(),
@@ -561,8 +571,9 @@ async fn upsert_creates_new_row() {
 
 #[tokio::test]
 async fn upsert_replaces_existing_provider_row() {
-    let pool = test_support::test_pool().await;
-    let (item_id, _t) = seed_media_item(&pool).await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
+    let (item_id, _t) = seed_media_item(&db.handle).await;
 
     // First upsert — create the initial row.
     let first = upsert_from_provider(
@@ -661,8 +672,9 @@ async fn upsert_replaces_existing_provider_row() {
 
 #[tokio::test]
 async fn upsert_writes_and_replaces_content_rating() {
-    let pool = test_support::test_pool().await;
-    let (item_id, _t) = seed_media_item(&pool).await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
+    let (item_id, _t) = seed_media_item(&db.handle).await;
 
     // Insert with a rating via the provider path.
     let first = upsert_from_provider(
@@ -770,7 +782,7 @@ async fn upsert_does_not_touch_existing_overrides() {
     let db = test_support::test_db().await;
     let pool = db.pool.clone();
     let handle = db.handle.clone();
-    let (item_id, _t) = seed_media_item(&pool).await;
+    let (item_id, _t) = seed_media_item(&db.handle).await;
 
     // Step 1: Upsert provider metadata.
     upsert_from_provider(
@@ -894,8 +906,9 @@ async fn find_optional_by_media_item_id_returns_none_when_absent() {
 
 #[tokio::test]
 async fn find_optional_by_media_item_id_returns_some_when_present() {
-    let pool = test_support::test_pool().await;
-    let (item_id, t) = seed_media_item(&pool).await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
+    let (item_id, t) = seed_media_item(&db.handle).await;
 
     // Insert metadata directly.
     insert(

@@ -641,21 +641,25 @@ mod tests {
     // ---- helpers ----
 
     async fn setup_item(
-        pool: &SqlitePool,
+        handle: &crate::write_actor::WriteActorHandle,
         dir: &TempDir,
         filename: &str,
     ) -> (LibraryId, media_item::MediaItem) {
         let t = test_support::now_secs();
-        let lib =
-            test_support::seed_library(pool, &format!("test-{}", filename), LibraryType::Movie, "")
-                .await;
+        let lib = test_support::seed_library(
+            handle,
+            &format!("test-{}", filename),
+            LibraryType::Movie,
+            "",
+        )
+        .await;
 
         let file_path = dir.path().join(filename);
         std::fs::write(&file_path, b"test content").expect("write test file");
         let meta = std::fs::metadata(&file_path).expect("metadata");
 
         let item = media_item::insert(
-            pool,
+            handle,
             &models::NewMediaItem::builder()
                 .library_id(lib.id.clone())
                 .path(file_path.to_string_lossy().to_string())
@@ -702,7 +706,7 @@ mod tests {
         let pool = db.pool.clone();
         let handle = db.handle.clone();
         let dir = TempDir::new().expect("temp dir");
-        let (lib_id, item) = setup_item(&pool, &dir, "movie.mkv").await;
+        let (lib_id, item) = setup_item(&handle, &dir, "movie.mkv").await;
 
         let svc = ProbeService::new_for_test(pool.clone(), 1, handle)
             .await
@@ -734,7 +738,7 @@ mod tests {
         let pool = db.pool.clone();
         let handle = db.handle.clone();
         let dir = TempDir::new().expect("temp dir");
-        let (lib_id, item) = setup_item(&pool, &dir, "movie.mkv").await;
+        let (lib_id, item) = setup_item(&handle, &dir, "movie.mkv").await;
 
         let svc = ProbeService::new_for_test(pool.clone(), 1, handle)
             .await
@@ -797,7 +801,7 @@ mod tests {
         let pool = db.pool.clone();
         let handle = db.handle.clone();
         let dir = TempDir::new().expect("temp dir");
-        let (lib_id, item) = setup_item(&pool, &dir, "movie.mkv").await;
+        let (lib_id, item) = setup_item(&handle, &dir, "movie.mkv").await;
 
         let mut bus = EventBus::new();
         let capture = Capture {
@@ -838,7 +842,7 @@ mod tests {
         let pool = db.pool.clone();
         let handle = db.handle.clone();
         let dir = TempDir::new().expect("temp dir");
-        let (lib_id, item) = setup_item(&pool, &dir, "movie.mkv").await;
+        let (lib_id, item) = setup_item(&handle, &dir, "movie.mkv").await;
 
         let svc = ProbeService::new_for_test(pool.clone(), 1, handle)
             .await
@@ -873,6 +877,7 @@ mod tests {
             .size;
         media_item::update_size_mtime(
             &pool,
+            &db.handle,
             &media_item::UpdateSizeMtime {
                 id: item.id.clone(),
                 size: item_size,
@@ -901,7 +906,7 @@ mod tests {
         let pool = db.pool.clone();
         let handle = db.handle.clone();
         let dir = TempDir::new().expect("temp dir");
-        let (lib_id, item) = setup_item(&pool, &dir, "movie.mkv").await;
+        let (lib_id, item) = setup_item(&handle, &dir, "movie.mkv").await;
 
         let svc = ProbeService::new_for_test(pool.clone(), 1, handle)
             .await
@@ -942,10 +947,10 @@ mod tests {
         let dir = TempDir::new().expect("temp dir");
 
         // Item A: will be probed (no prior data).
-        let (lib_a, item_a) = setup_item(&pool, &dir, "a.mkv").await;
+        let (lib_a, item_a) = setup_item(&handle, &dir, "a.mkv").await;
 
         // Item B: probe it once so it's fresh, then include it.
-        let (lib_b, item_b) = setup_item(&pool, &dir, "b.mkv").await;
+        let (lib_b, item_b) = setup_item(&handle, &dir, "b.mkv").await;
         let svc = ProbeService::new_for_test(pool.clone(), 2, handle.clone())
             .await
             .with_runner(Arc::new(OkProbeRunner {
@@ -960,7 +965,7 @@ mod tests {
         .await;
 
         // Item C: will fail (use FailingProbeRunner).
-        let (lib_c, item_c) = setup_item(&pool, &dir, "c.mkv").await;
+        let (lib_c, item_c) = setup_item(&handle, &dir, "c.mkv").await;
         let failing_svc = ProbeService::new_for_test(pool.clone(), 1, handle)
             .await
             .with_runner(Arc::new(FailingProbeRunner));
@@ -1029,7 +1034,7 @@ mod tests {
 
         let mut inputs = Vec::new();
         for i in 1..=4 {
-            let (lib_id, item) = setup_item(&pool, &dir, &format!("slow{}.mkv", i)).await;
+            let (lib_id, item) = setup_item(&handle, &dir, &format!("slow{}.mkv", i)).await;
             inputs.push(ProbeInput {
                 library_id: lib_id,
                 item_id: item.id,

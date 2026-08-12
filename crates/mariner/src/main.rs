@@ -14,7 +14,7 @@ use mariner_core::services::{
     ActivityFeedService, DownloadService, EnrichmentService, OidcService, ServiceError,
     TrickplayService, TrickplayWorkerPool, WebhookService,
 };
-use mariner_core::write_actor::WriteActor;
+use mariner_core::write_actor::{WriteActor, WriteActorHandle};
 use std::net::SocketAddr;
 use std::sync::Arc;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
@@ -133,7 +133,7 @@ async fn main() {
     // The pool lives for the lifetime of the server — workers pull from an
     // unbounded channel and exit when the pool is dropped.
     let (trickplay_svc, trickplay_pool) =
-        match build_trickplay_service(pool.clone(), &config, &events).await {
+        match build_trickplay_service(pool.clone(), &config, &events, &write_actor_handle).await {
             Some((svc, pool)) => (Some(svc), Some(pool)),
             None => (None, None),
         };
@@ -254,7 +254,8 @@ async fn main() {
     // skipped with zero code changes elsewhere.
     let mut orch = mariner_core::scanner::ScanOrchestratorService::new(
         pool.clone(),
-        mariner_core::scanner::ScannerService::with_event_bus(pool.clone(), state.events.clone()),
+        mariner_core::scanner::ScannerService::with_event_bus(pool.clone(), state.events.clone())
+            .with_write_actor(write_actor_handle.clone()),
         state.events.clone(),
         Some(write_actor_handle.clone()),
     );
@@ -518,6 +519,7 @@ async fn build_trickplay_service(
     pool: sqlx::SqlitePool,
     config: &Config,
     events: &EventBus,
+    write_actor: &WriteActorHandle,
 ) -> Option<(TrickplayService, TrickplayWorkerPool)> {
     use mariner_core::trickplay::{FfmpegTrickplayRunner, HwAccel};
 
@@ -605,7 +607,8 @@ async fn build_trickplay_service(
         config.trickplay.tile_columns,
         config.trickplay.max_concurrent,
         events.clone(),
-    );
+    )
+    .with_write_actor(write_actor.clone());
     // TrickplayService is designed for cheap cloning: all heavy state (pool,
     // runner, semaphore, events) lives behind Arc. `spawn_pool` consumes one
     // clone; `with_pool` attaches the pool to the clone we keep for API handlers

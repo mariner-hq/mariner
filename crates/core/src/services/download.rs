@@ -458,14 +458,15 @@ mod tests {
         source_path: &std::path::Path,
     ) -> crate::ItemId {
         let t = now();
-        let lib = test_support::seed_library(&db.pool, "dl-test-lib", LibraryType::Movie, "").await;
+        let lib =
+            test_support::seed_library(&db.handle, "dl-test-lib", LibraryType::Movie, "").await;
 
         let size = std::fs::metadata(source_path)
             .map(|m| m.len() as i64)
             .unwrap_or(0);
 
         crate::models::media_item::insert(
-            &db.pool,
+            &db.handle,
             &NewMediaItem::builder()
                 .library_id(lib.id)
                 .path(source_path.to_string_lossy().to_string())
