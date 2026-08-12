@@ -272,10 +272,10 @@ mod tests {
             .expect("register admin");
 
         let t = test_support::now_secs();
-        let lib_a = test_support::seed_library(pool, "A", LibraryType::Movie, "").await;
+        let lib_a = test_support::seed_library(&db.handle, "A", LibraryType::Movie, "").await;
 
         async fn insert_item(
-            pool: &sqlx::SqlitePool,
+            handle: &WriteActorHandle,
             path: &str,
             lib: LibraryId,
             t: i64,
@@ -289,14 +289,16 @@ mod tests {
                 .updated_at(t)
                 .build()
                 .expect("valid NewMediaItem");
-            media_item::insert(pool, &item).await.expect("insert item")
+            media_item::insert(handle, &item)
+                .await
+                .expect("insert item")
         }
 
-        let item_a1 = insert_item(pool, "/media/a1.mp4", lib_a.id.clone(), t).await;
-        let item_a2 = insert_item(pool, "/media/a2.mp4", lib_a.id.clone(), t).await;
+        let item_a1 = insert_item(&db.handle, "/media/a1.mp4", lib_a.id.clone(), t).await;
+        let item_a2 = insert_item(&db.handle, "/media/a2.mp4", lib_a.id.clone(), t).await;
 
-        let lib_b = test_support::seed_library(pool, "B", LibraryType::Movie, "").await;
-        let item_b = insert_item(pool, "/media/b1.mp4", lib_b.id.clone(), t).await;
+        let lib_b = test_support::seed_library(&db.handle, "B", LibraryType::Movie, "").await;
+        let item_b = insert_item(&db.handle, "/media/b1.mp4", lib_b.id.clone(), t).await;
 
         (
             admin.id, lib_a.id, item_a1.id, item_a2.id, lib_b.id, item_b.id,
@@ -465,9 +467,14 @@ mod tests {
             .create_item_token(admin, item_a1.clone(), None)
             .await
             .expect("create item token");
-        media_item::mark_missing(&db.pool, item_a1.clone(), test_support::now_secs())
-            .await
-            .expect("soft-delete the item");
+        media_item::mark_missing(
+            &db.pool,
+            &db.handle,
+            item_a1.clone(),
+            test_support::now_secs(),
+        )
+        .await
+        .expect("soft-delete the item");
         svc.validate_scope_for_item(&token.token, item_a1)
             .await
             .expect("scope check is id-only and does not reject soft-deleted items");

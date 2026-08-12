@@ -1,4 +1,5 @@
 use crate::models::error::ModelError;
+use crate::write_actor::WriteActorHandle;
 use sqlx::SqlitePool;
 use uuid::Uuid;
 
@@ -11,8 +12,8 @@ fn now() -> i64 {
     test_support::now_secs()
 }
 
-async fn seed_show(pool: &SqlitePool) -> ShowId {
-    let lib = test_support::seed_library(pool, "TV Shows", LibraryType::Tv, "").await;
+async fn seed_show(handle: &WriteActorHandle, pool: &SqlitePool) -> ShowId {
+    let lib = test_support::seed_library(handle, "TV Shows", LibraryType::Tv, "").await;
     test_support::seed_tv_show(pool, &lib.id, "Breaking Bad")
         .await
         .id
@@ -20,9 +21,10 @@ async fn seed_show(pool: &SqlitePool) -> ShowId {
 
 #[tokio::test]
 async fn insert_and_query_tv_season() {
-    let pool = test_support::test_pool().await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
     let t = now();
-    let show_id = seed_show(&pool).await;
+    let show_id = seed_show(&db.handle, &pool).await;
 
     let season = insert(
         &pool,
@@ -50,9 +52,10 @@ async fn insert_and_query_tv_season() {
 
 #[tokio::test]
 async fn duplicate_season_number_in_same_show_is_rejected() {
-    let pool = test_support::test_pool().await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
     let t = now();
-    let show_id = seed_show(&pool).await;
+    let show_id = seed_show(&db.handle, &pool).await;
 
     insert(
         &pool,
@@ -88,9 +91,10 @@ async fn duplicate_season_number_in_same_show_is_rejected() {
 
 #[tokio::test]
 async fn same_season_number_different_shows_is_allowed() {
-    let pool = test_support::test_pool().await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
     let t = now();
-    let show_a_id = seed_show(&pool).await;
+    let show_a_id = seed_show(&db.handle, &pool).await;
 
     // Get the library_id from the first show and create a second show there.
     let show_a = tv_show::find_by_id(&pool, show_a_id.clone())
@@ -154,9 +158,10 @@ async fn find_by_id_returns_not_found_for_nonexistent_id() {
 
 #[tokio::test]
 async fn find_by_show_id_returns_seasons_ordered() {
-    let pool = test_support::test_pool().await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
     let t = now();
-    let show_id = seed_show(&pool).await;
+    let show_id = seed_show(&db.handle, &pool).await;
 
     insert(
         &pool,
@@ -194,8 +199,9 @@ async fn find_by_show_id_returns_seasons_ordered() {
 
 #[tokio::test]
 async fn find_by_show_id_returns_empty_when_none() {
-    let pool = test_support::test_pool().await;
-    let show_id = seed_show(&pool).await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
+    let show_id = seed_show(&db.handle, &pool).await;
 
     let seasons = find_by_show_id(&pool, show_id)
         .await
@@ -205,9 +211,10 @@ async fn find_by_show_id_returns_empty_when_none() {
 
 #[tokio::test]
 async fn delete_season_succeeds_when_no_media_items() {
-    let pool = test_support::test_pool().await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
     let t = now();
-    let show_id = seed_show(&pool).await;
+    let show_id = seed_show(&db.handle, &pool).await;
 
     let season = insert(
         &pool,
@@ -242,9 +249,10 @@ async fn delete_nonexistent_season_is_noop() {
 
 #[tokio::test]
 async fn delete_season_with_linked_media_items_fails() {
-    let pool = test_support::test_pool().await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
     let t = now();
-    let show_id = seed_show(&pool).await;
+    let show_id = seed_show(&db.handle, &pool).await;
 
     let season = insert(
         &pool,
@@ -268,7 +276,7 @@ async fn delete_season_with_linked_media_items_fails() {
     };
 
     let _item = crate::models::media_item::insert(
-        &pool,
+        &db.handle,
         &crate::models::NewMediaItem::builder()
             .library_id(lib_id)
             .path("/tv/breaking_bad/s01e01.mkv".to_owned())

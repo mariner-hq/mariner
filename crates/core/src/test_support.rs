@@ -166,14 +166,14 @@ use crate::models::{
 /// `NewLibrary` gains a required field, only this function changes — no test
 /// call site needs updating.
 pub async fn seed_library(
-    pool: &SqlitePool,
+    handle: &crate::write_actor::WriteActorHandle,
     name: &str,
     r#type: LibraryType,
     path: &str,
 ) -> Library {
     let now = now_secs();
     library::insert(
-        pool,
+        handle,
         &NewLibrary {
             name: name.to_owned(),
             r#type,
@@ -192,9 +192,13 @@ pub async fn seed_library(
 /// The caller provides the temp dir (and owns its lifetime); the library row
 /// points at it. This covers the most common test pattern: "I need a library
 /// with a real path on disk so the scanner / path validation can run."
-pub async fn seed_movie_library(pool: &SqlitePool, name: &str, dir: &tempfile::TempDir) -> Library {
+pub async fn seed_movie_library(
+    handle: &crate::write_actor::WriteActorHandle,
+    name: &str,
+    dir: &tempfile::TempDir,
+) -> Library {
     seed_library(
-        pool,
+        handle,
         name,
         LibraryType::Movie,
         &dir.path().to_string_lossy(),
@@ -205,10 +209,14 @@ pub async fn seed_movie_library(pool: &SqlitePool, name: &str, dir: &tempfile::T
 /// Seed a media item linked to the given library. Uses sensible defaults for
 /// size, mtime, and optional fields (no season/album/track). This is the
 /// single source of truth for creating a media item in tests.
-pub async fn seed_media_item(pool: &SqlitePool, library_id: &LibraryId, path: &str) -> MediaItem {
+pub async fn seed_media_item(
+    handle: &crate::write_actor::WriteActorHandle,
+    library_id: &LibraryId,
+    path: &str,
+) -> MediaItem {
     let now = now_secs();
     media_item::insert(
-        pool,
+        handle,
         &NewMediaItem::builder()
             .library_id(library_id.clone())
             .path(path.to_owned())

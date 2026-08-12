@@ -699,7 +699,7 @@ mod tests {
             .await
             .expect("register");
 
-        let lib = test_support::seed_library(&db.pool, "Movies", LibraryType::Movie, "").await;
+        let lib = test_support::seed_library(&db.handle, "Movies", LibraryType::Movie, "").await;
 
         svc.grant_library(user.id.clone(), lib.id.clone())
             .await
@@ -719,7 +719,7 @@ mod tests {
             .await
             .expect("register");
 
-        let lib = test_support::seed_library(&db.pool, "TV", LibraryType::Tv, "").await;
+        let lib = test_support::seed_library(&db.handle, "TV", LibraryType::Tv, "").await;
 
         svc.grant_library(user.id.clone(), lib.id.clone())
             .await

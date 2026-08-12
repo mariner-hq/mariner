@@ -67,6 +67,7 @@ mod tests {
     use crate::test_support;
 
     async fn seed_item_with_rating(
+        handle: &crate::write_actor::WriteActorHandle,
         pool: &sqlx::SqlitePool,
         path: &str,
         rating: Option<&str>,
@@ -75,7 +76,7 @@ mod tests {
         static SEED_COUNTER: AtomicU64 = AtomicU64::new(0);
         let t = test_support::now_secs();
         let lib = test_support::seed_library(
-            pool,
+            handle,
             &format!(
                 "parental_svc_{}_{}",
                 t,
@@ -86,7 +87,7 @@ mod tests {
         )
         .await;
         let item = media_item::insert(
-            pool,
+            handle,
             &NewMediaItem::builder()
                 .library_id(lib.id)
                 .path(path.to_owned())
@@ -131,10 +132,12 @@ mod tests {
 
     #[tokio::test]
     async fn item_is_viewable_applies_allow_list_semantics() {
-        let pool = test_support::test_pool().await;
-        let allowed = seed_item_with_rating(&pool, "/movies/kid.mkv", Some("G")).await;
-        let restricted = seed_item_with_rating(&pool, "/movies/scary.mkv", Some("R")).await;
-        let unrated = seed_item_with_rating(&pool, "/movies/unrated.mkv", None).await;
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let allowed = seed_item_with_rating(&db.handle, &pool, "/movies/kid.mkv", Some("G")).await;
+        let restricted =
+            seed_item_with_rating(&db.handle, &pool, "/movies/scary.mkv", Some("R")).await;
+        let unrated = seed_item_with_rating(&db.handle, &pool, "/movies/unrated.mkv", None).await;
 
         let restriction = ContentRestriction::from_max_rating("PG-13");
         assert!(item_is_viewable(&pool, Some(&restriction), allowed)
@@ -150,8 +153,10 @@ mod tests {
 
     #[tokio::test]
     async fn assert_item_viewable_returns_404_for_restricted_items() {
-        let pool = test_support::test_pool().await;
-        let restricted = seed_item_with_rating(&pool, "/movies/scary.mkv", Some("R")).await;
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let restricted =
+            seed_item_with_rating(&db.handle, &pool, "/movies/scary.mkv", Some("R")).await;
         let restriction = ContentRestriction::from_max_rating("PG-13");
 
         let err = assert_item_viewable(&pool, Some(&restriction), restricted.clone())

@@ -445,22 +445,23 @@ mod tests {
     use mariner_core::models::media_item::{self, NewMediaItem};
     use mariner_core::models::media_metadata::{self, NewMediaMetadata};
     use mariner_core::test_support::{now_secs, test_db};
+    use mariner_core::write_actor::WriteActorHandle;
     use sqlx::SqlitePool;
     use tower::util::ServiceExt;
 
-    async fn seed_library(pool: &SqlitePool, name: &str, type_: LibraryType) -> Library {
-        mariner_core::test_support::seed_library(pool, name, type_, "").await
+    async fn seed_library(handle: &WriteActorHandle, name: &str, type_: LibraryType) -> Library {
+        mariner_core::test_support::seed_library(handle, name, type_, "").await
     }
 
     async fn seed_item(
-        pool: &SqlitePool,
+        handle: &WriteActorHandle,
         library_id: LibraryId,
         path: &str,
         size: i64,
     ) -> mariner_core::models::MediaItem {
         let t = now_secs();
         media_item::insert(
-            pool,
+            handle,
             &NewMediaItem::builder()
                 .library_id(library_id)
                 .path(path.to_owned())
@@ -519,8 +520,8 @@ mod tests {
     async fn list_libraries_returns_all_libraries() {
         let db = test_db().await;
 
-        seed_library(&db.pool, "Movies", LibraryType::Movie).await;
-        seed_library(&db.pool, "TV Shows", LibraryType::Tv).await;
+        seed_library(&db.handle, "Movies", LibraryType::Movie).await;
+        seed_library(&db.handle, "TV Shows", LibraryType::Tv).await;
 
         let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
         let user = state
@@ -581,7 +582,7 @@ mod tests {
     async fn get_library_returns_library_by_id() {
         let db = test_db().await;
 
-        let lib = seed_library(&db.pool, "Movies", LibraryType::Movie).await;
+        let lib = seed_library(&db.handle, "Movies", LibraryType::Movie).await;
 
         let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
         let user = state
@@ -644,12 +645,12 @@ mod tests {
     async fn library_items_returns_paginated_items_with_metadata() {
         let db = test_db().await;
 
-        let lib = seed_library(&db.pool, "Movies", LibraryType::Movie).await;
+        let lib = seed_library(&db.handle, "Movies", LibraryType::Movie).await;
 
         // Insert 3 items with metadata.
         for i in 0..3 {
             let item = seed_item(
-                &db.pool,
+                &db.handle,
                 lib.id.clone(),
                 &format!("/movies/movie_{}.mkv", i),
                 1_000_000 * (i + 1),
@@ -706,12 +707,12 @@ mod tests {
     async fn library_items_paginates_past_boundary() {
         let db = test_db().await;
 
-        let lib = seed_library(&db.pool, "Music", LibraryType::Music).await;
+        let lib = seed_library(&db.handle, "Music", LibraryType::Music).await;
 
         // Insert 5 items.
         for i in 0..5 {
             let item = seed_item(
-                &db.pool,
+                &db.handle,
                 lib.id.clone(),
                 &format!("/music/track_{}.flac", i),
                 10_000_000,
@@ -762,8 +763,8 @@ mod tests {
     async fn library_items_offset_exceeds_total_returns_empty_items() {
         let db = test_db().await;
 
-        let lib = seed_library(&db.pool, "Movies", LibraryType::Movie).await;
-        seed_item(&db.pool, lib.id.clone(), "/movies/one.mkv", 1_000_000).await;
+        let lib = seed_library(&db.handle, "Movies", LibraryType::Movie).await;
+        seed_item(&db.handle, lib.id.clone(), "/movies/one.mkv", 1_000_000).await;
 
         let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
         let user = state
@@ -824,12 +825,12 @@ mod tests {
     async fn library_items_default_pagination_is_sane() {
         let db = test_db().await;
 
-        let lib = seed_library(&db.pool, "Movies", LibraryType::Movie).await;
+        let lib = seed_library(&db.handle, "Movies", LibraryType::Movie).await;
 
         // Insert 25 items (default limit is 20).
         for i in 0..25 {
             let item = seed_item(
-                &db.pool,
+                &db.handle,
                 lib.id.clone(),
                 &format!("/movies/movie_{}.mkv", i),
                 1_000_000,
@@ -874,8 +875,8 @@ mod tests {
     async fn item_response_includes_effective_metadata() {
         let db = test_db().await;
 
-        let lib = seed_library(&db.pool, "Movies", LibraryType::Movie).await;
-        let item = seed_item(&db.pool, lib.id.clone(), "/movies/test.mkv", 1_000_000).await;
+        let lib = seed_library(&db.handle, "Movies", LibraryType::Movie).await;
+        let item = seed_item(&db.handle, lib.id.clone(), "/movies/test.mkv", 1_000_000).await;
         seed_metadata(&db.pool, item.id, "Inception", Some(2010)).await;
 
         let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
@@ -925,8 +926,8 @@ mod tests {
     async fn item_response_without_metadata_has_null_title() {
         let db = test_db().await;
 
-        let lib = seed_library(&db.pool, "Movies", LibraryType::Movie).await;
-        seed_item(&db.pool, lib.id.clone(), "/movies/no_meta.mkv", 1_000_000).await;
+        let lib = seed_library(&db.handle, "Movies", LibraryType::Movie).await;
+        seed_item(&db.handle, lib.id.clone(), "/movies/no_meta.mkv", 1_000_000).await;
 
         let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
         let user = state
@@ -967,10 +968,10 @@ mod tests {
     async fn library_items_sort_added_orders_newest_first() {
         let db = test_db().await;
 
-        let lib = seed_library(&db.pool, "Movies", LibraryType::Movie).await;
+        let lib = seed_library(&db.handle, "Movies", LibraryType::Movie).await;
         // Insert out of path order; `sort=added` must return newest first.
-        let _a = seed_item(&db.pool, lib.id.clone(), "/movies/zzz.mkv", 100).await;
-        let _b = seed_item(&db.pool, lib.id.clone(), "/movies/aaa.mkv", 100).await;
+        let _a = seed_item(&db.handle, lib.id.clone(), "/movies/zzz.mkv", 100).await;
+        let _b = seed_item(&db.handle, lib.id.clone(), "/movies/aaa.mkv", 100).await;
 
         let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
         let user = state
@@ -1182,7 +1183,7 @@ mod tests {
     #[tokio::test]
     async fn update_library_changes_name_and_type() {
         let db = test_db().await;
-        let created = seed_library(&db.pool, "Movies", LibraryType::Movie).await;
+        let created = seed_library(&db.handle, "Movies", LibraryType::Movie).await;
 
         let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
         let user = state
@@ -1225,6 +1226,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("temp dir");
         // Library with a real path and one item — the path is locked.
         let created = mariner_core::services::LibraryService::new(db.pool.clone())
+            .with_write_actor(db.handle.clone())
             .create(
                 "Movies".into(),
                 LibraryType::Movie,
@@ -1232,7 +1234,13 @@ mod tests {
             )
             .await
             .expect("create library");
-        seed_item(&db.pool, created.library.id.clone(), "/media/item.mkv", 100).await;
+        seed_item(
+            &db.handle,
+            created.library.id.clone(),
+            "/media/item.mkv",
+            100,
+        )
+        .await;
 
         let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
         let user = state
@@ -1272,7 +1280,7 @@ mod tests {
     #[tokio::test]
     async fn delete_library_returns_204_and_removes_it() {
         let db = test_db().await;
-        let lib = seed_library(&db.pool, "Movies", LibraryType::Movie).await;
+        let lib = seed_library(&db.handle, "Movies", LibraryType::Movie).await;
 
         let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
         let user = state

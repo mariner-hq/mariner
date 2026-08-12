@@ -31,9 +31,13 @@ async fn setup() -> TestContext {
 }
 
 /// Helper: insert a library and a media item, returning the media_item_id.
-async fn insert_test_media_item(pool: &SqlitePool, t: i64, suffix: &str) -> ItemId {
+async fn insert_test_media_item(
+    handle: &crate::write_actor::WriteActorHandle,
+    t: i64,
+    suffix: &str,
+) -> ItemId {
     let lib = test_support::seed_library(
-        pool,
+        handle,
         &format!("TestLib_{suffix}"),
         crate::models::LibraryType::Movie,
         "",
@@ -41,7 +45,7 @@ async fn insert_test_media_item(pool: &SqlitePool, t: i64, suffix: &str) -> Item
     .await;
 
     let item = crate::models::media_item::insert(
-        pool,
+        handle,
         &crate::models::NewMediaItem::builder()
             .library_id(lib.id)
             .path(format!("/test/movie_{suffix}.mkv"))
@@ -69,7 +73,7 @@ async fn insert_test_media_item(pool: &SqlitePool, t: i64, suffix: &str) -> Item
 #[tokio::test]
 async fn add_favorite_round_trips() {
     let ctx = setup().await;
-    let media_item_id = insert_test_media_item(&ctx.pool, ctx.t, "roundtrip").await;
+    let media_item_id = insert_test_media_item(&ctx.handle, ctx.t, "roundtrip").await;
 
     let fav = add(
         &ctx.pool,
@@ -106,7 +110,7 @@ async fn add_favorite_round_trips() {
 #[tokio::test]
 async fn add_duplicate_favorite_is_noop() {
     let ctx = setup().await;
-    let media_item_id = insert_test_media_item(&ctx.pool, ctx.t, "dup").await;
+    let media_item_id = insert_test_media_item(&ctx.handle, ctx.t, "dup").await;
 
     let first = add(
         &ctx.pool,
@@ -140,7 +144,7 @@ async fn add_duplicate_favorite_is_noop() {
 #[tokio::test]
 async fn remove_favorite_removes_row() {
     let ctx = setup().await;
-    let media_item_id = insert_test_media_item(&ctx.pool, ctx.t, "remove").await;
+    let media_item_id = insert_test_media_item(&ctx.handle, ctx.t, "remove").await;
 
     add(
         &ctx.pool,
@@ -174,7 +178,7 @@ async fn remove_favorite_removes_row() {
 #[tokio::test]
 async fn remove_favorite_is_idempotent() {
     let ctx = setup().await;
-    let media_item_id = insert_test_media_item(&ctx.pool, ctx.t, "idem").await;
+    let media_item_id = insert_test_media_item(&ctx.handle, ctx.t, "idem").await;
 
     // Removing a pair that was never favorited must not error.
     remove(&ctx.handle, ctx.user_id.clone(), media_item_id.clone())
@@ -201,7 +205,7 @@ async fn remove_favorite_is_idempotent() {
 #[tokio::test]
 async fn is_favorited_false_when_never_added() {
     let ctx = setup().await;
-    let media_item_id = insert_test_media_item(&ctx.pool, ctx.t, "never").await;
+    let media_item_id = insert_test_media_item(&ctx.handle, ctx.t, "never").await;
 
     assert!(!is_favorited(&ctx.pool, ctx.user_id, media_item_id)
         .await
@@ -214,8 +218,8 @@ async fn list_for_user_returns_only_that_users_favorites() {
     let other_user = test_support::seed_user(&ctx.db.handle, "otheruser", false).await;
     let other_user_id = other_user.id;
 
-    let item_a = insert_test_media_item(&ctx.pool, ctx.t, "user_a").await;
-    let item_b = insert_test_media_item(&ctx.pool, ctx.t, "user_b").await;
+    let item_a = insert_test_media_item(&ctx.handle, ctx.t, "user_a").await;
+    let item_b = insert_test_media_item(&ctx.handle, ctx.t, "user_b").await;
 
     // Alice favorites A; Bob favorites B.
     add(&ctx.pool, &ctx.handle, ctx.user_id.clone(), item_a.clone())
@@ -258,8 +262,8 @@ async fn list_for_user_returns_empty_when_none() {
 #[tokio::test]
 async fn list_for_user_orders_newest_first() {
     let ctx = setup().await;
-    let item_a = insert_test_media_item(&ctx.pool, ctx.t, "order_a").await;
-    let item_b = insert_test_media_item(&ctx.pool, ctx.t, "order_b").await;
+    let item_a = insert_test_media_item(&ctx.handle, ctx.t, "order_a").await;
+    let item_b = insert_test_media_item(&ctx.handle, ctx.t, "order_b").await;
 
     add(&ctx.pool, &ctx.handle, ctx.user_id.clone(), item_a.clone())
         .await
@@ -291,7 +295,7 @@ async fn list_for_user_orders_newest_first() {
 #[tokio::test]
 async fn deleting_user_cascades_favorite_rows() {
     let ctx = setup().await;
-    let media_item_id = insert_test_media_item(&ctx.pool, ctx.t, "user_cascade").await;
+    let media_item_id = insert_test_media_item(&ctx.handle, ctx.t, "user_cascade").await;
 
     add(
         &ctx.pool,
@@ -328,7 +332,7 @@ async fn deleting_user_cascades_favorite_rows() {
 #[tokio::test]
 async fn deleting_media_item_cascades_favorite_rows() {
     let ctx = setup().await;
-    let media_item_id = insert_test_media_item(&ctx.pool, ctx.t, "item_cascade").await;
+    let media_item_id = insert_test_media_item(&ctx.handle, ctx.t, "item_cascade").await;
 
     add(
         &ctx.pool,
@@ -340,7 +344,7 @@ async fn deleting_media_item_cascades_favorite_rows() {
     .expect("add");
 
     // Deleting the media item must remove the favorite row without erroring.
-    crate::models::media_item::delete(&ctx.pool, media_item_id.clone())
+    crate::models::media_item::delete(&ctx.handle, media_item_id.clone())
         .await
         .expect("delete media item");
 
@@ -371,7 +375,7 @@ async fn deleting_media_item_cascades_favorite_rows() {
 #[tokio::test]
 async fn add_favorite_for_nonexistent_user_rejected() {
     let ctx = setup().await;
-    let media_item_id = insert_test_media_item(&ctx.pool, ctx.t, "bad_user").await;
+    let media_item_id = insert_test_media_item(&ctx.handle, ctx.t, "bad_user").await;
 
     let err = add(&ctx.pool, &ctx.handle, UserId::new(), media_item_id)
         .await

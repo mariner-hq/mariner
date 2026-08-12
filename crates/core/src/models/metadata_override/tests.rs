@@ -1,5 +1,5 @@
 use crate::models::error::ModelError;
-use sqlx::SqlitePool;
+use crate::write_actor::WriteActorHandle;
 
 use super::*;
 use crate::domain::ItemId;
@@ -8,12 +8,12 @@ use crate::test_support;
 
 /// Helper: create a library + media item so we have a valid
 /// `media_item_id` to use in override tests.
-async fn seed_media_item(pool: &SqlitePool) -> ItemId {
-    let lib = test_support::seed_library(pool, "Test Library", LibraryType::Movie, "").await;
+async fn seed_media_item(handle: &WriteActorHandle) -> ItemId {
+    let lib = test_support::seed_library(handle, "Test Library", LibraryType::Movie, "").await;
     let t = lib.created_at;
 
     let item = media_item::insert(
-        pool,
+        handle,
         &NewMediaItem::builder()
             .library_id(lib.id)
             .path("/test/media.mkv".to_owned())
@@ -40,7 +40,7 @@ async fn seed_media_item(pool: &SqlitePool) -> ItemId {
 async fn insert_and_find_override_by_media_item_id() {
     let db = test_support::test_db().await;
     let pool = db.pool.clone();
-    let media_item_id = seed_media_item(&pool).await;
+    let media_item_id = seed_media_item(&db.handle).await;
     let t = test_support::now_secs();
 
     let ov = insert(
@@ -70,8 +70,7 @@ async fn insert_and_find_override_by_media_item_id() {
 #[tokio::test]
 async fn duplicate_field_name_rejected() {
     let db = test_support::test_db().await;
-    let pool = db.pool.clone();
-    let media_item_id = seed_media_item(&pool).await;
+    let media_item_id = seed_media_item(&db.handle).await;
     let t = test_support::now_secs();
 
     insert(
@@ -110,8 +109,9 @@ async fn duplicate_field_name_rejected() {
 
 #[tokio::test]
 async fn find_by_media_item_id_returns_empty_when_no_overrides() {
-    let pool = test_support::test_pool().await;
-    let media_item_id = seed_media_item(&pool).await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
+    let media_item_id = seed_media_item(&db.handle).await;
 
     let all = find_by_media_item_id(&pool, media_item_id)
         .await
@@ -126,7 +126,7 @@ async fn find_by_media_item_id_returns_empty_when_no_overrides() {
 async fn find_override_by_media_item_id_and_field_happy() {
     let db = test_support::test_db().await;
     let pool = db.pool.clone();
-    let media_item_id = seed_media_item(&pool).await;
+    let media_item_id = seed_media_item(&db.handle).await;
     let t = test_support::now_secs();
 
     insert(
@@ -152,8 +152,9 @@ async fn find_override_by_media_item_id_and_field_happy() {
 
 #[tokio::test]
 async fn find_override_by_media_item_id_and_field_nonexistent() {
-    let pool = test_support::test_pool().await;
-    let media_item_id = seed_media_item(&pool).await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
+    let media_item_id = seed_media_item(&db.handle).await;
 
     let err = find_by_media_item_id_and_field(&pool, media_item_id, "nonexistent")
         .await
@@ -171,7 +172,7 @@ async fn find_override_by_media_item_id_and_field_nonexistent() {
 async fn update_override_happy() {
     let db = test_support::test_db().await;
     let pool = db.pool.clone();
-    let media_item_id = seed_media_item(&pool).await;
+    let media_item_id = seed_media_item(&db.handle).await;
     let t = test_support::now_secs();
 
     insert(
@@ -214,7 +215,7 @@ async fn update_override_happy() {
 async fn update_override_nonexistent() {
     let db = test_support::test_db().await;
     let pool = db.pool.clone();
-    let media_item_id = seed_media_item(&pool).await;
+    let media_item_id = seed_media_item(&db.handle).await;
 
     let err = update(
         &db.handle,
@@ -240,7 +241,7 @@ async fn update_override_nonexistent() {
 async fn delete_override_happy() {
     let db = test_support::test_db().await;
     let pool = db.pool.clone();
-    let media_item_id = seed_media_item(&pool).await;
+    let media_item_id = seed_media_item(&db.handle).await;
     let t = test_support::now_secs();
 
     insert(
@@ -270,8 +271,7 @@ async fn delete_override_happy() {
 #[tokio::test]
 async fn delete_override_nonexistent() {
     let db = test_support::test_db().await;
-    let pool = db.pool.clone();
-    let media_item_id = seed_media_item(&pool).await;
+    let media_item_id = seed_media_item(&db.handle).await;
 
     // Idempotent — deleting a nonexistent override should succeed.
     delete(&db.handle, media_item_id, "nonexistent")
@@ -284,9 +284,10 @@ async fn delete_override_nonexistent() {
 /// Helper: insert a library + media item + media_metadata row.
 /// Returns (media_item_id, media_metadata).
 async fn seed_media_item_with_metadata(
+    handle: &WriteActorHandle,
     pool: &sqlx::SqlitePool,
 ) -> (ItemId, media_metadata::MediaMetadata) {
-    let media_item_id = seed_media_item(pool).await;
+    let media_item_id = seed_media_item(handle).await;
     let t = test_support::now_secs();
 
     let meta = media_metadata::insert(
@@ -321,7 +322,7 @@ async fn seed_media_item_with_metadata(
 async fn apply_override_inserts_new_override() {
     let db = test_support::test_db().await;
     let pool = db.pool.clone();
-    let media_item_id = seed_media_item(&pool).await;
+    let media_item_id = seed_media_item(&db.handle).await;
 
     let ov = apply_override(
         &db.handle,
@@ -348,7 +349,7 @@ async fn apply_override_inserts_new_override() {
 async fn apply_override_updates_existing_override() {
     let db = test_support::test_db().await;
     let pool = db.pool.clone();
-    let media_item_id = seed_media_item(&pool).await;
+    let media_item_id = seed_media_item(&db.handle).await;
     let t = test_support::now_secs();
 
     // Insert initial override.
@@ -388,7 +389,7 @@ async fn apply_override_updates_existing_override() {
 async fn apply_override_rejects_invalid_field_name() {
     let db = test_support::test_db().await;
     let pool = db.pool.clone();
-    let media_item_id = seed_media_item(&pool).await;
+    let media_item_id = seed_media_item(&db.handle).await;
 
     let err = apply_override(
         &db.handle,
@@ -414,7 +415,7 @@ async fn apply_override_rejects_invalid_field_name() {
 async fn clear_override_removes_override_and_reverts_to_provider_value() {
     let db = test_support::test_db().await;
     let pool = db.pool.clone();
-    let (media_item_id, _) = seed_media_item_with_metadata(&pool).await;
+    let (media_item_id, _) = seed_media_item_with_metadata(&db.handle, &pool).await;
     let t = test_support::now_secs();
 
     // Insert an override.
@@ -455,8 +456,7 @@ async fn clear_override_removes_override_and_reverts_to_provider_value() {
 #[tokio::test]
 async fn clear_override_is_idempotent() {
     let db = test_support::test_db().await;
-    let pool = db.pool.clone();
-    let media_item_id = seed_media_item(&pool).await;
+    let media_item_id = seed_media_item(&db.handle).await;
 
     // Clearing a nonexistent override should succeed.
     clear_override(&db.handle, media_item_id, "title")
@@ -467,8 +467,7 @@ async fn clear_override_is_idempotent() {
 #[tokio::test]
 async fn clear_override_rejects_invalid_field_name() {
     let db = test_support::test_db().await;
-    let pool = db.pool.clone();
-    let media_item_id = seed_media_item(&pool).await;
+    let media_item_id = seed_media_item(&db.handle).await;
 
     let err = clear_override(&db.handle, media_item_id, "nonexistent_field")
         .await
@@ -486,7 +485,7 @@ async fn clear_override_rejects_invalid_field_name() {
 async fn apply_override_changes_effective_value() {
     let db = test_support::test_db().await;
     let pool = db.pool.clone();
-    let (media_item_id, _) = seed_media_item_with_metadata(&pool).await;
+    let (media_item_id, _) = seed_media_item_with_metadata(&db.handle, &pool).await;
 
     // Override the title.
     apply_override(
@@ -532,8 +531,9 @@ async fn apply_override_changes_effective_value() {
 
 #[tokio::test]
 async fn effective_metadata_with_no_overrides_equals_provider_data() {
-    let pool = test_support::test_pool().await;
-    let (media_item_id, meta) = seed_media_item_with_metadata(&pool).await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
+    let (media_item_id, meta) = seed_media_item_with_metadata(&db.handle, &pool).await;
 
     let effective = effective_metadata(&pool, media_item_id)
         .await
@@ -588,7 +588,7 @@ async fn effective_metadata_with_no_overrides_equals_provider_data() {
 async fn clear_override_reverts_to_provider_value() {
     let db = test_support::test_db().await;
     let pool = db.pool.clone();
-    let (media_item_id, meta) = seed_media_item_with_metadata(&pool).await;
+    let (media_item_id, meta) = seed_media_item_with_metadata(&db.handle, &pool).await;
 
     // Override the title.
     apply_override(
@@ -635,8 +635,9 @@ async fn clear_override_reverts_to_provider_value() {
 
 #[tokio::test]
 async fn effective_metadata_returns_none_when_no_metadata_row() {
-    let pool = test_support::test_pool().await;
-    let media_item_id = seed_media_item(&pool).await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
+    let media_item_id = seed_media_item(&db.handle).await;
 
     // No media_metadata row exists — just a media item.
     let result = effective_metadata(&pool, media_item_id)
@@ -650,7 +651,7 @@ async fn effective_metadata_returns_none_when_no_metadata_row() {
 async fn effective_metadata_layers_only_specified_fields() {
     let db = test_support::test_db().await;
     let pool = db.pool.clone();
-    let (media_item_id, meta) = seed_media_item_with_metadata(&pool).await;
+    let (media_item_id, meta) = seed_media_item_with_metadata(&db.handle, &pool).await;
 
     // Override only title and poster_url — leave year, runtime, overview alone.
     apply_override(
@@ -712,7 +713,7 @@ async fn effective_metadata_layers_only_specified_fields() {
 async fn invalid_field_name_is_rejected() {
     let db = test_support::test_db().await;
     let pool = db.pool.clone();
-    let media_item_id = seed_media_item(&pool).await;
+    let media_item_id = seed_media_item(&db.handle).await;
 
     let err = apply_override(
         &db.handle,
@@ -736,7 +737,7 @@ async fn invalid_field_name_is_rejected() {
 async fn all_override_fields_are_accepted_and_survive_roundtrip() {
     let db = test_support::test_db().await;
     let pool = db.pool.clone();
-    let (media_item_id, _) = seed_media_item_with_metadata(&pool).await;
+    let (media_item_id, _) = seed_media_item_with_metadata(&db.handle, &pool).await;
 
     // Apply every override field with a type-appropriate value.
     let values: &[(&str, &str)] = &[
@@ -813,7 +814,7 @@ async fn all_override_fields_are_accepted_and_survive_roundtrip() {
 async fn apply_override_rejects_non_numeric_year() {
     let db = test_support::test_db().await;
     let pool = db.pool.clone();
-    let media_item_id = seed_media_item(&pool).await;
+    let media_item_id = seed_media_item(&db.handle).await;
 
     let err = apply_override(
         &db.handle,
@@ -850,7 +851,7 @@ async fn apply_override_rejects_non_numeric_year() {
 async fn apply_override_rejects_non_numeric_runtime() {
     let db = test_support::test_db().await;
     let pool = db.pool.clone();
-    let media_item_id = seed_media_item(&pool).await;
+    let media_item_id = seed_media_item(&db.handle).await;
 
     let err = apply_override(
         &db.handle,
@@ -887,7 +888,7 @@ async fn apply_override_rejects_non_numeric_runtime() {
 async fn apply_override_rejects_empty_value() {
     let db = test_support::test_db().await;
     let pool = db.pool.clone();
-    let media_item_id = seed_media_item(&pool).await;
+    let media_item_id = seed_media_item(&db.handle).await;
 
     let err = apply_override(
         &db.handle,
@@ -920,7 +921,7 @@ async fn apply_override_rejects_empty_value() {
 async fn apply_override_accepts_valid_numeric_values() {
     let db = test_support::test_db().await;
     let pool = db.pool.clone();
-    let media_item_id = seed_media_item(&pool).await;
+    let media_item_id = seed_media_item(&db.handle).await;
 
     // Valid numeric strings should be accepted.
     apply_override(

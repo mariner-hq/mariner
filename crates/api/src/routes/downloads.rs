@@ -290,7 +290,7 @@ mod tests {
     use mariner_core::models::download::{self, NewDownload};
     use mariner_core::models::library::LibraryType;
     use mariner_core::test_support::{now_secs, test_db};
-    use sqlx::SqlitePool;
+    use mariner_core::write_actor::WriteActorHandle;
     use tower::util::ServiceExt;
 
     async fn body_json(response: axum::response::Response) -> serde_json::Value {
@@ -298,20 +298,23 @@ mod tests {
         serde_json::from_slice(&bytes).unwrap()
     }
 
-    async fn seed_item(pool: &SqlitePool, name: &str) -> (mariner_core::ItemId, tempfile::TempDir) {
+    async fn seed_item(
+        handle: &WriteActorHandle,
+        name: &str,
+    ) -> (mariner_core::ItemId, tempfile::TempDir) {
         let dir = tempfile::tempdir().expect("tempdir for test media file");
         let file_path = dir.path().join(format!("{name}.mkv"));
         std::fs::write(&file_path, b"fake media content").expect("write test file");
 
         let lib = mariner_core::test_support::seed_library(
-            pool,
+            handle,
             &format!("test_lib_dl_{name}"),
             LibraryType::Movie,
             "",
         )
         .await;
         let item = mariner_core::test_support::seed_media_item(
-            pool,
+            handle,
             &lib.id,
             &file_path.to_string_lossy(),
         )
@@ -397,7 +400,7 @@ mod tests {
     #[tokio::test]
     async fn serve_download_returns_file_with_attachment_header() {
         let db = test_db().await;
-        let (item_id, _item_dir) = seed_item(&db.pool, "test_movie").await;
+        let (item_id, _item_dir) = seed_item(&db.handle, "test_movie").await;
         let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
         let user = state
             .user_service
@@ -469,7 +472,7 @@ mod tests {
     #[tokio::test]
     async fn serve_download_wrong_user_returns_404() {
         let db = test_db().await;
-        let (item_id, _item_dir) = seed_item(&db.pool, "owned_movie").await;
+        let (item_id, _item_dir) = seed_item(&db.handle, "owned_movie").await;
 
         let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
         let owner = state
@@ -514,7 +517,7 @@ mod tests {
     #[tokio::test]
     async fn delete_download_returns_204_and_then_404() {
         let db = test_db().await;
-        let (item_id, _item_dir) = seed_item(&db.pool, "deletable").await;
+        let (item_id, _item_dir) = seed_item(&db.handle, "deletable").await;
         let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
         let user = state
             .user_service
@@ -563,7 +566,7 @@ mod tests {
     #[tokio::test]
     async fn list_downloads_with_device_filter() {
         let db = test_db().await;
-        let (item_id, _item_dir) = seed_item(&db.pool, "listable").await;
+        let (item_id, _item_dir) = seed_item(&db.handle, "listable").await;
         let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
         let user = state
             .user_service
@@ -602,7 +605,7 @@ mod tests {
     #[tokio::test]
     async fn list_downloads_without_device_returns_all() {
         let db = test_db().await;
-        let (item_id, _item_dir) = seed_item(&db.pool, "multi_device").await;
+        let (item_id, _item_dir) = seed_item(&db.handle, "multi_device").await;
         let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
         let user = state
             .user_service

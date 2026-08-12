@@ -20,6 +20,7 @@ use crate::events::{EventBus, LibraryScanned, ScanWalkProgress};
 use crate::filename_parser;
 use crate::models::{tv_season, tv_show, Library, LibraryType, NewMediaItem, ScanPreload};
 use crate::scanner::walker;
+use crate::write_actor::WriteActorHandle;
 use sqlx::SqlitePool;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -132,6 +133,7 @@ async fn preload_scan_data(
 #[derive(Clone)]
 pub struct ScannerService {
     pool: SqlitePool,
+    write_actor: Option<WriteActorHandle>,
     events: EventBus,
 }
 
@@ -144,16 +146,29 @@ impl ScannerService {
     /// scans where no subscribers exist. For the HTTP server, use
     /// [`with_event_bus`](Self::with_event_bus) to share the bus
     /// registered in `AppState`.
+    ///
+    /// Call [`Self::with_write_actor`] before running a scan.
     pub fn new(pool: SqlitePool) -> Self {
         Self {
             pool,
+            write_actor: None,
             events: EventBus::new(),
         }
     }
 
     /// Create a scanner that publishes domain events to the given bus.
     pub fn with_event_bus(pool: SqlitePool, events: EventBus) -> Self {
-        Self { pool, events }
+        Self {
+            pool,
+            write_actor: None,
+            events,
+        }
+    }
+
+    /// Attach a WriteActor handle — all writes route through the actor.
+    pub fn with_write_actor(mut self, handle: WriteActorHandle) -> Self {
+        self.write_actor = Some(handle);
+        self
     }
 
     /// Parse TV filenames from scanned files and scaffold `tv_shows` and
@@ -434,9 +449,14 @@ impl ScannerService {
             }
         }
 
-        // Execute batch operations (each manages its own transaction).
+        // Execute batch operations through the WriteActor (each is a single
+        // WriteCommand — no direct pool writes).
+        let wa = self
+            .write_actor
+            .as_ref()
+            .expect("write_actor not set — call with_write_actor() before running a scan");
 
-        let inserted = crate::models::media_item::insert_batch(&self.pool, &to_insert)
+        let inserted = crate::models::media_item::insert_batch(wa, &to_insert)
             .await
             .map_err(|e| ScanError::DatabaseError(e.to_string()))?;
         report.files_inserted = inserted as usize;
@@ -445,12 +465,12 @@ impl ScannerService {
         // (should be zero under normal operation, but INSERT OR IGNORE handles races).
         report.files_skipped += to_insert.len() - (inserted as usize);
 
-        crate::models::media_item::update_size_mtime_batch(&self.pool, &to_update)
+        crate::models::media_item::update_size_mtime_batch(wa, &to_update)
             .await
             .map_err(|e| ScanError::DatabaseError(e.to_string()))?;
         report.files_updated = to_update.len();
 
-        crate::models::media_item::clear_missing_batch(&self.pool, &reappeared_ids)
+        crate::models::media_item::clear_missing_batch(wa, &reappeared_ids)
             .await
             .map_err(|e| ScanError::DatabaseError(e.to_string()))?;
         report.files_reappeared = reappeared_ids.len();
@@ -463,7 +483,7 @@ impl ScannerService {
             }
         }
 
-        crate::models::media_item::mark_missing_batch(&self.pool, &missing_ids, now)
+        crate::models::media_item::mark_missing_batch(wa, &missing_ids, now)
             .await
             .map_err(|e| ScanError::DatabaseError(e.to_string()))?;
         report.files_marked_missing = missing_ids.len();
@@ -497,8 +517,12 @@ mod tests {
     use tempfile::TempDir;
 
     /// Helper: create a library in the DB and return it.
-    async fn create_library(pool: &SqlitePool, name: &str, r#type: LibraryType) -> Library {
-        test_support::seed_library(pool, name, r#type, "").await
+    async fn create_library(
+        handle: &crate::write_actor::WriteActorHandle,
+        name: &str,
+        r#type: LibraryType,
+    ) -> Library {
+        test_support::seed_library(handle, name, r#type, "").await
     }
 
     /// Helper: create a file at `path` with some content.
@@ -546,8 +570,9 @@ mod tests {
 
     #[tokio::test]
     async fn scan_publishes_library_scanned_event() {
-        let pool = test_support::test_pool().await;
-        let lib = create_library(&pool, "Movies", LibraryType::Movie).await;
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let lib = create_library(&db.handle, "Movies", LibraryType::Movie).await;
         let dir = TempDir::new().expect("temp dir");
         touch(&dir.path().join("movie.mkv"));
 
@@ -558,6 +583,7 @@ mod tests {
         });
 
         let report = ScannerService::with_event_bus(pool.clone(), bus)
+            .with_write_actor(db.handle.clone())
             .scan_library(&lib, dir.path())
             .await
             .expect("scan");
@@ -577,8 +603,9 @@ mod tests {
 
     #[tokio::test]
     async fn only_matching_extensions_are_inserted() {
-        let pool = test_support::test_pool().await;
-        let lib = create_library(&pool, "Movies", LibraryType::Movie).await;
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let lib = create_library(&db.handle, "Movies", LibraryType::Movie).await;
         let dir = TempDir::new().expect("create temp dir");
 
         // Matching extensions.
@@ -591,6 +618,7 @@ mod tests {
         touch(&dir.path().join("README"));
 
         let report = ScannerService::new(pool.clone())
+            .with_write_actor(db.handle.clone())
             .scan_library(&lib, dir.path())
             .await
             .expect("scan should succeed");
@@ -606,8 +634,9 @@ mod tests {
 
     #[tokio::test]
     async fn music_library_only_inserts_audio_extensions() {
-        let pool = test_support::test_pool().await;
-        let lib = create_library(&pool, "Music", LibraryType::Music).await;
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let lib = create_library(&db.handle, "Music", LibraryType::Music).await;
         let dir = TempDir::new().expect("create temp dir");
 
         touch(&dir.path().join("track.mp3"));
@@ -616,6 +645,7 @@ mod tests {
         touch(&dir.path().join("doc.pdf")); // Should be ignored.
 
         let report = ScannerService::new(pool.clone())
+            .with_write_actor(db.handle.clone())
             .scan_library(&lib, dir.path())
             .await
             .expect("scan should succeed");
@@ -627,14 +657,16 @@ mod tests {
 
     #[tokio::test]
     async fn other_library_inserts_nothing() {
-        let pool = test_support::test_pool().await;
-        let lib = create_library(&pool, "Other", LibraryType::Other).await;
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let lib = create_library(&db.handle, "Other", LibraryType::Other).await;
         let dir = TempDir::new().expect("create temp dir");
 
         touch(&dir.path().join("anything.mp4"));
         touch(&dir.path().join("data.bin"));
 
         let report = ScannerService::new(pool.clone())
+            .with_write_actor(db.handle.clone())
             .scan_library(&lib, dir.path())
             .await
             .expect("scan should succeed");
@@ -650,8 +682,9 @@ mod tests {
 
     #[tokio::test]
     async fn hidden_files_and_directories_are_skipped() {
-        let pool = test_support::test_pool().await;
-        let lib = create_library(&pool, "Movies", LibraryType::Movie).await;
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let lib = create_library(&db.handle, "Movies", LibraryType::Movie).await;
         let dir = TempDir::new().expect("create temp dir");
 
         // Visible file.
@@ -664,6 +697,7 @@ mod tests {
         touch(&hidden_dir.join("inside.mkv"));
 
         let report = ScannerService::new(pool.clone())
+            .with_write_actor(db.handle.clone())
             .scan_library(&lib, dir.path())
             .await
             .expect("scan should succeed");
@@ -679,8 +713,9 @@ mod tests {
 
     #[tokio::test]
     async fn second_scan_does_not_insert_duplicates() {
-        let pool = test_support::test_pool().await;
-        let lib = create_library(&pool, "Movies", LibraryType::Movie).await;
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let lib = create_library(&db.handle, "Movies", LibraryType::Movie).await;
         let dir = TempDir::new().expect("create temp dir");
 
         touch(&dir.path().join("movie.mp4"));
@@ -688,6 +723,7 @@ mod tests {
 
         // First scan — inserts both files.
         let report1 = ScannerService::new(pool.clone())
+            .with_write_actor(db.handle.clone())
             .scan_library(&lib, dir.path())
             .await
             .expect("first scan");
@@ -696,6 +732,7 @@ mod tests {
 
         // Second scan — both should be skipped (unchanged).
         let report2 = ScannerService::new(pool.clone())
+            .with_write_actor(db.handle.clone())
             .scan_library(&lib, dir.path())
             .await
             .expect("second scan");
@@ -714,8 +751,9 @@ mod tests {
 
     #[tokio::test]
     async fn unchanged_file_produces_no_update() {
-        let pool = test_support::test_pool().await;
-        let lib = create_library(&pool, "Movies", LibraryType::Movie).await;
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let lib = create_library(&db.handle, "Movies", LibraryType::Movie).await;
         let dir = TempDir::new().expect("create temp dir");
 
         let movie_path = dir.path().join("movie.mp4");
@@ -723,6 +761,7 @@ mod tests {
 
         // First scan inserts.
         let report1 = ScannerService::new(pool.clone())
+            .with_write_actor(db.handle.clone())
             .scan_library(&lib, dir.path())
             .await
             .expect("first scan");
@@ -743,6 +782,7 @@ mod tests {
 
         // Second scan — file unchanged.
         let report2 = ScannerService::new(pool.clone())
+            .with_write_actor(db.handle.clone())
             .scan_library(&lib, dir.path())
             .await
             .expect("second scan");
@@ -771,8 +811,9 @@ mod tests {
 
     #[tokio::test]
     async fn changed_file_updates_size_mtime_without_touching_metadata() {
-        let pool = test_support::test_pool().await;
-        let lib = create_library(&pool, "Movies", LibraryType::Movie).await;
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let lib = create_library(&db.handle, "Movies", LibraryType::Movie).await;
         let dir = TempDir::new().expect("create temp dir");
 
         let movie_path = dir.path().join("movie.mp4");
@@ -780,6 +821,7 @@ mod tests {
 
         // First scan inserts.
         let report1 = ScannerService::new(pool.clone())
+            .with_write_actor(db.handle.clone())
             .scan_library(&lib, dir.path())
             .await
             .expect("first scan");
@@ -827,6 +869,7 @@ mod tests {
 
         // Second scan — should detect change.
         let report2 = ScannerService::new(pool.clone())
+            .with_write_actor(db.handle.clone())
             .scan_library(&lib, dir.path())
             .await
             .expect("second scan");
@@ -872,8 +915,9 @@ mod tests {
 
     #[tokio::test]
     async fn unreadable_directory_does_not_abort_scan() {
-        let pool = test_support::test_pool().await;
-        let lib = create_library(&pool, "Movies", LibraryType::Movie).await;
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let lib = create_library(&db.handle, "Movies", LibraryType::Movie).await;
         let dir = TempDir::new().expect("create temp dir");
 
         // Create a readable subdirectory with a file.
@@ -891,6 +935,7 @@ mod tests {
         fs::set_permissions(&bad_dir, perms).expect("set permissions");
 
         let report = ScannerService::new(pool.clone())
+            .with_write_actor(db.handle.clone())
             .scan_library(&lib, dir.path())
             .await
             .expect("scan should complete despite unreadable dir");
@@ -916,19 +961,22 @@ mod tests {
 
     #[tokio::test]
     async fn two_libraries_do_not_cross_contaminate() {
-        let pool = test_support::test_pool().await;
-        let lib_a = create_library(&pool, "Movies A", LibraryType::Movie).await;
-        let lib_b = create_library(&pool, "Movies B", LibraryType::Movie).await;
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let lib_a = create_library(&db.handle, "Movies A", LibraryType::Movie).await;
+        let lib_b = create_library(&db.handle, "Movies B", LibraryType::Movie).await;
         let dir = TempDir::new().expect("create temp dir");
 
         touch(&dir.path().join("shared.mkv"));
 
         // Both libraries scan the same directory.
         let report_a = ScannerService::new(pool.clone())
+            .with_write_actor(db.handle.clone())
             .scan_library(&lib_a, dir.path())
             .await
             .expect("scan A");
         let report_b = ScannerService::new(pool.clone())
+            .with_write_actor(db.handle.clone())
             .scan_library(&lib_b, dir.path())
             .await
             .expect("scan B");
@@ -958,8 +1006,9 @@ mod tests {
 
     #[tokio::test]
     async fn removed_file_gets_missing_since_without_deleting_or_touching_metadata() {
-        let pool = test_support::test_pool().await;
-        let lib = create_library(&pool, "Movies", LibraryType::Movie).await;
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let lib = create_library(&db.handle, "Movies", LibraryType::Movie).await;
         let dir = TempDir::new().expect("create temp dir");
 
         let movie_path = dir.path().join("movie.mp4");
@@ -967,6 +1016,7 @@ mod tests {
 
         // First scan inserts.
         ScannerService::new(pool.clone())
+            .with_write_actor(db.handle.clone())
             .scan_library(&lib, dir.path())
             .await
             .expect("first scan");
@@ -1008,6 +1058,7 @@ mod tests {
 
         // Second scan — should mark as missing.
         let report2 = ScannerService::new(pool.clone())
+            .with_write_actor(db.handle.clone())
             .scan_library(&lib, dir.path())
             .await
             .expect("second scan");
@@ -1041,8 +1092,9 @@ mod tests {
 
     #[tokio::test]
     async fn reappeared_file_clears_missing_since() {
-        let pool = test_support::test_pool().await;
-        let lib = create_library(&pool, "Movies", LibraryType::Movie).await;
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let lib = create_library(&db.handle, "Movies", LibraryType::Movie).await;
         let dir = TempDir::new().expect("create temp dir");
 
         let movie_path = dir.path().join("movie.mp4");
@@ -1050,6 +1102,7 @@ mod tests {
 
         // First scan inserts.
         ScannerService::new(pool.clone())
+            .with_write_actor(db.handle.clone())
             .scan_library(&lib, dir.path())
             .await
             .expect("first scan");
@@ -1059,6 +1112,7 @@ mod tests {
 
         // Second scan — marks as missing.
         let report2 = ScannerService::new(pool.clone())
+            .with_write_actor(db.handle.clone())
             .scan_library(&lib, dir.path())
             .await
             .expect("second scan");
@@ -1071,6 +1125,7 @@ mod tests {
 
         // Third scan — should reappear.
         let report3 = ScannerService::new(pool.clone())
+            .with_write_actor(db.handle.clone())
             .scan_library(&lib, dir.path())
             .await
             .expect("third scan");
@@ -1097,10 +1152,12 @@ mod tests {
 
     #[tokio::test]
     async fn nonexistent_root_path_returns_error() {
-        let pool = test_support::test_pool().await;
-        let lib = create_library(&pool, "Movies", LibraryType::Movie).await;
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let lib = create_library(&db.handle, "Movies", LibraryType::Movie).await;
 
         let err = ScannerService::new(pool.clone())
+            .with_write_actor(db.handle.clone())
             .scan_library(&lib, Path::new("/this/path/does/not/exist"))
             .await
             .expect_err("should fail");
@@ -1117,13 +1174,15 @@ mod tests {
 
     #[tokio::test]
     async fn root_path_is_file_returns_error() {
-        let pool = test_support::test_pool().await;
-        let lib = create_library(&pool, "Movies", LibraryType::Movie).await;
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let lib = create_library(&db.handle, "Movies", LibraryType::Movie).await;
         let dir = TempDir::new().expect("create temp dir");
         let file_path = dir.path().join("not_a_dir.mkv");
         touch(&file_path);
 
         let err = ScannerService::new(pool.clone())
+            .with_write_actor(db.handle.clone())
             .scan_library(&lib, &file_path)
             .await
             .expect_err("should fail");
@@ -1140,8 +1199,9 @@ mod tests {
 
     #[tokio::test]
     async fn symlink_loop_does_not_infinite_loop() {
-        let pool = test_support::test_pool().await;
-        let lib = create_library(&pool, "Movies", LibraryType::Movie).await;
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let lib = create_library(&db.handle, "Movies", LibraryType::Movie).await;
         let dir = TempDir::new().expect("create temp dir");
 
         let a = dir.path().join("a");
@@ -1156,6 +1216,7 @@ mod tests {
         symlink(&a, b.join("link_to_a")).expect("symlink b -> a");
 
         let report = ScannerService::new(pool.clone())
+            .with_write_actor(db.handle.clone())
             .scan_library(&lib, dir.path())
             .await
             .expect("scan should not loop");
@@ -1173,8 +1234,9 @@ mod tests {
     /// a NAS mount or secondary drive into a library folder.
     #[tokio::test]
     async fn symlink_to_directory_is_traversed() {
-        let pool = test_support::test_pool().await;
-        let lib = create_library(&pool, "Movies", LibraryType::Movie).await;
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let lib = create_library(&db.handle, "Movies", LibraryType::Movie).await;
         let dir = TempDir::new().expect("create temp dir");
 
         // Actual content lives outside the library root.
@@ -1186,6 +1248,7 @@ mod tests {
         symlink(real_dir.path(), &link_name).expect("symlink to real dir");
 
         let report = ScannerService::new(pool.clone())
+            .with_write_actor(db.handle.clone())
             .scan_library(&lib, dir.path())
             .await
             .expect("scan should succeed");
@@ -1204,8 +1267,9 @@ mod tests {
 
     #[tokio::test]
     async fn tv_scan_scaffolds_show_and_season() {
-        let pool = test_support::test_pool().await;
-        let lib = create_library(&pool, "TV", LibraryType::Tv).await;
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let lib = create_library(&db.handle, "TV", LibraryType::Tv).await;
         let dir = TempDir::new().expect("create temp dir");
 
         // Create a realistic TV structure: /tv/Vikings/s01/E01.mkv
@@ -1215,6 +1279,7 @@ mod tests {
         touch(&season_dir.join("E01.mkv"));
 
         let report = ScannerService::new(pool.clone())
+            .with_write_actor(db.handle.clone())
             .scan_library(&lib, dir.path())
             .await
             .expect("scan should succeed");
@@ -1254,8 +1319,9 @@ mod tests {
 
     #[tokio::test]
     async fn tv_scan_deduplicates_show_across_seasons() {
-        let pool = test_support::test_pool().await;
-        let lib = create_library(&pool, "TV", LibraryType::Tv).await;
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let lib = create_library(&db.handle, "TV", LibraryType::Tv).await;
         let dir = TempDir::new().expect("create temp dir");
 
         // Two seasons of the same show.
@@ -1266,6 +1332,7 @@ mod tests {
         touch(&show_dir.join("s02").join("E01.mkv"));
 
         let report = ScannerService::new(pool.clone())
+            .with_write_actor(db.handle.clone())
             .scan_library(&lib, dir.path())
             .await
             .expect("scan should succeed");
@@ -1292,8 +1359,9 @@ mod tests {
 
     #[tokio::test]
     async fn library_items_sort_by_title() {
-        let pool = test_support::test_pool().await;
-        let lib = create_library(&pool, "Movies", LibraryType::Movie).await;
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let lib = create_library(&db.handle, "Movies", LibraryType::Movie).await;
         let dir = TempDir::new().expect("create temp dir");
 
         // Create files that will get metadata titles in reverse order.
@@ -1303,6 +1371,7 @@ mod tests {
 
         // Scan to create items.
         let report = ScannerService::new(pool.clone())
+            .with_write_actor(db.handle.clone())
             .scan_library(&lib, dir.path())
             .await
             .expect("scan");
@@ -1376,8 +1445,9 @@ mod tests {
 
     #[tokio::test]
     async fn library_items_sort_by_year() {
-        let pool = test_support::test_pool().await;
-        let lib = create_library(&pool, "Movies", LibraryType::Movie).await;
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let lib = create_library(&db.handle, "Movies", LibraryType::Movie).await;
         let dir = TempDir::new().expect("create temp dir");
 
         touch(&dir.path().join("Old (1999).mkv"));
@@ -1385,6 +1455,7 @@ mod tests {
         touch(&dir.path().join("NoYear.mkv"));
 
         let report = ScannerService::new(pool.clone())
+            .with_write_actor(db.handle.clone())
             .scan_library(&lib, dir.path())
             .await
             .expect("scan");

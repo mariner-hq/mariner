@@ -3,7 +3,7 @@ use crate::models::library::{Library, LibraryType};
 use crate::models::media_item::{self, NewMediaItem};
 use crate::test_support;
 use crate::test_support::{now_secs, test_pool};
-use sqlx::SqlitePool;
+use crate::write_actor::WriteActorHandle;
 
 use super::*;
 use crate::models::ModelError;
@@ -12,10 +12,10 @@ fn now() -> i64 {
     now_secs()
 }
 
-async fn insert_test_library(pool: &SqlitePool) -> Library {
+async fn insert_test_library(handle: &WriteActorHandle) -> Library {
     let t = now();
     test_support::seed_library(
-        pool,
+        handle,
         &format!("test_lib_trickplay_{}", t),
         LibraryType::Movie,
         "",
@@ -23,10 +23,10 @@ async fn insert_test_library(pool: &SqlitePool) -> Library {
     .await
 }
 
-async fn insert_test_item(pool: &SqlitePool, library_id: LibraryId, path: &str) -> ItemId {
+async fn insert_test_item(handle: &WriteActorHandle, library_id: LibraryId, path: &str) -> ItemId {
     let t = now();
     media_item::insert(
-        pool,
+        handle,
         &NewMediaItem::builder()
             .library_id(library_id)
             .path(path.to_owned())
@@ -65,14 +65,15 @@ fn sample_result() -> TrickplaySpriteResult {
 
 #[tokio::test]
 async fn store_and_find_trickplay_data() {
-    let pool = test_pool().await;
-    let lib = insert_test_library(&pool).await;
-    let item = insert_test_item(&pool, lib.id, "/v/test.mkv").await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
+    let lib = insert_test_library(&db.handle).await;
+    let item = insert_test_item(&db.handle, lib.id, "/v/test.mkv").await;
 
     let result = sample_result();
     let mtime = 1234567890;
 
-    let stored = repo::store_trickplay_data(&pool, item.clone(), &result, mtime)
+    let stored = repo::store_trickplay_data(&pool, &db.handle, item.clone(), &result, mtime)
         .await
         .expect("store");
     assert_eq!(stored.media_item_id, item);
@@ -108,9 +109,10 @@ async fn find_by_id_returns_not_found_error() {
 
 #[tokio::test]
 async fn re_generation_upserts() {
-    let pool = test_pool().await;
-    let lib = insert_test_library(&pool).await;
-    let item = insert_test_item(&pool, lib.id, "/v/test.mkv").await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
+    let lib = insert_test_library(&db.handle).await;
+    let item = insert_test_item(&db.handle, lib.id, "/v/test.mkv").await;
 
     let first = TrickplaySpriteResult {
         frame_count: 50,
@@ -122,7 +124,7 @@ async fn re_generation_upserts() {
         sprite_path: "v1.jpg".into(),
         manifest_json: r#"[]"#.into(),
     };
-    let stored1 = repo::store_trickplay_data(&pool, item.clone(), &first, 100)
+    let stored1 = repo::store_trickplay_data(&pool, &db.handle, item.clone(), &first, 100)
         .await
         .expect("first store");
     assert_eq!(stored1.frame_count, 50);
@@ -137,7 +139,7 @@ async fn re_generation_upserts() {
         sprite_path: "v2.jpg".into(),
         manifest_json: r#"[{"t":0,"x":0,"y":0}]"#.into(),
     };
-    let stored2 = repo::store_trickplay_data(&pool, item.clone(), &second, 200)
+    let stored2 = repo::store_trickplay_data(&pool, &db.handle, item.clone(), &second, 200)
         .await
         .expect("second store");
 
@@ -156,14 +158,16 @@ async fn re_generation_upserts() {
 
 #[tokio::test]
 async fn store_preserves_source_mtime() {
-    let pool = test_pool().await;
-    let lib = insert_test_library(&pool).await;
-    let item = insert_test_item(&pool, lib.id, "/v/test.mkv").await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
+    let lib = insert_test_library(&db.handle).await;
+    let item = insert_test_item(&db.handle, lib.id, "/v/test.mkv").await;
 
     let mtime = 9876543210i64;
-    let stored = repo::store_trickplay_data(&pool, item.clone(), &sample_result(), mtime)
-        .await
-        .expect("store");
+    let stored =
+        repo::store_trickplay_data(&pool, &db.handle, item.clone(), &sample_result(), mtime)
+            .await
+            .expect("store");
     assert_eq!(stored.source_mtime, mtime);
 }
 
@@ -173,15 +177,16 @@ async fn store_preserves_source_mtime() {
 
 #[tokio::test]
 async fn deleting_media_item_cascades_trickplay_data() {
-    let pool = test_pool().await;
-    let lib = insert_test_library(&pool).await;
-    let item = insert_test_item(&pool, lib.id, "/v/test.mkv").await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
+    let lib = insert_test_library(&db.handle).await;
+    let item = insert_test_item(&db.handle, lib.id, "/v/test.mkv").await;
 
-    repo::store_trickplay_data(&pool, item.clone(), &sample_result(), 100)
+    repo::store_trickplay_data(&pool, &db.handle, item.clone(), &sample_result(), 100)
         .await
         .expect("store");
 
-    media_item::delete(&pool, item.clone())
+    media_item::delete(&db.handle, item.clone())
         .await
         .expect("delete media item");
 

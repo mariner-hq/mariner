@@ -9,43 +9,68 @@ use crate::models::error::ModelError;
 use crate::models::media_metadata::{push_content_rating_filter, push_content_rating_join};
 use crate::models::tv_season;
 use crate::parental::ContentRestriction;
+use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand};
 use sqlx::{QueryBuilder, Sqlite, SqlitePool};
-
-/// Maximum rows per batch INSERT statement.
-///
-/// Derived from SQLite's `SQLITE_MAX_VARIABLE_NUMBER` (32,766 since v3.32.0),
-/// divided by 10 bind-parameters per row, with comfortable headroom.
-/// Verified against the bundled SQLite 3.51.3 shipped by `libsqlite3-sys` 0.37.
-const BATCH_CHUNK_SIZE: usize = 2_000;
+use tokio::sync::oneshot;
 
 // ---------------------------------------------------------------------------
 // MediaItem repository functions
 // ---------------------------------------------------------------------------
 
 /// Insert a new media item and return the full row with its generated id.
-pub async fn insert(pool: &SqlitePool, new: &NewMediaItem) -> Result<MediaItem, ModelError> {
+pub async fn insert(
+    write_actor: &WriteActorHandle,
+    new: &NewMediaItem,
+) -> Result<MediaItem, ModelError> {
     let id = ItemId::new();
-    sqlx::query_as::<_, MediaItem>(
-        "INSERT INTO media_items (id, library_id, path, size, mtime, created_at, updated_at, \
-                                   season_id, episode_number, album_id, track_number) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11) \
-             RETURNING id, library_id, path, size, mtime, missing_since, season_id, \
-                       episode_number, album_id, track_number, created_at, updated_at",
-    )
-    .bind(id)
-    .bind(new.library_id())
-    .bind(new.path())
-    .bind(new.size())
-    .bind(new.mtime())
-    .bind(new.created_at())
-    .bind(new.updated_at())
-    .bind(new.season_id())
-    .bind(new.episode_number())
-    .bind(new.album_id())
-    .bind(new.track_number())
-    .fetch_one(pool)
-    .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+
+    write_actor
+        .insert(
+            TableName::MediaItems,
+            vec![
+                "id",
+                "library_id",
+                "path",
+                "size",
+                "mtime",
+                "created_at",
+                "updated_at",
+                "season_id",
+                "episode_number",
+                "album_id",
+                "track_number",
+            ],
+            vec![
+                SqlValue::text(id.to_string()),
+                SqlValue::text(new.library_id().to_string()),
+                SqlValue::text(new.path()),
+                SqlValue::integer(new.size()),
+                SqlValue::integer(new.mtime()),
+                SqlValue::integer(new.created_at()),
+                SqlValue::integer(new.updated_at()),
+                SqlValue::opt_text(new.season_id().map(|s| s.to_string())),
+                SqlValue::opt_integer(new.episode_number()),
+                SqlValue::opt_text(new.album_id().map(|s| s.to_string())),
+                SqlValue::opt_integer(new.track_number()),
+            ],
+        )
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+
+    Ok(MediaItem {
+        id,
+        library_id: new.library_id(),
+        path: new.path().to_owned(),
+        size: new.size(),
+        mtime: new.mtime(),
+        missing_since: None,
+        season_id: new.season_id(),
+        episode_number: new.episode_number(),
+        album_id: new.album_id(),
+        track_number: new.track_number(),
+        created_at: new.created_at(),
+        updated_at: new.updated_at(),
+    })
 }
 
 /// Find a media item by its id.
@@ -460,6 +485,7 @@ pub async fn find_with_library_by_id(
 /// overrides survive a routine mtime change.
 pub async fn update_size_mtime(
     pool: &SqlitePool,
+    write_actor: &WriteActorHandle,
     params: &UpdateSizeMtime,
 ) -> Result<MediaItem, ModelError> {
     let now = std::time::SystemTime::now()
@@ -467,17 +493,22 @@ pub async fn update_size_mtime(
         .map_err(|e| ModelError::DatabaseError(format!("system clock error: {e}")))?
         .as_secs() as i64;
 
-    let result =
-        sqlx::query("UPDATE media_items SET size = ?1, mtime = ?2, updated_at = ?3 WHERE id = ?4")
-            .bind(params.size)
-            .bind(params.mtime)
-            .bind(now)
-            .bind(params.id.clone())
-            .execute(pool)
-            .await
-            .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    let rows = write_actor
+        .update(
+            TableName::MediaItems,
+            vec!["size", "mtime", "updated_at"],
+            vec![
+                SqlValue::integer(params.size),
+                SqlValue::integer(params.mtime),
+                SqlValue::integer(now),
+            ],
+            vec!["id"],
+            vec![SqlValue::text(params.id.to_string())],
+        )
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
 
-    if result.rows_affected() == 0 {
+    if rows == 0 {
         return Err(ModelError::MediaItemNotFound(params.id.to_string()));
     }
 
@@ -488,19 +519,25 @@ pub async fn update_size_mtime(
 /// previously-known file is no longer found on disk.
 pub async fn mark_missing(
     pool: &SqlitePool,
+    write_actor: &WriteActorHandle,
     id: ItemId,
     missing_since: i64,
 ) -> Result<MediaItem, ModelError> {
-    let result =
-        sqlx::query("UPDATE media_items SET missing_since = ?1, updated_at = ?2 WHERE id = ?3")
-            .bind(missing_since)
-            .bind(missing_since)
-            .bind(id.clone())
-            .execute(pool)
-            .await
-            .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    let rows = write_actor
+        .update(
+            TableName::MediaItems,
+            vec!["missing_since", "updated_at"],
+            vec![
+                SqlValue::integer(missing_since),
+                SqlValue::integer(missing_since),
+            ],
+            vec!["id"],
+            vec![SqlValue::text(id.to_string())],
+        )
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
 
-    if result.rows_affected() == 0 {
+    if rows == 0 {
         return Err(ModelError::MediaItemNotFound(id.to_string()));
     }
 
@@ -510,21 +547,28 @@ pub async fn mark_missing(
 /// Clear `missing_since` back to `NULL` (file has reappeared on disk).
 /// Returns the updated row on success, or `MediaItemNotFound` if no row
 /// matches.
-pub async fn clear_missing(pool: &SqlitePool, id: ItemId) -> Result<MediaItem, ModelError> {
+pub async fn clear_missing(
+    pool: &SqlitePool,
+    write_actor: &WriteActorHandle,
+    id: ItemId,
+) -> Result<MediaItem, ModelError> {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_err(|e| ModelError::DatabaseError(format!("system clock error: {e}")))?
         .as_secs() as i64;
 
-    let result =
-        sqlx::query("UPDATE media_items SET missing_since = NULL, updated_at = ?1 WHERE id = ?2")
-            .bind(now)
-            .bind(id.clone())
-            .execute(pool)
-            .await
-            .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    let rows = write_actor
+        .update(
+            TableName::MediaItems,
+            vec!["missing_since", "updated_at"],
+            vec![SqlValue::null(), SqlValue::integer(now)],
+            vec!["id"],
+            vec![SqlValue::text(id.to_string())],
+        )
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
 
-    if result.rows_affected() == 0 {
+    if rows == 0 {
         return Err(ModelError::MediaItemNotFound(id.to_string()));
     }
 
@@ -533,23 +577,32 @@ pub async fn clear_missing(pool: &SqlitePool, id: ItemId) -> Result<MediaItem, M
 
 /// Update the size and mtime of a media item.
 /// Returns the updated row on success, or `MediaItemNotFound` if no row matches.
-pub async fn update(pool: &SqlitePool, params: &UpdateMediaItem) -> Result<MediaItem, ModelError> {
+pub async fn update(
+    pool: &SqlitePool,
+    write_actor: &WriteActorHandle,
+    params: &UpdateMediaItem,
+) -> Result<MediaItem, ModelError> {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_err(|e| ModelError::DatabaseError(format!("system clock error: {e}")))?
         .as_secs() as i64;
 
-    let result =
-        sqlx::query("UPDATE media_items SET size = ?1, mtime = ?2, updated_at = ?3 WHERE id = ?4")
-            .bind(params.size)
-            .bind(params.mtime)
-            .bind(now)
-            .bind(params.id.clone())
-            .execute(pool)
-            .await
-            .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    let rows = write_actor
+        .update(
+            TableName::MediaItems,
+            vec!["size", "mtime", "updated_at"],
+            vec![
+                SqlValue::integer(params.size),
+                SqlValue::integer(params.mtime),
+                SqlValue::integer(now),
+            ],
+            vec!["id"],
+            vec![SqlValue::text(params.id.to_string())],
+        )
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
 
-    if result.rows_affected() == 0 {
+    if rows == 0 {
         return Err(ModelError::MediaItemNotFound(params.id.to_string()));
     }
 
@@ -558,10 +611,13 @@ pub async fn update(pool: &SqlitePool, params: &UpdateMediaItem) -> Result<Media
 
 /// Delete a media item by its id.
 /// Returns `Ok(())` whether or not a matching row existed.
-pub async fn delete(pool: &SqlitePool, id: ItemId) -> Result<(), ModelError> {
-    sqlx::query("DELETE FROM media_items WHERE id = ?1")
-        .bind(id)
-        .execute(pool)
+pub async fn delete(write_actor: &WriteActorHandle, id: ItemId) -> Result<(), ModelError> {
+    write_actor
+        .delete(
+            TableName::MediaItems,
+            vec!["id"],
+            vec![SqlValue::text(id.to_string())],
+        )
         .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
 
@@ -1045,55 +1101,24 @@ pub async fn find_by_ids(pool: &SqlitePool, ids: &[ItemId]) -> Result<Vec<MediaI
 /// Uses `INSERT OR IGNORE` so that a unique-constraint violation on one row
 /// silently skips that row rather than aborting the entire batch. Returns the
 /// number of rows actually inserted.
-pub async fn insert_batch(pool: &SqlitePool, items: &[NewMediaItem]) -> Result<u64, ModelError> {
+pub async fn insert_batch(
+    write_actor: &WriteActorHandle,
+    items: &[NewMediaItem],
+) -> Result<u64, ModelError> {
     if items.is_empty() {
         return Ok(0);
     }
 
-    let mut total_inserted: u64 = 0;
-
-    let mut tx = pool
-        .begin()
-        .await
+    let (tx, rx) = oneshot::channel();
+    write_actor
+        .send_low(WriteCommand::InsertBatch {
+            items: items.to_vec(),
+            reply: tx,
+        })
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
-
-    // Process in chunks to stay within SQLite's bind-parameter limit.
-    // All chunks share one transaction — a single fsync at commit time.
-    for chunk in items.chunks(BATCH_CHUNK_SIZE) {
-        let mut qb: QueryBuilder<sqlx::Sqlite> = QueryBuilder::new(
-            "INSERT OR IGNORE INTO media_items \
-                 (id, library_id, path, size, mtime, created_at, updated_at, \
-                  season_id, episode_number, album_id, track_number) ",
-        );
-
-        qb.push_values(chunk, |mut b, item| {
-            b.push_bind(ItemId::new())
-                .push_bind(item.library_id())
-                .push_bind(item.path())
-                .push_bind(item.size())
-                .push_bind(item.mtime())
-                .push_bind(item.created_at())
-                .push_bind(item.updated_at())
-                .push_bind(item.season_id())
-                .push_bind(item.episode_number())
-                .push_bind(item.album_id())
-                .push_bind(item.track_number());
-        });
-
-        let query = qb.build();
-        let result = query
-            .execute(&mut *tx)
-            .await
-            .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
-
-        total_inserted += result.rows_affected();
-    }
-
-    tx.commit()
-        .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
-
-    Ok(total_inserted)
+    rx.await
+        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
 /// Bulk-update size and mtime for many media items.
@@ -1101,76 +1126,51 @@ pub async fn insert_batch(pool: &SqlitePool, items: &[NewMediaItem]) -> Result<u
 /// Each update is an individual statement; all are wrapped in a single
 /// transaction so the fsync is amortised across every row.
 pub async fn update_size_mtime_batch(
-    pool: &SqlitePool,
+    write_actor: &WriteActorHandle,
     updates: &[(ItemId, i64, i64)], // (id, size, mtime)
 ) -> Result<(), ModelError> {
     if updates.is_empty() {
         return Ok(());
     }
 
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_err(|e| ModelError::DatabaseError(format!("system clock error: {e}")))?
-        .as_secs() as i64;
-
-    let mut tx = pool
-        .begin()
-        .await
+    let (tx, rx) = oneshot::channel();
+    write_actor
+        .send_low(WriteCommand::UpdateSizeMtimeBatch {
+            updates: updates.to_vec(),
+            reply: tx,
+        })
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
-
-    for (id, size, mtime) in updates {
-        sqlx::query("UPDATE media_items SET size = ?1, mtime = ?2, updated_at = ?3 WHERE id = ?4")
-            .bind(size)
-            .bind(mtime)
-            .bind(now)
-            .bind(id)
-            .execute(&mut *tx)
-            .await
-            .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
-    }
-
-    tx.commit()
-        .await
+    rx.await
+        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
-
     Ok(())
 }
 
 /// Bulk-clear `missing_since` for many media items (files reappeared).
-pub async fn clear_missing_batch(pool: &SqlitePool, ids: &[ItemId]) -> Result<(), ModelError> {
+pub async fn clear_missing_batch(
+    write_actor: &WriteActorHandle,
+    ids: &[ItemId],
+) -> Result<(), ModelError> {
     if ids.is_empty() {
         return Ok(());
     }
 
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_err(|e| ModelError::DatabaseError(format!("system clock error: {e}")))?
-        .as_secs() as i64;
-
-    let mut tx = pool
-        .begin()
-        .await
+    let (tx, rx) = oneshot::channel();
+    write_actor
+        .send_low(WriteCommand::ClearMissingBatch {
+            item_ids: ids.to_vec(),
+            reply: tx,
+        })
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
-
-    for id in ids {
-        sqlx::query("UPDATE media_items SET missing_since = NULL, updated_at = ?1 WHERE id = ?2")
-            .bind(now)
-            .bind(id)
-            .execute(&mut *tx)
-            .await
-            .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
-    }
-
-    tx.commit()
-        .await
+    rx.await
+        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
-
     Ok(())
 }
 
 /// Bulk-set `missing_since` for many media items (files gone missing).
 pub async fn mark_missing_batch(
-    pool: &SqlitePool,
+    write_actor: &WriteActorHandle,
     ids: &[ItemId],
     missing_since: i64,
 ) -> Result<(), ModelError> {
@@ -1178,24 +1178,16 @@ pub async fn mark_missing_batch(
         return Ok(());
     }
 
-    let mut tx = pool
-        .begin()
-        .await
+    let (tx, rx) = oneshot::channel();
+    write_actor
+        .send_low(WriteCommand::MarkMissingBatch {
+            item_ids: ids.to_vec(),
+            missing_since,
+            reply: tx,
+        })
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
-
-    for id in ids {
-        sqlx::query("UPDATE media_items SET missing_since = ?1, updated_at = ?2 WHERE id = ?3")
-            .bind(missing_since)
-            .bind(missing_since)
-            .bind(id)
-            .execute(&mut *tx)
-            .await
-            .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
-    }
-
-    tx.commit()
-        .await
+    rx.await
+        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
-
     Ok(())
 }

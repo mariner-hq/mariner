@@ -3,8 +3,7 @@ use crate::models::library::{Library, LibraryType};
 use crate::models::media_item::{self, NewMediaItem};
 use crate::probe::{ProbedAudioTrack, ProbedSubtitleTrack, ProbedTechnicalInfo};
 use crate::test_support;
-use crate::test_support::{now_secs, test_pool, write_fake_ffprobe};
-use sqlx::SqlitePool;
+use crate::test_support::{now_secs, test_db, write_fake_ffprobe};
 use std::path::Path;
 
 use super::*;
@@ -13,10 +12,10 @@ fn now() -> i64 {
     now_secs()
 }
 
-async fn insert_test_library(pool: &SqlitePool) -> Library {
+async fn insert_test_library(handle: &crate::write_actor::WriteActorHandle) -> Library {
     let t = now();
     test_support::seed_library(
-        pool,
+        handle,
         &format!("test_lib_tech_{}", t),
         LibraryType::Movie,
         "",
@@ -24,10 +23,14 @@ async fn insert_test_library(pool: &SqlitePool) -> Library {
     .await
 }
 
-async fn insert_test_item(pool: &SqlitePool, library_id: LibraryId, path: &str) -> ItemId {
+async fn insert_test_item(
+    handle: &crate::write_actor::WriteActorHandle,
+    library_id: LibraryId,
+    path: &str,
+) -> ItemId {
     let t = now();
     media_item::insert(
-        pool,
+        handle,
         &NewMediaItem::builder()
             .library_id(library_id)
             .path(path.to_owned())
@@ -85,9 +88,10 @@ fn movie_probe() -> ProbedTechnicalInfo {
 
 #[tokio::test]
 async fn store_probe_result_populates_all_three_tables() {
-    let pool = test_pool().await;
-    let lib = insert_test_library(&pool).await;
-    let item_id = insert_test_item(&pool, lib.id, "/media/movie.mkv").await;
+    let db = test_db().await;
+    let pool = db.pool.clone();
+    let lib = insert_test_library(&db.handle).await;
+    let item_id = insert_test_item(&db.handle, lib.id, "/media/movie.mkv").await;
 
     let info = store_probe_result(&pool, item_id.clone(), &movie_probe())
         .await
@@ -134,9 +138,10 @@ async fn store_probe_result_populates_all_three_tables() {
 
 #[tokio::test]
 async fn audio_only_file_round_trips_null_video_fields() {
-    let pool = test_pool().await;
-    let lib = insert_test_library(&pool).await;
-    let item_id = insert_test_item(&pool, lib.id, "/music/track.flac").await;
+    let db = test_db().await;
+    let pool = db.pool.clone();
+    let lib = insert_test_library(&db.handle).await;
+    let item_id = insert_test_item(&db.handle, lib.id, "/music/track.flac").await;
 
     let probed = ProbedTechnicalInfo {
         container: Some("flac".to_string()),
@@ -180,9 +185,10 @@ async fn audio_only_file_round_trips_null_video_fields() {
 
 #[tokio::test]
 async fn reprobing_updates_instead_of_duplicating_rows() {
-    let pool = test_pool().await;
-    let lib = insert_test_library(&pool).await;
-    let item_id = insert_test_item(&pool, lib.id, "/media/movie.mkv").await;
+    let db = test_db().await;
+    let pool = db.pool.clone();
+    let lib = insert_test_library(&db.handle).await;
+    let item_id = insert_test_item(&db.handle, lib.id, "/media/movie.mkv").await;
 
     let first = store_probe_result(&pool, item_id.clone(), &movie_probe())
         .await
@@ -240,9 +246,10 @@ async fn reprobing_updates_instead_of_duplicating_rows() {
 
 #[tokio::test]
 async fn find_optional_returns_none_for_unprobed_item() {
-    let pool = test_pool().await;
-    let lib = insert_test_library(&pool).await;
-    let item_id = insert_test_item(&pool, lib.id, "/media/never-probed.mkv").await;
+    let db = test_db().await;
+    let pool = db.pool.clone();
+    let lib = insert_test_library(&db.handle).await;
+    let item_id = insert_test_item(&db.handle, lib.id, "/media/never-probed.mkv").await;
 
     let stored = find_optional_by_media_item_id(&pool, item_id.clone())
         .await
@@ -252,9 +259,10 @@ async fn find_optional_returns_none_for_unprobed_item() {
 
 #[tokio::test]
 async fn empty_probe_stores_summary_with_no_tracks() {
-    let pool = test_pool().await;
-    let lib = insert_test_library(&pool).await;
-    let item_id = insert_test_item(&pool, lib.id, "/media/silent.mkv").await;
+    let db = test_db().await;
+    let pool = db.pool.clone();
+    let lib = insert_test_library(&db.handle).await;
+    let item_id = insert_test_item(&db.handle, lib.id, "/media/silent.mkv").await;
 
     // Probe with container/duration but zero audio and zero subtitle tracks.
     let probed = ProbedTechnicalInfo {
@@ -300,15 +308,16 @@ async fn empty_probe_stores_summary_with_no_tracks() {
 
 #[tokio::test]
 async fn deleting_media_item_cascades_technical_info_and_tracks() {
-    let pool = test_pool().await;
-    let lib = insert_test_library(&pool).await;
-    let item_id = insert_test_item(&pool, lib.id, "/media/movie.mkv").await;
+    let db = test_db().await;
+    let pool = db.pool.clone();
+    let lib = insert_test_library(&db.handle).await;
+    let item_id = insert_test_item(&db.handle, lib.id, "/media/movie.mkv").await;
 
     store_probe_result(&pool, item_id.clone(), &movie_probe())
         .await
         .expect("store probe result");
 
-    media_item::delete(&pool, item_id.clone())
+    media_item::delete(&db.handle, item_id.clone())
         .await
         .expect("delete media item");
 
@@ -341,9 +350,10 @@ async fn deleting_media_item_cascades_technical_info_and_tracks() {
 
 #[tokio::test]
 async fn probe_and_store_end_to_end_with_mocked_ffprobe() {
-    let pool = test_pool().await;
-    let lib = insert_test_library(&pool).await;
-    let item_id = insert_test_item(&pool, lib.id, "/media/movie.mkv").await;
+    let db = test_db().await;
+    let pool = db.pool.clone();
+    let lib = insert_test_library(&db.handle).await;
+    let item_id = insert_test_item(&db.handle, lib.id, "/media/movie.mkv").await;
 
     let fixture = r#"{
       "streams": [

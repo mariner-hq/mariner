@@ -7,10 +7,10 @@ use crate::test_support;
 
 #[tokio::test]
 async fn insert_and_query_library() {
-    let pool = test_support::test_pool().await;
+    let db = test_support::test_db().await;
 
     let lib =
-        test_support::seed_library(&pool, "Movies", LibraryType::Movie, "/media/movies").await;
+        test_support::seed_library(&db.handle, "Movies", LibraryType::Movie, "/media/movies").await;
     let t = lib.created_at;
 
     assert_eq!(lib.name, "Movies");
@@ -23,18 +23,20 @@ async fn insert_and_query_library() {
     assert!(!lib.id.as_str().is_empty(), "should have a generated id");
 
     // Verify find_by_id round-trips.
-    let found = find_by_id(&pool, lib.id.clone()).await.expect("find_by_id");
+    let found = find_by_id(&db.pool, lib.id.clone())
+        .await
+        .expect("find_by_id");
     assert_eq!(found.id, lib.id);
 }
 
 #[tokio::test]
 async fn insert_duplicate_name_is_rejected() {
-    let pool = test_support::test_pool().await;
+    let db = test_support::test_db().await;
 
-    test_support::seed_library(&pool, "Movies", LibraryType::Movie, "/media/movies").await;
+    test_support::seed_library(&db.handle, "Movies", LibraryType::Movie, "/media/movies").await;
 
     let err = insert(
-        &pool,
+        &db.handle,
         &NewLibrary {
             name: "Movies".to_owned(),
             r#type: LibraryType::Movie,
@@ -55,22 +57,28 @@ async fn insert_duplicate_name_is_rejected() {
 
 #[tokio::test]
 async fn insert_allows_same_path_under_different_names() {
-    let pool = test_support::test_pool().await;
+    let db = test_support::test_db().await;
 
     // The UNIQUE constraint is on name, not path — two libraries may point at
     // the same folder (unusual, but the schema allows it and it must not
     // break inserts).
-    test_support::seed_library(&pool, "Movies", LibraryType::Movie, "/media/media").await;
-    test_support::seed_library(&pool, "Home Videos", LibraryType::Other, "/media/media").await;
+    test_support::seed_library(&db.handle, "Movies", LibraryType::Movie, "/media/media").await;
+    test_support::seed_library(
+        &db.handle,
+        "Home Videos",
+        LibraryType::Other,
+        "/media/media",
+    )
+    .await;
 }
 
 #[tokio::test]
 async fn find_by_path_returns_row_when_present() {
-    let pool = test_support::test_pool().await;
+    let db = test_support::test_db().await;
 
-    test_support::seed_library(&pool, "Movies", LibraryType::Movie, "/media/movies").await;
+    test_support::seed_library(&db.handle, "Movies", LibraryType::Movie, "/media/movies").await;
 
-    let found = find_by_path(&pool, "/media/movies")
+    let found = find_by_path(&db.pool, "/media/movies")
         .await
         .expect("find_by_path");
     assert_eq!(found.map(|l| l.name).as_deref(), Some("Movies"));
@@ -117,12 +125,12 @@ async fn find_by_name_returns_not_found_for_nonexistent_name() {
 
 #[tokio::test]
 async fn find_all_returns_all_libraries() {
-    let pool = test_support::test_pool().await;
+    let db = test_support::test_db().await;
 
-    test_support::seed_library(&pool, "Movies", LibraryType::Movie, "/media/movies").await;
-    test_support::seed_library(&pool, "TV Shows", LibraryType::Tv, "/media/tv").await;
+    test_support::seed_library(&db.handle, "Movies", LibraryType::Movie, "/media/movies").await;
+    test_support::seed_library(&db.handle, "TV Shows", LibraryType::Tv, "/media/tv").await;
 
-    let all = find_all(&pool).await.expect("find_all");
+    let all = find_all(&db.pool).await.expect("find_all");
     assert_eq!(all.len(), 2);
 
     // Ordered by name.
@@ -140,13 +148,14 @@ async fn find_all_returns_empty_vec_when_empty() {
 
 #[tokio::test]
 async fn update_library_name_and_type() {
-    let pool = test_support::test_pool().await;
+    let db = test_support::test_db().await;
 
     let lib =
-        test_support::seed_library(&pool, "Movies", LibraryType::Movie, "/media/movies").await;
+        test_support::seed_library(&db.handle, "Movies", LibraryType::Movie, "/media/movies").await;
 
     let updated = update(
-        &pool,
+        &db.pool,
+        &db.handle,
         &UpdateLibrary {
             id: lib.id.clone(),
             name: "Films".to_owned(),
@@ -173,13 +182,14 @@ async fn update_library_name_and_type() {
 
 #[tokio::test]
 async fn update_library_path() {
-    let pool = test_support::test_pool().await;
+    let db = test_support::test_db().await;
 
     let lib =
-        test_support::seed_library(&pool, "Movies", LibraryType::Movie, "/media/movies").await;
+        test_support::seed_library(&db.handle, "Movies", LibraryType::Movie, "/media/movies").await;
 
     let updated = update(
-        &pool,
+        &db.pool,
+        &db.handle,
         &UpdateLibrary {
             id: lib.id.clone(),
             name: "Movies".to_owned(),
@@ -195,11 +205,12 @@ async fn update_library_path() {
 
 #[tokio::test]
 async fn update_nonexistent_library_returns_not_found() {
-    let pool = test_support::test_pool().await;
+    let db = test_support::test_db().await;
     let missing = LibraryId::new();
 
     let err = update(
-        &pool,
+        &db.pool,
+        &db.handle,
         &UpdateLibrary {
             id: missing.clone(),
             name: "Ghost".to_owned(),
@@ -218,47 +229,50 @@ async fn update_nonexistent_library_returns_not_found() {
 
 #[tokio::test]
 async fn scan_status_functions_round_trip() {
-    let pool = test_support::test_pool().await;
+    let db = test_support::test_db().await;
 
     let lib =
-        test_support::seed_library(&pool, "Movies", LibraryType::Movie, "/media/movies").await;
+        test_support::seed_library(&db.handle, "Movies", LibraryType::Movie, "/media/movies").await;
 
-    set_scan_status(&pool, lib.id.clone(), ScanStatus::Scanning)
+    set_scan_status(&db.handle, lib.id.clone(), ScanStatus::Scanning)
         .await
         .expect("set scanning");
-    let scanning = find_by_id(&pool, lib.id.clone()).await.expect("find");
+    let scanning = find_by_id(&db.pool, lib.id.clone()).await.expect("find");
     assert_eq!(scanning.scan_status, ScanStatus::Scanning);
 
     let completed_at = test_support::now_secs();
-    record_scan_completed(&pool, lib.id.clone(), completed_at)
+    record_scan_completed(&db.handle, lib.id.clone(), completed_at)
         .await
         .expect("record completed");
-    let done = find_by_id(&pool, lib.id).await.expect("find");
+    let done = find_by_id(&db.pool, lib.id).await.expect("find");
     assert_eq!(done.scan_status, ScanStatus::Idle);
     assert_eq!(done.last_scan_at, Some(completed_at));
 }
 
 #[tokio::test]
 async fn delete_library_without_media_succeeds() {
-    let pool = test_support::test_pool().await;
+    let db = test_support::test_db().await;
 
-    let lib = test_support::seed_library(&pool, "Music", LibraryType::Music, "/media/music").await;
+    let lib =
+        test_support::seed_library(&db.handle, "Music", LibraryType::Music, "/media/music").await;
 
-    delete_cascade(&pool, lib.id.clone())
+    delete_cascade(&db.handle, lib.id.clone())
         .await
         .expect("delete should succeed");
 
     // Verify it's actually gone.
-    let err = find_by_id(&pool, lib.id).await.expect_err("should be gone");
+    let err = find_by_id(&db.pool, lib.id)
+        .await
+        .expect_err("should be gone");
     assert!(matches!(&err, ModelError::LibraryNotFound(_)));
 }
 
 #[tokio::test]
 async fn delete_nonexistent_library_is_noop() {
-    let pool = test_support::test_pool().await;
+    let db = test_support::test_db().await;
 
     // Deleting a non-existent id is not an error — DELETE matches zero rows.
-    delete_cascade(&pool, LibraryId::new())
+    delete_cascade(&db.handle, LibraryId::new())
         .await
         .expect("delete of missing id should be Ok");
 }
@@ -269,12 +283,12 @@ async fn delete_library_removes_items_and_dependents() {
     let t = test_support::now_secs();
 
     let lib =
-        test_support::seed_library(&db.pool, "Movies", LibraryType::Movie, "/media/movies").await;
+        test_support::seed_library(&db.handle, "Movies", LibraryType::Movie, "/media/movies").await;
 
     // A media item with metadata + override + favorite + playback state, so
     // every RESTRICT chain that would block a plain DELETE is exercised.
     let item = crate::models::media_item::insert(
-        &db.pool,
+        &db.handle,
         &NewMediaItem::builder()
             .library_id(lib.id.clone())
             .path("/movies/test.mkv".to_owned())
@@ -353,7 +367,7 @@ async fn delete_library_removes_items_and_dependents() {
     .await
     .expect("insert share token");
 
-    delete_cascade(&db.pool, lib.id.clone())
+    delete_cascade(&db.handle, lib.id.clone())
         .await
         .expect("cascade delete should succeed");
 
@@ -404,11 +418,11 @@ async fn count_returns_zero_on_empty_database() {
 
 #[tokio::test]
 async fn count_returns_nonzero_after_inserts() {
-    let pool = test_support::test_pool().await;
+    let db = test_support::test_db().await;
 
-    test_support::seed_library(&pool, "Movies", LibraryType::Movie, "/media/movies").await;
-    test_support::seed_library(&pool, "Books", LibraryType::Other, "/media/books").await;
+    test_support::seed_library(&db.handle, "Movies", LibraryType::Movie, "/media/movies").await;
+    test_support::seed_library(&db.handle, "Books", LibraryType::Other, "/media/books").await;
 
-    let cnt = count(&pool).await.expect("count");
+    let cnt = count(&db.pool).await.expect("count");
     assert_eq!(cnt, 2);
 }

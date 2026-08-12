@@ -164,6 +164,7 @@ mod tests {
     use mariner_core::models::media_item::{self, NewMediaItem};
     use mariner_core::models::media_metadata::{self, NewMediaMetadata};
     use mariner_core::test_support::now_secs;
+    use mariner_core::write_actor::WriteActorHandle;
     use sqlx::SqlitePool;
     use tower::util::ServiceExt;
 
@@ -172,12 +173,16 @@ mod tests {
         serde_json::from_slice(&bytes).unwrap()
     }
 
-    async fn seed_item_with_metadata(pool: &SqlitePool) -> (String, String) {
+    async fn seed_item_with_metadata(
+        handle: &WriteActorHandle,
+        pool: &SqlitePool,
+    ) -> (String, String) {
         let t = now_secs();
         let lib =
-            mariner_core::test_support::seed_library(pool, "Movies", LibraryType::Movie, "").await;
+            mariner_core::test_support::seed_library(handle, "Movies", LibraryType::Movie, "")
+                .await;
         let item = media_item::insert(
-            pool,
+            handle,
             &NewMediaItem::builder()
                 .library_id(lib.id.clone())
                 .path("/movies/inception.mkv".to_owned())
@@ -222,7 +227,7 @@ mod tests {
     #[tokio::test]
     async fn apply_override_and_read_metadata() {
         let (state, token, _db) = authenticated_test_state().await;
-        let (_, item_id) = seed_item_with_metadata(&_db.pool).await;
+        let (_, item_id) = seed_item_with_metadata(&_db.handle, &_db.pool).await;
         let app = router().with_state(state);
 
         // Apply an override.
@@ -283,7 +288,7 @@ mod tests {
     #[tokio::test]
     async fn apply_override_rejects_invalid_field_and_value() {
         let (state, token, _db) = authenticated_test_state().await;
-        let (_, item_id) = seed_item_with_metadata(&_db.pool).await;
+        let (_, item_id) = seed_item_with_metadata(&_db.handle, &_db.pool).await;
         let app = router().with_state(state);
 
         // Unknown field → 422.

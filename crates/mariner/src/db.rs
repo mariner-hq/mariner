@@ -225,7 +225,7 @@ mod tests {
 
         // Set up: library + media item.
         let lib = mariner_core::test_support::seed_library(
-            &pool,
+            &handle,
             "Movies",
             models::LibraryType::Movie,
             "",
@@ -233,7 +233,7 @@ mod tests {
         .await;
 
         let item =
-            mariner_core::test_support::seed_media_item(&pool, &lib.id, "/movies/test.mkv").await;
+            mariner_core::test_support::seed_media_item(&handle, &lib.id, "/movies/test.mkv").await;
 
         // Insert provider metadata.
         let _meta =
@@ -274,11 +274,13 @@ mod tests {
     // unique index.
     #[tokio::test]
     async fn tv_hierarchy_chain_round_trips() {
-        let pool = init_test_pool().await.expect("test pool");
+        let db = mariner_core::test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
 
         // Step 1: create a TV library.
         let lib = mariner_core::test_support::seed_library(
-            &pool,
+            &handle,
             "TV Shows",
             models::LibraryType::Tv,
             "",
@@ -295,9 +297,12 @@ mod tests {
 
         // Step 4: insert episodes linked to each season.
         // seed_media_item doesn't support season/episode; update after insert.
-        let ep1 =
-            mariner_core::test_support::seed_media_item(&pool, &lib.id, "/tv/test_show/s01e01.mkv")
-                .await;
+        let ep1 = mariner_core::test_support::seed_media_item(
+            &handle,
+            &lib.id,
+            "/tv/test_show/s01e01.mkv",
+        )
+        .await;
         sqlx::query("UPDATE media_items SET season_id = ?, episode_number = ? WHERE id = ?")
             .bind(&s1.id)
             .bind(1)
@@ -306,9 +311,12 @@ mod tests {
             .await
             .expect("update ep1 season/episode");
 
-        let ep2 =
-            mariner_core::test_support::seed_media_item(&pool, &lib.id, "/tv/test_show/s02e01.mkv")
-                .await;
+        let ep2 = mariner_core::test_support::seed_media_item(
+            &handle,
+            &lib.id,
+            "/tv/test_show/s02e01.mkv",
+        )
+        .await;
         sqlx::query("UPDATE media_items SET season_id = ?, episode_number = ? WHERE id = ?")
             .bind(&s2.id)
             .bind(1)

@@ -122,7 +122,7 @@ mod tests {
     use axum::http::{Request, StatusCode};
     use http_body_util::BodyExt;
     use mariner_core::models::library::LibraryType;
-    use sqlx::SqlitePool;
+    use mariner_core::write_actor::WriteActorHandle;
     use tower::util::ServiceExt;
 
     async fn body_json(response: axum::response::Response) -> serde_json::Value {
@@ -130,16 +130,16 @@ mod tests {
         serde_json::from_slice(&bytes).unwrap()
     }
 
-    async fn seed_item(pool: &SqlitePool, name: &str) -> ItemId {
+    async fn seed_item(handle: &WriteActorHandle, name: &str) -> ItemId {
         let lib = mariner_core::test_support::seed_library(
-            pool,
+            handle,
             &format!("test_lib_fav_{name}"),
             LibraryType::Movie,
             "",
         )
         .await;
         let item = mariner_core::test_support::seed_media_item(
-            pool,
+            handle,
             &lib.id,
             &format!("/movies/{name}.mkv"),
         )
@@ -151,8 +151,8 @@ mod tests {
     async fn add_list_and_remove_favorite() {
         let (state, token, _db) = authenticated_test_state().await;
 
-        let item_a = seed_item(&_db.pool, "movie_a").await;
-        let item_b = seed_item(&_db.pool, "movie_b").await;
+        let item_a = seed_item(&_db.handle, "movie_a").await;
+        let item_b = seed_item(&_db.handle, "movie_b").await;
         let app = router().with_state(state);
 
         // Add both.

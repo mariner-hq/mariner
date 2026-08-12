@@ -28,18 +28,22 @@ const DAY: i64 = 86_400;
 // Seed helpers
 // ---------------------------------------------------------------------------
 
-async fn seed_library(pool: &SqlitePool, name: &str, type_: LibraryType) -> Library {
-    test_support::seed_library(pool, name, type_, "").await
+async fn seed_library(
+    handle: &crate::write_actor::WriteActorHandle,
+    name: &str,
+    type_: LibraryType,
+) -> Library {
+    test_support::seed_library(handle, name, type_, "").await
 }
 
 async fn seed_item(
-    pool: &SqlitePool,
+    handle: &crate::write_actor::WriteActorHandle,
     library_id: LibraryId,
     path: &str,
     created_at: i64,
 ) -> MediaItem {
     media_item::insert(
-        pool,
+        handle,
         &NewMediaItem::builder()
             .library_id(library_id)
             .path(path.to_owned())
@@ -354,17 +358,17 @@ async fn multiple_rules_apply_as_and() {
     let owner = seed_owner(&db.handle).await;
     let pool = db.pool.clone();
     let t = now_secs();
-    let lib = seed_library(&pool, "Movies", LibraryType::Movie).await;
+    let lib = seed_library(&db.handle, "Movies", LibraryType::Movie).await;
 
-    let die_hard = seed_item(&pool, lib.id.clone(), "/movies/die-hard.mkv", t).await;
+    let die_hard = seed_item(&db.handle, lib.id.clone(), "/movies/die-hard.mkv", t).await;
     seed_metadata(&pool, die_hard.id.clone(), "Die Hard", Some(1988), None).await;
     tag_genre(&pool, die_hard.id.clone(), "action").await;
 
-    let gladiator = seed_item(&pool, lib.id.clone(), "/movies/gladiator.mkv", t).await;
+    let gladiator = seed_item(&db.handle, lib.id.clone(), "/movies/gladiator.mkv", t).await;
     seed_metadata(&pool, gladiator.id.clone(), "Gladiator", Some(2000), None).await;
     tag_genre(&pool, gladiator.id.clone(), "action").await;
 
-    let titanic = seed_item(&pool, lib.id.clone(), "/movies/titanic.mkv", t).await;
+    let titanic = seed_item(&db.handle, lib.id.clone(), "/movies/titanic.mkv", t).await;
     seed_metadata(&pool, titanic.id.clone(), "Titanic", Some(1997), None).await;
     tag_genre(&pool, titanic.id.clone(), "romance").await;
 
@@ -393,8 +397,8 @@ async fn empty_result_returns_cleanly_not_an_error() {
     let owner = seed_owner(&db.handle).await;
     let pool = db.pool.clone();
     let t = now_secs();
-    let lib = seed_library(&pool, "Movies", LibraryType::Movie).await;
-    let item = seed_item(&pool, lib.id.clone(), "/movies/one.mkv", t).await;
+    let lib = seed_library(&db.handle, "Movies", LibraryType::Movie).await;
+    let item = seed_item(&db.handle, lib.id.clone(), "/movies/one.mkv", t).await;
     seed_metadata(&pool, item.id.clone(), "One", Some(1990), None).await;
 
     let rules = [year_rule(ComparisonOperator::Gte, 3000)];
@@ -417,11 +421,11 @@ async fn watched_state_reflects_update_on_the_very_next_read() {
     let owner = seed_owner(&db.handle).await;
     let pool = db.pool.clone();
     let t = now_secs();
-    let lib = seed_library(&pool, "Movies", LibraryType::Movie).await;
+    let lib = seed_library(&db.handle, "Movies", LibraryType::Movie).await;
 
-    let a = seed_item(&pool, lib.id.clone(), "/movies/a.mkv", t).await;
+    let a = seed_item(&db.handle, lib.id.clone(), "/movies/a.mkv", t).await;
     seed_metadata(&pool, a.id.clone(), "Movie A", Some(2000), None).await;
-    let b = seed_item(&pool, lib.id.clone(), "/movies/b.mkv", t).await;
+    let b = seed_item(&db.handle, lib.id.clone(), "/movies/b.mkv", t).await;
     seed_metadata(&pool, b.id.clone(), "Movie B", Some(2001), None).await;
 
     let unwatched = [SmartPlaylistRule::Watched { value: false }];
@@ -483,8 +487,8 @@ async fn genre_multi_value_returns_each_item_once() {
     let owner = seed_owner(&db.handle).await;
     let pool = db.pool.clone();
     let t = now_secs();
-    let lib = seed_library(&pool, "Movies", LibraryType::Movie).await;
-    let item = seed_item(&pool, lib.id.clone(), "/movies/both.mkv", t).await;
+    let lib = seed_library(&db.handle, "Movies", LibraryType::Movie).await;
+    let item = seed_item(&db.handle, lib.id.clone(), "/movies/both.mkv", t).await;
     seed_metadata(&pool, item.id.clone(), "Both", Some(2010), None).await;
     tag_genre(&pool, item.id.clone(), "action").await;
     tag_genre(&pool, item.id.clone(), "comedy").await;
@@ -514,12 +518,12 @@ async fn genre_not_in_excludes_matching_items() {
     let owner = seed_owner(&db.handle).await;
     let pool = db.pool.clone();
     let t = now_secs();
-    let lib = seed_library(&pool, "Movies", LibraryType::Movie).await;
+    let lib = seed_library(&db.handle, "Movies", LibraryType::Movie).await;
 
-    let action = seed_item(&pool, lib.id.clone(), "/movies/action.mkv", t).await;
+    let action = seed_item(&db.handle, lib.id.clone(), "/movies/action.mkv", t).await;
     seed_metadata(&pool, action.id.clone(), "Action Flick", Some(2005), None).await;
     tag_genre(&pool, action.id.clone(), "action").await;
-    let comedy = seed_item(&pool, lib.id.clone(), "/movies/comedy.mkv", t).await;
+    let comedy = seed_item(&db.handle, lib.id.clone(), "/movies/comedy.mkv", t).await;
     seed_metadata(&pool, comedy.id.clone(), "Comedy Flick", Some(2006), None).await;
     tag_genre(&pool, comedy.id.clone(), "comedy").await;
 
@@ -543,11 +547,23 @@ async fn added_within_days_is_a_sliding_window() {
     let owner = seed_owner(&db.handle).await;
     let pool = db.pool.clone();
     let now = now_secs();
-    let lib = seed_library(&pool, "Movies", LibraryType::Movie).await;
+    let lib = seed_library(&db.handle, "Movies", LibraryType::Movie).await;
 
-    let fresh = seed_item(&pool, lib.id.clone(), "/movies/fresh.mkv", now - 29 * DAY).await;
+    let fresh = seed_item(
+        &db.handle,
+        lib.id.clone(),
+        "/movies/fresh.mkv",
+        now - 29 * DAY,
+    )
+    .await;
     seed_metadata(&pool, fresh.id.clone(), "Fresh", Some(2024), None).await;
-    let stale = seed_item(&pool, lib.id.clone(), "/movies/stale.mkv", now - 31 * DAY).await;
+    let stale = seed_item(
+        &db.handle,
+        lib.id.clone(),
+        "/movies/stale.mkv",
+        now - 31 * DAY,
+    )
+    .await;
     seed_metadata(&pool, stale.id.clone(), "Stale", Some(2023), None).await;
 
     let rules = [SmartPlaylistRule::AddedWithinDays { value: 30 }];
@@ -587,11 +603,11 @@ async fn null_year_is_excluded_from_year_rules() {
     let owner = seed_owner(&db.handle).await;
     let pool = db.pool.clone();
     let t = now_secs();
-    let lib = seed_library(&pool, "Movies", LibraryType::Movie).await;
+    let lib = seed_library(&db.handle, "Movies", LibraryType::Movie).await;
 
-    let no_year = seed_item(&pool, lib.id.clone(), "/movies/noyear.mkv", t).await;
+    let no_year = seed_item(&db.handle, lib.id.clone(), "/movies/noyear.mkv", t).await;
     seed_metadata(&pool, no_year.id.clone(), "No Year", None, None).await;
-    let with_year = seed_item(&pool, lib.id.clone(), "/movies/withyear.mkv", t).await;
+    let with_year = seed_item(&db.handle, lib.id.clone(), "/movies/withyear.mkv", t).await;
     seed_metadata(&pool, with_year.id.clone(), "With Year", Some(2010), None).await;
 
     let rules = [year_rule(ComparisonOperator::Gte, 2000)];
@@ -614,12 +630,12 @@ async fn library_type_rule_filters_by_library() {
     let owner = seed_owner(&db.handle).await;
     let pool = db.pool.clone();
     let t = now_secs();
-    let movie_lib = seed_library(&pool, "Movies", LibraryType::Movie).await;
-    let music_lib = seed_library(&pool, "Music", LibraryType::Music).await;
+    let movie_lib = seed_library(&db.handle, "Movies", LibraryType::Movie).await;
+    let music_lib = seed_library(&db.handle, "Music", LibraryType::Music).await;
 
-    let movie = seed_item(&pool, movie_lib.id, "/movies/film.mkv", t).await;
+    let movie = seed_item(&db.handle, movie_lib.id, "/movies/film.mkv", t).await;
     seed_metadata(&pool, movie.id.clone(), "Film", Some(2010), None).await;
-    let track = seed_item(&pool, music_lib.id, "/music/song.flac", t).await;
+    let track = seed_item(&db.handle, music_lib.id, "/music/song.flac", t).await;
     seed_metadata(&pool, track.id.clone(), "Song", Some(2011), None).await;
 
     let rules = [SmartPlaylistRule::LibraryType {
@@ -645,11 +661,11 @@ async fn title_rule_uses_substring_match() {
     let owner = seed_owner(&db.handle).await;
     let pool = db.pool.clone();
     let t = now_secs();
-    let lib = seed_library(&pool, "Movies", LibraryType::Movie).await;
+    let lib = seed_library(&db.handle, "Movies", LibraryType::Movie).await;
 
-    let matrix = seed_item(&pool, lib.id.clone(), "/movies/matrix.mkv", t).await;
+    let matrix = seed_item(&db.handle, lib.id.clone(), "/movies/matrix.mkv", t).await;
     seed_metadata(&pool, matrix.id.clone(), "The Matrix", Some(1999), None).await;
-    let other = seed_item(&pool, lib.id.clone(), "/movies/other.mkv", t).await;
+    let other = seed_item(&db.handle, lib.id.clone(), "/movies/other.mkv", t).await;
     seed_metadata(&pool, other.id.clone(), "Something Else", Some(2000), None).await;
 
     let rules = [SmartPlaylistRule::Title {
@@ -674,10 +690,10 @@ async fn empty_rules_match_everything() {
     let owner = seed_owner(&db.handle).await;
     let pool = db.pool.clone();
     let t = now_secs();
-    let lib = seed_library(&pool, "Movies", LibraryType::Movie).await;
-    let a = seed_item(&pool, lib.id.clone(), "/movies/a.mkv", t).await;
+    let lib = seed_library(&db.handle, "Movies", LibraryType::Movie).await;
+    let a = seed_item(&db.handle, lib.id.clone(), "/movies/a.mkv", t).await;
     seed_metadata(&pool, a.id.clone(), "A", Some(2000), None).await;
-    let b = seed_item(&pool, lib.id.clone(), "/movies/b.mkv", t).await;
+    let b = seed_item(&db.handle, lib.id.clone(), "/movies/b.mkv", t).await;
     seed_metadata(&pool, b.id.clone(), "B", Some(2001), None).await;
 
     let (items, total) = evaluate(
@@ -698,11 +714,11 @@ async fn rating_sort_orders_results() {
     let owner = seed_owner(&db.handle).await;
     let pool = db.pool.clone();
     let t = now_secs();
-    let lib = seed_library(&pool, "Movies", LibraryType::Movie).await;
+    let lib = seed_library(&db.handle, "Movies", LibraryType::Movie).await;
 
-    let meh = seed_item(&pool, lib.id.clone(), "/movies/meh.mkv", t).await;
+    let meh = seed_item(&db.handle, lib.id.clone(), "/movies/meh.mkv", t).await;
     seed_metadata(&pool, meh.id.clone(), "Meh", Some(2000), Some(5.0)).await;
-    let great = seed_item(&pool, lib.id.clone(), "/movies/great.mkv", t).await;
+    let great = seed_item(&db.handle, lib.id.clone(), "/movies/great.mkv", t).await;
     seed_metadata(&pool, great.id.clone(), "Great", Some(2001), Some(8.5)).await;
 
     let (items, _) = evaluate(
@@ -756,11 +772,11 @@ async fn restriction_filter_excludes_restricted_items_from_evaluation() {
     let owner = seed_owner(&db.handle).await;
     let pool = db.pool.clone();
     let t = now_secs();
-    let lib = seed_library(&pool, "Parental", LibraryType::Movie).await;
+    let lib = seed_library(&db.handle, "Parental", LibraryType::Movie).await;
 
-    let allowed = seed_item(&pool, lib.id.clone(), "/movies/kid.mkv", t).await;
+    let allowed = seed_item(&db.handle, lib.id.clone(), "/movies/kid.mkv", t).await;
     seed_metadata(&pool, allowed.id.clone(), "Kid", Some(2020), Some(7.0)).await;
-    let restricted = seed_item(&pool, lib.id.clone(), "/movies/scary.mkv", t).await;
+    let restricted = seed_item(&db.handle, lib.id.clone(), "/movies/scary.mkv", t).await;
     seed_metadata(&pool, restricted.id.clone(), "Scary", Some(2021), Some(8.0)).await;
 
     // Give the restricted item an R rating (seed_metadata hardcodes None, so

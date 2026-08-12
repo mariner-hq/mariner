@@ -443,6 +443,8 @@ impl AppState {
         handle: &mariner_core::write_actor::WriteActorHandle,
     ) -> Self {
         let h = handle.clone();
+        self.library_service = self.library_service.with_write_actor(h.clone());
+        self.scan_orchestrator = self.scan_orchestrator.clone().with_write_actor(h.clone());
         self.webhook_service = self.webhook_service.with_write_actor(h.clone());
         self.user_service = self.user_service.with_write_actor(h.clone());
         self.playback_service = self.playback_service.with_write_actor(h.clone());

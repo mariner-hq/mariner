@@ -155,15 +155,25 @@ mod tests {
         }]
     }
 
-    async fn test_app() -> (axum::Router, ItemId, String, tempfile::TempDir) {
+    async fn test_app() -> (
+        axum::Router,
+        ItemId,
+        String,
+        tempfile::TempDir,
+        mariner_core::test_support::TestDb,
+    ) {
         let db = test_db().await;
         let cache = tempfile::tempdir().expect("tempdir");
         let media_dir = tempfile::tempdir().expect("tempdir");
         let t = now_secs();
 
-        let lib =
-            mariner_core::test_support::seed_library(&db.pool, "subs-lib", LibraryType::Movie, "")
-                .await;
+        let lib = mariner_core::test_support::seed_library(
+            &db.handle,
+            "subs-lib",
+            LibraryType::Movie,
+            "",
+        )
+        .await;
 
         // Dummy media file so sidecar discovery can scan its directory.
         let media_path = media_dir.path().join("Movie.mkv");
@@ -173,7 +183,7 @@ mod tests {
             .expect("write vtt");
 
         let item = media_item::insert(
-            &db.pool,
+            &db.handle,
             &NewMediaItem::builder()
                 .library_id(lib.id)
                 .path(media_path.to_string_lossy().to_string())
@@ -214,7 +224,7 @@ mod tests {
             .expect("create session");
         let app = crate::create_router(state, Vec::new());
 
-        (app, item.id, token, media_dir)
+        (app, item.id, token, media_dir, db)
     }
 
     async fn body_bytes(response: axum::response::Response) -> bytes::Bytes {
@@ -223,7 +233,7 @@ mod tests {
 
     #[tokio::test]
     async fn list_returns_discovered_embedded_and_sidecar_tracks() {
-        let (app, item_id, token, _dir) = test_app().await;
+        let (app, item_id, token, _dir, _db) = test_app().await;
         let response = app
             .oneshot(
                 Request::builder()
@@ -274,14 +284,14 @@ mod tests {
         let cache = tempfile::tempdir().expect("tempdir");
         let t = now_secs();
         let lib = mariner_core::test_support::seed_library(
-            &db.pool,
+            &db.handle,
             "no-subs-lib",
             LibraryType::Movie,
             "",
         )
         .await;
         let item = media_item::insert(
-            &db.pool,
+            &db.handle,
             &NewMediaItem::builder()
                 .library_id(lib.id)
                 .path("/movies/empty.mp4".to_owned())
@@ -383,7 +393,7 @@ mod tests {
 
     #[tokio::test]
     async fn serve_sidecar_vtt_returns_webvtt_bytes() {
-        let (app, item_id, token, _dir) = test_app().await;
+        let (app, item_id, token, _dir, _db) = test_app().await;
         let tracks = list_tracks(&app, &item_id, &token).await;
         let vtt = tracks
             .iter()
@@ -421,7 +431,7 @@ mod tests {
 
     #[tokio::test]
     async fn serve_sidecar_srt_converts_to_webvtt() {
-        let (app, item_id, token, _dir) = test_app().await;
+        let (app, item_id, token, _dir, _db) = test_app().await;
         let tracks = list_tracks(&app, &item_id, &token).await;
         // The .en.srt sidecar (language en) — must be converted on serve.
         let srt = tracks
@@ -457,7 +467,7 @@ mod tests {
 
     #[tokio::test]
     async fn serve_embedded_track_extracts_and_converts() {
-        let (app, item_id, token, _dir) = test_app().await;
+        let (app, item_id, token, _dir, _db) = test_app().await;
         let tracks = list_tracks(&app, &item_id, &token).await;
         let embedded = tracks
             .iter()
@@ -494,7 +504,7 @@ mod tests {
 
     #[tokio::test]
     async fn serve_returns_404_for_unknown_track() {
-        let (app, item_id, token, _dir) = test_app().await;
+        let (app, item_id, token, _dir, _db) = test_app().await;
         let response = app
             .oneshot(
                 Request::builder()

@@ -97,6 +97,7 @@ mod tests {
     use mariner_core::models::media_item::{self, NewMediaItem};
     use mariner_core::models::media_metadata::{self, NewMediaMetadata};
     use mariner_core::test_support::{now_secs, test_db};
+    use mariner_core::write_actor::WriteActorHandle;
     use sqlx::SqlitePool;
     use tower::util::ServiceExt;
 
@@ -107,6 +108,7 @@ mod tests {
 
     /// Seed a media item with metadata in the given library for testing.
     async fn seed_item_in_library(
+        handle: &WriteActorHandle,
         pool: &SqlitePool,
         lib_id: LibraryId,
         title: &str,
@@ -116,7 +118,7 @@ mod tests {
         let t = now_secs();
 
         let item = media_item::insert(
-            pool,
+            handle,
             &NewMediaItem::builder()
                 .library_id(lib_id)
                 .path(path.to_owned())
@@ -160,10 +162,12 @@ mod tests {
     }
 
     /// Create a movie library for testing.
-    async fn seed_movie_library(pool: &SqlitePool) -> mariner_core::models::library::Library {
+    async fn seed_movie_library(
+        handle: &WriteActorHandle,
+    ) -> mariner_core::models::library::Library {
         let t = now_secs();
         mariner_core::test_support::seed_library(
-            pool,
+            handle,
             &format!("Movies {}", t),
             LibraryType::Movie,
             "",
@@ -175,8 +179,9 @@ mod tests {
     async fn search_finds_matching_items_by_substring() {
         let db = test_db().await;
 
-        let lib = seed_movie_library(&db.pool).await;
+        let lib = seed_movie_library(&db.handle).await;
         seed_item_in_library(
+            &db.handle,
             &db.pool,
             lib.id.clone(),
             "Inception",
@@ -185,6 +190,7 @@ mod tests {
         )
         .await;
         seed_item_in_library(
+            &db.handle,
             &db.pool,
             lib.id.clone(),
             "Interstellar",
@@ -193,6 +199,7 @@ mod tests {
         )
         .await;
         seed_item_in_library(
+            &db.handle,
             &db.pool,
             lib.id.clone(),
             "The Dark Knight",
@@ -200,7 +207,15 @@ mod tests {
             "/movies/dark_knight.mkv",
         )
         .await;
-        seed_item_in_library(&db.pool, lib.id, "Tenet", Some(2020), "/movies/tenet.mkv").await;
+        seed_item_in_library(
+            &db.handle,
+            &db.pool,
+            lib.id,
+            "Tenet",
+            Some(2020),
+            "/movies/tenet.mkv",
+        )
+        .await;
 
         let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
         let user = state
@@ -236,8 +251,9 @@ mod tests {
     async fn search_returns_empty_list_when_no_match() {
         let db = test_db().await;
 
-        let lib = seed_movie_library(&db.pool).await;
+        let lib = seed_movie_library(&db.handle).await;
         seed_item_in_library(
+            &db.handle,
             &db.pool,
             lib.id,
             "Inception",
@@ -280,8 +296,9 @@ mod tests {
     async fn search_empty_query_returns_empty_list() {
         let db = test_db().await;
 
-        let lib = seed_movie_library(&db.pool).await;
+        let lib = seed_movie_library(&db.handle).await;
         seed_item_in_library(
+            &db.handle,
             &db.pool,
             lib.id,
             "Inception",
@@ -325,8 +342,9 @@ mod tests {
         let db = test_db().await;
 
         // Movie
-        let movie_lib = seed_movie_library(&db.pool).await;
+        let movie_lib = seed_movie_library(&db.handle).await;
         seed_item_in_library(
+            &db.handle,
             &db.pool,
             movie_lib.id,
             "Inception",
@@ -338,11 +356,11 @@ mod tests {
         // Show (TV library)
         let t = now_secs();
         let tv_lib =
-            mariner_core::test_support::seed_library(&db.pool, "TV Shows", LibraryType::Tv, "")
+            mariner_core::test_support::seed_library(&db.handle, "TV Shows", LibraryType::Tv, "")
                 .await;
 
         let tv_item = media_item::insert(
-            &db.pool,
+            &db.handle,
             &NewMediaItem::builder()
                 .library_id(tv_lib.id)
                 .path("/tv/inception_ep1.mkv".to_owned())
@@ -452,8 +470,9 @@ mod tests {
     async fn search_returns_empty_list_when_type_has_no_matches() {
         let db = test_db().await;
 
-        let lib = seed_movie_library(&db.pool).await;
+        let lib = seed_movie_library(&db.handle).await;
         seed_item_in_library(
+            &db.handle,
             &db.pool,
             lib.id,
             "Inception",
@@ -498,8 +517,9 @@ mod tests {
         let db = test_db().await;
 
         // Seed 3 movies all matching "The"
-        let lib = seed_movie_library(&db.pool).await;
+        let lib = seed_movie_library(&db.handle).await;
         seed_item_in_library(
+            &db.handle,
             &db.pool,
             lib.id.clone(),
             "The Matrix",
@@ -508,6 +528,7 @@ mod tests {
         )
         .await;
         seed_item_in_library(
+            &db.handle,
             &db.pool,
             lib.id.clone(),
             "The Dark Knight",
@@ -516,6 +537,7 @@ mod tests {
         )
         .await;
         seed_item_in_library(
+            &db.handle,
             &db.pool,
             lib.id,
             "The Godfather",
@@ -581,8 +603,9 @@ mod tests {
     async fn search_case_insensitive_by_default() {
         let db = test_db().await;
 
-        let lib = seed_movie_library(&db.pool).await;
+        let lib = seed_movie_library(&db.handle).await;
         seed_item_in_library(
+            &db.handle,
             &db.pool,
             lib.id,
             "Inception",
@@ -626,11 +649,11 @@ mod tests {
     async fn search_returns_effective_metadata_with_items() {
         let db = test_db().await;
 
-        let lib = seed_movie_library(&db.pool).await;
+        let lib = seed_movie_library(&db.handle).await;
         let t = now_secs();
 
         let item = media_item::insert(
-            &db.pool,
+            &db.handle,
             &NewMediaItem::builder()
                 .library_id(lib.id)
                 .path("/movies/inception.mkv".to_owned())

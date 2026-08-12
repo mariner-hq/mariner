@@ -371,8 +371,9 @@ mod tests {
 
     #[tokio::test]
     async fn resolve_metadata_returns_metadata_for_valid_item() {
-        let pool = test_support::test_pool().await;
-        let item = seed_movie_item(&pool, "/media/movies/test.mp4", 1024).await;
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let item = seed_movie_item(&db.handle, "/media/movies/test.mp4", 1024).await;
 
         let service = StreamService::new(pool);
         let meta = service
@@ -403,8 +404,9 @@ mod tests {
 
     #[tokio::test]
     async fn resolve_metadata_rejects_missing_since() {
-        let pool = test_support::test_pool().await;
-        let item = seed_movie_item(&pool, "/media/movies/gone.mp4", 512).await;
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let item = seed_movie_item(&db.handle, "/media/movies/gone.mp4", 512).await;
 
         // Manually mark the item as missing.
         sqlx::query("UPDATE media_items SET missing_since = 1 WHERE id = ?1")
@@ -658,12 +660,16 @@ mod tests {
     // Helpers
     // ------------------------------------------------------------------
 
-    async fn seed_movie_item(pool: &sqlx::SqlitePool, path: &str, size: i64) -> MediaItem {
+    async fn seed_movie_item(
+        handle: &crate::write_actor::WriteActorHandle,
+        path: &str,
+        size: i64,
+    ) -> MediaItem {
         use std::sync::atomic::{AtomicU64, Ordering};
         static LIB_COUNTER: AtomicU64 = AtomicU64::new(0);
 
         let lib = test_support::seed_library(
-            pool,
+            handle,
             &format!("test-lib-{}", LIB_COUNTER.fetch_add(1, Ordering::SeqCst)),
             LibraryType::Movie,
             "",
@@ -680,7 +686,9 @@ mod tests {
             .build()
             .expect("build NewMediaItem");
 
-        media_item::insert(pool, &item).await.expect("insert item")
+        media_item::insert(handle, &item)
+            .await
+            .expect("insert item")
     }
 
     async fn seed_metadata(pool: &sqlx::SqlitePool, item_id: ItemId, content_rating: Option<&str>) {
@@ -706,12 +714,13 @@ mod tests {
 
     #[tokio::test]
     async fn resolve_metadata_rejects_restricted_items() {
-        let pool = test_support::test_pool().await;
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
         let service = StreamService::new(pool.clone());
 
-        let allowed = seed_movie_item(&pool, "/movies/kid.mkv", 1000).await;
+        let allowed = seed_movie_item(&db.handle, "/movies/kid.mkv", 1000).await;
         seed_metadata(&pool, allowed.id.clone(), Some("G")).await;
-        let restricted = seed_movie_item(&pool, "/movies/scary.mkv", 1000).await;
+        let restricted = seed_movie_item(&db.handle, "/movies/scary.mkv", 1000).await;
         seed_metadata(&pool, restricted.id.clone(), Some("R")).await;
 
         let restriction = crate::parental::ContentRestriction::from_max_rating("PG-13");
@@ -743,9 +752,10 @@ mod tests {
 
     #[tokio::test]
     async fn technical_info_returns_none_for_unprobed_item() {
-        let pool = test_support::test_pool().await;
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
         let service = StreamService::new(pool.clone());
-        let item = seed_movie_item(&pool, "/media/movies/unprobed.mkv", 1024).await;
+        let item = seed_movie_item(&db.handle, "/media/movies/unprobed.mkv", 1024).await;
 
         let info = service
             .technical_info(item.id)
@@ -758,9 +768,10 @@ mod tests {
     async fn technical_info_returns_stored_probe_summary() {
         use crate::probe::{ProbedAudioTrack, ProbedTechnicalInfo};
 
-        let pool = test_support::test_pool().await;
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
         let service = StreamService::new(pool.clone());
-        let item = seed_movie_item(&pool, "/media/movies/probed.mkv", 1024).await;
+        let item = seed_movie_item(&db.handle, "/media/movies/probed.mkv", 1024).await;
 
         let probed = ProbedTechnicalInfo {
             container: Some("matroska,webm".to_string()),

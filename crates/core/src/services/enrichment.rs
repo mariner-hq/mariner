@@ -952,14 +952,18 @@ mod tests {
 
     /// Create a library, insert a media item, and return both.
     async fn setup_library_with_item(
-        pool: &SqlitePool,
+        handle: &WriteActorHandle,
         lib_type: LibraryType,
         dir: &TempDir,
         filename: &str,
     ) -> (models::Library, MediaItem) {
-        let lib =
-            test_support::seed_library(pool, &format!("test-{}", lib_type.as_str()), lib_type, "")
-                .await;
+        let lib = test_support::seed_library(
+            handle,
+            &format!("test-{}", lib_type.as_str()),
+            lib_type,
+            "",
+        )
+        .await;
         let t = lib.created_at;
 
         let file_path = dir.path().join(filename);
@@ -967,7 +971,7 @@ mod tests {
         let meta = std::fs::metadata(&file_path).expect("metadata");
 
         let item = media_item::insert(
-            pool,
+            handle,
             &models::NewMediaItem::builder()
                 .library_id(lib.id.clone())
                 .path(file_path.to_string_lossy().to_string())
@@ -1019,7 +1023,8 @@ mod tests {
         let dir = TempDir::new().expect("temp dir");
 
         let (_lib, _item) =
-            setup_library_with_item(&pool, LibraryType::Movie, &dir, "Inception (2010).mkv").await;
+            setup_library_with_item(&handle, LibraryType::Movie, &dir, "Inception (2010).mkv")
+                .await;
 
         // Write a co-located NFO file.
         let nfo_path = crate::metadata::nfo_path_for(&dir.path().join("Inception (2010).mkv"));
@@ -1096,7 +1101,7 @@ mod tests {
         // Use "Matrix" which matches 2 stub results (movie + TV).
         // No year in filename so the match remains ambiguous.
         let (_lib, item) =
-            setup_library_with_item(&pool, LibraryType::Movie, &dir, "Matrix.mkv").await;
+            setup_library_with_item(&handle, LibraryType::Movie, &dir, "Matrix.mkv").await;
 
         let service = enrichment_service(pool.clone(), handle.clone()).await;
         service
@@ -1122,7 +1127,7 @@ mod tests {
 
         // Use "Full Test Movie" which matches the stub-full record with genres/cast/crew.
         let (_lib, item) = setup_library_with_item(
-            &pool,
+            &handle,
             LibraryType::Movie,
             &dir,
             "Full Test Movie (2020).mkv",
@@ -1172,7 +1177,8 @@ mod tests {
         let dir = TempDir::new().expect("temp dir");
 
         let (_lib, item) =
-            setup_library_with_item(&pool, LibraryType::Movie, &dir, "Inception (2010).mkv").await;
+            setup_library_with_item(&handle, LibraryType::Movie, &dir, "Inception (2010).mkv")
+                .await;
 
         // Pre-populate metadata with needs_review=false.
         media_metadata::upsert_from_provider(
@@ -1214,7 +1220,7 @@ mod tests {
         let dir = TempDir::new().expect("temp dir");
 
         let (_lib, item) =
-            setup_library_with_item(&pool, LibraryType::Tv, &dir, "Show.Name.S01E02.mkv").await;
+            setup_library_with_item(&handle, LibraryType::Tv, &dir, "Show.Name.S01E02.mkv").await;
 
         // Primary provider returns NotFound.
         struct NotFoundProvider;
@@ -1316,7 +1322,7 @@ mod tests {
         let dir = TempDir::new().expect("temp dir");
 
         let t = test_support::now_secs();
-        let lib = test_support::seed_library(&pool, "test-music", LibraryType::Music, "").await;
+        let lib = test_support::seed_library(&handle, "test-music", LibraryType::Music, "").await;
 
         // Provider with a 1s delay in fetch_details — simulates MusicBrainz pacing.
         struct PacedProvider {
@@ -1378,7 +1384,7 @@ mod tests {
             std::fs::write(&file_path, b"test").expect("write");
             let meta = std::fs::metadata(&file_path).expect("metadata");
             let item = media_item::insert(
-                &pool,
+                &handle,
                 &models::NewMediaItem::builder()
                     .library_id(lib.id.clone())
                     .path(file_path.to_string_lossy().to_string())
@@ -1451,7 +1457,8 @@ mod tests {
         let dir = TempDir::new().expect("temp dir");
 
         let (_lib, item) =
-            setup_library_with_item(&pool, LibraryType::Movie, &dir, "Inception (2010).mkv").await;
+            setup_library_with_item(&handle, LibraryType::Movie, &dir, "Inception (2010).mkv")
+                .await;
 
         // A provider that panics if called — proves it's never reached.
         struct PanicProvider;
@@ -1505,7 +1512,7 @@ mod tests {
         let dir = TempDir::new().expect("temp dir");
 
         let (_lib, item) =
-            setup_library_with_item(&pool, LibraryType::Tv, &dir, "Show.Name.S01E02.mkv").await;
+            setup_library_with_item(&handle, LibraryType::Tv, &dir, "Show.Name.S01E02.mkv").await;
 
         // TV primary has the match, fallback should never be called.
         struct PrimaryOkProvider;
@@ -1603,7 +1610,8 @@ mod tests {
         let dir = TempDir::new().expect("temp dir");
 
         let (_lib, item) =
-            setup_library_with_item(&pool, LibraryType::Movie, &dir, "Inception (2010).mkv").await;
+            setup_library_with_item(&handle, LibraryType::Movie, &dir, "Inception (2010).mkv")
+                .await;
 
         // Pre-populate with needs_review=true.
         media_metadata::upsert_from_provider(
@@ -1650,7 +1658,7 @@ mod tests {
         let dir = TempDir::new().expect("temp dir");
 
         let (_lib, item) =
-            setup_library_with_item(&pool, LibraryType::Tv, &dir, "Show.Name.S01E02.mkv").await;
+            setup_library_with_item(&handle, LibraryType::Tv, &dir, "Show.Name.S01E02.mkv").await;
 
         // TVDb returns ProviderFailure — should propagate, not fall back.
         struct FailingPrimaryProvider;
@@ -1732,7 +1740,7 @@ mod tests {
         let dir = TempDir::new().expect("temp dir");
 
         let t = test_support::now_secs();
-        let lib = test_support::seed_library(&pool, "test-cancel", LibraryType::Movie, "").await;
+        let lib = test_support::seed_library(&handle, "test-cancel", LibraryType::Movie, "").await;
 
         // Insert three items under the same library.
         for i in 1..=3 {
@@ -1740,7 +1748,7 @@ mod tests {
             std::fs::write(&file_path, b"test").expect("write");
             let meta = std::fs::metadata(&file_path).expect("metadata");
             media_item::insert(
-                &pool,
+                &handle,
                 &models::NewMediaItem::builder()
                     .library_id(lib.id.clone())
                     .path(file_path.to_string_lossy().to_string())
@@ -1792,7 +1800,8 @@ mod tests {
         let handle = db.handle.clone();
         let dir = TempDir::new().expect("temp dir");
         let (_lib, item) =
-            setup_library_with_item(&pool, LibraryType::Movie, &dir, "Inception (2010).mkv").await;
+            setup_library_with_item(&handle, LibraryType::Movie, &dir, "Inception (2010).mkv")
+                .await;
 
         // Give the item an R rating.
         media_metadata::insert(
@@ -1871,7 +1880,8 @@ mod tests {
         let pool = db.pool.clone();
         let handle = db.handle.clone();
         let dir = TempDir::new().expect("temp dir");
-        let lib = test_support::seed_library(&pool, "concurrent-lib", LibraryType::Movie, "").await;
+        let lib =
+            test_support::seed_library(&handle, "concurrent-lib", LibraryType::Movie, "").await;
 
         // Slow provider that takes 500ms per fetch_details.
         struct SlowProvider {
@@ -1915,7 +1925,7 @@ mod tests {
             let filename = format!("Movie {i} (2020).mkv");
             let path = dir.path().join(&filename);
             std::fs::write(&path, b"dummy content").unwrap();
-            let item = test_support::seed_media_item(&pool, &lib.id, filename.as_str()).await;
+            let item = test_support::seed_media_item(&handle, &lib.id, filename.as_str()).await;
             item_ids.push(item.id);
         }
 
@@ -1964,7 +1974,7 @@ mod tests {
         let pool = db.pool.clone();
         let handle = db.handle.clone();
         let dir = TempDir::new().expect("temp dir");
-        let lib = test_support::seed_library(&pool, "timeout-lib", LibraryType::Movie, "").await;
+        let lib = test_support::seed_library(&handle, "timeout-lib", LibraryType::Movie, "").await;
 
         // Provider that takes 5s per fetch_details — way over a 1s timeout.
         struct HangProvider;
@@ -1999,7 +2009,7 @@ mod tests {
         // Seed 1 item.
         let path = dir.path().join("Timeout Movie (2020).mkv");
         std::fs::write(&path, b"dummy content").unwrap();
-        test_support::seed_media_item(&pool, &lib.id, "Timeout Movie (2020).mkv").await;
+        test_support::seed_media_item(&handle, &lib.id, "Timeout Movie (2020).mkv").await;
 
         let gateway = Gateway::new()
             .with_match_providers(LibraryType::Movie, vec![hang.clone()])
@@ -2043,7 +2053,8 @@ mod tests {
         let pool = db.pool.clone();
         let handle = db.handle.clone();
         let dir = TempDir::new().expect("temp dir");
-        let lib = test_support::seed_library(&pool, "pool-test-lib", LibraryType::Movie, "").await;
+        let lib =
+            test_support::seed_library(&handle, "pool-test-lib", LibraryType::Movie, "").await;
 
         // Provider that succeeds immediately.
         struct QuickProvider;
@@ -2080,7 +2091,7 @@ mod tests {
             let filename = format!("Movie {i} (2020).mkv");
             let path = dir.path().join(&filename);
             std::fs::write(&path, b"dummy content").unwrap();
-            let item = test_support::seed_media_item(&pool, &lib.id, filename.as_str()).await;
+            let item = test_support::seed_media_item(&handle, &lib.id, filename.as_str()).await;
             item_ids.push(item.id);
         }
 
@@ -2151,7 +2162,7 @@ mod tests {
         let pool = db.pool.clone();
         let handle = db.handle.clone();
         let dir = TempDir::new().unwrap();
-        let lib = test_support::seed_library(&pool, "gen-reset", LibraryType::Movie, "").await;
+        let lib = test_support::seed_library(&handle, "gen-reset", LibraryType::Movie, "").await;
 
         // A provider that blocks until we release a gate, letting us control
         // exactly when workers make progress.
@@ -2208,14 +2219,14 @@ mod tests {
             let filename = format!("Old {i} (2020).mkv");
             let path = dir.path().join(&filename);
             std::fs::write(&path, b"old").unwrap();
-            let item = test_support::seed_media_item(&pool, &lib.id, filename.as_str()).await;
+            let item = test_support::seed_media_item(&handle, &lib.id, filename.as_str()).await;
             old_ids.push(item.id);
         }
         for i in 0..2 {
             let filename = format!("New {i} (2020).mkv");
             let path = dir.path().join(&filename);
             std::fs::write(&path, b"new").unwrap();
-            let item = test_support::seed_media_item(&pool, &lib.id, filename.as_str()).await;
+            let item = test_support::seed_media_item(&handle, &lib.id, filename.as_str()).await;
             new_ids.push(item.id);
         }
 
@@ -2316,7 +2327,7 @@ mod tests {
         let pool = db.pool.clone();
         let handle = db.handle.clone();
         let dir = TempDir::new().unwrap();
-        let lib = test_support::seed_library(&pool, "total-stable", LibraryType::Movie, "").await;
+        let lib = test_support::seed_library(&handle, "total-stable", LibraryType::Movie, "").await;
 
         // Seed 3 items.
         let mut item_ids = Vec::new();
@@ -2324,7 +2335,7 @@ mod tests {
             let filename = format!("Item {i} (2020).mkv");
             let path = dir.path().join(&filename);
             std::fs::write(&path, b"data").unwrap();
-            let item = test_support::seed_media_item(&pool, &lib.id, filename.as_str()).await;
+            let item = test_support::seed_media_item(&handle, &lib.id, filename.as_str()).await;
             item_ids.push(item.id);
         }
 
@@ -2413,8 +2424,8 @@ mod tests {
         let handle = db.handle.clone();
         let dir_a = TempDir::new().unwrap();
         let dir_b = TempDir::new().unwrap();
-        let lib_a = test_support::seed_library(&pool, "lib-a", LibraryType::Movie, "").await;
-        let lib_b = test_support::seed_library(&pool, "lib-b", LibraryType::Movie, "").await;
+        let lib_a = test_support::seed_library(&handle, "lib-a", LibraryType::Movie, "").await;
+        let lib_b = test_support::seed_library(&handle, "lib-b", LibraryType::Movie, "").await;
 
         // Seed 2 items for lib A, 3 items for lib B.
         let mut ids_a = Vec::new();
@@ -2422,12 +2433,20 @@ mod tests {
         for i in 0..2 {
             let f = format!("A{i}.mkv");
             std::fs::write(dir_a.path().join(&f), b"a").unwrap();
-            ids_a.push(test_support::seed_media_item(&pool, &lib_a.id, &f).await.id);
+            ids_a.push(
+                test_support::seed_media_item(&handle, &lib_a.id, &f)
+                    .await
+                    .id,
+            );
         }
         for i in 0..3 {
             let f = format!("B{i}.mkv");
             std::fs::write(dir_b.path().join(&f), b"b").unwrap();
-            ids_b.push(test_support::seed_media_item(&pool, &lib_b.id, &f).await.id);
+            ids_b.push(
+                test_support::seed_media_item(&handle, &lib_b.id, &f)
+                    .await
+                    .id,
+            );
         }
 
         // Capture progress events keyed by library_id.
@@ -2546,7 +2565,7 @@ mod tests {
         let db = test_support::test_db().await;
         let pool = db.pool.clone();
         let handle = db.handle.clone();
-        let lib = test_support::seed_library(&pool, "TV", LibraryType::Tv, "").await;
+        let lib = test_support::seed_library(&handle, "TV", LibraryType::Tv, "").await;
         let t = test_support::now_secs();
 
         // Pre-create a show with no metadata.

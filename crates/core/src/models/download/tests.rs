@@ -5,8 +5,9 @@ use crate::{DownloadId, ItemId, UserId};
 
 async fn setup(db: &test_support::TestDb) -> (UserId, ItemId) {
     let user = test_support::seed_user(&db.handle, "testuser", false).await;
-    let lib = test_support::seed_library(&db.pool, "testlib", LibraryType::Movie, "/testlib").await;
-    let item = test_support::seed_media_item(&db.pool, &lib.id, "/test/movie.mkv").await;
+    let lib =
+        test_support::seed_library(&db.handle, "testlib", LibraryType::Movie, "/testlib").await;
+    let item = test_support::seed_media_item(&db.handle, &lib.id, "/test/movie.mkv").await;
     (user.id, item.id)
 }
 

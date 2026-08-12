@@ -18,6 +18,7 @@ use mariner_core::models::library::{Library, LibraryType};
 use mariner_core::models::media_item::{self, NewMediaItem};
 use mariner_core::models::media_metadata::{self, NewMediaMetadata};
 use mariner_core::test_support::{now_secs, test_db};
+use mariner_core::write_actor::WriteActorHandle;
 use serde_json::{json, Value};
 use sqlx::SqlitePool;
 use tower::util::ServiceExt;
@@ -26,10 +27,10 @@ fn app(state: AppState) -> axum::Router {
     crate::create_router(state, Vec::new())
 }
 
-async fn seed_library(pool: &SqlitePool) -> Library {
+async fn seed_library(handle: &WriteActorHandle) -> Library {
     let t = now_secs();
     mariner_core::test_support::seed_library(
-        pool,
+        handle,
         &format!("parental_lib_{t}"),
         LibraryType::Movie,
         "",
@@ -39,6 +40,7 @@ async fn seed_library(pool: &SqlitePool) -> Library {
 
 /// Seed a movie with the given content rating (None = no rating data).
 async fn seed_item(
+    handle: &WriteActorHandle,
     pool: &SqlitePool,
     library_id: LibraryId,
     path: &str,
@@ -46,7 +48,7 @@ async fn seed_item(
 ) -> String {
     let t = now_secs();
     let item = media_item::insert(
-        pool,
+        handle,
         &NewMediaItem::builder()
             .library_id(library_id)
             .path(path.to_owned())
@@ -136,8 +138,9 @@ async fn restricted_fixture() -> (
         .await
         .expect("kid session");
 
-    let library = seed_library(&db.pool).await;
+    let library = seed_library(&db.handle).await;
     let _g = seed_item(
+        &db.handle,
         &db.pool,
         library.id.clone(),
         "/movies/g_rated.mkv",
@@ -145,13 +148,21 @@ async fn restricted_fixture() -> (
     )
     .await;
     let restricted = seed_item(
+        &db.handle,
         &db.pool,
         library.id.clone(),
         "/movies/r_rated.mkv",
         Some("R"),
     )
     .await;
-    let _unrated = seed_item(&db.pool, library.id.clone(), "/movies/unrated.mkv", None).await;
+    let _unrated = seed_item(
+        &db.handle,
+        &db.pool,
+        library.id.clone(),
+        "/movies/unrated.mkv",
+        None,
+    )
+    .await;
 
     (state, admin_token, kid_token, restricted, library.id, db)
 }
@@ -647,8 +658,15 @@ async fn streaming_fixture() -> (AppState, String, String, mariner_core::test_su
     std::fs::write(&file_path, b"fake media bytes").expect("write media file");
     std::mem::forget(dir); // keep the file alive for the process lifetime
 
-    let library = seed_library(&db.pool).await;
-    let restricted = seed_item(&db.pool, library.id, file_path.to_str().unwrap(), Some("R")).await;
+    let library = seed_library(&db.handle).await;
+    let restricted = seed_item(
+        &db.handle,
+        &db.pool,
+        library.id,
+        file_path.to_str().unwrap(),
+        Some("R"),
+    )
+    .await;
 
     (state, kid_token, restricted, db)
 }
@@ -924,7 +942,7 @@ async fn next_up_suppresses_restricted_episode() {
 
     let t = now_secs();
     let lib = mariner_core::test_support::seed_library(
-        &db.pool,
+        &db.handle,
         &format!("nextup_lib_{t}"),
         LibraryType::Tv,
         "",
@@ -935,7 +953,7 @@ async fn next_up_suppresses_restricted_episode() {
 
     // s01e01 (PG — allowed) then s01e02 (R — restricted next-up).
     let e1 = media_item::insert(
-        &db.pool,
+        &db.handle,
         &NewMediaItem::builder()
             .library_id(lib.id.clone())
             .path("/tv/show/s01e01.mkv".to_owned())
@@ -953,7 +971,7 @@ async fn next_up_suppresses_restricted_episode() {
     .await
     .expect("seed e1");
     let e2 = media_item::insert(
-        &db.pool,
+        &db.handle,
         &NewMediaItem::builder()
             .library_id(lib.id.clone())
             .path("/tv/show/s01e02.mkv".to_owned())

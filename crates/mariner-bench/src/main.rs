@@ -201,7 +201,11 @@ async fn init_pool(path: &Path) -> Result<SqlitePool, String> {
 }
 
 /// Ensure a Library row exists in the DB (create if missing), return it.
-async fn ensure_library(pool: &SqlitePool, target: &LibraryTarget) -> Result<Library, String> {
+async fn ensure_library(
+    pool: &SqlitePool,
+    handle: &WriteActorHandle,
+    target: &LibraryTarget,
+) -> Result<Library, String> {
     match library::find_by_name(pool, &target.name).await {
         Ok(lib) => {
             println!(
@@ -220,7 +224,7 @@ async fn ensure_library(pool: &SqlitePool, target: &LibraryTarget) -> Result<Lib
                 created_at: now,
                 updated_at: now,
             };
-            let lib = library::insert(pool, &new_lib)
+            let lib = library::insert(handle, &new_lib)
                 .await
                 .map_err(|e| format!("failed to insert library '{}': {e}", target.name))?;
             println!(
@@ -278,6 +282,7 @@ fn fmt_duration(dur: std::time::Duration) -> String {
 
 async fn benchmark_library(
     pool: &SqlitePool,
+    write_actor: &WriteActorHandle,
     lib: &Library,
     target: &LibraryTarget,
     existing_count: usize,
@@ -296,6 +301,7 @@ async fn benchmark_library(
     let start = Instant::now();
 
     let report = ScannerService::new(pool.clone())
+        .with_write_actor(write_actor.clone())
         .scan_library(lib, &target.root)
         .await?;
 
@@ -830,7 +836,7 @@ async fn main() {
     eprintln!("  ── Ensuring library rows ─────────────────────────────────────");
     let mut library_map: Vec<(LibraryTarget, Library, usize)> = Vec::new();
     for target in &targets {
-        match ensure_library(&pool, target).await {
+        match ensure_library(&pool, &write_actor_handle, target).await {
             Ok(lib) => {
                 let count = count_media_items(&pool, lib.id.clone()).await.unwrap_or(0);
                 library_map.push((
@@ -859,7 +865,7 @@ async fn main() {
 
     for (target, lib, existing_count) in &library_map {
         let start = Instant::now();
-        match benchmark_library(&pool, lib, target, *existing_count).await {
+        match benchmark_library(&pool, &write_actor_handle, lib, target, *existing_count).await {
             Ok(report) => {
                 summary.libraries.push((
                     target.name.clone(),
@@ -982,7 +988,7 @@ async fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mariner_core::test_support::test_pool;
+    use mariner_core::test_support::test_db;
     use std::fs;
     use tempfile::TempDir;
 
@@ -993,7 +999,9 @@ mod tests {
 
     #[tokio::test]
     async fn bench_scan_library_inserts_files() {
-        let pool = test_pool().await;
+        let db = test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
         let dir = TempDir::new().expect("temp dir");
 
         // Create a few test media files.
@@ -1002,10 +1010,11 @@ mod tests {
         create_test_file(dir.path(), "README.txt", b"not a media file");
 
         let lib =
-            mariner_core::test_support::seed_library(&pool, "Bench Test", LibraryType::Movie, "")
+            mariner_core::test_support::seed_library(&handle, "Bench Test", LibraryType::Movie, "")
                 .await;
 
         let report = ScannerService::new(pool.clone())
+            .with_write_actor(handle.clone())
             .scan_library(&lib, dir.path())
             .await
             .expect("scan should succeed");
@@ -1018,13 +1027,15 @@ mod tests {
 
     #[tokio::test]
     async fn bench_scan_incremental_skips_unchanged_files() {
-        let pool = test_pool().await;
+        let db = test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
         let dir = TempDir::new().expect("temp dir");
 
         create_test_file(dir.path(), "movie.mp4", &[0u8; 100]);
 
         let lib = mariner_core::test_support::seed_library(
-            &pool,
+            &handle,
             "Incremental Test",
             LibraryType::Movie,
             "",
@@ -1033,6 +1044,7 @@ mod tests {
 
         // First scan — all files should be inserted.
         let report1 = ScannerService::new(pool.clone())
+            .with_write_actor(handle.clone())
             .scan_library(&lib, dir.path())
             .await
             .expect("first scan");
@@ -1040,6 +1052,7 @@ mod tests {
 
         // Second scan — file unchanged, should be skipped.
         let report2 = ScannerService::new(pool.clone())
+            .with_write_actor(handle.clone())
             .scan_library(&lib, dir.path())
             .await
             .expect("second scan");
@@ -1049,13 +1062,17 @@ mod tests {
 
     #[tokio::test]
     async fn bench_scan_empty_library_succeeds() {
-        let pool = test_pool().await;
+        let db = test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
         let dir = TempDir::new().expect("temp dir");
 
         let lib =
-            mariner_core::test_support::seed_library(&pool, "Empty", LibraryType::Movie, "").await;
+            mariner_core::test_support::seed_library(&handle, "Empty", LibraryType::Movie, "")
+                .await;
 
         let report = ScannerService::new(pool.clone())
+            .with_write_actor(handle.clone())
             .scan_library(&lib, dir.path())
             .await
             .expect("empty scan should succeed");
