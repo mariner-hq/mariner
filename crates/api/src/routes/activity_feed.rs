@@ -76,8 +76,8 @@ mod tests {
         mariner_core::test_support::TestDb,
     ) {
         let db = mariner_core::test_support::test_db().await;
-        let user = mariner_core::test_support::seed_user(&db.handle, &db.pool, "admin", true).await;
-        let session = mariner_core::test_support::seed_session(&db.pool, &user.id).await;
+        let user = mariner_core::test_support::seed_user(&db.handle, "admin", true).await;
+        let session = mariner_core::test_support::seed_session(&db.handle, &user.id).await;
         let mut state =
             crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
         // Register the activity-feed subscriber on the same bus the router

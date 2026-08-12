@@ -219,7 +219,9 @@ mod tests {
     // exception to both "tests in model files" and "db.rs lifecycle-only".
     #[tokio::test]
     async fn metadata_override_does_not_destroy_provider_values() {
-        let pool = init_test_pool().await.expect("test pool");
+        let db = mariner_core::test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
 
         // Set up: library + media item.
         let lib = mariner_core::test_support::seed_library(
@@ -240,7 +242,7 @@ mod tests {
 
         // Apply a manual override for the title.
         let _override = mariner_core::test_support::seed_metadata_override(
-            &pool,
+            &handle,
             &item.id,
             "title",
             "Edited Title",

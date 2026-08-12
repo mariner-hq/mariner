@@ -201,6 +201,13 @@ pub enum WriteCommand {
         item_ids: Vec<ItemId>,
         reply: oneshot::Sender<Result<u64, WriteError>>,
     },
+    ActivatePinOverride {
+        token: String,
+        reply: oneshot::Sender<Result<u64, WriteError>>,
+    },
+    DeleteExpiredSessions {
+        reply: oneshot::Sender<Result<u64, WriteError>>,
+    },
 
     // ── Generic single-table commands (for repo migration) ────────────────
     GenericInsert {
@@ -580,6 +587,12 @@ impl WriteActor {
             WriteCommand::MarkMissingBatch { item_ids, .. } => {
                 self.execute_mark_missing_batch(item_ids).await.map(|()| 1)
             }
+            WriteCommand::ActivatePinOverride { token, .. } => {
+                self.execute_activate_pin_override(token.as_str()).await
+            }
+            WriteCommand::DeleteExpiredSessions { .. } => {
+                self.execute_delete_expired_sessions().await
+            }
             WriteCommand::GenericInsert {
                 table,
                 columns,
@@ -881,6 +894,30 @@ impl WriteActor {
                 .await?;
         }
         Ok(())
+    }
+
+    /// Activate a session's PIN override: set `pin_override_expires_at` to the
+    /// session's own `expires_at`, scoping the override to the remaining
+    /// session lifetime (MAR-034). Returns rows affected — `0` means the
+    /// session is missing or already expired.
+    async fn execute_activate_pin_override(&mut self, token: &str) -> Result<u64, WriteError> {
+        let r = sqlx::query(
+            "UPDATE sessions \
+                SET pin_override_expires_at = expires_at \
+              WHERE token = ?1 AND expires_at > unixepoch()",
+        )
+        .bind(token)
+        .execute(&mut self.conn)
+        .await?;
+        Ok(r.rows_affected())
+    }
+
+    /// Delete every expired session. Returns the number of rows removed.
+    async fn execute_delete_expired_sessions(&mut self) -> Result<u64, WriteError> {
+        let r = sqlx::query("DELETE FROM sessions WHERE expires_at <= unixepoch()")
+            .execute(&mut self.conn)
+            .await?;
+        Ok(r.rows_affected())
     }
 
     // ── Generic single-table commands ─────────────────────────────────────
@@ -1381,6 +1418,8 @@ impl WriteActor {
             | WriteCommand::UpdateSizeMtimeBatch { reply, .. }
             | WriteCommand::ClearMissingBatch { reply, .. }
             | WriteCommand::MarkMissingBatch { reply, .. }
+            | WriteCommand::ActivatePinOverride { reply, .. }
+            | WriteCommand::DeleteExpiredSessions { reply, .. }
             | WriteCommand::GenericInsert { reply, .. }
             | WriteCommand::GenericUpdate { reply, .. }
             | WriteCommand::GenericDelete { reply, .. }

@@ -118,7 +118,7 @@ async fn find_by_id_nonexistent_returns_not_found() {
 async fn update_happy_path() {
     let db = test_support::test_db().await;
 
-    let user = test_support::seed_user(&db.handle, &db.pool, "carol", false).await;
+    let user = test_support::seed_user(&db.handle, "carol", false).await;
 
     // Wait a full second so the seconds-precision updated_at advances.
     tokio::time::sleep(std::time::Duration::from_secs(1)).await;
@@ -180,7 +180,7 @@ async fn update_nonexistent_returns_not_found() {
 async fn delete_happy_path() {
     let db = test_support::test_db().await;
 
-    let user = test_support::seed_user(&db.handle, &db.pool, "dave", false).await;
+    let user = test_support::seed_user(&db.handle, "dave", false).await;
 
     // Delete and verify it succeeds.
     delete(&db.handle, user.id.clone())

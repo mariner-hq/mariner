@@ -767,7 +767,9 @@ async fn upsert_writes_and_replaces_content_rating() {
 
 #[tokio::test]
 async fn upsert_does_not_touch_existing_overrides() {
-    let pool = test_support::test_pool().await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
+    let handle = db.handle.clone();
     let (item_id, _t) = seed_media_item(&pool).await;
 
     // Step 1: Upsert provider metadata.
@@ -803,7 +805,7 @@ async fn upsert_does_not_touch_existing_overrides() {
     // Step 2: Add a manual override (simulates a user editing the title).
     let override_t = test_support::now_secs();
     metadata_override::insert(
-        &pool,
+        &handle,
         &NewMetadataOverride {
             media_item_id: item_id.clone(),
             field_name: "title".to_owned(),

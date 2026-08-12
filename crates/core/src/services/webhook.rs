@@ -237,7 +237,7 @@ mod tests {
         let db = test_support::test_db().await;
         let service = WebhookService::new(db.pool.clone()).with_write_actor(db.handle.clone());
 
-        let user = test_support::seed_user(&db.handle, &db.pool, "admin", true).await;
+        let user = test_support::seed_user(&db.handle, "admin", true).await;
 
         for url in ["https://example.com/hook", "http://localhost:8080/hook"] {
             let created = service
@@ -334,7 +334,7 @@ mod tests {
         let db = test_support::test_db().await;
         let service = WebhookService::new(db.pool.clone()).with_write_actor(db.handle.clone());
 
-        let user = test_support::seed_user(&db.handle, &db.pool, "admin", true).await;
+        let user = test_support::seed_user(&db.handle, "admin", true).await;
 
         // Three configs, each watching different events.
         service

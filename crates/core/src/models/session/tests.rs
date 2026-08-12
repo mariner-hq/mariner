@@ -4,14 +4,14 @@ use crate::test_support;
 #[tokio::test]
 async fn insert_and_find_session_round_trips() {
     let db = test_support::test_db().await;
-    let user = test_support::seed_user(&db.handle, &db.pool, "sessionuser", false).await;
+    let user = test_support::seed_user(&db.handle, "sessionuser", false).await;
     let t = test_support::now_secs();
     let expires = t + 3600;
 
     let token = uuid::Uuid::new_v4().to_string();
 
     let session = insert(
-        &db.pool,
+        &db.handle,
         &NewSession {
             token: token.clone(),
             user_id: user.id.clone(),
@@ -49,13 +49,13 @@ async fn expired_session_returns_none() {
     let db = test_support::test_db().await;
     let t = test_support::now_secs();
 
-    let user = test_support::seed_user(&db.handle, &db.pool, "expireduser", false).await;
+    let user = test_support::seed_user(&db.handle, "expireduser", false).await;
 
     let token = uuid::Uuid::new_v4().to_string();
 
     // Create a session that expired 1 second ago.
     insert(
-        &db.pool,
+        &db.handle,
         &NewSession {
             token: token.clone(),
             user_id: user.id,
@@ -80,12 +80,12 @@ async fn activate_pin_override_ties_override_to_session_expiry() {
     let db = test_support::test_db().await;
     let t = test_support::now_secs();
 
-    let user = test_support::seed_user(&db.handle, &db.pool, "pinuser", false).await;
+    let user = test_support::seed_user(&db.handle, "pinuser", false).await;
 
     let token = uuid::Uuid::new_v4().to_string();
     let expires = t + 3600;
     insert(
-        &db.pool,
+        &db.handle,
         &NewSession {
             token: token.clone(),
             user_id: user.id,
@@ -101,7 +101,7 @@ async fn activate_pin_override_ties_override_to_session_expiry() {
     assert_eq!(fresh.unwrap().pin_override_expires_at, None);
 
     // Activating sets the override to the session's own expiry.
-    let override_expiry = activate_pin_override(&db.pool, &token)
+    let override_expiry = activate_pin_override(&db.pool, &db.handle, &token)
         .await
         .expect("activate");
     assert_eq!(override_expiry, expires);
@@ -115,11 +115,11 @@ async fn activate_pin_override_on_expired_session_fails() {
     let db = test_support::test_db().await;
     let t = test_support::now_secs();
 
-    let user = test_support::seed_user(&db.handle, &db.pool, "pinuserexp", false).await;
+    let user = test_support::seed_user(&db.handle, "pinuserexp", false).await;
 
     let token = uuid::Uuid::new_v4().to_string();
     insert(
-        &db.pool,
+        &db.handle,
         &NewSession {
             token: token.clone(),
             user_id: user.id,
@@ -130,7 +130,7 @@ async fn activate_pin_override_on_expired_session_fails() {
     .await
     .expect("insert expired session");
 
-    let err = activate_pin_override(&db.pool, &token)
+    let err = activate_pin_override(&db.pool, &db.handle, &token)
         .await
         .expect_err("expired session should reject the override");
     assert!(
@@ -144,12 +144,12 @@ async fn delete_session_works() {
     let db = test_support::test_db().await;
     let t = test_support::now_secs();
 
-    let user = test_support::seed_user(&db.handle, &db.pool, "deletesessionuser", false).await;
+    let user = test_support::seed_user(&db.handle, "deletesessionuser", false).await;
 
     let token = uuid::Uuid::new_v4().to_string();
 
     insert(
-        &db.pool,
+        &db.handle,
         &NewSession {
             token: token.clone(),
             user_id: user.id,
@@ -160,7 +160,7 @@ async fn delete_session_works() {
     .await
     .expect("insert session");
 
-    delete(&db.pool, &token).await.expect("delete");
+    delete(&db.handle, &token).await.expect("delete");
 
     let found = find_by_token(&db.pool, &token)
         .await
@@ -170,8 +170,8 @@ async fn delete_session_works() {
 
 #[tokio::test]
 async fn delete_nonexistent_is_idempotent() {
-    let pool = test_support::test_pool().await;
-    delete(&pool, "not-a-real-token")
+    let db = test_support::test_db().await;
+    delete(&db.handle, "not-a-real-token")
         .await
         .expect("delete nonexistent should be idempotent");
 }
@@ -181,12 +181,12 @@ async fn delete_expired_cleans_up() {
     let db = test_support::test_db().await;
     let t = test_support::now_secs();
 
-    let user = test_support::seed_user(&db.handle, &db.pool, "cleanupuser", false).await;
+    let user = test_support::seed_user(&db.handle, "cleanupuser", false).await;
 
     // Active session.
     let active = uuid::Uuid::new_v4().to_string();
     insert(
-        &db.pool,
+        &db.handle,
         &NewSession {
             token: active.clone(),
             user_id: user.id.clone(),
@@ -200,7 +200,7 @@ async fn delete_expired_cleans_up() {
     // Expired session.
     let expired = uuid::Uuid::new_v4().to_string();
     insert(
-        &db.pool,
+        &db.handle,
         &NewSession {
             token: expired.clone(),
             user_id: user.id.clone(),
@@ -211,7 +211,7 @@ async fn delete_expired_cleans_up() {
     .await
     .expect("insert expired");
 
-    let removed = delete_expired(&db.pool).await.expect("delete_expired");
+    let removed = delete_expired(&db.handle).await.expect("delete_expired");
     assert_eq!(removed, 1, "should remove exactly one expired session");
 
     // Active should still exist.
@@ -225,13 +225,13 @@ async fn delete_by_user_cleans_all_sessions_for_user() {
     let db = test_support::test_db().await;
     let t = test_support::now_secs();
 
-    let user = test_support::seed_user(&db.handle, &db.pool, "multisessionuser", false).await;
+    let user = test_support::seed_user(&db.handle, "multisessionuser", false).await;
 
     let tok1 = uuid::Uuid::new_v4().to_string();
     let tok2 = uuid::Uuid::new_v4().to_string();
 
     insert(
-        &db.pool,
+        &db.handle,
         &NewSession {
             token: tok1.clone(),
             user_id: user.id.clone(),
@@ -243,7 +243,7 @@ async fn delete_by_user_cleans_all_sessions_for_user() {
     .expect("insert 1");
 
     insert(
-        &db.pool,
+        &db.handle,
         &NewSession {
             token: tok2.clone(),
             user_id: user.id.clone(),
@@ -254,7 +254,7 @@ async fn delete_by_user_cleans_all_sessions_for_user() {
     .await
     .expect("insert 2");
 
-    let removed = delete_by_user(&db.pool, user.id)
+    let removed = delete_by_user(&db.handle, user.id)
         .await
         .expect("delete_by_user");
     assert_eq!(removed, 2);

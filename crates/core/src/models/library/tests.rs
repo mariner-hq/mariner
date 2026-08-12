@@ -295,7 +295,7 @@ async fn delete_library_removes_items_and_dependents() {
     let item_id = item.id.clone();
 
     // A real user — favorites and share tokens FK to users.
-    let user = test_support::seed_user(&db.handle, &db.pool, "owner", true).await;
+    let user = test_support::seed_user(&db.handle, "owner", true).await;
 
     crate::models::media_metadata::insert(
         &db.pool,
@@ -321,7 +321,7 @@ async fn delete_library_removes_items_and_dependents() {
     .expect("insert metadata");
 
     crate::models::metadata_override::insert(
-        &db.pool,
+        &db.handle,
         &crate::models::NewMetadataOverride {
             media_item_id: item_id.clone(),
             field_name: "title".to_owned(),
@@ -333,13 +333,13 @@ async fn delete_library_removes_items_and_dependents() {
     .await
     .expect("insert override");
 
-    crate::models::favorite::add(&db.pool, user.id.clone(), item_id.clone())
+    crate::models::favorite::add(&db.pool, &db.handle, user.id.clone(), item_id.clone())
         .await
         .expect("insert favorite");
 
     // A library-scoped share token that must be removed before the library.
     crate::models::share_token::insert(
-        &db.pool,
+        &db.handle,
         &crate::models::NewShareToken {
             token: "tok-1".to_owned(),
             scope: crate::models::ShareScope::Library,

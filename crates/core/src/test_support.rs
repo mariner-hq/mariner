@@ -234,7 +234,6 @@ pub async fn seed_media_item(pool: &SqlitePool, library_id: &LibraryId, path: &s
 /// tests — most tests treat the hash as an opaque blob).
 pub async fn seed_user(
     handle: &crate::write_actor::WriteActorHandle,
-    _pool: &SqlitePool,
     username: &str,
     is_admin: bool,
 ) -> User {
@@ -281,14 +280,14 @@ pub async fn seed_media_metadata(
 
 /// Seed a metadata override for an item.
 pub async fn seed_metadata_override(
-    pool: &SqlitePool,
+    handle: &crate::write_actor::WriteActorHandle,
     item_id: &ItemId,
     field_name: &str,
     override_value: &str,
 ) -> MetadataOverride {
     let now = now_secs();
     metadata_override::insert(
-        pool,
+        handle,
         &NewMetadataOverride {
             media_item_id: item_id.clone(),
             field_name: field_name.to_owned(),
@@ -336,10 +335,14 @@ pub async fn seed_genre(pool: &SqlitePool, name: &str) -> Genre {
 }
 
 /// Seed a collection owned by a user with sensible defaults.
-pub async fn seed_collection(pool: &SqlitePool, owner_user_id: &UserId, name: &str) -> Collection {
+pub async fn seed_collection(
+    handle: &crate::write_actor::WriteActorHandle,
+    owner_user_id: &UserId,
+    name: &str,
+) -> Collection {
     let now = now_secs();
     collection::insert(
-        pool,
+        handle,
         &NewCollection::builder()
             .name(name)
             .owner_user_id(owner_user_id.clone())
@@ -436,6 +439,7 @@ pub async fn seed_artist(pool: &SqlitePool, name: &str) -> Artist {
 ///
 /// `completed` defaults to `false`.
 pub async fn seed_playback_state(
+    handle: &crate::write_actor::WriteActorHandle,
     pool: &SqlitePool,
     user_id: &UserId,
     item_id: &ItemId,
@@ -445,6 +449,7 @@ pub async fn seed_playback_state(
     let now = now_secs();
     playback_state::upsert(
         pool,
+        handle,
         &UpsertPlaybackState {
             user_id: user_id.clone(),
             media_item_id: item_id.clone(),
@@ -462,11 +467,14 @@ pub async fn seed_playback_state(
 ///
 /// `token` defaults to a fresh UUID v4 string. `created_at` defaults to
 /// `now_secs()`. `expires_at` defaults to `created_at + 86400` (24 hours).
-pub async fn seed_session(pool: &SqlitePool, user_id: &UserId) -> Session {
+pub async fn seed_session(
+    handle: &crate::write_actor::WriteActorHandle,
+    user_id: &UserId,
+) -> Session {
     let now = now_secs();
     let token = uuid::Uuid::new_v4().to_string();
     session::insert(
-        pool,
+        handle,
         &NewSession {
             token,
             user_id: user_id.clone(),
@@ -483,13 +491,13 @@ pub async fn seed_session(pool: &SqlitePool, user_id: &UserId) -> Session {
 /// `token` defaults to a fresh UUID v4 string. `expires_at` and `revoked_at`
 /// default to `None`.
 pub async fn seed_share_token_library(
-    pool: &SqlitePool,
+    handle: &crate::write_actor::WriteActorHandle,
     library_id: &LibraryId,
     created_by: &UserId,
 ) -> ShareToken {
     let token = uuid::Uuid::new_v4().to_string();
     share_token::insert(
-        pool,
+        handle,
         &NewShareToken {
             token,
             scope: ShareScope::Library,
@@ -509,13 +517,13 @@ pub async fn seed_share_token_library(
 /// `token` defaults to a fresh UUID v4 string. `expires_at` and `revoked_at`
 /// default to `None`.
 pub async fn seed_share_token_item(
-    pool: &SqlitePool,
+    handle: &crate::write_actor::WriteActorHandle,
     item_id: &ItemId,
     created_by: &UserId,
 ) -> ShareToken {
     let token = uuid::Uuid::new_v4().to_string();
     share_token::insert(
-        pool,
+        handle,
         &NewShareToken {
             token,
             scope: ShareScope::Item,
@@ -535,6 +543,7 @@ pub async fn seed_share_token_item(
 /// `forced` and `is_default` default to `false`. `converted_path` defaults
 /// to `None`.
 pub async fn seed_subtitle_embedded(
+    handle: &crate::write_actor::WriteActorHandle,
     pool: &SqlitePool,
     item_id: &ItemId,
     language: &str,
@@ -543,7 +552,7 @@ pub async fn seed_subtitle_embedded(
 ) -> Subtitle {
     let now = now_secs();
     subtitle::insert_or_ignore(
-        pool,
+        handle,
         &NewSubtitle {
             media_item_id: item_id.clone(),
             language: Some(language.to_owned()),
@@ -576,6 +585,7 @@ pub async fn seed_subtitle_embedded(
 /// `forced` and `is_default` default to `false`. `converted_path` defaults
 /// to `None`.
 pub async fn seed_subtitle_external(
+    handle: &crate::write_actor::WriteActorHandle,
     pool: &SqlitePool,
     item_id: &ItemId,
     language: &str,
@@ -585,7 +595,7 @@ pub async fn seed_subtitle_external(
     let now = now_secs();
     let file_path_owned = file_path.to_owned();
     subtitle::insert_or_ignore(
-        pool,
+        handle,
         &NewSubtitle {
             media_item_id: item_id.clone(),
             language: Some(language.to_owned()),
@@ -617,13 +627,13 @@ pub async fn seed_subtitle_external(
 ///
 /// `sort` defaults to `"path"`. `rules` defaults to an empty JSON array.
 pub async fn seed_smart_playlist(
-    pool: &SqlitePool,
+    handle: &crate::write_actor::WriteActorHandle,
     name: &str,
     owner_user_id: &UserId,
 ) -> SmartPlaylist {
     let now = now_secs();
     smart_playlist::insert(
-        pool,
+        handle,
         &NewSmartPlaylist::builder()
             .owner_user_id(owner_user_id.clone())
             .name(name)
@@ -665,8 +675,9 @@ pub async fn seed_activity_feed_entry(
 ///
 /// `id` is auto-generated (UUID v7, matching the cache file stem convention
 /// ADR-030 decision 7). `created_at` defaults to `now_secs()`.
+#[allow(clippy::too_many_arguments)]
 pub async fn seed_download(
-    pool: &SqlitePool,
+    handle: &crate::write_actor::WriteActorHandle,
     user_id: &UserId,
     media_item_id: &ItemId,
     device_id: &str,
@@ -676,7 +687,7 @@ pub async fn seed_download(
 ) -> Download {
     let now = now_secs();
     download::insert(
-        pool,
+        handle,
         DownloadId::new(),
         &NewDownload {
             user_id: user_id.clone(),
@@ -699,7 +710,6 @@ pub async fn seed_download(
 /// exists on the input struct.
 pub async fn seed_webhook_config(
     handle: &crate::write_actor::WriteActorHandle,
-    _pool: &SqlitePool,
     url: &str,
     event_filter: &[&str],
     created_by: &UserId,
@@ -724,11 +734,12 @@ pub async fn seed_webhook_config(
 /// Idempotent: if the (user, item) pair is already favorited, the existing
 /// row is returned unchanged. `created_at` is set by the repo internally.
 pub async fn seed_user_favorite(
+    handle: &crate::write_actor::WriteActorHandle,
     pool: &SqlitePool,
     user_id: &UserId,
     media_item_id: &ItemId,
 ) -> UserFavorite {
-    favorite::add(pool, user_id.clone(), media_item_id.clone())
+    favorite::add(pool, handle, user_id.clone(), media_item_id.clone())
         .await
         .expect("seed_user_favorite: add must succeed")
 }

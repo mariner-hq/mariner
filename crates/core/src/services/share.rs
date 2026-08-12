@@ -129,7 +129,7 @@ impl ShareService {
 
         let token = uuid::Uuid::new_v4().to_string();
         Ok(share_token::insert(
-            &self.pool,
+            self.wa(),
             &NewShareToken {
                 token,
                 scope,
@@ -156,7 +156,7 @@ impl ShareService {
     /// (MAR-036 design decision). Idempotent for already-revoked tokens;
     /// `ShareTokenNotFound` when the token does not exist.
     pub async fn revoke(&self, token: &str) -> Result<(), ServiceError> {
-        Ok(share_token::revoke(&self.pool, token).await?)
+        Ok(share_token::revoke(&self.pool, self.wa(), token).await?)
     }
 
     /// Validate a token for a guest request. Rejects tokens that do not
@@ -506,7 +506,7 @@ mod tests {
         // at validate() time).
         let now = test_support::now_secs();
         let expired = share_token::insert(
-            &db.pool,
+            &db.handle,
             &NewShareToken {
                 token: uuid::Uuid::new_v4().to_string(),
                 scope: ShareScope::Library,

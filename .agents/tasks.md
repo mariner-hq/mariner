@@ -41,6 +41,29 @@ Status: **Day 1-10 complete** (core implementation). Remaining: Day 11-14
   injection. Cascaded to PlaybackService, BrowseService, CollectionService,
   FavoriteService, ShareService, AuthService, SmartPlaylistService,
   SearchService, ShowService, MusicService, OidcService.
+- [x] Migrate `share_token` entity: `insert`/`revoke` through WriteActor via
+  `send_high` GenericInsert/GenericUpdate (MAR-036). `revoke` preserves the
+  `revoked_at IS NULL` guard with a read-back-first check. `ShareService` write
+  call sites use `self.wa()`.
+- [x] Migrate `favorite`: `add`/`remove` via GenericInsert/GenericDelete (send_high).
+- [x] Migrate `playback_state`: `upsert` via GenericUpsert + read-back (send_high).
+- [x] Migrate `session`: `insert`/`delete`/`delete_by_user` via generics; added
+  dedicated `WriteCommand::ActivatePinOverride` + `DeleteExpiredSessions` for
+  column-to-column SET and inequality filters.
+- [x] Migrate `collection`: `insert`/`update_name`/`delete`/`add_item`/`remove_item`/
+  `update_item_position`/`reorder_items` (two tables; reorder delegates per-item).
+- [x] Migrate `download`: `insert`/`delete_by_id` via generics.
+- [x] Migrate `metadata_override`: `apply_override` via GenericUpsert (UNIQUE),
+  `clear_override` via GenericDelete; `OverrideService` gained with_write_actor.
+- [x] Migrate `smart_playlist`: `insert`/`update`/`delete` via generics.
+- [x] Migrate `subtitle`: `insert_or_ignore` (catch UNIQUE), `mark_extracted`,
+  `mark_converted`; `SubtitleService` gained with_write_actor.
+- [ ] Migrate `library`: `delete_cascade` is multi-table atomic — needs a dedicated
+  `WriteCommand::DeleteLibrary` variant (not a generic command).
+- [ ] Audit enrichment/probe/scan-linked repos (`album`/`artist`/`genre`/`person`/
+  `tv_show`/`tv_season`/`media_metadata`/`media_item`/`technical_info`) — verify
+  the specific `WriteCommand` variants actually cover every write path.
+- [ ] Migrate `trickplay`: `store_trickplay_data` needs a new `WriteCommand` variant.
 - [ ] Day 11-12 — Grep completion check + CI enforcement (Section 5 of plan)
 - [ ] Day 13-14 — Load test scenario, docs/architecture.md update,
   docs/benchmarks.md entry, archive the plan

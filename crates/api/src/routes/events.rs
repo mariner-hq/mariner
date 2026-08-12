@@ -95,8 +95,8 @@ mod tests {
     async fn test_state_with_subscriber(
     ) -> (crate::AppState, String, mariner_core::test_support::TestDb) {
         let db = mariner_core::test_support::test_db().await;
-        let user = mariner_core::test_support::seed_user(&db.handle, &db.pool, "admin", true).await;
-        let session = mariner_core::test_support::seed_session(&db.pool, &user.id).await;
+        let user = mariner_core::test_support::seed_user(&db.handle, "admin", true).await;
+        let session = mariner_core::test_support::seed_session(&db.handle, &user.id).await;
         let mut state =
             crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
         // Mirror the binary crate's wiring: the SSE subscriber pushes onto
@@ -178,8 +178,8 @@ mod tests {
         // A capacity-1 channel forces a lag: two events published before the
         // client reads means the first is overwritten.
         let db = mariner_core::test_support::test_db().await;
-        let user = mariner_core::test_support::seed_user(&db.handle, &db.pool, "admin", true).await;
-        let session = mariner_core::test_support::seed_session(&db.pool, &user.id).await;
+        let user = mariner_core::test_support::seed_user(&db.handle, "admin", true).await;
+        let session = mariner_core::test_support::seed_session(&db.handle, &user.id).await;
         let mut state =
             crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
         let (tx, _) = tokio::sync::broadcast::channel(1);

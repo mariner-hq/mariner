@@ -3,28 +3,47 @@ use crate::domain::{CollectionId, CollectionItemId, ItemId, UserId};
 use crate::models::error::ModelError;
 use crate::models::media_metadata::{push_content_rating_filter, push_content_rating_join};
 use crate::parental::ContentRestriction;
+use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand};
 use sqlx::{QueryBuilder, Sqlite, SqlitePool};
+use tokio::sync::oneshot;
 
 // ---------------------------------------------------------------------------
 // Collection repository functions
 // ---------------------------------------------------------------------------
 
 /// Insert a new collection and return the full row with its generated id.
-pub async fn insert(pool: &SqlitePool, new: &NewCollection) -> Result<Collection, ModelError> {
+pub async fn insert(
+    write_actor: &WriteActorHandle,
+    new: &NewCollection,
+) -> Result<Collection, ModelError> {
     let id = CollectionId::new();
-    sqlx::query_as::<_, Collection>(
-        "INSERT INTO collections (id, name, owner_user_id, created_at, updated_at) \
-         VALUES (?1, ?2, ?3, ?4, ?5) \
-         RETURNING id, name, owner_user_id, created_at, updated_at",
-    )
-    .bind(id)
-    .bind(new.name())
-    .bind(new.owner_user_id())
-    .bind(new.created_at())
-    .bind(new.updated_at())
-    .fetch_one(pool)
-    .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+
+    let (tx, rx) = oneshot::channel();
+    write_actor
+        .send_high(WriteCommand::GenericInsert {
+            table: TableName::Collections,
+            columns: vec!["id", "name", "owner_user_id", "created_at", "updated_at"],
+            values: vec![
+                SqlValue::text(id.to_string()),
+                SqlValue::text(new.name()),
+                SqlValue::text(new.owner_user_id().to_string()),
+                SqlValue::integer(new.created_at()),
+                SqlValue::integer(new.updated_at()),
+            ],
+            reply: tx,
+        })
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    rx.await
+        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+
+    Ok(Collection {
+        id,
+        name: new.name().to_owned(),
+        owner_user_id: new.owner_user_id(),
+        created_at: new.created_at(),
+        updated_at: new.updated_at(),
+    })
 }
 
 /// Find a collection by its id.
@@ -59,19 +78,27 @@ pub async fn find_by_owner_id(
 /// Returns `CollectionNotFound` if no collection with the given id exists.
 pub async fn update_name(
     pool: &SqlitePool,
+    write_actor: &WriteActorHandle,
     id: CollectionId,
     name: &str,
 ) -> Result<Collection, ModelError> {
     let now = crate::util::now_secs()?;
 
-    let rows = sqlx::query("UPDATE collections SET name = ?1, updated_at = ?2 WHERE id = ?3")
-        .bind(name)
-        .bind(now)
-        .bind(id.clone())
-        .execute(pool)
+    let (tx, rx) = oneshot::channel();
+    write_actor
+        .send_high(WriteCommand::GenericUpdate {
+            table: TableName::Collections,
+            set_columns: vec!["name", "updated_at"],
+            set_values: vec![SqlValue::text(name), SqlValue::integer(now)],
+            filter_columns: vec!["id"],
+            filter_values: vec![SqlValue::text(id.to_string())],
+            reply: tx,
+        })
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    let rows = rx
         .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?
-        .rows_affected();
+        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
 
     if rows == 0 {
         return Err(ModelError::CollectionNotFound(id.to_string()));
@@ -84,13 +111,19 @@ pub async fn update_name(
 ///
 /// Succeeds even if the collection does not exist (idempotent).
 /// Collection membership rows are removed via `ON DELETE CASCADE`.
-pub async fn delete(pool: &SqlitePool, id: CollectionId) -> Result<(), ModelError> {
-    sqlx::query("DELETE FROM collections WHERE id = ?1")
-        .bind(id)
-        .execute(pool)
-        .await
+pub async fn delete(write_actor: &WriteActorHandle, id: CollectionId) -> Result<(), ModelError> {
+    let (tx, rx) = oneshot::channel();
+    write_actor
+        .send_high(WriteCommand::GenericDelete {
+            table: TableName::Collections,
+            filter_columns: vec!["id"],
+            filter_values: vec![SqlValue::text(id.to_string())],
+            reply: tx,
+        })
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
-
+    rx.await
+        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
     Ok(())
 }
 
@@ -116,40 +149,68 @@ pub async fn count_by_owner_id(
 /// Returns `DatabaseError` if the item is already in the collection
 /// (UNIQUE constraint on `collection_id, media_item_id`).
 pub async fn add_item(
-    pool: &SqlitePool,
+    write_actor: &WriteActorHandle,
     new: &NewCollectionItem,
 ) -> Result<CollectionItem, ModelError> {
     let id = CollectionItemId::new();
-    sqlx::query_as::<_, CollectionItem>(
-        "INSERT INTO collection_items (id, collection_id, media_item_id, position, created_at) \
-         VALUES (?1, ?2, ?3, ?4, ?5) \
-         RETURNING id, collection_id, media_item_id, position, created_at",
-    )
-    .bind(id)
-    .bind(new.collection_id.clone())
-    .bind(new.media_item_id.clone())
-    .bind(new.position)
-    .bind(new.created_at)
-    .fetch_one(pool)
-    .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+
+    let (tx, rx) = oneshot::channel();
+    write_actor
+        .send_high(WriteCommand::GenericInsert {
+            table: TableName::CollectionItems,
+            columns: vec![
+                "id",
+                "collection_id",
+                "media_item_id",
+                "position",
+                "created_at",
+            ],
+            values: vec![
+                SqlValue::text(id.to_string()),
+                SqlValue::text(new.collection_id.to_string()),
+                SqlValue::text(new.media_item_id.to_string()),
+                SqlValue::integer(new.position),
+                SqlValue::integer(new.created_at),
+            ],
+            reply: tx,
+        })
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    rx.await
+        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+
+    Ok(CollectionItem {
+        id,
+        collection_id: new.collection_id.clone(),
+        media_item_id: new.media_item_id.clone(),
+        position: new.position,
+        created_at: new.created_at,
+    })
 }
 
 /// Remove a media item from a collection by its id.
 ///
 /// Idempotent — returns `Ok(())` even if the row does not exist.
 pub async fn remove_item(
-    pool: &SqlitePool,
+    write_actor: &WriteActorHandle,
     collection_id: CollectionId,
     media_item_id: ItemId,
 ) -> Result<(), ModelError> {
-    sqlx::query("DELETE FROM collection_items WHERE collection_id = ?1 AND media_item_id = ?2")
-        .bind(collection_id)
-        .bind(media_item_id)
-        .execute(pool)
-        .await
+    let (tx, rx) = oneshot::channel();
+    write_actor
+        .send_high(WriteCommand::GenericDelete {
+            table: TableName::CollectionItems,
+            filter_columns: vec!["collection_id", "media_item_id"],
+            filter_values: vec![
+                SqlValue::text(collection_id.to_string()),
+                SqlValue::text(media_item_id.to_string()),
+            ],
+            reply: tx,
+        })
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
-
+    rx.await
+        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
     Ok(())
 }
 
@@ -165,20 +226,26 @@ pub struct UpdateItemPosition {
 ///
 /// Returns `Ok(())` even if the row does not exist (idempotent).
 pub async fn update_item_position(
-    pool: &SqlitePool,
+    write_actor: &WriteActorHandle,
     params: &UpdateItemPosition,
 ) -> Result<(), ModelError> {
-    sqlx::query(
-        "UPDATE collection_items SET position = ?1 \
-         WHERE collection_id = ?2 AND media_item_id = ?3",
-    )
-    .bind(params.position)
-    .bind(params.collection_id.clone())
-    .bind(params.media_item_id.clone())
-    .execute(pool)
-    .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
-
+    let (tx, rx) = oneshot::channel();
+    write_actor
+        .send_high(WriteCommand::GenericUpdate {
+            table: TableName::CollectionItems,
+            set_columns: vec!["position"],
+            set_values: vec![SqlValue::integer(params.position)],
+            filter_columns: vec!["collection_id", "media_item_id"],
+            filter_values: vec![
+                SqlValue::text(params.collection_id.to_string()),
+                SqlValue::text(params.media_item_id.to_string()),
+            ],
+            reply: tx,
+        })
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    rx.await
+        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
     Ok(())
 }
 
@@ -304,8 +371,10 @@ pub async fn count_items_by_collection_ids(
 /// Reorder items in a collection by replacing the position of each item.
 ///
 /// Takes a slice of (media_item_id, new_position) pairs. Each pair is
-/// updated in a single transaction so that partial failure rolls back
-/// the entire reorder.
+/// delegated to [`update_item_position`], which sends a `GenericUpdate`
+/// through the WriteActor's high-priority channel. The actor drains queued
+/// commands into a single transaction, so the whole reorder is applied
+/// atomically when the commands are delivered together.
 ///
 /// Does **not** verify that every `media_item_id` in `ordering` actually
 /// belongs to `collection_id`. An id from a different collection, or a
@@ -313,7 +382,7 @@ pub async fn count_items_by_collection_ids(
 /// and the transaction commits successfully. This is intentional:
 /// caller-level validation belongs in the HTTP layer, not the repository.
 pub async fn reorder_items(
-    pool: &SqlitePool,
+    write_actor: &WriteActorHandle,
     collection_id: CollectionId,
     ordering: &[(ItemId, i64)],
 ) -> Result<(), ModelError> {
@@ -321,27 +390,17 @@ pub async fn reorder_items(
         return Ok(());
     }
 
-    let mut tx = pool
-        .begin()
-        .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
-
     for (media_item_id, position) in ordering {
-        sqlx::query(
-            "UPDATE collection_items SET position = ?1 \
-             WHERE collection_id = ?2 AND media_item_id = ?3",
+        update_item_position(
+            write_actor,
+            &UpdateItemPosition {
+                collection_id: collection_id.clone(),
+                media_item_id: media_item_id.clone(),
+                position: *position,
+            },
         )
-        .bind(position)
-        .bind(collection_id.clone())
-        .bind(media_item_id)
-        .execute(&mut *tx)
-        .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .await?;
     }
-
-    tx.commit()
-        .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
 
     Ok(())
 }

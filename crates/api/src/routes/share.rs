@@ -932,14 +932,13 @@ mod tests {
 
     #[tokio::test]
     async fn expired_token_is_rejected() {
-        let (state, _admin_token, lib_a, _, _, _db) = seed().await;
+        let (state, _, lib_a, _, _, db) = seed().await;
         let admin = admin_id(&state).await;
-        let pool = _db.pool.clone();
 
         // Insert a token whose expiry is already in the past.
         let now = mariner_core::test_support::now_secs();
         let expired = share_token::insert(
-            &pool,
+            &db.handle,
             &NewShareToken {
                 token: "expired-test-token".to_owned(),
                 scope: ShareScope::Library,

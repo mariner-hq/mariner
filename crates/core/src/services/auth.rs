@@ -87,7 +87,7 @@ impl AuthService {
         let token = uuid::Uuid::new_v4().to_string();
 
         session::insert(
-            &self.pool,
+            self.wa(),
             &NewSession {
                 token: token.clone(),
                 user_id,
@@ -136,25 +136,25 @@ impl AuthService {
     /// Returns the override expiry timestamp (the session's own `expires_at`).
     /// Errors with `InvalidCredentials` if the session is missing/expired.
     pub async fn activate_pin_override(&self, token: &str) -> Result<i64, ServiceError> {
-        Ok(session::activate_pin_override(&self.pool, token).await?)
+        Ok(session::activate_pin_override(&self.pool, self.wa(), token).await?)
     }
 
     /// Destroy a session (logout). Idempotent — returns `Ok(())` even if
     /// the token was already removed.
     pub async fn destroy_session(&self, token: &str) -> Result<(), ServiceError> {
-        Ok(session::delete(&self.pool, token).await?)
+        Ok(session::delete(self.wa(), token).await?)
     }
 
     /// Destroy all sessions for a user (e.g. on password change or account
     /// deletion).
     pub async fn destroy_user_sessions(&self, user_id: UserId) -> Result<u64, ServiceError> {
-        Ok(session::delete_by_user(&self.pool, user_id).await?)
+        Ok(session::delete_by_user(self.wa(), user_id).await?)
     }
 
     /// Delete all expired sessions. Returns the number removed. Called
     /// periodically by the background cleanup task.
     pub async fn cleanup_expired(&self) -> Result<u64, ServiceError> {
-        Ok(session::delete_expired(&self.pool).await?)
+        Ok(session::delete_expired(self.wa()).await?)
     }
 }
 
@@ -341,13 +341,13 @@ mod tests {
         let auth = AuthService::new(db.pool.clone()).with_write_actor(db.handle.clone());
         let t = test_support::now_secs();
 
-        let user = test_support::seed_user(&db.handle, &db.pool, "admin3", true).await;
+        let user = test_support::seed_user(&db.handle, "admin3", true).await;
 
         // Manually insert an expired session (not using create_session which
         // sets a far-future expiry).
         let expired_token = uuid::Uuid::new_v4().to_string();
         crate::models::session::insert(
-            &db.pool,
+            &db.handle,
             &NewSession {
                 token: expired_token.clone(),
                 user_id: user.id.clone(),

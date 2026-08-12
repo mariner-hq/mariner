@@ -197,7 +197,8 @@ mod tests {
                 canned_embedded_streams(),
             )),
             cache.path().to_path_buf(),
-        );
+        )
+        .with_write_actor(db.handle.clone());
         let state = crate::AppState::new(db.pool.clone(), None)
             .with_write_actor_all(&db.handle)
             .with_subtitles(subtitle_service);
@@ -304,7 +305,8 @@ mod tests {
                 canned_embedded_streams(),
             )),
             cache.path().to_path_buf(),
-        );
+        )
+        .with_write_actor(db.handle.clone());
         let state = crate::AppState::new(db.pool.clone(), None)
             .with_write_actor_all(&db.handle)
             .with_subtitles(service);
@@ -349,7 +351,8 @@ mod tests {
                 canned_embedded_streams(),
             )),
             cache.path().to_path_buf(),
-        );
+        )
+        .with_write_actor(db.handle.clone());
         let state = crate::AppState::new(db.pool.clone(), None)
             .with_write_actor_all(&db.handle)
             .with_subtitles(service);

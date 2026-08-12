@@ -156,6 +156,7 @@ impl PlaybackService {
 
         let state = playback_state::upsert(
             &self.pool,
+            self.wa(),
             &UpsertPlaybackState {
                 user_id: user_id.clone(),
                 media_item_id: media_item_id.clone(),
@@ -218,6 +219,7 @@ impl PlaybackService {
         let updated_at = util::now_secs()?;
         let state = playback_state::upsert(
             &self.pool,
+            self.wa(),
             &UpsertPlaybackState {
                 user_id,
                 media_item_id,
@@ -521,7 +523,7 @@ mod tests {
     #[tokio::test]
     async fn update_position_below_ignore_floor_creates_no_row() {
         let ctx = setup().await;
-        let service = PlaybackService::new(ctx.pool.clone());
+        let service = PlaybackService::new(ctx.pool.clone()).with_write_actor(ctx.handle.clone());
         let item_id = insert_movie_item(&ctx.pool, ctx.t, "floor").await;
 
         // 4% of 1000s = 40s — below the 5% floor.
@@ -541,7 +543,7 @@ mod tests {
     #[tokio::test]
     async fn update_position_at_ignore_floor_creates_row() {
         let ctx = setup().await;
-        let service = PlaybackService::new(ctx.pool.clone());
+        let service = PlaybackService::new(ctx.pool.clone()).with_write_actor(ctx.handle.clone());
         let item_id = insert_movie_item(&ctx.pool, ctx.t, "floor_edge").await;
 
         // Exactly 5% of 1000s = 50s — at/above the floor creates a row.
@@ -562,7 +564,7 @@ mod tests {
     #[tokio::test]
     async fn update_position_between_floor_and_threshold_is_in_progress() {
         let ctx = setup().await;
-        let service = PlaybackService::new(ctx.pool.clone());
+        let service = PlaybackService::new(ctx.pool.clone()).with_write_actor(ctx.handle.clone());
         let item_id = insert_movie_item(&ctx.pool, ctx.t, "in_progress").await;
 
         // 50% of 1000s = 500s — in progress, not completed.
@@ -581,7 +583,7 @@ mod tests {
     async fn update_position_at_completion_threshold_flips_completed_and_drops_out_of_continue_watching(
     ) {
         let ctx = setup().await;
-        let service = PlaybackService::new(ctx.pool.clone());
+        let service = PlaybackService::new(ctx.pool.clone()).with_write_actor(ctx.handle.clone());
         let item_id = insert_movie_item(&ctx.pool, ctx.t, "complete").await;
 
         // 95% of 1000s = 950s — at/above the completion threshold.
@@ -610,7 +612,7 @@ mod tests {
     #[tokio::test]
     async fn update_position_upserts_a_single_row() {
         let ctx = setup().await;
-        let service = PlaybackService::new(ctx.pool.clone());
+        let service = PlaybackService::new(ctx.pool.clone()).with_write_actor(ctx.handle.clone());
         let item_id = insert_movie_item(&ctx.pool, ctx.t, "single_row").await;
 
         service
@@ -635,7 +637,7 @@ mod tests {
     #[tokio::test]
     async fn update_position_rejects_non_finite_duration() {
         let ctx = setup().await;
-        let service = PlaybackService::new(ctx.pool.clone());
+        let service = PlaybackService::new(ctx.pool.clone()).with_write_actor(ctx.handle.clone());
         let item_id = insert_movie_item(&ctx.pool, ctx.t, "bad_duration_nan").await;
 
         let err = service
@@ -660,7 +662,7 @@ mod tests {
     #[tokio::test]
     async fn update_position_rejects_non_positive_duration() {
         let ctx = setup().await;
-        let service = PlaybackService::new(ctx.pool.clone());
+        let service = PlaybackService::new(ctx.pool.clone()).with_write_actor(ctx.handle.clone());
         let item_id = insert_movie_item(&ctx.pool, ctx.t, "bad_duration").await;
 
         let err = service
@@ -685,7 +687,7 @@ mod tests {
     #[tokio::test]
     async fn update_position_rejects_non_finite_position() {
         let ctx = setup().await;
-        let service = PlaybackService::new(ctx.pool.clone());
+        let service = PlaybackService::new(ctx.pool.clone()).with_write_actor(ctx.handle.clone());
         let item_id = insert_movie_item(&ctx.pool, ctx.t, "bad_position_nan").await;
 
         let err = service
@@ -716,7 +718,7 @@ mod tests {
     #[tokio::test]
     async fn update_position_rejects_negative_position() {
         let ctx = setup().await;
-        let service = PlaybackService::new(ctx.pool.clone());
+        let service = PlaybackService::new(ctx.pool.clone()).with_write_actor(ctx.handle.clone());
         let item_id = insert_movie_item(&ctx.pool, ctx.t, "bad_position").await;
 
         let err = service
@@ -732,7 +734,7 @@ mod tests {
     #[tokio::test]
     async fn get_state_returns_saved_position() {
         let ctx = setup().await;
-        let service = PlaybackService::new(ctx.pool.clone());
+        let service = PlaybackService::new(ctx.pool.clone()).with_write_actor(ctx.handle.clone());
         let item_id = insert_movie_item(&ctx.pool, ctx.t, "get_state").await;
 
         service
@@ -756,7 +758,7 @@ mod tests {
     #[tokio::test]
     async fn continue_watching_lists_in_progress_above_floor() {
         let ctx = setup().await;
-        let service = PlaybackService::new(ctx.pool.clone());
+        let service = PlaybackService::new(ctx.pool.clone()).with_write_actor(ctx.handle.clone());
         let item_a = insert_movie_item(&ctx.pool, ctx.t, "cw_a").await;
         let item_b = insert_movie_item(&ctx.pool, ctx.t, "cw_b").await;
 
@@ -785,7 +787,7 @@ mod tests {
     #[tokio::test]
     async fn next_up_returns_next_episode_in_same_season() {
         let ctx = setup().await;
-        let service = PlaybackService::new(ctx.pool.clone());
+        let service = PlaybackService::new(ctx.pool.clone()).with_write_actor(ctx.handle.clone());
         let (_lib, _show, season1, _season2) = seed_tv(&ctx.pool, ctx.t, &[1, 2, 3], &[]).await;
 
         let s1e2 = media_item::find_by_season_id(&ctx.pool, season1.clone())
@@ -807,7 +809,7 @@ mod tests {
     #[tokio::test]
     async fn next_up_resolves_across_season_boundary() {
         let ctx = setup().await;
-        let service = PlaybackService::new(ctx.pool.clone());
+        let service = PlaybackService::new(ctx.pool.clone()).with_write_actor(ctx.handle.clone());
         let (_lib, _show, season1, season2) = seed_tv(&ctx.pool, ctx.t, &[1], &[1]).await;
 
         // s01e01 is the only episode of season 1 — next up falls back to
@@ -830,7 +832,7 @@ mod tests {
     #[tokio::test]
     async fn next_up_returns_none_for_last_episode_of_show() {
         let ctx = setup().await;
-        let service = PlaybackService::new(ctx.pool.clone());
+        let service = PlaybackService::new(ctx.pool.clone()).with_write_actor(ctx.handle.clone());
         let (_lib, _show, season1, _season2) = seed_tv(&ctx.pool, ctx.t, &[1], &[]).await;
 
         let s1e1 = media_item::find_by_season_id(&ctx.pool, season1)
@@ -846,7 +848,7 @@ mod tests {
     #[tokio::test]
     async fn next_up_returns_none_for_movie() {
         let ctx = setup().await;
-        let service = PlaybackService::new(ctx.pool.clone());
+        let service = PlaybackService::new(ctx.pool.clone()).with_write_actor(ctx.handle.clone());
         let item_id = insert_movie_item(&ctx.pool, ctx.t, "movie").await;
 
         let next = service.next_up(item_id, None).await.expect("next_up");

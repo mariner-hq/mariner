@@ -320,7 +320,7 @@ mod tests {
     }
 
     async fn seed_download_row(
-        pool: &SqlitePool,
+        handle: &mariner_core::write_actor::WriteActorHandle,
         user_id: mariner_core::UserId,
         item_id: mariner_core::ItemId,
         device_id: &str,
@@ -331,7 +331,7 @@ mod tests {
         std::fs::write(&dl_path, b"fake cached content").expect("write fake cached file");
 
         let dl = download::insert(
-            pool,
+            handle,
             DownloadId::new(),
             &NewDownload {
                 user_id,
@@ -410,7 +410,7 @@ mod tests {
             .await
             .expect("create session");
 
-        let (dl_id, _dl_dir) = seed_download_row(&db.pool, user.id, item_id, "phone-1").await;
+        let (dl_id, _dl_dir) = seed_download_row(&db.handle, user.id, item_id, "phone-1").await;
 
         let app = router().with_state(state);
 
@@ -477,7 +477,7 @@ mod tests {
             .register_first_admin("owner", "password", None)
             .await
             .expect("register owner");
-        let (dl_id, _dl_dir) = seed_download_row(&db.pool, owner.id, item_id, "phone-1").await;
+        let (dl_id, _dl_dir) = seed_download_row(&db.handle, owner.id, item_id, "phone-1").await;
 
         let second = state
             .user_service
@@ -526,7 +526,7 @@ mod tests {
             .create_session(user.id.clone())
             .await
             .expect("create session");
-        let (dl_id, _dl_dir) = seed_download_row(&db.pool, user.id, item_id, "phone-1").await;
+        let (dl_id, _dl_dir) = seed_download_row(&db.handle, user.id, item_id, "phone-1").await;
 
         let app = router().with_state(state);
 
@@ -576,8 +576,8 @@ mod tests {
             .await
             .expect("create session");
 
-        seed_download_row(&db.pool, user.id.clone(), item_id.clone(), "phone-a").await;
-        seed_download_row(&db.pool, user.id, item_id, "phone-b").await;
+        seed_download_row(&db.handle, user.id.clone(), item_id.clone(), "phone-a").await;
+        seed_download_row(&db.handle, user.id, item_id, "phone-b").await;
 
         let app = router().with_state(state);
 
@@ -615,8 +615,8 @@ mod tests {
             .await
             .expect("create session");
 
-        seed_download_row(&db.pool, user.id.clone(), item_id.clone(), "phone-a").await;
-        seed_download_row(&db.pool, user.id, item_id, "tablet-x").await;
+        seed_download_row(&db.handle, user.id.clone(), item_id.clone(), "phone-a").await;
+        seed_download_row(&db.handle, user.id, item_id, "tablet-x").await;
 
         let app = router().with_state(state);
 

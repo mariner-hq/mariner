@@ -38,12 +38,13 @@ async fn seed_media_item(pool: &SqlitePool) -> ItemId {
 
 #[tokio::test]
 async fn insert_and_find_override_by_media_item_id() {
-    let pool = test_support::test_pool().await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
     let media_item_id = seed_media_item(&pool).await;
     let t = test_support::now_secs();
 
     let ov = insert(
-        &pool,
+        &db.handle,
         &NewMetadataOverride {
             media_item_id: media_item_id.clone(),
             field_name: "title".to_owned(),
@@ -68,12 +69,13 @@ async fn insert_and_find_override_by_media_item_id() {
 
 #[tokio::test]
 async fn duplicate_field_name_rejected() {
-    let pool = test_support::test_pool().await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
     let media_item_id = seed_media_item(&pool).await;
     let t = test_support::now_secs();
 
     insert(
-        &pool,
+        &db.handle,
         &NewMetadataOverride {
             media_item_id: media_item_id.clone(),
             field_name: "title".to_owned(),
@@ -86,7 +88,7 @@ async fn duplicate_field_name_rejected() {
     .expect("first insert should succeed");
 
     let err = insert(
-        &pool,
+        &db.handle,
         &NewMetadataOverride {
             media_item_id,
             field_name: "title".to_owned(),
@@ -122,12 +124,13 @@ async fn find_by_media_item_id_returns_empty_when_no_overrides() {
 
 #[tokio::test]
 async fn find_override_by_media_item_id_and_field_happy() {
-    let pool = test_support::test_pool().await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
     let media_item_id = seed_media_item(&pool).await;
     let t = test_support::now_secs();
 
     insert(
-        &pool,
+        &db.handle,
         &NewMetadataOverride {
             media_item_id: media_item_id.clone(),
             field_name: "title".to_owned(),
@@ -166,12 +169,13 @@ async fn find_override_by_media_item_id_and_field_nonexistent() {
 
 #[tokio::test]
 async fn update_override_happy() {
-    let pool = test_support::test_pool().await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
     let media_item_id = seed_media_item(&pool).await;
     let t = test_support::now_secs();
 
     insert(
-        &pool,
+        &db.handle,
         &NewMetadataOverride {
             media_item_id: media_item_id.clone(),
             field_name: "title".to_owned(),
@@ -187,6 +191,7 @@ async fn update_override_happy() {
     tokio::time::sleep(std::time::Duration::from_secs(1)).await;
 
     let updated = update(
+        &db.handle,
         &pool,
         &UpdateOverrideParams {
             media_item_id,
@@ -207,10 +212,12 @@ async fn update_override_happy() {
 
 #[tokio::test]
 async fn update_override_nonexistent() {
-    let pool = test_support::test_pool().await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
     let media_item_id = seed_media_item(&pool).await;
 
     let err = update(
+        &db.handle,
         &pool,
         &UpdateOverrideParams {
             media_item_id,
@@ -231,12 +238,13 @@ async fn update_override_nonexistent() {
 
 #[tokio::test]
 async fn delete_override_happy() {
-    let pool = test_support::test_pool().await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
     let media_item_id = seed_media_item(&pool).await;
     let t = test_support::now_secs();
 
     insert(
-        &pool,
+        &db.handle,
         &NewMetadataOverride {
             media_item_id: media_item_id.clone(),
             field_name: "title".to_owned(),
@@ -248,7 +256,7 @@ async fn delete_override_happy() {
     .await
     .expect("insert override");
 
-    delete(&pool, media_item_id.clone(), "title")
+    delete(&db.handle, media_item_id.clone(), "title")
         .await
         .expect("delete should succeed");
 
@@ -261,11 +269,12 @@ async fn delete_override_happy() {
 
 #[tokio::test]
 async fn delete_override_nonexistent() {
-    let pool = test_support::test_pool().await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
     let media_item_id = seed_media_item(&pool).await;
 
     // Idempotent — deleting a nonexistent override should succeed.
-    delete(&pool, media_item_id, "nonexistent")
+    delete(&db.handle, media_item_id, "nonexistent")
         .await
         .expect("delete of nonexistent override should be idempotent");
 }
@@ -310,10 +319,12 @@ async fn seed_media_item_with_metadata(
 
 #[tokio::test]
 async fn apply_override_inserts_new_override() {
-    let pool = test_support::test_pool().await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
     let media_item_id = seed_media_item(&pool).await;
 
     let ov = apply_override(
+        &db.handle,
         &pool,
         &ApplyOverride {
             media_item_id: media_item_id.clone(),
@@ -335,13 +346,14 @@ async fn apply_override_inserts_new_override() {
 
 #[tokio::test]
 async fn apply_override_updates_existing_override() {
-    let pool = test_support::test_pool().await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
     let media_item_id = seed_media_item(&pool).await;
     let t = test_support::now_secs();
 
     // Insert initial override.
     insert(
-        &pool,
+        &db.handle,
         &NewMetadataOverride {
             media_item_id: media_item_id.clone(),
             field_name: "title".to_owned(),
@@ -357,6 +369,7 @@ async fn apply_override_updates_existing_override() {
 
     // Apply override again — should update, not insert.
     let ov = apply_override(
+        &db.handle,
         &pool,
         &ApplyOverride {
             media_item_id,
@@ -373,10 +386,12 @@ async fn apply_override_updates_existing_override() {
 
 #[tokio::test]
 async fn apply_override_rejects_invalid_field_name() {
-    let pool = test_support::test_pool().await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
     let media_item_id = seed_media_item(&pool).await;
 
     let err = apply_override(
+        &db.handle,
         &pool,
         &ApplyOverride {
             media_item_id,
@@ -397,13 +412,14 @@ async fn apply_override_rejects_invalid_field_name() {
 
 #[tokio::test]
 async fn clear_override_removes_override_and_reverts_to_provider_value() {
-    let pool = test_support::test_pool().await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
     let (media_item_id, _) = seed_media_item_with_metadata(&pool).await;
     let t = test_support::now_secs();
 
     // Insert an override.
     insert(
-        &pool,
+        &db.handle,
         &NewMetadataOverride {
             media_item_id: media_item_id.clone(),
             field_name: "title".to_owned(),
@@ -422,7 +438,7 @@ async fn clear_override_removes_override_and_reverts_to_provider_value() {
     assert_eq!(found.override_value, "Overridden Title");
 
     // Clear the override.
-    clear_override(&pool, media_item_id.clone(), "title")
+    clear_override(&db.handle, media_item_id.clone(), "title")
         .await
         .expect("clear_override should succeed");
 
@@ -438,21 +454,23 @@ async fn clear_override_removes_override_and_reverts_to_provider_value() {
 
 #[tokio::test]
 async fn clear_override_is_idempotent() {
-    let pool = test_support::test_pool().await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
     let media_item_id = seed_media_item(&pool).await;
 
     // Clearing a nonexistent override should succeed.
-    clear_override(&pool, media_item_id, "title")
+    clear_override(&db.handle, media_item_id, "title")
         .await
         .expect("clear_override on nonexistent override should be idempotent");
 }
 
 #[tokio::test]
 async fn clear_override_rejects_invalid_field_name() {
-    let pool = test_support::test_pool().await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
     let media_item_id = seed_media_item(&pool).await;
 
-    let err = clear_override(&pool, media_item_id, "nonexistent_field")
+    let err = clear_override(&db.handle, media_item_id, "nonexistent_field")
         .await
         .expect_err("should reject invalid field name");
 
@@ -466,11 +484,13 @@ async fn clear_override_rejects_invalid_field_name() {
 
 #[tokio::test]
 async fn apply_override_changes_effective_value() {
-    let pool = test_support::test_pool().await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
     let (media_item_id, _) = seed_media_item_with_metadata(&pool).await;
 
     // Override the title.
     apply_override(
+        &db.handle,
         &pool,
         &ApplyOverride {
             media_item_id: media_item_id.clone(),
@@ -483,6 +503,7 @@ async fn apply_override_changes_effective_value() {
 
     // Override the year.
     apply_override(
+        &db.handle,
         &pool,
         &ApplyOverride {
             media_item_id: media_item_id.clone(),
@@ -565,11 +586,13 @@ async fn effective_metadata_with_no_overrides_equals_provider_data() {
 
 #[tokio::test]
 async fn clear_override_reverts_to_provider_value() {
-    let pool = test_support::test_pool().await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
     let (media_item_id, meta) = seed_media_item_with_metadata(&pool).await;
 
     // Override the title.
     apply_override(
+        &db.handle,
         &pool,
         &ApplyOverride {
             media_item_id: media_item_id.clone(),
@@ -591,7 +614,7 @@ async fn clear_override_reverts_to_provider_value() {
     );
 
     // Clear the override.
-    clear_override(&pool, media_item_id.clone(), "title")
+    clear_override(&db.handle, media_item_id.clone(), "title")
         .await
         .expect("clear_override should succeed");
 
@@ -625,11 +648,13 @@ async fn effective_metadata_returns_none_when_no_metadata_row() {
 
 #[tokio::test]
 async fn effective_metadata_layers_only_specified_fields() {
-    let pool = test_support::test_pool().await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
     let (media_item_id, meta) = seed_media_item_with_metadata(&pool).await;
 
     // Override only title and poster_url — leave year, runtime, overview alone.
     apply_override(
+        &db.handle,
         &pool,
         &ApplyOverride {
             media_item_id: media_item_id.clone(),
@@ -640,6 +665,7 @@ async fn effective_metadata_layers_only_specified_fields() {
     .await
     .expect("apply title override");
     apply_override(
+        &db.handle,
         &pool,
         &ApplyOverride {
             media_item_id: media_item_id.clone(),
@@ -684,10 +710,12 @@ async fn effective_metadata_layers_only_specified_fields() {
 
 #[tokio::test]
 async fn invalid_field_name_is_rejected() {
-    let pool = test_support::test_pool().await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
     let media_item_id = seed_media_item(&pool).await;
 
     let err = apply_override(
+        &db.handle,
         &pool,
         &ApplyOverride {
             media_item_id,
@@ -706,7 +734,8 @@ async fn invalid_field_name_is_rejected() {
 
 #[tokio::test]
 async fn all_override_fields_are_accepted_and_survive_roundtrip() {
-    let pool = test_support::test_pool().await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
     let (media_item_id, _) = seed_media_item_with_metadata(&pool).await;
 
     // Apply every override field with a type-appropriate value.
@@ -720,6 +749,7 @@ async fn all_override_fields_are_accepted_and_survive_roundtrip() {
 
     for (field, value) in values {
         apply_override(
+            &db.handle,
             &pool,
             &ApplyOverride {
                 media_item_id: media_item_id.clone(),
@@ -781,10 +811,12 @@ async fn all_override_fields_are_accepted_and_survive_roundtrip() {
 
 #[tokio::test]
 async fn apply_override_rejects_non_numeric_year() {
-    let pool = test_support::test_pool().await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
     let media_item_id = seed_media_item(&pool).await;
 
     let err = apply_override(
+        &db.handle,
         &pool,
         &ApplyOverride {
             media_item_id,
@@ -816,10 +848,12 @@ async fn apply_override_rejects_non_numeric_year() {
 
 #[tokio::test]
 async fn apply_override_rejects_non_numeric_runtime() {
-    let pool = test_support::test_pool().await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
     let media_item_id = seed_media_item(&pool).await;
 
     let err = apply_override(
+        &db.handle,
         &pool,
         &ApplyOverride {
             media_item_id,
@@ -851,10 +885,12 @@ async fn apply_override_rejects_non_numeric_runtime() {
 
 #[tokio::test]
 async fn apply_override_rejects_empty_value() {
-    let pool = test_support::test_pool().await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
     let media_item_id = seed_media_item(&pool).await;
 
     let err = apply_override(
+        &db.handle,
         &pool,
         &ApplyOverride {
             media_item_id,
@@ -882,11 +918,13 @@ async fn apply_override_rejects_empty_value() {
 
 #[tokio::test]
 async fn apply_override_accepts_valid_numeric_values() {
-    let pool = test_support::test_pool().await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
     let media_item_id = seed_media_item(&pool).await;
 
     // Valid numeric strings should be accepted.
     apply_override(
+        &db.handle,
         &pool,
         &ApplyOverride {
             media_item_id: media_item_id.clone(),
@@ -897,6 +935,7 @@ async fn apply_override_accepts_valid_numeric_values() {
     .await
     .expect("valid year should be accepted");
     apply_override(
+        &db.handle,
         &pool,
         &ApplyOverride {
             media_item_id: media_item_id.clone(),
@@ -907,6 +946,7 @@ async fn apply_override_accepts_valid_numeric_values() {
     .await
     .expect("runtime=0 should be accepted");
     apply_override(
+        &db.handle,
         &pool,
         &ApplyOverride {
             media_item_id,

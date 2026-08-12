@@ -454,6 +454,9 @@ impl AppState {
         self.show_service = self.show_service.with_write_actor(h.clone());
         self.auth_service = self.auth_service.with_write_actor(h.clone());
         self.share_service = self.share_service.with_write_actor(h.clone());
+        self.download_service = self.download_service.with_write_actor(h.clone());
+        self.override_service = self.override_service.with_write_actor(h.clone());
+        self.subtitle_service = self.subtitle_service.with_write_actor(h.clone());
         self.music_service = self.music_service.with_write_actor(h);
         self
     }

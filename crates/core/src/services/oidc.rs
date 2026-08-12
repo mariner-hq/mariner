@@ -410,7 +410,7 @@ mod tests {
     async fn link_and_find_oidc_identity_round_trips() {
         let db = crate::test_support::test_db().await;
 
-        let user = crate::test_support::seed_user(&db.handle, &db.pool, "oidcuser", false).await;
+        let user = crate::test_support::seed_user(&db.handle, "oidcuser", false).await;
 
         // Link OIDC identity.
         crate::models::user::link_oidc(

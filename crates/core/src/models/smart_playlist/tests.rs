@@ -118,13 +118,13 @@ async fn tag_genre(pool: &SqlitePool, item_id: ItemId, name: &str) -> Genre {
     genre
 }
 
-async fn seed_owner(handle: &crate::write_actor::WriteActorHandle, pool: &SqlitePool) -> User {
+async fn seed_owner(handle: &crate::write_actor::WriteActorHandle) -> User {
     let t = now_secs();
-    test_support::seed_user(handle, pool, &format!("owner-{t}"), false).await
+    test_support::seed_user(handle, &format!("owner-{t}"), false).await
 }
 
 async fn seed_playlist(
-    pool: &SqlitePool,
+    handle: &crate::write_actor::WriteActorHandle,
     owner: UserId,
     name: &str,
     rules: serde_json::Value,
@@ -132,7 +132,7 @@ async fn seed_playlist(
 ) -> SmartPlaylist {
     let t = now_secs();
     insert(
-        pool,
+        handle,
         &NewSmartPlaylist::builder()
             .owner_user_id(owner)
             .name(name.to_owned())
@@ -209,14 +209,14 @@ async fn evaluate(
 #[tokio::test]
 async fn insert_and_find_round_trip_preserves_rules_json() {
     let db = test_db().await;
-    let owner = seed_owner(&db.handle, &db.pool).await;
+    let owner = seed_owner(&db.handle).await;
     let pool = db.pool.clone();
     let rules = json!([
         {"field": "watched", "value": false},
         {"field": "year", "operator": "gte", "value": 2000}
     ]);
     let playlist = seed_playlist(
-        &pool,
+        &db.handle,
         owner.id.clone(),
         "Unwatched 2000s",
         rules.clone(),
@@ -234,11 +234,11 @@ async fn insert_and_find_round_trip_preserves_rules_json() {
 #[tokio::test]
 async fn find_by_owner_id_lists_newest_first() {
     let db = test_db().await;
-    let owner = seed_owner(&db.handle, &db.pool).await;
+    let owner = seed_owner(&db.handle).await;
     let pool = db.pool.clone();
     let t = now_secs();
     let older = insert(
-        &pool,
+        &db.handle,
         &NewSmartPlaylist::builder()
             .owner_user_id(owner.id.clone())
             .name("Older".to_owned())
@@ -252,7 +252,7 @@ async fn find_by_owner_id_lists_newest_first() {
     .await
     .expect("insert older");
     let newer = insert(
-        &pool,
+        &db.handle,
         &NewSmartPlaylist::builder()
             .owner_user_id(owner.id.clone())
             .name("Newer".to_owned())
@@ -278,10 +278,10 @@ async fn find_by_owner_id_lists_newest_first() {
 #[tokio::test]
 async fn update_replaces_name_rules_and_sort() {
     let db = test_db().await;
-    let owner = seed_owner(&db.handle, &db.pool).await;
+    let owner = seed_owner(&db.handle).await;
     let pool = db.pool.clone();
     let playlist = seed_playlist(
-        &pool,
+        &db.handle,
         owner.id.clone(),
         "Before",
         json!([{"field":"watched","value":false}]),
@@ -293,6 +293,7 @@ async fn update_replaces_name_rules_and_sort() {
     let new_rules = json!([{"field": "library_type", "operator": "eq", "value": "movie"}]);
     let updated = update(
         &pool,
+        &db.handle,
         playlist.id,
         "After",
         &sqlx::types::Json(new_rules.clone()),
@@ -315,15 +316,17 @@ async fn update_replaces_name_rules_and_sort() {
 #[tokio::test]
 async fn delete_removes_playlist_and_errors_when_missing() {
     let db = test_db().await;
-    let owner = seed_owner(&db.handle, &db.pool).await;
+    let owner = seed_owner(&db.handle).await;
     let pool = db.pool.clone();
-    let playlist = seed_playlist(&pool, owner.id, "Doomed", json!([]), None).await;
+    let playlist = seed_playlist(&db.handle, owner.id, "Doomed", json!([]), None).await;
 
-    delete(&pool, playlist.id.clone()).await.expect("delete");
+    delete(&db.handle, playlist.id.clone())
+        .await
+        .expect("delete");
     let missing = find_by_id(&pool, playlist.id.clone()).await;
     assert!(matches!(missing, Err(ModelError::SmartPlaylistNotFound(_))));
 
-    let again = delete(&pool, playlist.id).await;
+    let again = delete(&db.handle, playlist.id).await;
     assert!(matches!(again, Err(ModelError::SmartPlaylistNotFound(_))));
 }
 
@@ -348,7 +351,7 @@ async fn builder_rejects_empty_name() {
 #[tokio::test]
 async fn multiple_rules_apply_as_and() {
     let db = test_db().await;
-    let owner = seed_owner(&db.handle, &db.pool).await;
+    let owner = seed_owner(&db.handle).await;
     let pool = db.pool.clone();
     let t = now_secs();
     let lib = seed_library(&pool, "Movies", LibraryType::Movie).await;
@@ -387,7 +390,7 @@ async fn multiple_rules_apply_as_and() {
 #[tokio::test]
 async fn empty_result_returns_cleanly_not_an_error() {
     let db = test_db().await;
-    let owner = seed_owner(&db.handle, &db.pool).await;
+    let owner = seed_owner(&db.handle).await;
     let pool = db.pool.clone();
     let t = now_secs();
     let lib = seed_library(&pool, "Movies", LibraryType::Movie).await;
@@ -411,7 +414,7 @@ async fn empty_result_returns_cleanly_not_an_error() {
 #[tokio::test]
 async fn watched_state_reflects_update_on_the_very_next_read() {
     let db = test_db().await;
-    let owner = seed_owner(&db.handle, &db.pool).await;
+    let owner = seed_owner(&db.handle).await;
     let pool = db.pool.clone();
     let t = now_secs();
     let lib = seed_library(&pool, "Movies", LibraryType::Movie).await;
@@ -435,6 +438,7 @@ async fn watched_state_reflects_update_on_the_very_next_read() {
     // MAR-025 update: finish Movie A (position >= 95% flips completed).
     playback_state::upsert(
         &pool,
+        &db.handle,
         &UpsertPlaybackState {
             user_id: owner.id.clone(),
             media_item_id: a.id.clone(),
@@ -476,7 +480,7 @@ async fn watched_state_reflects_update_on_the_very_next_read() {
 #[tokio::test]
 async fn genre_multi_value_returns_each_item_once() {
     let db = test_db().await;
-    let owner = seed_owner(&db.handle, &db.pool).await;
+    let owner = seed_owner(&db.handle).await;
     let pool = db.pool.clone();
     let t = now_secs();
     let lib = seed_library(&pool, "Movies", LibraryType::Movie).await;
@@ -507,7 +511,7 @@ async fn genre_multi_value_returns_each_item_once() {
 #[tokio::test]
 async fn genre_not_in_excludes_matching_items() {
     let db = test_db().await;
-    let owner = seed_owner(&db.handle, &db.pool).await;
+    let owner = seed_owner(&db.handle).await;
     let pool = db.pool.clone();
     let t = now_secs();
     let lib = seed_library(&pool, "Movies", LibraryType::Movie).await;
@@ -536,7 +540,7 @@ async fn genre_not_in_excludes_matching_items() {
 #[tokio::test]
 async fn added_within_days_is_a_sliding_window() {
     let db = test_db().await;
-    let owner = seed_owner(&db.handle, &db.pool).await;
+    let owner = seed_owner(&db.handle).await;
     let pool = db.pool.clone();
     let now = now_secs();
     let lib = seed_library(&pool, "Movies", LibraryType::Movie).await;
@@ -580,7 +584,7 @@ async fn added_within_days_is_a_sliding_window() {
 #[tokio::test]
 async fn null_year_is_excluded_from_year_rules() {
     let db = test_db().await;
-    let owner = seed_owner(&db.handle, &db.pool).await;
+    let owner = seed_owner(&db.handle).await;
     let pool = db.pool.clone();
     let t = now_secs();
     let lib = seed_library(&pool, "Movies", LibraryType::Movie).await;
@@ -607,7 +611,7 @@ async fn null_year_is_excluded_from_year_rules() {
 #[tokio::test]
 async fn library_type_rule_filters_by_library() {
     let db = test_db().await;
-    let owner = seed_owner(&db.handle, &db.pool).await;
+    let owner = seed_owner(&db.handle).await;
     let pool = db.pool.clone();
     let t = now_secs();
     let movie_lib = seed_library(&pool, "Movies", LibraryType::Movie).await;
@@ -638,7 +642,7 @@ async fn library_type_rule_filters_by_library() {
 #[tokio::test]
 async fn title_rule_uses_substring_match() {
     let db = test_db().await;
-    let owner = seed_owner(&db.handle, &db.pool).await;
+    let owner = seed_owner(&db.handle).await;
     let pool = db.pool.clone();
     let t = now_secs();
     let lib = seed_library(&pool, "Movies", LibraryType::Movie).await;
@@ -667,7 +671,7 @@ async fn title_rule_uses_substring_match() {
 #[tokio::test]
 async fn empty_rules_match_everything() {
     let db = test_db().await;
-    let owner = seed_owner(&db.handle, &db.pool).await;
+    let owner = seed_owner(&db.handle).await;
     let pool = db.pool.clone();
     let t = now_secs();
     let lib = seed_library(&pool, "Movies", LibraryType::Movie).await;
@@ -691,7 +695,7 @@ async fn empty_rules_match_everything() {
 #[tokio::test]
 async fn rating_sort_orders_results() {
     let db = test_db().await;
-    let owner = seed_owner(&db.handle, &db.pool).await;
+    let owner = seed_owner(&db.handle).await;
     let pool = db.pool.clone();
     let t = now_secs();
     let lib = seed_library(&pool, "Movies", LibraryType::Movie).await;
@@ -749,7 +753,7 @@ async fn unknown_rule_field_is_rejected_at_parse() {
 #[tokio::test]
 async fn restriction_filter_excludes_restricted_items_from_evaluation() {
     let db = test_db().await;
-    let owner = seed_owner(&db.handle, &db.pool).await;
+    let owner = seed_owner(&db.handle).await;
     let pool = db.pool.clone();
     let t = now_secs();
     let lib = seed_library(&pool, "Parental", LibraryType::Movie).await;
