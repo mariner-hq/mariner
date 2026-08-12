@@ -163,7 +163,7 @@ mod tests {
     use mariner_core::models::library::LibraryType;
     use mariner_core::models::media_item::{self, NewMediaItem};
     use mariner_core::models::media_metadata::{self, NewMediaMetadata};
-    use mariner_core::test_support::{now_secs, test_pool};
+    use mariner_core::test_support::now_secs;
     use sqlx::SqlitePool;
     use tower::util::ServiceExt;
 
@@ -221,20 +221,8 @@ mod tests {
 
     #[tokio::test]
     async fn apply_override_and_read_metadata() {
-        let pool = test_pool().await;
-        let (_, item_id) = seed_item_with_metadata(&pool).await;
-
-        let state = crate::AppState::new(pool, None);
-        let user = state
-            .user_service
-            .register_first_admin("admin", "password", None)
-            .await
-            .expect("register admin");
-        let token = state
-            .auth_service
-            .create_session(user.id)
-            .await
-            .expect("create session");
+        let (state, token, _db) = authenticated_test_state().await;
+        let (_, item_id) = seed_item_with_metadata(&_db.pool).await;
         let app = router().with_state(state);
 
         // Apply an override.
@@ -294,20 +282,8 @@ mod tests {
 
     #[tokio::test]
     async fn apply_override_rejects_invalid_field_and_value() {
-        let pool = test_pool().await;
-        let (_, item_id) = seed_item_with_metadata(&pool).await;
-
-        let state = crate::AppState::new(pool, None);
-        let user = state
-            .user_service
-            .register_first_admin("admin", "password", None)
-            .await
-            .expect("register admin");
-        let token = state
-            .auth_service
-            .create_session(user.id)
-            .await
-            .expect("create session");
+        let (state, token, _db) = authenticated_test_state().await;
+        let (_, item_id) = seed_item_with_metadata(&_db.pool).await;
         let app = router().with_state(state);
 
         // Unknown field → 422.
@@ -344,7 +320,7 @@ mod tests {
 
     #[tokio::test]
     async fn metadata_endpoints_return_404_for_nonexistent_item() {
-        let (state, token) = authenticated_test_state().await;
+        let (state, token, _db) = authenticated_test_state().await;
         let app = router().with_state(state);
 
         let res = app

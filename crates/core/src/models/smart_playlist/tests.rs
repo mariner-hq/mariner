@@ -18,7 +18,7 @@ use crate::models::playback_state::{self, UpsertPlaybackState};
 use crate::models::{Genre, MediaItem, ModelError, NewGenre, NewMediaItemGenre, User};
 use crate::parental::ContentRestriction;
 use crate::test_support;
-use crate::test_support::{now_secs, test_pool};
+use crate::test_support::{now_secs, test_db};
 use serde_json::json;
 use sqlx::SqlitePool;
 
@@ -118,9 +118,9 @@ async fn tag_genre(pool: &SqlitePool, item_id: ItemId, name: &str) -> Genre {
     genre
 }
 
-async fn seed_owner(pool: &SqlitePool) -> User {
+async fn seed_owner(handle: &crate::write_actor::WriteActorHandle, pool: &SqlitePool) -> User {
     let t = now_secs();
-    test_support::seed_user(pool, &format!("owner-{t}"), false).await
+    test_support::seed_user(handle, pool, &format!("owner-{t}"), false).await
 }
 
 async fn seed_playlist(
@@ -208,8 +208,9 @@ async fn evaluate(
 
 #[tokio::test]
 async fn insert_and_find_round_trip_preserves_rules_json() {
-    let pool = test_pool().await;
-    let owner = seed_owner(&pool).await;
+    let db = test_db().await;
+    let owner = seed_owner(&db.handle, &db.pool).await;
+    let pool = db.pool.clone();
     let rules = json!([
         {"field": "watched", "value": false},
         {"field": "year", "operator": "gte", "value": 2000}
@@ -232,8 +233,9 @@ async fn insert_and_find_round_trip_preserves_rules_json() {
 
 #[tokio::test]
 async fn find_by_owner_id_lists_newest_first() {
-    let pool = test_pool().await;
-    let owner = seed_owner(&pool).await;
+    let db = test_db().await;
+    let owner = seed_owner(&db.handle, &db.pool).await;
+    let pool = db.pool.clone();
     let t = now_secs();
     let older = insert(
         &pool,
@@ -275,8 +277,9 @@ async fn find_by_owner_id_lists_newest_first() {
 
 #[tokio::test]
 async fn update_replaces_name_rules_and_sort() {
-    let pool = test_pool().await;
-    let owner = seed_owner(&pool).await;
+    let db = test_db().await;
+    let owner = seed_owner(&db.handle, &db.pool).await;
+    let pool = db.pool.clone();
     let playlist = seed_playlist(
         &pool,
         owner.id.clone(),
@@ -311,8 +314,9 @@ async fn update_replaces_name_rules_and_sort() {
 
 #[tokio::test]
 async fn delete_removes_playlist_and_errors_when_missing() {
-    let pool = test_pool().await;
-    let owner = seed_owner(&pool).await;
+    let db = test_db().await;
+    let owner = seed_owner(&db.handle, &db.pool).await;
+    let pool = db.pool.clone();
     let playlist = seed_playlist(&pool, owner.id, "Doomed", json!([]), None).await;
 
     delete(&pool, playlist.id.clone()).await.expect("delete");
@@ -343,8 +347,9 @@ async fn builder_rejects_empty_name() {
 
 #[tokio::test]
 async fn multiple_rules_apply_as_and() {
-    let pool = test_pool().await;
-    let owner = seed_owner(&pool).await;
+    let db = test_db().await;
+    let owner = seed_owner(&db.handle, &db.pool).await;
+    let pool = db.pool.clone();
     let t = now_secs();
     let lib = seed_library(&pool, "Movies", LibraryType::Movie).await;
 
@@ -381,8 +386,9 @@ async fn multiple_rules_apply_as_and() {
 
 #[tokio::test]
 async fn empty_result_returns_cleanly_not_an_error() {
-    let pool = test_pool().await;
-    let owner = seed_owner(&pool).await;
+    let db = test_db().await;
+    let owner = seed_owner(&db.handle, &db.pool).await;
+    let pool = db.pool.clone();
     let t = now_secs();
     let lib = seed_library(&pool, "Movies", LibraryType::Movie).await;
     let item = seed_item(&pool, lib.id.clone(), "/movies/one.mkv", t).await;
@@ -404,8 +410,9 @@ async fn empty_result_returns_cleanly_not_an_error() {
 
 #[tokio::test]
 async fn watched_state_reflects_update_on_the_very_next_read() {
-    let pool = test_pool().await;
-    let owner = seed_owner(&pool).await;
+    let db = test_db().await;
+    let owner = seed_owner(&db.handle, &db.pool).await;
+    let pool = db.pool.clone();
     let t = now_secs();
     let lib = seed_library(&pool, "Movies", LibraryType::Movie).await;
 
@@ -468,8 +475,9 @@ async fn watched_state_reflects_update_on_the_very_next_read() {
 
 #[tokio::test]
 async fn genre_multi_value_returns_each_item_once() {
-    let pool = test_pool().await;
-    let owner = seed_owner(&pool).await;
+    let db = test_db().await;
+    let owner = seed_owner(&db.handle, &db.pool).await;
+    let pool = db.pool.clone();
     let t = now_secs();
     let lib = seed_library(&pool, "Movies", LibraryType::Movie).await;
     let item = seed_item(&pool, lib.id.clone(), "/movies/both.mkv", t).await;
@@ -498,8 +506,9 @@ async fn genre_multi_value_returns_each_item_once() {
 
 #[tokio::test]
 async fn genre_not_in_excludes_matching_items() {
-    let pool = test_pool().await;
-    let owner = seed_owner(&pool).await;
+    let db = test_db().await;
+    let owner = seed_owner(&db.handle, &db.pool).await;
+    let pool = db.pool.clone();
     let t = now_secs();
     let lib = seed_library(&pool, "Movies", LibraryType::Movie).await;
 
@@ -526,8 +535,9 @@ async fn genre_not_in_excludes_matching_items() {
 
 #[tokio::test]
 async fn added_within_days_is_a_sliding_window() {
-    let pool = test_pool().await;
-    let owner = seed_owner(&pool).await;
+    let db = test_db().await;
+    let owner = seed_owner(&db.handle, &db.pool).await;
+    let pool = db.pool.clone();
     let now = now_secs();
     let lib = seed_library(&pool, "Movies", LibraryType::Movie).await;
 
@@ -569,8 +579,9 @@ async fn added_within_days_is_a_sliding_window() {
 
 #[tokio::test]
 async fn null_year_is_excluded_from_year_rules() {
-    let pool = test_pool().await;
-    let owner = seed_owner(&pool).await;
+    let db = test_db().await;
+    let owner = seed_owner(&db.handle, &db.pool).await;
+    let pool = db.pool.clone();
     let t = now_secs();
     let lib = seed_library(&pool, "Movies", LibraryType::Movie).await;
 
@@ -595,8 +606,9 @@ async fn null_year_is_excluded_from_year_rules() {
 
 #[tokio::test]
 async fn library_type_rule_filters_by_library() {
-    let pool = test_pool().await;
-    let owner = seed_owner(&pool).await;
+    let db = test_db().await;
+    let owner = seed_owner(&db.handle, &db.pool).await;
+    let pool = db.pool.clone();
     let t = now_secs();
     let movie_lib = seed_library(&pool, "Movies", LibraryType::Movie).await;
     let music_lib = seed_library(&pool, "Music", LibraryType::Music).await;
@@ -625,8 +637,9 @@ async fn library_type_rule_filters_by_library() {
 
 #[tokio::test]
 async fn title_rule_uses_substring_match() {
-    let pool = test_pool().await;
-    let owner = seed_owner(&pool).await;
+    let db = test_db().await;
+    let owner = seed_owner(&db.handle, &db.pool).await;
+    let pool = db.pool.clone();
     let t = now_secs();
     let lib = seed_library(&pool, "Movies", LibraryType::Movie).await;
 
@@ -653,8 +666,9 @@ async fn title_rule_uses_substring_match() {
 
 #[tokio::test]
 async fn empty_rules_match_everything() {
-    let pool = test_pool().await;
-    let owner = seed_owner(&pool).await;
+    let db = test_db().await;
+    let owner = seed_owner(&db.handle, &db.pool).await;
+    let pool = db.pool.clone();
     let t = now_secs();
     let lib = seed_library(&pool, "Movies", LibraryType::Movie).await;
     let a = seed_item(&pool, lib.id.clone(), "/movies/a.mkv", t).await;
@@ -676,8 +690,9 @@ async fn empty_rules_match_everything() {
 
 #[tokio::test]
 async fn rating_sort_orders_results() {
-    let pool = test_pool().await;
-    let owner = seed_owner(&pool).await;
+    let db = test_db().await;
+    let owner = seed_owner(&db.handle, &db.pool).await;
+    let pool = db.pool.clone();
     let t = now_secs();
     let lib = seed_library(&pool, "Movies", LibraryType::Movie).await;
 
@@ -733,8 +748,9 @@ async fn unknown_rule_field_is_rejected_at_parse() {
 
 #[tokio::test]
 async fn restriction_filter_excludes_restricted_items_from_evaluation() {
-    let pool = test_pool().await;
-    let owner = seed_owner(&pool).await;
+    let db = test_db().await;
+    let owner = seed_owner(&db.handle, &db.pool).await;
+    let pool = db.pool.clone();
     let t = now_secs();
     let lib = seed_library(&pool, "Parental", LibraryType::Movie).await;
 

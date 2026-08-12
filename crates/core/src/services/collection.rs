@@ -16,6 +16,7 @@ use crate::services::browse::{default_owner_id, enrich_items, PaginatedItemsResu
 use crate::services::parental::assert_item_viewable;
 use crate::services::ServiceError;
 use crate::util;
+use crate::write_actor::WriteActorHandle;
 use sqlx::SqlitePool;
 use std::collections::HashMap;
 
@@ -33,17 +34,33 @@ pub struct CollectionWithCount {
 #[derive(Clone)]
 pub struct CollectionService {
     pool: SqlitePool,
+    write_actor: Option<WriteActorHandle>,
 }
 
 impl CollectionService {
     /// Create a collection service backed by the given pool.
     pub fn new(pool: SqlitePool) -> Self {
-        Self { pool }
+        Self {
+            pool,
+            write_actor: None,
+        }
+    }
+
+    /// Attach the handle. Called from main.rs after AppState construction.
+    pub fn with_write_actor(mut self, handle: WriteActorHandle) -> Self {
+        self.write_actor = Some(handle);
+        self
+    }
+
+    fn wa(&self) -> &WriteActorHandle {
+        self.write_actor
+            .as_ref()
+            .expect("write_actor not set — call with_write_actor() before any write")
     }
 
     /// List the owner's collections, ordered by name, each with its item count.
     pub async fn list(&self) -> Result<Vec<CollectionWithCount>, ServiceError> {
-        let owner = default_owner_id(&self.pool).await?;
+        let owner = default_owner_id(&self.pool, self.wa()).await?;
         let collections = collection::find_by_owner_id(&self.pool, owner).await?;
         let ids: Vec<CollectionId> = collections.iter().map(|c| c.id.clone()).collect();
         let counts = collection::count_items_by_collection_ids(&self.pool, &ids).await?;
@@ -74,7 +91,7 @@ impl CollectionService {
     /// An empty (or whitespace-only) name is rejected with
     /// `ModelError::InvalidModel` (422) before any write.
     pub async fn create(&self, name: &str) -> Result<Collection, ServiceError> {
-        let owner = default_owner_id(&self.pool).await?;
+        let owner = default_owner_id(&self.pool, self.wa()).await?;
         let now = util::now_secs()?;
 
         let new = NewCollection::builder()
@@ -162,7 +179,7 @@ impl CollectionService {
             .filter_map(|r| by_id.remove(&r.media_item_id))
             .collect();
 
-        let items = enrich_items(&self.pool, ordered).await?;
+        let items = enrich_items(&self.pool, self.wa(), ordered).await?;
         Ok(PaginatedItemsResult {
             items,
             total,

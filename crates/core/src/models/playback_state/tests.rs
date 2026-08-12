@@ -10,20 +10,25 @@ use crate::test_support;
 // -----------------------------------------------------------------------
 
 struct TestContext {
+    #[allow(dead_code)]
+    _db: test_support::TestDb,
     pool: SqlitePool,
+    handle: crate::write_actor::WriteActorHandle,
     user_id: UserId,
     t: i64,
 }
 
 async fn setup() -> TestContext {
-    let pool = test_support::test_pool().await;
+    let db = test_support::test_db().await;
     let t = test_support::now_secs();
-    let user = test_support::seed_user(&pool, "testuser", false).await;
+    let user = test_support::seed_user(&db.handle, &db.pool, "testuser", false).await;
 
     TestContext {
-        pool,
+        pool: db.pool.clone(),
+        handle: db.handle.clone(),
         user_id: user.id,
         t,
+        _db: db,
     }
 }
 
@@ -195,7 +200,7 @@ async fn find_by_user_and_item_returns_saved_row() {
     assert_eq!(found.position_seconds, 42.0);
 
     // Other users do not see this user's row.
-    let other_user = test_support::seed_user(&ctx.pool, "otheruser", false).await;
+    let other_user = test_support::seed_user(&ctx._db.handle, &ctx.pool, "otheruser", false).await;
     let other_user_id = other_user.id;
     let not_found = find_by_user_and_item(&ctx.pool, other_user_id, item_id)
         .await
@@ -375,7 +380,7 @@ async fn deleting_user_cascades_playback_state_rows() {
 
     // Deleting the user must remove the playback row without erroring
     // (ON DELETE CASCADE — deliberately unlike collections' RESTRICT).
-    crate::models::user::delete(&ctx.pool, ctx.user_id.clone())
+    crate::models::user::delete(&ctx.handle, ctx.user_id.clone())
         .await
         .expect("delete user");
 

@@ -331,13 +331,14 @@ mod tests {
     use serde_json::json;
     use tower::util::ServiceExt;
 
-    async fn test_state_with_admin() -> (crate::AppState, String) {
-        let pool = mariner_core::test_support::test_pool().await;
-        let user = mariner_core::test_support::seed_user(&pool, "admin", true).await;
-        let session = mariner_core::test_support::seed_session(&pool, &user.id).await;
-        let state = crate::AppState::new(pool, None);
+    async fn test_state_with_admin() -> (crate::AppState, String, mariner_core::test_support::TestDb)
+    {
+        let db = mariner_core::test_support::test_db().await;
+        let user = mariner_core::test_support::seed_user(&db.handle, &db.pool, "admin", true).await;
+        let session = mariner_core::test_support::seed_session(&db.pool, &user.id).await;
+        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
 
-        (state, session.token)
+        (state, session.token, db)
     }
 
     fn test_app(state: crate::AppState) -> axum::Router {
@@ -346,7 +347,7 @@ mod tests {
 
     #[tokio::test]
     async fn admin_can_create_standard_user() {
-        let (state, token) = test_state_with_admin().await;
+        let (state, token, _db) = test_state_with_admin().await;
         let app = test_app(state);
 
         let res = app
@@ -375,12 +376,14 @@ mod tests {
 
     #[tokio::test]
     async fn standard_user_cannot_create_users() {
-        let pool = mariner_core::test_support::test_pool().await;
-        let admin = mariner_core::test_support::seed_user(&pool, "admin", true).await;
-        let _admin_session = mariner_core::test_support::seed_session(&pool, &admin.id).await;
-        let std_user = mariner_core::test_support::seed_user(&pool, "bob", false).await;
-        let bob_session = mariner_core::test_support::seed_session(&pool, &std_user.id).await;
-        let state = crate::AppState::new(pool, None);
+        let db = mariner_core::test_support::test_db().await;
+        let admin =
+            mariner_core::test_support::seed_user(&db.handle, &db.pool, "admin", true).await;
+        let _admin_session = mariner_core::test_support::seed_session(&db.pool, &admin.id).await;
+        let std_user =
+            mariner_core::test_support::seed_user(&db.handle, &db.pool, "bob", false).await;
+        let bob_session = mariner_core::test_support::seed_session(&db.pool, &std_user.id).await;
+        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
 
         let app = test_app(state);
 
@@ -408,7 +411,7 @@ mod tests {
 
     #[tokio::test]
     async fn admin_can_list_users() {
-        let (state, token) = test_state_with_admin().await;
+        let (state, token, _db) = test_state_with_admin().await;
         let app = test_app(state);
 
         let res = app
@@ -432,12 +435,14 @@ mod tests {
 
     #[tokio::test]
     async fn standard_user_cannot_list_users() {
-        let pool = mariner_core::test_support::test_pool().await;
-        let admin = mariner_core::test_support::seed_user(&pool, "admin", true).await;
-        let _admin_session = mariner_core::test_support::seed_session(&pool, &admin.id).await;
-        let std_user = mariner_core::test_support::seed_user(&pool, "bob", false).await;
-        let bob_session = mariner_core::test_support::seed_session(&pool, &std_user.id).await;
-        let state = crate::AppState::new(pool, None);
+        let db = mariner_core::test_support::test_db().await;
+        let admin =
+            mariner_core::test_support::seed_user(&db.handle, &db.pool, "admin", true).await;
+        let _admin_session = mariner_core::test_support::seed_session(&db.pool, &admin.id).await;
+        let std_user =
+            mariner_core::test_support::seed_user(&db.handle, &db.pool, "bob", false).await;
+        let bob_session = mariner_core::test_support::seed_session(&db.pool, &std_user.id).await;
+        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
 
         let app = test_app(state);
 

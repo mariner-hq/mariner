@@ -232,10 +232,15 @@ pub async fn seed_media_item(pool: &SqlitePool, library_id: &LibraryId, path: &s
 /// `display_name` defaults to `username`. `password_hash` is a hardcoded PHC
 /// hash for the string "password" (only meaningful for Argon2id verification
 /// tests — most tests treat the hash as an opaque blob).
-pub async fn seed_user(pool: &SqlitePool, username: &str, is_admin: bool) -> User {
+pub async fn seed_user(
+    handle: &crate::write_actor::WriteActorHandle,
+    _pool: &SqlitePool,
+    username: &str,
+    is_admin: bool,
+) -> User {
     let now = now_secs();
     user::insert(
-        pool,
+        handle,
         &NewUser {
             username: username.to_owned(),
             password_hash: "$argon2id$v=19$m=65536,t=3,p=4$c29tZXNhbHQ$RdescudvJCsgt3ub+b+dWRWJT1e8LlNnR5GbMfIHrUM"

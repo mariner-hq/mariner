@@ -265,16 +265,16 @@ async fn delete_nonexistent_library_is_noop() {
 
 #[tokio::test]
 async fn delete_library_removes_items_and_dependents() {
-    let pool = test_support::test_pool().await;
+    let db = test_support::test_db().await;
     let t = test_support::now_secs();
 
     let lib =
-        test_support::seed_library(&pool, "Movies", LibraryType::Movie, "/media/movies").await;
+        test_support::seed_library(&db.pool, "Movies", LibraryType::Movie, "/media/movies").await;
 
     // A media item with metadata + override + favorite + playback state, so
     // every RESTRICT chain that would block a plain DELETE is exercised.
     let item = crate::models::media_item::insert(
-        &pool,
+        &db.pool,
         &NewMediaItem::builder()
             .library_id(lib.id.clone())
             .path("/movies/test.mkv".to_owned())
@@ -295,10 +295,10 @@ async fn delete_library_removes_items_and_dependents() {
     let item_id = item.id.clone();
 
     // A real user — favorites and share tokens FK to users.
-    let user = test_support::seed_user(&pool, "owner", true).await;
+    let user = test_support::seed_user(&db.handle, &db.pool, "owner", true).await;
 
     crate::models::media_metadata::insert(
-        &pool,
+        &db.pool,
         &crate::models::NewMediaMetadata::builder()
             .media_item_id(item_id.clone())
             .title("Test".to_owned())
@@ -321,7 +321,7 @@ async fn delete_library_removes_items_and_dependents() {
     .expect("insert metadata");
 
     crate::models::metadata_override::insert(
-        &pool,
+        &db.pool,
         &crate::models::NewMetadataOverride {
             media_item_id: item_id.clone(),
             field_name: "title".to_owned(),
@@ -333,13 +333,13 @@ async fn delete_library_removes_items_and_dependents() {
     .await
     .expect("insert override");
 
-    crate::models::favorite::add(&pool, user.id.clone(), item_id.clone())
+    crate::models::favorite::add(&db.pool, user.id.clone(), item_id.clone())
         .await
         .expect("insert favorite");
 
     // A library-scoped share token that must be removed before the library.
     crate::models::share_token::insert(
-        &pool,
+        &db.pool,
         &crate::models::NewShareToken {
             token: "tok-1".to_owned(),
             scope: crate::models::ShareScope::Library,
@@ -353,43 +353,43 @@ async fn delete_library_removes_items_and_dependents() {
     .await
     .expect("insert share token");
 
-    delete_cascade(&pool, lib.id.clone())
+    delete_cascade(&db.pool, lib.id.clone())
         .await
         .expect("cascade delete should succeed");
 
     // Library is gone.
-    let err = find_by_id(&pool, lib.id.clone())
+    let err = find_by_id(&db.pool, lib.id.clone())
         .await
         .expect_err("library gone");
     assert!(matches!(&err, ModelError::LibraryNotFound(_)));
 
     // The item and its dependents are gone (no orphaned rows).
     let item_rows: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM media_items")
-        .fetch_one(&pool)
+        .fetch_one(&db.pool)
         .await
         .expect("count items");
     assert_eq!(item_rows.0, 0, "media_items should be empty");
 
     let meta_rows: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM media_metadata")
-        .fetch_one(&pool)
+        .fetch_one(&db.pool)
         .await
         .expect("count metadata");
     assert_eq!(meta_rows.0, 0, "media_metadata should be empty");
 
     let override_rows: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM metadata_overrides")
-        .fetch_one(&pool)
+        .fetch_one(&db.pool)
         .await
         .expect("count overrides");
     assert_eq!(override_rows.0, 0, "metadata_overrides should be empty");
 
     let favorite_rows: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM user_favorites")
-        .fetch_one(&pool)
+        .fetch_one(&db.pool)
         .await
         .expect("count favorites");
     assert_eq!(favorite_rows.0, 0, "user_favorites should be empty");
 
     let token_rows: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM share_tokens")
-        .fetch_one(&pool)
+        .fetch_one(&db.pool)
         .await
         .expect("count tokens");
     assert_eq!(token_rows.0, 0, "share_tokens should be empty");

@@ -14,6 +14,7 @@ use crate::models::tv_show::{self, TvShow};
 use crate::parental::ContentRestriction;
 use crate::services::browse::{enrich_items, PaginatedItemsResult};
 use crate::services::ServiceError;
+use crate::write_actor::WriteActorHandle;
 use sqlx::SqlitePool;
 
 /// A TV show paired with its episode count.
@@ -40,12 +41,28 @@ pub struct ShowDetail {
 #[derive(Clone)]
 pub struct ShowService {
     pool: SqlitePool,
+    write_actor: Option<WriteActorHandle>,
 }
 
 impl ShowService {
     /// Create a show service backed by the given pool.
     pub fn new(pool: SqlitePool) -> Self {
-        Self { pool }
+        Self {
+            pool,
+            write_actor: None,
+        }
+    }
+
+    /// Attach the handle. Called from main.rs after AppState construction.
+    pub fn with_write_actor(mut self, handle: WriteActorHandle) -> Self {
+        self.write_actor = Some(handle);
+        self
+    }
+
+    fn wa(&self) -> &WriteActorHandle {
+        self.write_actor
+            .as_ref()
+            .expect("write_actor not set — call with_write_actor() before any write")
     }
 
     /// List shows — optionally filtered to one library — ordered by title,
@@ -148,7 +165,7 @@ impl ShowService {
             restriction,
         )
         .await?;
-        let items = enrich_items(&self.pool, items).await?;
+        let items = enrich_items(&self.pool, self.wa(), items).await?;
         Ok(PaginatedItemsResult {
             items,
             total,
@@ -180,7 +197,7 @@ impl ShowService {
             restriction,
         )
         .await?;
-        let items = enrich_items(&self.pool, items).await?;
+        let items = enrich_items(&self.pool, self.wa(), items).await?;
         Ok(PaginatedItemsResult {
             items,
             total,

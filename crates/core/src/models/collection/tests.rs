@@ -10,21 +10,26 @@ use crate::test_support;
 // -----------------------------------------------------------------------
 
 struct TestContext {
+    #[allow(dead_code)]
+    _db: test_support::TestDb,
     pool: SqlitePool,
+    handle: crate::write_actor::WriteActorHandle,
     user_id: UserId,
     t: i64,
 }
 
 async fn setup() -> TestContext {
-    let pool = test_support::test_pool().await;
+    let db = test_support::test_db().await;
     let t = test_support::now_secs();
 
-    let user = test_support::seed_user(&pool, "testuser", false).await;
+    let user = test_support::seed_user(&db.handle, &db.pool, "testuser", false).await;
 
     TestContext {
-        pool,
+        pool: db.pool.clone(),
+        handle: db.handle.clone(),
         user_id: user.id,
         t,
+        _db: db,
     }
 }
 
@@ -892,7 +897,7 @@ async fn deleting_user_with_collections_rejected() {
     .expect("insert collection");
 
     // Attempt to delete the user — should fail with FK constraint (RESTRICT).
-    let err = crate::models::user::delete(&ctx.pool, ctx.user_id)
+    let err = crate::models::user::delete(&ctx.handle, ctx.user_id)
         .await
         .expect_err("delete user should fail");
 

@@ -2,13 +2,17 @@ use super::*;
 use crate::domain::LibraryId;
 use crate::models::library::LibraryType;
 use crate::test_support;
+use crate::write_actor::WriteActorHandle;
 use sqlx::SqlitePool;
 
-async fn setup(pool: &SqlitePool) -> (crate::domain::UserId, LibraryId, LibraryId) {
+async fn setup(
+    handle: &WriteActorHandle,
+    pool: &SqlitePool,
+) -> (crate::domain::UserId, LibraryId, LibraryId) {
     let t = test_support::now_secs();
 
     let user = crate::models::user::insert(
-        pool,
+        handle,
         &crate::models::NewUser {
             username: "libuser".to_owned(),
             password_hash: "$argon2id$v=19$m=65536,t=3,p=4$salt$hash".to_owned(),
@@ -31,7 +35,7 @@ async fn setup(pool: &SqlitePool) -> (crate::domain::UserId, LibraryId, LibraryI
 #[tokio::test]
 async fn grant_and_find_round_trips() {
     let db = test_support::test_db().await;
-    let (user_id, lib1_id, lib2_id) = setup(&db.pool).await;
+    let (user_id, lib1_id, lib2_id) = setup(&db.handle, &db.pool).await;
 
     grant(&db.handle, user_id.clone(), lib1_id.clone())
         .await
@@ -51,7 +55,7 @@ async fn grant_and_find_round_trips() {
 #[tokio::test]
 async fn grant_is_idempotent() {
     let db = test_support::test_db().await;
-    let (user_id, lib1_id, _) = setup(&db.pool).await;
+    let (user_id, lib1_id, _) = setup(&db.handle, &db.pool).await;
 
     grant(&db.handle, user_id.clone(), lib1_id.clone())
         .await
@@ -73,7 +77,7 @@ async fn grant_is_idempotent() {
 #[tokio::test]
 async fn revoke_removes_access() {
     let db = test_support::test_db().await;
-    let (user_id, lib1_id, lib2_id) = setup(&db.pool).await;
+    let (user_id, lib1_id, lib2_id) = setup(&db.handle, &db.pool).await;
 
     grant(&db.handle, user_id.clone(), lib1_id.clone())
         .await
@@ -96,7 +100,7 @@ async fn revoke_removes_access() {
 #[tokio::test]
 async fn set_libraries_replaces_entire_list() {
     let db = test_support::test_db().await;
-    let (user_id, lib1_id, lib2_id) = setup(&db.pool).await;
+    let (user_id, lib1_id, lib2_id) = setup(&db.handle, &db.pool).await;
 
     // Start with one library.
     grant(&db.handle, user_id.clone(), lib1_id.clone())
@@ -116,10 +120,12 @@ async fn set_libraries_replaces_entire_list() {
 
 #[tokio::test]
 async fn new_user_sees_zero_libraries() {
-    let pool = test_support::test_pool().await;
-    let (user_id, _, _) = setup(&pool).await;
+    let db = test_support::test_db().await;
+    let (user_id, _, _) = setup(&db.handle, &db.pool).await;
 
-    let libs = find_for_user(&pool, user_id).await.expect("find_for_user");
+    let libs = find_for_user(&db.pool, user_id)
+        .await
+        .expect("find_for_user");
     assert!(
         libs.is_empty(),
         "new non-admin user should see zero libraries by default"
@@ -129,7 +135,7 @@ async fn new_user_sees_zero_libraries() {
 #[tokio::test]
 async fn delete_by_user_cleans_all_grants() {
     let db = test_support::test_db().await;
-    let (user_id, lib1_id, lib2_id) = setup(&db.pool).await;
+    let (user_id, lib1_id, lib2_id) = setup(&db.handle, &db.pool).await;
 
     grant(&db.handle, user_id.clone(), lib1_id.clone())
         .await

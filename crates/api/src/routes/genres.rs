@@ -148,7 +148,7 @@ mod tests {
     use mariner_core::models::library::LibraryType;
     use mariner_core::models::media_metadata::{self, NewMediaMetadata};
     use mariner_core::models::Library;
-    use mariner_core::test_support::{now_secs, test_pool};
+    use mariner_core::test_support::now_secs;
     use serde_json::Value;
     use sqlx::SqlitePool;
     use tower::util::ServiceExt;
@@ -215,7 +215,7 @@ mod tests {
 
     #[tokio::test]
     async fn list_genres_returns_empty_array_when_none() {
-        let (state, token) = authenticated_test_state().await;
+        let (state, token, _db) = authenticated_test_state().await;
         let app = router().with_state(state);
 
         let res = app
@@ -236,17 +236,17 @@ mod tests {
 
     #[tokio::test]
     async fn list_genres_returns_all_with_item_counts() {
-        let pool = test_pool().await;
-        let lib = seed_library(&pool).await;
-        let item_id = seed_item(&pool, lib.id).await;
+        let (state, token, _db) = authenticated_test_state().await;
+        let lib = seed_library(&_db.pool).await;
+        let item_id = seed_item(&_db.pool, lib.id).await;
 
-        let action = seed_genre(&pool, "Action").await;
-        let comedy = seed_genre(&pool, "Comedy").await;
+        let action = seed_genre(&_db.pool, "Action").await;
+        let comedy = seed_genre(&_db.pool, "Comedy").await;
 
         // Tag the item with both genres.
         let t = now_secs();
         genre_repo::tag_item(
-            &pool,
+            &_db.pool,
             &NewMediaItemGenre {
                 media_item_id: item_id.clone(),
                 genre_id: action.id,
@@ -256,7 +256,7 @@ mod tests {
         .await
         .expect("tag action");
         genre_repo::tag_item(
-            &pool,
+            &_db.pool,
             &NewMediaItemGenre {
                 media_item_id: item_id,
                 genre_id: comedy.id,
@@ -265,18 +265,6 @@ mod tests {
         )
         .await
         .expect("tag comedy");
-
-        let state = crate::AppState::new(pool, None);
-        let user = state
-            .user_service
-            .register_first_admin("admin", "password", None)
-            .await
-            .expect("register admin");
-        let token = state
-            .auth_service
-            .create_session(user.id)
-            .await
-            .expect("create session");
         let app = router().with_state(state);
 
         let res = app
@@ -308,14 +296,14 @@ mod tests {
 
     #[tokio::test]
     async fn get_genre_returns_genre_by_id() {
-        let pool = test_pool().await;
-        let lib = seed_library(&pool).await;
-        let item_id = seed_item(&pool, lib.id).await;
+        let (state, token, _db) = authenticated_test_state().await;
+        let lib = seed_library(&_db.pool).await;
+        let item_id = seed_item(&_db.pool, lib.id).await;
 
-        let genre = seed_genre(&pool, "Sci-Fi").await;
+        let genre = seed_genre(&_db.pool, "Sci-Fi").await;
         let t = now_secs();
         genre_repo::tag_item(
-            &pool,
+            &_db.pool,
             &NewMediaItemGenre {
                 media_item_id: item_id,
                 genre_id: genre.id.clone(),
@@ -324,18 +312,6 @@ mod tests {
         )
         .await
         .expect("tag");
-
-        let state = crate::AppState::new(pool, None);
-        let user = state
-            .user_service
-            .register_first_admin("admin", "password", None)
-            .await
-            .expect("register admin");
-        let token = state
-            .auth_service
-            .create_session(user.id)
-            .await
-            .expect("create session");
         let app = router().with_state(state);
 
         let res = app
@@ -358,7 +334,7 @@ mod tests {
 
     #[tokio::test]
     async fn get_genre_returns_404_for_nonexistent_id() {
-        let (state, token) = authenticated_test_state().await;
+        let (state, token, _db) = authenticated_test_state().await;
         let app = router().with_state(state);
 
         let res = app
@@ -383,15 +359,15 @@ mod tests {
 
     #[tokio::test]
     async fn genre_items_returns_paginated_items_with_metadata() {
-        let pool = test_pool().await;
-        let lib = seed_library(&pool).await;
-        let item_id = seed_item(&pool, lib.id).await;
-        seed_metadata(&pool, item_id.clone(), "Example Title").await;
+        let (state, token, _db) = authenticated_test_state().await;
+        let lib = seed_library(&_db.pool).await;
+        let item_id = seed_item(&_db.pool, lib.id).await;
+        seed_metadata(&_db.pool, item_id.clone(), "Example Title").await;
 
-        let genre = seed_genre(&pool, "Action").await;
+        let genre = seed_genre(&_db.pool, "Action").await;
         let t = now_secs();
         genre_repo::tag_item(
-            &pool,
+            &_db.pool,
             &NewMediaItemGenre {
                 media_item_id: item_id,
                 genre_id: genre.id.clone(),
@@ -400,18 +376,6 @@ mod tests {
         )
         .await
         .expect("tag");
-
-        let state = crate::AppState::new(pool, None);
-        let user = state
-            .user_service
-            .register_first_admin("admin", "password", None)
-            .await
-            .expect("register admin");
-        let token = state
-            .auth_service
-            .create_session(user.id)
-            .await
-            .expect("create session");
         let app = router().with_state(state);
 
         let res = app
@@ -437,7 +401,7 @@ mod tests {
 
     #[tokio::test]
     async fn genre_items_returns_404_for_nonexistent_genre() {
-        let (state, token) = authenticated_test_state().await;
+        let (state, token, _db) = authenticated_test_state().await;
         let app = router().with_state(state);
 
         let res = app
@@ -458,20 +422,8 @@ mod tests {
 
     #[tokio::test]
     async fn genre_items_returns_empty_items_when_no_tags() {
-        let pool = test_pool().await;
-        let genre = seed_genre(&pool, "EmptyGenre").await;
-
-        let state = crate::AppState::new(pool, None);
-        let user = state
-            .user_service
-            .register_first_admin("admin", "password", None)
-            .await
-            .expect("register admin");
-        let token = state
-            .auth_service
-            .create_session(user.id)
-            .await
-            .expect("create session");
+        let (state, token, _db) = authenticated_test_state().await;
+        let genre = seed_genre(&_db.pool, "EmptyGenre").await;
         let app = router().with_state(state);
 
         let res = app

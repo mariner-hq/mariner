@@ -444,7 +444,7 @@ mod tests {
     use mariner_core::models::library::{Library, LibraryType};
     use mariner_core::models::media_item::{self, NewMediaItem};
     use mariner_core::models::media_metadata::{self, NewMediaMetadata};
-    use mariner_core::test_support::{now_secs, test_pool};
+    use mariner_core::test_support::{now_secs, test_db};
     use sqlx::SqlitePool;
     use tower::util::ServiceExt;
 
@@ -517,12 +517,12 @@ mod tests {
 
     #[tokio::test]
     async fn list_libraries_returns_all_libraries() {
-        let pool = test_pool().await;
+        let db = test_db().await;
 
-        seed_library(&pool, "Movies", LibraryType::Movie).await;
-        seed_library(&pool, "TV Shows", LibraryType::Tv).await;
+        seed_library(&db.pool, "Movies", LibraryType::Movie).await;
+        seed_library(&db.pool, "TV Shows", LibraryType::Tv).await;
 
-        let state = crate::AppState::new(pool, None);
+        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
         let user = state
             .user_service
             .register_first_admin("admin", "password", None)
@@ -558,7 +558,7 @@ mod tests {
 
     #[tokio::test]
     async fn list_libraries_returns_empty_array_when_none() {
-        let (state, token) = authenticated_test_state().await;
+        let (state, token, _db) = authenticated_test_state().await;
         let app = router().with_state(state);
 
         let res = app
@@ -579,11 +579,11 @@ mod tests {
 
     #[tokio::test]
     async fn get_library_returns_library_by_id() {
-        let pool = test_pool().await;
+        let db = test_db().await;
 
-        let lib = seed_library(&pool, "Movies", LibraryType::Movie).await;
+        let lib = seed_library(&db.pool, "Movies", LibraryType::Movie).await;
 
-        let state = crate::AppState::new(pool, None);
+        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
         let user = state
             .user_service
             .register_first_admin("admin", "password", None)
@@ -617,7 +617,7 @@ mod tests {
 
     #[tokio::test]
     async fn get_library_returns_404_for_nonexistent_id() {
-        let (state, token) = authenticated_test_state().await;
+        let (state, token, _db) = authenticated_test_state().await;
         let app = router().with_state(state);
 
         let res = app
@@ -642,23 +642,23 @@ mod tests {
 
     #[tokio::test]
     async fn library_items_returns_paginated_items_with_metadata() {
-        let pool = test_pool().await;
+        let db = test_db().await;
 
-        let lib = seed_library(&pool, "Movies", LibraryType::Movie).await;
+        let lib = seed_library(&db.pool, "Movies", LibraryType::Movie).await;
 
         // Insert 3 items with metadata.
         for i in 0..3 {
             let item = seed_item(
-                &pool,
+                &db.pool,
                 lib.id.clone(),
                 &format!("/movies/movie_{}.mkv", i),
                 1_000_000 * (i + 1),
             )
             .await;
-            seed_metadata(&pool, item.id, &format!("Movie {}", i), Some(2020 + i)).await;
+            seed_metadata(&db.pool, item.id, &format!("Movie {}", i), Some(2020 + i)).await;
         }
 
-        let state = crate::AppState::new(pool, None);
+        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
         let user = state
             .user_service
             .register_first_admin("admin", "password", None)
@@ -704,23 +704,23 @@ mod tests {
 
     #[tokio::test]
     async fn library_items_paginates_past_boundary() {
-        let pool = test_pool().await;
+        let db = test_db().await;
 
-        let lib = seed_library(&pool, "Music", LibraryType::Music).await;
+        let lib = seed_library(&db.pool, "Music", LibraryType::Music).await;
 
         // Insert 5 items.
         for i in 0..5 {
             let item = seed_item(
-                &pool,
+                &db.pool,
                 lib.id.clone(),
                 &format!("/music/track_{}.flac", i),
                 10_000_000,
             )
             .await;
-            seed_metadata(&pool, item.id, &format!("Track {}", i), Some(2020)).await;
+            seed_metadata(&db.pool, item.id, &format!("Track {}", i), Some(2020)).await;
         }
 
-        let state = crate::AppState::new(pool, None);
+        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
         let user = state
             .user_service
             .register_first_admin("admin", "password", None)
@@ -760,12 +760,12 @@ mod tests {
 
     #[tokio::test]
     async fn library_items_offset_exceeds_total_returns_empty_items() {
-        let pool = test_pool().await;
+        let db = test_db().await;
 
-        let lib = seed_library(&pool, "Movies", LibraryType::Movie).await;
-        seed_item(&pool, lib.id.clone(), "/movies/one.mkv", 1_000_000).await;
+        let lib = seed_library(&db.pool, "Movies", LibraryType::Movie).await;
+        seed_item(&db.pool, lib.id.clone(), "/movies/one.mkv", 1_000_000).await;
 
-        let state = crate::AppState::new(pool, None);
+        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
         let user = state
             .user_service
             .register_first_admin("admin", "password", None)
@@ -801,7 +801,7 @@ mod tests {
 
     #[tokio::test]
     async fn library_items_returns_404_for_nonexistent_library() {
-        let (state, token) = authenticated_test_state().await;
+        let (state, token, _db) = authenticated_test_state().await;
         let app = router().with_state(state);
 
         let res = app
@@ -822,23 +822,23 @@ mod tests {
 
     #[tokio::test]
     async fn library_items_default_pagination_is_sane() {
-        let pool = test_pool().await;
+        let db = test_db().await;
 
-        let lib = seed_library(&pool, "Movies", LibraryType::Movie).await;
+        let lib = seed_library(&db.pool, "Movies", LibraryType::Movie).await;
 
         // Insert 25 items (default limit is 20).
         for i in 0..25 {
             let item = seed_item(
-                &pool,
+                &db.pool,
                 lib.id.clone(),
                 &format!("/movies/movie_{}.mkv", i),
                 1_000_000,
             )
             .await;
-            seed_metadata(&pool, item.id, &format!("Movie {}", i), Some(2020)).await;
+            seed_metadata(&db.pool, item.id, &format!("Movie {}", i), Some(2020)).await;
         }
 
-        let state = crate::AppState::new(pool, None);
+        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
         let user = state
             .user_service
             .register_first_admin("admin", "password", None)
@@ -872,13 +872,13 @@ mod tests {
 
     #[tokio::test]
     async fn item_response_includes_effective_metadata() {
-        let pool = test_pool().await;
+        let db = test_db().await;
 
-        let lib = seed_library(&pool, "Movies", LibraryType::Movie).await;
-        let item = seed_item(&pool, lib.id.clone(), "/movies/test.mkv", 1_000_000).await;
-        seed_metadata(&pool, item.id, "Example Title", Some(2010)).await;
+        let lib = seed_library(&db.pool, "Movies", LibraryType::Movie).await;
+        let item = seed_item(&db.pool, lib.id.clone(), "/movies/test.mkv", 1_000_000).await;
+        seed_metadata(&db.pool, item.id, "Example Title", Some(2010)).await;
 
-        let state = crate::AppState::new(pool, None);
+        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
         let user = state
             .user_service
             .register_first_admin("admin", "password", None)
@@ -923,12 +923,12 @@ mod tests {
 
     #[tokio::test]
     async fn item_response_without_metadata_has_null_title() {
-        let pool = test_pool().await;
+        let db = test_db().await;
 
-        let lib = seed_library(&pool, "Movies", LibraryType::Movie).await;
-        seed_item(&pool, lib.id.clone(), "/movies/no_meta.mkv", 1_000_000).await;
+        let lib = seed_library(&db.pool, "Movies", LibraryType::Movie).await;
+        seed_item(&db.pool, lib.id.clone(), "/movies/no_meta.mkv", 1_000_000).await;
 
-        let state = crate::AppState::new(pool, None);
+        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
         let user = state
             .user_service
             .register_first_admin("admin", "password", None)
@@ -965,14 +965,14 @@ mod tests {
 
     #[tokio::test]
     async fn library_items_sort_added_orders_newest_first() {
-        let pool = test_pool().await;
+        let db = test_db().await;
 
-        let lib = seed_library(&pool, "Movies", LibraryType::Movie).await;
+        let lib = seed_library(&db.pool, "Movies", LibraryType::Movie).await;
         // Insert out of path order; `sort=added` must return newest first.
-        let _a = seed_item(&pool, lib.id.clone(), "/movies/zzz.mkv", 100).await;
-        let _b = seed_item(&pool, lib.id.clone(), "/movies/aaa.mkv", 100).await;
+        let _a = seed_item(&db.pool, lib.id.clone(), "/movies/zzz.mkv", 100).await;
+        let _b = seed_item(&db.pool, lib.id.clone(), "/movies/aaa.mkv", 100).await;
 
-        let state = crate::AppState::new(pool, None);
+        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
         let user = state
             .user_service
             .register_first_admin("admin", "password", None)
@@ -1061,7 +1061,7 @@ mod tests {
 
     #[tokio::test]
     async fn create_library_returns_201() {
-        let (state, token) = authenticated_test_state().await;
+        let (state, token, _db) = authenticated_test_state().await;
         let dir = tempfile::tempdir().expect("temp dir");
         let app = router().with_state(state);
 
@@ -1094,7 +1094,7 @@ mod tests {
 
     #[tokio::test]
     async fn create_library_duplicate_name_returns_409() {
-        let (state, token) = authenticated_test_state().await;
+        let (state, token, _db) = authenticated_test_state().await;
         let dir = tempfile::tempdir().expect("temp dir");
         let app = router().with_state(state);
 
@@ -1123,7 +1123,7 @@ mod tests {
 
     #[tokio::test]
     async fn create_library_rejects_nonexistent_path_422() {
-        let (state, token) = authenticated_test_state().await;
+        let (state, token, _db) = authenticated_test_state().await;
         let app = router().with_state(state);
 
         let res = app
@@ -1151,7 +1151,8 @@ mod tests {
 
     #[tokio::test]
     async fn create_library_requires_admin_403() {
-        let state = crate::AppState::new(test_pool().await, None);
+        let db = test_db().await;
+        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
         let token = standard_user_token(&state).await;
         let dir = tempfile::tempdir().expect("temp dir");
         let app = router().with_state(state);
@@ -1180,10 +1181,10 @@ mod tests {
 
     #[tokio::test]
     async fn update_library_changes_name_and_type() {
-        let pool = test_pool().await;
-        let created = seed_library(&pool, "Movies", LibraryType::Movie).await;
+        let db = test_db().await;
+        let created = seed_library(&db.pool, "Movies", LibraryType::Movie).await;
 
-        let state = crate::AppState::new(pool, None);
+        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
         let user = state
             .user_service
             .register_first_admin("admin", "password", None)
@@ -1220,10 +1221,10 @@ mod tests {
 
     #[tokio::test]
     async fn update_library_path_locked_returns_409() {
-        let pool = test_pool().await;
+        let db = test_db().await;
         let dir = tempfile::tempdir().expect("temp dir");
         // Library with a real path and one item — the path is locked.
-        let created = mariner_core::services::LibraryService::new(pool.clone())
+        let created = mariner_core::services::LibraryService::new(db.pool.clone())
             .create(
                 "Movies".into(),
                 LibraryType::Movie,
@@ -1231,9 +1232,9 @@ mod tests {
             )
             .await
             .expect("create library");
-        seed_item(&pool, created.library.id.clone(), "/media/item.mkv", 100).await;
+        seed_item(&db.pool, created.library.id.clone(), "/media/item.mkv", 100).await;
 
-        let state = crate::AppState::new(pool, None);
+        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
         let user = state
             .user_service
             .register_first_admin("admin", "password", None)
@@ -1270,10 +1271,10 @@ mod tests {
 
     #[tokio::test]
     async fn delete_library_returns_204_and_removes_it() {
-        let pool = test_pool().await;
-        let lib = seed_library(&pool, "Movies", LibraryType::Movie).await;
+        let db = test_db().await;
+        let lib = seed_library(&db.pool, "Movies", LibraryType::Movie).await;
 
-        let state = crate::AppState::new(pool, None);
+        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
         let user = state
             .user_service
             .register_first_admin("admin", "password", None)
@@ -1303,7 +1304,7 @@ mod tests {
 
     #[tokio::test]
     async fn delete_missing_library_returns_404() {
-        let (state, token) = authenticated_test_state().await;
+        let (state, token, _db) = authenticated_test_state().await;
         let app = router().with_state(state);
 
         let res = app
@@ -1323,7 +1324,7 @@ mod tests {
 
     #[tokio::test]
     async fn detect_folders_static_route_wins_over_param() {
-        let (state, token) = authenticated_test_state().await;
+        let (state, token, _db) = authenticated_test_state().await;
         let app = router().with_state(state);
 
         // Must hit the static detect-folders handler (200 + array), never the
@@ -1346,7 +1347,8 @@ mod tests {
 
     #[tokio::test]
     async fn detect_folders_requires_admin_403() {
-        let state = crate::AppState::new(test_pool().await, None);
+        let db = test_db().await;
+        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
         let token = standard_user_token(&state).await;
         let app = router().with_state(state);
 

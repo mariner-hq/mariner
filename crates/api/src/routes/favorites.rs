@@ -122,7 +122,6 @@ mod tests {
     use axum::http::{Request, StatusCode};
     use http_body_util::BodyExt;
     use mariner_core::models::library::LibraryType;
-    use mariner_core::test_support::test_pool;
     use sqlx::SqlitePool;
     use tower::util::ServiceExt;
 
@@ -150,22 +149,10 @@ mod tests {
 
     #[tokio::test]
     async fn add_list_and_remove_favorite() {
-        let pool = test_pool().await;
+        let (state, token, _db) = authenticated_test_state().await;
 
-        let item_a = seed_item(&pool, "movie_a").await;
-        let item_b = seed_item(&pool, "movie_b").await;
-
-        let state = crate::AppState::new(pool, None);
-        let user = state
-            .user_service
-            .register_first_admin("admin", "password", None)
-            .await
-            .expect("register admin");
-        let token = state
-            .auth_service
-            .create_session(user.id)
-            .await
-            .expect("create session");
+        let item_a = seed_item(&_db.pool, "movie_a").await;
+        let item_b = seed_item(&_db.pool, "movie_b").await;
         let app = router().with_state(state);
 
         // Add both.
@@ -262,7 +249,7 @@ mod tests {
 
     #[tokio::test]
     async fn add_favorite_returns_404_for_nonexistent_item() {
-        let (state, token) = authenticated_test_state().await;
+        let (state, token, _db) = authenticated_test_state().await;
         let app = router().with_state(state);
 
         let res = app
@@ -281,7 +268,7 @@ mod tests {
 
     #[tokio::test]
     async fn list_favorites_returns_empty_when_none() {
-        let (state, token) = authenticated_test_state().await;
+        let (state, token, _db) = authenticated_test_state().await;
         let app = router().with_state(state);
 
         let res = app

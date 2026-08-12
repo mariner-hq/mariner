@@ -9,20 +9,25 @@ use crate::test_support;
 // -----------------------------------------------------------------------
 
 struct TestContext {
+    #[allow(dead_code)]
+    _db: test_support::TestDb,
     pool: SqlitePool,
+    handle: crate::write_actor::WriteActorHandle,
     user_id: UserId,
     t: i64,
 }
 
 async fn setup() -> TestContext {
-    let pool = test_support::test_pool().await;
+    let db = test_support::test_db().await;
     let t = test_support::now_secs();
-    let user = test_support::seed_user(&pool, "testuser", false).await;
+    let user = test_support::seed_user(&db.handle, &db.pool, "testuser", false).await;
 
     TestContext {
-        pool,
+        pool: db.pool.clone(),
+        handle: db.handle.clone(),
         user_id: user.id,
         t,
+        _db: db,
     }
 }
 
@@ -182,7 +187,7 @@ async fn is_favorited_false_when_never_added() {
 #[tokio::test]
 async fn list_for_user_returns_only_that_users_favorites() {
     let ctx = setup().await;
-    let other_user = test_support::seed_user(&ctx.pool, "otheruser", false).await;
+    let other_user = test_support::seed_user(&ctx._db.handle, &ctx.pool, "otheruser", false).await;
     let other_user_id = other_user.id;
 
     let item_a = insert_test_media_item(&ctx.pool, ctx.t, "user_a").await;
@@ -265,7 +270,7 @@ async fn deleting_user_cascades_favorite_rows() {
 
     // Deleting the user must remove the favorite row without erroring
     // (ON DELETE CASCADE — deliberately unlike collections' RESTRICT).
-    crate::models::user::delete(&ctx.pool, ctx.user_id.clone())
+    crate::models::user::delete(&ctx.handle, ctx.user_id.clone())
         .await
         .expect("delete user");
 

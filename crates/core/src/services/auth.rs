@@ -9,6 +9,7 @@ use crate::models::session::{self, NewSession};
 use crate::models::User;
 use crate::services::ServiceError;
 use crate::util;
+use crate::write_actor::WriteActorHandle;
 use sqlx::SqlitePool;
 
 /// Default session lifetime — 72 hours (3 days). Used when the caller
@@ -31,6 +32,7 @@ pub struct ValidatedSession {
 #[derive(Debug, Clone)]
 pub struct AuthService {
     pool: SqlitePool,
+    write_actor: Option<WriteActorHandle>,
     /// Session lifetime in seconds — configurable via `[auth] session_expiry_hours`.
     session_expiry_seconds: i64,
 }
@@ -41,14 +43,32 @@ impl AuthService {
     pub fn new(pool: SqlitePool) -> Self {
         Self {
             pool,
+            write_actor: None,
             session_expiry_seconds: DEFAULT_SESSION_EXPIRY_SECONDS,
         }
+    }
+
+    /// Attach a WriteActor handle. Called from main.rs after AppState
+    /// construction.
+    pub fn with_write_actor(mut self, handle: WriteActorHandle) -> Self {
+        self.write_actor = Some(handle);
+        self
+    }
+
+    /// Private accessor — all write call sites use this instead of directly
+    /// referencing `self.write_actor`.
+    #[allow(dead_code)]
+    fn wa(&self) -> &WriteActorHandle {
+        self.write_actor
+            .as_ref()
+            .expect("write_actor not set — call with_write_actor() before any write")
     }
 
     /// Create an auth service with a custom session expiry duration (seconds).
     pub fn with_expiry(pool: SqlitePool, session_expiry_seconds: i64) -> Self {
         Self {
             pool,
+            write_actor: None,
             session_expiry_seconds: session_expiry_seconds.max(60), // floor at 1 minute
         }
     }
@@ -188,9 +208,9 @@ mod tests {
 
     #[tokio::test]
     async fn create_and_validate_session_round_trips() {
-        let pool = test_support::test_pool().await;
-        let user_svc = UserService::new(pool.clone());
-        let auth = AuthService::new(pool);
+        let db = test_support::test_db().await;
+        let user_svc = UserService::new(db.pool.clone()).with_write_actor(db.handle.clone());
+        let auth = AuthService::new(db.pool.clone()).with_write_actor(db.handle.clone());
 
         let user = user_svc
             .register_first_admin("admin", "hunter22", None)
@@ -215,8 +235,8 @@ mod tests {
 
     #[tokio::test]
     async fn validate_nonexistent_token_returns_error() {
-        let pool = test_support::test_pool().await;
-        let auth = AuthService::new(pool);
+        let db = test_support::test_db().await;
+        let auth = AuthService::new(db.pool.clone()).with_write_actor(db.handle.clone());
 
         let err = auth
             .validate_session("not-a-real-token")
@@ -233,9 +253,9 @@ mod tests {
 
     #[tokio::test]
     async fn destroy_session_then_validate_fails() {
-        let pool = test_support::test_pool().await;
-        let user_svc = UserService::new(pool.clone());
-        let auth = AuthService::new(pool);
+        let db = test_support::test_db().await;
+        let user_svc = UserService::new(db.pool.clone()).with_write_actor(db.handle.clone());
+        let auth = AuthService::new(db.pool.clone()).with_write_actor(db.handle.clone());
 
         let user = user_svc
             .register_first_admin("admin2", "hunter22", None)
@@ -258,9 +278,9 @@ mod tests {
 
     #[tokio::test]
     async fn activate_pin_override_lifts_until_session_expiry() {
-        let pool = test_support::test_pool().await;
-        let user_svc = UserService::new(pool.clone());
-        let auth = AuthService::new(pool.clone());
+        let db = test_support::test_db().await;
+        let user_svc = UserService::new(db.pool.clone()).with_write_actor(db.handle.clone());
+        let auth = AuthService::new(db.pool.clone()).with_write_actor(db.handle.clone());
 
         let user = user_svc
             .register_first_admin("pinuser", "hunter22", None)
@@ -276,7 +296,7 @@ mod tests {
         assert!(!before.pin_override_active);
 
         // Activating the override returns the session's own expiry.
-        let session = crate::models::session::find_by_token(&pool, &token)
+        let session = crate::models::session::find_by_token(&db.pool, &token)
             .await
             .expect("find session")
             .expect("session exists");
@@ -299,8 +319,8 @@ mod tests {
 
     #[tokio::test]
     async fn activate_pin_override_on_missing_session_fails() {
-        let pool = test_support::test_pool().await;
-        let auth = AuthService::new(pool);
+        let db = test_support::test_db().await;
+        let auth = AuthService::new(db.pool.clone()).with_write_actor(db.handle.clone());
 
         let err = auth
             .activate_pin_override("not-a-real-token")
@@ -317,17 +337,17 @@ mod tests {
 
     #[tokio::test]
     async fn cleanup_expired_removes_old_sessions() {
-        let pool = test_support::test_pool().await;
-        let auth = AuthService::new(pool.clone());
+        let db = test_support::test_db().await;
+        let auth = AuthService::new(db.pool.clone()).with_write_actor(db.handle.clone());
         let t = test_support::now_secs();
 
-        let user = test_support::seed_user(&pool, "admin3", true).await;
+        let user = test_support::seed_user(&db.handle, &db.pool, "admin3", true).await;
 
         // Manually insert an expired session (not using create_session which
         // sets a far-future expiry).
         let expired_token = uuid::Uuid::new_v4().to_string();
         crate::models::session::insert(
-            &pool,
+            &db.pool,
             &NewSession {
                 token: expired_token.clone(),
                 user_id: user.id.clone(),

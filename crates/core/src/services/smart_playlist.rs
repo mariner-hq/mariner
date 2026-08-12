@@ -18,6 +18,7 @@ use crate::services::browse::{enrich_items, PaginatedItemsResult};
 use crate::services::playback::PlaybackService;
 use crate::services::ServiceError;
 use crate::util;
+use crate::write_actor::WriteActorHandle;
 use sqlx::types::Json;
 use sqlx::SqlitePool;
 use std::str::FromStr;
@@ -26,12 +27,28 @@ use std::str::FromStr;
 #[derive(Clone)]
 pub struct SmartPlaylistService {
     pool: SqlitePool,
+    write_actor: Option<WriteActorHandle>,
 }
 
 impl SmartPlaylistService {
     /// Create a smart playlist service backed by the given pool.
     pub fn new(pool: SqlitePool) -> Self {
-        Self { pool }
+        Self {
+            pool,
+            write_actor: None,
+        }
+    }
+
+    /// Attach the handle. Called from main.rs after AppState construction.
+    pub fn with_write_actor(mut self, handle: WriteActorHandle) -> Self {
+        self.write_actor = Some(handle);
+        self
+    }
+
+    fn wa(&self) -> &WriteActorHandle {
+        self.write_actor
+            .as_ref()
+            .expect("write_actor not set — call with_write_actor() before any write")
     }
 
     /// The single default owner account (MAR-025). Playlists attach to this
@@ -39,6 +56,7 @@ impl SmartPlaylistService {
     /// owner-ensuring helper rather than duplicating owner creation.
     async fn owner(&self) -> Result<User, ServiceError> {
         PlaybackService::new(self.pool.clone())
+            .with_write_actor(self.wa().clone())
             .ensure_default_owner()
             .await
     }
@@ -162,7 +180,7 @@ impl SmartPlaylistService {
             smart_playlist::count_matching_items(&self.pool, &params.filter, restriction),
             smart_playlist::find_matching_items(&self.pool, &params, restriction),
         )?;
-        let items = enrich_items(&self.pool, items).await?;
+        let items = enrich_items(&self.pool, self.wa(), items).await?;
 
         Ok(PaginatedItemsResult {
             items,

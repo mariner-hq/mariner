@@ -193,13 +193,14 @@ fn restriction(auth: &AuthUser) -> Option<ContentRestriction> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_helpers::authenticated_test_state;
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
     use http_body_util::BodyExt;
     use mariner_core::domain::ItemId;
     use mariner_core::models::library::LibraryType;
     use mariner_core::models::media_item::{self, NewMediaItem};
-    use mariner_core::test_support::{now_secs, test_pool};
+    use mariner_core::test_support::now_secs;
     use sqlx::SqlitePool;
     use tower::util::ServiceExt;
 
@@ -227,21 +228,9 @@ mod tests {
 
     #[tokio::test]
     async fn update_position_then_get_state_and_continue_watching() {
-        let pool = test_pool().await;
-        let item = seed_item(&pool, "movie_a").await;
+        let (state, token, _db) = authenticated_test_state().await;
+        let item = seed_item(&_db.pool, "movie_a").await;
         let item_id = item;
-
-        let state = crate::AppState::new(pool, None);
-        let user = state
-            .user_service
-            .register_first_admin("admin", "password", None)
-            .await
-            .expect("register admin");
-        let token = state
-            .auth_service
-            .create_session(user.id)
-            .await
-            .expect("create session");
         let app = router().with_state(state);
 
         // Save a position at 50% of a 100s duration.
@@ -301,21 +290,9 @@ mod tests {
 
     #[tokio::test]
     async fn position_below_ignore_floor_is_noop() {
-        let pool = test_pool().await;
-        let item = seed_item(&pool, "movie_b").await;
+        let (state, token, _db) = authenticated_test_state().await;
+        let item = seed_item(&_db.pool, "movie_b").await;
         let item_id = item;
-
-        let state = crate::AppState::new(pool, None);
-        let user = state
-            .user_service
-            .register_first_admin("admin", "password", None)
-            .await
-            .expect("register admin");
-        let token = state
-            .auth_service
-            .create_session(user.id)
-            .await
-            .expect("create session");
         let app = router().with_state(state);
 
         // 2% of 100s — below the 5% floor.
@@ -352,21 +329,9 @@ mod tests {
 
     #[tokio::test]
     async fn completion_threshold_flips_completed_and_drops_from_continue_watching() {
-        let pool = test_pool().await;
-        let item = seed_item(&pool, "movie_c").await;
+        let (state, token, _db) = authenticated_test_state().await;
+        let item = seed_item(&_db.pool, "movie_c").await;
         let item_id = item;
-
-        let state = crate::AppState::new(pool, None);
-        let user = state
-            .user_service
-            .register_first_admin("admin", "password", None)
-            .await
-            .expect("register admin");
-        let token = state
-            .auth_service
-            .create_session(user.id)
-            .await
-            .expect("create session");
         let app = router().with_state(state);
 
         // 99% — at/above the 95% completion threshold.
@@ -406,17 +371,17 @@ mod tests {
 
     #[tokio::test]
     async fn next_up_returns_episode_then_204_at_end() {
-        let pool = test_pool().await;
+        let (state, token, _db) = authenticated_test_state().await;
 
         let t = now_secs();
         let lib =
-            mariner_core::test_support::seed_library(&pool, "TV Playback", LibraryType::Tv, "")
+            mariner_core::test_support::seed_library(&_db.pool, "TV Playback", LibraryType::Tv, "")
                 .await;
-        let show = mariner_core::test_support::seed_tv_show(&pool, &lib.id, "Serial").await;
-        let season = mariner_core::test_support::seed_tv_season(&pool, &show.id, 1).await;
+        let show = mariner_core::test_support::seed_tv_show(&_db.pool, &lib.id, "Serial").await;
+        let season = mariner_core::test_support::seed_tv_season(&_db.pool, &show.id, 1).await;
 
         let ep1 = media_item::insert(
-            &pool,
+            &_db.pool,
             &NewMediaItem::builder()
                 .library_id(lib.id.clone())
                 .path("/tv/serial/s01e01.mkv".to_owned())
@@ -434,7 +399,7 @@ mod tests {
         .await
         .expect("seed ep1");
         let ep2 = media_item::insert(
-            &pool,
+            &_db.pool,
             &NewMediaItem::builder()
                 .library_id(lib.id)
                 .path("/tv/serial/s01e02.mkv".to_owned())
@@ -451,18 +416,6 @@ mod tests {
         )
         .await
         .expect("seed ep2");
-
-        let state = crate::AppState::new(pool, None);
-        let user = state
-            .user_service
-            .register_first_admin("admin", "password", None)
-            .await
-            .expect("register admin");
-        let token = state
-            .auth_service
-            .create_session(user.id)
-            .await
-            .expect("create session");
         let app = router().with_state(state);
 
         // Next up after ep1 is ep2.
