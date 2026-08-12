@@ -3,13 +3,15 @@ use crate::domain::{ItemId, UserFavoriteId, UserId};
 use crate::models::error::ModelError;
 use crate::models::media_metadata::{push_content_rating_filter, push_content_rating_join};
 use crate::parental::ContentRestriction;
+use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand};
 use sqlx::{QueryBuilder, Sqlite, SqlitePool};
+use tokio::sync::oneshot;
 
 /// Find a single favorite row by its (user, item) pair, if it exists.
 ///
 /// The pair is unique (`UNIQUE(user_id, media_item_id)`), so this returns
 /// at most one row. Used by [`is_favorited`] and as the fallback read in
-/// [`add`] when an `INSERT OR IGNORE` skips a duplicate.
+/// [`add`] when a duplicate pair triggers the UNIQUE constraint.
 async fn find_by_user_and_item(
     pool: &SqlitePool,
     user_id: UserId,
@@ -38,59 +40,86 @@ async fn find_by_user_and_item(
 /// `created_at` is bound by the repository via `now_secs`, matching the
 /// pattern used by `metadata_override::apply_override`.
 ///
-/// Returns `DatabaseError` if the user or media item does not exist —
-/// `INSERT OR IGNORE` does not suppress FOREIGN KEY violations (SQLite: the
-/// ON CONFLICT clause does not apply to FOREIGN KEY constraints).
+/// The write goes through the single-writer `WriteActor` as a plain
+/// `GenericInsert` (no `OR IGNORE`), so a duplicate pair surfaces as a
+/// `UNIQUE` constraint error; we catch that and read the existing row back
+/// via [`find_by_user_and_item`]. A FOREIGN KEY violation (unknown user or
+/// media item) still surfaces as `DatabaseError`.
 pub async fn add(
     pool: &SqlitePool,
+    write_actor: &WriteActorHandle,
     user_id: UserId,
     media_item_id: ItemId,
 ) -> Result<UserFavorite, ModelError> {
     let now = crate::util::now_secs()?;
     let id = UserFavoriteId::new();
 
-    let inserted = sqlx::query_as::<_, UserFavorite>(
-        "INSERT OR IGNORE INTO user_favorites (id, user_id, media_item_id, created_at) \
-         VALUES (?1, ?2, ?3, ?4) \
-         RETURNING id, user_id, media_item_id, created_at",
-    )
-    .bind(id)
-    .bind(user_id.clone())
-    .bind(media_item_id.clone())
-    .bind(now)
-    .fetch_optional(pool)
-    .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
-
-    if let Some(favorite) = inserted {
-        return Ok(favorite);
-    }
-
-    // Duplicate pair — `RETURNING` yields no row for the ignored insert, so
-    // return the pre-existing row. Absent only in a (theoretical) concurrent
-    // remove-between-insert-and-read race.
-    find_by_user_and_item(pool, user_id.clone(), media_item_id.clone())
-        .await?
-        .ok_or_else(|| {
-            ModelError::UserFavoriteNotFound(format!("user {user_id}, item {media_item_id}"))
+    let (tx, rx) = oneshot::channel();
+    write_actor
+        .send_high(WriteCommand::GenericInsert {
+            table: TableName::UserFavorites,
+            columns: vec!["id", "user_id", "media_item_id", "created_at"],
+            values: vec![
+                SqlValue::text(id.to_string()),
+                SqlValue::text(user_id.to_string()),
+                SqlValue::text(media_item_id.to_string()),
+                SqlValue::integer(now),
+            ],
+            reply: tx,
         })
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+
+    match rx.await {
+        Ok(Ok(_)) => Ok(UserFavorite {
+            id,
+            user_id,
+            media_item_id,
+            created_at: now,
+        }),
+        Ok(Err(e)) => {
+            let msg = e.to_string();
+            if msg.contains("UNIQUE constraint failed") {
+                // Duplicate pair — the plain INSERT hit the
+                // UNIQUE(user_id, media_item_id) constraint. Return the
+                // pre-existing row instead of erroring (toggle no-op).
+                find_by_user_and_item(pool, user_id.clone(), media_item_id.clone())
+                    .await?
+                    .ok_or_else(|| {
+                        ModelError::UserFavoriteNotFound(format!(
+                            "user {user_id}, item {media_item_id}"
+                        ))
+                    })
+            } else {
+                Err(ModelError::DatabaseError(msg))
+            }
+        }
+        Err(_) => Err(ModelError::DatabaseError("write actor stopped".to_string())),
+    }
 }
 
 /// Remove a (user, media item) pair from the user's watchlist.
 ///
 /// Idempotent — returns `Ok(())` even if the pair was never favorited.
 pub async fn remove(
-    pool: &SqlitePool,
+    write_actor: &WriteActorHandle,
     user_id: UserId,
     media_item_id: ItemId,
 ) -> Result<(), ModelError> {
-    sqlx::query("DELETE FROM user_favorites WHERE user_id = ?1 AND media_item_id = ?2")
-        .bind(user_id)
-        .bind(media_item_id)
-        .execute(pool)
-        .await
+    let (tx, rx) = oneshot::channel();
+    write_actor
+        .send_high(WriteCommand::GenericDelete {
+            table: TableName::UserFavorites,
+            filter_columns: vec!["user_id", "media_item_id"],
+            filter_values: vec![
+                SqlValue::text(user_id.to_string()),
+                SqlValue::text(media_item_id.to_string()),
+            ],
+            reply: tx,
+        })
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
-
+    rx.await
+        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
     Ok(())
 }
 

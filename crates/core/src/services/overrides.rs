@@ -14,6 +14,7 @@ use crate::models::metadata_override::{self, ApplyOverride, MetadataOverride};
 use crate::parental::ContentRestriction;
 use crate::services::parental::assert_item_viewable;
 use crate::services::ServiceError;
+use crate::write_actor::WriteActorHandle;
 use sqlx::SqlitePool;
 
 /// The full override view of one item: the raw provider row plus every manual
@@ -32,12 +33,29 @@ pub struct OverrideDetail {
 #[derive(Clone)]
 pub struct OverrideService {
     pool: SqlitePool,
+    write_actor: Option<WriteActorHandle>,
 }
 
 impl OverrideService {
     /// Create an override service backed by the given pool.
     pub fn new(pool: SqlitePool) -> Self {
-        Self { pool }
+        Self {
+            pool,
+            write_actor: None,
+        }
+    }
+
+    /// Attach the single-writer handle. Must be called before any write.
+    pub fn with_write_actor(mut self, handle: WriteActorHandle) -> Self {
+        self.write_actor = Some(handle);
+        self
+    }
+
+    /// The write-actor handle, panicking if it was never attached.
+    fn wa(&self) -> &WriteActorHandle {
+        self.write_actor
+            .as_ref()
+            .expect("write_actor not set — call with_write_actor()")
     }
 
     /// Read the provider row and all override rows for an item.
@@ -82,6 +100,7 @@ impl OverrideService {
         media_item::find_by_id(&self.pool, item_id.clone()).await?;
 
         let override_row = metadata_override::apply_override(
+            self.wa(),
             &self.pool,
             &ApplyOverride {
                 media_item_id: item_id.clone(),
@@ -113,7 +132,7 @@ impl OverrideService {
     ) -> Result<(), ServiceError> {
         assert_item_viewable(&self.pool, restriction, item_id.clone()).await?;
         media_item::find_by_id(&self.pool, item_id.clone()).await?;
-        metadata_override::clear_override(&self.pool, item_id.clone(), field_name).await?;
+        metadata_override::clear_override(self.wa(), item_id.clone(), field_name).await?;
         tracing::info!(
             item_id = %item_id,
             field = %field_name,

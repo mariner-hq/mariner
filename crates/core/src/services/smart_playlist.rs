@@ -82,7 +82,7 @@ impl SmartPlaylistService {
             .updated_at(now)
             .build()?;
 
-        let playlist = smart_playlist::insert(&self.pool, &new).await?;
+        let playlist = smart_playlist::insert(self.wa(), &new).await?;
         tracing::info!(
             playlist_id = %playlist.id,
             name = %playlist.name,
@@ -116,6 +116,7 @@ impl SmartPlaylistService {
 
         let playlist = smart_playlist::update(
             &self.pool,
+            self.wa(),
             id.clone(),
             name,
             &Json(rules),
@@ -133,7 +134,7 @@ impl SmartPlaylistService {
 
     /// Delete a playlist by id.
     pub async fn delete(&self, id: SmartPlaylistId) -> Result<(), ServiceError> {
-        smart_playlist::delete(&self.pool, id.clone()).await?;
+        smart_playlist::delete(self.wa(), id.clone()).await?;
         tracing::info!(playlist_id = %id, "smart playlist deleted");
         Ok(())
     }

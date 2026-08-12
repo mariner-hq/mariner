@@ -29,6 +29,7 @@ use crate::subtitles::{
     format_from_codec, format_from_extension, format_from_string, format_label, match_sidecar_stem,
     native_extension, SubtitleError, SubtitleFormat, SubtitleRunner,
 };
+use crate::write_actor::WriteActorHandle;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -118,6 +119,7 @@ struct DiscoveredSidecar {
 #[derive(Clone)]
 pub struct SubtitleService {
     pool: sqlx::SqlitePool,
+    write_actor: Option<WriteActorHandle>,
     runner: Arc<dyn SubtitleRunner>,
     cache_dir: PathBuf,
     semaphore: Arc<Semaphore>,
@@ -162,11 +164,27 @@ impl SubtitleService {
     ) -> Self {
         Self {
             pool,
+            write_actor: None,
             runner,
             cache_dir,
             semaphore: Arc::new(Semaphore::new(MAX_CONCURRENT_SUBTITLE_JOBS)),
             discovery_locks: Arc::new(std::sync::Mutex::new(HashMap::new())),
         }
+    }
+
+    /// Attach a WriteActor handle. Called from main.rs after AppState
+    /// construction.
+    pub fn with_write_actor(mut self, handle: WriteActorHandle) -> Self {
+        self.write_actor = Some(handle);
+        self
+    }
+
+    /// Private accessor — all write call sites use this instead of directly
+    /// referencing `self.write_actor`.
+    fn wa(&self) -> &WriteActorHandle {
+        self.write_actor
+            .as_ref()
+            .expect("write_actor not set — call with_write_actor() before any write")
     }
 
     /// List every discoverable subtitle track for a media item.
@@ -223,11 +241,6 @@ impl SubtitleService {
         }
 
         let now = crate::util::now_secs()?;
-        let mut tx = self
-            .pool
-            .begin()
-            .await
-            .map_err(|e| SubtitleServiceError::DatabaseError(e.to_string()))?;
 
         for stream in embedded {
             let format = stream
@@ -236,7 +249,7 @@ impl SubtitleService {
                 .map(format_from_codec)
                 .unwrap_or(SubtitleFormat::Unsupported);
             subtitle::insert_or_ignore(
-                &mut *tx,
+                self.wa(),
                 &NewSubtitle {
                     media_item_id: item_id.clone(),
                     language: stream.language,
@@ -257,7 +270,7 @@ impl SubtitleService {
         for sidecar in sidecars {
             let format = format_from_extension(&sidecar.extension);
             subtitle::insert_or_ignore(
-                &mut *tx,
+                self.wa(),
                 &NewSubtitle {
                     media_item_id: item_id.clone(),
                     language: sidecar.language,
@@ -274,10 +287,6 @@ impl SubtitleService {
             )
             .await?;
         }
-
-        tx.commit()
-            .await
-            .map_err(|e| SubtitleServiceError::DatabaseError(e.to_string()))?;
 
         Ok(subtitle::find_by_media_item_id(&self.pool, item_id).await?)
     }
@@ -331,7 +340,7 @@ impl SubtitleService {
             self.runner
                 .extract(Path::new(&item.path), track_index, format, &output)
                 .await?;
-            subtitle::mark_extracted(&self.pool, track.id.clone(), &output.to_string_lossy())
+            subtitle::mark_extracted(self.wa(), track.id.clone(), &output.to_string_lossy())
                 .await?;
             source = Some(output);
         }
@@ -359,7 +368,7 @@ impl SubtitleService {
                 self.create_cache_dir(item_id).await?;
                 let _permit = self.acquire_job().await?;
                 self.runner.convert_to_vtt(&source, &output).await?;
-                subtitle::mark_converted(&self.pool, track.id, &output.to_string_lossy()).await?;
+                subtitle::mark_converted(self.wa(), track.id, &output.to_string_lossy()).await?;
                 Ok(ServedSubtitle { path: output })
             }
         }
@@ -518,16 +527,22 @@ mod tests {
     use crate::test_support;
 
     struct TestContext {
+        #[allow(dead_code)]
+        _db: test_support::TestDb,
         pool: sqlx::SqlitePool,
+        handle: WriteActorHandle,
         cache: tempfile::TempDir,
         t: i64,
     }
 
     async fn setup() -> TestContext {
+        let db = test_support::test_db().await;
         TestContext {
-            pool: test_support::test_pool().await,
+            pool: db.pool.clone(),
+            handle: db.handle.clone(),
             cache: tempfile::tempdir().expect("tempdir"),
             t: test_support::now_secs(),
+            _db: db,
         }
     }
 
@@ -601,6 +616,7 @@ mod tests {
             runner,
             ctx.cache.path().to_path_buf(),
         )
+        .with_write_actor(ctx.handle.clone())
     }
 
     // -------------------------------------------------------------------
@@ -1028,7 +1044,7 @@ mod tests {
         // Seed a track row directly (list would need a real file path).
         let t = ctx.t;
         subtitle::insert_or_ignore(
-            &ctx.pool,
+            &ctx.handle,
             &NewSubtitle {
                 media_item_id: item_a.clone(),
                 language: None,

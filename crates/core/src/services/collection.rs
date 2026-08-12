@@ -101,7 +101,7 @@ impl CollectionService {
             .updated_at(now)
             .build()?;
 
-        let collection = collection::insert(&self.pool, &new).await?;
+        let collection = collection::insert(self.wa(), &new).await?;
         tracing::info!(
             collection_id = %collection.id,
             name = %collection.name,
@@ -123,7 +123,7 @@ impl CollectionService {
         if name.trim().is_empty() {
             return Err(ModelError::InvalidModel("name must not be empty").into());
         }
-        let collection = collection::update_name(&self.pool, id.clone(), name).await?;
+        let collection = collection::update_name(&self.pool, self.wa(), id.clone(), name).await?;
         tracing::info!(
             collection_id = %id,
             name = %collection.name,
@@ -139,7 +139,7 @@ impl CollectionService {
     /// Delete a collection. Idempotent — deleting a nonexistent collection
     /// succeeds (membership rows cascade away with the parent).
     pub async fn delete(&self, id: CollectionId) -> Result<(), ServiceError> {
-        collection::delete(&self.pool, id.clone()).await?;
+        collection::delete(self.wa(), id.clone()).await?;
         tracing::info!(collection_id = %id, "collection deleted");
         Ok(())
     }
@@ -226,7 +226,7 @@ impl CollectionService {
         let now = util::now_secs()?;
 
         collection::add_item(
-            &self.pool,
+            self.wa(),
             &NewCollectionItem {
                 collection_id: id.clone(),
                 media_item_id: media_item_id.clone(),
@@ -251,7 +251,7 @@ impl CollectionService {
         media_item_id: ItemId,
     ) -> Result<(), ServiceError> {
         collection::find_by_id(&self.pool, id.clone()).await?;
-        collection::remove_item(&self.pool, id.clone(), media_item_id.clone()).await?;
+        collection::remove_item(self.wa(), id.clone(), media_item_id.clone()).await?;
         tracing::info!(
             collection_id = %id,
             item_id = %media_item_id,
@@ -274,7 +274,7 @@ impl CollectionService {
         if ordering.iter().any(|(_, position)| *position < 0) {
             return Err(ModelError::InvalidModel("positions must be non-negative").into());
         }
-        collection::reorder_items(&self.pool, id.clone(), ordering).await?;
+        collection::reorder_items(self.wa(), id.clone(), ordering).await?;
         tracing::info!(
             collection_id = %id,
             items = ordering.len(),

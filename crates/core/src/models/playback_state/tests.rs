@@ -21,7 +21,7 @@ struct TestContext {
 async fn setup() -> TestContext {
     let db = test_support::test_db().await;
     let t = test_support::now_secs();
-    let user = test_support::seed_user(&db.handle, &db.pool, "testuser", false).await;
+    let user = test_support::seed_user(&db.handle, "testuser", false).await;
 
     TestContext {
         pool: db.pool.clone(),
@@ -66,8 +66,10 @@ async fn insert_test_media_item(pool: &SqlitePool, t: i64, suffix: &str) -> Item
 
 /// Helper: upsert a state row with an explicit timestamp (caller controls
 /// time so ordering tests are deterministic).
+#[allow(clippy::too_many_arguments)]
 async fn upsert_at(
     pool: &SqlitePool,
+    handle: &crate::write_actor::WriteActorHandle,
     user_id: UserId,
     media_item_id: ItemId,
     position: f64,
@@ -77,6 +79,7 @@ async fn upsert_at(
 ) -> PlaybackState {
     upsert(
         pool,
+        handle,
         &UpsertPlaybackState {
             user_id,
             media_item_id,
@@ -101,6 +104,7 @@ async fn upsert_inserts_new_row() {
 
     let row = upsert_at(
         &ctx.pool,
+        &ctx.handle,
         ctx.user_id.clone(),
         item_id.clone(),
         120.5,
@@ -131,6 +135,7 @@ async fn upsert_updates_existing_row_and_preserves_created_at() {
 
     let first = upsert_at(
         &ctx.pool,
+        &ctx.handle,
         ctx.user_id.clone(),
         item_id.clone(),
         100.0,
@@ -141,6 +146,7 @@ async fn upsert_updates_existing_row_and_preserves_created_at() {
     .await;
     let later = upsert_at(
         &ctx.pool,
+        &ctx.handle,
         ctx.user_id.clone(),
         item_id.clone(),
         200.0,
@@ -184,6 +190,7 @@ async fn find_by_user_and_item_returns_saved_row() {
 
     upsert_at(
         &ctx.pool,
+        &ctx.handle,
         ctx.user_id.clone(),
         item_id.clone(),
         42.0,
@@ -200,7 +207,7 @@ async fn find_by_user_and_item_returns_saved_row() {
     assert_eq!(found.position_seconds, 42.0);
 
     // Other users do not see this user's row.
-    let other_user = test_support::seed_user(&ctx._db.handle, &ctx.pool, "otheruser", false).await;
+    let other_user = test_support::seed_user(&ctx._db.handle, "otheruser", false).await;
     let other_user_id = other_user.id;
     let not_found = find_by_user_and_item(&ctx.pool, other_user_id, item_id)
         .await
@@ -220,6 +227,7 @@ async fn continue_watching_excludes_below_ignore_floor() {
     // 4% of 1000s = 40s — below the 5% floor.
     upsert_at(
         &ctx.pool,
+        &ctx.handle,
         ctx.user_id.clone(),
         item_id.clone(),
         40.0,
@@ -243,6 +251,7 @@ async fn continue_watching_includes_row_at_ignore_floor() {
     // Exactly 5% of 1000s = 50s — at/above the floor IS included.
     upsert_at(
         &ctx.pool,
+        &ctx.handle,
         ctx.user_id.clone(),
         item_id.clone(),
         50.0,
@@ -266,6 +275,7 @@ async fn continue_watching_excludes_completed_rows() {
 
     upsert_at(
         &ctx.pool,
+        &ctx.handle,
         ctx.user_id.clone(),
         item_id.clone(),
         1000.0,
@@ -294,6 +304,7 @@ async fn continue_watching_orders_most_recently_updated_first() {
     // keep the ordering assertion deterministic.
     upsert_at(
         &ctx.pool,
+        &ctx.handle,
         ctx.user_id.clone(),
         item_a.clone(),
         100.0,
@@ -304,6 +315,7 @@ async fn continue_watching_orders_most_recently_updated_first() {
     .await;
     upsert_at(
         &ctx.pool,
+        &ctx.handle,
         ctx.user_id.clone(),
         item_b.clone(),
         100.0,
@@ -332,6 +344,7 @@ async fn deleting_media_item_cascades_playback_state_rows() {
 
     upsert_at(
         &ctx.pool,
+        &ctx.handle,
         ctx.user_id.clone(),
         item_id.clone(),
         500.0,
@@ -369,6 +382,7 @@ async fn deleting_user_cascades_playback_state_rows() {
 
     upsert_at(
         &ctx.pool,
+        &ctx.handle,
         ctx.user_id.clone(),
         item_id.clone(),
         500.0,
@@ -410,6 +424,7 @@ async fn upsert_for_nonexistent_user_rejected() {
 
     let err = upsert(
         &ctx.pool,
+        &ctx.handle,
         &UpsertPlaybackState {
             user_id: UserId::new(),
             media_item_id: item_id.clone(),
@@ -435,6 +450,7 @@ async fn upsert_for_nonexistent_item_rejected() {
 
     let err = upsert(
         &ctx.pool,
+        &ctx.handle,
         &UpsertPlaybackState {
             user_id: ctx.user_id.clone(),
             media_item_id: ItemId::new(),

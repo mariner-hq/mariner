@@ -4,7 +4,9 @@ use super::model::{
 };
 use crate::domain::{ItemId, MetadataOverrideId};
 use crate::models::error::ModelError;
+use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand};
 use sqlx::SqlitePool;
+use tokio::sync::oneshot;
 
 // ---------------------------------------------------------------------------
 // MetadataOverride repository functions
@@ -121,24 +123,45 @@ fn build_effective(
 
 /// Insert a new metadata override row and return the full row with its generated id.
 pub async fn insert(
-    pool: &SqlitePool,
+    write_actor: &WriteActorHandle,
     new: &NewMetadataOverride,
 ) -> Result<MetadataOverride, ModelError> {
     let id = MetadataOverrideId::new();
-    sqlx::query_as::<_, MetadataOverride>(
-            "INSERT INTO metadata_overrides (id, media_item_id, field_name, override_value, created_at, updated_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6) \
-             RETURNING id, media_item_id, field_name, override_value, created_at, updated_at",
-        )
-        .bind(id)
-        .bind(new.media_item_id.clone())
-        .bind(&new.field_name)
-        .bind(&new.override_value)
-        .bind(new.created_at)
-        .bind(new.updated_at)
-        .fetch_one(pool)
-        .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))
+    let (tx, rx) = oneshot::channel();
+    write_actor
+        .send_high(WriteCommand::GenericInsert {
+            table: TableName::MetadataOverrides,
+            columns: vec![
+                "id",
+                "media_item_id",
+                "field_name",
+                "override_value",
+                "created_at",
+                "updated_at",
+            ],
+            values: vec![
+                SqlValue::text(id.as_str()),
+                SqlValue::text(new.media_item_id.as_str()),
+                SqlValue::text(&new.field_name),
+                SqlValue::text(&new.override_value),
+                SqlValue::integer(new.created_at),
+                SqlValue::integer(new.updated_at),
+            ],
+            reply: tx,
+        })
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    rx.await
+        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+
+    Ok(MetadataOverride {
+        id,
+        media_item_id: new.media_item_id.clone(),
+        field_name: new.field_name.clone(),
+        override_value: new.override_value.clone(),
+        created_at: new.created_at,
+        updated_at: new.updated_at,
+    })
 }
 
 /// Find a metadata override by media item id and field name.
@@ -210,24 +233,35 @@ pub async fn find_by_media_item_ids(
 /// Returns `MetadataOverrideNotFound` if no override exists for the given
 /// `media_item_id` and `field_name`.
 pub async fn update(
+    write_actor: &WriteActorHandle,
     pool: &SqlitePool,
     params: &UpdateOverrideParams,
 ) -> Result<MetadataOverride, ModelError> {
     let now = crate::util::now_secs()?;
 
-    let result = sqlx::query(
-        "UPDATE metadata_overrides SET override_value = ?1, updated_at = ?2 \
-             WHERE media_item_id = ?3 AND field_name = ?4",
-    )
-    .bind(&params.override_value)
-    .bind(now)
-    .bind(params.media_item_id.clone())
-    .bind(&params.field_name)
-    .execute(pool)
-    .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    let (tx, rx) = oneshot::channel();
+    write_actor
+        .send_high(WriteCommand::GenericUpdate {
+            table: TableName::MetadataOverrides,
+            set_columns: vec!["override_value", "updated_at"],
+            set_values: vec![
+                SqlValue::text(&params.override_value),
+                SqlValue::integer(now),
+            ],
+            filter_columns: vec!["media_item_id", "field_name"],
+            filter_values: vec![
+                SqlValue::text(params.media_item_id.as_str()),
+                SqlValue::text(&params.field_name),
+            ],
+            reply: tx,
+        })
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    let rows = rx
+        .await
+        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
 
-    if result.rows_affected() == 0 {
+    if rows == 0 {
         return Err(ModelError::MetadataOverrideNotFound(format!(
             "{} for media item {}",
             params.field_name, params.media_item_id
@@ -245,41 +279,46 @@ pub async fn update(
 /// `field_name` must be one of the supported `OVERRIDE_FIELDS` or an
 /// `InvalidFieldName` error is returned.
 pub async fn apply_override(
+    write_actor: &WriteActorHandle,
     pool: &SqlitePool,
     params: &ApplyOverride,
 ) -> Result<MetadataOverride, ModelError> {
     validate_field_name(&params.field_name)?;
     validate_override_value(&params.field_name, &params.override_value)?;
 
-    // Try updating an existing override first.
-    match update(
-        pool,
-        &UpdateOverrideParams {
-            media_item_id: params.media_item_id.clone(),
-            field_name: params.field_name.clone(),
-            override_value: params.override_value.clone(),
-        },
-    )
-    .await
-    {
-        Ok(ov) => Ok(ov),
-        Err(ModelError::MetadataOverrideNotFound(_)) => {
-            let now = crate::util::now_secs()?;
+    let id = MetadataOverrideId::new();
+    let now = crate::util::now_secs()?;
 
-            insert(
-                pool,
-                &NewMetadataOverride {
-                    media_item_id: params.media_item_id.clone(),
-                    field_name: params.field_name.clone(),
-                    override_value: params.override_value.clone(),
-                    created_at: now,
-                    updated_at: now,
-                },
-            )
-            .await
-        }
-        Err(e) => Err(e),
-    }
+    let (tx, rx) = oneshot::channel();
+    write_actor
+        .send_high(WriteCommand::GenericUpsert {
+            table: TableName::MetadataOverrides,
+            columns: vec![
+                "id",
+                "media_item_id",
+                "field_name",
+                "override_value",
+                "created_at",
+                "updated_at",
+            ],
+            values: vec![
+                SqlValue::text(id.as_str()),
+                SqlValue::text(params.media_item_id.as_str()),
+                SqlValue::text(&params.field_name),
+                SqlValue::text(&params.override_value),
+                SqlValue::integer(now),
+                SqlValue::integer(now),
+            ],
+            conflict_columns: vec!["media_item_id", "field_name"],
+            update_columns: vec!["override_value", "updated_at"],
+            reply: tx,
+        })
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    rx.await
+        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+
+    find_by_media_item_id_and_field(pool, params.media_item_id.clone(), &params.field_name).await
 }
 
 /// Clear (revert) a manual metadata override for a single field.
@@ -290,12 +329,12 @@ pub async fn apply_override(
 /// `field_name` must be one of the supported `OVERRIDE_FIELDS` or an
 /// `InvalidFieldName` error is returned.
 pub async fn clear_override(
-    pool: &SqlitePool,
+    write_actor: &WriteActorHandle,
     media_item_id: ItemId,
     field_name: &str,
 ) -> Result<(), ModelError> {
     validate_field_name(field_name)?;
-    delete(pool, media_item_id, field_name).await
+    delete(write_actor, media_item_id, field_name).await
 }
 
 /// Read the effective metadata for a media item — provider values with
@@ -364,19 +403,25 @@ pub async fn effective_metadata_batch(
 /// Delete a metadata override row. Idempotent — returns `Ok(())` even if
 /// the row does not exist.
 pub async fn delete(
-    pool: &SqlitePool,
+    write_actor: &WriteActorHandle,
     media_item_id: ItemId,
     field_name: &str,
 ) -> Result<(), ModelError> {
-    sqlx::query(
-        "DELETE FROM metadata_overrides \
-             WHERE media_item_id = ?1 AND field_name = ?2",
-    )
-    .bind(media_item_id)
-    .bind(field_name)
-    .execute(pool)
-    .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    let (tx, rx) = oneshot::channel();
+    write_actor
+        .send_high(WriteCommand::GenericDelete {
+            table: TableName::MetadataOverrides,
+            filter_columns: vec!["media_item_id", "field_name"],
+            filter_values: vec![
+                SqlValue::text(media_item_id.as_str()),
+                SqlValue::text(field_name),
+            ],
+            reply: tx,
+        })
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    rx.await
+        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
 
     Ok(())
 }

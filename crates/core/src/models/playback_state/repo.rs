@@ -3,48 +3,76 @@ use crate::domain::{ItemId, PlaybackStateId, UserId};
 use crate::models::error::ModelError;
 use crate::models::media_metadata::{push_content_rating_filter, push_content_rating_join};
 use crate::parental::ContentRestriction;
+use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand};
 use sqlx::{QueryBuilder, Sqlite, SqlitePool};
+use tokio::sync::oneshot;
 
 /// Upsert a playback position for a (user, item) pair — MAR-025.
 ///
 /// Exactly one row per pair: a fresh insert when none exists, otherwise the
 /// position, duration, completion flag, and `updated_at` are replaced in
-/// place (the original `created_at` is preserved). `RETURNING` yields the
-/// row whether it was inserted or updated.
+/// place (the original `created_at` is preserved). The write goes through the
+/// WriteActor; since the actor returns `rows_affected` rather than the row, the
+/// result is read back from the pool so callers get the preserved `created_at`.
 ///
 /// Returns `DatabaseError` if the user or media item does not exist — a
 /// FOREIGN KEY constraint violation surfaces as a database error, matching
 /// `favorite::add` (MAR-022).
 pub async fn upsert(
     pool: &SqlitePool,
+    write_actor: &WriteActorHandle,
     params: &UpsertPlaybackState,
 ) -> Result<PlaybackState, ModelError> {
     let completed: i64 = if params.completed { 1 } else { 0 };
 
     let id = PlaybackStateId::new();
 
-    sqlx::query_as::<_, PlaybackState>(
-        "INSERT INTO playback_state \
-             (id, user_id, media_item_id, position_seconds, duration_seconds, completed, created_at, updated_at) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7) \
-         ON CONFLICT(user_id, media_item_id) DO UPDATE SET \
-             position_seconds = excluded.position_seconds, \
-             duration_seconds = excluded.duration_seconds, \
-             completed = excluded.completed, \
-             updated_at = excluded.updated_at \
-         RETURNING id, user_id, media_item_id, position_seconds, duration_seconds, \
-                   completed, created_at, updated_at",
-    )
-    .bind(id)
-    .bind(&params.user_id)
-    .bind(&params.media_item_id)
-    .bind(params.position_seconds)
-    .bind(params.duration_seconds)
-    .bind(completed)
-    .bind(params.updated_at)
-    .fetch_one(pool)
-    .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+    let (tx, rx) = oneshot::channel();
+    write_actor
+        .send_high(WriteCommand::GenericUpsert {
+            table: TableName::PlaybackState,
+            columns: vec![
+                "id",
+                "user_id",
+                "media_item_id",
+                "position_seconds",
+                "duration_seconds",
+                "completed",
+                "created_at",
+                "updated_at",
+            ],
+            values: vec![
+                SqlValue::text(id.to_string()),
+                SqlValue::text(params.user_id.to_string()),
+                SqlValue::text(params.media_item_id.to_string()),
+                SqlValue::real(params.position_seconds),
+                SqlValue::real(params.duration_seconds),
+                SqlValue::integer(completed),
+                SqlValue::integer(params.updated_at),
+                SqlValue::integer(params.updated_at),
+            ],
+            conflict_columns: vec!["user_id", "media_item_id"],
+            update_columns: vec![
+                "position_seconds",
+                "duration_seconds",
+                "completed",
+                "updated_at",
+            ],
+            reply: tx,
+        })
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    rx.await
+        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+
+    find_by_user_and_item(pool, params.user_id.clone(), params.media_item_id.clone())
+        .await?
+        .ok_or_else(|| {
+            ModelError::PlaybackStateNotFound(format!(
+                "user {}, item {}",
+                params.user_id, params.media_item_id
+            ))
+        })
 }
 
 /// Find the resume state for a (user, item) pair, if any.

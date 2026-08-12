@@ -334,8 +334,8 @@ mod tests {
     async fn test_state_with_admin() -> (crate::AppState, String, mariner_core::test_support::TestDb)
     {
         let db = mariner_core::test_support::test_db().await;
-        let user = mariner_core::test_support::seed_user(&db.handle, &db.pool, "admin", true).await;
-        let session = mariner_core::test_support::seed_session(&db.pool, &user.id).await;
+        let user = mariner_core::test_support::seed_user(&db.handle, "admin", true).await;
+        let session = mariner_core::test_support::seed_session(&db.handle, &user.id).await;
         let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
 
         (state, session.token, db)
@@ -377,12 +377,8 @@ mod tests {
     #[tokio::test]
     async fn standard_user_cannot_create_users() {
         let db = mariner_core::test_support::test_db().await;
-        let admin =
-            mariner_core::test_support::seed_user(&db.handle, &db.pool, "admin", true).await;
-        let _admin_session = mariner_core::test_support::seed_session(&db.pool, &admin.id).await;
-        let std_user =
-            mariner_core::test_support::seed_user(&db.handle, &db.pool, "bob", false).await;
-        let bob_session = mariner_core::test_support::seed_session(&db.pool, &std_user.id).await;
+        let std_user = mariner_core::test_support::seed_user(&db.handle, "bob", false).await;
+        let bob_session = mariner_core::test_support::seed_session(&db.handle, &std_user.id).await;
         let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
 
         let app = test_app(state);
@@ -436,12 +432,8 @@ mod tests {
     #[tokio::test]
     async fn standard_user_cannot_list_users() {
         let db = mariner_core::test_support::test_db().await;
-        let admin =
-            mariner_core::test_support::seed_user(&db.handle, &db.pool, "admin", true).await;
-        let _admin_session = mariner_core::test_support::seed_session(&db.pool, &admin.id).await;
-        let std_user =
-            mariner_core::test_support::seed_user(&db.handle, &db.pool, "bob", false).await;
-        let bob_session = mariner_core::test_support::seed_session(&db.pool, &std_user.id).await;
+        let std_user = mariner_core::test_support::seed_user(&db.handle, "bob", false).await;
+        let bob_session = mariner_core::test_support::seed_session(&db.handle, &std_user.id).await;
         let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
 
         let app = test_app(state);

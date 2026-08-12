@@ -96,7 +96,7 @@ impl FavoriteService {
         assert_item_viewable(&self.pool, restriction, media_item_id.clone()).await?;
         media_item::find_by_id(&self.pool, media_item_id.clone()).await?;
         let owner = default_owner_id(&self.pool, self.wa()).await?;
-        favorite::add(&self.pool, owner, media_item_id.clone()).await?;
+        favorite::add(&self.pool, self.wa(), owner, media_item_id.clone()).await?;
         tracing::info!(item_id = %media_item_id, "favorite added");
         Ok(())
     }
@@ -105,7 +105,7 @@ impl FavoriteService {
     /// never-favorited item succeeds.
     pub async fn remove(&self, media_item_id: ItemId) -> Result<(), ServiceError> {
         let owner = default_owner_id(&self.pool, self.wa()).await?;
-        favorite::remove(&self.pool, owner, media_item_id.clone()).await?;
+        favorite::remove(self.wa(), owner, media_item_id.clone()).await?;
         tracing::info!(item_id = %media_item_id, "favorite removed");
         Ok(())
     }

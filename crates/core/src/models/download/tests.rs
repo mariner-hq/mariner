@@ -4,7 +4,7 @@ use crate::test_support;
 use crate::{DownloadId, ItemId, UserId};
 
 async fn setup(db: &test_support::TestDb) -> (UserId, ItemId) {
-    let user = test_support::seed_user(&db.handle, &db.pool, "testuser", false).await;
+    let user = test_support::seed_user(&db.handle, "testuser", false).await;
     let lib = test_support::seed_library(&db.pool, "testlib", LibraryType::Movie, "/testlib").await;
     let item = test_support::seed_media_item(&db.pool, &lib.id, "/test/movie.mkv").await;
     (user.id, item.id)
@@ -16,7 +16,7 @@ async fn insert_and_find_download() {
     let (user_id, item_id) = setup(&db).await;
 
     let inserted = test_support::seed_download(
-        &db.pool,
+        &db.handle,
         &user_id,
         &item_id,
         "device-abc",
@@ -53,7 +53,7 @@ async fn find_active_by_user_and_device_filters_expired() {
 
     // Active download.
     test_support::seed_download(
-        &db.pool,
+        &db.handle,
         &user_id,
         &item_id,
         "device-1",
@@ -65,7 +65,7 @@ async fn find_active_by_user_and_device_filters_expired() {
 
     // Expired download.
     test_support::seed_download(
-        &db.pool,
+        &db.handle,
         &user_id,
         &item_id,
         "device-1",
@@ -77,7 +77,7 @@ async fn find_active_by_user_and_device_filters_expired() {
 
     // Different device — same user, should not appear.
     test_support::seed_download(
-        &db.pool,
+        &db.handle,
         &user_id,
         &item_id,
         "device-2",
@@ -105,7 +105,7 @@ async fn find_active_by_user_returns_across_all_devices() {
 
     // Two downloads on different devices.
     test_support::seed_download(
-        &db.pool,
+        &db.handle,
         &user_id,
         &item_id,
         "device-a",
@@ -115,7 +115,7 @@ async fn find_active_by_user_returns_across_all_devices() {
     )
     .await;
     test_support::seed_download(
-        &db.pool,
+        &db.handle,
         &user_id,
         &item_id,
         "device-b",
@@ -127,7 +127,7 @@ async fn find_active_by_user_returns_across_all_devices() {
 
     // Expired — should not appear.
     test_support::seed_download(
-        &db.pool,
+        &db.handle,
         &user_id,
         &item_id,
         "device-c",
@@ -154,7 +154,7 @@ async fn count_active_by_user_and_device() {
 
     for i in 0..3 {
         test_support::seed_download(
-            &db.pool,
+            &db.handle,
             &user_id,
             &item_id,
             "phone-1",
@@ -183,7 +183,7 @@ async fn delete_by_id_removes_row() {
     let (user_id, item_id) = setup(&db).await;
 
     let inserted = test_support::seed_download(
-        &db.pool,
+        &db.handle,
         &user_id,
         &item_id,
         "dev",
@@ -193,13 +193,13 @@ async fn delete_by_id_removes_row() {
     )
     .await;
 
-    let deleted = super::repo::delete_by_id(&db.pool, inserted.id.clone())
+    let deleted = super::repo::delete_by_id(&db.handle, inserted.id.clone())
         .await
         .unwrap();
     assert!(deleted);
 
     // Second delete should return false.
-    let deleted_again = super::repo::delete_by_id(&db.pool, inserted.id.clone())
+    let deleted_again = super::repo::delete_by_id(&db.handle, inserted.id.clone())
         .await
         .unwrap();
     assert!(!deleted_again);
@@ -217,7 +217,7 @@ async fn find_expired_returns_only_expired() {
     let (user_id, item_id) = setup(&db).await;
 
     test_support::seed_download(
-        &db.pool,
+        &db.handle,
         &user_id,
         &item_id,
         "dev",
@@ -228,7 +228,7 @@ async fn find_expired_returns_only_expired() {
     .await;
 
     test_support::seed_download(
-        &db.pool,
+        &db.handle,
         &user_id,
         &item_id,
         "dev",
