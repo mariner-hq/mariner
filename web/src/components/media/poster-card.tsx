@@ -1,10 +1,10 @@
-import { Film, Heart, MoreHorizontal, Play } from "lucide-react";
+import { Heart, MoreHorizontal, Play } from "lucide-react";
 import type { ReactNode } from "react";
 import { DropdownMenu } from "@/components/ui/dropdown-menu";
 import { ArtImage } from "@/components/ui/art-image";
+import { MissingArtwork } from "@/components/media/missing-artwork";
 import { Progress } from "@/components/ui/progress";
 import type { components } from "@/types/api";
-import { WavePattern } from "@/components/wave-pattern";
 import { itemPosterAspect } from "@/lib/constants";
 import { strings } from "@/lib/strings";
 import { cn } from "@/lib/utils";
@@ -25,12 +25,7 @@ export interface PosterCardProps {
   className?: string;
 }
 
-const placeholder = (
-  <div className="flex h-full w-full flex-col items-center justify-center gap-2 bg-gradient-to-b from-surface-container-high to-surface-container">
-    <WavePattern className="h-8 w-16 text-outline-variant/60" />
-    <Film className="h-6 w-6 text-outline-variant/50" aria-hidden="true" />
-  </div>
-);
+const placeholder = <MissingArtwork className="h-full w-full" />;
 
 /** Media card — poster / episode / album / person / placeholder variants (§9). */
 export function PosterCard({

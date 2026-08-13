@@ -11,12 +11,13 @@ describe("PosterCard", () => {
     expect(screen.getByText("2023")).toBeInTheDocument();
   });
 
-  it("renders a wave placeholder when the item has no artwork", () => {
+  it("renders a Mariner-mark placeholder when the item has no artwork", () => {
     const item = { ...mockItems[0], poster_url: null };
-    render(<PosterCard item={item} />);
+    const { container } = render(<PosterCard item={item} />);
 
     // No <img> when there is no art — the placeholder frame renders instead.
     expect(screen.queryByRole("img")).not.toBeInTheDocument();
+    expect(container.querySelector("svg")).toBeInTheDocument();
     expect(screen.getByText("Example Title")).toBeInTheDocument();
   });
 

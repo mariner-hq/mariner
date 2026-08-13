@@ -1,5 +1,6 @@
 import { PosterCard } from "@/components/media/poster-card";
 import { ItemActionMenu } from "@/components/media/item-action-menu";
+import { MissingArtwork } from "@/components/media/missing-artwork";
 import { ArtImage } from "@/components/ui/art-image";
 import { Badge } from "@/components/ui/badge";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -45,6 +46,7 @@ export function ItemGrid({ items, progressMap, view, onSelect, onPlay, onAddToPl
               <ArtImage
                 src={item.poster_url}
                 alt=""
+                fallback={<MissingArtwork className="h-20 w-14 shrink-0 rounded-md border border-outline-variant/20" />}
                 className="h-20 w-14 shrink-0 rounded-md border border-outline-variant/20 bg-surface-container object-cover"
               />
               <div className="min-w-0 flex-1">
