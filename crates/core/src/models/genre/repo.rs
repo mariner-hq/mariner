@@ -3,6 +3,7 @@ use crate::domain::{GenreId, ItemId, MediaItemGenreId};
 use crate::models::error::ModelError;
 use crate::models::media_metadata::{push_content_rating_filter, push_content_rating_join};
 use crate::parental::ContentRestriction;
+use crate::write_actor::{SqlValue, TableName, WriteActorHandle};
 use sqlx::{QueryBuilder, Sqlite, SqlitePool};
 
 // ---------------------------------------------------------------------------
@@ -158,21 +159,6 @@ pub async fn tag_items_batch(
     Ok(())
 }
 
-/// Delete a genre by its id.
-///
-/// Genre tags in `media_item_genres` are cascade-deleted automatically
-/// (ON DELETE CASCADE on the FK). The `genres` row itself is removed.
-/// This is idempotent — deleting a nonexistent genre returns `Ok(())`.
-pub async fn delete(pool: &SqlitePool, id: GenreId) -> Result<(), ModelError> {
-    sqlx::query("DELETE FROM genres WHERE id = ?1")
-        .bind(id)
-        .execute(pool)
-        .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
-
-    Ok(())
-}
-
 // ---------------------------------------------------------------------------
 // Join operations (media_item_genres)
 // ---------------------------------------------------------------------------
@@ -222,20 +208,6 @@ pub async fn untag_item(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
 
     Ok(result.rows_affected() > 0)
-}
-
-/// Clear all genre tags for a media item — used before re-enrichment to
-/// replace stale entries with fresh provider data (MAR-024).
-pub async fn clear_genres_for_item(
-    executor: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
-    media_item_id: ItemId,
-) -> Result<(), ModelError> {
-    sqlx::query("DELETE FROM media_item_genres WHERE media_item_id = ?1")
-        .bind(media_item_id)
-        .execute(executor)
-        .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
-    Ok(())
 }
 
 /// Find all genres tagged to a given media item.
@@ -405,4 +377,21 @@ pub async fn count_items_by_genres_batch(
     }
 
     Ok(map)
+}
+
+/// Delete a genre by its id.
+///
+/// Genre tags in `media_item_genres` are cascade-deleted automatically
+/// (ON DELETE CASCADE on the FK). The `genres` row itself is removed.
+/// This is idempotent — deleting a nonexistent genre returns `Ok(())`.
+pub async fn delete(write_actor: &WriteActorHandle, id: GenreId) -> Result<(), ModelError> {
+    write_actor
+        .delete(
+            TableName::Genres,
+            vec!["id"],
+            vec![SqlValue::text(id.to_string())],
+        )
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    Ok(())
 }

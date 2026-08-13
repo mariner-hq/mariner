@@ -15,10 +15,10 @@
 //! context; the async I/O there is purely sequential (single bench thread) and
 //! does not contend with other tasks.
 
-use crate::domain::{ItemId, LibraryId, SeasonId, ShowId};
+use crate::domain::{ItemId, LibraryId, SeasonId};
 use crate::events::{EventBus, LibraryScanned, ScanWalkProgress};
 use crate::filename_parser;
-use crate::models::{tv_season, tv_show, Library, LibraryType, NewMediaItem, ScanPreload};
+use crate::models::{Library, LibraryType, NewMediaItem, ScanPreload};
 use crate::scanner::walker;
 use crate::write_actor::WriteActorHandle;
 use sqlx::SqlitePool;
@@ -201,85 +201,15 @@ impl ScannerService {
             return Ok(HashMap::new());
         }
 
-        let mut map: HashMap<(String, i64), SeasonId> = HashMap::new();
-        let now = now_secs()?;
+        // The find-or-insert of shows/seasons is atomic inside the actor (D3).
+        let wa = self
+            .write_actor
+            .as_ref()
+            .expect("write_actor not set — call with_write_actor() before running a scan");
 
-        // Create shows and seasons in one transaction.
-        let mut tx = self
-            .pool
-            .begin()
+        wa.scaffold_tv_hierarchy(library_id, entries)
             .await
-            .map_err(|e| ScanError::DatabaseError(format!("begin tx: {e}")))?;
-
-        // Track created shows to avoid duplicate inserts for the same title.
-        let mut created_shows: HashMap<String, ShowId> = HashMap::new();
-
-        for (normalized_title, season_num, original_title) in &entries {
-            // Upsert show — look up by normalized title (case-insensitive query),
-            // store original-case title in the DB.
-            let show_id = if let Some(id) = created_shows.get(normalized_title) {
-                id.clone()
-            } else if let Some(existing) =
-                tv_show::find_by_title_and_library(&mut *tx, normalized_title, library_id.clone())
-                    .await
-                    .map_err(|e| ScanError::DatabaseError(e.to_string()))?
-            {
-                let id = existing.id;
-                created_shows.insert(normalized_title.clone(), id.clone());
-                id
-            } else {
-                let show = tv_show::insert(
-                    &mut *tx,
-                    &tv_show::NewTvShow {
-                        library_id: library_id.clone(),
-                        title: original_title.clone(),
-                        provider_id: None,
-                        provider: None,
-                        created_at: now,
-                        updated_at: now,
-                    },
-                )
-                .await
-                .map_err(|e| ScanError::DatabaseError(e.to_string()))?;
-                let id = show.id;
-                created_shows.insert(normalized_title.clone(), id.clone());
-                id
-            };
-
-            // Upsert season.
-            let existing_season = tv_season::find_by_show_id_and_season_number(
-                &mut *tx,
-                show_id.clone(),
-                *season_num,
-            )
-            .await
-            .map_err(|e| ScanError::DatabaseError(e.to_string()))?;
-
-            let sid = if let Some(s) = existing_season {
-                s.id
-            } else {
-                let season = tv_season::insert(
-                    &mut *tx,
-                    &tv_season::NewTvSeason {
-                        show_id,
-                        season_number: *season_num,
-                        provider_id: None,
-                        created_at: now,
-                        updated_at: now,
-                    },
-                )
-                .await
-                .map_err(|e| ScanError::DatabaseError(e.to_string()))?;
-                season.id
-            };
-            map.insert((normalized_title.clone(), *season_num), sid);
-        }
-
-        tx.commit()
-            .await
-            .map_err(|e| ScanError::DatabaseError(format!("commit tx: {e}")))?;
-
-        Ok(map)
+            .map_err(|e| ScanError::DatabaseError(e.to_string()))
     }
 
     /// Scan a library's root path, inserting new files and detecting changes.

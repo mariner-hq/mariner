@@ -117,6 +117,7 @@ mod tests {
 
         technical_info::store_probe_result(
             &_db.pool,
+            &_db.handle,
             item.id.clone(),
             &ProbedTechnicalInfo {
                 container: Some("matroska".to_owned()),

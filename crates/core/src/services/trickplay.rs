@@ -788,7 +788,6 @@ mod tests {
     /// Like `insert_test_library` but with trickplay disabled.
     async fn insert_test_library_trickplay_disabled(
         handle: &crate::write_actor::WriteActorHandle,
-        pool: &SqlitePool,
     ) -> LibraryId {
         let t = now();
         let lib = crate::test_support::seed_library(
@@ -799,9 +798,14 @@ mod tests {
         )
         .await;
         // Override the default (true) to false.
-        sqlx::query("UPDATE libraries SET trickplay_enabled = 0 WHERE id = ?")
-            .bind(&lib.id)
-            .execute(pool)
+        handle
+            .update(
+                crate::write_actor::TableName::Libraries,
+                vec!["trickplay_enabled"],
+                vec![crate::write_actor::SqlValue::integer(0)],
+                vec!["id"],
+                vec![crate::write_actor::SqlValue::text(lib.id.to_string())],
+            )
             .await
             .expect("disable trickplay");
         lib.id
@@ -833,7 +837,12 @@ mod tests {
         .id
     }
 
-    async fn insert_tech_info(pool: &SqlitePool, item_id: ItemId, duration: f64) {
+    async fn insert_tech_info(
+        handle: &crate::write_actor::WriteActorHandle,
+        pool: &SqlitePool,
+        item_id: ItemId,
+        duration: f64,
+    ) {
         let probed = ProbedTechnicalInfo {
             container: Some("matroska,webm".into()),
             video_codec: Some("h264".into()),
@@ -844,7 +853,7 @@ mod tests {
             audio_tracks: vec![],
             subtitle_tracks: vec![],
         };
-        technical_info::store_probe_result(pool, item_id, &probed)
+        technical_info::store_probe_result(pool, handle, item_id, &probed)
             .await
             .expect("store probe result");
     }
@@ -870,7 +879,7 @@ mod tests {
         let lib = insert_test_library(&db.handle).await;
         let item = insert_test_item(&db.handle, lib).await;
         // 125 seconds at 10s interval → 13 frames.
-        insert_tech_info(&pool, item.clone(), 125.0).await;
+        insert_tech_info(&db.handle, &pool, item.clone(), 125.0).await;
         let cache = TempDir::new().expect("tempdir");
         let svc = make_service(pool.clone(), &cache).with_write_actor(db.handle.clone());
 
@@ -896,7 +905,7 @@ mod tests {
         let lib = insert_test_library(&db.handle).await;
         let item = insert_test_item(&db.handle, lib).await;
         // 25 seconds at 10s interval → 3 frames.
-        insert_tech_info(&pool, item.clone(), 25.0).await;
+        insert_tech_info(&db.handle, &pool, item.clone(), 25.0).await;
         let cache = TempDir::new().expect("tempdir");
         let svc = make_service(pool.clone(), &cache).with_write_actor(db.handle.clone());
 
@@ -926,7 +935,7 @@ mod tests {
         let pool = db.pool.clone();
         let lib = insert_test_library(&db.handle).await;
         let item = insert_test_item(&db.handle, lib).await;
-        insert_tech_info(&pool, item.clone(), 125.0).await;
+        insert_tech_info(&db.handle, &pool, item.clone(), 125.0).await;
         let cache = TempDir::new().expect("tempdir");
         let svc = make_service(pool.clone(), &cache).with_write_actor(db.handle.clone());
 
@@ -951,7 +960,7 @@ mod tests {
         let pool = db.pool.clone();
         let lib = insert_test_library(&db.handle).await;
         let item = insert_test_item(&db.handle, lib).await;
-        insert_tech_info(&pool, item.clone(), 125.0).await;
+        insert_tech_info(&db.handle, &pool, item.clone(), 125.0).await;
         let cache = TempDir::new().expect("tempdir");
         let svc = make_service(pool.clone(), &cache).with_write_actor(db.handle.clone());
 
@@ -993,7 +1002,7 @@ mod tests {
         let pool = db.pool.clone();
         let lib = insert_test_library(&db.handle).await;
         let item = insert_test_item(&db.handle, lib).await;
-        insert_tech_info(&pool, item.clone(), 125.0).await;
+        insert_tech_info(&db.handle, &pool, item.clone(), 125.0).await;
         let cache = TempDir::new().expect("tempdir");
         let svc = make_service(pool.clone(), &cache).with_write_actor(db.handle.clone());
 
@@ -1025,7 +1034,7 @@ mod tests {
         let pool = db.pool.clone();
         let lib = insert_test_library(&db.handle).await;
         let item = insert_test_item(&db.handle, lib).await;
-        insert_tech_info(&pool, item.clone(), 125.0).await;
+        insert_tech_info(&db.handle, &pool, item.clone(), 125.0).await;
         let cache = TempDir::new().expect("tempdir");
         let svc = make_service(pool.clone(), &cache).with_write_actor(db.handle.clone());
 
@@ -1054,9 +1063,9 @@ mod tests {
     async fn on_demand_respects_library_trickplay_disabled() {
         let db = test_db().await;
         let pool = db.pool.clone();
-        let lib = insert_test_library_trickplay_disabled(&db.handle, &pool).await;
+        let lib = insert_test_library_trickplay_disabled(&db.handle).await;
         let item = insert_test_item(&db.handle, lib).await;
-        insert_tech_info(&pool, item.clone(), 125.0).await;
+        insert_tech_info(&db.handle, &pool, item.clone(), 125.0).await;
         let cache = TempDir::new().expect("tempdir");
         let svc = make_service(pool.clone(), &cache).with_write_actor(db.handle.clone());
 

@@ -686,9 +686,14 @@ mod tests {
             audio_tracks: vec![],
             subtitle_tracks: vec![],
         };
-        mariner_core::models::technical_info::store_probe_result(&db.pool, item.id.clone(), &probe)
-            .await
-            .expect("store probe");
+        mariner_core::models::technical_info::store_probe_result(
+            &db.pool,
+            &db.handle,
+            item.id.clone(),
+            &probe,
+        )
+        .await
+        .expect("store probe");
 
         let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
         let user = state
@@ -766,9 +771,14 @@ mod tests {
             audio_tracks: vec![],
             subtitle_tracks: vec![],
         };
-        mariner_core::models::technical_info::store_probe_result(&db.pool, item.id.clone(), &probe)
-            .await
-            .expect("store probe");
+        mariner_core::models::technical_info::store_probe_result(
+            &db.pool,
+            &db.handle,
+            item.id.clone(),
+            &probe,
+        )
+        .await
+        .expect("store probe");
 
         let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
         let user = state
@@ -842,9 +852,14 @@ mod tests {
             audio_tracks: vec![],
             subtitle_tracks: vec![],
         };
-        mariner_core::models::technical_info::store_probe_result(&db.pool, item.id.clone(), &probe)
-            .await
-            .expect("store probe");
+        mariner_core::models::technical_info::store_probe_result(
+            &db.pool,
+            &db.handle,
+            item.id.clone(),
+            &probe,
+        )
+        .await
+        .expect("store probe");
 
         let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
         let user = state

@@ -1,6 +1,7 @@
 use super::model::{Artist, NewArtist};
 use crate::domain::ArtistId;
 use crate::models::error::ModelError;
+use crate::write_actor::{SqlValue, TableName, WriteActorHandle};
 use sqlx::SqlitePool;
 
 // ---------------------------------------------------------------------------
@@ -89,12 +90,14 @@ pub async fn find_by_name_case_insensitive(
 ///
 /// Returns `DatabaseError` if a foreign key constraint is triggered
 /// (e.g. the artist still has albums — `ON DELETE RESTRICT`).
-pub async fn delete(pool: &SqlitePool, id: ArtistId) -> Result<(), ModelError> {
-    sqlx::query("DELETE FROM artists WHERE id = ?1")
-        .bind(id)
-        .execute(pool)
+pub async fn delete(write_actor: &WriteActorHandle, id: ArtistId) -> Result<(), ModelError> {
+    write_actor
+        .delete(
+            TableName::Artists,
+            vec!["id"],
+            vec![SqlValue::text(id.to_string())],
+        )
         .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
-
     Ok(())
 }

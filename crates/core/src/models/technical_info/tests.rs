@@ -93,7 +93,7 @@ async fn store_probe_result_populates_all_three_tables() {
     let lib = insert_test_library(&db.handle).await;
     let item_id = insert_test_item(&db.handle, lib.id, "/media/movie.mkv").await;
 
-    let info = store_probe_result(&pool, item_id.clone(), &movie_probe())
+    let info = store_probe_result(&pool, &db.handle, item_id.clone(), &movie_probe())
         .await
         .expect("store probe result");
 
@@ -158,7 +158,7 @@ async fn audio_only_file_round_trips_null_video_fields() {
         }],
         subtitle_tracks: vec![],
     };
-    store_probe_result(&pool, item_id.clone(), &probed)
+    store_probe_result(&pool, &db.handle, item_id.clone(), &probed)
         .await
         .expect("store probe result");
 
@@ -190,7 +190,7 @@ async fn reprobing_updates_instead_of_duplicating_rows() {
     let lib = insert_test_library(&db.handle).await;
     let item_id = insert_test_item(&db.handle, lib.id, "/media/movie.mkv").await;
 
-    let first = store_probe_result(&pool, item_id.clone(), &movie_probe())
+    let first = store_probe_result(&pool, &db.handle, item_id.clone(), &movie_probe())
         .await
         .expect("first store");
     let first_created_at = first.created_at;
@@ -211,7 +211,7 @@ async fn reprobing_updates_instead_of_duplicating_rows() {
         }],
         subtitle_tracks: vec![],
     };
-    let second = store_probe_result(&pool, item_id.clone(), &second_probe)
+    let second = store_probe_result(&pool, &db.handle, item_id.clone(), &second_probe)
         .await
         .expect("second store");
 
@@ -275,7 +275,7 @@ async fn empty_probe_stores_summary_with_no_tracks() {
         audio_tracks: vec![],
         subtitle_tracks: vec![],
     };
-    store_probe_result(&pool, item_id.clone(), &probed)
+    store_probe_result(&pool, &db.handle, item_id.clone(), &probed)
         .await
         .expect("store probe result");
 
@@ -313,7 +313,7 @@ async fn deleting_media_item_cascades_technical_info_and_tracks() {
     let lib = insert_test_library(&db.handle).await;
     let item_id = insert_test_item(&db.handle, lib.id, "/media/movie.mkv").await;
 
-    store_probe_result(&pool, item_id.clone(), &movie_probe())
+    store_probe_result(&pool, &db.handle, item_id.clone(), &movie_probe())
         .await
         .expect("store probe result");
 
@@ -369,7 +369,7 @@ async fn probe_and_store_end_to_end_with_mocked_ffprobe() {
         .await
         .expect("probe with mocked ffprobe");
 
-    store_probe_result(&pool, item_id.clone(), &probed)
+    store_probe_result(&pool, &db.handle, item_id.clone(), &probed)
         .await
         .expect("store probe result");
 

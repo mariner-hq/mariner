@@ -1,6 +1,7 @@
 use super::model::{NewTvSeason, TvSeason};
 use crate::domain::{SeasonId, ShowId};
 use crate::models::error::ModelError;
+use crate::write_actor::{SqlValue, TableName, WriteActorHandle};
 use sqlx::SqlitePool;
 
 // ---------------------------------------------------------------------------
@@ -82,20 +83,6 @@ pub async fn find_by_show_id_and_season_number(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Delete a TV season by its id.
-///
-/// Returns `DatabaseError` if a foreign key constraint is triggered
-/// (e.g. the season still has linked media_items — `ON DELETE RESTRICT`).
-pub async fn delete(pool: &SqlitePool, id: SeasonId) -> Result<(), ModelError> {
-    sqlx::query("DELETE FROM tv_seasons WHERE id = ?1")
-        .bind(id)
-        .execute(pool)
-        .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
-
-    Ok(())
-}
-
 /// Update a season's metadata fields (poster, overview, name).
 pub async fn update_metadata(
     executor: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
@@ -117,5 +104,21 @@ pub async fn update_metadata(
     .execute(executor)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    Ok(())
+}
+
+/// Delete a TV season by its id.
+///
+/// Returns `DatabaseError` if a foreign key constraint is triggered
+/// (e.g. the season still has linked media_items — `ON DELETE RESTRICT`).
+pub async fn delete(write_actor: &WriteActorHandle, id: SeasonId) -> Result<(), ModelError> {
+    write_actor
+        .delete(
+            TableName::TvSeasons,
+            vec!["id"],
+            vec![SqlValue::text(id.to_string())],
+        )
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
     Ok(())
 }

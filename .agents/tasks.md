@@ -76,16 +76,18 @@ Status: **Day 1-10 complete** (core implementation). Remaining: Day 11-14
   `execute_update_size_mtime_batch`/`execute_clear_missing_batch`/
   `execute_mark_missing_batch` corrected to `size`/`mtime`/`missing_since` columns
   matching `models/media_item/repo.rs`.
-- [ ] `scaffold_tv_hierarchy` (scanner) still writes `tv_shows`/`tv_seasons` in a
-  pool transaction (read-modify-write returning a `(show,season)→SeasonId` map).
-  Needs a decision: a typed-reply `WriteCommand` variant, or accept this one
-  scan-time write outside the actor (D3/D4 tension).
-- [ ] Remove dead `delete` write functions in enrichment/probe-linked repos
-  (`album`/`artist`/`genre`/`person`/`media_metadata`/`technical_info`/
-  `tv_show`/`tv_season`) — dead code that still trips the §5 grep. Also inline
-  `genre::clear_genres_for_item` (actor-invoked) so the §5 grep is zero outside
-  `write_actor.rs` + `activity_feed`.
-- [ ] Day 11-12 — Grep completion check + CI enforcement (Section 5 of plan)
+- [x] `scaffold_tv_hierarchy` (scanner) migrated to a new typed-reply
+  `WriteCommand::ScaffoldTvHierarchy` variant — the actor does the atomic
+  find-or-insert of `tv_shows`/`tv_seasons` and returns the
+  `(normalized_title, season) → SeasonId` map. No pool transaction remains.
+- [x] Eliminated every single-line `sqlx::query` write outside the actor
+  (the §5 grep is now ZERO outside `write_actor.rs` + `activity_feed`): removed
+  the dead `delete` functions, inlined the actor-invoked `clear_genres_for_item`/
+  `clear_cast_for_item`/`clear_crew_for_item`, migrated the CRUD `delete` fns to
+  `GenericDelete`, rewrote `technical_info::store_probe_result` to send
+  `ProbeItem`, and routed the two raw-SQL test helpers through the actor.
+- [ ] Day 11-12 — Add the §5 grep as a CI/lint step (Section 5 of plan); verify
+  `activity_feed` is the only table on `events.db`.
 - [ ] Day 13-14 — Load test scenario, docs/architecture.md update,
   docs/benchmarks.md entry, archive the plan
 

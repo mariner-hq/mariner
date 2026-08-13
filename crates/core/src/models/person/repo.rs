@@ -6,6 +6,7 @@ use crate::domain::{ItemId, MediaItemCastId, MediaItemCrewId, PersonId};
 use crate::models::error::ModelError;
 use crate::models::media_metadata::{push_content_rating_filter, push_content_rating_join};
 use crate::parental::ContentRestriction;
+use crate::write_actor::{SqlValue, TableName, WriteActorHandle};
 use sqlx::{QueryBuilder, Sqlite, SqlitePool};
 
 // ---------------------------------------------------------------------------
@@ -195,21 +196,6 @@ pub async fn credit_as_crew_batch(
     Ok(())
 }
 
-/// Delete a person by their id.
-///
-/// Cast and crew credits in `media_item_cast` and `media_item_crew` are
-/// cascade-deleted automatically (ON DELETE CASCADE on the FK). This is
-/// idempotent — deleting a nonexistent person returns `Ok(())`.
-pub async fn delete(pool: &SqlitePool, id: PersonId) -> Result<(), ModelError> {
-    sqlx::query("DELETE FROM people WHERE id = ?1")
-        .bind(id)
-        .execute(pool)
-        .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
-
-    Ok(())
-}
-
 // ---------------------------------------------------------------------------
 // Cast join operations (media_item_cast)
 // ---------------------------------------------------------------------------
@@ -284,34 +270,6 @@ pub async fn uncredit_cast(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
 
     Ok(result.rows_affected() > 0)
-}
-
-/// Clear all cast credits for a media item — used before re-enrichment
-/// to replace stale entries with fresh provider data (MAR-024).
-pub async fn clear_cast_for_item(
-    executor: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
-    media_item_id: ItemId,
-) -> Result<(), ModelError> {
-    sqlx::query("DELETE FROM media_item_cast WHERE media_item_id = ?1")
-        .bind(media_item_id)
-        .execute(executor)
-        .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
-    Ok(())
-}
-
-/// Clear all crew credits for a media item — used before re-enrichment
-/// to replace stale entries with fresh provider data (MAR-024).
-pub async fn clear_crew_for_item(
-    executor: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
-    media_item_id: ItemId,
-) -> Result<(), ModelError> {
-    sqlx::query("DELETE FROM media_item_crew WHERE media_item_id = ?1")
-        .bind(media_item_id)
-        .execute(executor)
-        .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
-    Ok(())
 }
 
 /// Find all cast roles for a single media item, ordered by billing_order.
@@ -597,4 +555,21 @@ pub async fn count_items_by_person(
         .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
     Ok(row.0)
+}
+
+/// Delete a person by their id.
+///
+/// Cast and crew credits in `media_item_cast` and `media_item_crew` are
+/// cascade-deleted automatically (ON DELETE CASCADE on the FK). This is
+/// idempotent — deleting a nonexistent person returns `Ok(())`.
+pub async fn delete(write_actor: &WriteActorHandle, id: PersonId) -> Result<(), ModelError> {
+    write_actor
+        .delete(
+            TableName::People,
+            vec!["id"],
+            vec![SqlValue::text(id.to_string())],
+        )
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    Ok(())
 }

@@ -346,7 +346,7 @@ mod tests {
         assert_eq!(seasons[1].season_number, 2);
 
         // Step 7: verify RESTRICT — cannot delete show while seasons exist.
-        let err = models::tv_show::delete(&pool, show.id)
+        let err = models::tv_show::delete(&handle, show.id)
             .await
             .expect_err("delete show should fail");
         let msg = err.to_string().to_lowercase();

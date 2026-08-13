@@ -2,6 +2,7 @@ use super::model::{MediaMetadata, NewMediaMetadata, UpdateMediaMetadata, UpsertM
 use crate::domain::{ItemId, MediaMetadataId};
 use crate::models::error::ModelError;
 use crate::parental::ContentRestriction;
+use crate::write_actor::{SqlValue, TableName, WriteActorHandle};
 use sqlx::{QueryBuilder, Sqlite, SqlitePool};
 
 // ---------------------------------------------------------------------------
@@ -272,12 +273,17 @@ pub async fn find_by_media_item_ids(
 
 /// Delete media metadata by media item id. Idempotent — returns `Ok(())`
 /// even if no row exists.
-pub async fn delete(pool: &SqlitePool, media_item_id: ItemId) -> Result<(), ModelError> {
-    sqlx::query("DELETE FROM media_metadata WHERE media_item_id = ?1")
-        .bind(media_item_id)
-        .execute(pool)
+pub async fn delete(
+    write_actor: &WriteActorHandle,
+    media_item_id: ItemId,
+) -> Result<(), ModelError> {
+    write_actor
+        .delete(
+            TableName::MediaMetadata,
+            vec!["media_item_id"],
+            vec![SqlValue::text(media_item_id.to_string())],
+        )
         .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
-
     Ok(())
 }
