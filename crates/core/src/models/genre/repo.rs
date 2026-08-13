@@ -39,22 +39,6 @@ pub async fn find_by_name(pool: &SqlitePool, name: &str) -> Result<Option<Genre>
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Find a genre by name (case-insensitive), returning `None` if no match.
-/// Used by the enrichment pipeline to avoid duplicates from providers with
-/// inconsistent casing.
-pub async fn find_by_name_case_insensitive(
-    executor: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
-    name: &str,
-) -> Result<Option<Genre>, ModelError> {
-    sqlx::query_as::<_, Genre>(
-        "SELECT id, name, created_at, updated_at FROM genres WHERE LOWER(name) = LOWER(?1)",
-    )
-    .bind(name)
-    .fetch_optional(executor)
-    .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))
-}
-
 /// Find genres by exact names (case-sensitive, used after normalize_name).
 /// Returns only the genres that exist — missing names are silently omitted.
 pub async fn find_by_names(

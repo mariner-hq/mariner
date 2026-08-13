@@ -405,13 +405,15 @@ impl ScanOrchestratorService {
                 }
             }
 
-            // Probe pool: ALL items (independent of enrichment status).
+            // Probe pool: only items that need probing (no technical_info row,
+            // or their mtime changed since the last probe).
             if let Some(ref pool) = self.probe_pool {
                 pool.reset_counters(&library_id);
-                let all_items =
-                    media_item::find_by_library_id(&self.pool, library_id.clone()).await?;
-                let count = all_items.len() as u64;
-                let tasks: Vec<ProbeTask> = all_items
+                let items_to_probe =
+                    media_item::find_probe_needing_by_library_id(&self.pool, library_id.clone())
+                        .await?;
+                let count = items_to_probe.len() as u64;
+                let tasks: Vec<ProbeTask> = items_to_probe
                     .iter()
                     .map(|item| ProbeTask {
                         library_id: library_id.clone(),

@@ -14,9 +14,9 @@ use crate::metadata::{ProviderCastMember, ProviderCrewMember, ProviderGenre, Pro
 use crate::models::{
     album::{self, NewAlbum},
     artist::{self, Artist},
-    genre::{self, Genre},
+    genre::{self},
     media_item::NewMediaItem,
-    person::{self, Person},
+    person::{self},
     tv_season::{self, TvSeason},
     tv_show::{self, TvShow},
     LibraryType, ModelError,
@@ -981,16 +981,38 @@ impl WriteActor {
         &mut self,
         updates: &[(ItemId, i64, i64)],
     ) -> Result<(), WriteError> {
+        if updates.is_empty() {
+            return Ok(());
+        }
+
         let now = crate::util::now_secs()
             .map_err(|e| WriteError::Repository(ModelError::DatabaseError(e.to_string())))?;
-        for (id, size, mtime) in updates {
-            sqlx::query("UPDATE media_items SET size = ?, mtime = ?, updated_at = ? WHERE id = ?")
-                .bind(size)
-                .bind(mtime)
-                .bind(now)
-                .bind(id)
-                .execute(&mut self.conn)
-                .await?;
+        const CHUNK_SIZE: usize = 500;
+        for chunk in updates.chunks(CHUNK_SIZE) {
+            let mut qb =
+                sqlx::QueryBuilder::<sqlx::Sqlite>::new("UPDATE media_items SET size = CASE id ");
+            for (id, size, _) in chunk {
+                qb.push(" WHEN ");
+                qb.push_bind(id.clone());
+                qb.push(" THEN ");
+                qb.push_bind(*size);
+            }
+            qb.push(" END, mtime = CASE id ");
+            for (id, _, mtime) in chunk {
+                qb.push(" WHEN ");
+                qb.push_bind(id.clone());
+                qb.push(" THEN ");
+                qb.push_bind(*mtime);
+            }
+            qb.push(" END, updated_at = ");
+            qb.push_bind(now);
+            qb.push(" WHERE id IN (");
+            let mut sep = qb.separated(", ");
+            for (id, _, _) in chunk {
+                sep.push_bind(id.clone());
+            }
+            sep.push_unseparated(")");
+            qb.build().execute(&mut self.conn).await?;
         }
         Ok(())
     }
@@ -1002,12 +1024,19 @@ impl WriteActor {
 
         let now = crate::util::now_secs()
             .map_err(|e| WriteError::Repository(ModelError::DatabaseError(e.to_string())))?;
-        for id in item_ids {
-            sqlx::query("UPDATE media_items SET missing_since = NULL, updated_at = ? WHERE id = ?")
-                .bind(now)
-                .bind(id)
-                .execute(&mut self.conn)
-                .await?;
+        const CHUNK_SIZE: usize = 500;
+        for chunk in item_ids.chunks(CHUNK_SIZE) {
+            let mut qb = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
+                "UPDATE media_items SET missing_since = NULL, updated_at = ",
+            );
+            qb.push_bind(now);
+            qb.push(" WHERE id IN (");
+            let mut sep = qb.separated(", ");
+            for id in chunk {
+                sep.push_bind(id.clone());
+            }
+            sep.push_unseparated(")");
+            qb.build().execute(&mut self.conn).await?;
         }
         Ok(())
     }
@@ -1021,13 +1050,20 @@ impl WriteActor {
             return Ok(());
         }
 
-        for id in item_ids {
-            sqlx::query("UPDATE media_items SET missing_since = ?, updated_at = ? WHERE id = ?")
-                .bind(missing_since)
-                .bind(missing_since)
-                .bind(id)
-                .execute(&mut self.conn)
-                .await?;
+        const CHUNK_SIZE: usize = 500;
+        for chunk in item_ids.chunks(CHUNK_SIZE) {
+            let mut qb =
+                sqlx::QueryBuilder::<sqlx::Sqlite>::new("UPDATE media_items SET missing_since = ");
+            qb.push_bind(missing_since);
+            qb.push(", updated_at = ");
+            qb.push_bind(missing_since);
+            qb.push(" WHERE id IN (");
+            let mut sep = qb.separated(", ");
+            for id in chunk {
+                sep.push_bind(id.clone());
+            }
+            sep.push_unseparated(")");
+            qb.build().execute(&mut self.conn).await?;
         }
         Ok(())
     }
@@ -1189,6 +1225,12 @@ impl WriteActor {
                 values.len()
             )));
         }
+        if columns.is_empty() {
+            return Err(WriteError::InvalidCommand(format!(
+                "insert into {} requires at least one column",
+                table.as_str()
+            )));
+        }
         let mut qb = sqlx::QueryBuilder::new(format!("INSERT INTO {} (", table.as_str()));
         let mut sep = qb.separated(", ");
         for col in columns {
@@ -1217,12 +1259,24 @@ impl WriteActor {
         filter_columns: &[&str],
         filter_values: &[SqlValue],
     ) -> Result<u64, WriteError> {
+        if set_columns.is_empty() {
+            return Err(WriteError::InvalidCommand(format!(
+                "update {} requires at least one set column",
+                table.as_str()
+            )));
+        }
         if set_columns.len() != set_values.len() {
             return Err(WriteError::InvalidCommand(format!(
                 "update {} has {} set columns but {} set values",
                 table.as_str(),
                 set_columns.len(),
                 set_values.len()
+            )));
+        }
+        if filter_columns.is_empty() {
+            return Err(WriteError::InvalidCommand(format!(
+                "update {} requires at least one filter column",
+                table.as_str()
             )));
         }
         if filter_columns.len() != filter_values.len() {
@@ -1260,6 +1314,12 @@ impl WriteActor {
         filter_columns: &[&str],
         filter_values: &[SqlValue],
     ) -> Result<u64, WriteError> {
+        if filter_columns.is_empty() {
+            return Err(WriteError::InvalidCommand(format!(
+                "delete from {} requires at least one filter column",
+                table.as_str()
+            )));
+        }
         if filter_columns.len() != filter_values.len() {
             return Err(WriteError::InvalidCommand(format!(
                 "delete from {} has {} filter columns but {} filter values",
@@ -1295,6 +1355,18 @@ impl WriteActor {
                 table.as_str(),
                 columns.len(),
                 values.len()
+            )));
+        }
+        if conflict_columns.is_empty() {
+            return Err(WriteError::InvalidCommand(format!(
+                "upsert into {} requires at least one conflict column",
+                table.as_str()
+            )));
+        }
+        if update_columns.is_empty() {
+            return Err(WriteError::InvalidCommand(format!(
+                "upsert into {} requires at least one update column",
+                table.as_str()
             )));
         }
 
@@ -1586,42 +1658,61 @@ impl WriteActor {
 
         let now = crate::util::now_secs()
             .map_err(|e| WriteError::Repository(ModelError::DatabaseError(e.to_string())))?;
-        for provider_genre in genres {
-            let name = crate::services::enrichment::normalize_name(&provider_genre.name);
-            let g = match genre::find_by_name_case_insensitive(&mut self.conn, &name).await? {
-                Some(g) => g,
-                None => {
-                    let id = GenreId::new();
-                    sqlx::query(
-                        "INSERT INTO genres (id, name, created_at, updated_at) \
-                             VALUES (?1, ?2, ?3, ?4)",
-                    )
-                    .bind(&id)
-                    .bind(&name)
-                    .bind(now)
-                    .bind(now)
-                    .execute(&mut self.conn)
-                    .await?;
-                    Genre {
-                        id,
-                        name,
-                        created_at: now,
-                        updated_at: now,
-                    }
-                }
-            };
-            sqlx::query(
-                "INSERT OR IGNORE INTO media_item_genres \
-                     (id, media_item_id, genre_id, created_at) \
-                     VALUES (?1, ?2, ?3, ?4)",
-            )
-            .bind(MediaItemGenreId::new())
-            .bind(&item_id)
-            .bind(&g.id)
-            .bind(now)
-            .execute(&mut self.conn)
-            .await?;
+
+        // Normalize + dedupe names, then batch-resolve existing genres.
+        let names: Vec<String> = genres
+            .iter()
+            .map(|g| crate::services::enrichment::normalize_name(&g.name))
+            .collect::<std::collections::HashSet<_>>()
+            .into_iter()
+            .collect();
+
+        let existing = genre::find_by_names(&mut self.conn, &names).await?;
+        let mut id_by_name: std::collections::HashMap<String, GenreId> =
+            existing.into_iter().map(|g| (g.name, g.id)).collect();
+
+        // Insert any missing genres in a single multi-row statement.
+        let mut new_rows: Vec<(GenreId, String)> = Vec::new();
+        for name in &names {
+            if id_by_name.contains_key(name) {
+                continue;
+            }
+            let id = GenreId::new();
+            id_by_name.insert(name.clone(), id.clone());
+            new_rows.push((id, name.clone()));
         }
+
+        if !new_rows.is_empty() {
+            let mut qb = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
+                "INSERT INTO genres (id, name, created_at, updated_at) ",
+            );
+            qb.push_values(new_rows.iter(), |mut b, (id, name)| {
+                b.push_bind(id.clone())
+                    .push_bind(name.clone())
+                    .push_bind(now)
+                    .push_bind(now);
+            });
+            qb.build().execute(&mut self.conn).await?;
+        }
+
+        // Tag the item in a single multi-row statement.
+        let ordered_ids: Vec<GenreId> = names
+            .iter()
+            .map(|n| id_by_name.get(n.as_str()).cloned())
+            .collect::<Option<_>>()
+            .ok_or_else(|| WriteError::InvalidCommand("genre id missing after insert".into()))?;
+
+        let mut qb = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
+            "INSERT OR IGNORE INTO media_item_genres (id, media_item_id, genre_id, created_at) ",
+        );
+        qb.push_values(ordered_ids.iter(), |mut b, genre_id| {
+            b.push_bind(MediaItemGenreId::new())
+                .push_bind(item_id.clone())
+                .push_bind(genre_id.clone())
+                .push_bind(now);
+        });
+        qb.build().execute(&mut self.conn).await?;
+
         Ok(())
     }
 
@@ -1641,49 +1732,85 @@ impl WriteActor {
 
         let now = crate::util::now_secs()
             .map_err(|e| WriteError::Repository(ModelError::DatabaseError(e.to_string())))?;
-        for member in cast.iter() {
-            let name = crate::services::enrichment::normalize_name(&member.name);
-            let p = match person::find_by_name_case_insensitive(&mut self.conn, &name).await? {
-                Some(p) => p,
-                None => {
-                    let id = PersonId::new();
-                    sqlx::query(
-                        "INSERT INTO people (id, name, provider_id, headshot_url, created_at, updated_at) \
-                             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                    )
-                    .bind(&id)
-                    .bind(&name)
-                    .bind(member.provider_id.as_deref())
-                    .bind(member.image_url.as_deref())
-                    .bind(now)
-                    .bind(now)
-                    .execute(&mut self.conn)
-                    .await?;
-                    Person {
-                        id,
-                        name,
-                        provider_id: member.provider_id.clone(),
-                        headshot_url: None,
-                        created_at: now,
-                        updated_at: now,
-                    }
-                }
-            };
 
-            sqlx::query(
-                "INSERT OR IGNORE INTO media_item_cast \
-                     (id, media_item_id, person_id, character_name, billing_order, created_at) \
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            )
-            .bind(MediaItemCastId::new())
-            .bind(&item_id)
-            .bind(&p.id)
-            .bind(&member.character)
-            .bind(member.order)
-            .bind(now)
-            .execute(&mut self.conn)
-            .await?;
+        // Normalize + dedupe person names, remembering the first member's
+        // provider_id + headshot_url for any newly-inserted person.
+        let mut names: Vec<String> = Vec::new();
+        let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+        let mut first_by_name: std::collections::HashMap<String, (Option<String>, Option<String>)> =
+            std::collections::HashMap::new();
+        for member in cast {
+            let name = crate::services::enrichment::normalize_name(&member.name);
+            if seen.insert(name.clone()) {
+                first_by_name.insert(
+                    name.clone(),
+                    (member.provider_id.clone(), member.image_url.clone()),
+                );
+                names.push(name);
+            }
         }
+
+        let existing = person::find_by_names(&mut self.conn, &names).await?;
+        let mut id_by_name: std::collections::HashMap<String, PersonId> =
+            existing.into_iter().map(|p| (p.name, p.id)).collect();
+
+        // Insert missing persons in a single multi-row statement.
+        let mut new_rows: Vec<(PersonId, String, Option<String>, Option<String>)> = Vec::new();
+        for name in &names {
+            if id_by_name.contains_key(name) {
+                continue;
+            }
+            let id = PersonId::new();
+            let (provider_id, headshot_url) = first_by_name
+                .get(name.as_str())
+                .cloned()
+                .unwrap_or((None, None));
+            id_by_name.insert(name.clone(), id.clone());
+            new_rows.push((id, name.clone(), provider_id, headshot_url));
+        }
+
+        if !new_rows.is_empty() {
+            let mut qb = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
+                "INSERT INTO people (id, name, provider_id, headshot_url, created_at, updated_at) ",
+            );
+            qb.push_values(
+                new_rows.iter(),
+                |mut b, (id, name, provider_id, headshot_url)| {
+                    b.push_bind(id.clone())
+                        .push_bind(name.clone())
+                        .push_bind(provider_id.clone())
+                        .push_bind(headshot_url.clone())
+                        .push_bind(now)
+                        .push_bind(now);
+                },
+            );
+            qb.build().execute(&mut self.conn).await?;
+        }
+
+        // Resolve person ids in original member order (preserving billing).
+        let mut credits: Vec<(PersonId, Option<String>, Option<i64>)> =
+            Vec::with_capacity(cast.len());
+        for member in cast {
+            let name = crate::services::enrichment::normalize_name(&member.name);
+            let person_id = id_by_name.get(&name).cloned().ok_or_else(|| {
+                WriteError::InvalidCommand(format!("person id missing for {name}"))
+            })?;
+            credits.push((person_id, member.character.clone(), member.order));
+        }
+
+        let mut qb = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
+            "INSERT OR IGNORE INTO media_item_cast (id, media_item_id, person_id, character_name, billing_order, created_at) ",
+        );
+        qb.push_values(credits.iter(), |mut b, (person_id, character, order)| {
+            b.push_bind(MediaItemCastId::new())
+                .push_bind(item_id.clone())
+                .push_bind(person_id.clone())
+                .push_bind(character.clone())
+                .push_bind(*order)
+                .push_bind(now);
+        });
+        qb.build().execute(&mut self.conn).await?;
+
         Ok(())
     }
 
@@ -1703,48 +1830,83 @@ impl WriteActor {
 
         let now = crate::util::now_secs()
             .map_err(|e| WriteError::Repository(ModelError::DatabaseError(e.to_string())))?;
+
+        // Normalize + dedupe person names, remembering the first member's
+        // provider_id + headshot_url for any newly-inserted person.
+        let mut names: Vec<String> = Vec::new();
+        let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+        let mut first_by_name: std::collections::HashMap<String, (Option<String>, Option<String>)> =
+            std::collections::HashMap::new();
         for member in crew {
             let name = crate::services::enrichment::normalize_name(&member.name);
-            let p = match person::find_by_name_case_insensitive(&mut self.conn, &name).await? {
-                Some(p) => p,
-                None => {
-                    let id = PersonId::new();
-                    sqlx::query(
-                        "INSERT INTO people (id, name, provider_id, headshot_url, created_at, updated_at) \
-                             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                    )
-                    .bind(&id)
-                    .bind(&name)
-                    .bind(member.provider_id.as_deref())
-                    .bind(member.image_url.as_deref())
-                    .bind(now)
-                    .bind(now)
-                    .execute(&mut self.conn)
-                    .await?;
-                    Person {
-                        id,
-                        name,
-                        provider_id: member.provider_id.clone(),
-                        headshot_url: None,
-                        created_at: now,
-                        updated_at: now,
-                    }
-                }
-            };
-
-            sqlx::query(
-                "INSERT OR IGNORE INTO media_item_crew \
-                     (id, media_item_id, person_id, job, created_at) \
-                     VALUES (?1, ?2, ?3, ?4, ?5)",
-            )
-            .bind(MediaItemCrewId::new())
-            .bind(&item_id)
-            .bind(&p.id)
-            .bind(&member.job)
-            .bind(now)
-            .execute(&mut self.conn)
-            .await?;
+            if seen.insert(name.clone()) {
+                first_by_name.insert(
+                    name.clone(),
+                    (member.provider_id.clone(), member.image_url.clone()),
+                );
+                names.push(name);
+            }
         }
+
+        let existing = person::find_by_names(&mut self.conn, &names).await?;
+        let mut id_by_name: std::collections::HashMap<String, PersonId> =
+            existing.into_iter().map(|p| (p.name, p.id)).collect();
+
+        // Insert missing persons in a single multi-row statement.
+        let mut new_rows: Vec<(PersonId, String, Option<String>, Option<String>)> = Vec::new();
+        for name in &names {
+            if id_by_name.contains_key(name) {
+                continue;
+            }
+            let id = PersonId::new();
+            let (provider_id, headshot_url) = first_by_name
+                .get(name.as_str())
+                .cloned()
+                .unwrap_or((None, None));
+            id_by_name.insert(name.clone(), id.clone());
+            new_rows.push((id, name.clone(), provider_id, headshot_url));
+        }
+
+        if !new_rows.is_empty() {
+            let mut qb = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
+                "INSERT INTO people (id, name, provider_id, headshot_url, created_at, updated_at) ",
+            );
+            qb.push_values(
+                new_rows.iter(),
+                |mut b, (id, name, provider_id, headshot_url)| {
+                    b.push_bind(id.clone())
+                        .push_bind(name.clone())
+                        .push_bind(provider_id.clone())
+                        .push_bind(headshot_url.clone())
+                        .push_bind(now)
+                        .push_bind(now);
+                },
+            );
+            qb.build().execute(&mut self.conn).await?;
+        }
+
+        // Resolve person ids in original member order.
+        let mut credits: Vec<(PersonId, String)> = Vec::with_capacity(crew.len());
+        for member in crew {
+            let name = crate::services::enrichment::normalize_name(&member.name);
+            let person_id = id_by_name.get(&name).cloned().ok_or_else(|| {
+                WriteError::InvalidCommand(format!("person id missing for {name}"))
+            })?;
+            credits.push((person_id, member.job.clone()));
+        }
+
+        let mut qb = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
+            "INSERT OR IGNORE INTO media_item_crew (id, media_item_id, person_id, job, created_at) ",
+        );
+        qb.push_values(credits.iter(), |mut b, (person_id, job)| {
+            b.push_bind(MediaItemCrewId::new())
+                .push_bind(item_id.clone())
+                .push_bind(person_id.clone())
+                .push_bind(job.clone())
+                .push_bind(now);
+        });
+        qb.build().execute(&mut self.conn).await?;
+
         Ok(())
     }
 
