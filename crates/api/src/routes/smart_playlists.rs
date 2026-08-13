@@ -255,11 +255,11 @@ mod tests {
     use mariner_core::domain::{ItemId, LibraryId};
     use mariner_core::models::library::{Library, LibraryType};
     use mariner_core::models::media_item::{self, NewMediaItem};
-    use mariner_core::models::media_metadata::{self, NewMediaMetadata};
+    use mariner_core::models::media_metadata::NewMediaMetadata;
     use mariner_core::models::{SmartPlaylistRule, SmartPlaylistSort};
     use mariner_core::test_support::now_secs;
     use mariner_core::write_actor::WriteActorHandle;
-    use sqlx::SqlitePool;
+
     use tower::util::ServiceExt;
 
     async fn seed_library(handle: &WriteActorHandle, name: &str, type_: LibraryType) -> Library {
@@ -292,10 +292,15 @@ mod tests {
         .expect("seed item")
     }
 
-    async fn seed_metadata(pool: &SqlitePool, item_id: ItemId, title: &str, year: Option<i64>) {
+    async fn seed_metadata(
+        handle: &WriteActorHandle,
+        item_id: ItemId,
+        title: &str,
+        year: Option<i64>,
+    ) {
         let t = now_secs();
-        media_metadata::insert(
-            pool,
+        mariner_core::test_support::insert_media_metadata(
+            handle,
             &NewMediaMetadata::builder()
                 .media_item_id(item_id)
                 .title(title.to_owned())
@@ -553,9 +558,9 @@ mod tests {
         let (state, token, _db) = authenticated_test_state().await;
         let lib = seed_library(&_db.handle, "Movies", LibraryType::Movie).await;
         let die_hard = seed_item(&_db.handle, lib.id.clone(), "/movies/die-hard.mkv").await;
-        seed_metadata(&_db.pool, die_hard.id, "Die Hard", Some(1988)).await;
+        seed_metadata(&_db.handle, die_hard.id, "Die Hard", Some(1988)).await;
         let gladiator = seed_item(&_db.handle, lib.id, "/movies/gladiator.mkv").await;
-        seed_metadata(&_db.pool, gladiator.id, "Gladiator", Some(2000)).await;
+        seed_metadata(&_db.handle, gladiator.id, "Gladiator", Some(2000)).await;
 
         let playlist = state
             .smart_playlist_service

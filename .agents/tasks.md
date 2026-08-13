@@ -86,6 +86,14 @@ Status: **Day 1-10 complete** (core implementation). Remaining: Day 11-14
   `clear_cast_for_item`/`clear_crew_for_item`, migrated the CRUD `delete` fns to
   `GenericDelete`, rewrote `technical_info::store_probe_result` to send
   `ProbeItem`, and routed the two raw-SQL test helpers through the actor.
+- [x] Inlined the remaining actor-invoked write SQL into `write_actor.rs`
+  (option a): removed `media_metadata::{insert,update,upsert_from_provider}`,
+  `tv_show`/`tv_season`/`artist`/`album`/`genre`/`person` write fns and
+  `media_item` linkages; their SQL now lives in the actor's linkage/genre/cast/
+  crew handlers + generic commands. Migrated every `test_support` seed factory
+  to actor-backed commands, rewired `crates/api` route tests to pass
+  `&db.handle`, and fixed `upsert_media_metadata` id/created_at read-back.
+  Workspace tests green (1134), clippy/fmt clean, `scripts/verify.sh` passes.
 - [ ] Day 11-12 — Add the §5 grep as a CI/lint step (Section 5 of plan); verify
   `activity_feed` is the only table on `events.db`.
 - [ ] Day 13-14 — Load test scenario, docs/architecture.md update,

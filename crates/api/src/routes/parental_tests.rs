@@ -16,7 +16,7 @@ use http_body_util::BodyExt;
 use mariner_core::domain::{ItemId, LibraryId};
 use mariner_core::models::library::{Library, LibraryType};
 use mariner_core::models::media_item::{self, NewMediaItem};
-use mariner_core::models::media_metadata::{self, NewMediaMetadata};
+use mariner_core::models::media_metadata::NewMediaMetadata;
 use mariner_core::test_support::{now_secs, test_db};
 use mariner_core::write_actor::WriteActorHandle;
 use serde_json::{json, Value};
@@ -41,7 +41,7 @@ async fn seed_library(handle: &WriteActorHandle) -> Library {
 /// Seed a movie with the given content rating (None = no rating data).
 async fn seed_item(
     handle: &WriteActorHandle,
-    pool: &SqlitePool,
+    _pool: &SqlitePool,
     library_id: LibraryId,
     path: &str,
     rating: Option<&str>,
@@ -66,8 +66,8 @@ async fn seed_item(
     .await
     .expect("seed item");
 
-    media_metadata::insert(
-        pool,
+    mariner_core::test_support::insert_media_metadata(
+        handle,
         &NewMediaMetadata::builder()
             .media_item_id(item.id.clone())
             .title(path.to_owned())
@@ -948,8 +948,8 @@ async fn next_up_suppresses_restricted_episode() {
         "",
     )
     .await;
-    let show = mariner_core::test_support::seed_tv_show(&db.pool, &lib.id, "Show").await;
-    let season = mariner_core::test_support::seed_tv_season(&db.pool, &show.id, 1).await;
+    let show = mariner_core::test_support::seed_tv_show(&db.handle, &lib.id, "Show").await;
+    let season = mariner_core::test_support::seed_tv_season(&db.handle, &show.id, 1).await;
 
     // s01e01 (PG — allowed) then s01e02 (R — restricted next-up).
     let e1 = media_item::insert(
@@ -993,8 +993,8 @@ async fn next_up_suppresses_restricted_episode() {
         (e1.id.clone(), "S01E01", Some("PG")),
         (e2.id.clone(), "S01E02", Some("R")),
     ] {
-        media_metadata::insert(
-            &db.pool,
+        mariner_core::test_support::insert_media_metadata(
+            &db.handle,
             &NewMediaMetadata::builder()
                 .media_item_id(item_id)
                 .title(title.to_owned())

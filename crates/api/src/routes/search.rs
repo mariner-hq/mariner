@@ -95,7 +95,7 @@ mod tests {
     use mariner_core::domain::LibraryId;
     use mariner_core::models::library::LibraryType;
     use mariner_core::models::media_item::{self, NewMediaItem};
-    use mariner_core::models::media_metadata::{self, NewMediaMetadata};
+    use mariner_core::models::media_metadata::NewMediaMetadata;
     use mariner_core::test_support::{now_secs, test_db};
     use mariner_core::write_actor::WriteActorHandle;
     use sqlx::SqlitePool;
@@ -109,7 +109,7 @@ mod tests {
     /// Seed a media item with metadata in the given library for testing.
     async fn seed_item_in_library(
         handle: &WriteActorHandle,
-        pool: &SqlitePool,
+        _pool: &SqlitePool,
         lib_id: LibraryId,
         title: &str,
         year: Option<i64>,
@@ -136,8 +136,8 @@ mod tests {
         .await
         .expect("seed item");
 
-        media_metadata::insert(
-            pool,
+        mariner_core::test_support::insert_media_metadata(
+            handle,
             &NewMediaMetadata::builder()
                 .media_item_id(item.id.clone())
                 .title(title.to_owned())
@@ -378,8 +378,8 @@ mod tests {
         .await
         .expect("seed tv item");
 
-        media_metadata::insert(
-            &db.pool,
+        mariner_core::test_support::insert_media_metadata(
+            &db.handle,
             &NewMediaMetadata::builder()
                 .media_item_id(tv_item.id)
                 .title("Inception: The Series - Pilot".to_owned())
@@ -671,8 +671,8 @@ mod tests {
         .await
         .expect("seed item");
 
-        media_metadata::insert(
-            &db.pool,
+        mariner_core::test_support::insert_media_metadata(
+            &db.handle,
             &NewMediaMetadata::builder()
                 .media_item_id(item.id.clone())
                 .title("Inception".to_owned())

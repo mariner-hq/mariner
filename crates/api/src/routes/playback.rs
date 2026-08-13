@@ -381,8 +381,8 @@ mod tests {
             "",
         )
         .await;
-        let show = mariner_core::test_support::seed_tv_show(&_db.pool, &lib.id, "Serial").await;
-        let season = mariner_core::test_support::seed_tv_season(&_db.pool, &show.id, 1).await;
+        let show = mariner_core::test_support::seed_tv_show(&_db.handle, &lib.id, "Serial").await;
+        let season = mariner_core::test_support::seed_tv_season(&_db.handle, &show.id, 1).await;
 
         let ep1 = media_item::insert(
             &_db.handle,

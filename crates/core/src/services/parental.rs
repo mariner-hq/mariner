@@ -63,12 +63,12 @@ mod tests {
     use super::*;
     use crate::models::library::LibraryType;
     use crate::models::media_item::{self, NewMediaItem};
-    use crate::models::media_metadata::{self, NewMediaMetadata};
+    use crate::models::media_metadata::NewMediaMetadata;
     use crate::test_support;
 
     async fn seed_item_with_rating(
         handle: &crate::write_actor::WriteActorHandle,
-        pool: &sqlx::SqlitePool,
+        _pool: &sqlx::SqlitePool,
         path: &str,
         rating: Option<&str>,
     ) -> ItemId {
@@ -104,8 +104,8 @@ mod tests {
         )
         .await
         .expect("insert item");
-        media_metadata::insert(
-            pool,
+        test_support::insert_media_metadata(
+            handle,
             &NewMediaMetadata::builder()
                 .media_item_id(item.id.clone())
                 .title(path.to_owned())

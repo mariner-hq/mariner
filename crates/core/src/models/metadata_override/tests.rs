@@ -285,13 +285,13 @@ async fn delete_override_nonexistent() {
 /// Returns (media_item_id, media_metadata).
 async fn seed_media_item_with_metadata(
     handle: &WriteActorHandle,
-    pool: &sqlx::SqlitePool,
+    _pool: &sqlx::SqlitePool,
 ) -> (ItemId, media_metadata::MediaMetadata) {
     let media_item_id = seed_media_item(handle).await;
     let t = test_support::now_secs();
 
-    let meta = media_metadata::insert(
-        pool,
+    let meta = test_support::insert_media_metadata(
+        handle,
         &NewMediaMetadata::builder()
             .media_item_id(media_item_id.clone())
             .title("Original Title".to_owned())

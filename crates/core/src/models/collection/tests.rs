@@ -752,8 +752,8 @@ async fn collection_items_respect_content_restriction() {
     }
 
     // The restricted item carries an R rating; the other has none.
-    crate::models::media_metadata::insert(
-        &ctx.pool,
+    test_support::insert_media_metadata(
+        &ctx.handle,
         &crate::models::NewMediaMetadata::builder()
             .media_item_id(restricted.clone())
             .title("Scary".to_owned())

@@ -237,7 +237,7 @@ mod tests {
 
         // Insert provider metadata.
         let _meta =
-            mariner_core::test_support::seed_media_metadata(&pool, &item.id, "Original Title")
+            mariner_core::test_support::seed_media_metadata(&handle, &item.id, "Original Title")
                 .await;
 
         // Apply a manual override for the title.
@@ -288,12 +288,12 @@ mod tests {
         .await;
 
         // Step 2: create a show in that library.
-        let show = mariner_core::test_support::seed_tv_show(&pool, &lib.id, "Test Show").await;
+        let show = mariner_core::test_support::seed_tv_show(&handle, &lib.id, "Test Show").await;
         assert_eq!(show.library_id, lib.id.clone());
 
         // Step 3: create two seasons under the show.
-        let s1 = mariner_core::test_support::seed_tv_season(&pool, &show.id, 1).await;
-        let s2 = mariner_core::test_support::seed_tv_season(&pool, &show.id, 2).await;
+        let s1 = mariner_core::test_support::seed_tv_season(&handle, &show.id, 1).await;
+        let s2 = mariner_core::test_support::seed_tv_season(&handle, &show.id, 2).await;
 
         // Step 4: insert episodes linked to each season.
         // seed_media_item doesn't support season/episode; update after insert.

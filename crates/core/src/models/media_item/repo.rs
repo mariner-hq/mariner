@@ -1,13 +1,11 @@
 use super::model::{
     FindByAlbumIdPaginated, FindByArtistIdPaginated, FindByGenrePaginated, FindByPersonPaginated,
-    FindBySeasonIdPaginated, FindByShowIdPaginated, FindPaginated, LinkToAlbumParams,
-    LinkToSeasonParams, MediaItem, MediaItemWithLibrary, NewMediaItem, NextEpisodeParams,
-    ScanPreload, SearchByTitle, UpdateMediaItem, UpdateSizeMtime,
+    FindBySeasonIdPaginated, FindByShowIdPaginated, FindPaginated, MediaItem, MediaItemWithLibrary,
+    NewMediaItem, NextEpisodeParams, ScanPreload, SearchByTitle, UpdateMediaItem, UpdateSizeMtime,
 };
 use crate::domain::{AlbumId, ArtistId, ItemId, LibraryId, SeasonId, ShowId};
 use crate::models::error::ModelError;
 use crate::models::media_metadata::{push_content_rating_filter, push_content_rating_join};
-use crate::models::tv_season;
 use crate::parental::ContentRestriction;
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand};
 use sqlx::{QueryBuilder, Sqlite, SqlitePool};
@@ -622,107 +620,6 @@ pub async fn delete(write_actor: &WriteActorHandle, id: ItemId) -> Result<(), Mo
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
 
     Ok(())
-}
-
-/// Link a media item to a TV season and set its episode number (MAR-017).
-///
-/// Sets both `season_id` and `episode_number` in a single update. Validates
-/// that the season exists before performing the write — a nonexistent
-/// `season_id` returns `TvSeasonNotFound`. Returns the updated row on
-/// success, or `MediaItemNotFound` if no `media_items` row matches.
-/// Link a media item to a season and episode (MAR-017).
-///
-/// Accepts an explicit `&mut Transaction` to support atomic enrichment
-/// writes (MAR-024).
-pub async fn link_to_season(
-    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
-    params: &LinkToSeasonParams,
-) -> Result<MediaItem, ModelError> {
-    // Validate that the season exists before touching media_items.
-    tv_season::find_by_id(&mut **tx, params.season_id.clone()).await?;
-
-    let now = crate::util::now_secs()?;
-
-    sqlx::query_as::<_, MediaItem>(
-        "UPDATE media_items SET season_id = ?1, episode_number = ?2, updated_at = ?3 \
-             WHERE id = ?4 \
-             RETURNING id, library_id, path, size, mtime, missing_since, \
-                       season_id, episode_number, album_id, track_number, \
-                       created_at, updated_at",
-    )
-    .bind(params.season_id.clone())
-    .bind(params.episode_number)
-    .bind(now)
-    .bind(params.id.clone())
-    .fetch_optional(&mut **tx)
-    .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))?
-    .ok_or_else(|| ModelError::MediaItemNotFound(params.id.to_string()))
-}
-
-/// Link a media item to an album and set its track number (MAR-018).
-///
-/// Accepts an explicit `&mut Transaction` to support atomic enrichment
-/// writes (MAR-024).
-pub async fn link_to_album(
-    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
-    params: &LinkToAlbumParams,
-) -> Result<MediaItem, ModelError> {
-    // Validate that the album exists before touching media_items.
-    crate::models::album::find_by_id(&mut **tx, params.album_id.clone()).await?;
-
-    let now = crate::util::now_secs()?;
-
-    sqlx::query_as::<_, MediaItem>(
-        "UPDATE media_items SET album_id = ?1, track_number = ?2, updated_at = ?3 \
-             WHERE id = ?4 \
-             RETURNING id, library_id, path, size, mtime, missing_since, \
-                       season_id, episode_number, album_id, track_number, \
-                       created_at, updated_at",
-    )
-    .bind(params.album_id.clone())
-    .bind(params.track_number)
-    .bind(now)
-    .bind(params.id.clone())
-    .fetch_optional(&mut **tx)
-    .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))?
-    .ok_or_else(|| ModelError::MediaItemNotFound(params.id.to_string()))
-}
-
-/// Pool-based convenience wrapper for [`link_to_album`] — opens and commits
-/// a short-lived transaction.
-#[cfg(any(test, feature = "test-utils"))]
-pub async fn link_to_album_via_pool(
-    pool: &SqlitePool,
-    params: &LinkToAlbumParams,
-) -> Result<MediaItem, ModelError> {
-    let mut tx = pool
-        .begin()
-        .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
-    let item = link_to_album(&mut tx, params).await?;
-    tx.commit()
-        .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
-    Ok(item)
-}
-
-/// Pool-based convenience wrapper for [`link_to_season`].
-#[cfg(any(test, feature = "test-utils"))]
-pub async fn link_to_season_via_pool(
-    pool: &SqlitePool,
-    params: &LinkToSeasonParams,
-) -> Result<MediaItem, ModelError> {
-    let mut tx = pool
-        .begin()
-        .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
-    let item = link_to_season(&mut tx, params).await?;
-    tx.commit()
-        .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
-    Ok(item)
 }
 
 /// Find all media items (episodes) belonging to a season, ordered by episode number.

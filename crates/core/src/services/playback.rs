@@ -314,8 +314,8 @@ mod tests {
     use crate::domain::ShowId;
     use crate::models::library::LibraryType;
     use crate::models::media_item::{self, NewMediaItem};
-    use crate::models::tv_season::{self, NewTvSeason};
-    use crate::models::tv_show::{self, NewTvShow};
+    use crate::models::tv_season::NewTvSeason;
+    use crate::models::tv_show::NewTvShow;
     use crate::test_support;
 
     const DURATION: f64 = 1000.0;
@@ -403,7 +403,7 @@ mod tests {
     /// Seed a TV library with one show, two seasons, and the given episodes
     /// per season. Returns (library_id, show_id, season1_id, season2_id).
     async fn seed_tv(
-        pool: &sqlx::SqlitePool,
+        _pool: &sqlx::SqlitePool,
         handle: &crate::write_actor::WriteActorHandle,
         t: i64,
         season1_episodes: &[i64],
@@ -416,8 +416,8 @@ mod tests {
     ) {
         let lib = test_support::seed_library(handle, "TVLib", LibraryType::Tv, "").await;
 
-        let show = tv_show::insert(
-            pool,
+        let show = test_support::insert_tv_show(
+            handle,
             &NewTvShow {
                 library_id: lib.id.clone(),
                 title: "Test Show".to_owned(),
@@ -430,8 +430,8 @@ mod tests {
         .await
         .expect("insert show");
 
-        let season1 = tv_season::insert(
-            pool,
+        let season1 = test_support::insert_tv_season(
+            handle,
             &NewTvSeason {
                 show_id: show.id.clone(),
                 season_number: 1,
@@ -443,8 +443,8 @@ mod tests {
         .await
         .expect("insert season 1");
 
-        let season2 = tv_season::insert(
-            pool,
+        let season2 = test_support::insert_tv_season(
+            handle,
             &NewTvSeason {
                 show_id: show.id.clone(),
                 season_number: 2,

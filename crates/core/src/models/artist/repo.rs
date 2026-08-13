@@ -1,4 +1,4 @@
-use super::model::{Artist, NewArtist};
+use super::model::Artist;
 use crate::domain::ArtistId;
 use crate::models::error::ModelError;
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle};
@@ -7,28 +7,6 @@ use sqlx::SqlitePool;
 // ---------------------------------------------------------------------------
 // Artist repository functions
 // ---------------------------------------------------------------------------
-
-/// Insert a new artist and return the full row with its generated id.
-pub async fn insert(
-    executor: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
-    new: &NewArtist,
-) -> Result<Artist, ModelError> {
-    let id = ArtistId::new();
-    sqlx::query_as::<_, Artist>(
-        "INSERT INTO artists (id, name, provider_id, provider, created_at, updated_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6) \
-             RETURNING id, name, provider_id, provider, created_at, updated_at",
-    )
-    .bind(id)
-    .bind(new.name())
-    .bind(new.provider_id())
-    .bind(new.provider())
-    .bind(new.created_at())
-    .bind(new.updated_at())
-    .fetch_one(executor)
-    .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))
-}
 
 /// Find all artists across every library, ordered by name.
 pub async fn find_all(pool: &SqlitePool) -> Result<Vec<Artist>, ModelError> {

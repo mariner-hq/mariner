@@ -23,8 +23,8 @@ async fn insert_and_query_tv_show() {
     let t = now();
     let lib_id = seed_library(&db.handle).await;
 
-    let show = insert(
-        &pool,
+    let show = test_support::insert_tv_show(
+        &db.handle,
         &NewTvShow {
             library_id: lib_id.clone(),
             title: "Breaking Bad".to_owned(),
@@ -70,8 +70,8 @@ async fn find_by_library_id_returns_shows() {
     let t = now();
     let lib_id = seed_library(&db.handle).await;
 
-    let _show_a = insert(
-        &pool,
+    let _show_a = test_support::insert_tv_show(
+        &db.handle,
         &NewTvShow {
             library_id: lib_id.clone(),
             title: "Better Call Saul".to_owned(),
@@ -84,8 +84,8 @@ async fn find_by_library_id_returns_shows() {
     .await
     .expect("insert show A");
 
-    let _show_b = insert(
-        &pool,
+    let _show_b = test_support::insert_tv_show(
+        &db.handle,
         &NewTvShow {
             library_id: lib_id.clone(),
             title: "Breaking Bad".to_owned(),
@@ -125,8 +125,8 @@ async fn delete_show_succeeds_when_no_seasons() {
     let t = now();
     let lib_id = seed_library(&db.handle).await;
 
-    let show = insert(
-        &pool,
+    let show = test_support::insert_tv_show(
+        &db.handle,
         &NewTvShow {
             library_id: lib_id,
             title: "The Wire".to_owned(),
@@ -164,8 +164,8 @@ async fn delete_show_with_seasons_fails() {
     let t = now();
     let lib_id = seed_library(&db.handle).await;
 
-    let show = insert(
-        &pool,
+    let show = test_support::insert_tv_show(
+        &db.handle,
         &NewTvShow {
             library_id: lib_id,
             title: "The Office".to_owned(),
@@ -179,8 +179,8 @@ async fn delete_show_with_seasons_fails() {
     .expect("insert show");
 
     // Insert a season under the show.
-    let season = crate::models::tv_season::insert(
-        &pool,
+    let season = test_support::insert_tv_season(
+        &db.handle,
         &crate::models::NewTvSeason {
             show_id: show.id.clone(),
             season_number: 1,
@@ -221,8 +221,8 @@ async fn find_by_title_and_library_is_case_insensitive() {
     let lib_id = seed_library(&db.handle).await;
 
     // Insert with mixed case.
-    insert(
-        &pool,
+    test_support::insert_tv_show(
+        &db.handle,
         &NewTvShow {
             library_id: lib_id.clone(),
             title: "Vikings".to_owned(),

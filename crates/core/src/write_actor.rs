@@ -5,20 +5,20 @@
 //! See `docs/plans/write-actor.md` for the full design rationale.
 
 use crate::domain::{
-    AlbumId, ItemId, LibraryId, MediaAudioTrackId, MediaItemCastId, MediaItemCrewId,
-    MediaItemGenreId, MediaSubtitleTrackId, MediaTechnicalInfoId, SeasonId, ShowId,
+    AlbumId, ArtistId, GenreId, ItemId, LibraryId, MediaAudioTrackId, MediaItemCastId,
+    MediaItemCrewId, MediaItemGenreId, MediaMetadataId, MediaSubtitleTrackId, MediaTechnicalInfoId,
+    PersonId, SeasonId, ShowId,
 };
 use crate::filename_parser::ParsedFilename;
 use crate::metadata::{ProviderCastMember, ProviderCrewMember, ProviderGenre, ProviderMetadata};
 use crate::models::{
     album::{self, NewAlbum},
-    artist::{self, NewArtist},
-    genre::{self, NewGenre},
+    artist::{self, Artist},
+    genre::{self, Genre},
     media_item::NewMediaItem,
-    media_metadata::{self, UpsertMetadata},
-    person::{self, NewPerson},
-    tv_season::{self, NewTvSeason},
-    tv_show::{self, NewTvShow, ShowMetadataUpdate},
+    person::{self, Person},
+    tv_season::{self, TvSeason},
+    tv_show::{self, TvShow},
     LibraryType, ModelError,
 };
 use crate::probe::ProbedTechnicalInfo;
@@ -297,6 +297,8 @@ pub enum TableName {
     Subtitles,
     TrickplayData,
     GenreTags,
+    MediaItemCast,
+    MediaItemCrew,
     UserLibraries,
     People,
     Genres,
@@ -326,6 +328,8 @@ impl TableName {
             TableName::Subtitles => "subtitles",
             TableName::TrickplayData => "trickplay_data",
             TableName::GenreTags => "media_item_genres",
+            TableName::MediaItemCast => "media_item_cast",
+            TableName::MediaItemCrew => "media_item_crew",
             TableName::UserLibraries => "user_libraries",
             TableName::People => "people",
             TableName::Genres => "genres",
@@ -726,14 +730,46 @@ impl WriteActor {
         needs_review: bool,
     ) -> Result<(), WriteError> {
         // 1. Upsert media_metadata.
-        media_metadata::upsert_from_provider(
-            &mut self.conn,
-            UpsertMetadata {
-                media_item_id: item_id.clone(),
-                metadata,
-                needs_review,
-            },
+        let now = crate::util::now_secs()
+            .map_err(|e| WriteError::Repository(ModelError::DatabaseError(e.to_string())))?;
+        sqlx::query(
+            "INSERT INTO media_metadata \
+                 (id, media_item_id, title, year, runtime, overview, poster_url, \
+                  provider_id, provider, release_date, vote_average, vote_count, \
+                  content_rating, needs_review, created_at, updated_at) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16) \
+                 ON CONFLICT(media_item_id) DO UPDATE SET \
+                 title = excluded.title, \
+                 year = excluded.year, \
+                 runtime = excluded.runtime, \
+                 overview = excluded.overview, \
+                 poster_url = excluded.poster_url, \
+                 provider_id = excluded.provider_id, \
+                 provider = excluded.provider, \
+                 release_date = excluded.release_date, \
+                 vote_average = excluded.vote_average, \
+                 vote_count = excluded.vote_count, \
+                 content_rating = excluded.content_rating, \
+                 needs_review = excluded.needs_review, \
+                 updated_at = excluded.updated_at",
         )
+        .bind(MediaMetadataId::new())
+        .bind(item_id.clone())
+        .bind(&metadata.title)
+        .bind(metadata.year)
+        .bind(metadata.runtime)
+        .bind(&metadata.overview)
+        .bind(&metadata.poster_url)
+        .bind(Some(&metadata.provider_id))
+        .bind(Some(&metadata.provider))
+        .bind(&metadata.release_date)
+        .bind(metadata.vote_average)
+        .bind(metadata.vote_count)
+        .bind(metadata.content_rating.as_deref())
+        .bind(needs_review)
+        .bind(now)
+        .bind(now)
+        .execute(&mut self.conn)
         .await?;
 
         match library_type {
@@ -760,18 +796,22 @@ impl WriteActor {
         show_id: ShowId,
         metadata: &ProviderMetadata,
     ) -> Result<(), WriteError> {
-        tv_show::update_metadata(
-            &mut self.conn,
-            show_id.clone(),
-            &ShowMetadataUpdate {
-                provider_id: Some(metadata.provider_id.as_str()),
-                provider: Some(metadata.provider.as_str()),
-                poster_url: metadata.poster_url.as_deref(),
-                overview: metadata.overview.as_deref(),
-                year: metadata.year,
-                content_rating: metadata.content_rating.as_deref(),
-            },
+        let now = crate::util::now_secs()
+            .map_err(|e| WriteError::Repository(ModelError::DatabaseError(e.to_string())))?;
+        sqlx::query(
+            "UPDATE tv_shows SET provider_id = ?2, provider = ?3, \
+                 poster_url = ?4, overview = ?5, year = ?6, content_rating = ?7, \
+                 updated_at = ?8 WHERE id = ?1",
         )
+        .bind(&show_id)
+        .bind(Some(metadata.provider_id.as_str()))
+        .bind(Some(metadata.provider.as_str()))
+        .bind(metadata.poster_url.as_deref())
+        .bind(metadata.overview.as_deref())
+        .bind(metadata.year)
+        .bind(metadata.content_rating.as_deref())
+        .bind(now)
+        .execute(&mut self.conn)
         .await?;
 
         for s in &metadata.seasons {
@@ -782,13 +822,19 @@ impl WriteActor {
             )
             .await?
             {
-                tv_season::update_metadata(
-                    &mut self.conn,
-                    season.id,
-                    s.poster_url.as_deref(),
-                    s.overview.as_deref(),
-                    s.name.as_deref(),
+                let now = crate::util::now_secs().map_err(|e| {
+                    WriteError::Repository(ModelError::DatabaseError(e.to_string()))
+                })?;
+                sqlx::query(
+                    "UPDATE tv_seasons SET poster_url = ?2, overview = ?3, name = ?4, \
+                         updated_at = ?5 WHERE id = ?1",
                 )
+                .bind(&season.id)
+                .bind(s.poster_url.as_deref())
+                .bind(s.overview.as_deref())
+                .bind(s.name.as_deref())
+                .bind(now)
+                .execute(&mut self.conn)
                 .await?;
             }
         }
@@ -1051,19 +1097,21 @@ impl WriteActor {
                 created_shows.insert(normalized_title.clone(), id.clone());
                 id
             } else {
-                let show = tv_show::insert(
-                    &mut self.conn,
-                    &NewTvShow {
-                        library_id: library_id.clone(),
-                        title: original_title.clone(),
-                        provider_id: None,
-                        provider: None,
-                        created_at: now,
-                        updated_at: now,
-                    },
+                let id = ShowId::new();
+                sqlx::query(
+                    "INSERT INTO tv_shows (id, library_id, title, provider_id, provider, \
+                         poster_url, overview, year, content_rating, created_at, updated_at) \
+                         VALUES (?1, ?2, ?3, ?4, ?5, NULL, NULL, NULL, NULL, ?6, ?7)",
                 )
+                .bind(&id)
+                .bind(library_id)
+                .bind(original_title)
+                .bind(None::<&str>)
+                .bind(None::<&str>)
+                .bind(now)
+                .bind(now)
+                .execute(&mut self.conn)
                 .await?;
-                let id = show.id;
                 created_shows.insert(normalized_title.clone(), id.clone());
                 id
             };
@@ -1077,18 +1125,21 @@ impl WriteActor {
             {
                 s.id
             } else {
-                let season = tv_season::insert(
-                    &mut self.conn,
-                    &NewTvSeason {
-                        show_id,
-                        season_number: *season_num,
-                        provider_id: None,
-                        created_at: now,
-                        updated_at: now,
-                    },
+                let season_id = SeasonId::new();
+                sqlx::query(
+                    "INSERT INTO tv_seasons (id, show_id, season_number, provider_id, \
+                         poster_url, overview, name, created_at, updated_at) \
+                         VALUES (?1, ?2, ?3, ?4, NULL, NULL, NULL, ?5, ?6)",
                 )
+                .bind(&season_id)
+                .bind(&show_id)
+                .bind(*season_num)
+                .bind(None::<&str>)
+                .bind(now)
+                .bind(now)
+                .execute(&mut self.conn)
                 .await?;
-                season.id
+                season_id
             };
             map.insert((normalized_title.clone(), *season_num), sid);
         }
@@ -1248,18 +1299,34 @@ impl WriteActor {
                 let now = crate::util::now_secs().map_err(|e| {
                     WriteError::Repository(ModelError::DatabaseError(e.to_string()))
                 })?;
-                tv_show::insert(
-                    &mut self.conn,
-                    &NewTvShow {
-                        library_id,
-                        title: parsed.title.clone(),
-                        provider_id: None,
-                        provider: None,
-                        created_at: now,
-                        updated_at: now,
-                    },
+                let id = ShowId::new();
+                sqlx::query(
+                    "INSERT INTO tv_shows (id, library_id, title, provider_id, provider, \
+                         poster_url, overview, year, content_rating, created_at, updated_at) \
+                         VALUES (?1, ?2, ?3, ?4, ?5, NULL, NULL, NULL, NULL, ?6, ?7)",
                 )
-                .await?
+                .bind(&id)
+                .bind(&library_id)
+                .bind(&parsed.title)
+                .bind(None::<&str>)
+                .bind(None::<&str>)
+                .bind(now)
+                .bind(now)
+                .execute(&mut self.conn)
+                .await?;
+                TvShow {
+                    id,
+                    library_id,
+                    title: parsed.title.clone(),
+                    provider_id: None,
+                    provider: None,
+                    poster_url: None,
+                    overview: None,
+                    year: None,
+                    content_rating: None,
+                    created_at: now,
+                    updated_at: now,
+                }
             }
         };
 
@@ -1276,17 +1343,31 @@ impl WriteActor {
                     let now = crate::util::now_secs().map_err(|e| {
                         WriteError::Repository(ModelError::DatabaseError(e.to_string()))
                     })?;
-                    tv_season::insert(
-                        &mut self.conn,
-                        &NewTvSeason {
-                            show_id: show.id.clone(),
-                            season_number,
-                            provider_id: None,
-                            created_at: now,
-                            updated_at: now,
-                        },
+                    let season_id = SeasonId::new();
+                    sqlx::query(
+                        "INSERT INTO tv_seasons (id, show_id, season_number, provider_id, \
+                             poster_url, overview, name, created_at, updated_at) \
+                             VALUES (?1, ?2, ?3, ?4, NULL, NULL, NULL, ?5, ?6)",
                     )
-                    .await?
+                    .bind(&season_id)
+                    .bind(show.id.clone())
+                    .bind(season_number)
+                    .bind(None::<&str>)
+                    .bind(now)
+                    .bind(now)
+                    .execute(&mut self.conn)
+                    .await?;
+                    TvSeason {
+                        id: season_id,
+                        show_id: show.id.clone(),
+                        season_number,
+                        provider_id: None,
+                        poster_url: None,
+                        overview: None,
+                        name: None,
+                        created_at: now,
+                        updated_at: now,
+                    }
                 }
             };
 
@@ -1331,32 +1412,41 @@ impl WriteActor {
             return Ok(());
         };
 
-        let artist =
-            match artist::find_by_name_case_insensitive(&mut self.conn, &artist_name).await? {
-                Some(a) => a,
-                None => {
-                    let now = crate::util::now_secs().map_err(|e| {
-                        WriteError::Repository(ModelError::DatabaseError(e.to_string()))
-                    })?;
-                    artist::insert(
-                        &mut self.conn,
-                        &NewArtist::builder()
-                            .name(artist_name)
-                            .provider_id(
-                                metadata
-                                    .artist_credits
-                                    .first()
-                                    .and_then(|a| a.provider_id.clone()),
-                            )
-                            .provider(Some(metadata.provider.clone()))
-                            .created_at(now)
-                            .updated_at(now)
-                            .build()
-                            .map_err(WriteError::Repository)?,
+        let artist = match artist::find_by_name_case_insensitive(&mut self.conn, &artist_name)
+            .await?
+        {
+            Some(a) => a,
+            None => {
+                let now = crate::util::now_secs().map_err(|e| {
+                    WriteError::Repository(ModelError::DatabaseError(e.to_string()))
+                })?;
+                let provider_id = metadata
+                    .artist_credits
+                    .first()
+                    .and_then(|a| a.provider_id.clone());
+                let id = ArtistId::new();
+                sqlx::query(
+                        "INSERT INTO artists (id, name, provider_id, provider, created_at, updated_at) \
+                             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
                     )
-                    .await?
+                    .bind(&id)
+                    .bind(&artist_name)
+                    .bind(provider_id.as_deref())
+                    .bind(Some(metadata.provider.as_str()))
+                    .bind(now)
+                    .bind(now)
+                    .execute(&mut self.conn)
+                    .await?;
+                Artist {
+                    id,
+                    name: artist_name,
+                    provider_id,
+                    provider: Some(metadata.provider.clone()),
+                    created_at: now,
+                    updated_at: now,
                 }
-            };
+            }
+        };
 
         let album_title = match &parsed.album_hint {
             Some(hint) => crate::services::enrichment::normalize_name(hint),
@@ -1451,15 +1541,23 @@ impl WriteActor {
             let g = match genre::find_by_name_case_insensitive(&mut self.conn, &name).await? {
                 Some(g) => g,
                 None => {
-                    genre::insert(
-                        &mut self.conn,
-                        &NewGenre {
-                            name,
-                            created_at: now,
-                            updated_at: now,
-                        },
+                    let id = GenreId::new();
+                    sqlx::query(
+                        "INSERT INTO genres (id, name, created_at, updated_at) \
+                             VALUES (?1, ?2, ?3, ?4)",
                     )
-                    .await?
+                    .bind(&id)
+                    .bind(&name)
+                    .bind(now)
+                    .bind(now)
+                    .execute(&mut self.conn)
+                    .await?;
+                    Genre {
+                        id,
+                        name,
+                        created_at: now,
+                        updated_at: now,
+                    }
                 }
             };
             let _ = sqlx::query(
@@ -1498,17 +1596,27 @@ impl WriteActor {
             let p = match person::find_by_name_case_insensitive(&mut self.conn, &name).await? {
                 Some(p) => p,
                 None => {
-                    person::insert(
-                        &mut self.conn,
-                        &NewPerson {
-                            name,
-                            provider_id: member.provider_id.clone(),
-                            headshot_url: None,
-                            created_at: now,
-                            updated_at: now,
-                        },
+                    let id = PersonId::new();
+                    sqlx::query(
+                        "INSERT INTO people (id, name, provider_id, headshot_url, created_at, updated_at) \
+                             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
                     )
-                    .await?
+                    .bind(&id)
+                    .bind(&name)
+                    .bind(member.provider_id.as_deref())
+                    .bind(None::<&str>)
+                    .bind(now)
+                    .bind(now)
+                    .execute(&mut self.conn)
+                    .await?;
+                    Person {
+                        id,
+                        name,
+                        provider_id: member.provider_id.clone(),
+                        headshot_url: None,
+                        created_at: now,
+                        updated_at: now,
+                    }
                 }
             };
 
@@ -1550,17 +1658,27 @@ impl WriteActor {
             let p = match person::find_by_name_case_insensitive(&mut self.conn, &name).await? {
                 Some(p) => p,
                 None => {
-                    person::insert(
-                        &mut self.conn,
-                        &NewPerson {
-                            name,
-                            provider_id: member.provider_id.clone(),
-                            headshot_url: None,
-                            created_at: now,
-                            updated_at: now,
-                        },
+                    let id = PersonId::new();
+                    sqlx::query(
+                        "INSERT INTO people (id, name, provider_id, headshot_url, created_at, updated_at) \
+                             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
                     )
-                    .await?
+                    .bind(&id)
+                    .bind(&name)
+                    .bind(member.provider_id.as_deref())
+                    .bind(None::<&str>)
+                    .bind(now)
+                    .bind(now)
+                    .execute(&mut self.conn)
+                    .await?;
+                    Person {
+                        id,
+                        name,
+                        provider_id: member.provider_id.clone(),
+                        headshot_url: None,
+                        created_at: now,
+                        updated_at: now,
+                    }
                 }
             };
 
