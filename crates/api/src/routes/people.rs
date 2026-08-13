@@ -139,12 +139,12 @@ mod tests {
     use http_body_util::BodyExt;
     use mariner_core::domain::{ItemId, LibraryId};
     use mariner_core::models::library::{Library, LibraryType};
-    use mariner_core::models::media_metadata::{self, NewMediaMetadata};
-    use mariner_core::models::person::{self as person_repo, NewMediaItemCast, NewMediaItemCrew};
+    use mariner_core::models::media_metadata::NewMediaMetadata;
+    use mariner_core::models::person::{NewMediaItemCast, NewMediaItemCrew};
     use mariner_core::test_support::now_secs;
     use mariner_core::write_actor::WriteActorHandle;
     use serde_json::Value;
-    use sqlx::SqlitePool;
+
     use tower::util::ServiceExt;
 
     async fn seed_library(handle: &WriteActorHandle) -> Library {
@@ -169,10 +169,10 @@ mod tests {
         item.id
     }
 
-    async fn seed_metadata(pool: &SqlitePool, media_item_id: ItemId, title: &str) {
+    async fn seed_metadata(handle: &WriteActorHandle, media_item_id: ItemId, title: &str) {
         let t = now_secs();
-        media_metadata::insert(
-            pool,
+        mariner_core::test_support::insert_media_metadata(
+            handle,
             &NewMediaMetadata::builder()
                 .media_item_id(media_item_id)
                 .title(title.to_owned())
@@ -194,8 +194,8 @@ mod tests {
         .expect("seed metadata");
     }
 
-    async fn seed_person(pool: &SqlitePool, name: &str) -> mariner_core::models::Person {
-        mariner_core::test_support::seed_person(pool, name).await
+    async fn seed_person(handle: &WriteActorHandle, name: &str) -> mariner_core::models::Person {
+        mariner_core::test_support::seed_person(handle, name).await
     }
 
     async fn body_json(response: axum::response::Response) -> Value {
@@ -234,13 +234,13 @@ mod tests {
         let lib = seed_library(&_db.handle).await;
         let item_id = seed_item(&_db.handle, lib.id).await;
 
-        let keanu = seed_person(&_db.pool, "Keanu Reeves").await;
-        let nolan = seed_person(&_db.pool, "Christopher Nolan").await;
+        let keanu = seed_person(&_db.handle, "Keanu Reeves").await;
+        let nolan = seed_person(&_db.handle, "Christopher Nolan").await;
 
         let t = now_secs();
         // Keanu as cast.
-        person_repo::credit_as_cast(
-            &_db.pool,
+        mariner_core::test_support::credit_as_cast(
+            &_db.handle,
             &NewMediaItemCast {
                 media_item_id: item_id.clone(),
                 person_id: keanu.id,
@@ -253,8 +253,8 @@ mod tests {
         .expect("credit keanu");
 
         // Nolan as director.
-        person_repo::credit_as_crew(
-            &_db.pool,
+        mariner_core::test_support::credit_as_crew(
+            &_db.handle,
             &NewMediaItemCrew {
                 media_item_id: item_id,
                 person_id: nolan.id,
@@ -299,10 +299,10 @@ mod tests {
         let lib = seed_library(&_db.handle).await;
         let item_id = seed_item(&_db.handle, lib.id).await;
 
-        let person = seed_person(&_db.pool, "Keanu Reeves").await;
+        let person = seed_person(&_db.handle, "Keanu Reeves").await;
         let t = now_secs();
-        person_repo::credit_as_cast(
-            &_db.pool,
+        mariner_core::test_support::credit_as_cast(
+            &_db.handle,
             &NewMediaItemCast {
                 media_item_id: item_id,
                 person_id: person.id.clone(),
@@ -363,12 +363,12 @@ mod tests {
         let (state, token, _db) = authenticated_test_state().await;
         let lib = seed_library(&_db.handle).await;
         let item_id = seed_item(&_db.handle, lib.id).await;
-        seed_metadata(&_db.pool, item_id.clone(), "Example Title").await;
+        seed_metadata(&_db.handle, item_id.clone(), "Example Title").await;
 
-        let keanu = seed_person(&_db.pool, "Keanu Reeves").await;
+        let keanu = seed_person(&_db.handle, "Keanu Reeves").await;
         let t = now_secs();
-        person_repo::credit_as_cast(
-            &_db.pool,
+        mariner_core::test_support::credit_as_cast(
+            &_db.handle,
             &NewMediaItemCast {
                 media_item_id: item_id,
                 person_id: keanu.id.clone(),
@@ -426,7 +426,7 @@ mod tests {
     #[tokio::test]
     async fn person_credits_returns_empty_items_when_no_credits() {
         let (state, token, _db) = authenticated_test_state().await;
-        let person = seed_person(&_db.pool, "Unknown Person").await;
+        let person = seed_person(&_db.handle, "Unknown Person").await;
         let app = router().with_state(state);
 
         let res = app
@@ -451,13 +451,13 @@ mod tests {
         let (state, token, _db) = authenticated_test_state().await;
         let lib = seed_library(&_db.handle).await;
         let item_id = seed_item(&_db.handle, lib.id).await;
-        seed_metadata(&_db.pool, item_id.clone(), "Example Title").await;
+        seed_metadata(&_db.handle, item_id.clone(), "Example Title").await;
 
-        let nolan = seed_person(&_db.pool, "Christopher Nolan").await;
+        let nolan = seed_person(&_db.handle, "Christopher Nolan").await;
         let t = now_secs();
-        person_repo::credit_as_crew(
-            &_db.pool,
-            &person_repo::NewMediaItemCrew {
+        mariner_core::test_support::credit_as_crew(
+            &_db.handle,
+            &NewMediaItemCrew {
                 media_item_id: item_id,
                 person_id: nolan.id.clone(),
                 job: "Director".to_owned(),
@@ -497,15 +497,15 @@ mod tests {
         let (state, token, _db) = authenticated_test_state().await;
         let lib = seed_library(&_db.handle).await;
         let item_id = seed_item(&_db.handle, lib.id).await;
-        seed_metadata(&_db.pool, item_id.clone(), "Example Title").await;
+        seed_metadata(&_db.handle, item_id.clone(), "Example Title").await;
 
-        let keanu = seed_person(&_db.pool, "Keanu Reeves").await;
+        let keanu = seed_person(&_db.handle, "Keanu Reeves").await;
         let t = now_secs();
 
         // Keanu as cast.
-        person_repo::credit_as_cast(
-            &_db.pool,
-            &person_repo::NewMediaItemCast {
+        mariner_core::test_support::credit_as_cast(
+            &_db.handle,
+            &NewMediaItemCast {
                 media_item_id: item_id.clone(),
                 person_id: keanu.id.clone(),
                 character_name: Some("Neo".to_owned()),
@@ -517,9 +517,9 @@ mod tests {
         .expect("cast");
 
         // Keanu also as producer.
-        person_repo::credit_as_crew(
-            &_db.pool,
-            &person_repo::NewMediaItemCrew {
+        mariner_core::test_support::credit_as_crew(
+            &_db.handle,
+            &NewMediaItemCrew {
                 media_item_id: item_id.clone(),
                 person_id: keanu.id.clone(),
                 job: "Producer".to_owned(),

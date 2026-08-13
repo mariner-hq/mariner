@@ -12,9 +12,9 @@ fn now() -> i64 {
     test_support::now_secs()
 }
 
-async fn seed_show(handle: &WriteActorHandle, pool: &SqlitePool) -> ShowId {
+async fn seed_show(handle: &WriteActorHandle, _pool: &SqlitePool) -> ShowId {
     let lib = test_support::seed_library(handle, "TV Shows", LibraryType::Tv, "").await;
-    test_support::seed_tv_show(pool, &lib.id, "Example Title")
+    test_support::seed_tv_show(handle, &lib.id, "Example Title")
         .await
         .id
 }
@@ -26,8 +26,8 @@ async fn insert_and_query_tv_season() {
     let t = now();
     let show_id = seed_show(&db.handle, &pool).await;
 
-    let season = insert(
-        &pool,
+    let season = test_support::insert_tv_season(
+        &db.handle,
         &NewTvSeason {
             show_id: show_id.clone(),
             season_number: 1,
@@ -57,8 +57,8 @@ async fn duplicate_season_number_in_same_show_is_rejected() {
     let t = now();
     let show_id = seed_show(&db.handle, &pool).await;
 
-    insert(
-        &pool,
+    test_support::insert_tv_season(
+        &db.handle,
         &NewTvSeason {
             show_id: show_id.clone(),
             season_number: 1,
@@ -70,8 +70,8 @@ async fn duplicate_season_number_in_same_show_is_rejected() {
     .await
     .expect("first insert");
 
-    let err = insert(
-        &pool,
+    let err = test_support::insert_tv_season(
+        &db.handle,
         &NewTvSeason {
             show_id,
             season_number: 1,
@@ -101,8 +101,8 @@ async fn same_season_number_different_shows_is_allowed() {
         .await
         .expect("find show a");
 
-    let show_b = tv_show::insert(
-        &pool,
+    let show_b = test_support::insert_tv_show(
+        &db.handle,
         &NewTvShow {
             library_id: show_a.library_id,
             title: "Example Title".to_owned(),
@@ -115,8 +115,8 @@ async fn same_season_number_different_shows_is_allowed() {
     .await
     .expect("insert show B");
 
-    insert(
-        &pool,
+    test_support::insert_tv_season(
+        &db.handle,
         &NewTvSeason {
             show_id: show_a_id,
             season_number: 1,
@@ -128,8 +128,8 @@ async fn same_season_number_different_shows_is_allowed() {
     .await
     .expect("season 1 in show A");
 
-    insert(
-        &pool,
+    test_support::insert_tv_season(
+        &db.handle,
         &NewTvSeason {
             show_id: show_b.id,
             season_number: 1,
@@ -163,8 +163,8 @@ async fn find_by_show_id_returns_seasons_ordered() {
     let t = now();
     let show_id = seed_show(&db.handle, &pool).await;
 
-    insert(
-        &pool,
+    test_support::insert_tv_season(
+        &db.handle,
         &NewTvSeason {
             show_id: show_id.clone(),
             season_number: 2,
@@ -176,8 +176,8 @@ async fn find_by_show_id_returns_seasons_ordered() {
     .await
     .expect("season 2");
 
-    insert(
-        &pool,
+    test_support::insert_tv_season(
+        &db.handle,
         &NewTvSeason {
             show_id: show_id.clone(),
             season_number: 1,
@@ -216,8 +216,8 @@ async fn delete_season_succeeds_when_no_media_items() {
     let t = now();
     let show_id = seed_show(&db.handle, &pool).await;
 
-    let season = insert(
-        &pool,
+    let season = test_support::insert_tv_season(
+        &db.handle,
         &NewTvSeason {
             show_id,
             season_number: 1,
@@ -254,8 +254,8 @@ async fn delete_season_with_linked_media_items_fails() {
     let t = now();
     let show_id = seed_show(&db.handle, &pool).await;
 
-    let season = insert(
-        &pool,
+    let season = test_support::insert_tv_season(
+        &db.handle,
         &NewTvSeason {
             show_id: show_id.clone(),
             season_number: 1,

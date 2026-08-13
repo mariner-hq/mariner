@@ -283,8 +283,8 @@ mod tests {
     use mariner_core::domain::ItemId;
     use mariner_core::models::library::LibraryType;
     use mariner_core::models::media_item::{self, NewMediaItem};
-    use mariner_core::models::tv_season::{self, NewTvSeason};
-    use mariner_core::models::tv_show::{self, NewTvShow};
+    use mariner_core::models::tv_season::NewTvSeason;
+    use mariner_core::models::tv_show::NewTvShow;
     use mariner_core::test_support::now_secs;
     use mariner_core::write_actor::WriteActorHandle;
     use sqlx::SqlitePool;
@@ -295,11 +295,11 @@ mod tests {
         serde_json::from_slice(&bytes).unwrap()
     }
 
-    async fn seed_show(handle: &WriteActorHandle, pool: &SqlitePool) -> (String, String, ItemId) {
+    async fn seed_show(handle: &WriteActorHandle, _pool: &SqlitePool) -> (String, String, ItemId) {
         let t = now_secs();
         let lib = mariner_core::test_support::seed_library(handle, "TV", LibraryType::Tv, "").await;
-        let show = tv_show::insert(
-            pool,
+        let show = mariner_core::test_support::insert_tv_show(
+            handle,
             &NewTvShow {
                 library_id: lib.id.clone(),
                 title: "The Show".to_owned(),
@@ -311,8 +311,8 @@ mod tests {
         )
         .await
         .expect("seed show");
-        let season = tv_season::insert(
-            pool,
+        let season = mariner_core::test_support::insert_tv_season(
+            handle,
             &NewTvSeason {
                 show_id: show.id.clone(),
                 season_number: 1,

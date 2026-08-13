@@ -443,10 +443,10 @@ mod tests {
     use mariner_core::domain::ItemId;
     use mariner_core::models::library::{Library, LibraryType};
     use mariner_core::models::media_item::{self, NewMediaItem};
-    use mariner_core::models::media_metadata::{self, NewMediaMetadata};
+    use mariner_core::models::media_metadata::NewMediaMetadata;
     use mariner_core::test_support::{now_secs, test_db};
     use mariner_core::write_actor::WriteActorHandle;
-    use sqlx::SqlitePool;
+
     use tower::util::ServiceExt;
 
     async fn seed_library(handle: &WriteActorHandle, name: &str, type_: LibraryType) -> Library {
@@ -481,14 +481,14 @@ mod tests {
     }
 
     async fn seed_metadata(
-        pool: &SqlitePool,
+        handle: &WriteActorHandle,
         media_item_id: ItemId,
         title: &str,
         year: Option<i64>,
     ) {
         let t = now_secs();
-        media_metadata::insert(
-            pool,
+        mariner_core::test_support::insert_media_metadata(
+            handle,
             &NewMediaMetadata::builder()
                 .media_item_id(media_item_id)
                 .title(title.to_owned())
@@ -656,7 +656,7 @@ mod tests {
                 1_000_000 * (i + 1),
             )
             .await;
-            seed_metadata(&db.pool, item.id, &format!("Movie {}", i), Some(2020 + i)).await;
+            seed_metadata(&db.handle, item.id, &format!("Movie {}", i), Some(2020 + i)).await;
         }
 
         let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
@@ -718,7 +718,7 @@ mod tests {
                 10_000_000,
             )
             .await;
-            seed_metadata(&db.pool, item.id, &format!("Track {}", i), Some(2020)).await;
+            seed_metadata(&db.handle, item.id, &format!("Track {}", i), Some(2020)).await;
         }
 
         let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
@@ -836,7 +836,7 @@ mod tests {
                 1_000_000,
             )
             .await;
-            seed_metadata(&db.pool, item.id, &format!("Movie {}", i), Some(2020)).await;
+            seed_metadata(&db.handle, item.id, &format!("Movie {}", i), Some(2020)).await;
         }
 
         let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
@@ -877,7 +877,7 @@ mod tests {
 
         let lib = seed_library(&db.handle, "Movies", LibraryType::Movie).await;
         let item = seed_item(&db.handle, lib.id.clone(), "/movies/test.mkv", 1_000_000).await;
-        seed_metadata(&db.pool, item.id, "Example Title", Some(2010)).await;
+        seed_metadata(&db.handle, item.id, "Example Title", Some(2010)).await;
 
         let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
         let user = state

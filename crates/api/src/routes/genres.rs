@@ -144,14 +144,14 @@ mod tests {
     use axum::http::{Request, StatusCode};
     use http_body_util::BodyExt;
     use mariner_core::domain::{ItemId, LibraryId};
-    use mariner_core::models::genre::{self as genre_repo, NewMediaItemGenre};
+    use mariner_core::models::genre::NewMediaItemGenre;
     use mariner_core::models::library::LibraryType;
-    use mariner_core::models::media_metadata::{self, NewMediaMetadata};
+    use mariner_core::models::media_metadata::NewMediaMetadata;
     use mariner_core::models::Library;
     use mariner_core::test_support::now_secs;
     use mariner_core::write_actor::WriteActorHandle;
     use serde_json::Value;
-    use sqlx::SqlitePool;
+
     use tower::util::ServiceExt;
 
     async fn seed_library(handle: &WriteActorHandle) -> Library {
@@ -176,10 +176,10 @@ mod tests {
         item.id
     }
 
-    async fn seed_metadata(pool: &SqlitePool, media_item_id: ItemId, title: &str) {
+    async fn seed_metadata(handle: &WriteActorHandle, media_item_id: ItemId, title: &str) {
         let t = now_secs();
-        media_metadata::insert(
-            pool,
+        mariner_core::test_support::insert_media_metadata(
+            handle,
             &NewMediaMetadata::builder()
                 .media_item_id(media_item_id)
                 .title(title.to_owned())
@@ -201,8 +201,8 @@ mod tests {
         .expect("seed metadata");
     }
 
-    async fn seed_genre(pool: &SqlitePool, name: &str) -> mariner_core::models::Genre {
-        mariner_core::test_support::seed_genre(pool, name).await
+    async fn seed_genre(handle: &WriteActorHandle, name: &str) -> mariner_core::models::Genre {
+        mariner_core::test_support::seed_genre(handle, name).await
     }
 
     async fn body_json(response: axum::response::Response) -> Value {
@@ -241,13 +241,13 @@ mod tests {
         let lib = seed_library(&_db.handle).await;
         let item_id = seed_item(&_db.handle, lib.id).await;
 
-        let action = seed_genre(&_db.pool, "Action").await;
-        let comedy = seed_genre(&_db.pool, "Comedy").await;
+        let action = seed_genre(&_db.handle, "Action").await;
+        let comedy = seed_genre(&_db.handle, "Comedy").await;
 
         // Tag the item with both genres.
         let t = now_secs();
-        genre_repo::tag_item(
-            &_db.pool,
+        mariner_core::test_support::tag_genre(
+            &_db.handle,
             &NewMediaItemGenre {
                 media_item_id: item_id.clone(),
                 genre_id: action.id,
@@ -256,8 +256,8 @@ mod tests {
         )
         .await
         .expect("tag action");
-        genre_repo::tag_item(
-            &_db.pool,
+        mariner_core::test_support::tag_genre(
+            &_db.handle,
             &NewMediaItemGenre {
                 media_item_id: item_id,
                 genre_id: comedy.id,
@@ -301,10 +301,10 @@ mod tests {
         let lib = seed_library(&_db.handle).await;
         let item_id = seed_item(&_db.handle, lib.id).await;
 
-        let genre = seed_genre(&_db.pool, "Sci-Fi").await;
+        let genre = seed_genre(&_db.handle, "Sci-Fi").await;
         let t = now_secs();
-        genre_repo::tag_item(
-            &_db.pool,
+        mariner_core::test_support::tag_genre(
+            &_db.handle,
             &NewMediaItemGenre {
                 media_item_id: item_id,
                 genre_id: genre.id.clone(),
@@ -363,12 +363,12 @@ mod tests {
         let (state, token, _db) = authenticated_test_state().await;
         let lib = seed_library(&_db.handle).await;
         let item_id = seed_item(&_db.handle, lib.id).await;
-        seed_metadata(&_db.pool, item_id.clone(), "Example Title").await;
+        seed_metadata(&_db.handle, item_id.clone(), "Example Title").await;
 
-        let genre = seed_genre(&_db.pool, "Action").await;
+        let genre = seed_genre(&_db.handle, "Action").await;
         let t = now_secs();
-        genre_repo::tag_item(
-            &_db.pool,
+        mariner_core::test_support::tag_genre(
+            &_db.handle,
             &NewMediaItemGenre {
                 media_item_id: item_id,
                 genre_id: genre.id.clone(),
@@ -424,7 +424,7 @@ mod tests {
     #[tokio::test]
     async fn genre_items_returns_empty_items_when_no_tags() {
         let (state, token, _db) = authenticated_test_state().await;
-        let genre = seed_genre(&_db.pool, "EmptyGenre").await;
+        let genre = seed_genre(&_db.handle, "EmptyGenre").await;
         let app = router().with_state(state);
 
         let res = app

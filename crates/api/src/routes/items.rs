@@ -63,7 +63,7 @@ mod tests {
     use http_body_util::BodyExt;
     use mariner_core::models::library::LibraryType;
     use mariner_core::models::media_item::{self, NewMediaItem};
-    use mariner_core::models::media_metadata::{self, NewMediaMetadata};
+    use mariner_core::models::media_metadata::NewMediaMetadata;
     use mariner_core::test_support::now_secs;
     use tower::util::ServiceExt;
 
@@ -100,8 +100,8 @@ mod tests {
         .await
         .expect("seed item");
 
-        media_metadata::insert(
-            &_db.pool,
+        mariner_core::test_support::insert_media_metadata(
+            &_db.handle,
             &NewMediaMetadata::builder()
                 .media_item_id(item.id.clone())
                 .title("Example Title".to_owned())

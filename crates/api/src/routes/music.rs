@@ -222,8 +222,8 @@ mod tests {
     use axum::http::{Request, StatusCode};
     use http_body_util::BodyExt;
     use mariner_core::domain::ItemId;
-    use mariner_core::models::album::{self, NewAlbum};
-    use mariner_core::models::artist::{self, NewArtist};
+    use mariner_core::models::album::NewAlbum;
+    use mariner_core::models::artist::NewArtist;
     use mariner_core::models::library::LibraryType;
     use mariner_core::models::media_item::{self, NewMediaItem};
     use mariner_core::test_support::now_secs;
@@ -236,10 +236,13 @@ mod tests {
         serde_json::from_slice(&bytes).unwrap()
     }
 
-    async fn seed_artist(handle: &WriteActorHandle, pool: &SqlitePool) -> (String, String, ItemId) {
+    async fn seed_artist(
+        handle: &WriteActorHandle,
+        _pool: &SqlitePool,
+    ) -> (String, String, ItemId) {
         let t = now_secs();
-        let artist = artist::insert(
-            pool,
+        let artist = mariner_core::test_support::insert_artist(
+            handle,
             &NewArtist::builder()
                 .name("Beethoven".to_owned())
                 .provider_id(Some("mb-1".to_owned()))
@@ -251,8 +254,8 @@ mod tests {
         )
         .await
         .expect("seed artist");
-        let album = album::insert_via_pool(
-            pool,
+        let album = mariner_core::test_support::insert_album(
+            handle,
             &NewAlbum::builder()
                 .artist_id(artist.id.clone())
                 .title("Symphony No. 9".to_owned())

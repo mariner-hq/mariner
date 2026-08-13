@@ -11,11 +11,12 @@ fn now() -> i64 {
 
 #[tokio::test]
 async fn insert_and_query_artist() {
-    let pool = test_support::test_pool().await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
     let t = now();
 
-    let artist = insert(
-        &pool,
+    let artist = test_support::insert_artist(
+        &db.handle,
         &NewArtist::builder()
             .name("Radiohead")
             .provider_id(Some("mb-123".to_owned()))
@@ -55,9 +56,10 @@ async fn find_by_id_returns_not_found_for_nonexistent_id() {
 
 #[tokio::test]
 async fn find_by_name_returns_artist_when_found() {
-    let pool = test_support::test_pool().await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
 
-    test_support::seed_artist(&pool, "Miles Davis").await;
+    test_support::seed_artist(&db.handle, "Miles Davis").await;
 
     let found = find_by_name(&pool, "Miles Davis")
         .await
@@ -78,7 +80,7 @@ async fn find_by_name_returns_none_when_not_found() {
 async fn delete_artist_succeeds_when_no_albums() {
     let db = test_support::test_db().await;
 
-    let artist = test_support::seed_artist(&db.pool, "Nirvana").await;
+    let artist = test_support::seed_artist(&db.handle, "Nirvana").await;
 
     delete(&db.handle, artist.id.clone())
         .await
@@ -103,12 +105,12 @@ async fn delete_artist_with_albums_fails() {
     let db = test_support::test_db().await;
     let t = now();
 
-    let artist = test_support::seed_artist(&db.pool, "Portishead").await;
+    let artist = test_support::seed_artist(&db.handle, "Portishead").await;
 
     // Insert an album under the artist (no factory that accepts an explicit
     // artist_id — seed_album creates its own artist internally).
-    let _album = crate::models::album::insert_via_pool(
-        &db.pool,
+    let _album = test_support::insert_album(
+        &db.handle,
         &crate::models::NewAlbum::builder()
             .artist_id(artist.id.clone())
             .title("Dummy")

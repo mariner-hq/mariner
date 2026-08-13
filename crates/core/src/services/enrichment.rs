@@ -1181,8 +1181,9 @@ mod tests {
                 .await;
 
         // Pre-populate metadata with needs_review=false.
-        media_metadata::upsert_from_provider(
-            &pool,
+        test_support::upsert_media_metadata(
+            &db.handle,
+            &db.pool,
             UpsertMetadata {
                 media_item_id: item.id,
                 metadata: &StubProvider::new()
@@ -1614,8 +1615,9 @@ mod tests {
                 .await;
 
         // Pre-populate with needs_review=true.
-        media_metadata::upsert_from_provider(
-            &pool,
+        test_support::upsert_media_metadata(
+            &db.handle,
+            &db.pool,
             UpsertMetadata {
                 media_item_id: item.id.clone(),
                 metadata: &StubProvider::new()
@@ -1804,8 +1806,8 @@ mod tests {
                 .await;
 
         // Give the item an R rating.
-        media_metadata::insert(
-            &pool,
+        test_support::insert_media_metadata(
+            &db.handle,
             &models::NewMediaMetadata::builder()
                 .media_item_id(item.id.clone())
                 .title("Example Title".to_owned())
@@ -2569,8 +2571,8 @@ mod tests {
         let t = test_support::now_secs();
 
         // Pre-create a show with no metadata.
-        let show = tv_show::insert(
-            &pool,
+        let show = test_support::insert_tv_show(
+            &db.handle,
             &tv_show::NewTvShow {
                 library_id: lib.id.clone(),
                 title: "Test Show".to_owned(),
@@ -2584,8 +2586,8 @@ mod tests {
         .expect("insert show");
 
         // Create a season.
-        let _season = tv_season::insert(
-            &pool,
+        let _season = test_support::insert_tv_season(
+            &db.handle,
             &tv_season::NewTvSeason {
                 show_id: show.id.clone(),
                 season_number: 1,

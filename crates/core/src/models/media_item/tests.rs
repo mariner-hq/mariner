@@ -3,7 +3,7 @@ use sqlx::SqlitePool;
 
 use super::*;
 use crate::domain::{AlbumId, ItemId, LibraryId, SeasonId, ShowId};
-use crate::models::{tv_season, tv_show, LibraryType, NewMediaItem, NewTvSeason, NewTvShow};
+use crate::models::{LibraryType, NewMediaItem, NewTvSeason, NewTvShow};
 use crate::parental::ContentRestriction;
 use crate::test_support;
 use crate::write_actor::WriteActorHandle;
@@ -537,8 +537,8 @@ async fn search_by_title_finds_substring_match() {
     .await
     .expect("insert item");
 
-    crate::models::media_metadata::insert(
-        &db.pool,
+    test_support::insert_media_metadata(
+        &db.handle,
         &crate::models::NewMediaMetadata::builder()
             .media_item_id(item.id.clone())
             .title("Example Title".to_owned())
@@ -641,8 +641,8 @@ async fn search_by_title_respects_type_filter() {
     .await
     .expect("insert tv item");
 
-    crate::models::media_metadata::insert(
-        &db.pool,
+    test_support::insert_media_metadata(
+        &db.handle,
         &crate::models::NewMediaMetadata::builder()
             .media_item_id(movie_item.id.clone())
             .title("Shared Title".to_owned())
@@ -663,8 +663,8 @@ async fn search_by_title_respects_type_filter() {
     .await
     .expect("insert movie metadata");
 
-    crate::models::media_metadata::insert(
-        &db.pool,
+    test_support::insert_media_metadata(
+        &db.handle,
         &crate::models::NewMediaMetadata::builder()
             .media_item_id(tv_item.id.clone())
             .title("Shared Title".to_owned())
@@ -762,8 +762,8 @@ async fn search_by_title_respects_pagination() {
         .await
         .expect("insert item");
 
-        crate::models::media_metadata::insert(
-            &db.pool,
+        test_support::insert_media_metadata(
+            &db.handle,
             &crate::models::NewMediaMetadata::builder()
                 .media_item_id(item.id)
                 .title(title.to_string())
@@ -844,8 +844,8 @@ async fn count_search_by_title_returns_correct_total() {
         .await
         .expect("insert item");
 
-        crate::models::media_metadata::insert(
-            &db.pool,
+        test_support::insert_media_metadata(
+            &db.handle,
             &crate::models::NewMediaMetadata::builder()
                 .media_item_id(item.id)
                 .title(title.to_string())
@@ -885,7 +885,7 @@ async fn count_search_by_title_returns_correct_total() {
 /// Seed an item with the given content rating (None = no rating data) into
 /// the library, with metadata title equal to the path stem.
 async fn seed_item_with_rating(
-    pool: &SqlitePool,
+    _pool: &SqlitePool,
     handle: &WriteActorHandle,
     lib: &crate::models::Library,
     path: &str,
@@ -911,8 +911,8 @@ async fn seed_item_with_rating(
     .await
     .expect("insert item");
 
-    crate::models::media_metadata::insert(
-        pool,
+    test_support::insert_media_metadata(
+        handle,
         &crate::models::NewMediaMetadata::builder()
             .media_item_id(item.id.clone())
             .title(path.to_owned())
@@ -1098,8 +1098,8 @@ async fn restriction_filter_applies_to_show_and_season_items() {
 
     let lib = test_support::seed_library(&db.handle, "TV Parental", LibraryType::Tv, "").await;
 
-    let show = tv_show::insert(
-        &db.pool,
+    let show = test_support::insert_tv_show(
+        &db.handle,
         &NewTvShow {
             library_id: lib.id.clone(),
             title: "Parental Show".to_owned(),
@@ -1111,8 +1111,8 @@ async fn restriction_filter_applies_to_show_and_season_items() {
     )
     .await
     .expect("insert show");
-    let season = tv_season::insert(
-        &db.pool,
+    let season = test_support::insert_tv_season(
+        &db.handle,
         &NewTvSeason {
             show_id: show.id.clone(),
             season_number: 1,
@@ -1170,8 +1170,8 @@ async fn restriction_filter_applies_to_show_and_season_items() {
     )
     .await;
 
-    crate::models::media_metadata::insert(
-        &db.pool,
+    test_support::insert_media_metadata(
+        &db.handle,
         &crate::models::NewMediaMetadata::builder()
             .media_item_id(e2.id.clone())
             .title("S01E02".to_owned())
@@ -1236,12 +1236,12 @@ struct TvTestContext {
 }
 
 /// Pre-seeded TV hierarchy -- holds a library, show, and season ready for use.
-async fn seed_tv_hierarchy(pool: &SqlitePool, handle: &WriteActorHandle) -> TvTestContext {
+async fn seed_tv_hierarchy(_pool: &SqlitePool, handle: &WriteActorHandle) -> TvTestContext {
     let t = test_support::now_secs();
     let lib = test_support::seed_library(handle, "TV Tests", LibraryType::Tv, "").await;
 
-    let show = tv_show::insert(
-        pool,
+    let show = test_support::insert_tv_show(
+        handle,
         &NewTvShow {
             library_id: lib.id.clone(),
             title: "Test Show".to_owned(),
@@ -1254,8 +1254,8 @@ async fn seed_tv_hierarchy(pool: &SqlitePool, handle: &WriteActorHandle) -> TvTe
     .await
     .expect("seed show");
 
-    let season = tv_season::insert(
-        pool,
+    let season = test_support::insert_tv_season(
+        handle,
         &NewTvSeason {
             show_id: show.id.clone(),
             season_number: 1,
@@ -1304,7 +1304,8 @@ async fn link_to_season_sets_season_id_and_episode_number() {
     assert!(item.episode_number.is_none());
 
     // Link to the season.
-    let linked = link_to_season_via_pool(
+    let linked = test_support::link_item_to_season(
+        &db.handle,
         &db.pool,
         &LinkToSeasonParams {
             id: item.id.clone(),
@@ -1329,7 +1330,8 @@ async fn link_to_season_nonexistent_item_returns_not_found() {
     let ctx = seed_tv_hierarchy(&db.pool, &db.handle).await;
     let missing = ItemId::new();
 
-    let err = link_to_season_via_pool(
+    let err = test_support::link_item_to_season(
+        &db.handle,
         &db.pool,
         &LinkToSeasonParams {
             id: missing.clone(),
@@ -1392,7 +1394,8 @@ async fn duplicate_season_episode_is_rejected() {
     .expect("insert episode B");
 
     // Use link_to_season (same as what the enrichment pipeline will use).
-    let err = link_to_season_via_pool(
+    let err = test_support::link_item_to_season(
+        &db.handle,
         &db.pool,
         &LinkToSeasonParams {
             id: episode_b.id,
@@ -1523,8 +1526,8 @@ async fn find_by_show_id_returns_episodes_across_seasons() {
     let ctx = seed_tv_hierarchy(&db.pool, &db.handle).await;
 
     // Create a second season under the same show.
-    let season2 = tv_season::insert(
-        &db.pool,
+    let season2 = test_support::insert_tv_season(
+        &db.handle,
         &NewTvSeason {
             show_id: ctx.show_id.clone(),
             season_number: 2,
@@ -1674,8 +1677,8 @@ async fn find_next_after_episode_falls_back_to_next_season() {
     let ctx = seed_tv_hierarchy(&db.pool, &db.handle).await;
 
     // Season 2 under the same show.
-    let season2 = tv_season::insert(
-        &db.pool,
+    let season2 = test_support::insert_tv_season(
+        &db.handle,
         &NewTvSeason {
             show_id: ctx.show_id.clone(),
             season_number: 2,
@@ -1758,8 +1761,8 @@ async fn find_next_after_episode_ignores_other_shows() {
     let ctx = seed_tv_hierarchy(&db.pool, &db.handle).await;
 
     // A second, unrelated show with its own season 1 episode 1.
-    let other_show = tv_show::insert(
-        &db.pool,
+    let other_show = test_support::insert_tv_show(
+        &db.handle,
         &NewTvShow {
             library_id: ctx.library_id.clone(),
             title: "Other Show".to_owned(),
@@ -1771,8 +1774,8 @@ async fn find_next_after_episode_ignores_other_shows() {
     )
     .await
     .expect("insert other show");
-    let other_season = tv_season::insert(
-        &db.pool,
+    let other_season = test_support::insert_tv_season(
+        &db.handle,
         &NewTvSeason {
             show_id: other_show.id,
             season_number: 1,
@@ -1803,10 +1806,12 @@ async fn find_next_after_episode_ignores_other_shows() {
 
 #[tokio::test]
 async fn link_to_album_nonexistent_album_returns_album_not_found() {
-    let pool = test_support::test_pool().await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
     let missing_album = AlbumId::new();
 
-    let err = link_to_album_via_pool(
+    let err = test_support::link_item_to_album(
+        &db.handle,
         &pool,
         &LinkToAlbumParams {
             id: ItemId::new(),
@@ -1829,8 +1834,8 @@ async fn insert_media_item_with_album_id_and_track_number_round_trips() {
     let t = test_support::now_secs();
 
     // Seed an artist and album.
-    let artist = crate::models::artist::insert(
-        &db.pool,
+    let artist = test_support::insert_artist(
+        &db.handle,
         &crate::models::NewArtist::builder()
             .name("Daft Punk")
             .provider_id(None)
@@ -1843,8 +1848,8 @@ async fn insert_media_item_with_album_id_and_track_number_round_trips() {
     .await
     .expect("insert artist");
 
-    let album = crate::models::album::insert_via_pool(
-        &db.pool,
+    let album = test_support::insert_album(
+        &db.handle,
         &crate::models::NewAlbum::builder()
             .artist_id(artist.id)
             .title("Discovery")

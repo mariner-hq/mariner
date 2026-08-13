@@ -65,8 +65,8 @@ async fn insert_and_find_metadata_by_media_item_id() {
     .await
     .expect("insert media item");
 
-    let _meta = insert(
-        &pool,
+    let _meta = test_support::insert_media_metadata(
+        &db.handle,
         &NewMediaMetadata::builder()
             .media_item_id(item.id.clone())
             .title("Original Title".to_owned())
@@ -109,11 +109,11 @@ async fn insert_and_find_metadata_by_media_item_id() {
 #[tokio::test]
 async fn insert_minimal_fields() {
     let db = test_support::test_db().await;
-    let pool = db.pool.clone();
+    let _pool = db.pool.clone();
     let (item_id, t) = seed_media_item(&db.handle).await;
 
-    let meta = insert(
-        &pool,
+    let meta = test_support::insert_media_metadata(
+        &db.handle,
         &NewMediaMetadata::builder()
             .media_item_id(item_id)
             .title("Minimal".to_owned())
@@ -168,8 +168,8 @@ async fn update_changes_title_and_year_and_bumps_updated_at() {
     let (item_id, t) = seed_media_item(&db.handle).await;
 
     // Insert initial metadata.
-    let original = insert(
-        &pool,
+    let original = test_support::insert_media_metadata(
+        &db.handle,
         &NewMediaMetadata::builder()
             .media_item_id(item_id.clone())
             .title("Old Title".to_owned())
@@ -193,7 +193,8 @@ async fn update_changes_title_and_year_and_bumps_updated_at() {
     // Sleep so updated_at crosses the next Unix-second boundary.
     tokio::time::sleep(std::time::Duration::from_secs(2)).await;
 
-    let updated = update(
+    let updated = test_support::update_media_metadata(
+        &db.handle,
         &pool,
         &UpdateMediaMetadata {
             media_item_id: item_id,
@@ -241,8 +242,8 @@ async fn update_partial_fields_preserve_unchanged_values() {
     let (item_id, _t) = seed_media_item(&db.handle).await;
     let t = test_support::now_secs();
 
-    let original = insert(
-        &pool,
+    let original = test_support::insert_media_metadata(
+        &db.handle,
         &NewMediaMetadata::builder()
             .media_item_id(item_id.clone())
             .title("Original".to_owned())
@@ -266,7 +267,8 @@ async fn update_partial_fields_preserve_unchanged_values() {
     // Only change the title — all other values must survive.
     tokio::time::sleep(std::time::Duration::from_secs(1)).await;
 
-    let updated = update(
+    let updated = test_support::update_media_metadata(
+        &db.handle,
         &pool,
         &UpdateMediaMetadata {
             media_item_id: item_id,
@@ -329,9 +331,11 @@ async fn update_partial_fields_preserve_unchanged_values() {
 
 #[tokio::test]
 async fn update_nonexistent_returns_not_found() {
-    let pool = test_support::test_pool().await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
 
-    let err = update(
+    let err = test_support::update_media_metadata(
+        &db.handle,
         &pool,
         &UpdateMediaMetadata {
             media_item_id: ItemId::new(),
@@ -363,8 +367,8 @@ async fn insert_with_content_rating_round_trips() {
     let pool = db.pool.clone();
     let (item_id, t) = seed_media_item(&db.handle).await;
 
-    let meta = insert(
-        &pool,
+    let meta = test_support::insert_media_metadata(
+        &db.handle,
         &NewMediaMetadata::builder()
             .media_item_id(item_id.clone())
             .title("Rated Movie".to_owned())
@@ -391,8 +395,8 @@ async fn insert_without_content_rating_stores_null() {
     let pool = db.pool.clone();
     let (item_id, t) = seed_media_item(&db.handle).await;
 
-    let meta = insert(
-        &pool,
+    let meta = test_support::insert_media_metadata(
+        &db.handle,
         &NewMediaMetadata::builder()
             .media_item_id(item_id.clone())
             .title("Unrated Movie".to_owned())
@@ -421,8 +425,8 @@ async fn update_carries_content_rating() {
     let pool = db.pool.clone();
     let (item_id, t) = seed_media_item(&db.handle).await;
 
-    let original = insert(
-        &pool,
+    let original = test_support::insert_media_metadata(
+        &db.handle,
         &NewMediaMetadata::builder()
             .media_item_id(item_id.clone())
             .title("Before".to_owned())
@@ -434,7 +438,8 @@ async fn update_carries_content_rating() {
     .await
     .expect("insert metadata");
 
-    let updated = update(
+    let updated = test_support::update_media_metadata(
+        &db.handle,
         &pool,
         &UpdateMediaMetadata {
             media_item_id: item_id.clone(),
@@ -471,8 +476,8 @@ async fn delete_removes_metadata_then_find_returns_not_found() {
     let pool = db.pool.clone();
     let (item_id, t) = seed_media_item(&db.handle).await;
 
-    insert(
-        &pool,
+    test_support::insert_media_metadata(
+        &db.handle,
         &NewMediaMetadata::builder()
             .media_item_id(item_id.clone())
             .title("To Delete".to_owned())
@@ -532,8 +537,9 @@ async fn upsert_creates_new_row() {
         artist_credits: vec![],
     };
 
-    let result = upsert_from_provider(
-        &pool,
+    let result = test_support::upsert_media_metadata(
+        &db.handle,
+        &db.pool,
         UpsertMetadata {
             needs_review: false,
             media_item_id: item_id.clone(),
@@ -572,12 +578,13 @@ async fn upsert_creates_new_row() {
 #[tokio::test]
 async fn upsert_replaces_existing_provider_row() {
     let db = test_support::test_db().await;
-    let pool = db.pool.clone();
+    let _pool = db.pool.clone();
     let (item_id, _t) = seed_media_item(&db.handle).await;
 
     // First upsert — create the initial row.
-    let first = upsert_from_provider(
-        &pool,
+    let first = test_support::upsert_media_metadata(
+        &db.handle,
+        &db.pool,
         UpsertMetadata {
             needs_review: false,
             media_item_id: item_id.clone(),
@@ -613,8 +620,9 @@ async fn upsert_replaces_existing_provider_row() {
     tokio::time::sleep(std::time::Duration::from_secs(1)).await;
 
     // Second upsert — replace with different provider data.
-    let second = upsert_from_provider(
-        &pool,
+    let second = test_support::upsert_media_metadata(
+        &db.handle,
+        &db.pool,
         UpsertMetadata {
             needs_review: false,
             media_item_id: item_id,
@@ -673,12 +681,13 @@ async fn upsert_replaces_existing_provider_row() {
 #[tokio::test]
 async fn upsert_writes_and_replaces_content_rating() {
     let db = test_support::test_db().await;
-    let pool = db.pool.clone();
+    let _pool = db.pool.clone();
     let (item_id, _t) = seed_media_item(&db.handle).await;
 
     // Insert with a rating via the provider path.
-    let first = upsert_from_provider(
-        &pool,
+    let first = test_support::upsert_media_metadata(
+        &db.handle,
+        &db.pool,
         UpsertMetadata {
             needs_review: false,
             media_item_id: item_id.clone(),
@@ -709,8 +718,9 @@ async fn upsert_writes_and_replaces_content_rating() {
     assert_eq!(first.content_rating.as_deref(), Some("PG-13"));
 
     // Re-upsert with a different rating — the stored value is replaced.
-    let second = upsert_from_provider(
-        &pool,
+    let second = test_support::upsert_media_metadata(
+        &db.handle,
+        &db.pool,
         UpsertMetadata {
             needs_review: false,
             media_item_id: item_id.clone(),
@@ -742,8 +752,9 @@ async fn upsert_writes_and_replaces_content_rating() {
 
     // A provider that returns no rating clears the stored value — same
     // convention as vote_average/vote_count (provider values are authoritative).
-    let third = upsert_from_provider(
-        &pool,
+    let third = test_support::upsert_media_metadata(
+        &db.handle,
+        &db.pool,
         UpsertMetadata {
             needs_review: false,
             media_item_id: item_id,
@@ -785,8 +796,9 @@ async fn upsert_does_not_touch_existing_overrides() {
     let (item_id, _t) = seed_media_item(&db.handle).await;
 
     // Step 1: Upsert provider metadata.
-    upsert_from_provider(
-        &pool,
+    test_support::upsert_media_metadata(
+        &db.handle,
+        &db.pool,
         UpsertMetadata {
             needs_review: false,
             media_item_id: item_id.clone(),
@@ -832,8 +844,9 @@ async fn upsert_does_not_touch_existing_overrides() {
     // Step 3: Re-upsert with completely different provider data.
     tokio::time::sleep(std::time::Duration::from_secs(1)).await;
 
-    upsert_from_provider(
-        &pool,
+    test_support::upsert_media_metadata(
+        &db.handle,
+        &db.pool,
         UpsertMetadata {
             needs_review: false,
             media_item_id: item_id.clone(),
@@ -911,8 +924,8 @@ async fn find_optional_by_media_item_id_returns_some_when_present() {
     let (item_id, t) = seed_media_item(&db.handle).await;
 
     // Insert metadata directly.
-    insert(
-        &pool,
+    test_support::insert_media_metadata(
+        &db.handle,
         &NewMediaMetadata::builder()
             .media_item_id(item_id.clone())
             .title("Found".to_owned())

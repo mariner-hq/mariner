@@ -311,8 +311,8 @@ async fn delete_library_removes_items_and_dependents() {
     // A real user — favorites and share tokens FK to users.
     let user = test_support::seed_user(&db.handle, "owner", true).await;
 
-    crate::models::media_metadata::insert(
-        &db.pool,
+    test_support::insert_media_metadata(
+        &db.handle,
         &crate::models::NewMediaMetadata::builder()
             .media_item_id(item_id.clone())
             .title("Test".to_owned())

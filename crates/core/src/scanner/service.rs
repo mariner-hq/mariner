@@ -768,8 +768,8 @@ mod tests {
 
         // Insert a metadata row for this item (simulating a real match).
         let t = test_support::now_secs();
-        let meta = media_metadata::insert(
-            &pool,
+        let meta = test_support::insert_media_metadata(
+            &db.handle,
             &NewMediaMetadata::builder()
                 .media_item_id(item.id.clone())
                 .title("Example Title".to_owned())
@@ -961,8 +961,8 @@ mod tests {
 
         // Add a metadata row to verify it survives.
         let t = test_support::now_secs();
-        media_metadata::insert(
-            &pool,
+        test_support::insert_media_metadata(
+            &db.handle,
             &NewMediaMetadata::builder()
                 .media_item_id(item.id.clone())
                 .title("Deleted Movie".to_owned())
@@ -1324,8 +1324,8 @@ mod tests {
         let titles = ["Zulu", "Alpha", "Mike"];
         for (item, title) in items.iter().zip(titles.iter()) {
             let now = crate::util::now_secs().expect("now");
-            crate::models::media_metadata::insert(
-                &pool,
+            test_support::insert_media_metadata(
+                &db.handle,
                 &crate::models::NewMediaMetadata::builder()
                     .media_item_id(item.id.clone())
                     .title(title.to_string())
@@ -1407,8 +1407,8 @@ mod tests {
         let years = [Some(1999i64), Some(2020i64), None];
         for (item, year) in items.iter().zip(years.iter()) {
             let now = crate::util::now_secs().expect("now");
-            crate::models::media_metadata::insert(
-                &pool,
+            test_support::insert_media_metadata(
+                &db.handle,
                 &crate::models::NewMediaMetadata::builder()
                     .media_item_id(item.id.clone())
                     .title(item.path.clone())

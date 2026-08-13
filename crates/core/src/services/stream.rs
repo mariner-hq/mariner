@@ -689,10 +689,15 @@ mod tests {
             .expect("insert item")
     }
 
-    async fn seed_metadata(pool: &sqlx::SqlitePool, item_id: ItemId, content_rating: Option<&str>) {
+    async fn seed_metadata(
+        handle: &crate::write_actor::WriteActorHandle,
+        _pool: &sqlx::SqlitePool,
+        item_id: ItemId,
+        content_rating: Option<&str>,
+    ) {
         let t = test_support::now_secs();
-        crate::models::media_metadata::insert(
-            pool,
+        test_support::insert_media_metadata(
+            handle,
             &crate::models::NewMediaMetadata::builder()
                 .media_item_id(item_id)
                 .title("Movie".to_owned())
@@ -717,9 +722,9 @@ mod tests {
         let service = StreamService::new(pool.clone());
 
         let allowed = seed_movie_item(&db.handle, "/movies/kid.mkv", 1000).await;
-        seed_metadata(&pool, allowed.id.clone(), Some("G")).await;
+        seed_metadata(&db.handle, &pool, allowed.id.clone(), Some("G")).await;
         let restricted = seed_movie_item(&db.handle, "/movies/scary.mkv", 1000).await;
-        seed_metadata(&pool, restricted.id.clone(), Some("R")).await;
+        seed_metadata(&db.handle, &pool, restricted.id.clone(), Some("R")).await;
 
         let restriction = crate::parental::ContentRestriction::from_max_rating("PG-13");
 
