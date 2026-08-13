@@ -30,10 +30,10 @@ impl SearchService {
         self
     }
 
-    fn wa(&self) -> &WriteActorHandle {
+    fn wa(&self) -> Result<&WriteActorHandle, ServiceError> {
         self.write_actor
             .as_ref()
-            .expect("write_actor not set — call with_write_actor() before any write")
+            .ok_or(ServiceError::WriteActorNotConfigured)
     }
 
     /// Search media items by title substring, optionally filtered by media
@@ -69,7 +69,7 @@ impl SearchService {
             media_item::search_by_title(&self.pool, &search_params, restriction),
         )?;
 
-        let items = enrich_items(&self.pool, self.wa(), items).await?;
+        let items = enrich_items(&self.pool, self.wa()?, items).await?;
         Ok(PaginatedItemsResult {
             items,
             total,

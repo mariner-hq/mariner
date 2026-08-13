@@ -135,10 +135,10 @@ impl OidcService {
         self
     }
 
-    fn wa(&self) -> &WriteActorHandle {
+    fn wa(&self) -> Result<&WriteActorHandle, ServiceError> {
         self.write_actor
             .as_ref()
-            .expect("write_actor not set — call with_write_actor() before any write")
+            .ok_or(ServiceError::WriteActorNotConfigured)
     }
 
     /// Build the authorization URL. Returns (url, csrf_token, nonce).
@@ -181,7 +181,7 @@ impl OidcService {
         // Clone owned values before any .await — the borrows must be 'static
         // for Axum's Send-bound requirement on handler futures.
         let pool = self.pool.clone();
-        let wa = self.wa().clone();
+        let wa = self.wa()?.clone();
         let http = self.http_client.clone();
         let auto_provision = self.auto_provision;
 

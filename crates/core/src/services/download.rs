@@ -99,10 +99,10 @@ impl DownloadService {
     }
 
     /// The write actor handle, required for any write path.
-    fn wa(&self) -> &WriteActorHandle {
-        self.write_actor
-            .as_ref()
-            .expect("write_actor not set — call with_write_actor()")
+    fn wa(&self) -> Result<&WriteActorHandle, DownloadServiceError> {
+        self.write_actor.as_ref().ok_or_else(|| {
+            DownloadServiceError::Internal("write_actor not set — call with_write_actor()".into())
+        })
     }
 
     /// Request a download for a media item — transcode, cache, and track.
@@ -156,7 +156,7 @@ impl DownloadService {
             expires_at,
         };
 
-        match download::insert(self.wa(), download_id, &new_download).await {
+        match download::insert(self.wa()?, download_id, &new_download).await {
             Ok(download) => Ok(download),
             Err(e) => {
                 // Clean up the cached file — no DB row references it
@@ -193,7 +193,7 @@ impl DownloadService {
             if path.exists() {
                 let _ = tokio::fs::remove_file(path).await;
             }
-            let _ = download::delete_by_id(self.wa(), download_id.clone()).await;
+            let _ = download::delete_by_id(self.wa()?, download_id.clone()).await;
             return Err(DownloadServiceError::DownloadExpired(
                 download_id.to_string(),
             ));
@@ -201,7 +201,7 @@ impl DownloadService {
 
         let path = PathBuf::from(&download.file_path);
         if !path.exists() {
-            let _ = download::delete_by_id(self.wa(), download_id.clone()).await;
+            let _ = download::delete_by_id(self.wa()?, download_id.clone()).await;
             return Err(DownloadServiceError::DownloadExpired(
                 download_id.to_string(),
             ));
@@ -249,7 +249,7 @@ impl DownloadService {
                 .map_err(|e| DownloadServiceError::IoError(e.to_string()))?;
         }
 
-        download::delete_by_id(self.wa(), download_id)
+        download::delete_by_id(self.wa()?, download_id)
             .await
             .map_err(DownloadServiceError::from)
     }
@@ -299,7 +299,7 @@ impl DownloadService {
             if path.exists() {
                 let _ = tokio::fs::remove_file(path).await;
             }
-            let _ = download::delete_by_id(self.wa(), record.id.clone()).await;
+            let _ = download::delete_by_id(self.wa()?, record.id.clone()).await;
             cleaned += 1;
         }
 

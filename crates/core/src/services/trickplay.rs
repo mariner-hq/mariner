@@ -314,9 +314,11 @@ impl TrickplayService {
 
         let stored = trickplay_repo::store_trickplay_data(
             &self.pool,
-            self.write_actor
-                .as_ref()
-                .expect("write_actor not set — call with_write_actor() before any write"),
+            self.write_actor.as_ref().ok_or_else(|| {
+                TrickplayServiceError::Database(
+                    "write_actor not set — call with_write_actor()".into(),
+                )
+            })?,
             item_id,
             &result,
             source_mtime,

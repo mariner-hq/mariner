@@ -51,15 +51,15 @@ impl CollectionService {
         self
     }
 
-    fn wa(&self) -> &WriteActorHandle {
+    fn wa(&self) -> Result<&WriteActorHandle, ServiceError> {
         self.write_actor
             .as_ref()
-            .expect("write_actor not set — call with_write_actor() before any write")
+            .ok_or(ServiceError::WriteActorNotConfigured)
     }
 
     /// List the owner's collections, ordered by name, each with its item count.
     pub async fn list(&self) -> Result<Vec<CollectionWithCount>, ServiceError> {
-        let owner = default_owner_id(&self.pool, self.wa()).await?;
+        let owner = default_owner_id(&self.pool, self.wa()?).await?;
         let collections = collection::find_by_owner_id(&self.pool, owner).await?;
         let ids: Vec<CollectionId> = collections.iter().map(|c| c.id.clone()).collect();
         let counts = collection::count_items_by_collection_ids(&self.pool, &ids).await?;
@@ -90,7 +90,7 @@ impl CollectionService {
     /// An empty (or whitespace-only) name is rejected with
     /// `ModelError::InvalidModel` (422) before any write.
     pub async fn create(&self, name: &str) -> Result<Collection, ServiceError> {
-        let owner = default_owner_id(&self.pool, self.wa()).await?;
+        let owner = default_owner_id(&self.pool, self.wa()?).await?;
         let now = util::now_secs()?;
 
         let new = NewCollection::builder()
@@ -100,7 +100,7 @@ impl CollectionService {
             .updated_at(now)
             .build()?;
 
-        let collection = collection::insert(self.wa(), &new).await?;
+        let collection = collection::insert(self.wa()?, &new).await?;
         tracing::info!(
             collection_id = %collection.id,
             name = %collection.name,
@@ -122,7 +122,7 @@ impl CollectionService {
         if name.trim().is_empty() {
             return Err(ModelError::InvalidModel("name must not be empty").into());
         }
-        let collection = collection::update_name(&self.pool, self.wa(), id.clone(), name).await?;
+        let collection = collection::update_name(&self.pool, self.wa()?, id.clone(), name).await?;
         tracing::info!(
             collection_id = %id,
             name = %collection.name,
@@ -138,7 +138,7 @@ impl CollectionService {
     /// Delete a collection. Idempotent — deleting a nonexistent collection
     /// succeeds (membership rows cascade away with the parent).
     pub async fn delete(&self, id: CollectionId) -> Result<(), ServiceError> {
-        collection::delete(self.wa(), id.clone()).await?;
+        collection::delete(self.wa()?, id.clone()).await?;
         tracing::info!(collection_id = %id, "collection deleted");
         Ok(())
     }
@@ -178,7 +178,7 @@ impl CollectionService {
             .filter_map(|r| by_id.remove(&r.media_item_id))
             .collect();
 
-        let items = enrich_items(&self.pool, self.wa(), ordered).await?;
+        let items = enrich_items(&self.pool, self.wa()?, ordered).await?;
         Ok(PaginatedItemsResult {
             items,
             total,
@@ -225,7 +225,7 @@ impl CollectionService {
         let now = util::now_secs()?;
 
         collection::add_item(
-            self.wa(),
+            self.wa()?,
             &NewCollectionItem {
                 collection_id: id.clone(),
                 media_item_id: media_item_id.clone(),
@@ -250,7 +250,7 @@ impl CollectionService {
         media_item_id: ItemId,
     ) -> Result<(), ServiceError> {
         collection::find_by_id(&self.pool, id.clone()).await?;
-        collection::remove_item(self.wa(), id.clone(), media_item_id.clone()).await?;
+        collection::remove_item(self.wa()?, id.clone(), media_item_id.clone()).await?;
         tracing::info!(
             collection_id = %id,
             item_id = %media_item_id,
@@ -273,7 +273,7 @@ impl CollectionService {
         if ordering.iter().any(|(_, position)| *position < 0) {
             return Err(ModelError::InvalidModel("positions must be non-negative").into());
         }
-        collection::reorder_items(self.wa(), id.clone(), ordering).await?;
+        collection::reorder_items(self.wa()?, id.clone(), ordering).await?;
         tracing::info!(
             collection_id = %id,
             items = ordering.len(),

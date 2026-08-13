@@ -58,10 +58,10 @@ impl AuthService {
     /// Private accessor — all write call sites use this instead of directly
     /// referencing `self.write_actor`.
     #[allow(dead_code)]
-    fn wa(&self) -> &WriteActorHandle {
+    fn wa(&self) -> Result<&WriteActorHandle, ServiceError> {
         self.write_actor
             .as_ref()
-            .expect("write_actor not set — call with_write_actor() before any write")
+            .ok_or(ServiceError::WriteActorNotConfigured)
     }
 
     /// Create an auth service with a custom session expiry duration (seconds).
@@ -87,7 +87,7 @@ impl AuthService {
         let token = uuid::Uuid::new_v4().to_string();
 
         session::insert(
-            self.wa(),
+            self.wa()?,
             &NewSession {
                 token: token.clone(),
                 user_id,
@@ -136,25 +136,25 @@ impl AuthService {
     /// override expiry timestamp (the session's own `expires_at`). Errors with
     /// `InvalidCredentials` if the session is missing/expired.
     pub async fn activate_pin_override(&self, token: &str) -> Result<i64, ServiceError> {
-        Ok(session::activate_pin_override(&self.pool, self.wa(), token).await?)
+        Ok(session::activate_pin_override(&self.pool, self.wa()?, token).await?)
     }
 
     /// Destroy a session (logout). Idempotent — returns `Ok(())` even if
     /// the token was already removed.
     pub async fn destroy_session(&self, token: &str) -> Result<(), ServiceError> {
-        Ok(session::delete(self.wa(), token).await?)
+        Ok(session::delete(self.wa()?, token).await?)
     }
 
     /// Destroy all sessions for a user (e.g. on password change or account
     /// deletion).
     pub async fn destroy_user_sessions(&self, user_id: UserId) -> Result<u64, ServiceError> {
-        Ok(session::delete_by_user(self.wa(), user_id).await?)
+        Ok(session::delete_by_user(self.wa()?, user_id).await?)
     }
 
     /// Delete all expired sessions. Returns the number removed. Called
     /// periodically by the background cleanup task.
     pub async fn cleanup_expired(&self) -> Result<u64, ServiceError> {
-        Ok(session::delete_expired(self.wa()).await?)
+        Ok(session::delete_expired(self.wa()?).await?)
     }
 }
 

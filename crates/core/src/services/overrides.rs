@@ -50,10 +50,10 @@ impl OverrideService {
     }
 
     /// The write-actor handle, panicking if it was never attached.
-    fn wa(&self) -> &WriteActorHandle {
+    fn wa(&self) -> Result<&WriteActorHandle, ServiceError> {
         self.write_actor
             .as_ref()
-            .expect("write_actor not set — call with_write_actor()")
+            .ok_or(ServiceError::WriteActorNotConfigured)
     }
 
     /// Read the provider row and all override rows for an item.
@@ -98,7 +98,7 @@ impl OverrideService {
         media_item::find_by_id(&self.pool, item_id.clone()).await?;
 
         let override_row = metadata_override::apply_override(
-            self.wa(),
+            self.wa()?,
             &self.pool,
             &ApplyOverride {
                 media_item_id: item_id.clone(),
@@ -130,7 +130,7 @@ impl OverrideService {
     ) -> Result<(), ServiceError> {
         assert_item_viewable(&self.pool, restriction, item_id.clone()).await?;
         media_item::find_by_id(&self.pool, item_id.clone()).await?;
-        metadata_override::clear_override(self.wa(), item_id.clone(), field_name).await?;
+        metadata_override::clear_override(self.wa()?, item_id.clone(), field_name).await?;
         tracing::info!(
             item_id = %item_id,
             field = %field_name,

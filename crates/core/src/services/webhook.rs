@@ -98,9 +98,11 @@ impl WebhookService {
             util::now_secs()?,
         );
         Ok(crate::models::webhook_config::insert(
-            self.write_actor
-                .as_ref()
-                .expect("write_actor not set — call with_write_actor() before any write"),
+            self.write_actor.as_ref().ok_or_else(|| {
+                WebhookError::Repository(ModelError::DatabaseError(
+                    "write_actor not set — call with_write_actor()".into(),
+                ))
+            })?,
             &config,
         )
         .await?)
@@ -116,9 +118,11 @@ impl WebhookService {
     /// stale client state is surfaced (404) rather than silently ignored.
     pub async fn delete(&self, id: WebhookConfigId) -> Result<(), WebhookError> {
         let deleted = crate::models::webhook_config::delete_by_id(
-            self.write_actor
-                .as_ref()
-                .expect("write_actor not set — call with_write_actor() before any write"),
+            self.write_actor.as_ref().ok_or_else(|| {
+                WebhookError::Repository(ModelError::DatabaseError(
+                    "write_actor not set — call with_write_actor()".into(),
+                ))
+            })?,
             id.clone(),
         )
         .await?;

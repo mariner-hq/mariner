@@ -719,7 +719,6 @@ impl EnrichmentService {
         self.write_actor
             .send_low(WriteCommand::EnrichShow {
                 show_id: show.id,
-                library_id: show.library_id,
                 metadata,
                 reply: tx,
             })
@@ -939,8 +938,8 @@ mod tests {
     use crate::events::{DomainEvent, EventSubscriber};
     use crate::metadata::gateway::Gateway;
     use crate::metadata::{
-        MatchProvider, ProviderMediaType, ProviderMetadata, ProviderSearchResult, RateLimit,
-        StubProvider,
+        MatchProvider, ProviderCastMember, ProviderCrewMember, ProviderMediaType, ProviderMetadata,
+        ProviderSearchResult, RateLimit, StubProvider,
     };
     use crate::models::media_item;
     use crate::test_support;
@@ -1166,6 +1165,111 @@ mod tests {
             .await
             .expect("find crew");
         assert!(!crew.is_empty(), "should have crew");
+    }
+
+    #[tokio::test]
+    async fn cast_and_crew_persist_headshot_and_billing_order() {
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
+        let dir = TempDir::new().expect("temp dir");
+
+        let (_lib, item) =
+            setup_library_with_item(&handle, LibraryType::Movie, &dir, "Cast Crew (2020).mkv")
+                .await;
+
+        struct CastCrewProvider;
+        #[async_trait::async_trait]
+        impl MatchProvider for CastCrewProvider {
+            fn name(&self) -> &'static str {
+                "cast-crew"
+            }
+            async fn search(
+                &self,
+                _query: &str,
+                _media_type: &LibraryType,
+            ) -> Result<Vec<ProviderSearchResult>, ProviderError> {
+                Ok(vec![ProviderSearchResult {
+                    provider_id: "cast-crew-1".into(),
+                    title: "Cast Crew".into(),
+                    year: Some(2020),
+                    media_type: ProviderMediaType::Movie,
+                }])
+            }
+            async fn fetch_details(
+                &self,
+                _provider_id: &str,
+            ) -> Result<ProviderMetadata, ProviderError> {
+                Ok(ProviderMetadata {
+                    provider_id: "cast-crew-1".into(),
+                    title: "Cast Crew".into(),
+                    year: Some(2020),
+                    media_type: ProviderMediaType::Movie,
+                    runtime: None,
+                    overview: None,
+                    poster_url: None,
+                    provider: "cast-crew".into(),
+                    release_date: None,
+                    vote_average: None,
+                    vote_count: None,
+                    content_rating: None,
+                    genres: vec![],
+                    cast: vec![ProviderCastMember {
+                        provider_id: Some("actor-1".into()),
+                        name: "Actor One".into(),
+                        character: Some("Hero".into()),
+                        order: Some(3),
+                        image_url: Some("https://img.example/actor.jpg".into()),
+                    }],
+                    crew: vec![ProviderCrewMember {
+                        provider_id: Some("director-1".into()),
+                        name: "Director One".into(),
+                        job: "Director".into(),
+                        image_url: Some("https://img.example/director.jpg".into()),
+                    }],
+                    seasons: vec![],
+                    artist_credits: vec![],
+                })
+            }
+        }
+
+        let gateway = Gateway::new()
+            .with_match_providers(LibraryType::Movie, vec![Arc::new(CastCrewProvider)])
+            .with_match_providers(LibraryType::Tv, vec![Arc::new(CastCrewProvider)])
+            .with_match_providers(LibraryType::Music, vec![Arc::new(CastCrewProvider)]);
+        let service =
+            EnrichmentService::new_for_test(pool.clone(), gateway, EventBus::new(), handle.clone())
+                .await;
+
+        service
+            .enrich_item(item.id.clone(), None)
+            .await
+            .expect("enrichment should succeed");
+
+        let cast = person::find_cast_for_item(&pool, item.id.clone())
+            .await
+            .expect("find cast");
+        assert_eq!(cast.len(), 1, "one cast member persisted");
+        assert_eq!(
+            cast[0].headshot_url.as_deref(),
+            Some("https://img.example/actor.jpg"),
+            "cast headshot_url must round-trip"
+        );
+        assert_eq!(
+            cast[0].billing_order,
+            Some(3),
+            "cast billing_order must round-trip the provider's order"
+        );
+
+        let crew = person::find_crew_for_item(&pool, item.id)
+            .await
+            .expect("find crew");
+        assert_eq!(crew.len(), 1, "one crew member persisted");
+        assert_eq!(
+            crew[0].headshot_url.as_deref(),
+            Some("https://img.example/director.jpg"),
+            "crew headshot_url must round-trip"
+        );
     }
 
     #[tokio::test]

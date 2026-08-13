@@ -56,10 +56,10 @@ impl ShareService {
     /// Private accessor — all write call sites use this instead of directly
     /// referencing `self.write_actor`.
     #[allow(dead_code)]
-    fn wa(&self) -> &WriteActorHandle {
+    fn wa(&self) -> Result<&WriteActorHandle, ServiceError> {
         self.write_actor
             .as_ref()
-            .expect("write_actor not set — call with_write_actor() before any write")
+            .ok_or(ServiceError::WriteActorNotConfigured)
     }
 
     /// Issue a token scoped to a whole library. The library must exist
@@ -128,7 +128,7 @@ impl ShareService {
 
         let token = uuid::Uuid::new_v4().to_string();
         Ok(share_token::insert(
-            self.wa(),
+            self.wa()?,
             &NewShareToken {
                 token,
                 scope,
@@ -155,7 +155,7 @@ impl ShareService {
     /// Idempotent for already-revoked tokens; `ShareTokenNotFound` when the
     /// token does not exist.
     pub async fn revoke(&self, token: &str) -> Result<(), ServiceError> {
-        Ok(share_token::revoke(&self.pool, self.wa(), token).await?)
+        Ok(share_token::revoke(&self.pool, self.wa()?, token).await?)
     }
 
     /// Validate a token for a guest request. Rejects tokens that do not

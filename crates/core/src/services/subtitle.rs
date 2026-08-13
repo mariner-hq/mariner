@@ -180,10 +180,12 @@ impl SubtitleService {
 
     /// Private accessor — all write call sites use this instead of directly
     /// referencing `self.write_actor`.
-    fn wa(&self) -> &WriteActorHandle {
-        self.write_actor
-            .as_ref()
-            .expect("write_actor not set — call with_write_actor() before any write")
+    fn wa(&self) -> Result<&WriteActorHandle, SubtitleServiceError> {
+        self.write_actor.as_ref().ok_or_else(|| {
+            SubtitleServiceError::DatabaseError(
+                "write_actor not set — call with_write_actor() before any write".into(),
+            )
+        })
     }
 
     /// List every discoverable subtitle track for a media item.
@@ -248,7 +250,7 @@ impl SubtitleService {
                 .map(format_from_codec)
                 .unwrap_or(SubtitleFormat::Unsupported);
             subtitle::insert_or_ignore(
-                self.wa(),
+                self.wa()?,
                 &NewSubtitle {
                     media_item_id: item_id.clone(),
                     language: stream.language,
@@ -269,7 +271,7 @@ impl SubtitleService {
         for sidecar in sidecars {
             let format = format_from_extension(&sidecar.extension);
             subtitle::insert_or_ignore(
-                self.wa(),
+                self.wa()?,
                 &NewSubtitle {
                     media_item_id: item_id.clone(),
                     language: sidecar.language,
@@ -339,7 +341,7 @@ impl SubtitleService {
             self.runner
                 .extract(Path::new(&item.path), track_index, format, &output)
                 .await?;
-            subtitle::mark_extracted(self.wa(), track.id.clone(), &output.to_string_lossy())
+            subtitle::mark_extracted(self.wa()?, track.id.clone(), &output.to_string_lossy())
                 .await?;
             source = Some(output);
         }
@@ -367,7 +369,7 @@ impl SubtitleService {
                 self.create_cache_dir(item_id).await?;
                 let _permit = self.acquire_job().await?;
                 self.runner.convert_to_vtt(&source, &output).await?;
-                subtitle::mark_converted(self.wa(), track.id, &output.to_string_lossy()).await?;
+                subtitle::mark_converted(self.wa()?, track.id, &output.to_string_lossy()).await?;
                 Ok(ServedSubtitle { path: output })
             }
         }

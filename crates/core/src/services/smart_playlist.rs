@@ -44,10 +44,10 @@ impl SmartPlaylistService {
         self
     }
 
-    fn wa(&self) -> &WriteActorHandle {
+    fn wa(&self) -> Result<&WriteActorHandle, ServiceError> {
         self.write_actor
             .as_ref()
-            .expect("write_actor not set — call with_write_actor() before any write")
+            .ok_or(ServiceError::WriteActorNotConfigured)
     }
 
     /// The single default owner account. Playlists attach to this user until
@@ -55,7 +55,7 @@ impl SmartPlaylistService {
     /// than duplicating owner creation.
     async fn owner(&self) -> Result<User, ServiceError> {
         PlaybackService::new(self.pool.clone())
-            .with_write_actor(self.wa().clone())
+            .with_write_actor(self.wa()?.clone())
             .ensure_default_owner()
             .await
     }
@@ -81,7 +81,7 @@ impl SmartPlaylistService {
             .updated_at(now)
             .build()?;
 
-        let playlist = smart_playlist::insert(self.wa(), &new).await?;
+        let playlist = smart_playlist::insert(self.wa()?, &new).await?;
         tracing::info!(
             playlist_id = %playlist.id,
             name = %playlist.name,
@@ -115,7 +115,7 @@ impl SmartPlaylistService {
 
         let playlist = smart_playlist::update(
             &self.pool,
-            self.wa(),
+            self.wa()?,
             id.clone(),
             name,
             &Json(rules),
@@ -133,7 +133,7 @@ impl SmartPlaylistService {
 
     /// Delete a playlist by id.
     pub async fn delete(&self, id: SmartPlaylistId) -> Result<(), ServiceError> {
-        smart_playlist::delete(self.wa(), id.clone()).await?;
+        smart_playlist::delete(self.wa()?, id.clone()).await?;
         tracing::info!(playlist_id = %id, "smart playlist deleted");
         Ok(())
     }
@@ -180,7 +180,7 @@ impl SmartPlaylistService {
             smart_playlist::count_matching_items(&self.pool, &params.filter, restriction),
             smart_playlist::find_matching_items(&self.pool, &params, restriction),
         )?;
-        let items = enrich_items(&self.pool, self.wa(), items).await?;
+        let items = enrich_items(&self.pool, self.wa()?, items).await?;
 
         Ok(PaginatedItemsResult {
             items,

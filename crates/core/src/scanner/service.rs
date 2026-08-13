@@ -201,10 +201,11 @@ impl ScannerService {
         }
 
         // The find-or-insert of shows/seasons is atomic inside the actor (D3).
-        let wa = self
-            .write_actor
-            .as_ref()
-            .expect("write_actor not set — call with_write_actor() before running a scan");
+        let wa = self.write_actor.as_ref().ok_or_else(|| {
+            ScanError::DatabaseError(
+                "write_actor not set — call with_write_actor() before running a scan".into(),
+            )
+        })?;
 
         wa.scaffold_tv_hierarchy(library_id, entries)
             .await
@@ -380,10 +381,11 @@ impl ScannerService {
 
         // Execute batch operations through the WriteActor (each is a single
         // WriteCommand — no direct pool writes).
-        let wa = self
-            .write_actor
-            .as_ref()
-            .expect("write_actor not set — call with_write_actor() before running a scan");
+        let wa = self.write_actor.as_ref().ok_or_else(|| {
+            ScanError::DatabaseError(
+                "write_actor not set — call with_write_actor() before running a scan".into(),
+            )
+        })?;
 
         let inserted = crate::models::media_item::insert_batch(wa, &to_insert)
             .await
