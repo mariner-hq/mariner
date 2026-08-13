@@ -412,23 +412,6 @@ pub async fn count_search_by_title(
     Ok(row.0)
 }
 
-/// Preload all paths for a library into a collection.
-///
-/// Used by the scanner to avoid per-file DB lookups during a scan
-/// (one bulk SELECT instead of N individual checks).
-pub async fn find_paths_by_library_id(
-    pool: &SqlitePool,
-    library_id: LibraryId,
-) -> Result<Vec<String>, ModelError> {
-    let rows: Vec<(String,)> = sqlx::query_as("SELECT path FROM media_items WHERE library_id = ?1")
-        .bind(library_id)
-        .fetch_all(pool)
-        .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
-
-    Ok(rows.into_iter().map(|r| r.0).collect())
-}
-
 /// Find items in a library that need enrichment (no metadata, or metadata
 /// flagged `needs_review`). Pushes the filter into SQL with a LEFT JOIN so
 /// large libraries (50k+ items) don't materialise in memory.
@@ -529,37 +512,6 @@ pub async fn mark_missing(
                 SqlValue::integer(missing_since),
                 SqlValue::integer(missing_since),
             ],
-            vec!["id"],
-            vec![SqlValue::text(id.to_string())],
-        )
-        .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
-
-    if rows == 0 {
-        return Err(ModelError::MediaItemNotFound(id.to_string()));
-    }
-
-    find_by_id(pool, id).await
-}
-
-/// Clear `missing_since` back to `NULL` (file has reappeared on disk).
-/// Returns the updated row on success, or `MediaItemNotFound` if no row
-/// matches.
-pub async fn clear_missing(
-    pool: &SqlitePool,
-    write_actor: &WriteActorHandle,
-    id: ItemId,
-) -> Result<MediaItem, ModelError> {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_err(|e| ModelError::DatabaseError(format!("system clock error: {e}")))?
-        .as_secs() as i64;
-
-    let rows = write_actor
-        .update(
-            TableName::MediaItems,
-            vec!["missing_since", "updated_at"],
-            vec![SqlValue::null(), SqlValue::integer(now)],
             vec!["id"],
             vec![SqlValue::text(id.to_string())],
         )

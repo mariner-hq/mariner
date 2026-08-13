@@ -94,10 +94,13 @@ Status: **Day 1-10 complete** (core implementation). Remaining: Day 11-14
   to actor-backed commands, rewired `crates/api` route tests to pass
   `&db.handle`, and fixed `upsert_media_metadata` id/created_at read-back.
   Workspace tests green (1134), clippy/fmt clean, `scripts/verify.sh` passes.
-- [ ] Day 11-12 — Add the §5 grep as a CI/lint step (Section 5 of plan); verify
-  `activity_feed` is the only table on `events.db`.
-- [ ] Day 13-14 — Load test scenario, docs/architecture.md update,
-  docs/benchmarks.md entry, archive the plan
+- [x] Day 11-12 — Added the §5 write-SQL grep to `scripts/verify.sh`; verified
+  `activity_feed` is the only table on `events.db` (added idempotent
+  `CREATE TABLE IF NOT EXISTS activity_feed` to `init_event_pool` + a
+  repo-backed test).
+- [ ] Day 13-14 — Load-test scenario + `docs/benchmarks.md` entry (needs a real
+  production-like workload; not runnable in CI) + archive the plan. The
+  `docs/architecture.md` WriteActor section is done.
 
 See: `docs/plans/write-actor.md`
 
