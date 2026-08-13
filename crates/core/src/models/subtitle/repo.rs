@@ -62,7 +62,7 @@ pub async fn insert_or_ignore(
 
     match rx.await {
         Ok(Ok(_)) => Ok(()),
-        Ok(Err(e)) if e.to_string().contains("UNIQUE constraint failed") => Ok(()),
+        Ok(Err(e)) if e.is_unique_violation() => Ok(()),
         Ok(Err(e)) => Err(ModelError::DatabaseError(e.to_string())),
         Err(_) => Err(ModelError::DatabaseError("write actor stopped".to_string())),
     }

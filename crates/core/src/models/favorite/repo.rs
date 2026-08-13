@@ -77,8 +77,7 @@ pub async fn add(
             created_at: now,
         }),
         Ok(Err(e)) => {
-            let msg = e.to_string();
-            if msg.contains("UNIQUE constraint failed") {
+            if e.is_unique_violation() {
                 // Duplicate pair — the plain INSERT hit the
                 // UNIQUE(user_id, media_item_id) constraint. Return the
                 // pre-existing row instead of erroring (toggle no-op).
@@ -90,7 +89,7 @@ pub async fn add(
                         ))
                     })
             } else {
-                Err(ModelError::DatabaseError(msg))
+                Err(ModelError::DatabaseError(e.to_string()))
             }
         }
         Err(_) => Err(ModelError::DatabaseError("write actor stopped".to_string())),

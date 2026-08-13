@@ -98,9 +98,16 @@ Status: **Day 1-10 complete** (core implementation). Remaining: Day 11-14
   `activity_feed` is the only table on `events.db` (added idempotent
   `CREATE TABLE IF NOT EXISTS activity_feed` to `init_event_pool` + a
   repo-backed test).
-- [ ] Day 13-14 — Load-test scenario + `docs/benchmarks.md` entry (needs a real
-  production-like workload; not runnable in CI) + archive the plan. The
-  `docs/architecture.md` WriteActor section is done.
+- [x] Hardening (review follow-up): added `WriteError::is_unique_violation()`
+  (replaces four fragile `msg.contains("UNIQUE")` matches in favorite/library/
+  subtitle/user_library), added `WriteError::InvalidCommand` (replaces the
+  `assert_eq!` panics in the generic commands), and amended ADR-014 with the
+  single-writer write-path exception.
+- [ ] Day 13-14 — Full load test (two libraries, 8-worker enrichment+probe,
+  activity feed live, 10 clean runs) still needs a real media library + provider
+  keys. Scan write-path smoke test is recorded in `docs/benchmarks.md` (2000
+  files: 23 ms cold / 20 ms incremental, 0 issues). `docs/architecture.md`
+  WriteActor section is done. Plan archive pending the load test.
 
 See: `docs/plans/write-actor.md`
 

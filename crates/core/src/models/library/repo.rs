@@ -19,11 +19,10 @@ fn now_or_err() -> Result<i64, ModelError> {
 /// typed `DuplicateLibrary` error (→ 409); everything else stays a generic
 /// database error (→ 500).
 fn map_write_error(e: crate::write_actor::WriteError, name: &str) -> ModelError {
-    let msg = e.to_string();
-    if msg.contains("UNIQUE constraint failed: libraries.name") {
+    if e.is_unique_violation() {
         ModelError::DuplicateLibrary(name.to_owned())
     } else {
-        ModelError::DatabaseError(msg)
+        ModelError::DatabaseError(e.to_string())
     }
 }
 

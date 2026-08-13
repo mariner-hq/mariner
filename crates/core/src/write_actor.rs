@@ -51,6 +51,22 @@ pub enum WriteError {
     /// The actor is not running (channel closed — shutdown or startup error).
     #[error("write actor is not running")]
     NotRunning,
+
+    /// A command was malformed (e.g., column/value length mismatch).
+    #[error("invalid write command: {0}")]
+    InvalidCommand(String),
+}
+
+impl WriteError {
+    /// True if this error is a SQLite `UNIQUE` constraint violation.
+    pub fn is_unique_violation(&self) -> bool {
+        match self {
+            WriteError::Connection(sqlx::Error::Database(db)) => {
+                db.kind() == sqlx::error::ErrorKind::UniqueViolation
+            }
+            _ => false,
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -521,13 +537,13 @@ impl WriteActor {
                         .await;
 
                     match r {
-                        Ok(Ok(rows)) => {
+                        Ok(Ok(outcome)) => {
                             sqlx::QueryBuilder::<sqlx::Sqlite>::new(format!("RELEASE {sp}"))
                                 .build()
                                 .execute(&mut self.conn)
                                 .await
                                 .map_err(WriteError::Connection)?;
-                            outcomes.push(Ok(rows));
+                            outcomes.push(Ok(outcome));
                         }
                         Ok(Err(e)) => {
                             sqlx::QueryBuilder::<sqlx::Sqlite>::new(format!("ROLLBACK TO {sp}"))
@@ -1166,7 +1182,14 @@ impl WriteActor {
         columns: &[&str],
         values: &[SqlValue],
     ) -> Result<u64, WriteError> {
-        assert_eq!(columns.len(), values.len());
+        if columns.len() != values.len() {
+            return Err(WriteError::InvalidCommand(format!(
+                "insert into {} has {} columns but {} values",
+                table.as_str(),
+                columns.len(),
+                values.len()
+            )));
+        }
         let mut qb = sqlx::QueryBuilder::new(format!("INSERT INTO {} (", table.as_str()));
         let mut sep = qb.separated(", ");
         for col in columns {
@@ -1195,8 +1218,22 @@ impl WriteActor {
         filter_columns: &[&str],
         filter_values: &[SqlValue],
     ) -> Result<u64, WriteError> {
-        assert_eq!(set_columns.len(), set_values.len());
-        assert_eq!(filter_columns.len(), filter_values.len());
+        if set_columns.len() != set_values.len() {
+            return Err(WriteError::InvalidCommand(format!(
+                "update {} has {} set columns but {} set values",
+                table.as_str(),
+                set_columns.len(),
+                set_values.len()
+            )));
+        }
+        if filter_columns.len() != filter_values.len() {
+            return Err(WriteError::InvalidCommand(format!(
+                "update {} has {} filter columns but {} filter values",
+                table.as_str(),
+                filter_columns.len(),
+                filter_values.len()
+            )));
+        }
 
         let mut qb = sqlx::QueryBuilder::new(format!("UPDATE {} SET ", table.as_str()));
         for (i, (col, val)) in set_columns.iter().zip(set_values).enumerate() {
@@ -1224,7 +1261,14 @@ impl WriteActor {
         filter_columns: &[&str],
         filter_values: &[SqlValue],
     ) -> Result<u64, WriteError> {
-        assert_eq!(filter_columns.len(), filter_values.len());
+        if filter_columns.len() != filter_values.len() {
+            return Err(WriteError::InvalidCommand(format!(
+                "delete from {} has {} filter columns but {} filter values",
+                table.as_str(),
+                filter_columns.len(),
+                filter_values.len()
+            )));
+        }
 
         let mut qb = sqlx::QueryBuilder::new(format!("DELETE FROM {} WHERE ", table.as_str()));
         for (i, (col, val)) in filter_columns.iter().zip(filter_values).enumerate() {
@@ -1246,7 +1290,14 @@ impl WriteActor {
         conflict_columns: &[&str],
         update_columns: &[&str],
     ) -> Result<u64, WriteError> {
-        assert_eq!(columns.len(), values.len());
+        if columns.len() != values.len() {
+            return Err(WriteError::InvalidCommand(format!(
+                "upsert into {} has {} columns but {} values",
+                table.as_str(),
+                columns.len(),
+                values.len()
+            )));
+        }
 
         let mut qb = sqlx::QueryBuilder::new(format!("INSERT INTO {} (", table.as_str()));
         let mut sep = qb.separated(", ");

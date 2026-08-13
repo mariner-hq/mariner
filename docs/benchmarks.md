@@ -147,6 +147,23 @@ Change-detection overhead is negligible -- runs 1 and 2 are within ~4 ms of
 each other. Every existing file was correctly skipped, and no false-positive
 inserts occurred.
 
+### WriteActor migration — scan write-path smoke test (2026-08-13)
+
+Single-writer architecture shipped (`docs/plans/write-actor.md`). This smoke
+test confirms the scan write path (now through the actor's `InsertBatch`
+command) has not regressed. Environment: synthetic dataset (2000 empty `.mkv`
+files on tmpfs), release build, scan-only (no enrichment/probe).
+
+| Run | Files | Duration | Throughput | Inserts | Skips | Issues |
+|-----|-------|----------|------------|---------|-------|--------|
+| Cold (full insert) | 2000 | 23 ms | ~84k files/sec | 2000 | 0 | 0 |
+| Incremental (change detection) | 2000 | 20 ms | ~99k files/sec | 0 | 2000 | 0 |
+
+Write safety (zero issues, zero partial inserts) and change detection are
+preserved. The full Day 13-14 load test (two libraries, 8-worker
+enrichment+probe, activity feed live, 10 clean runs) requires a real media
+library and provider keys — still pending.
+
 ## Analysis
 
 - **Cold start:** 6 193 files indexed in 48 ms (127k files/sec). This is well
