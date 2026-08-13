@@ -4,10 +4,6 @@ use crate::models::error::ModelError;
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle};
 use sqlx::SqlitePool;
 
-// ---------------------------------------------------------------------------
-// TrickplayData repository functions
-// ---------------------------------------------------------------------------
-
 /// Store trickplay sprite data for a media item.
 ///
 /// Upserts on `media_item_id` — re-generation updates the existing row,

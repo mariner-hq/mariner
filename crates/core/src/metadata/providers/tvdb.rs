@@ -119,7 +119,7 @@ struct TvdbSearchResult {
 ///
 /// TVDb returns one entry per country (`country` field); the country-code
 /// format is not verified, so v1 stores the first non-empty `name` verbatim
-/// with no region preference (MAR-023).
+/// with no region preference.
 /// Source: <https://github.com/thetvdb/v4-api/blob/main/docs/swagger.yml>
 #[derive(Debug, Deserialize)]
 struct TvdbContentRating {
@@ -264,7 +264,7 @@ pub struct TvdbProvider {
 /// Configuration for [`TvdbProvider::with_client_token`].
 ///
 /// Bundle the three required parameters into a single struct so the
-/// constructor stays at two parameters (ADR-020).
+/// constructor stays at two parameters.
 pub struct ClientTokenConfig {
     /// TVDb API key — kept for re-login if the token expires.
     pub api_key: String,
@@ -278,7 +278,7 @@ pub struct ClientTokenConfig {
 /// Configuration for [`TvdbProvider::with_mock_base`].
 ///
 /// Bundle the four required parameters into a single struct so the
-/// constructor stays at two parameters (ADR-020).
+/// constructor stays at two parameters.
 #[cfg(test)]
 pub struct TvdbMockBaseConfig {
     /// TVDb API key — kept for re-login if the token expires.
@@ -363,8 +363,8 @@ impl TvdbProvider {
     /// Pick the first non-empty content rating name.
     ///
     /// TVDb ratings are per-country records; the country-code format is not
-    /// verified, so no region preference is applied — MAR-023 stores whatever
-    /// the provider returns verbatim.
+    /// verified, so no region preference is applied — the provider's value is
+    /// stored verbatim.
     fn pick_content_rating(ratings: &[TvdbContentRating]) -> Option<String> {
         ratings
             .iter()

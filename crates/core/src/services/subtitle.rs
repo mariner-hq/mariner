@@ -1,14 +1,13 @@
-//! Subtitle service — discovery, extraction, and WebVTT conversion (MAR-030).
+//! Subtitle service — discovery, extraction, and WebVTT conversion.
 //!
-//! One business capability (ADR-027): make every subtitle track for a media
-//! item available to browsers as WebVTT. The service owns the on-demand
-//! pipeline:
+//! One business capability: make every subtitle track for a media item
+//! available to browsers as WebVTT. The service owns the on-demand pipeline:
 //!
 //! 1. **Discovery** (first `GET /items/{id}/subtitles`): enumerate embedded
 //!    subtitle streams via ffprobe and co-located sidecar files
 //!    (.srt/.ass/.vtt matching the media filename). Rows persist in the
 //!    `subtitles` table, so discovery runs once per item — never during
-//!    scanning (MAR-004/005) or enrichment (MAR-024).
+//!    scanning or enrichment.
 //! 2. **Extraction** (first serve of an embedded track): ffmpeg extracts the
 //!    stream to a standalone file in its native format, cached on disk.
 //! 3. **Conversion** (first serve of an SRT/ASS track): ffmpeg converts to
@@ -115,7 +114,7 @@ struct DiscoveredSidecar {
     forced: bool,
 }
 
-/// Subtitle capability: discover, extract, convert, and serve (ADR-027).
+/// Subtitle capability: discover, extract, convert, and serve.
 #[derive(Clone)]
 pub struct SubtitleService {
     pool: sqlx::SqlitePool,
@@ -196,7 +195,7 @@ impl SubtitleService {
     /// file may be unprobeable while its sidecars are still servable.
     ///
     /// Rejects items that are not found or marked missing by the scanner. A
-    /// `restriction` (MAR-034) reports restricted items as not found.
+    /// `restriction` reports restricted items as not found.
     pub async fn list(
         &self,
         item_id: ItemId,
@@ -303,7 +302,7 @@ impl SubtitleService {
     /// - Unsupported formats (bitmap subs like `hdmv_pgs_subtitle`) are
     ///   listed at discovery but rejected here with
     ///   [`SubtitleServiceError::UnsupportedFormat`].
-    ///   A `restriction` (MAR-034) reports restricted items as not found.
+    ///   A `restriction` reports restricted items as not found.
     pub async fn serve(
         &self,
         item_id: ItemId,

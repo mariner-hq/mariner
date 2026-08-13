@@ -1,4 +1,4 @@
-//! Browse service — item listing and enrichment (ADR-022).
+//! Browse service — item listing and enrichment.
 //!
 //! Encapsulates the paginated item queries plus the batch enrichment round-trip
 //! (effective metadata, genres, cast, crew) that previously lived, duplicated,
@@ -38,9 +38,9 @@ pub struct EnrichedItem {
     pub cast: Vec<person::CastWithPerson>,
     /// Crew credited on the item, ordered by job.
     pub crew: Vec<person::CrewWithPerson>,
-    /// Whether the default owner has favorited this item (MAR-022). Under the
-    /// single-owner model this is a boolean per item; MAR-033/034 replaces the
-    /// owner lookup with the authenticated user.
+    /// Whether the default owner has favorited this item. Under the
+    /// single-owner model this is a boolean per item; the authenticated-user
+    /// model replaces the owner lookup.
     pub favorited: bool,
 }
 
@@ -90,7 +90,7 @@ impl BrowseService {
     ///
     /// Returns `ModelError::LibraryNotFound` if the library does not exist —
     /// the caller maps that to 404 rather than an empty page.
-    /// `restriction` (MAR-034) excludes restricted items at the query layer.
+    /// `restriction` excludes restricted items at the query layer.
     pub async fn list_library_items(
         &self,
         library_id: LibraryId,
@@ -124,7 +124,7 @@ impl BrowseService {
     }
 
     /// List items tagged with a genre, paginated and enriched.
-    /// `restriction` (MAR-034) excludes restricted items at the query layer.
+    /// `restriction` excludes restricted items at the query layer.
     pub async fn list_genre_items(
         &self,
         genre_id: GenreId,
@@ -154,7 +154,7 @@ impl BrowseService {
     }
 
     /// List items a person is credited in (cast or crew), paginated and enriched.
-    /// `restriction` (MAR-034) excludes restricted items at the query layer.
+    /// `restriction` excludes restricted items at the query layer.
     pub async fn list_person_items(
         &self,
         person_id: PersonId,
@@ -186,9 +186,9 @@ impl BrowseService {
 
     /// Get a single item with its full enrichment.
     ///
-    /// When a `restriction` is present (MAR-034), an item whose content
-    /// rating is unknown or exceeds the max is reported as not found (404) —
-    /// the restricted user must not even learn the item exists.
+    /// When a `restriction` is present, an item whose content rating is
+    /// unknown or exceeds the max is reported as not found (404) — the
+    /// restricted user must not even learn the item exists.
     pub async fn get_item(
         &self,
         item_id: ItemId,
@@ -228,13 +228,13 @@ impl BrowseService {
         enrich_items(&self.pool, self.wa(), ordered).await
     }
 
-    /// Get an item's probed technical data (MAR-021): the summary row plus
-    /// audio and subtitle tracks.
+    /// Get an item's probed technical data: the summary row plus audio and
+    /// subtitle tracks.
     ///
     /// Returns `None` when the item exists but has not been probed yet —
     /// absence is a normal state, not an error. A nonexistent item id yields
-    /// `ModelError::MediaItemNotFound` (404). A `restriction` (MAR-034)
-    /// reports restricted items as not found.
+    /// `ModelError::MediaItemNotFound` (404). A `restriction` reports
+    /// restricted items as not found.
     pub async fn get_technical_info(
         &self,
         item_id: ItemId,
@@ -295,7 +295,7 @@ impl BrowseService {
     }
 }
 
-/// An item's probed technical data, ready for DTO mapping (MAR-021).
+/// An item's probed technical data, ready for DTO mapping.
 #[derive(Debug, Clone)]
 pub struct TechnicalInfoDetail {
     /// The summary `media_technical_info` row.
@@ -306,11 +306,11 @@ pub struct TechnicalInfoDetail {
     pub subtitle_tracks: Vec<MediaSubtitleTrack>,
 }
 
-/// Resolve the single default owner's id (MAR-025).
+/// Resolve the single default owner's id.
 ///
 /// Reuses [`PlaybackService::ensure_default_owner`] so the owner row is
 /// created exactly once and every user-scoped capability shares the same
-/// helper. MAR-033/034 replaces this with the authenticated user.
+/// helper. The authenticated-user model replaces this lookup.
 pub(crate) async fn default_owner_id(
     pool: &SqlitePool,
     wa: &WriteActorHandle,
@@ -337,9 +337,9 @@ pub(crate) async fn enrich_items(
         person::find_crew_for_items_batch(pool, &item_ids),
     )?;
 
-    // Favorites (MAR-022): one bounded IN query per page for the default
-    // owner, so every item-returning surface can stamp `favorited` without an
-    // N+1. Under multi-user this becomes the authenticated user's id.
+    // Favorites: one bounded IN query per page for the default owner, so
+    // every item-returning surface can stamp `favorited` without an N+1.
+    // Under multi-user this becomes the authenticated user's id.
     let owner_id = default_owner_id(pool, wa).await?;
     let favorited: HashSet<ItemId> =
         favorite::find_favorited_item_ids(pool, owner_id, &item_ids).await?;

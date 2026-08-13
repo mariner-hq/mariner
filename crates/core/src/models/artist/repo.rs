@@ -4,10 +4,6 @@ use crate::models::error::ModelError;
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle};
 use sqlx::SqlitePool;
 
-// ---------------------------------------------------------------------------
-// Artist repository functions
-// ---------------------------------------------------------------------------
-
 /// Find all artists across every library, ordered by name.
 pub async fn find_all(pool: &SqlitePool) -> Result<Vec<Artist>, ModelError> {
     sqlx::query_as::<_, Artist>(

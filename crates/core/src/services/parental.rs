@@ -1,4 +1,4 @@
-//! Parental-controls enforcement helpers (MAR-034) — the shared single-item
+//! Parental-controls enforcement helpers — the shared single-item
 //! viewability check used by every content-returning service.
 //!
 //! Listing surfaces enforce at the query layer (SQL pushdown via
@@ -51,7 +51,7 @@ pub async fn assert_item_viewable(
         tracing::debug!(
             item_id = %item_id,
             max_rating = %restriction.map(|r| r.max_rating.as_str()).unwrap_or("<none>"),
-            "content rating exceeds the session restriction — reported as not found (MAR-034)"
+            "content rating exceeds the session restriction — reported as not found"
         );
         return Err(ModelError::MediaItemNotFound(item_id.to_string()));
     }

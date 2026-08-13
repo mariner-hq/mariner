@@ -1,4 +1,4 @@
-//! Show & season endpoints (MAR-017) — the show-centric TV browse path:
+//! Show & season endpoints — the show-centric TV browse path:
 //! shows → seasons → episodes.
 //!
 //! Episodes are ordinary `media_items` with `season_id` set; listings are
@@ -269,10 +269,6 @@ pub async fn enrich_show(
     Ok(StatusCode::ACCEPTED)
 }
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -350,7 +346,6 @@ mod tests {
         let (show_id, season_id, episode_id) = seed_show(&_db.handle, &_db.pool).await;
         let app = router().with_state(state);
 
-        // List shows.
         let res = app
             .clone()
             .oneshot(
@@ -368,7 +363,6 @@ mod tests {
         assert_eq!(body[0]["title"], "The Show");
         assert_eq!(body[0]["episode_count"], 1);
 
-        // Show detail with seasons.
         let res = app
             .clone()
             .oneshot(
@@ -385,7 +379,6 @@ mod tests {
         assert_eq!(body["seasons"].as_array().unwrap().len(), 1);
         assert_eq!(body["seasons"][0]["season_number"], 1);
 
-        // Show seasons listing.
         let res = app
             .clone()
             .oneshot(
@@ -400,7 +393,6 @@ mod tests {
         let body = body_json(res).await;
         assert_eq!(body.as_array().unwrap().len(), 1);
 
-        // Show items (episodes) — enriched.
         let res = app
             .clone()
             .oneshot(
@@ -416,7 +408,6 @@ mod tests {
         assert_eq!(body["total"], 1);
         assert_eq!(body["items"][0]["episode_number"], 1);
 
-        // Season detail with parent show.
         let res = app
             .clone()
             .oneshot(
@@ -432,7 +423,6 @@ mod tests {
         assert_eq!(body["season"]["season_number"], 1);
         assert_eq!(body["show"]["title"], "The Show");
 
-        // Season items.
         let res = app
             .oneshot(
                 Request::builder()

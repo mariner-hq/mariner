@@ -1,10 +1,9 @@
-//! Collection service — user-owned collections of media items (MAR-016,
-//! ADR-022/027).
+//! Collection service — user-owned collections of media items.
 //!
 //! One business capability: curated, ordered collections (playlists) plus
 //! their item membership. All collections attach to the single default owner
-//! until MAR-033/034 introduce real accounts — the same pattern as smart
-//! playlists and playback state.
+//! (the same pattern as smart playlists and playback state) until real
+//! accounts land.
 
 use crate::domain::{CollectionId, ItemId};
 use crate::models::collection::{self, NewCollection, NewCollectionItem};
@@ -30,7 +29,7 @@ pub struct CollectionWithCount {
 }
 
 /// Collection capability: CRUD for user-owned collections plus item
-/// membership management (ADR-027).
+/// membership management.
 #[derive(Clone)]
 pub struct CollectionService {
     pool: SqlitePool,
@@ -148,7 +147,7 @@ impl CollectionService {
     /// position order.
     ///
     /// Returns `ModelError::CollectionNotFound` for a nonexistent collection.
-    /// `restriction` (MAR-034) excludes restricted items at the query layer.
+    /// `restriction` excludes restricted items at the query layer.
     pub async fn list_items(
         &self,
         id: CollectionId,
@@ -191,11 +190,11 @@ impl CollectionService {
     /// Add a media item to a collection.
     ///
     /// A duplicate (already-member) add is a no-op success — the collection
-    /// toggle-button UX, same reasoning as MAR-022's idempotent favorite add.
-    /// A missing collection or media item yields a 404. When `position` is
+    /// toggle-button UX, same reasoning as the idempotent favorite add. A
+    /// missing collection or media item yields a 404. When `position` is
     /// `None` the item is appended at the end of the collection. A
-    /// `restriction` (MAR-034) also reports restricted items as not found so
-    /// membership endpoints cannot be used to enumerate restricted items.
+    /// `restriction` also reports restricted items as not found so membership
+    /// endpoints cannot be used to enumerate restricted items.
     pub async fn add_item(
         &self,
         id: CollectionId,

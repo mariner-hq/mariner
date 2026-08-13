@@ -1,4 +1,4 @@
-/// A persisted record of one domain event (MAR-048).
+/// A persisted record of one domain event.
 ///
 /// Append-only: rows are created by the activity-feed subscriber and pruned
 /// by the background retention task; no in-place updates ever happen.

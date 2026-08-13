@@ -1,5 +1,5 @@
-//! User management endpoints (MAR-033): admin-invite flow, user listing,
-//! deletion, and per-user library access grants.
+//! User management endpoints — admin-invite flow, user listing, deletion,
+//! and per-user library access grants.
 //!
 //! All mutating endpoints require an admin session. Read endpoints are
 //! available to any authenticated user for their own data, and to admins
@@ -31,8 +31,6 @@ pub fn router() -> Router<crate::AppState> {
         )
 }
 
-// ── DTOs ───────────────────────────────────────────────────────────────────
-
 #[derive(Debug, Deserialize, ToSchema)]
 pub(crate) struct CreateUserRequest {
     username: String,
@@ -44,8 +42,7 @@ pub(crate) struct CreateUserRequest {
 }
 
 /// Full-replace body for `PUT /users/{id}`: every field is set to the
-/// provided value; `null` clears it (MAR-033 profile + MAR-034 parental
-/// controls).
+/// provided value; `null` clears it.
 #[derive(Debug, Deserialize, ToSchema)]
 pub(crate) struct UpdateUserRequest {
     /// New display name (`null` clears it).
@@ -66,8 +63,6 @@ pub(crate) struct SetLibrariesRequest {
     library_ids: Vec<String>,
 }
 
-// ── Helpers ────────────────────────────────────────────────────────────────
-
 /// Require that `auth` is an admin, returning 403 if not.
 fn require_admin(auth: &AuthUser) -> Result<(), ApiError> {
     if !auth.is_admin() {
@@ -75,8 +70,6 @@ fn require_admin(auth: &AuthUser) -> Result<(), ApiError> {
     }
     Ok(())
 }
-
-// ── Handlers ───────────────────────────────────────────────────────────────
 
 /// List all users. Admin only.
 #[utoipa::path(
@@ -101,7 +94,7 @@ async fn list_users(
     Ok(Json(dtos))
 }
 
-/// Create a new user account (admin-invite flow, MAR-033). Admin only.
+/// Create a new user account (admin-invite flow). Admin only.
 #[utoipa::path(
     post,
     path = "/api/v1/users",
@@ -166,7 +159,7 @@ async fn get_user(
     Ok(Json(dto::UserResponse::from_user(&user)))
 }
 
-/// Update a user's profile and parental-control settings (MAR-033/034).
+/// Update a user's profile and parental-control settings.
 /// Admin only. Full-replace semantics: every field is set to the provided
 /// value; `null` clears it. The PIN is stored as an Argon2id hash.
 #[utoipa::path(
@@ -319,8 +312,6 @@ async fn set_user_libraries(
 
     Ok(Json(serde_json::json!({"status": "updated"})))
 }
-
-// ── Tests ──────────────────────────────────────────────────────────────────
 
 #[cfg(test)]
 mod tests {

@@ -1,8 +1,7 @@
-//! Playback endpoints (MAR-025) — resume positions, continue-watching, and
+//! Playback endpoints — resume positions, continue-watching, and
 //! TV "next up".
 //!
-//! All state attaches to the authenticated user (via the [`AuthUser`] extractor,
-//! MAR-032).
+//! All state attaches to the authenticated user (via the [`AuthUser`] extractor).
 
 use crate::error::ApiError;
 use crate::middleware::AuthUser;
@@ -177,7 +176,7 @@ pub async fn get_next_up(
     }
 }
 
-/// The effective content restriction for the authenticated session (MAR-034).
+/// The effective content restriction for the authenticated session.
 fn restriction(auth: &AuthUser) -> Option<ContentRestriction> {
     ContentRestriction::for_session(
         auth.is_admin(),
@@ -185,10 +184,6 @@ fn restriction(auth: &AuthUser) -> Option<ContentRestriction> {
         auth.pin_override_active,
     )
 }
-
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
 
 #[cfg(test)]
 mod tests {
@@ -254,7 +249,6 @@ mod tests {
         assert_eq!(body["position_seconds"], 50.0);
         assert!(!body["completed"].as_bool().unwrap());
 
-        // GET returns the saved state.
         let res = app
             .clone()
             .oneshot(
@@ -270,7 +264,6 @@ mod tests {
         let body = body_json(res).await;
         assert_eq!(body["position_seconds"], 50.0);
 
-        // Continue-watching lists it, enriched.
         let res = app
             .clone()
             .oneshot(

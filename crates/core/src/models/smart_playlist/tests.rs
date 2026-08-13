@@ -1,4 +1,4 @@
-//! Repository tests for smart playlists (MAR-026).
+//! Repository tests for smart playlists.
 //!
 //! Covers the named acceptance criteria: AND-combination, watched-state
 //! reflected on the very next read (not materialized), clean empty results,
@@ -23,10 +23,6 @@ use serde_json::json;
 use sqlx::SqlitePool;
 
 const DAY: i64 = 86_400;
-
-// ---------------------------------------------------------------------------
-// Seed helpers
-// ---------------------------------------------------------------------------
 
 async fn seed_library(
     handle: &crate::write_actor::WriteActorHandle,
@@ -157,10 +153,6 @@ async fn seed_playlist(
     .expect("seed playlist")
 }
 
-// ---------------------------------------------------------------------------
-// Rule/filter helpers
-// ---------------------------------------------------------------------------
-
 fn genre_in(values: &[&str]) -> SmartPlaylistRule {
     SmartPlaylistRule::Genre {
         operator: GenreOperator::In,
@@ -211,10 +203,6 @@ async fn evaluate(
         .expect("count matching items");
     (items, total)
 }
-
-// ---------------------------------------------------------------------------
-// CRUD
-// ---------------------------------------------------------------------------
 
 #[tokio::test]
 async fn insert_and_find_round_trip_preserves_rules_json() {
@@ -354,10 +342,6 @@ async fn builder_rejects_empty_name() {
     assert!(matches!(err, Err(ModelError::InvalidModel(_))));
 }
 
-// ---------------------------------------------------------------------------
-// Evaluation — the acceptance criteria
-// ---------------------------------------------------------------------------
-
 #[tokio::test]
 async fn multiple_rules_apply_as_and() {
     let db = test_db().await;
@@ -469,7 +453,7 @@ async fn watched_state_reflects_update_on_the_very_next_read() {
     .await;
     assert_eq!(total, 2, "both movies start unwatched");
 
-    // MAR-025 update: finish Movie A (position >= 95% flips completed).
+    // Finish Movie A (position >= 95% flips completed).
     playback_state::upsert(
         &pool,
         &db.handle,
@@ -854,10 +838,6 @@ async fn rating_sort_orders_results() {
     assert_eq!(items[1].id, meh.id);
 }
 
-// ---------------------------------------------------------------------------
-// Rule validation — create-time rejection
-// ---------------------------------------------------------------------------
-
 #[tokio::test]
 async fn unknown_rule_field_is_rejected_at_parse() {
     let unknown_field = serde_json::from_value::<Vec<SmartPlaylistRule>>(
@@ -879,10 +859,6 @@ async fn unknown_rule_field_is_rejected_at_parse() {
     let malformed = serde_json::from_value::<Vec<SmartPlaylistRule>>(json!({"not": "an array"}));
     assert!(malformed.is_err());
 }
-
-// ---------------------------------------------------------------------------
-// Parental-controls filter (MAR-034)
-// ---------------------------------------------------------------------------
 
 #[tokio::test]
 async fn restriction_filter_excludes_restricted_items_from_evaluation() {

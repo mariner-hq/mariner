@@ -4,7 +4,7 @@
 //! so each model-file test module can get a ready-to-use pool
 //! without duplicating the setup boilerplate.
 //!
-//! # Entity factories (MAR-101 follow-up)
+//! # Entity factories
 //!
 //! Every test that needs a library, media item, or other domain entity should
 //! use the factory functions below instead of constructing `NewLibrary` /
@@ -139,7 +139,7 @@ pub fn now_secs() -> i64 {
 }
 
 // ---------------------------------------------------------------------------
-// Entity factories — canonical test-data constructors (MAR-101 follow-up)
+// Entity factories — canonical test-data constructors
 // ---------------------------------------------------------------------------
 
 use crate::domain::{
@@ -893,8 +893,8 @@ pub async fn seed_activity_feed_entry(
 
 /// Seed a download record.
 ///
-/// `id` is auto-generated (UUID v7, matching the cache file stem convention
-/// ADR-030 decision 7). `created_at` defaults to `now_secs()`.
+/// `id` is auto-generated (UUID v7, matching the cache file stem convention).
+/// `created_at` defaults to `now_secs()`.
 #[allow(clippy::too_many_arguments)]
 pub async fn seed_download(
     handle: &crate::write_actor::WriteActorHandle,

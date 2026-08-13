@@ -1,4 +1,4 @@
-//! Subtitle endpoints (MAR-030) — discover and serve subtitle tracks as
+//! Subtitle endpoints — discover and serve subtitle tracks as
 //! WebVTT for HTML5 `<track>` elements.
 //!
 //! - `GET /api/v1/items/{id}/subtitles` — list every discoverable track
@@ -124,10 +124,6 @@ pub async fn serve_subtitle(
         .body(Body::from(bytes))
         .map_err(|e| ApiError::Internal(format!("failed to build subtitle response: {e}")))
 }
-
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
 
 #[cfg(test)]
 mod tests {

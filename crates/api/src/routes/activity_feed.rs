@@ -1,4 +1,4 @@
-//! Activity-feed endpoint (MAR-048).
+//! Activity-feed endpoint.
 //!
 //! `GET /api/v1/activity-feed` returns the persisted log of recent domain
 //! events, newest first, paginated. History for clients that connected to
@@ -55,8 +55,6 @@ async fn list_activity(
         total,
     }))
 }
-
-// ── Tests ──────────────────────────────────────────────────────────────────
 
 #[cfg(test)]
 mod tests {

@@ -274,7 +274,7 @@ impl DownloadService {
 
     /// Count active downloads for a user and device.
     ///
-    /// Reserved for MAR-073 (device-management screen showing download counts).
+    /// Reserved for a future device-management screen showing download counts.
     pub async fn count_active(
         &self,
         user_id: UserId,
@@ -570,7 +570,7 @@ mod tests {
             36,
             "download ID should be a UUID"
         );
-        // ADR-030 decision 7: the download id is the cache filename stem.
+        // The download id is the cache filename stem.
         assert!(
             download.file_path.contains(download.id.as_str()),
             "cache file path should contain the download UUID, got {}",

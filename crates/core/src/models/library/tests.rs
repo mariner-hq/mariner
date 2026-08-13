@@ -22,7 +22,6 @@ async fn insert_and_query_library() {
     assert_eq!(lib.updated_at, t);
     assert!(!lib.id.as_str().is_empty(), "should have a generated id");
 
-    // Verify find_by_id round-trips.
     let found = find_by_id(&db.pool, lib.id.clone())
         .await
         .expect("find_by_id");
@@ -260,7 +259,6 @@ async fn delete_library_without_media_succeeds() {
         .await
         .expect("delete should succeed");
 
-    // Verify it's actually gone.
     let err = find_by_id(&db.pool, lib.id)
         .await
         .expect_err("should be gone");
@@ -371,7 +369,6 @@ async fn delete_library_removes_items_and_dependents() {
         .await
         .expect("cascade delete should succeed");
 
-    // Library is gone.
     let err = find_by_id(&db.pool, lib.id.clone())
         .await
         .expect_err("library gone");

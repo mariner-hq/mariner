@@ -1,8 +1,7 @@
-//! Trickplay thumbnails data model (MAR-044).
+//! Trickplay thumbnails data model.
 //!
 //! One row per media item (1:1) — the sprite sheet path and per-frame
-//! manifest stored inline. Generation runs during enrichment, not on-demand
-//! (see the MAR-044 design decision for rationale).
+//! manifest stored inline. Generation runs during enrichment, not on-demand.
 
 use crate::domain::{ItemId, TrickplayId};
 
@@ -38,7 +37,7 @@ pub struct TrickplayData {
     pub updated_at: i64,
 }
 
-/// Output of a successful trickplay sprite generation (MAR-044).
+/// Output of a successful trickplay sprite generation.
 ///
 /// The sprite sheet JPEG has already been written to disk at `sprite_path`
 /// by the subprocess runner. The manifest is derived from the generation

@@ -4,10 +4,6 @@ use crate::models::error::ModelError;
 use crate::probe::ProbedTechnicalInfo;
 use sqlx::SqlitePool;
 
-// ---------------------------------------------------------------------------
-// MediaTechnicalInfo repository functions
-// ---------------------------------------------------------------------------
-
 /// Store a probed file's technical data for a media item.
 ///
 /// Writes the summary row into `media_technical_info` (upsert on

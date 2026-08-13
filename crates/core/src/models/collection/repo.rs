@@ -7,10 +7,6 @@ use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand};
 use sqlx::{QueryBuilder, Sqlite, SqlitePool};
 use tokio::sync::oneshot;
 
-// ---------------------------------------------------------------------------
-// Collection repository functions
-// ---------------------------------------------------------------------------
-
 /// Insert a new collection and return the full row with its generated id.
 pub async fn insert(
     write_actor: &WriteActorHandle,
@@ -140,10 +136,6 @@ pub async fn count_by_owner_id(
     Ok(row.0)
 }
 
-// ---------------------------------------------------------------------------
-// CollectionItem repository functions
-// ---------------------------------------------------------------------------
-
 /// Add a media item to a collection at the given position.
 ///
 /// Returns `DatabaseError` if the item is already in the collection
@@ -266,8 +258,8 @@ pub async fn find_items_by_collection_id(
 
 /// Find items in a collection with offset/limit pagination, ordered by
 /// position — the collection-browsing variant of
-/// [`find_items_by_collection_id`] (MAR-016). `restriction` (MAR-034)
-/// optionally excludes restricted items at the query layer.
+/// [`find_items_by_collection_id`]. `restriction` optionally excludes
+/// restricted items at the query layer.
 pub async fn find_items_by_collection_id_paginated(
     pool: &SqlitePool,
     collection_id: CollectionId,
@@ -318,7 +310,7 @@ pub async fn is_item_in_collection(
 }
 
 /// Count the number of items in a collection.
-/// `restriction` (MAR-034) optionally excludes restricted items.
+/// `restriction` optionally excludes restricted items.
 pub async fn count_items_by_collection_id(
     pool: &SqlitePool,
     collection_id: CollectionId,

@@ -4,10 +4,6 @@ use sqlx::SqlitePool;
 use super::*;
 use crate::test_support;
 
-// -----------------------------------------------------------------------
-// Helpers: test users and media items
-// -----------------------------------------------------------------------
-
 struct TestContext {
     db: test_support::TestDb,
     pool: SqlitePool,
@@ -66,10 +62,6 @@ async fn insert_test_media_item(
     item.id
 }
 
-// -----------------------------------------------------------------------
-// Favorite tests
-// -----------------------------------------------------------------------
-
 #[tokio::test]
 async fn add_favorite_round_trips() {
     let ctx = setup().await;
@@ -121,7 +113,7 @@ async fn add_duplicate_favorite_is_noop() {
     .await
     .expect("first add");
 
-    // MAR-022 chose the no-op: adding something twice is not an error.
+    // Adding something twice is not an error.
     let second = add(
         &ctx.pool,
         &ctx.handle,
@@ -288,10 +280,6 @@ async fn list_for_user_orders_newest_first() {
     assert_eq!(items, expected);
 }
 
-// -----------------------------------------------------------------------
-// CASCADE behavioural tests
-// -----------------------------------------------------------------------
-
 #[tokio::test]
 async fn deleting_user_cascades_favorite_rows() {
     let ctx = setup().await;
@@ -367,10 +355,6 @@ async fn deleting_media_item_cascades_favorite_rows() {
         .expect("user survives");
     assert_eq!(user.id, ctx.user_id);
 }
-
-// -----------------------------------------------------------------------
-// FK enforcement — OR IGNORE must not swallow FOREIGN KEY violations
-// -----------------------------------------------------------------------
 
 #[tokio::test]
 async fn add_favorite_for_nonexistent_user_rejected() {

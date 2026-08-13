@@ -1,4 +1,4 @@
-//! Repository tests for the `subtitles` table (MAR-030).
+//! Repository tests for the `subtitles` table.
 
 use super::model::{NewSubtitle, SubtitleSource};
 use super::repo::*;

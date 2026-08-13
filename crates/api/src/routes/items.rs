@@ -50,10 +50,6 @@ pub async fn get_item(
     Ok(Json(ItemResponse::from_enriched(&enriched)))
 }
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -138,13 +134,11 @@ mod tests {
         assert_eq!(res.status(), StatusCode::OK);
         let body = body_json(res).await;
 
-        // Item fields
         assert_eq!(body["id"], item.id.to_string());
         assert_eq!(body["library_id"], lib.id.to_string());
         assert_eq!(body["path"], "/movies/example_title.mkv");
         assert_eq!(body["size"], 2_000_000_000);
 
-        // Merged metadata fields
         assert_eq!(body["title"], "Example Title");
         assert_eq!(body["year"], 2010);
         assert_eq!(body["runtime"], 148);
@@ -193,7 +187,7 @@ mod tests {
         let app = router().with_state(state);
 
         // A non-UUID path segment is a client error (422), not a missing
-        // item (404) — ids are validated at the boundary (ADR-030).
+        // item (404) — ids are validated at the boundary.
         let res = app
             .oneshot(
                 Request::builder()

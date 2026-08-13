@@ -4,7 +4,7 @@ use crate::models::error::ModelError;
 /// An individual media file discovered during a scan.
 /// Links to a library via `library_id`.
 ///
-/// For TV episodes, `season_id` and `episode_number` are populated (MAR-017).
+/// For TV episodes, `season_id` and `episode_number` are populated.
 /// Movies and music items keep both `NULL` — the schema enforces this with a
 /// partial unique index on `(season_id, episode_number)`.
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
@@ -15,16 +15,15 @@ pub struct MediaItem {
     pub size: i64,
     pub mtime: i64,
     /// `NULL` if the file is present on disk; a Unix timestamp if the file
-    /// was found missing during a scan. Set by the scanner (MAR-005); never
-    /// hard-deleted per ADR-011.
+    /// was found missing during a scan. Set by the scanner; never hard-deleted.
     pub missing_since: Option<i64>,
-    /// `NULL` for movies/music; the TV season this episode belongs to (MAR-017).
+    /// `NULL` for movies/music; the TV season this episode belongs to.
     pub season_id: Option<SeasonId>,
-    /// `NULL` for movies/music; the episode number within its season (MAR-017).
+    /// `NULL` for movies/music; the episode number within its season.
     pub episode_number: Option<i64>,
-    /// `NULL` for movies/TV; the album this track belongs to (MAR-018).
+    /// `NULL` for movies/TV; the album this track belongs to.
     pub album_id: Option<AlbumId>,
-    /// `NULL` for movies/TV; the track number within its album (MAR-018).
+    /// `NULL` for movies/TV; the track number within its album.
     pub track_number: Option<i64>,
     pub created_at: i64,
     pub updated_at: i64,
@@ -32,7 +31,7 @@ pub struct MediaItem {
 
 /// Fields needed to create a new media item row.
 ///
-/// ADR-026: fields are private and the only construction path is
+/// Fields are private and the only construction path is
 /// [`NewMediaItem::builder`], which requires every non-optional field and
 /// rejects an empty `path`. The repository layer reads fields through the
 /// `pub(crate)` accessors below.
@@ -51,7 +50,7 @@ pub struct NewMediaItem {
 }
 
 impl NewMediaItem {
-    /// Start building a new media item (ADR-026).
+    /// Start building a new media item.
     pub fn builder() -> NewMediaItemBuilder {
         NewMediaItemBuilder::default()
     }
@@ -89,7 +88,7 @@ impl NewMediaItem {
     }
 }
 
-/// Builder for [`NewMediaItem`] (ADR-026).
+/// Builder for [`NewMediaItem`].
 ///
 /// Every non-optional field must be set before [`build`](Self::build) succeeds;
 /// the optional TV/music linkage fields (`season_id`, `episode_number`,
@@ -250,28 +249,28 @@ pub struct FindByPersonPaginated {
     pub limit: i64,
 }
 
-/// Pagination parameters for the episodes of a single TV season (MAR-017).
+/// Pagination parameters for the episodes of a single TV season.
 pub struct FindBySeasonIdPaginated {
     pub season_id: SeasonId,
     pub offset: i64,
     pub limit: i64,
 }
 
-/// Pagination parameters for all episodes of a TV show (MAR-017).
+/// Pagination parameters for all episodes of a TV show.
 pub struct FindByShowIdPaginated {
     pub show_id: ShowId,
     pub offset: i64,
     pub limit: i64,
 }
 
-/// Pagination parameters for the tracks of a single album (MAR-018).
+/// Pagination parameters for the tracks of a single album.
 pub struct FindByAlbumIdPaginated {
     pub album_id: AlbumId,
     pub offset: i64,
     pub limit: i64,
 }
 
-/// Pagination parameters for all tracks of an artist, across albums (MAR-018).
+/// Pagination parameters for all tracks of an artist, across albums.
 pub struct FindByArtistIdPaginated {
     pub artist_id: ArtistId,
     pub offset: i64,
@@ -305,7 +304,7 @@ pub struct UpdateMediaItem {
 }
 
 /// Parameters for resolving the next episode after a given (season,
-/// episode) point within a show — MAR-025 "next up".
+/// episode) point within a show.
 #[derive(Debug, Clone)]
 pub struct NextEpisodeParams {
     /// The show whose episode sequence to walk.
@@ -316,7 +315,7 @@ pub struct NextEpisodeParams {
     pub episode_number: i64,
 }
 
-/// Parameters for linking a media item to a TV season (MAR-017).
+/// Parameters for linking a media item to a TV season.
 #[derive(Debug, Clone)]
 pub struct LinkToSeasonParams {
     /// The media item to link.
@@ -327,7 +326,7 @@ pub struct LinkToSeasonParams {
     pub episode_number: i64,
 }
 
-/// Parameters for linking a media item to an album (MAR-018).
+/// Parameters for linking a media item to an album.
 pub struct LinkToAlbumParams {
     /// The media item to link.
     pub id: ItemId,

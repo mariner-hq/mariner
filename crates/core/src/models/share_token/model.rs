@@ -1,4 +1,4 @@
-//! Guest share token data model (MAR-036).
+//! Guest share token data model.
 
 use crate::domain::{ItemId, LibraryId, UserId};
 use crate::models::error::ModelError;
@@ -21,8 +21,8 @@ impl<'r> sqlx::Decode<'r, sqlx::Sqlite> for ShareScope {
     }
 }
 
-/// What a share token grants access to (MAR-036 design decision: exactly one
-/// library or one item per token — never a multi-item selection).
+/// What a share token grants access to: exactly one library or one item per
+/// token — never a multi-item selection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ShareScope {
     /// Read/stream access to every item in one library.
@@ -58,7 +58,7 @@ impl FromStr for ShareScope {
     }
 }
 
-/// A guest share token row (MAR-036).
+/// A guest share token row.
 ///
 /// Exactly one of `library_id` / `item_id` is set, matching `scope` — the
 /// schema-level CHECK in the `share_tokens` migration enforces this invariant.

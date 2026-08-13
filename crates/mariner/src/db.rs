@@ -14,9 +14,9 @@ use mariner_core::domain::{ArtistId, LibraryId};
 #[cfg(test)]
 use mariner_core::models;
 
-/// Migrations embedded into the binary at compile time via `sqlx::migrate!()`.
-/// Path is relative to the crate root (crates/mariner/), traversing up two
-/// levels to the workspace root's `migrations/` directory.
+/// Migrations embedded at compile time. The path is relative to the crate
+/// root (`crates/mariner/`), so `../../migrations` reaches the workspace-root
+/// `migrations/` directory.
 static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("../../migrations");
 
 /// Errors that can occur during database initialization.
@@ -37,7 +37,6 @@ pub enum DbError {
 /// The returned pool is ready for querying — callers should hold it for
 /// the lifetime of the application (or pass it via Axum state).
 pub async fn init_pool(path: &Path) -> Result<SqlitePool, DbError> {
-    // Ensure parent directory exists.
     if let Some(parent) = path.parent() {
         tokio::fs::create_dir_all(parent)
             .await
@@ -70,7 +69,6 @@ pub async fn init_pool(path: &Path) -> Result<SqlitePool, DbError> {
 ///
 /// See `docs/plans/write-actor.md` §7 for rationale.
 pub async fn init_event_pool(path: &Path) -> Result<SqlitePool, DbError> {
-    // Ensure parent directory exists.
     if let Some(parent) = path.parent() {
         tokio::fs::create_dir_all(parent)
             .await
@@ -109,12 +107,12 @@ async fn run_migrations(pool: &SqlitePool) -> Result<(), DbError> {
     match MIGRATOR.run(pool).await {
         Ok(()) => Ok(()),
         Err(e) => {
-            // Detect checksum mismatch from rewrites-in-place (MAR-UUID/ADR-030).
-            // Pre-alpha — no deployed DBs, so the guidance is to delete & recreate.
+            // A checksum mismatch means the schema was rewritten in place; pre-alpha
+            // has no deployed databases, so the fix is to delete and recreate.
             if let sqlx::migrate::MigrateError::VersionMismatch(_) = &e {
                 warn!(
-                    "migration checksum mismatch — the schema was rewritten in place \
-                     (MAR-UUID). Delete the database file and restart to recreate."
+                    "migration checksum mismatch — the schema was rewritten in place. \
+                     Delete the database file and restart to recreate."
                 );
             }
             Err(DbError::MigrationError(e.into()))
@@ -139,20 +137,19 @@ mod tests {
     #[tokio::test]
     async fn migrations_apply_cleanly() {
         let pool = init_test_pool().await.expect("test pool");
-        // Use a repository function to verify the schema is usable
-        // (honours ADR-014 instead of querying sqlite_master).
+        // Verify via a repository function rather than querying sqlite_master.
         let count = models::library::count(&pool)
             .await
             .expect("count libraries");
         assert_eq!(count, 0, "fresh database should have zero libraries");
 
-        // Verify MAR-017 tables were created and are queryable.
+        // Verify TV-show tables were created and are queryable.
         let shows = models::tv_show::find_by_library_id(&pool, LibraryId::new())
             .await
             .expect("tv_shows table exists and is queryable");
         assert!(shows.is_empty(), "no shows in fresh database");
 
-        // Verify MAR-018 tables were created and are queryable.
+        // Verify artist/album tables were created and are queryable.
         let artist = models::artist::find_by_name(&pool, "nonexistent")
             .await
             .expect("artists table exists and is queryable");
@@ -171,7 +168,6 @@ mod tests {
         // Run migrations a second time — sqlx's migrator should be a no-op.
         MIGRATOR.run(&pool).await.expect("second migration run");
 
-        // Tables still work after second run.
         let count = models::library::count(&pool)
             .await
             .expect("count libraries");
@@ -232,7 +228,7 @@ mod tests {
             .await
             .expect("init event pool");
 
-        // The activity_feed table exists and is queryable (ADR-014 via repo).
+        // The activity_feed table exists and is queryable via a repository function.
         let count = mariner_core::models::activity_feed::count(&pool)
             .await
             .expect("activity_feed count");
@@ -253,7 +249,6 @@ mod tests {
         let pool = db.pool.clone();
         let handle = db.handle.clone();
 
-        // Set up: library + media item.
         let lib = mariner_core::test_support::seed_library(
             &handle,
             "Movies",
@@ -265,12 +260,10 @@ mod tests {
         let item =
             mariner_core::test_support::seed_media_item(&handle, &lib.id, "/movies/test.mkv").await;
 
-        // Insert provider metadata.
         let _meta =
             mariner_core::test_support::seed_media_metadata(&handle, &item.id, "Original Title")
                 .await;
 
-        // Apply a manual override for the title.
         let _override = mariner_core::test_support::seed_metadata_override(
             &handle,
             &item.id,
@@ -296,7 +289,7 @@ mod tests {
         assert_eq!(overrides[0].override_value, "Edited Title");
     }
 
-    // ── TV hierarchy integration test (MAR-017) ────────────────────────────────
+    // ── TV hierarchy integration test ─────────────────────────────────────────
     //
     // Validates the full 4-table chain: libraries → tv_shows → tv_seasons →
     // media_items (with season_id/episode_number populated). Catches regressions
@@ -308,7 +301,6 @@ mod tests {
         let pool = db.pool.clone();
         let handle = db.handle.clone();
 
-        // Step 1: create a TV library.
         let lib = mariner_core::test_support::seed_library(
             &handle,
             "TV Shows",
@@ -317,15 +309,12 @@ mod tests {
         )
         .await;
 
-        // Step 2: create a show in that library.
         let show = mariner_core::test_support::seed_tv_show(&handle, &lib.id, "Test Show").await;
         assert_eq!(show.library_id, lib.id.clone());
 
-        // Step 3: create two seasons under the show.
         let s1 = mariner_core::test_support::seed_tv_season(&handle, &show.id, 1).await;
         let s2 = mariner_core::test_support::seed_tv_season(&handle, &show.id, 2).await;
 
-        // Step 4: insert episodes linked to each season.
         // seed_media_item doesn't support season/episode; update after insert.
         let ep1 = mariner_core::test_support::seed_media_item(
             &handle,
@@ -363,7 +352,6 @@ mod tests {
         .await
         .expect("update ep2 season/episode");
 
-        // Step 5: query episodes by show (crosses seasons, ordered).
         let show_eps = models::media_item::find_by_show_id(&pool, show.id.clone())
             .await
             .expect("find_by_show_id");
@@ -375,7 +363,6 @@ mod tests {
         assert_eq!(show_eps[1].season_id, Some(s2.id.clone()));
         assert_eq!(show_eps[1].episode_number, Some(1));
 
-        // Step 6: verify seasons are queryable under the show.
         let seasons = models::tv_season::find_by_show_id(&pool, show.id.clone())
             .await
             .expect("find_by_show_id");
@@ -383,7 +370,7 @@ mod tests {
         assert_eq!(seasons[0].season_number, 1);
         assert_eq!(seasons[1].season_number, 2);
 
-        // Step 7: verify RESTRICT — cannot delete show while seasons exist.
+        // Verify RESTRICT: the show cannot be deleted while seasons still exist.
         let err = models::tv_show::delete(&handle, show.id)
             .await
             .expect_err("delete show should fail");

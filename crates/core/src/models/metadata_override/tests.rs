@@ -34,8 +34,6 @@ async fn seed_media_item(handle: &WriteActorHandle) -> ItemId {
     item.id
 }
 
-// ── insert ────────────────────────────────────────────────
-
 #[tokio::test]
 async fn insert_and_find_override_by_media_item_id() {
     let db = test_support::test_db().await;
@@ -105,8 +103,6 @@ async fn duplicate_field_name_rejected() {
     );
 }
 
-// ── find_by_media_item_id ────────────────────────────────
-
 #[tokio::test]
 async fn find_by_media_item_id_returns_empty_when_no_overrides() {
     let db = test_support::test_db().await;
@@ -119,8 +115,6 @@ async fn find_by_media_item_id_returns_empty_when_no_overrides() {
 
     assert!(all.is_empty(), "expected empty vec when no overrides exist");
 }
-
-// ── find_by_media_item_id_and_field ──────────────────────
 
 #[tokio::test]
 async fn find_override_by_media_item_id_and_field_happy() {
@@ -165,8 +159,6 @@ async fn find_override_by_media_item_id_and_field_nonexistent() {
         "expected MetadataOverrideNotFound, got {err:?}"
     );
 }
-
-// ── update ───────────────────────────────────────────────
 
 #[tokio::test]
 async fn update_override_happy() {
@@ -235,8 +227,6 @@ async fn update_override_nonexistent() {
     );
 }
 
-// ── delete ───────────────────────────────────────────────
-
 #[tokio::test]
 async fn delete_override_happy() {
     let db = test_support::test_db().await;
@@ -279,8 +269,6 @@ async fn delete_override_nonexistent() {
         .expect("delete of nonexistent override should be idempotent");
 }
 
-// ── helpers for effective-metadata tests ─────────────────────
-
 /// Helper: insert a library + media item + media_metadata row.
 /// Returns (media_item_id, media_metadata).
 async fn seed_media_item_with_metadata(
@@ -316,8 +304,6 @@ async fn seed_media_item_with_metadata(
     (media_item_id, meta)
 }
 
-// ── apply_override ────────────────────────────────────────────
-
 #[tokio::test]
 async fn apply_override_inserts_new_override() {
     let db = test_support::test_db().await;
@@ -352,7 +338,6 @@ async fn apply_override_updates_existing_override() {
     let media_item_id = seed_media_item(&db.handle).await;
     let t = test_support::now_secs();
 
-    // Insert initial override.
     insert(
         &db.handle,
         &NewMetadataOverride {
@@ -409,8 +394,6 @@ async fn apply_override_rejects_invalid_field_name() {
     );
 }
 
-// ── clear_override ───────────────────────────────────────────
-
 #[tokio::test]
 async fn clear_override_removes_override_and_reverts_to_provider_value() {
     let db = test_support::test_db().await;
@@ -418,7 +401,6 @@ async fn clear_override_removes_override_and_reverts_to_provider_value() {
     let (media_item_id, _) = seed_media_item_with_metadata(&db.handle, &pool).await;
     let t = test_support::now_secs();
 
-    // Insert an override.
     insert(
         &db.handle,
         &NewMetadataOverride {
@@ -432,18 +414,15 @@ async fn clear_override_removes_override_and_reverts_to_provider_value() {
     .await
     .expect("insert override");
 
-    // Verify override is present.
     let found = find_by_media_item_id_and_field(&pool, media_item_id.clone(), "title")
         .await
         .expect("should find override");
     assert_eq!(found.override_value, "Overridden Title");
 
-    // Clear the override.
     clear_override(&db.handle, media_item_id.clone(), "title")
         .await
         .expect("clear_override should succeed");
 
-    // Verify override is gone.
     let err = find_by_media_item_id_and_field(&pool, media_item_id, "title")
         .await
         .expect_err("override should no longer exist");
@@ -479,15 +458,12 @@ async fn clear_override_rejects_invalid_field_name() {
     );
 }
 
-// ── effective_metadata ───────────────────────────────────────
-
 #[tokio::test]
 async fn apply_override_changes_effective_value() {
     let db = test_support::test_db().await;
     let pool = db.pool.clone();
     let (media_item_id, _) = seed_media_item_with_metadata(&db.handle, &pool).await;
 
-    // Override the title.
     apply_override(
         &db.handle,
         &pool,
@@ -500,7 +476,6 @@ async fn apply_override_changes_effective_value() {
     .await
     .expect("apply title override");
 
-    // Override the year.
     apply_override(
         &db.handle,
         &pool,
@@ -590,7 +565,6 @@ async fn clear_override_reverts_to_provider_value() {
     let pool = db.pool.clone();
     let (media_item_id, meta) = seed_media_item_with_metadata(&db.handle, &pool).await;
 
-    // Override the title.
     apply_override(
         &db.handle,
         &pool,
@@ -603,7 +577,6 @@ async fn clear_override_reverts_to_provider_value() {
     .await
     .expect("apply title override");
 
-    // Verify override is active.
     let before = effective_metadata(&pool, media_item_id.clone())
         .await
         .expect("effective_metadata should succeed")
@@ -613,12 +586,10 @@ async fn clear_override_reverts_to_provider_value() {
         "title should be overridden"
     );
 
-    // Clear the override.
     clear_override(&db.handle, media_item_id.clone(), "title")
         .await
         .expect("clear_override should succeed");
 
-    // Verify it reverts to provider value.
     let after = effective_metadata(&pool, media_item_id)
         .await
         .expect("effective_metadata should succeed")
@@ -707,8 +678,6 @@ async fn effective_metadata_layers_only_specified_fields() {
     );
 }
 
-// ── validate_field_name ──────────────────────────────────────
-
 #[tokio::test]
 async fn invalid_field_name_is_rejected() {
     let db = test_support::test_db().await;
@@ -739,7 +708,6 @@ async fn all_override_fields_are_accepted_and_survive_roundtrip() {
     let pool = db.pool.clone();
     let (media_item_id, _) = seed_media_item_with_metadata(&db.handle, &pool).await;
 
-    // Apply every override field with a type-appropriate value.
     let values: &[(&str, &str)] = &[
         ("title", "Custom Title"),
         ("year", "1999"),
@@ -807,8 +775,6 @@ async fn all_override_fields_are_accepted_and_survive_roundtrip() {
         "should report has_overrides = true"
     );
 }
-
-// ── validate_override_value (invalid values) ──────────────────
 
 #[tokio::test]
 async fn apply_override_rejects_non_numeric_year() {
@@ -963,10 +929,6 @@ async fn apply_override_accepts_valid_numeric_values() {
         panic!("should accept parseable integers, got {e:?}")
     });
 }
-
-// ------------------------------------------------------------------
-// EffectiveMetadata::builder (ADR-026)
-// ------------------------------------------------------------------
 
 #[test]
 fn effective_metadata_builder_rejects_empty_title() {

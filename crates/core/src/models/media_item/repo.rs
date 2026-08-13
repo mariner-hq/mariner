@@ -11,10 +11,6 @@ use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand};
 use sqlx::{QueryBuilder, Sqlite, SqlitePool};
 use tokio::sync::oneshot;
 
-// ---------------------------------------------------------------------------
-// MediaItem repository functions
-// ---------------------------------------------------------------------------
-
 /// Insert a new media item and return the full row with its generated id.
 pub async fn insert(
     write_actor: &WriteActorHandle,
@@ -86,7 +82,7 @@ pub async fn find_by_id(pool: &SqlitePool, id: ItemId) -> Result<MediaItem, Mode
 }
 
 /// Return the library a media item belongs to — a single-column lookup for
-/// scope checks that do not need the full row (MAR-036 guest sharing).
+/// scope checks that do not need the full row.
 /// Returns `MediaItemNotFound` when the item does not exist.
 pub async fn find_library_id(pool: &SqlitePool, id: ItemId) -> Result<LibraryId, ModelError> {
     sqlx::query_as::<_, (LibraryId,)>("SELECT library_id FROM media_items WHERE id = ?1")
@@ -165,7 +161,7 @@ pub async fn find_by_library_id(
 
 /// Find media items in a library with offset/limit pagination, ordered by path.
 ///
-/// `restriction` (MAR-034) optionally excludes items whose content rating
+/// `restriction` optionally excludes items whose content rating
 /// exceeds the user's maximum; `None` lists everything.
 pub async fn find_by_library_id_paginated(
     pool: &SqlitePool,
@@ -219,7 +215,7 @@ pub async fn find_by_library_id_paginated(
 ///
 /// Joins `media_items` with `media_item_genres` and returns full `MediaItem`
 /// structs ordered by path. This avoids an N+1 ID→item fetch when building
-/// API responses. `restriction` (MAR-034) optionally filters by content rating.
+/// API responses. `restriction` optionally filters by content rating.
 pub async fn find_by_genre_id_paginated(
     pool: &SqlitePool,
     params: &FindByGenrePaginated,
@@ -252,7 +248,7 @@ pub async fn find_by_genre_id_paginated(
 ///
 /// Uses UNION to collect media_item_ids from both cast and crew tables,
 /// then joins to media_items to return full rows ordered by path.
-/// `restriction` (MAR-034) optionally filters by content rating.
+/// `restriction` optionally filters by content rating.
 pub async fn find_by_person_id_paginated(
     pool: &SqlitePool,
     params: &FindByPersonPaginated,
@@ -291,7 +287,7 @@ pub async fn find_by_person_id_paginated(
 
 /// Count media items in a library.
 ///
-/// `restriction` (MAR-034) optionally excludes items whose content rating
+/// `restriction` optionally excludes items whose content rating
 /// exceeds the user's maximum, mirroring [`find_by_library_id_paginated`].
 pub async fn count_by_library_id(
     pool: &SqlitePool,
@@ -347,7 +343,7 @@ pub async fn counts_by_library_ids(
 /// Joins through `media_metadata` and `libraries` to match against the
 /// effective metadata title (not the raw filename). Uses simple
 /// `LIKE '%query%'` matching — not FTS5 (deferred to a future task).
-/// `restriction` (MAR-034) optionally filters by content rating.
+/// `restriction` optionally filters by content rating.
 pub async fn search_by_title(
     pool: &SqlitePool,
     params: &SearchByTitle<'_>,
@@ -459,7 +455,7 @@ pub async fn find_with_library_by_id(
 
 /// Update only the size, mtime, and updated_at of a media item.
 ///
-/// Used by the scanner when a file's size or mtime has changed (MAR-005).
+/// Used by the scanner when a file's size or mtime has changed.
 /// Does **not** touch any other columns — in particular, it does not modify
 /// `missing_since`, `season_id`, `episode_number`, or any metadata-related
 /// data, so a re-encoded file's TV season link, provider match, and manual
@@ -626,7 +622,7 @@ pub async fn find_by_show_id(
 }
 
 /// Find the next episode after the given (season_number, episode_number)
-/// point within a show — MAR-025 "next up".
+/// point within a show.
 ///
 /// Resolves within the same season first (the next higher episode number),
 /// falling back to the first episode of the next season (the lowest-numbered
@@ -663,8 +659,7 @@ pub async fn find_next_after_episode(
 
 /// Find all media items (episodes) belonging to a season, paginated and
 /// ordered by episode number — the TV-browsing variant of
-/// [`find_by_season_id`] (MAR-017). `restriction` (MAR-034) optionally
-/// filters by content rating.
+/// [`find_by_season_id`]. `restriction` optionally filters by content rating.
 pub async fn find_by_season_id_paginated(
     pool: &SqlitePool,
     params: &FindBySeasonIdPaginated,
@@ -693,7 +688,7 @@ pub async fn find_by_season_id_paginated(
 }
 
 /// Count episodes linked to a season.
-/// `restriction` (MAR-034) optionally filters by content rating.
+/// `restriction` optionally filters by content rating.
 pub async fn count_by_season_id(
     pool: &SqlitePool,
     season_id: SeasonId,
@@ -715,8 +710,7 @@ pub async fn count_by_season_id(
 
 /// Find all episodes across every season of a show, paginated and ordered by
 /// season number then episode number — the TV-browsing variant of
-/// [`find_by_show_id`] (MAR-017). `restriction` (MAR-034) optionally filters
-/// by content rating.
+/// [`find_by_show_id`]. `restriction` optionally filters by content rating.
 pub async fn find_by_show_id_paginated(
     pool: &SqlitePool,
     params: &FindByShowIdPaginated,
@@ -747,7 +741,7 @@ pub async fn find_by_show_id_paginated(
 }
 
 /// Count episodes across every season of a show.
-/// `restriction` (MAR-034) optionally filters by content rating.
+/// `restriction` optionally filters by content rating.
 pub async fn count_by_show_id(
     pool: &SqlitePool,
     show_id: ShowId,
@@ -802,9 +796,8 @@ pub async fn counts_by_show_ids(
 }
 
 /// Find all tracks of an album, paginated and ordered by track number — the
-/// music-browsing surface for MAR-018. `restriction` (MAR-034) optionally
-/// filters by content rating (music ratings are always NULL, so this is a
-/// no-op for music in practice).
+/// music-browsing surface. `restriction` optionally filters by content rating
+/// (music ratings are always NULL, so this is a no-op for music in practice).
 pub async fn find_by_album_id_paginated(
     pool: &SqlitePool,
     params: &FindByAlbumIdPaginated,
@@ -833,7 +826,7 @@ pub async fn find_by_album_id_paginated(
 }
 
 /// Count tracks in an album.
-/// `restriction` (MAR-034) optionally filters by content rating.
+/// `restriction` optionally filters by content rating.
 pub async fn count_by_album_id(
     pool: &SqlitePool,
     album_id: AlbumId,
@@ -854,8 +847,8 @@ pub async fn count_by_album_id(
 }
 
 /// Find all tracks by an artist (across albums), paginated and ordered by
-/// album then track number — the music-browsing surface for MAR-018.
-/// `restriction` (MAR-034) optionally filters by content rating.
+/// album then track number — the music-browsing surface.
+/// `restriction` optionally filters by content rating.
 pub async fn find_by_artist_id_paginated(
     pool: &SqlitePool,
     params: &FindByArtistIdPaginated,
@@ -886,7 +879,7 @@ pub async fn find_by_artist_id_paginated(
 }
 
 /// Count all tracks by an artist (across albums).
-/// `restriction` (MAR-034) optionally filters by content rating.
+/// `restriction` optionally filters by content rating.
 pub async fn count_by_artist_id(
     pool: &SqlitePool,
     artist_id: ArtistId,
@@ -937,13 +930,9 @@ pub async fn find_by_ids(pool: &SqlitePool, ids: &[ItemId]) -> Result<Vec<MediaI
         .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-// ---------------------------------------------------------------------------
 // Batch operations — used by the scanner for bulk inserts/updates. Each
-// function manages its own transaction so callers don't need to pass one.
-//
-// Wrapping thousands of individual INSERTs in a single transaction avoids
-// per-row fsync overhead (the dominant cold-start bottleneck).
-// ---------------------------------------------------------------------------
+// function manages its own transaction; a single transaction avoids per-row
+// fsync overhead (the dominant cold-start bottleneck).
 
 /// Bulk-insert many media items in a single transaction.
 ///

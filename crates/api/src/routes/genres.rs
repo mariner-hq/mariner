@@ -26,10 +26,6 @@ pub fn router() -> Router<crate::AppState> {
         .route("/api/v1/genres/:id/items", get(get_genre_items))
 }
 
-// ---------------------------------------------------------------------------
-// Endpoints
-// ---------------------------------------------------------------------------
-
 /// List all genres.
 ///
 /// Returns every genre ordered by name, each with the count of tagged media
@@ -132,10 +128,6 @@ pub async fn get_genre_items(
     Ok(Json(PaginatedItemsResponse::from_result(result)))
 }
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -208,10 +200,6 @@ mod tests {
         let bytes = response.into_body().collect().await.unwrap().to_bytes();
         serde_json::from_slice(&bytes).unwrap()
     }
-
-    // -----------------------------------------------------------------------
-    // List genres
-    // -----------------------------------------------------------------------
 
     #[tokio::test]
     async fn list_genres_returns_empty_array_when_none() {
@@ -290,10 +278,6 @@ mod tests {
         assert_eq!(genres[1]["item_count"], 1);
     }
 
-    // -----------------------------------------------------------------------
-    // Get a single genre
-    // -----------------------------------------------------------------------
-
     #[tokio::test]
     async fn get_genre_returns_genre_by_id() {
         let (state, token, _db) = authenticated_test_state().await;
@@ -352,10 +336,6 @@ mod tests {
         let body = body_json(res).await;
         assert_eq!(body["code"], "not_found");
     }
-
-    // -----------------------------------------------------------------------
-    // Genre items (paginated)
-    // -----------------------------------------------------------------------
 
     #[tokio::test]
     async fn genre_items_returns_paginated_items_with_metadata() {

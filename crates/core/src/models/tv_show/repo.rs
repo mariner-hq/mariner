@@ -4,10 +4,6 @@ use crate::models::error::ModelError;
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle};
 use sqlx::SqlitePool;
 
-// ---------------------------------------------------------------------------
-// TvShow repository functions
-// ---------------------------------------------------------------------------
-
 /// Find all TV shows across every library, ordered by title.
 pub async fn find_all(pool: &SqlitePool) -> Result<Vec<TvShow>, ModelError> {
     sqlx::query_as::<_, TvShow>(

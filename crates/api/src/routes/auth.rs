@@ -1,5 +1,5 @@
-//! Authentication endpoints — login, logout, first-run registration (MAR-032),
-//! and OIDC single sign-on (MAR-037).
+//! Authentication endpoints — login, logout, first-run registration,
+//! and OIDC single sign-on.
 //!
 //! Session tokens are set as `HttpOnly` cookies (`mariner_session`) so
 //! browsers send them automatically on subsequent requests. The response
@@ -39,8 +39,6 @@ pub fn router() -> Router<crate::AppState> {
         .route("/api/v1/auth/oidc/callback", get(oidc_callback))
 }
 
-// ── Request DTOs ───────────────────────────────────────────────────────────
-
 #[derive(Debug, Deserialize, ToSchema)]
 pub(crate) struct LoginRequest {
     username: String,
@@ -57,11 +55,9 @@ pub(crate) struct RegisterRequest {
 
 #[derive(Debug, Deserialize, ToSchema)]
 pub(crate) struct PinOverrideRequest {
-    /// The short numeric PIN set by the admin on this account (MAR-034).
+    /// The short numeric PIN set by the admin on this account.
     pin: String,
 }
-
-// ── Response DTOs ──────────────────────────────────────────────────────────
 
 #[derive(Debug, serde::Serialize, ToSchema)]
 pub(crate) struct AuthResponse {
@@ -77,8 +73,6 @@ impl AuthResponse {
         }
     }
 }
-
-// ── Handlers ───────────────────────────────────────────────────────────────
 
 /// Authenticate with username + password. On success, creates a session and
 /// returns the token both in the response body and as an HttpOnly cookie.
@@ -114,7 +108,6 @@ async fn login(
 
     let response = AuthResponse::new(&user, &token);
 
-    // Set the session cookie for browser-based clients.
     // HttpOnly prevents JS access; SameSite=Lax allows the cookie on
     // same-site GET navigations while blocking cross-site POST.
     Ok((
@@ -172,7 +165,7 @@ async fn logout(
 }
 
 /// First-run registration — creates the initial admin account. Only succeeds
-/// when no users exist yet (MAR-032). After the first admin is created, this
+/// when no users exist yet. After the first admin is created, this
 /// endpoint returns 403.
 #[utoipa::path(
     post,
@@ -233,7 +226,7 @@ async fn me(auth: AuthUser) -> Result<Json<dto::UserResponse>, ApiError> {
 }
 
 /// Verify the session PIN and lift the account's content restriction for
-/// the remainder of this session (MAR-034).
+/// the remainder of this session.
 ///
 /// The PIN is a short numeric credential, separate from the account
 /// password, that a parent can enter on a restricted kid's session to let
@@ -257,7 +250,7 @@ async fn pin_override(
     Json(req): Json<PinOverrideRequest>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     // Nothing to lift when the session has no active restriction. Uses the
-    // same logic as every other handler (MAR-034) — no duplicated checks.
+    // same logic as every other handler — no duplicated checks.
     if mariner_core::parental::ContentRestriction::for_session(
         auth.is_admin(),
         auth.user.max_content_rating.as_deref(),
@@ -272,7 +265,7 @@ async fn pin_override(
     }
 
     // Re-read the user fresh to check whether a PIN is configured — the
-    // middleware's AuthUser snapshot excludes PIN state (MAR-034 hot-path
+    // middleware's AuthUser snapshot excludes PIN state (a hot-path
     // optimisation). One extra query on the rare PIN-override endpoint.
     let fresh = state.user_service.find_by_id(auth.id()).await?;
     if fresh.pin_hash.is_none() {
@@ -313,8 +306,6 @@ async fn pin_override(
         "expires_at": expires_at,
     })))
 }
-
-// ── OIDC Handlers ─────────────────────────────────────────────────────────
 
 /// OIDC cookie names for storing the CSRF token and nonce between the
 /// login redirect and the callback.
@@ -384,7 +375,6 @@ async fn oidc_callback(
         .clone()
         .ok_or_else(|| ApiError::ServiceUnavailable("OIDC is not configured".into()))?;
 
-    // Extract the authorization code from the query params.
     let code = params
         .get("code")
         .ok_or_else(|| ApiError::BadRequest("missing authorization code".into()))?
@@ -397,7 +387,6 @@ async fn oidc_callback(
         return Err(ApiError::BadRequest("CSRF token mismatch".into()));
     }
 
-    // Nonce: extract from the nonce cookie set by oidc_login.
     let nonce_value = extract_cookie_value(&headers, OIDC_NONCE_COOKIE).unwrap_or_default();
     let nonce = openidconnect::Nonce::new(nonce_value);
 
@@ -418,7 +407,6 @@ async fn oidc_callback(
         "OIDC login successful"
     );
 
-    // Redirect to the root with the session cookie set.
     let cookie = set_cookie_header(&token, auth.session_expiry_seconds());
 
     axum::response::Response::builder()
@@ -460,8 +448,6 @@ fn extract_cookie_value(headers: &axum::http::HeaderMap, name: &str) -> Option<S
     }
     None
 }
-// ── Tests ──────────────────────────────────────────────────────────────────
-
 #[cfg(test)]
 mod tests {
     use super::*;

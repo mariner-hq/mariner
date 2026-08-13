@@ -55,10 +55,6 @@ async fn insert_test_item(
     .expect("insert item")
 }
 
-// -------------------------------------------------------------------
-// Person CRUD
-// -------------------------------------------------------------------
-
 #[tokio::test]
 async fn insert_and_find_person() {
     let db = test_support::test_db().await;
@@ -158,10 +154,6 @@ async fn delete_nonexistent_person_is_noop() {
         .await
         .expect("delete nonexistent");
 }
-
-// -------------------------------------------------------------------
-// Cast credit operations
-// -------------------------------------------------------------------
 
 #[tokio::test]
 async fn credit_person_as_cast_with_character() {
@@ -399,7 +391,6 @@ async fn null_billing_order_sorts_last() {
     .await
     .expect("credit extra");
 
-    // Keanu with billing_order 1.
     test_support::credit_as_cast(
         &db.handle,
         &NewMediaItemCast {
@@ -594,10 +585,6 @@ async fn uncredit_cast_with_null_only_removes_one_when_duplicates_exist() {
     );
 }
 
-// -------------------------------------------------------------------
-// Crew credit operations
-// -------------------------------------------------------------------
-
 #[tokio::test]
 async fn credit_person_as_crew_with_job() {
     let db = test_support::test_db().await;
@@ -764,10 +751,6 @@ async fn uncredit_crew_returns_false_for_nonexistent_credit() {
     assert!(!removed);
 }
 
-// -------------------------------------------------------------------
-// Cascade / batch operations
-// -------------------------------------------------------------------
-
 #[tokio::test]
 async fn deleting_media_item_removes_cast_credits_but_not_person() {
     let db = test_support::test_db().await;
@@ -791,7 +774,6 @@ async fn deleting_media_item_removes_cast_credits_but_not_person() {
     .await
     .expect("credit");
 
-    // Delete the media item.
     media_item::delete(&db.handle, item.id.clone())
         .await
         .expect("delete item");
@@ -1086,10 +1068,6 @@ async fn count_items_by_person_respects_content_restriction() {
     assert_eq!(unfiltered, 2);
 }
 
-// ---------------------------------------------------------------------------
-// Batch operations (MAR-024 post-task efficiency)
-// ---------------------------------------------------------------------------
-
 #[tokio::test]
 async fn find_by_names_returns_existing_persons() {
     let db = test_support::test_db().await;
@@ -1131,7 +1109,6 @@ async fn find_by_names_returns_existing_persons() {
     assert!(found_names.contains(&"bob"));
     assert!(!found_names.contains(&"charlie"));
 
-    // Verify bob's optional fields round-trip.
     let bob = found.iter().find(|p| p.name == "bob").unwrap();
     assert_eq!(bob.provider_id.as_deref(), Some("bob-1"));
     assert_eq!(bob.headshot_url.as_deref(), Some("bob.jpg"));
@@ -1198,7 +1175,6 @@ async fn cast_and_crew_batch_credits_work() {
     let lib = insert_test_library(&db.handle).await;
     let item = insert_test_item(&db.handle, lib.id, "/test/batch_credit.mkv").await;
 
-    // Insert persons first.
     let person = test_support::insert_person(
         &db.handle,
         &NewPerson {
@@ -1212,7 +1188,6 @@ async fn cast_and_crew_batch_credits_work() {
     .await
     .expect("insert person");
 
-    // Batch cast credit.
     let cast_credits = vec![NewMediaItemCast {
         media_item_id: item.id.clone(),
         person_id: person.id.clone(),
@@ -1224,7 +1199,6 @@ async fn cast_and_crew_batch_credits_work() {
         .await
         .expect("batch cast");
 
-    // Batch crew credit.
     let crew_credits = vec![NewMediaItemCrew {
         media_item_id: item.id.clone(),
         person_id: person.id.clone(),
@@ -1235,14 +1209,12 @@ async fn cast_and_crew_batch_credits_work() {
         .await
         .expect("batch crew");
 
-    // Verify cast.
     let cast = find_cast_for_item(&pool, item.id.clone())
         .await
         .expect("find cast");
     assert_eq!(cast.len(), 1);
     assert_eq!(cast[0].character_name.as_deref(), Some("Hero"));
 
-    // Verify crew.
     let crew = find_crew_for_item(&pool, item.id).await.expect("find crew");
     assert_eq!(crew.len(), 1);
     assert_eq!(crew[0].job, "Director");

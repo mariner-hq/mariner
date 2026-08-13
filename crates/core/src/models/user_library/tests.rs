@@ -98,12 +98,10 @@ async fn set_libraries_replaces_entire_list() {
     let db = test_support::test_db().await;
     let (user_id, lib1_id, lib2_id) = setup(&db.handle).await;
 
-    // Start with one library.
     grant(&db.handle, user_id.clone(), lib1_id.clone())
         .await
         .expect("grant");
 
-    // Replace with only lib2.
     set_libraries(&db.handle, user_id.clone(), std::slice::from_ref(&lib2_id))
         .await
         .expect("set_libraries");

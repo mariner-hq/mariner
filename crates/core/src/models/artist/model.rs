@@ -1,11 +1,10 @@
-//! Data types for artists (ADR-023: this module holds types only; the
-//! repository lives in the sibling [`repo`] module).
+//! Data types for artists; the repository lives in the sibling [`repo`] module.
 
 use crate::domain::ArtistId;
 use crate::models::error::ModelError;
 
 /// A music artist. Artists are global entities (no library_id) — they can
-/// appear in multiple libraries. Populated by the enrichment pipeline (MAR-024),
+/// appear in multiple libraries. Populated by the enrichment pipeline,
 /// not by the scanner.
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
 pub struct Artist {
@@ -19,10 +18,9 @@ pub struct Artist {
 
 /// Fields needed to create a new artist row.
 ///
-/// ADR-026: fields are private and the only construction path is
-/// [`NewArtist::builder`], which requires every non-optional field and rejects
-/// an empty `name`. The repository layer reads fields through the `pub(crate)`
-/// accessors below.
+/// Fields are private and the only construction path is [`NewArtist::builder`],
+/// which requires every non-optional field and rejects an empty `name`. The
+/// repository layer reads fields through the `pub(crate)` accessors below.
 #[derive(Debug, Clone)]
 pub struct NewArtist {
     name: String,
@@ -33,7 +31,7 @@ pub struct NewArtist {
 }
 
 impl NewArtist {
-    /// Start building a new artist (ADR-026).
+    /// Start building a new artist.
     pub fn builder() -> NewArtistBuilder {
         NewArtistBuilder::default()
     }
@@ -56,7 +54,7 @@ impl NewArtist {
     }
 }
 
-/// Builder for [`NewArtist`] (ADR-026).
+/// Builder for [`NewArtist`].
 ///
 /// Every non-optional field (`name`, `created_at`, `updated_at`) must be set
 /// before [`build`](Self::build) succeeds, and `name` must not be empty.

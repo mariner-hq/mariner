@@ -1,10 +1,10 @@
-//! Webhook service (MAR-048) — admin-managed webhook configs and bounded-retry
-//! HTTP delivery.
+//! Webhook service — admin-managed webhook configs and bounded-retry HTTP
+//! delivery.
 //!
-//! Delivery is fire-and-forget with bounded retry (ADR-011: stated
-//! explicitly): a down webhook endpoint never blocks or degrades the server.
-//! The [`WebhookSubscriber`](crate::event_subscribers::WebhookSubscriber)
-//! queries configs and spawns one delivery task per matching URL.
+//! Delivery is fire-and-forget with bounded retry: a down webhook endpoint
+//! never blocks or degrades the server. The
+//! [`WebhookSubscriber`](crate::event_subscribers::WebhookSubscriber) queries
+//! configs and spawns one delivery task per matching URL.
 
 use crate::domain::{UserId, WebhookConfigId};
 use crate::models::webhook_config::{NewWebhookConfig, WebhookConfig};
@@ -36,7 +36,7 @@ pub enum WebhookError {
     InvalidEventTypes,
 }
 
-/// Manages webhook configs and delivers event payloads (ADR-027).
+/// Manages webhook configs and delivers event payloads.
 #[derive(Clone)]
 pub struct WebhookService {
     pool: SqlitePool,

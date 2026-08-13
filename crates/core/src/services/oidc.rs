@@ -1,7 +1,7 @@
 //! OIDC (OpenID Connect) service — SSO login via external identity providers.
 //!
-//! One business capability (ADR-027): discover the provider, build auth URLs,
-//! verify callbacks, and find-or-create local users. Session creation and
+//! One business capability: discover the provider, build auth URLs, verify
+//! callbacks, and find-or-create local users. Session creation and
 //! cookie-setting reuse the existing `AuthService` + `set_cookie_header` flow.
 //!
 //! Design decisions:

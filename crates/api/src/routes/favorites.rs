@@ -1,4 +1,4 @@
-//! Favorite endpoints (MAR-022) — the default owner's watchlist.
+//! Favorite endpoints — the default owner's watchlist.
 //!
 //! Add/remove are idempotent toggles; listing is paginated and fully
 //! enriched. Every `ItemResponse` across the API also carries the
@@ -110,10 +110,6 @@ pub async fn remove_favorite(
     Ok(StatusCode::NO_CONTENT)
 }
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -155,7 +151,6 @@ mod tests {
         let item_b = seed_item(&_db.handle, "movie_b").await;
         let app = router().with_state(state);
 
-        // Add both.
         for item in [item_a.clone(), item_b.clone()] {
             let res = app
                 .clone()
@@ -218,7 +213,6 @@ mod tests {
             "movie_b must be in the favorites list: {paths:?}"
         );
 
-        // Remove one.
         let res = app
             .clone()
             .oneshot(

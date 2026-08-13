@@ -53,10 +53,6 @@ async fn insert_test_media_item(handle: &WriteActorHandle, t: i64) -> ItemId {
     item.id
 }
 
-// -----------------------------------------------------------------------
-// Genre CRUD
-// -----------------------------------------------------------------------
-
 #[tokio::test]
 async fn insert_and_find_genre() {
     let db = test_support::test_db().await;
@@ -159,10 +155,6 @@ async fn delete_nonexistent_genre_is_noop() {
         .await
         .expect("delete of missing id should be Ok");
 }
-
-// -----------------------------------------------------------------------
-// Tagging operations
-// -----------------------------------------------------------------------
 
 #[tokio::test]
 async fn tag_item_with_genre() {
@@ -315,16 +307,11 @@ async fn untag_nonexistent_tag_is_idempotent() {
     let item_id = insert_test_media_item(&db.handle, t).await;
     let genre = test_support::seed_genre(&db.handle, "Animation").await;
 
-    // Untag without ever tagging.
     let removed = test_support::untag_genre(&db.handle, item_id, genre.id)
         .await
         .expect("untag item");
     assert!(!removed, "expected no row to be deleted");
 }
-
-// -----------------------------------------------------------------------
-// Reverse lookup: find items by genre
-// -----------------------------------------------------------------------
 
 #[tokio::test]
 async fn find_items_by_genre_returns_tagged_items() {
@@ -491,7 +478,6 @@ async fn find_items_by_genre_paginates_correctly() {
 
     let genre = test_support::seed_genre(&db.handle, "Paginated").await;
 
-    // Tag 5 items with the genre.
     let mut item_ids = Vec::with_capacity(5);
     for _ in 0..5 {
         let item_id = insert_test_media_item(&db.handle, t).await;
@@ -508,7 +494,6 @@ async fn find_items_by_genre_paginates_correctly() {
         item_ids.push(item_id);
     }
 
-    // Total count should be 5.
     assert_eq!(
         count_items_by_genre(&pool, genre.id.clone(), None)
             .await
@@ -516,7 +501,6 @@ async fn find_items_by_genre_paginates_correctly() {
         5
     );
 
-    // Page 1: offset 0, limit 2.
     let page1 = find_item_ids_by_genre(
         &pool,
         &FindItemsByGenreParams {
@@ -529,7 +513,6 @@ async fn find_items_by_genre_paginates_correctly() {
     .expect("page 1");
     assert_eq!(page1.len(), 2);
 
-    // Page 2: offset 2, limit 2.
     let page2 = find_item_ids_by_genre(
         &pool,
         &FindItemsByGenreParams {
@@ -542,7 +525,6 @@ async fn find_items_by_genre_paginates_correctly() {
     .expect("page 2");
     assert_eq!(page2.len(), 2);
 
-    // Page 3 (partial): offset 4, limit 2.
     let page3 = find_item_ids_by_genre(
         &pool,
         &FindItemsByGenreParams {
@@ -555,7 +537,6 @@ async fn find_items_by_genre_paginates_correctly() {
     .expect("page 3");
     assert_eq!(page3.len(), 1);
 
-    // Page 4 (empty): offset 6, limit 2.
     let page4 = find_item_ids_by_genre(
         &pool,
         &FindItemsByGenreParams {
@@ -582,10 +563,6 @@ async fn find_items_by_genre_paginates_correctly() {
     assert_eq!(seen, expected);
 }
 
-// -----------------------------------------------------------------------
-// Cascade behaviour
-// -----------------------------------------------------------------------
-
 #[tokio::test]
 async fn deleting_media_item_removes_genre_tags_but_not_genre() {
     let db = test_support::test_db().await;
@@ -606,18 +583,15 @@ async fn deleting_media_item_removes_genre_tags_but_not_genre() {
     .await
     .expect("tag item");
 
-    // Delete the media item.
     media_item::delete(&db.handle, item_id)
         .await
         .expect("delete media item");
 
-    // The genre row should still exist.
     let found = find_by_id(&pool, genre.id.clone())
         .await
         .expect("genre still exists");
     assert_eq!(found.name, "Crime", "genre row must survive item deletion");
 
-    // The tag should be gone.
     let item_ids = find_item_ids_by_genre(
         &pool,
         &FindItemsByGenreParams {
@@ -654,12 +628,10 @@ async fn deleting_genre_cascades_its_tags() {
     .await
     .expect("tag item");
 
-    // Delete the genre.
     delete(&db.handle, genre.id.clone())
         .await
         .expect("delete genre");
 
-    // The genre row should be gone.
     let err = find_by_id(&pool, genre.id)
         .await
         .expect_err("genre deleted");
@@ -671,10 +643,6 @@ async fn deleting_genre_cascades_its_tags() {
         .expect("media item still exists");
     assert_eq!(item.id, item_id, "deleting a genre must not delete items");
 }
-
-// ---------------------------------------------------------------------------
-// Batch operations (MAR-024 post-task efficiency)
-// ---------------------------------------------------------------------------
 
 #[tokio::test]
 async fn find_by_names_returns_existing_genres() {
@@ -746,7 +714,6 @@ async fn insert_batch_creates_multiple_genres() {
         .expect("batch insert");
     assert_eq!(inserted.len(), 2);
 
-    // Verify both exist in DB.
     let found = find_by_names(&pool, &["sci-fi".into(), "horror".into()])
         .await
         .expect("verify");
@@ -772,10 +739,8 @@ async fn tag_items_batch_tags_multiple_genres() {
     let _lib =
         test_support::seed_library(&db.handle, "test-tag-batch", LibraryType::Movie, "").await;
 
-    // Insert two items in the same library.
     let item_id = insert_test_media_item(&db.handle, t).await;
 
-    // Insert genres first.
     let g1 = test_support::insert_genre(
         &db.handle,
         &NewGenre {
@@ -861,7 +826,6 @@ async fn full_batch_write_cycle_clear_insert_tag() {
     .await
     .expect("tag stale");
 
-    // Now run the batch cycle with new names.
     db.handle
         .delete(
             crate::write_actor::TableName::GenreTags,

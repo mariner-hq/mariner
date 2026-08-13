@@ -178,7 +178,6 @@ async fn delete_show_with_seasons_fails() {
     .await
     .expect("insert show");
 
-    // Insert a season under the show.
     let season = test_support::insert_tv_season(
         &db.handle,
         &crate::models::NewTvSeason {
@@ -192,7 +191,7 @@ async fn delete_show_with_seasons_fails() {
     .await
     .expect("insert season");
 
-    // Attempt to delete the show — should fail with FK constraint.
+    // The delete should fail on the foreign-key constraint.
     let err = delete(&db.handle, show.id.clone())
         .await
         .expect_err("delete should fail");
@@ -235,14 +234,12 @@ async fn find_by_title_and_library_is_case_insensitive() {
     .await
     .expect("insert show");
 
-    // Query with lowercase.
     let found = find_by_title_and_library(&pool, "example_title", lib_id.clone())
         .await
         .expect("find");
     assert!(found.is_some(), "should find by lowercase");
     assert_eq!(found.unwrap().title, "Example Title");
 
-    // Query with uppercase.
     let found = find_by_title_and_library(&pool, "EXAMPLE TITLE", lib_id.clone())
         .await
         .expect("find");

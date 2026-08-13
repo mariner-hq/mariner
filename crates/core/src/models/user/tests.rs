@@ -5,7 +5,7 @@ use super::*;
 use crate::test_support;
 
 fn phc_hash() -> String {
-    // PHC-format placeholder hash — real Argon2id hashing is MAR-025.
+    // PHC-format placeholder hash — real Argon2id hashing is not exercised here.
     "$argon2id$v=19$m=65536,t=3,p=4$c29tZXNhbHQ$c29tZWhhc2g".to_owned()
 }
 
@@ -39,13 +39,11 @@ async fn insert_user_round_trips_correctly() {
     assert_eq!(user.created_at, t);
     assert_eq!(user.updated_at, t);
 
-    // Verify find_by_username works.
     let found = find_by_username(&db.pool, "alice")
         .await
         .expect("find_by_username");
     assert_eq!(found.id, user.id);
 
-    // Verify find_by_id works.
     let found_by_id = find_by_id(&db.pool, user.id).await.expect("find_by_id");
     assert_eq!(found_by_id.username, "alice");
 }
@@ -55,7 +53,6 @@ async fn duplicate_username_rejected() {
     let db = test_support::test_db().await;
     let t = test_support::now_secs();
 
-    // Insert the first user.
     insert(
         &db.handle,
         &NewUser {
@@ -182,12 +179,10 @@ async fn delete_happy_path() {
 
     let user = test_support::seed_user(&db.handle, "dave", false).await;
 
-    // Delete and verify it succeeds.
     delete(&db.handle, user.id.clone())
         .await
         .expect("delete should succeed");
 
-    // Verify the user is gone.
     let err = find_by_id(&db.pool, user.id.clone())
         .await
         .expect_err("user should not exist after delete");

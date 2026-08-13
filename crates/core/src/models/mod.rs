@@ -1,8 +1,8 @@
 //! Domain model types and repository functions mirroring the database schema.
 //!
-//! Per ADR-014, each module under `models/` owns both the struct definition
-//! and every typed async function (insert, find-by-x, update) for that table.
-//! No raw `sqlx::query`/`sqlx::query_as` call lives outside these files.
+//! Each module under `models/` owns both the struct definition and every
+//! typed async function (insert, find-by-x, update) for its table. No raw
+//! `sqlx::query`/`sqlx::query_as` call lives outside these files.
 
 pub mod activity_feed;
 pub mod album;

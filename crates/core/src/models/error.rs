@@ -80,11 +80,11 @@ pub enum ModelError {
     #[error("download not found: {0}")]
     DownloadNotFound(String),
 
-    /// A webhook configuration with the given identifier was not found (MAR-048).
+    /// A webhook configuration with the given identifier was not found.
     #[error("webhook config not found: {0}")]
     WebhookConfigNotFound(String),
 
-    /// The provided string is not a valid UUID identifier (MAR-UUID).
+    /// The provided string is not a valid UUID identifier.
     ///
     /// The stored value is truncated to 100 characters to bound error
     /// message sizes from path parameters or request bodies.
@@ -120,7 +120,7 @@ pub enum ModelError {
     DatabaseError(String),
 
     /// An attempt to construct a model value that violates a domain invariant
-    /// (via its constructor or builder) — ADR-026.
+    /// (via its constructor or builder).
     #[error("invalid model: {0}")]
     InvalidModel(&'static str),
 
@@ -131,41 +131,39 @@ pub enum ModelError {
     InvalidCredentials,
 
     /// Registration of the first admin account is closed because at least one
-    /// user already exists (MAR-032: first-run-only open registration).
+    /// user already exists (first-run-only open registration).
     #[error("registration is closed — an admin account already exists")]
     RegistrationClosed,
 
     /// The authenticated user does not have the required role for this
-    /// operation (MAR-033: admin-only endpoints).
+    /// operation (admin-only endpoints).
     #[error("insufficient permissions")]
     InsufficientPermissions,
 
     /// The supplied PIN does not match the account's stored PIN hash
-    /// (MAR-034 — the session PIN used to temporarily lift a content
-    /// restriction).
+    /// (the session PIN used to temporarily lift a content restriction).
     #[error("incorrect PIN")]
     InvalidPin,
 
-    /// The PIN override is temporarily locked after too many failed attempts
-    /// (MAR-034 production hardening). Carries the number of seconds the
-    /// client should wait before retrying.
+    /// The PIN override is temporarily locked after too many failed attempts.
+    /// Carries the number of seconds the client should wait before retrying.
     #[error("too many incorrect PIN attempts; try again in {retry_after_seconds} seconds")]
     PinLocked { retry_after_seconds: i64 },
 
-    /// A guest share token (MAR-036) that does not exist.
+    /// A guest share token that does not exist.
     #[error("share token not found: {0}")]
     ShareTokenNotFound(String),
 
-    /// A guest share token (MAR-036) whose expiry timestamp is in the past.
+    /// A guest share token whose expiry timestamp is in the past.
     #[error("share token has expired: {0}")]
     ShareTokenExpired(String),
 
-    /// A guest share token (MAR-036) that was revoked by an admin — rejected
+    /// A guest share token that was revoked by an admin — rejected
     /// even though its natural expiry may still be in the future.
     #[error("share token has been revoked: {0}")]
     ShareTokenRevoked(String),
 
-    /// A valid guest share token (MAR-036) was used outside its scope — e.g.
+    /// A valid guest share token was used outside its scope — e.g.
     /// an item-scoped token used to browse the containing library, or a
     /// library-scoped token used to read an item from a different library.
     #[error("share token does not cover this scope")]

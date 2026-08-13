@@ -1,4 +1,4 @@
-//! Webhook configuration endpoints (MAR-048).
+//! Webhook configuration endpoints.
 //!
 //! Admin-only CRUD for webhook destinations. Each config pairs a URL with the
 //! list of event names it wants delivered. Event names are not validated
@@ -39,7 +39,7 @@ pub struct CreateWebhookRequest {
     event_types: Vec<String>,
 }
 
-/// Create a webhook config (admin only, MAR-034 role gate).
+/// Create a webhook config (admin only).
 #[utoipa::path(
     post,
     path = "/api/v1/webhooks",
@@ -114,8 +114,6 @@ async fn delete_webhook(
     service.delete(WebhookConfigId::parse_str(&id)?).await?;
     Ok(Json(serde_json::json!({"deleted": true})))
 }
-
-// ── Tests ──────────────────────────────────────────────────────────────────
 
 #[cfg(test)]
 mod tests {
@@ -195,7 +193,6 @@ mod tests {
         assert_eq!(created["enabled"], true);
         let id = created["id"].as_str().unwrap().to_owned();
 
-        // List shows the config.
         let res = app
             .clone()
             .oneshot(auth_get(&token, "/api/v1/webhooks"))
@@ -205,7 +202,6 @@ mod tests {
         let listed = body_json(res).await;
         assert_eq!(listed["items"].as_array().unwrap().len(), 1);
 
-        // Delete removes it.
         let res = app
             .clone()
             .oneshot(auth_delete(&token, &format!("/api/v1/webhooks/{id}")))

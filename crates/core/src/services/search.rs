@@ -1,4 +1,4 @@
-//! Search service — local title-substring search (ADR-022).
+//! Search service — local title-substring search.
 
 use crate::models::media_item;
 use crate::parental::ContentRestriction;
@@ -40,7 +40,7 @@ impl SearchService {
     /// type, paginated and enriched.
     ///
     /// An empty or whitespace-only query returns an empty page (not an error).
-    /// `restriction` (MAR-034) excludes restricted items at the query layer.
+    /// `restriction` excludes restricted items at the query layer.
     pub async fn search(
         &self,
         query: &str,
@@ -49,7 +49,6 @@ impl SearchService {
         limit: i64,
         restriction: Option<&ContentRestriction>,
     ) -> Result<PaginatedItemsResult, ServiceError> {
-        // Empty query returns empty results — not an error.
         if query.trim().is_empty() {
             return Ok(PaginatedItemsResult {
                 items: Vec::new(),
@@ -59,7 +58,6 @@ impl SearchService {
             });
         }
 
-        // Run count and results queries in parallel.
         let search_params = media_item::SearchByTitle {
             query,
             media_type,

@@ -1,5 +1,4 @@
-//! Override service — manual metadata overrides for a single media item
-//! (MAR-012, ADR-022/027).
+//! Override service — manual metadata overrides for a single media item.
 //!
 //! One business capability: reading, applying, and clearing the manual
 //! per-field overrides that layer on top of provider metadata. Field-name and
@@ -28,8 +27,7 @@ pub struct OverrideDetail {
     pub overrides: Vec<MetadataOverride>,
 }
 
-/// Override capability: manual metadata editing on top of provider values
-/// (ADR-027).
+/// Override capability: manual metadata editing on top of provider values.
 #[derive(Clone)]
 pub struct OverrideService {
     pool: SqlitePool,
@@ -61,7 +59,7 @@ impl OverrideService {
     /// Read the provider row and all override rows for an item.
     ///
     /// Returns `ModelError::MediaItemNotFound` for a nonexistent (or, with a
-    /// `restriction`, MAR-034-restricted) item.
+    /// `restriction`, restricted) item.
     pub async fn get(
         &self,
         item_id: ItemId,
@@ -87,7 +85,7 @@ impl OverrideService {
     /// Apply (create or update) a manual override for one field.
     ///
     /// Returns `ModelError::MediaItemNotFound` for a nonexistent (or, with a
-    /// `restriction`, MAR-034-restricted) item, and `InvalidFieldName` /
+    /// `restriction`, restricted) item, and `InvalidFieldName` /
     /// `InvalidFieldValue` (422) for an unsupported field or a malformed value.
     pub async fn apply(
         &self,
@@ -122,8 +120,8 @@ impl OverrideService {
     /// provider value. Idempotent.
     ///
     /// Returns `ModelError::MediaItemNotFound` for a nonexistent (or, with a
-    /// `restriction`, MAR-034-restricted) item, and `InvalidFieldName` (422)
-    /// for an unsupported field.
+    /// `restriction`, restricted) item, and `InvalidFieldName` (422) for an
+    /// unsupported field.
     pub async fn clear(
         &self,
         item_id: ItemId,

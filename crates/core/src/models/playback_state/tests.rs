@@ -5,10 +5,6 @@ use uuid::Uuid;
 use super::*;
 use crate::test_support;
 
-// -----------------------------------------------------------------------
-// Helpers: test users and media items
-// -----------------------------------------------------------------------
-
 struct TestContext {
     #[allow(dead_code)]
     _db: test_support::TestDb,
@@ -96,10 +92,6 @@ async fn upsert_at(
     .await
     .expect("upsert playback state")
 }
-
-// -----------------------------------------------------------------------
-// Upsert semantics
-// -----------------------------------------------------------------------
 
 #[tokio::test]
 async fn upsert_inserts_new_row() {
@@ -219,10 +211,6 @@ async fn find_by_user_and_item_returns_saved_row() {
     assert!(not_found.is_none());
 }
 
-// -----------------------------------------------------------------------
-// Continue-watching query (MAR-025)
-// -----------------------------------------------------------------------
-
 #[tokio::test]
 async fn continue_watching_excludes_below_ignore_floor() {
     let ctx = setup().await;
@@ -337,10 +325,6 @@ async fn continue_watching_orders_most_recently_updated_first() {
     assert_eq!(rows[1].media_item_id, item_a);
 }
 
-// -----------------------------------------------------------------------
-// CASCADE behavioural tests (MAR-025 acceptance criteria)
-// -----------------------------------------------------------------------
-
 #[tokio::test]
 async fn deleting_media_item_cascades_playback_state_rows() {
     let ctx = setup().await;
@@ -416,10 +400,6 @@ async fn deleting_user_cascades_playback_state_rows() {
         .expect("media item survives");
     assert_eq!(item.id, item_id);
 }
-
-// -----------------------------------------------------------------------
-// FK enforcement — upsert must not swallow FOREIGN KEY violations
-// -----------------------------------------------------------------------
 
 #[tokio::test]
 async fn upsert_for_nonexistent_user_rejected() {

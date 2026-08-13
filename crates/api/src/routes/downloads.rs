@@ -1,4 +1,4 @@
-//! Download endpoints for offline sync (MAR-046).
+//! Download endpoints for offline sync.
 //!
 //! - `POST /api/v1/items/:id/download` — request a download (transcodes and
 //!   caches the file, returns download metadata).
@@ -43,10 +43,6 @@ pub fn router() -> Router<crate::AppState> {
         .route("/api/v1/downloads", axum::routing::get(list_downloads))
 }
 
-// ---------------------------------------------------------------------------
-// Request types
-// ---------------------------------------------------------------------------
-
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct DownloadRequest {
     device_id: String,
@@ -56,10 +52,6 @@ pub struct DownloadRequest {
 struct ListDownloadsQuery {
     device_id: Option<String>,
 }
-
-// ---------------------------------------------------------------------------
-// Handlers
-// ---------------------------------------------------------------------------
 
 /// Request a download for a media item.
 ///
@@ -208,10 +200,6 @@ async fn list_downloads(
     ))
 }
 
-// ---------------------------------------------------------------------------
-// File serving helper
-// ---------------------------------------------------------------------------
-
 async fn serve_file(
     path: &std::path::Path,
     filename: &str,
@@ -275,10 +263,6 @@ async fn serve_file(
         }
     }
 }
-
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
 
 #[cfg(test)]
 mod tests {
@@ -351,8 +335,6 @@ mod tests {
         (dl.id, dir)
     }
 
-    // -- request_download --
-
     #[tokio::test]
     async fn request_download_with_nonexistent_item_returns_404() {
         let (state, token, _db) = authenticated_test_state().await;
@@ -394,8 +376,6 @@ mod tests {
 
         assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
     }
-
-    // -- serve_download --
 
     #[tokio::test]
     async fn serve_download_returns_file_with_attachment_header() {
@@ -512,8 +492,6 @@ mod tests {
         );
     }
 
-    // -- delete_download --
-
     #[tokio::test]
     async fn delete_download_returns_204_and_then_404() {
         let db = test_db().await;
@@ -560,8 +538,6 @@ mod tests {
             .unwrap();
         assert_eq!(res.status(), StatusCode::NOT_FOUND);
     }
-
-    // -- list_downloads --
 
     #[tokio::test]
     async fn list_downloads_with_device_filter() {

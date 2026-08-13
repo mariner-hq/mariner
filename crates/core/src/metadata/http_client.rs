@@ -1,6 +1,6 @@
 //! Shared HTTP client construction for metadata providers.
 //!
-//! MAR-008 and MAR-009 are expected to reuse [`build_http_client`] instead of
+//! Future providers are expected to reuse [`build_http_client`] instead of
 //! each configuring their own `reqwest::Client` independently.
 
 use std::time::Duration;
@@ -36,9 +36,8 @@ const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
 ///
 /// Returns [`ProviderError::ProviderFailure`] if the HTTP client cannot be
 /// constructed (e.g. TLS backend initialisation fails).  This is extremely
-/// rare with the pure-Rust TLS backend, but panicking would violate ADR-006 — and worse, would
-/// crash the process at startup for every provider that depends on this
-/// helper.
+/// rare with the pure-Rust TLS backend, but panicking would crash the
+/// process at startup for every provider that depends on this helper.
 ///
 /// # Returns
 ///

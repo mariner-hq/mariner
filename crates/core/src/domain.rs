@@ -1,6 +1,6 @@
 //! Domain primitives — newtype wrappers that make invalid states unrepresentable.
 //!
-//! Per ADR-024, entity identifiers are never bare integers. Each entity type
+//! Entity identifiers are never bare integers. Each entity type
 //! gets its own newtype so the compiler rejects accidental cross-type mixing
 //! (e.g. passing a `GenreId` where a `LibraryId` is expected), and a `Library`
 //! id can never be confused with a `Collection` id.
@@ -12,7 +12,7 @@
 //! `ORDER BY id` creation order for free. Callers never rely on the database
 //! to mint ids: every INSERT binds an explicit `XxxId::new()`.
 //!
-//! The inner field is **private** (ADR-026): the only construction paths are
+//! The inner field is **private**: the only construction paths are
 //! `XxxId::new()` (fresh UUID v7) and `XxxId::parse_str()` (validates and
 //! canonicalizes any recognised UUID string format to hyphenated lowercase),
 //! so a non-UUID value is never representable.
@@ -197,11 +197,11 @@ id_type!(TrickplayId, "A trickplay data row's unique identifier.");
 id_type!(DownloadId, "A download record's unique identifier.");
 id_type!(
     ActivityFeedId,
-    "An activity-feed entry row's unique identifier (MAR-048)."
+    "An activity-feed entry row's unique identifier."
 );
 id_type!(
     WebhookConfigId,
-    "A webhook configuration row's unique identifier (MAR-048)."
+    "A webhook configuration row's unique identifier."
 );
 
 #[cfg(test)]

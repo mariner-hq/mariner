@@ -1,8 +1,8 @@
 //! User management service — account CRUD, password hashing, credential
-//! verification (MAR-032 + MAR-033).
+//! verification.
 //!
-//! One business capability (ADR-027): user lifecycle management. Session
-//! management is delegated to [`super::auth::AuthService`].
+//! One business capability: user lifecycle management. Session management is
+//! delegated to [`super::auth::AuthService`].
 
 use crate::domain::{LibraryId, UserId};
 use crate::models::error::ModelError;
@@ -18,26 +18,25 @@ use argon2::{
 use sqlx::SqlitePool;
 
 /// Manages user accounts — creation, credential verification, and library
-/// access grants (MAR-033).
+/// access grants.
 #[derive(Debug, Clone)]
 pub struct UserService {
     pool: SqlitePool,
     write_actor: Option<WriteActorHandle>,
-    /// PIN lockout window in seconds (MAR-034 production hardening).
+    /// PIN lockout window in seconds.
     pin_lockout_seconds: i64,
 }
 
-/// Minimum password length enforced by [`UserService`] (MAR-032 review).
+/// Minimum password length enforced by [`UserService`].
 pub const MIN_PASSWORD_LENGTH: usize = 8;
 
-/// Consecutive wrong-PIN attempts before the PIN override is locked
-/// (MAR-034 production hardening).
+/// Consecutive wrong-PIN attempts before the PIN override is locked.
 pub const MAX_PIN_ATTEMPTS: i64 = 5;
 
 /// Default PIN lockout window (seconds) — 5 minutes.
 pub const DEFAULT_PIN_LOCKOUT_SECONDS: i64 = 300;
 
-/// Outcome of a PIN override attempt (MAR-034).
+/// Outcome of a PIN override attempt.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PinCheck {
     /// Correct PIN — the caller may lift the restriction for the session.
@@ -128,8 +127,8 @@ impl UserService {
         Ok(())
     }
 
-    /// Reject PINs that are not 4–8 ASCII digits (MAR-034 — a short numeric
-    /// PIN, separate from the account password).
+    /// Reject PINs that are not 4–8 ASCII digits — a short numeric PIN,
+    /// separate from the account password.
     fn validate_pin(pin: &str) -> Result<(), ServiceError> {
         if !(4..=8).contains(&pin.len()) || !pin.bytes().all(|b| b.is_ascii_digit()) {
             return Err(ServiceError::Repository(ModelError::InvalidFieldValue {
@@ -141,12 +140,12 @@ impl UserService {
     }
 
     // ------------------------------------------------------------------
-    // First-run registration (MAR-032)
+    // First-run registration
     // ------------------------------------------------------------------
 
     /// Register the first admin account. Only succeeds when no users exist
     /// in the database (first-run check). After this, further registrations
-    /// must go through [`Self::create_user`] (admin-invite flow, MAR-033).
+    /// must go through [`Self::create_user`] (admin-invite flow).
     pub async fn register_first_admin(
         &self,
         username: &str,
@@ -191,7 +190,7 @@ impl UserService {
 
     /// Verify username and password. Returns the authenticated user on
     /// success. Deliberately returns the same error for "no such user" and
-    /// "wrong password" to prevent username enumeration (MAR-032).
+    /// "wrong password" to prevent username enumeration.
     ///
     /// For timing-side-channel resistance: when the username does not exist,
     /// Argon2id verification still runs against a dummy PHC hash so both
@@ -235,7 +234,7 @@ impl UserService {
     }
 
     // ------------------------------------------------------------------
-    // Admin-invite user creation (MAR-033)
+    // Admin-invite user creation
     // ------------------------------------------------------------------
 
     /// Create a new user account. The caller must be an admin (verified by
@@ -276,7 +275,7 @@ impl UserService {
     }
 
     // ------------------------------------------------------------------
-    // User queries (MAR-033)
+    // User queries
     // ------------------------------------------------------------------
 
     /// Find a user by id.
@@ -307,14 +306,14 @@ impl UserService {
     }
 
     // ------------------------------------------------------------------
-    // Profile + parental controls (MAR-033 / MAR-034)
+    // Profile + parental controls
     // ------------------------------------------------------------------
 
     /// Update a user's mutable profile fields and parental-control settings
     /// (admin-only — the handler verifies the caller's role). Full-replace
     /// semantics: `None` clears the field, `Some` sets it.
     ///
-    /// MAR-034 validation:
+    /// Validation:
     /// - `max_content_rating` must be a known rating string (from the curated
     ///   table in [`crate::parental`]) — unknown strings are rejected at write
     ///   time rather than silently disabling/enabling enforcement.
@@ -384,8 +383,8 @@ impl UserService {
         Ok(user)
     }
 
-    /// Verify a PIN against the account's stored hash (MAR-034), enforcing
-    /// the per-account lockout: after [`MAX_PIN_ATTEMPTS`] consecutive wrong
+    /// Verify a PIN against the account's stored hash, enforcing the
+    /// per-account lockout: after [`MAX_PIN_ATTEMPTS`] consecutive wrong
     /// attempts the PIN is locked for `pin_lockout_seconds` (per-account, so
     /// re-login cannot reset it). A successful entry resets the counter.
     ///
@@ -427,7 +426,7 @@ impl UserService {
     }
 
     // ------------------------------------------------------------------
-    // Library access grants (MAR-033)
+    // Library access grants
     // ------------------------------------------------------------------
 
     /// Grant a user access to a library. The caller must be an admin.
@@ -758,7 +757,7 @@ mod tests {
     }
 
     // ------------------------------------------------------------------
-    // Profile update + parental controls (MAR-034)
+    // Profile update + parental controls
     // ------------------------------------------------------------------
 
     #[tokio::test]

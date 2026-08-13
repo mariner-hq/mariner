@@ -307,7 +307,6 @@ async fn benchmark_library(
 
     let elapsed = start.elapsed();
 
-    // Compute throughput.
     let total_processed = report.files_found.max(1);
     let files_per_sec = total_processed as f64 / elapsed.as_secs_f64();
 
@@ -765,7 +764,6 @@ async fn main() {
     eprintln!("  ╚══════════════════════════════════════════════════════════════╝");
     eprintln!();
 
-    // 1. Load config.
     let config_path = args.config_path.as_deref();
     eprintln!("  CFG   Config path: {:?}", config_path);
     let config = Config::load(config_path).unwrap_or_else(|e| {
@@ -777,14 +775,12 @@ async fn main() {
         config.database.path.display()
     );
 
-    // 2. Override DB path if flag given.
     let db_path = args
         .db_path
         .clone()
         .unwrap_or_else(|| config.database.path.clone());
     eprintln!("  CFG   Using DB path: {}", db_path.display());
 
-    // 3. Resolve library targets.
     let targets = resolve_libraries(&args, &config);
     if targets.is_empty() {
         eprintln!("  ERROR No library paths provided.");
@@ -807,7 +803,6 @@ async fn main() {
     }
     eprintln!();
 
-    // 4. Validate paths.
     eprintln!("  ── Validating library paths ──────────────────────────────────");
     if !validate_library_paths(&targets) {
         eprintln!();
@@ -816,7 +811,6 @@ async fn main() {
     }
     eprintln!();
 
-    // 5. Initialize database.
     eprintln!("  ── Initialising database ─────────────────────────────────────");
     let pool = init_pool(&db_path).await.unwrap_or_else(|e| {
         eprintln!("  ERROR Database init failed: {e}");
@@ -832,7 +826,6 @@ async fn main() {
     write_actor.spawn();
     eprintln!();
 
-    // 6. Ensure DB rows for each library, count existing items.
     eprintln!("  ── Ensuring library rows ─────────────────────────────────────");
     let mut library_map: Vec<(LibraryTarget, Library, usize)> = Vec::new();
     for target in &targets {
@@ -856,7 +849,6 @@ async fn main() {
     }
     eprintln!();
 
-    // 7. Run benchmarks.
     eprintln!("  ── Running scans ─────────────────────────────────────────────");
     let mut summary = BenchSummary {
         db_path: db_path.clone(),
@@ -880,7 +872,6 @@ async fn main() {
         }
     }
 
-    // 8. Run enrichment if requested.
     if args.enrich {
         eprintln!();
         eprintln!("  ── Running metadata enrichment ────────────────────────────────");
@@ -955,10 +946,8 @@ async fn main() {
         }
     }
 
-    // 9. Grand summary.
     print_grand_summary(&summary);
 
-    // 10. Readability hints.
     eprintln!("  ── Post-scan info ───────────────────────────────────────────");
     eprintln!("  To query the DB directly:");
     eprintln!(
@@ -972,12 +961,10 @@ async fn main() {
     );
     eprintln!();
 
-    // 10. Re-run suggestions.
     eprintln!("  To re-run (incremental): same command — most files should be skipped.");
     eprintln!("  To force full re-scan: delete the DB file and re-run.");
     eprintln!();
 
-    // Done.
     eprintln!("  Done.");
 }
 

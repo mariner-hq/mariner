@@ -4,10 +4,6 @@ use crate::models::error::ModelError;
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand};
 use tokio::sync::oneshot;
 
-// ---------------------------------------------------------------------------
-// Subtitle repository functions
-// ---------------------------------------------------------------------------
-
 /// Insert a subtitle track row, ignoring rows that would violate the
 /// `UNIQUE(media_item_id, source, track_index)` constraint.
 ///
@@ -107,9 +103,9 @@ pub async fn find_by_id_and_item(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Record the extracted standalone file for an embedded track (MAR-030:
-/// extraction happens on the first serve request, then the path is cached
-/// in this row so later requests skip extraction).
+/// Record the extracted standalone file for an embedded track. Extraction
+/// happens on the first serve request, then the path is cached in this row so
+/// later requests skip extraction.
 pub async fn mark_extracted(
     write_actor: &WriteActorHandle,
     track_id: SubtitleId,
@@ -135,9 +131,9 @@ pub async fn mark_extracted(
     Ok(())
 }
 
-/// Record the converted WebVTT cache file for a track (MAR-030: conversion
-/// happens on the first serve request, then the path is cached in this row
-/// so later requests skip conversion).
+/// Record the converted WebVTT cache file for a track. Conversion happens on
+/// the first serve request, then the path is cached in this row so later
+/// requests skip conversion.
 pub async fn mark_converted(
     write_actor: &WriteActorHandle,
     track_id: SubtitleId,

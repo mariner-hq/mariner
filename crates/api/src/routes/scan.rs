@@ -1,4 +1,4 @@
-//! Scan orchestration endpoints (MAR-101).
+//! Scan orchestration endpoints.
 //!
 //! `POST /libraries/{id}/scan` starts a walk → enqueue pipeline in the
 //! background and returns 202 immediately. After the filesystem walk, items
@@ -7,7 +7,6 @@
 //! (`/events`) as `scan.started`, `scan.walk_progress`,
 //! `enrichment.progress`, `probe.batch_progress`,
 //! `trickplay.batch_progress`, and `scan.completed`.
-//! cooperative stop (takes effect at the next phase boundary).
 
 use crate::error::ApiError;
 use crate::middleware::{require_admin, AuthUser};
@@ -24,7 +23,7 @@ use mariner_core::services::LibraryService;
 #[allow(unused_imports)]
 use crate::error::ErrorBody;
 
-/// Start a scan pipeline for a library (admin only, MAR-101).
+/// Start a scan pipeline for a library (admin only).
 ///
 /// Returns 202 as soon as the pipeline is registered — progress is streamed
 /// over the SSE endpoint. A second start while one is running returns 409.
@@ -58,7 +57,7 @@ pub async fn start_scan(
     ))
 }
 
-/// Request cancellation of a running scan (admin only, MAR-101).
+/// Request cancellation of a running scan (admin only).
 ///
 /// Cancellation is cooperative: the pipeline stops at the next phase boundary
 /// (or inside the enrichment loop). Already-scanned items persist.
@@ -96,10 +95,6 @@ pub fn router() -> Router<crate::AppState> {
         .route("/api/v1/libraries/:id/scan", post(start_scan))
         .route("/api/v1/libraries/:id/scan/cancel", post(cancel_scan))
 }
-
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
 
 #[cfg(test)]
 mod tests {
