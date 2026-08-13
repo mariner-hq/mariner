@@ -431,6 +431,31 @@ pub async fn find_enrichable_by_library_id(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
+/// Find media items in a library that need technical probing — items with no
+/// `media_technical_info` row, or whose file mtime changed since they were last
+/// probed. Mirrors `find_enrichable_by_library_id` for the probe pool: the
+/// orchestrator enqueues only these items instead of every item, so a no-op
+/// rescan does no per-item freshness reads.
+pub async fn find_probe_needing_by_library_id(
+    pool: &SqlitePool,
+    library_id: LibraryId,
+) -> Result<Vec<MediaItem>, ModelError> {
+    sqlx::query_as::<_, MediaItem>(
+        "SELECT mi.id, mi.library_id, mi.path, mi.size, mi.mtime, \
+                    mi.missing_since, mi.season_id, mi.episode_number, \
+                    mi.album_id, mi.track_number, mi.created_at, mi.updated_at \
+             FROM media_items mi \
+             LEFT JOIN media_technical_info ti ON ti.media_item_id = mi.id \
+             WHERE mi.library_id = ?1 \
+               AND mi.missing_since IS NULL \
+               AND (ti.media_item_id IS NULL OR ti.updated_at < mi.mtime)",
+    )
+    .bind(library_id)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
 /// Find a media item with its library name and type via JOIN.
 pub async fn find_with_library_by_id(
     pool: &SqlitePool,

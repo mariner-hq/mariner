@@ -5,8 +5,9 @@ use super::*;
 use crate::domain::{AlbumId, ItemId, LibraryId, SeasonId, ShowId};
 use crate::models::{LibraryType, NewMediaItem, NewTvSeason, NewTvShow};
 use crate::parental::ContentRestriction;
+use crate::probe::ProbedTechnicalInfo;
 use crate::test_support;
-use crate::write_actor::WriteActorHandle;
+use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand};
 
 #[tokio::test]
 async fn insert_media_item_linked_to_library() {
@@ -41,6 +42,66 @@ async fn insert_media_item_linked_to_library() {
     assert_eq!(joined.path, "/tv/s01e01.mkv");
     assert_eq!(joined.library_name, "TV Shows");
     assert_eq!(joined.library_type, "tv");
+}
+
+#[tokio::test]
+async fn find_probe_needing_filters_by_freshness() {
+    let db = test_support::test_db().await;
+    let lib = test_support::seed_library(&db.handle, "Movies", LibraryType::Movie, "").await;
+    let item = test_support::seed_media_item(&db.handle, &lib.id, "/movies/a.mkv").await;
+
+    // No technical_info row yet → needs probing.
+    let needing = find_probe_needing_by_library_id(&db.pool, lib.id.clone())
+        .await
+        .expect("query probe-needed");
+    assert_eq!(needing.len(), 1);
+
+    // Write fresh technical_info through the actor (updated_at = now, matching
+    // the item's mtime) → skipped.
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    db.handle
+        .send_low(WriteCommand::ProbeItem {
+            item_id: item.id.clone(),
+            library_id: lib.id.clone(),
+            probed: Box::new(ProbedTechnicalInfo {
+                container: Some("mkv".into()),
+                video_codec: Some("h264".into()),
+                audio_codec: Some("aac".into()),
+                resolution_width: Some(1920),
+                resolution_height: Some(1080),
+                duration_seconds: Some(600.0),
+                audio_tracks: vec![],
+                subtitle_tracks: vec![],
+            }),
+            reply: tx,
+        })
+        .expect("send ProbeItem");
+    rx.await.expect("probe reply").expect("probe write");
+
+    let needing = find_probe_needing_by_library_id(&db.pool, lib.id.clone())
+        .await
+        .expect("query probe-needed");
+    assert_eq!(needing.len(), 0, "fresh item must not need probing");
+
+    // Bump the item mtime past the stored updated_at → stale → needs probing.
+    let future_mtime = test_support::now_secs() + 1;
+    let rows = db
+        .handle
+        .update(
+            TableName::MediaItems,
+            vec!["mtime"],
+            vec![SqlValue::integer(future_mtime)],
+            vec!["id"],
+            vec![SqlValue::text(item.id.to_string())],
+        )
+        .await
+        .expect("bump mtime");
+    assert_eq!(rows, 1);
+
+    let needing = find_probe_needing_by_library_id(&db.pool, lib.id)
+        .await
+        .expect("query probe-needed");
+    assert_eq!(needing.len(), 1, "stale item must need probing");
 }
 
 #[tokio::test]
