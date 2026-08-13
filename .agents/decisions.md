@@ -247,6 +247,15 @@ re-implemented (and potentially re-broken) differently by each new
 task that touches the table. Apply this from the very first model
 module onward -- do not treat it as a refactor to do later.
 
+**Write path (amended 2026-08-13):** the single-writer architecture
+centralizes the *mechanical* write-SQL templates in
+`crates/core/src/write_actor.rs`. The repository module still owns everything
+business-relevant -- `TableName`, column lists, bound values, conflict
+targets, idempotency rules, and error mapping -- and the service/handler
+still calls the repository function. This deliberately relaxes the "no SQL
+outside `models/`" wording above for the **write path only**; reads remain
+unchanged on `SqlitePool`. See `docs/plans/write-actor.md`.
+
 ------------------------------------------------------------------------
 
 ## ADR-015: Maintaining config integrity

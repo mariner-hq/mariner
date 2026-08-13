@@ -28,12 +28,11 @@ pub async fn grant(
     match rx.await {
         Ok(Ok(_)) => Ok(()),
         Ok(Err(e)) => {
-            let msg = e.to_string();
-            if msg.contains("UNIQUE constraint failed") {
+            if e.is_unique_violation() {
                 // Idempotent — duplicate insert is a no-op.
                 Ok(())
             } else {
-                Err(ModelError::DatabaseError(msg))
+                Err(ModelError::DatabaseError(e.to_string()))
             }
         }
         Err(_) => Err(ModelError::DatabaseError("write actor stopped".to_string())),
