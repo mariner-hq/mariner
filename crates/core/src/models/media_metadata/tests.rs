@@ -493,7 +493,7 @@ async fn delete_removes_metadata_then_find_returns_not_found() {
     .await
     .expect("insert metadata");
 
-    delete(&pool, item_id.clone())
+    delete(&db.handle, item_id.clone())
         .await
         .expect("delete metadata");
 
@@ -943,10 +943,10 @@ async fn find_optional_by_media_item_id_returns_some_when_present() {
 
 #[tokio::test]
 async fn delete_nonexistent_returns_ok() {
-    let pool = test_support::test_pool().await;
+    let db = test_support::test_db().await;
 
     // Should not error even though no row exists.
-    delete(&pool, ItemId::new())
+    delete(&db.handle, ItemId::new())
         .await
         .expect("delete on nonexistent id should return Ok");
 }

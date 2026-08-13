@@ -135,15 +135,15 @@ async fn insert_duplicate_genre_name_rejected() {
 
 #[tokio::test]
 async fn delete_genre_succeeds() {
-    let pool = test_support::test_pool().await;
+    let db = test_support::test_db().await;
 
-    let genre = test_support::seed_genre(&pool, "Horror").await;
+    let genre = test_support::seed_genre(&db.pool, "Horror").await;
 
-    delete(&pool, genre.id.clone())
+    delete(&db.handle, genre.id.clone())
         .await
         .expect("delete should succeed");
 
-    let err = find_by_id(&pool, genre.id)
+    let err = find_by_id(&db.pool, genre.id)
         .await
         .expect_err("should be gone");
     assert!(matches!(&err, ModelError::GenreNotFound(_)));
@@ -151,8 +151,8 @@ async fn delete_genre_succeeds() {
 
 #[tokio::test]
 async fn delete_nonexistent_genre_is_noop() {
-    let pool = test_support::test_pool().await;
-    delete(&pool, GenreId::new())
+    let db = test_support::test_db().await;
+    delete(&db.handle, GenreId::new())
         .await
         .expect("delete of missing id should be Ok");
 }
@@ -651,7 +651,9 @@ async fn deleting_genre_cascades_its_tags() {
     .expect("tag item");
 
     // Delete the genre.
-    delete(&pool, genre.id.clone()).await.expect("delete genre");
+    delete(&db.handle, genre.id.clone())
+        .await
+        .expect("delete genre");
 
     // The genre row should be gone.
     let err = find_by_id(&pool, genre.id)
@@ -844,9 +846,14 @@ async fn full_batch_write_cycle_clear_insert_tag() {
     .expect("tag stale");
 
     // Now run the batch cycle with new names.
-    clear_genres_for_item(&pool, item_id.clone())
+    db.handle
+        .delete(
+            crate::write_actor::TableName::GenreTags,
+            vec!["media_item_id"],
+            vec![crate::write_actor::SqlValue::text(item_id.to_string())],
+        )
         .await
-        .expect("clear");
+        .expect("clear genres");
 
     let names = vec!["fresh-a".to_string(), "fresh-b".to_string()];
     let existing = find_by_names(&pool, &names).await.expect("find");

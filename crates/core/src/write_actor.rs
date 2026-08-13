@@ -6,7 +6,7 @@
 
 use crate::domain::{
     AlbumId, ItemId, LibraryId, MediaAudioTrackId, MediaItemCastId, MediaItemCrewId,
-    MediaItemGenreId, MediaSubtitleTrackId, MediaTechnicalInfoId, ShowId,
+    MediaItemGenreId, MediaSubtitleTrackId, MediaTechnicalInfoId, SeasonId, ShowId,
 };
 use crate::filename_parser::ParsedFilename;
 use crate::metadata::{ProviderCastMember, ProviderCrewMember, ProviderGenre, ProviderMetadata};
@@ -155,6 +155,22 @@ impl WriteActorHandle {
         })?;
         rx.await.map_err(|_| WriteError::NotRunning)?
     }
+
+    /// Send a `ScaffoldTvHierarchy` command and await the `(title, season) →
+    /// SeasonId` map. Background write (scan pipeline), so it uses `send_low`.
+    pub async fn scaffold_tv_hierarchy(
+        &self,
+        library_id: LibraryId,
+        entries: Vec<(String, i64, String)>,
+    ) -> Result<ScaffoldMap, WriteError> {
+        let (tx, rx) = oneshot::channel();
+        self.send_low(WriteCommand::ScaffoldTvHierarchy {
+            library_id,
+            entries,
+            reply: tx,
+        })?;
+        rx.await.map_err(|_| WriteError::NotRunning)?
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -212,6 +228,13 @@ pub enum WriteCommand {
     DeleteLibrary {
         library_id: LibraryId,
         reply: oneshot::Sender<Result<u64, WriteError>>,
+    },
+    ScaffoldTvHierarchy {
+        library_id: LibraryId,
+        /// Unique `(normalized_title, season_number, original_title)` triples.
+        entries: Vec<(String, i64, String)>,
+        /// Typed reply: the `(normalized_title, season_number) → SeasonId` map.
+        reply: oneshot::Sender<Result<ScaffoldMap, WriteError>>,
     },
 
     // ── Generic single-table commands (for repo migration) ────────────────
@@ -354,6 +377,25 @@ impl SqlValue {
 // WriteActor
 // ---------------------------------------------------------------------------
 
+/// Typed reply payload of `ScaffoldTvHierarchy`: a
+/// `(normalized_title, season_number) → SeasonId` map.
+type ScaffoldMap = std::collections::HashMap<(String, i64), SeasonId>;
+
+/// Result of a single `WriteCommand` execution: either a row-count (the
+/// common case) or a typed `ScaffoldTvHierarchy` map.
+enum CommandOutcome {
+    Rows(u64),
+    Scaffold(ScaffoldMap),
+}
+
+/// Type-erased reply channel for a `WriteCommand`. Commands that return a
+/// typed value (currently only `ScaffoldTvHierarchy`) carry a different reply
+/// payload than the common `Result<u64, WriteError>`.
+enum ReplyChannel {
+    Rows(oneshot::Sender<Result<u64, WriteError>>),
+    Scaffold(oneshot::Sender<Result<ScaffoldMap, WriteError>>),
+}
+
 /// The single-writer actor.
 pub struct WriteActor {
     high_prio: mpsc::UnboundedReceiver<WriteCommand>,
@@ -457,7 +499,7 @@ impl WriteActor {
                     .await
                     .map_err(WriteError::Connection)?;
 
-                let mut outcomes: Vec<Result<u64, WriteError>> =
+                let mut outcomes: Vec<Result<CommandOutcome, WriteError>> =
                     Vec::with_capacity(batch_ref.len());
 
                 for (i, cmd) in batch_ref.iter().enumerate() {
@@ -517,7 +559,8 @@ impl WriteActor {
             Ok(Ok(outcomes)) => {
                 for (cmd, r) in batch.into_iter().zip(outcomes) {
                     match r {
-                        Ok(rows) => Self::reply_ok(cmd, rows),
+                        Ok(CommandOutcome::Rows(rows)) => Self::reply_ok(cmd, rows),
+                        Ok(CommandOutcome::Scaffold(map)) => Self::reply_scaffold_ok(cmd, map),
                         Err(e) => Self::reply_err(cmd, e),
                     }
                 }
@@ -544,8 +587,8 @@ impl WriteActor {
     }
 
     /// Execute a single command against the actor's connection.
-    /// Returns rows affected.
-    async fn execute_one(&mut self, cmd: &WriteCommand) -> Result<u64, WriteError> {
+    /// Returns either a row-count or a typed `ScaffoldTvHierarchy` map.
+    async fn execute_one(&mut self, cmd: &WriteCommand) -> Result<CommandOutcome, WriteError> {
         match cmd {
             WriteCommand::EnrichItem {
                 item_id,
@@ -565,27 +608,31 @@ impl WriteActor {
                     *needs_review,
                 )
                 .await
-                .map(|()| 1),
+                .map(|()| CommandOutcome::Rows(1)),
             WriteCommand::EnrichShow {
                 show_id, metadata, ..
             } => self
                 .execute_enrich_show(show_id.clone(), metadata)
                 .await
-                .map(|()| 1),
+                .map(|()| CommandOutcome::Rows(1)),
             WriteCommand::ProbeItem {
                 item_id, probed, ..
             } => self
                 .execute_probe_item(item_id.clone(), probed)
                 .await
-                .map(|()| 1),
-            WriteCommand::InsertBatch { items, .. } => self.execute_insert_batch(items).await,
+                .map(|()| CommandOutcome::Rows(1)),
+            WriteCommand::InsertBatch { items, .. } => self
+                .execute_insert_batch(items)
+                .await
+                .map(CommandOutcome::Rows),
             WriteCommand::UpdateSizeMtimeBatch { updates, .. } => self
                 .execute_update_size_mtime_batch(updates)
                 .await
-                .map(|()| 1),
-            WriteCommand::ClearMissingBatch { item_ids, .. } => {
-                self.execute_clear_missing_batch(item_ids).await.map(|()| 1)
-            }
+                .map(|()| CommandOutcome::Rows(1)),
+            WriteCommand::ClearMissingBatch { item_ids, .. } => self
+                .execute_clear_missing_batch(item_ids)
+                .await
+                .map(|()| CommandOutcome::Rows(1)),
             WriteCommand::MarkMissingBatch {
                 item_ids,
                 missing_since,
@@ -593,22 +640,36 @@ impl WriteActor {
             } => self
                 .execute_mark_missing_batch(item_ids, *missing_since)
                 .await
-                .map(|()| 1),
-            WriteCommand::ActivatePinOverride { token, .. } => {
-                self.execute_activate_pin_override(token.as_str()).await
-            }
-            WriteCommand::DeleteExpiredSessions { .. } => {
-                self.execute_delete_expired_sessions().await
-            }
-            WriteCommand::DeleteLibrary { library_id, .. } => {
-                self.execute_delete_library(library_id).await.map(|()| 1)
-            }
+                .map(|()| CommandOutcome::Rows(1)),
+            WriteCommand::ActivatePinOverride { token, .. } => self
+                .execute_activate_pin_override(token.as_str())
+                .await
+                .map(CommandOutcome::Rows),
+            WriteCommand::DeleteExpiredSessions { .. } => self
+                .execute_delete_expired_sessions()
+                .await
+                .map(CommandOutcome::Rows),
+            WriteCommand::DeleteLibrary { library_id, .. } => self
+                .execute_delete_library(library_id)
+                .await
+                .map(|()| CommandOutcome::Rows(1)),
+            WriteCommand::ScaffoldTvHierarchy {
+                library_id,
+                entries,
+                ..
+            } => self
+                .execute_scaffold_tv_hierarchy(library_id, entries)
+                .await
+                .map(CommandOutcome::Scaffold),
             WriteCommand::GenericInsert {
                 table,
                 columns,
                 values,
                 ..
-            } => self.execute_generic_insert(*table, columns, values).await,
+            } => self
+                .execute_generic_insert(*table, columns, values)
+                .await
+                .map(CommandOutcome::Rows),
             WriteCommand::GenericUpdate {
                 table,
                 set_columns,
@@ -616,8 +677,8 @@ impl WriteActor {
                 filter_columns,
                 filter_values,
                 ..
-            } => {
-                self.execute_generic_update(
+            } => self
+                .execute_generic_update(
                     *table,
                     set_columns,
                     set_values,
@@ -625,16 +686,16 @@ impl WriteActor {
                     filter_values,
                 )
                 .await
-            }
+                .map(CommandOutcome::Rows),
             WriteCommand::GenericDelete {
                 table,
                 filter_columns,
                 filter_values,
                 ..
-            } => {
-                self.execute_generic_delete(*table, filter_columns, filter_values)
-                    .await
-            }
+            } => self
+                .execute_generic_delete(*table, filter_columns, filter_values)
+                .await
+                .map(CommandOutcome::Rows),
             WriteCommand::GenericUpsert {
                 table,
                 columns,
@@ -642,16 +703,10 @@ impl WriteActor {
                 conflict_columns,
                 update_columns,
                 ..
-            } => {
-                self.execute_generic_upsert(
-                    *table,
-                    columns,
-                    values,
-                    conflict_columns,
-                    update_columns,
-                )
+            } => self
+                .execute_generic_upsert(*table, columns, values, conflict_columns, update_columns)
                 .await
-            }
+                .map(CommandOutcome::Rows),
             #[cfg(any(test, feature = "test-utils"))]
             WriteCommand::TestPanic { .. } => {
                 panic!("intentional test panic in WriteActor");
@@ -964,6 +1019,81 @@ impl WriteActor {
                 .await?;
         }
         Ok(())
+    }
+
+    /// Scaffold `tv_shows` and `tv_seasons` from parsed TV filenames (scan
+    /// phase 1.5), returning a `(normalized_title, season_number) → SeasonId`
+    /// map so the scanner can stamp `season_id` onto new media items. This is
+    /// a find-or-insert across two tables that must be atomic (D3), hence a
+    /// dedicated command rather than generic commands.
+    async fn execute_scaffold_tv_hierarchy(
+        &mut self,
+        library_id: &LibraryId,
+        entries: &[(String, i64, String)],
+    ) -> Result<ScaffoldMap, WriteError> {
+        let mut map: ScaffoldMap = std::collections::HashMap::new();
+        let mut created_shows: std::collections::HashMap<String, ShowId> =
+            std::collections::HashMap::new();
+        let now = crate::util::now_secs()
+            .map_err(|e| WriteError::Repository(ModelError::DatabaseError(e.to_string())))?;
+
+        for (normalized_title, season_num, original_title) in entries {
+            let show_id = if let Some(id) = created_shows.get(normalized_title) {
+                id.clone()
+            } else if let Some(existing) = tv_show::find_by_title_and_library(
+                &mut self.conn,
+                normalized_title,
+                library_id.clone(),
+            )
+            .await?
+            {
+                let id = existing.id;
+                created_shows.insert(normalized_title.clone(), id.clone());
+                id
+            } else {
+                let show = tv_show::insert(
+                    &mut self.conn,
+                    &NewTvShow {
+                        library_id: library_id.clone(),
+                        title: original_title.clone(),
+                        provider_id: None,
+                        provider: None,
+                        created_at: now,
+                        updated_at: now,
+                    },
+                )
+                .await?;
+                let id = show.id;
+                created_shows.insert(normalized_title.clone(), id.clone());
+                id
+            };
+
+            let sid = if let Some(s) = tv_season::find_by_show_id_and_season_number(
+                &mut self.conn,
+                show_id.clone(),
+                *season_num,
+            )
+            .await?
+            {
+                s.id
+            } else {
+                let season = tv_season::insert(
+                    &mut self.conn,
+                    &NewTvSeason {
+                        show_id,
+                        season_number: *season_num,
+                        provider_id: None,
+                        created_at: now,
+                        updated_at: now,
+                    },
+                )
+                .await?;
+                season.id
+            };
+            map.insert((normalized_title.clone(), *season_num), sid);
+        }
+
+        Ok(map)
     }
 
     // ── Generic single-table commands ─────────────────────────────────────
@@ -1305,7 +1435,10 @@ impl WriteActor {
         item_id: ItemId,
         genres: &[ProviderGenre],
     ) -> Result<(), WriteError> {
-        genre::clear_genres_for_item(&mut self.conn, item_id.clone()).await?;
+        sqlx::query("DELETE FROM media_item_genres WHERE media_item_id = ?1")
+            .bind(item_id.clone())
+            .execute(&mut self.conn)
+            .await?;
 
         if genres.is_empty() {
             return Ok(());
@@ -1349,7 +1482,10 @@ impl WriteActor {
         item_id: ItemId,
         cast: &[ProviderCastMember],
     ) -> Result<(), WriteError> {
-        person::clear_cast_for_item(&mut self.conn, item_id.clone()).await?;
+        sqlx::query("DELETE FROM media_item_cast WHERE media_item_id = ?1")
+            .bind(item_id.clone())
+            .execute(&mut self.conn)
+            .await?;
 
         if cast.is_empty() {
             return Ok(());
@@ -1398,7 +1534,10 @@ impl WriteActor {
         item_id: ItemId,
         crew: &[ProviderCrewMember],
     ) -> Result<(), WriteError> {
-        person::clear_crew_for_item(&mut self.conn, item_id.clone()).await?;
+        sqlx::query("DELETE FROM media_item_crew WHERE media_item_id = ?1")
+            .bind(item_id.clone())
+            .execute(&mut self.conn)
+            .await?;
 
         if crew.is_empty() {
             return Ok(());
@@ -1444,19 +1583,50 @@ impl WriteActor {
     // ── Reply helpers ──────────────────────────────────────────────────────
 
     fn reply_ok(cmd: WriteCommand, rows: u64) {
-        let _ = Self::extract_reply(cmd).send(Ok(rows));
+        match Self::extract_reply(cmd) {
+            ReplyChannel::Rows(tx) => {
+                let _ = tx.send(Ok(rows));
+            }
+            ReplyChannel::Scaffold(_) => {
+                unreachable!("ScaffoldTvHierarchy uses reply_scaffold_ok")
+            }
+        }
+    }
+
+    fn reply_scaffold_ok(cmd: WriteCommand, map: ScaffoldMap) {
+        match Self::extract_reply(cmd) {
+            ReplyChannel::Scaffold(tx) => {
+                let _ = tx.send(Ok(map));
+            }
+            ReplyChannel::Rows(_) => unreachable!("rows command uses reply_ok"),
+        }
     }
 
     fn reply_err(cmd: WriteCommand, err: WriteError) {
-        let _ = Self::extract_reply(cmd).send(Err(err));
+        match Self::extract_reply(cmd) {
+            ReplyChannel::Rows(tx) => {
+                let _ = tx.send(Err(err));
+            }
+            ReplyChannel::Scaffold(tx) => {
+                let _ = tx.send(Err(err));
+            }
+        }
     }
 
     fn reply_panicked(cmd: WriteCommand) {
-        let _ = Self::extract_reply(cmd).send(Err(WriteError::ActorPanicked));
+        match Self::extract_reply(cmd) {
+            ReplyChannel::Rows(tx) => {
+                let _ = tx.send(Err(WriteError::ActorPanicked));
+            }
+            ReplyChannel::Scaffold(tx) => {
+                let _ = tx.send(Err(WriteError::ActorPanicked));
+            }
+        }
     }
 
-    fn extract_reply(cmd: WriteCommand) -> oneshot::Sender<Result<u64, WriteError>> {
+    fn extract_reply(cmd: WriteCommand) -> ReplyChannel {
         match cmd {
+            WriteCommand::ScaffoldTvHierarchy { reply, .. } => ReplyChannel::Scaffold(reply),
             WriteCommand::EnrichItem { reply, .. }
             | WriteCommand::EnrichShow { reply, .. }
             | WriteCommand::ProbeItem { reply, .. }
@@ -1470,9 +1640,9 @@ impl WriteActor {
             | WriteCommand::GenericInsert { reply, .. }
             | WriteCommand::GenericUpdate { reply, .. }
             | WriteCommand::GenericDelete { reply, .. }
-            | WriteCommand::GenericUpsert { reply, .. } => reply,
+            | WriteCommand::GenericUpsert { reply, .. } => ReplyChannel::Rows(reply),
             #[cfg(any(test, feature = "test-utils"))]
-            WriteCommand::TestPanic { reply, .. } => reply,
+            WriteCommand::TestPanic { reply, .. } => ReplyChannel::Rows(reply),
         }
     }
 }

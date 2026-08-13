@@ -118,12 +118,12 @@ async fn find_by_artist_id_returns_empty_when_none() {
 
 #[tokio::test]
 async fn delete_album_succeeds_when_no_media_items() {
-    let pool = test_support::test_pool().await;
+    let db = test_support::test_db().await;
     let t = now();
-    let artist_id = seed_artist(&pool).await;
+    let artist_id = seed_artist(&db.pool).await;
 
     let album = insert_via_pool(
-        &pool,
+        &db.pool,
         &NewAlbum::builder()
             .artist_id(artist_id)
             .title("The Bends")
@@ -137,11 +137,11 @@ async fn delete_album_succeeds_when_no_media_items() {
     .await
     .expect("insert album");
 
-    delete(&pool, album.id.clone())
+    delete(&db.handle, album.id.clone())
         .await
         .expect("delete should succeed");
 
-    let err = find_by_id(&pool, album.id)
+    let err = find_by_id(&db.pool, album.id)
         .await
         .expect_err("should be gone");
     assert!(matches!(&err, ModelError::AlbumNotFound(_)));
@@ -149,8 +149,8 @@ async fn delete_album_succeeds_when_no_media_items() {
 
 #[tokio::test]
 async fn delete_nonexistent_album_is_noop() {
-    let pool = test_support::test_pool().await;
-    delete(&pool, AlbumId::new())
+    let db = test_support::test_db().await;
+    delete(&db.handle, AlbumId::new())
         .await
         .expect("delete of missing id should be Ok");
 }
@@ -201,7 +201,7 @@ async fn delete_album_with_linked_media_items_fails() {
     .expect("insert media item");
 
     // Attempt to delete the album — should fail with FK constraint.
-    let err = delete(&pool, album.id.clone())
+    let err = delete(&db.handle, album.id.clone())
         .await
         .expect_err("delete should fail");
 

@@ -1,6 +1,7 @@
 use super::model::{Album, NewAlbum};
 use crate::domain::{AlbumId, ArtistId};
 use crate::models::error::ModelError;
+use crate::write_actor::{SqlValue, TableName, WriteActorHandle};
 use sqlx::SqlitePool;
 
 // ---------------------------------------------------------------------------
@@ -116,13 +117,15 @@ pub async fn find_by_artist_id_and_title(
 ///
 /// Returns `DatabaseError` if a foreign key constraint is triggered
 /// (e.g. the album still has linked media_items — `ON DELETE RESTRICT`).
-pub async fn delete(pool: &SqlitePool, id: AlbumId) -> Result<(), ModelError> {
-    sqlx::query("DELETE FROM albums WHERE id = ?1")
-        .bind(id)
-        .execute(pool)
+pub async fn delete(write_actor: &WriteActorHandle, id: AlbumId) -> Result<(), ModelError> {
+    write_actor
+        .delete(
+            TableName::Albums,
+            vec!["id"],
+            vec![SqlValue::text(id.to_string())],
+        )
         .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
-
     Ok(())
 }
 

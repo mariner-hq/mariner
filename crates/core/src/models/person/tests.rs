@@ -137,19 +137,19 @@ async fn find_by_name_returns_none_when_not_found() {
 
 #[tokio::test]
 async fn delete_person_succeeds() {
-    let pool = test_pool().await;
+    let db = test_support::test_db().await;
 
-    let person = test_support::seed_person(&pool, "Temp Person").await;
+    let person = test_support::seed_person(&db.pool, "Temp Person").await;
 
-    delete(&pool, person.id.clone()).await.expect("delete");
-    let result = find_by_id(&pool, person.id).await;
+    delete(&db.handle, person.id.clone()).await.expect("delete");
+    let result = find_by_id(&db.pool, person.id).await;
     assert!(result.is_err());
 }
 
 #[tokio::test]
 async fn delete_nonexistent_person_is_noop() {
-    let pool = test_pool().await;
-    delete(&pool, PersonId::new())
+    let db = test_support::test_db().await;
+    delete(&db.handle, PersonId::new())
         .await
         .expect("delete nonexistent");
 }
@@ -831,7 +831,7 @@ async fn deleting_person_cascades_cast_and_crew_credits() {
     .await
     .expect("crew");
 
-    delete(&pool, person.id).await.expect("delete person");
+    delete(&db.handle, person.id).await.expect("delete person");
 
     // Item should still exist.
     let found_item = media_item::find_by_id(&pool, item.id.clone()).await;

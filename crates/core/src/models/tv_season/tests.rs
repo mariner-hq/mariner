@@ -229,7 +229,7 @@ async fn delete_season_succeeds_when_no_media_items() {
     .await
     .expect("insert season");
 
-    delete(&pool, season.id.clone())
+    delete(&db.handle, season.id.clone())
         .await
         .expect("delete should succeed");
 
@@ -241,8 +241,8 @@ async fn delete_season_succeeds_when_no_media_items() {
 
 #[tokio::test]
 async fn delete_nonexistent_season_is_noop() {
-    let pool = test_support::test_pool().await;
-    delete(&pool, SeasonId::new())
+    let db = test_support::test_db().await;
+    delete(&db.handle, SeasonId::new())
         .await
         .expect("delete of missing id should be Ok");
 }
@@ -295,7 +295,7 @@ async fn delete_season_with_linked_media_items_fails() {
     .expect("insert media item");
 
     // Attempt to delete the season — should fail with FK constraint.
-    let err = delete(&pool, season.id.clone())
+    let err = delete(&db.handle, season.id.clone())
         .await
         .expect_err("delete should fail");
 

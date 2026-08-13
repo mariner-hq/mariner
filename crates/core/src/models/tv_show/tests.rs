@@ -139,7 +139,7 @@ async fn delete_show_succeeds_when_no_seasons() {
     .await
     .expect("insert show");
 
-    delete(&pool, show.id.clone())
+    delete(&db.handle, show.id.clone())
         .await
         .expect("delete should succeed");
 
@@ -151,8 +151,8 @@ async fn delete_show_succeeds_when_no_seasons() {
 
 #[tokio::test]
 async fn delete_nonexistent_show_is_noop() {
-    let pool = test_support::test_pool().await;
-    delete(&pool, ShowId::new())
+    let db = test_support::test_db().await;
+    delete(&db.handle, ShowId::new())
         .await
         .expect("delete of missing id should be Ok");
 }
@@ -193,7 +193,7 @@ async fn delete_show_with_seasons_fails() {
     .expect("insert season");
 
     // Attempt to delete the show — should fail with FK constraint.
-    let err = delete(&pool, show.id.clone())
+    let err = delete(&db.handle, show.id.clone())
         .await
         .expect_err("delete should fail");
 
@@ -208,7 +208,7 @@ async fn delete_show_with_seasons_fails() {
     assert_eq!(found.title, "The Office");
 
     // Clean up season for test isolation.
-    crate::models::tv_season::delete(&pool, season.id)
+    crate::models::tv_season::delete(&db.handle, season.id)
         .await
         .expect("cleanup season");
 }

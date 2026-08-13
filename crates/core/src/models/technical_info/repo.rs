@@ -1,5 +1,5 @@
 use super::model::{MediaAudioTrack, MediaSubtitleTrack, MediaTechnicalInfo};
-use crate::domain::{ItemId, MediaAudioTrackId, MediaSubtitleTrackId, MediaTechnicalInfoId};
+use crate::domain::ItemId;
 use crate::models::error::ModelError;
 use crate::probe::ProbedTechnicalInfo;
 use sqlx::SqlitePool;
@@ -20,105 +20,29 @@ use sqlx::SqlitePool;
 /// fixture in tests).
 pub async fn store_probe_result(
     pool: &SqlitePool,
+    write_actor: &crate::write_actor::WriteActorHandle,
     media_item_id: ItemId,
     probed: &ProbedTechnicalInfo,
 ) -> Result<MediaTechnicalInfo, ModelError> {
-    let now = crate::util::now_secs()?;
+    let library_id =
+        crate::models::media_item::find_library_id(pool, media_item_id.clone()).await?;
 
-    let mut tx = pool
-        .begin()
-        .await
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    write_actor
+        .send_low(crate::write_actor::WriteCommand::ProbeItem {
+            item_id: media_item_id.clone(),
+            library_id,
+            probed: Box::new(probed.clone()),
+            reply: tx,
+        })
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    rx.await
+        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
 
-    let id = MediaTechnicalInfoId::new();
-    let info = sqlx::query_as::<_, MediaTechnicalInfo>(
-        "INSERT INTO media_technical_info \
-             (id, media_item_id, container, video_codec, audio_codec, \
-              resolution_width, resolution_height, duration_seconds, \
-              created_at, updated_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10) \
-             ON CONFLICT(media_item_id) DO UPDATE SET \
-             container = excluded.container, \
-             video_codec = excluded.video_codec, \
-             audio_codec = excluded.audio_codec, \
-             resolution_width = excluded.resolution_width, \
-             resolution_height = excluded.resolution_height, \
-             duration_seconds = excluded.duration_seconds, \
-             updated_at = excluded.updated_at \
-             RETURNING id, media_item_id, container, video_codec, audio_codec, \
-                       resolution_width, resolution_height, duration_seconds, \
-                       created_at, updated_at",
-    )
-    .bind(id)
-    .bind(&media_item_id)
-    .bind(&probed.container)
-    .bind(&probed.video_codec)
-    .bind(&probed.audio_codec)
-    .bind(probed.resolution_width)
-    .bind(probed.resolution_height)
-    .bind(probed.duration_seconds)
-    .bind(now)
-    .bind(now)
-    .fetch_one(&mut *tx)
-    .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
-
-    // Replace track rows: stale tracks from a previous probe of the same file
-    // are removed before the fresh ones are inserted. The summary row's
-    // upsert keeps its created_at; track rows carry no identity beyond the
-    // probe itself, so delete-and-reinsert loses nothing.
-    sqlx::query("DELETE FROM media_audio_tracks WHERE media_item_id = ?1")
-        .bind(&media_item_id)
-        .execute(&mut *tx)
-        .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
-
-    for track in &probed.audio_tracks {
-        sqlx::query(
-            "INSERT INTO media_audio_tracks \
-                 (id, media_item_id, track_index, codec, language, channels, created_at) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-        )
-        .bind(MediaAudioTrackId::new())
-        .bind(&media_item_id)
-        .bind(track.track_index)
-        .bind(&track.codec)
-        .bind(&track.language)
-        .bind(track.channels)
-        .bind(now)
-        .execute(&mut *tx)
-        .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
-    }
-
-    sqlx::query("DELETE FROM media_subtitle_tracks WHERE media_item_id = ?1")
-        .bind(&media_item_id)
-        .execute(&mut *tx)
-        .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
-
-    for track in &probed.subtitle_tracks {
-        sqlx::query(
-            "INSERT INTO media_subtitle_tracks \
-                 (id, media_item_id, track_index, codec, language, created_at) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-        )
-        .bind(MediaSubtitleTrackId::new())
-        .bind(&media_item_id)
-        .bind(track.track_index)
-        .bind(&track.codec)
-        .bind(&track.language)
-        .bind(now)
-        .execute(&mut *tx)
-        .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
-    }
-
-    tx.commit()
-        .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
-
-    Ok(info)
+    find_optional_by_media_item_id(pool, media_item_id.clone())
+        .await?
+        .ok_or_else(|| ModelError::MediaItemNotFound(media_item_id.to_string()))
 }
 
 /// Find the summary technical row for a media item, if one has been probed.

@@ -409,11 +409,9 @@ mod tests {
         let item = seed_movie_item(&db.handle, "/media/movies/gone.mp4", 512).await;
 
         // Manually mark the item as missing.
-        sqlx::query("UPDATE media_items SET missing_since = 1 WHERE id = ?1")
-            .bind(item.id.clone())
-            .execute(&pool)
+        crate::models::media_item::mark_missing(&db.pool, &db.handle, item.id.clone(), 1)
             .await
-            .expect("update missing_since");
+            .expect("mark missing");
 
         let service = StreamService::new(pool);
         let err = service
@@ -788,9 +786,14 @@ mod tests {
             }],
             subtitle_tracks: vec![],
         };
-        crate::models::technical_info::store_probe_result(&pool, item.id.clone(), &probed)
-            .await
-            .expect("store probe result");
+        crate::models::technical_info::store_probe_result(
+            &pool,
+            &db.handle,
+            item.id.clone(),
+            &probed,
+        )
+        .await
+        .expect("store probe result");
 
         let info = service
             .technical_info(item.id)
