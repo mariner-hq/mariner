@@ -1,4 +1,4 @@
-//! Show service — TV show/season browsing (MAR-017, ADR-022/027).
+//! Show service — TV show/season browsing.
 //!
 //! One business capability: the show-centric browse path (shows → seasons →
 //! episodes). Episodes are ordinary `media_items` with `season_id` set; this
@@ -14,6 +14,7 @@ use crate::models::tv_show::{self, TvShow};
 use crate::parental::ContentRestriction;
 use crate::services::browse::{enrich_items, PaginatedItemsResult};
 use crate::services::ServiceError;
+use crate::write_actor::WriteActorHandle;
 use sqlx::SqlitePool;
 
 /// A TV show paired with its episode count.
@@ -36,16 +37,32 @@ pub struct ShowDetail {
     pub episode_count: i64,
 }
 
-/// Show capability: show/season listings and episode browsing (ADR-027).
+/// Show capability: show/season listings and episode browsing.
 #[derive(Clone)]
 pub struct ShowService {
     pool: SqlitePool,
+    write_actor: Option<WriteActorHandle>,
 }
 
 impl ShowService {
     /// Create a show service backed by the given pool.
     pub fn new(pool: SqlitePool) -> Self {
-        Self { pool }
+        Self {
+            pool,
+            write_actor: None,
+        }
+    }
+
+    /// Attach the handle. Called from main.rs after AppState construction.
+    pub fn with_write_actor(mut self, handle: WriteActorHandle) -> Self {
+        self.write_actor = Some(handle);
+        self
+    }
+
+    fn wa(&self) -> Result<&WriteActorHandle, ServiceError> {
+        self.write_actor
+            .as_ref()
+            .ok_or(ServiceError::WriteActorNotConfigured)
     }
 
     /// List shows — optionally filtered to one library — ordered by title,
@@ -100,8 +117,8 @@ impl ShowService {
     /// count.
     ///
     /// Returns `ModelError::TvShowNotFound` for a nonexistent show.
-    /// `restriction` (MAR-034) makes the episode count reflect the items the
-    /// user can actually see.
+    /// `restriction` makes the episode count reflect the items the user can
+    /// actually see.
     pub async fn get_show(
         &self,
         id: ShowId,
@@ -128,7 +145,7 @@ impl ShowService {
 
     /// List every episode of a show (across all seasons), paginated and fully
     /// enriched, ordered by season number then episode number. `restriction`
-    /// (MAR-034) excludes restricted items at the query layer.
+    /// excludes restricted items at the query layer.
     pub async fn list_show_items(
         &self,
         show_id: ShowId,
@@ -148,7 +165,7 @@ impl ShowService {
             restriction,
         )
         .await?;
-        let items = enrich_items(&self.pool, items).await?;
+        let items = enrich_items(&self.pool, self.wa()?, items).await?;
         Ok(PaginatedItemsResult {
             items,
             total,
@@ -158,8 +175,8 @@ impl ShowService {
     }
 
     /// List a season's episodes, paginated and fully enriched, ordered by
-    /// episode number. `restriction` (MAR-034) excludes restricted items at
-    /// the query layer.
+    /// episode number. `restriction` excludes restricted items at the query
+    /// layer.
     pub async fn list_season_items(
         &self,
         season_id: SeasonId,
@@ -180,7 +197,7 @@ impl ShowService {
             restriction,
         )
         .await?;
-        let items = enrich_items(&self.pool, items).await?;
+        let items = enrich_items(&self.pool, self.wa()?, items).await?;
         Ok(PaginatedItemsResult {
             items,
             total,

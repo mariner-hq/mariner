@@ -1,9 +1,9 @@
-//! Smart playlist model and repository (MAR-026).
+//! Smart playlist model and repository.
 //!
 //! A smart playlist is a saved query: a flat AND-combined list of
 //! `{field, operator, value}` rules evaluated at read time against the
-//! current DB state — never materialized. ADR-023 structure: types only in
-//! [`model`], repository in [`repo`].
+//! current DB state — never materialized. Types live in [`model`], the
+//! repository in [`repo`].
 
 mod model;
 mod repo;

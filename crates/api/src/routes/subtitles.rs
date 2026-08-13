@@ -1,4 +1,4 @@
-//! Subtitle endpoints (MAR-030) — discover and serve subtitle tracks as
+//! Subtitle endpoints — discover and serve subtitle tracks as
 //! WebVTT for HTML5 `<track>` elements.
 //!
 //! - `GET /api/v1/items/{id}/subtitles` — list every discoverable track
@@ -125,10 +125,6 @@ pub async fn serve_subtitle(
         .map_err(|e| ApiError::Internal(format!("failed to build subtitle response: {e}")))
 }
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -140,7 +136,7 @@ mod tests {
     use mariner_core::models::media_item::{self, NewMediaItem};
     use mariner_core::services::SubtitleService;
     use mariner_core::subtitles::{ProbedSubtitleStream, RecordingSubtitleRunner};
-    use mariner_core::test_support::{now_secs, test_pool};
+    use mariner_core::test_support::{now_secs, test_db};
     use std::sync::Arc;
     use tower::util::ServiceExt;
 
@@ -155,15 +151,25 @@ mod tests {
         }]
     }
 
-    async fn test_app() -> (axum::Router, ItemId, String, tempfile::TempDir) {
-        let pool = test_pool().await;
+    async fn test_app() -> (
+        axum::Router,
+        ItemId,
+        String,
+        tempfile::TempDir,
+        mariner_core::test_support::TestDb,
+    ) {
+        let db = test_db().await;
         let cache = tempfile::tempdir().expect("tempdir");
         let media_dir = tempfile::tempdir().expect("tempdir");
         let t = now_secs();
 
-        let lib =
-            mariner_core::test_support::seed_library(&pool, "subs-lib", LibraryType::Movie, "")
-                .await;
+        let lib = mariner_core::test_support::seed_library(
+            &db.handle,
+            "subs-lib",
+            LibraryType::Movie,
+            "",
+        )
+        .await;
 
         // Dummy media file so sidecar discovery can scan its directory.
         let media_path = media_dir.path().join("Movie.mkv");
@@ -173,7 +179,7 @@ mod tests {
             .expect("write vtt");
 
         let item = media_item::insert(
-            &pool,
+            &db.handle,
             &NewMediaItem::builder()
                 .library_id(lib.id)
                 .path(media_path.to_string_lossy().to_string())
@@ -192,13 +198,16 @@ mod tests {
         .expect("insert item");
 
         let subtitle_service = SubtitleService::with_runner_and_cache_dir(
-            pool.clone(),
+            db.pool.clone(),
             Arc::new(RecordingSubtitleRunner::with_embedded(
                 canned_embedded_streams(),
             )),
             cache.path().to_path_buf(),
-        );
-        let state = crate::AppState::new(pool, None).with_subtitles(subtitle_service);
+        )
+        .with_write_actor(db.handle.clone());
+        let state = crate::AppState::new(db.pool.clone(), None)
+            .with_write_actor_all(&db.handle)
+            .with_subtitles(subtitle_service);
         let user = state
             .user_service
             .register_first_admin("admin", "password", None)
@@ -211,7 +220,7 @@ mod tests {
             .expect("create session");
         let app = crate::create_router(state, Vec::new());
 
-        (app, item.id, token, media_dir)
+        (app, item.id, token, media_dir, db)
     }
 
     async fn body_bytes(response: axum::response::Response) -> bytes::Bytes {
@@ -220,7 +229,7 @@ mod tests {
 
     #[tokio::test]
     async fn list_returns_discovered_embedded_and_sidecar_tracks() {
-        let (app, item_id, token, _dir) = test_app().await;
+        let (app, item_id, token, _dir, _db) = test_app().await;
         let response = app
             .oneshot(
                 Request::builder()
@@ -267,14 +276,18 @@ mod tests {
 
     #[tokio::test]
     async fn list_returns_empty_list_for_item_without_tracks() {
-        let pool = test_pool().await;
+        let db = test_db().await;
         let cache = tempfile::tempdir().expect("tempdir");
         let t = now_secs();
-        let lib =
-            mariner_core::test_support::seed_library(&pool, "no-subs-lib", LibraryType::Movie, "")
-                .await;
+        let lib = mariner_core::test_support::seed_library(
+            &db.handle,
+            "no-subs-lib",
+            LibraryType::Movie,
+            "",
+        )
+        .await;
         let item = media_item::insert(
-            &pool,
+            &db.handle,
             &NewMediaItem::builder()
                 .library_id(lib.id)
                 .path("/movies/empty.mp4".to_owned())
@@ -293,13 +306,16 @@ mod tests {
         .expect("insert item");
 
         let service = SubtitleService::with_runner_and_cache_dir(
-            pool.clone(),
+            db.pool.clone(),
             Arc::new(RecordingSubtitleRunner::with_embedded(
                 canned_embedded_streams(),
             )),
             cache.path().to_path_buf(),
-        );
-        let state = crate::AppState::new(pool, None).with_subtitles(service);
+        )
+        .with_write_actor(db.handle.clone());
+        let state = crate::AppState::new(db.pool.clone(), None)
+            .with_write_actor_all(&db.handle)
+            .with_subtitles(service);
         let user = state
             .user_service
             .register_first_admin("admin", "password", None)
@@ -333,16 +349,19 @@ mod tests {
 
     #[tokio::test]
     async fn list_returns_404_for_missing_item() {
-        let pool = test_pool().await;
+        let db = test_db().await;
         let cache = tempfile::tempdir().expect("tempdir");
         let service = SubtitleService::with_runner_and_cache_dir(
-            pool.clone(),
+            db.pool.clone(),
             Arc::new(RecordingSubtitleRunner::with_embedded(
                 canned_embedded_streams(),
             )),
             cache.path().to_path_buf(),
-        );
-        let state = crate::AppState::new(pool, None).with_subtitles(service);
+        )
+        .with_write_actor(db.handle.clone());
+        let state = crate::AppState::new(db.pool.clone(), None)
+            .with_write_actor_all(&db.handle)
+            .with_subtitles(service);
         let user = state
             .user_service
             .register_first_admin("admin", "password", None)
@@ -370,7 +389,7 @@ mod tests {
 
     #[tokio::test]
     async fn serve_sidecar_vtt_returns_webvtt_bytes() {
-        let (app, item_id, token, _dir) = test_app().await;
+        let (app, item_id, token, _dir, _db) = test_app().await;
         let tracks = list_tracks(&app, &item_id, &token).await;
         let vtt = tracks
             .iter()
@@ -408,7 +427,7 @@ mod tests {
 
     #[tokio::test]
     async fn serve_sidecar_srt_converts_to_webvtt() {
-        let (app, item_id, token, _dir) = test_app().await;
+        let (app, item_id, token, _dir, _db) = test_app().await;
         let tracks = list_tracks(&app, &item_id, &token).await;
         // The .en.srt sidecar (language en) — must be converted on serve.
         let srt = tracks
@@ -444,7 +463,7 @@ mod tests {
 
     #[tokio::test]
     async fn serve_embedded_track_extracts_and_converts() {
-        let (app, item_id, token, _dir) = test_app().await;
+        let (app, item_id, token, _dir, _db) = test_app().await;
         let tracks = list_tracks(&app, &item_id, &token).await;
         let embedded = tracks
             .iter()
@@ -481,7 +500,7 @@ mod tests {
 
     #[tokio::test]
     async fn serve_returns_404_for_unknown_track() {
-        let (app, item_id, token, _dir) = test_app().await;
+        let (app, item_id, token, _dir, _db) = test_app().await;
         let response = app
             .oneshot(
                 Request::builder()

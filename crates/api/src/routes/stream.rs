@@ -1,13 +1,13 @@
-//! Direct-play and transcode streaming endpoints (MAR-027, MAR-028).
+//! Direct-play and transcode streaming endpoints.
 //!
 //! `GET /api/v1/items/:id/stream` serves media file bytes with full HTTP
 //! `Range` (RFC 7233) support for direct play, plus optional software
 //! transcoding when the client sends a target profile the source can't
 //! satisfy directly.
 //!
-//! # Query parameters (MAR-028)
+//! # Query parameters
 //!
-//! All optional. When absent, the handler direct-plays (MAR-027 behavior).
+//! All optional. When absent, the handler direct-plays.
 //! When present, they activate the capability-decision layer:
 //!
 //! - `container` — target container, e.g. "mp4"
@@ -45,7 +45,7 @@ pub fn router() -> Router<crate::AppState> {
     )
 }
 
-/// Optional transcode profile from query parameters (MAR-028).
+/// Optional transcode profile from query parameters.
 #[derive(Debug, Deserialize, Default)]
 pub struct TranscodeQuery {
     container: Option<String>,
@@ -71,7 +71,7 @@ impl TranscodeQuery {
 ///
 /// Supports HTTP `Range` (RFC 7233) for direct play. Optional query
 /// parameters (`container`, `video_codec`, `audio_codec`) trigger the
-/// capability-decision layer (MAR-028).
+/// capability-decision layer.
 #[utoipa::path(
     get,
     path = "/api/v1/items/{id}/stream",
@@ -112,12 +112,11 @@ pub async fn stream_item(
         auth.pin_override_active,
     );
 
-    // 1. Resolve item metadata + content-type (DB only, no FS I/O).
     let meta: StreamMetadata = stream
         .resolve_metadata(item_id.clone(), restriction.as_ref())
         .await?;
 
-    // 3. Create playback session + publish event (GET only — HEAD is a probe).
+    // Create the playback session and publish the stream event only for GET — HEAD is a probe.
     if method == Method::GET {
         let _session = playback
             .start_session(
@@ -151,14 +150,13 @@ pub async fn stream_item(
 
 /// Serve already-resolved media bytes with the full range/transcode decision
 /// layer — shared by the authenticated stream route and the guest share
-/// stream route (MAR-036).
+/// stream route.
 ///
 /// The caller is responsible for authorizing access to `item_id` *before*
 /// calling this: the authenticated route enforces parental restrictions via
 /// `resolve_metadata`'s restriction, the guest route scope-checks the share
 /// token first. No playback session or `StreamStarted` event is created here
-/// — the authenticated route owns those (guests never create playback state,
-/// MAR-036).
+/// — the authenticated route owns those (guests never create playback state).
 pub(crate) async fn serve_media(
     stream: &StreamService,
     transcode: &TranscodeService,
@@ -168,8 +166,6 @@ pub(crate) async fn serve_media(
     query: TranscodeQuery,
     method: Method,
 ) -> Result<Response, ApiError> {
-    // 2. Verify the file exists + get its size (for both direct-play and
-    //    transcode).
     let file_meta = match tokio::fs::metadata(&meta.file_path).await {
         Ok(m) => m,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -182,10 +178,8 @@ pub(crate) async fn serve_media(
     };
     let file_size = file_meta.len();
 
-    // 4. Parse optional transcode profile from query params.
     let profile = query.into_profile();
 
-    // 5. Decision layer: direct play or transcode?
     if let Some(ref profile) = profile {
         let tech_info: Option<mariner_core::models::technical_info::MediaTechnicalInfo> =
             match stream.technical_info(item_id.clone()).await {
@@ -197,7 +191,6 @@ pub(crate) async fn serve_media(
             };
 
         if !TranscodeService::can_direct_play(tech_info.as_ref(), profile) {
-            // Incompatible — route to transcoding.
             tracing::info!(
                 item_id = %item_id,
                 profile = ?profile,
@@ -207,7 +200,7 @@ pub(crate) async fn serve_media(
         }
     }
 
-    // 6. Direct play (compatible profile, no profile, or no probe data).
+    // Direct play: compatible profile, no profile requested, or no probe data.
     let file = match tokio::fs::File::open(&meta.file_path).await {
         Ok(f) => f,
         Err(e) => {
@@ -234,10 +227,6 @@ pub(crate) async fn serve_media(
         ParseRangeResult::Unsatisfiable => Ok(build_unsatisfiable_response(file_size)),
     }
 }
-
-// ---------------------------------------------------------------------------
-// Transcode response builder
-// ---------------------------------------------------------------------------
 
 /// Spawn ffmpeg and stream its stdout as the HTTP response body.
 ///
@@ -310,10 +299,6 @@ impl futures::Stream for TranscodeBodyStream {
         std::pin::Pin::new(&mut self.inner).poll_next(cx)
     }
 }
-
-// ---------------------------------------------------------------------------
-// Response builders (direct play)
-// ---------------------------------------------------------------------------
 
 async fn build_full_response(
     file: tokio::fs::File,
@@ -405,10 +390,6 @@ fn not_found_response(message: &str) -> Response {
         .expect("404 response builder should not fail")
 }
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -419,11 +400,17 @@ mod tests {
     use mariner_core::test_support;
     use tower::ServiceExt;
 
-    async fn test_app() -> (axum::Router, ItemId, String, tempfile::TempDir) {
-        let pool = test_support::test_pool().await;
+    async fn test_app() -> (
+        axum::Router,
+        ItemId,
+        String,
+        tempfile::TempDir,
+        test_support::TestDb,
+    ) {
+        let db = test_support::test_db().await;
         let dir = tempfile::tempdir().expect("tempdir");
 
-        let lib = test_support::seed_library(&pool, "test-lib", LibraryType::Movie, "").await;
+        let lib = test_support::seed_library(&db.handle, "test-lib", LibraryType::Movie, "").await;
 
         let file_path = dir.path().join("test.mp4");
         let content: Vec<u8> = (0..1024u32).map(|i| (i % 256) as u8).collect();
@@ -439,11 +426,11 @@ mod tests {
             .build()
             .expect("build NewMediaItem");
 
-        let item = mariner_core::models::media_item::insert(&pool, &item)
+        let item = mariner_core::models::media_item::insert(&db.handle, &item)
             .await
             .expect("insert item");
 
-        let state = crate::AppState::new(pool, None);
+        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
         let user = state
             .user_service
             .register_first_admin("admin", "password", None)
@@ -456,16 +443,12 @@ mod tests {
             .expect("create session");
         let app = crate::create_router(state, Vec::new());
 
-        (app, item.id, token, dir)
+        (app, item.id, token, dir, db)
     }
-
-    // ----------------------------------------------------------------
-    // Direct play (MAR-027 — no profile, backward compatible)
-    // ----------------------------------------------------------------
 
     #[tokio::test]
     async fn full_file_200_with_content_length() {
-        let (app, item_id, token, _dir) = test_app().await;
+        let (app, item_id, token, _dir, _db) = test_app().await;
         let response = app
             .oneshot(
                 Request::builder()
@@ -485,7 +468,7 @@ mod tests {
 
     #[tokio::test]
     async fn range_206_with_content_range() {
-        let (app, item_id, token, _dir) = test_app().await;
+        let (app, item_id, token, _dir, _db) = test_app().await;
         let response = app
             .oneshot(
                 Request::builder()
@@ -502,7 +485,7 @@ mod tests {
 
     #[tokio::test]
     async fn out_of_bounds_range_416() {
-        let (app, item_id, token, _dir) = test_app().await;
+        let (app, item_id, token, _dir, _db) = test_app().await;
         let response = app
             .oneshot(
                 Request::builder()
@@ -519,7 +502,7 @@ mod tests {
 
     #[tokio::test]
     async fn head_request_returns_headers_no_body() {
-        let (app, item_id, token, _dir) = test_app().await;
+        let (app, item_id, token, _dir, _db) = test_app().await;
         let response = app
             .oneshot(
                 Request::builder()
@@ -540,8 +523,8 @@ mod tests {
 
     #[tokio::test]
     async fn missing_item_404() {
-        let pool = test_support::test_pool().await;
-        let state = crate::AppState::new(pool, None);
+        let db = test_support::test_db().await;
+        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
         let user = state
             .user_service
             .register_first_admin("admin", "password", None)
@@ -568,7 +551,7 @@ mod tests {
 
     #[tokio::test]
     async fn open_ended_range_206() {
-        let (app, item_id, token, _dir) = test_app().await;
+        let (app, item_id, token, _dir, _db) = test_app().await;
         let response = app
             .oneshot(
                 Request::builder()
@@ -585,7 +568,7 @@ mod tests {
 
     #[tokio::test]
     async fn suffix_range_206() {
-        let (app, item_id, token, _dir) = test_app().await;
+        let (app, item_id, token, _dir, _db) = test_app().await;
         let response = app
             .oneshot(
                 Request::builder()
@@ -600,13 +583,9 @@ mod tests {
         assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
     }
 
-    // ----------------------------------------------------------------
-    // Decision layer (MAR-028)
-    // ----------------------------------------------------------------
-
     #[tokio::test]
     async fn no_profile_direct_plays() {
-        let (app, item_id, token, _dir) = test_app().await;
+        let (app, item_id, token, _dir, _db) = test_app().await;
         let response = app
             .oneshot(
                 Request::builder()
@@ -624,7 +603,7 @@ mod tests {
 
     #[tokio::test]
     async fn compatible_profile_direct_plays() {
-        let (app, item_id, token, _dir) = test_app().await;
+        let (app, item_id, token, _dir, _db) = test_app().await;
         // Source is .mp4 with h264+aac (probe data not seeded, so this tests
         // the "no probe data → direct play" fallback).
         let response = app
@@ -645,11 +624,12 @@ mod tests {
 
     #[tokio::test]
     async fn incompatible_profile_transcodes() {
-        let pool = test_support::test_pool().await;
+        let db = test_support::test_db().await;
         let dir = tempfile::tempdir().expect("tempdir");
 
         // Seed a library + item with probe data showing mkv/h264/aac source.
-        let lib = test_support::seed_library(&pool, "transcode-lib", LibraryType::Movie, "").await;
+        let lib =
+            test_support::seed_library(&db.handle, "transcode-lib", LibraryType::Movie, "").await;
 
         let file_path = dir.path().join("test.mkv");
         std::fs::write(&file_path, b"fake media content for transcode test").expect("write file");
@@ -664,7 +644,7 @@ mod tests {
             .build()
             .expect("build item");
 
-        let item = mariner_core::models::media_item::insert(&pool, &item)
+        let item = mariner_core::models::media_item::insert(&db.handle, &item)
             .await
             .expect("insert item");
 
@@ -679,11 +659,16 @@ mod tests {
             audio_tracks: vec![],
             subtitle_tracks: vec![],
         };
-        mariner_core::models::technical_info::store_probe_result(&pool, item.id.clone(), &probe)
-            .await
-            .expect("store probe");
+        mariner_core::models::technical_info::store_probe_result(
+            &db.pool,
+            &db.handle,
+            item.id.clone(),
+            &probe,
+        )
+        .await
+        .expect("store probe");
 
-        let state = crate::AppState::new(pool, None);
+        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
         let user = state
             .user_service
             .register_first_admin("admin", "password", None)
@@ -727,12 +712,12 @@ mod tests {
 
     #[tokio::test]
     async fn transcode_creates_playback_session() {
-        let pool = test_support::test_pool().await;
+        let db = test_support::test_db().await;
         let dir = tempfile::tempdir().expect("tempdir");
         let file_path = dir.path().join("session_transcode.mkv");
         std::fs::write(&file_path, b"session transcode content").expect("write file");
 
-        let lib = test_support::seed_library(&pool, "ts-lib", LibraryType::Movie, "").await;
+        let lib = test_support::seed_library(&db.handle, "ts-lib", LibraryType::Movie, "").await;
 
         let item = NewMediaItem::builder()
             .library_id(lib.id)
@@ -744,7 +729,7 @@ mod tests {
             .build()
             .expect("build item");
 
-        let item = mariner_core::models::media_item::insert(&pool, &item)
+        let item = mariner_core::models::media_item::insert(&db.handle, &item)
             .await
             .expect("insert item");
 
@@ -759,11 +744,16 @@ mod tests {
             audio_tracks: vec![],
             subtitle_tracks: vec![],
         };
-        mariner_core::models::technical_info::store_probe_result(&pool, item.id.clone(), &probe)
-            .await
-            .expect("store probe");
+        mariner_core::models::technical_info::store_probe_result(
+            &db.pool,
+            &db.handle,
+            item.id.clone(),
+            &probe,
+        )
+        .await
+        .expect("store probe");
 
-        let state = crate::AppState::new(pool.clone(), None);
+        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
         let user = state
             .user_service
             .register_first_admin("admin", "password", None)
@@ -793,7 +783,7 @@ mod tests {
         assert_eq!(response.status(), StatusCode::OK);
 
         let state_row =
-            mariner_core::models::playback_state::find_by_user_and_item(&pool, user.id, item.id)
+            mariner_core::models::playback_state::find_by_user_and_item(&db.pool, user.id, item.id)
                 .await
                 .expect("find playback state")
                 .expect("playback state should exist");
@@ -804,12 +794,12 @@ mod tests {
 
     #[tokio::test]
     async fn transcode_head_returns_headers_no_body() {
-        let pool = test_support::test_pool().await;
+        let db = test_support::test_db().await;
         let dir = tempfile::tempdir().expect("tempdir");
         let file_path = dir.path().join("head_transcode.mkv");
         std::fs::write(&file_path, b"head transcode test").expect("write file");
 
-        let lib = test_support::seed_library(&pool, "ht-lib", LibraryType::Movie, "").await;
+        let lib = test_support::seed_library(&db.handle, "ht-lib", LibraryType::Movie, "").await;
 
         let item = NewMediaItem::builder()
             .library_id(lib.id)
@@ -821,7 +811,7 @@ mod tests {
             .build()
             .expect("build item");
 
-        let item = mariner_core::models::media_item::insert(&pool, &item)
+        let item = mariner_core::models::media_item::insert(&db.handle, &item)
             .await
             .expect("insert item");
 
@@ -835,11 +825,16 @@ mod tests {
             audio_tracks: vec![],
             subtitle_tracks: vec![],
         };
-        mariner_core::models::technical_info::store_probe_result(&pool, item.id.clone(), &probe)
-            .await
-            .expect("store probe");
+        mariner_core::models::technical_info::store_probe_result(
+            &db.pool,
+            &db.handle,
+            item.id.clone(),
+            &probe,
+        )
+        .await
+        .expect("store probe");
 
-        let state = crate::AppState::new(pool, None);
+        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
         let user = state
             .user_service
             .register_first_admin("admin", "password", None)

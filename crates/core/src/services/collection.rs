@@ -1,10 +1,9 @@
-//! Collection service — user-owned collections of media items (MAR-016,
-//! ADR-022/027).
+//! Collection service — user-owned collections of media items.
 //!
 //! One business capability: curated, ordered collections (playlists) plus
 //! their item membership. All collections attach to the single default owner
-//! until MAR-033/034 introduce real accounts — the same pattern as smart
-//! playlists and playback state.
+//! (the same pattern as smart playlists and playback state) until real
+//! accounts land.
 
 use crate::domain::{CollectionId, ItemId};
 use crate::models::collection::{self, NewCollection, NewCollectionItem};
@@ -16,6 +15,7 @@ use crate::services::browse::{default_owner_id, enrich_items, PaginatedItemsResu
 use crate::services::parental::assert_item_viewable;
 use crate::services::ServiceError;
 use crate::util;
+use crate::write_actor::WriteActorHandle;
 use sqlx::SqlitePool;
 use std::collections::HashMap;
 
@@ -29,21 +29,37 @@ pub struct CollectionWithCount {
 }
 
 /// Collection capability: CRUD for user-owned collections plus item
-/// membership management (ADR-027).
+/// membership management.
 #[derive(Clone)]
 pub struct CollectionService {
     pool: SqlitePool,
+    write_actor: Option<WriteActorHandle>,
 }
 
 impl CollectionService {
     /// Create a collection service backed by the given pool.
     pub fn new(pool: SqlitePool) -> Self {
-        Self { pool }
+        Self {
+            pool,
+            write_actor: None,
+        }
+    }
+
+    /// Attach the handle. Called from main.rs after AppState construction.
+    pub fn with_write_actor(mut self, handle: WriteActorHandle) -> Self {
+        self.write_actor = Some(handle);
+        self
+    }
+
+    fn wa(&self) -> Result<&WriteActorHandle, ServiceError> {
+        self.write_actor
+            .as_ref()
+            .ok_or(ServiceError::WriteActorNotConfigured)
     }
 
     /// List the owner's collections, ordered by name, each with its item count.
     pub async fn list(&self) -> Result<Vec<CollectionWithCount>, ServiceError> {
-        let owner = default_owner_id(&self.pool).await?;
+        let owner = default_owner_id(&self.pool, self.wa()?).await?;
         let collections = collection::find_by_owner_id(&self.pool, owner).await?;
         let ids: Vec<CollectionId> = collections.iter().map(|c| c.id.clone()).collect();
         let counts = collection::count_items_by_collection_ids(&self.pool, &ids).await?;
@@ -74,7 +90,7 @@ impl CollectionService {
     /// An empty (or whitespace-only) name is rejected with
     /// `ModelError::InvalidModel` (422) before any write.
     pub async fn create(&self, name: &str) -> Result<Collection, ServiceError> {
-        let owner = default_owner_id(&self.pool).await?;
+        let owner = default_owner_id(&self.pool, self.wa()?).await?;
         let now = util::now_secs()?;
 
         let new = NewCollection::builder()
@@ -84,7 +100,7 @@ impl CollectionService {
             .updated_at(now)
             .build()?;
 
-        let collection = collection::insert(&self.pool, &new).await?;
+        let collection = collection::insert(self.wa()?, &new).await?;
         tracing::info!(
             collection_id = %collection.id,
             name = %collection.name,
@@ -106,7 +122,7 @@ impl CollectionService {
         if name.trim().is_empty() {
             return Err(ModelError::InvalidModel("name must not be empty").into());
         }
-        let collection = collection::update_name(&self.pool, id.clone(), name).await?;
+        let collection = collection::update_name(&self.pool, self.wa()?, id.clone(), name).await?;
         tracing::info!(
             collection_id = %id,
             name = %collection.name,
@@ -122,7 +138,7 @@ impl CollectionService {
     /// Delete a collection. Idempotent — deleting a nonexistent collection
     /// succeeds (membership rows cascade away with the parent).
     pub async fn delete(&self, id: CollectionId) -> Result<(), ServiceError> {
-        collection::delete(&self.pool, id.clone()).await?;
+        collection::delete(self.wa()?, id.clone()).await?;
         tracing::info!(collection_id = %id, "collection deleted");
         Ok(())
     }
@@ -131,7 +147,7 @@ impl CollectionService {
     /// position order.
     ///
     /// Returns `ModelError::CollectionNotFound` for a nonexistent collection.
-    /// `restriction` (MAR-034) excludes restricted items at the query layer.
+    /// `restriction` excludes restricted items at the query layer.
     pub async fn list_items(
         &self,
         id: CollectionId,
@@ -162,7 +178,7 @@ impl CollectionService {
             .filter_map(|r| by_id.remove(&r.media_item_id))
             .collect();
 
-        let items = enrich_items(&self.pool, ordered).await?;
+        let items = enrich_items(&self.pool, self.wa()?, ordered).await?;
         Ok(PaginatedItemsResult {
             items,
             total,
@@ -174,11 +190,11 @@ impl CollectionService {
     /// Add a media item to a collection.
     ///
     /// A duplicate (already-member) add is a no-op success — the collection
-    /// toggle-button UX, same reasoning as MAR-022's idempotent favorite add.
-    /// A missing collection or media item yields a 404. When `position` is
+    /// toggle-button UX, same reasoning as the idempotent favorite add. A
+    /// missing collection or media item yields a 404. When `position` is
     /// `None` the item is appended at the end of the collection. A
-    /// `restriction` (MAR-034) also reports restricted items as not found so
-    /// membership endpoints cannot be used to enumerate restricted items.
+    /// `restriction` also reports restricted items as not found so membership
+    /// endpoints cannot be used to enumerate restricted items.
     pub async fn add_item(
         &self,
         id: CollectionId,
@@ -209,7 +225,7 @@ impl CollectionService {
         let now = util::now_secs()?;
 
         collection::add_item(
-            &self.pool,
+            self.wa()?,
             &NewCollectionItem {
                 collection_id: id.clone(),
                 media_item_id: media_item_id.clone(),
@@ -234,7 +250,7 @@ impl CollectionService {
         media_item_id: ItemId,
     ) -> Result<(), ServiceError> {
         collection::find_by_id(&self.pool, id.clone()).await?;
-        collection::remove_item(&self.pool, id.clone(), media_item_id.clone()).await?;
+        collection::remove_item(self.wa()?, id.clone(), media_item_id.clone()).await?;
         tracing::info!(
             collection_id = %id,
             item_id = %media_item_id,
@@ -257,7 +273,7 @@ impl CollectionService {
         if ordering.iter().any(|(_, position)| *position < 0) {
             return Err(ModelError::InvalidModel("positions must be non-negative").into());
         }
-        collection::reorder_items(&self.pool, id.clone(), ordering).await?;
+        collection::reorder_items(self.wa()?, id.clone(), ordering).await?;
         tracing::info!(
             collection_id = %id,
             items = ordering.len(),

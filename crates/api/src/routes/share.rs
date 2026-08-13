@@ -1,4 +1,4 @@
-//! Guest sharing endpoints (MAR-036).
+//! Guest sharing endpoints.
 //!
 //! Two surfaces live under one module:
 //!
@@ -12,7 +12,7 @@
 //! token's scope: a library token lists and streams that library's items; an
 //! item token reads and streams exactly one item and can never browse the
 //! containing library. Guests get no account, no playback state, and no
-//! per-user features (design decision, MAR-036).
+//! per-user features (design decision).
 
 use crate::error::ApiError;
 use crate::middleware::AuthUser;
@@ -36,7 +36,6 @@ use utoipa::ToSchema;
 /// Routes for share token management and guest access.
 pub fn router() -> Router<crate::AppState> {
     Router::new()
-        // Admin token management.
         .route(
             "/api/v1/share-tokens",
             get(list_share_tokens).post(create_share_token),
@@ -55,8 +54,6 @@ pub fn router() -> Router<crate::AppState> {
         )
 }
 
-// ── DTOs ───────────────────────────────────────────────────────────────────
-
 /// Body for `POST /api/v1/share-tokens`.
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct CreateShareTokenRequest {
@@ -70,18 +67,13 @@ pub struct CreateShareTokenRequest {
     pub expires_in_seconds: Option<i64>,
 }
 
-// ── Helpers ────────────────────────────────────────────────────────────────
-
-/// Require that `auth` is an admin, returning 403 if not (MAR-033 gates
-/// token issuance on the admin role).
+/// Require that `auth` is an admin, returning 403 if not.
 fn require_admin(auth: &AuthUser) -> Result<(), ApiError> {
     if !auth.is_admin() {
         return Err(ApiError::Model(ModelError::InsufficientPermissions));
     }
     Ok(())
 }
-
-// ── Admin: token management ────────────────────────────────────────────────
 
 /// List the calling admin's share tokens, newest first — including revoked
 /// and expired ones so outstanding share links stay visible. Admin only.
@@ -109,7 +101,7 @@ async fn list_share_tokens(
 }
 
 /// Issue a signed, time-limited share token scoped to one library or one
-/// item (MAR-036). Admin only.
+/// item. Admin only.
 ///
 /// The returned token value is the share link secret — embed it in a link
 /// like `{base_url}/api/v1/share/{token}` and send it to the guest.
@@ -176,7 +168,7 @@ async fn create_share_token(
 }
 
 /// Revoke a share token immediately — independent of its natural expiry
-/// (MAR-036: the "oops, shared the wrong thing" case). Admin only.
+/// (the "oops, shared the wrong thing" case). Admin only.
 /// Idempotent for already-revoked tokens; 401 when the token never existed.
 #[utoipa::path(
     delete,
@@ -208,8 +200,6 @@ async fn revoke_share_token(
 
     Ok(Json(serde_json::json!({"status": "revoked"})))
 }
-
-// ── Guest: token-scoped read/stream access ─────────────────────────────────
 
 /// Resolve a share token and return what it grants: the shared library (with
 /// item count) or the shared item. No session required.
@@ -260,8 +250,8 @@ async fn get_share_scope(
 }
 
 /// List the items of the shared library, paginated. Library tokens only —
-/// an item-scoped token cannot browse the containing library (403, MAR-036
-/// acceptance criterion). No session required.
+/// an item-scoped token cannot browse the containing library (403). No session
+/// required.
 #[utoipa::path(
     get,
     path = "/api/v1/share/{token}/items",
@@ -342,8 +332,8 @@ async fn get_share_item(
 ///
 /// Guests get the same file-serving path as authenticated users (the shared
 /// `serve_media` helper) but **no playback session and no `StreamStarted`
-/// event** — guest access never creates per-user playback state (MAR-036
-/// design decision).
+/// event** — guest access never creates per-user playback state (a design
+/// decision).
 #[utoipa::path(
     get,
     path = "/api/v1/share/{token}/items/{id}/stream",
@@ -395,8 +385,6 @@ async fn guest_stream(
     .await
 }
 
-// ── Tests ──────────────────────────────────────────────────────────────────
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -410,10 +398,17 @@ mod tests {
     use tower::util::ServiceExt;
 
     /// Seed an admin session, two libraries, and an item in each.
-    /// Returns (state, admin_token, lib_a, item_a, item_b).
-    async fn seed() -> (crate::AppState, String, LibraryId, ItemId, ItemId) {
-        let pool = mariner_core::test_support::test_pool().await;
-        let state = crate::AppState::new(pool, None);
+    /// Returns (state, admin_token, lib_a_id, item_a_id, item_b_id, db).
+    async fn seed() -> (
+        crate::AppState,
+        String,
+        LibraryId,
+        ItemId,
+        ItemId,
+        mariner_core::test_support::TestDb,
+    ) {
+        let db = mariner_core::test_support::test_db().await;
+        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
 
         let admin = state
             .user_service
@@ -428,7 +423,7 @@ mod tests {
 
         let t = mariner_core::test_support::now_secs();
         let lib_a = mariner_core::test_support::seed_library(
-            &state.stream_service.pool(),
+            &db.handle,
             "Shared A",
             LibraryType::Movie,
             "",
@@ -436,7 +431,7 @@ mod tests {
         .await;
 
         async fn insert_item(
-            pool: &sqlx::SqlitePool,
+            handle: &mariner_core::write_actor::WriteActorHandle,
             path: &str,
             lib: LibraryId,
             t: i64,
@@ -450,30 +445,20 @@ mod tests {
                 .updated_at(t)
                 .build()
                 .expect("valid NewMediaItem");
-            media_item::insert(pool, &item)
+            media_item::insert(handle, &item)
                 .await
                 .expect("insert item")
                 .id
         }
 
-        let item_a = insert_item(
-            &state.stream_service.pool(),
-            "/media/a.mp4",
-            lib_a.id.clone(),
-            t,
-        )
-        .await;
+        let item_a = insert_item(&db.handle, "/media/a.mp4", lib_a.id.clone(), t).await;
 
-        let lib_b = mariner_core::test_support::seed_library(
-            &state.stream_service.pool(),
-            "Other B",
-            LibraryType::Movie,
-            "",
-        )
-        .await;
-        let item_b = insert_item(&state.stream_service.pool(), "/media/b.mp4", lib_b.id, t).await;
+        let lib_b =
+            mariner_core::test_support::seed_library(&db.handle, "Other B", LibraryType::Movie, "")
+                .await;
+        let item_b = insert_item(&db.handle, "/media/b.mp4", lib_b.id, t).await;
 
-        (state, admin_token, lib_a.id, item_a, item_b)
+        (state, admin_token, lib_a.id, item_a, item_b, db)
     }
 
     fn test_app(state: crate::AppState) -> axum::Router {
@@ -518,11 +503,9 @@ mod tests {
         body_json(res).await["token"].as_str().unwrap().to_owned()
     }
 
-    // ── Admin token management ──────────────────────────────────────────
-
     #[tokio::test]
     async fn admin_creates_library_share_token() {
-        let (state, admin_token, lib_a, _, _) = seed().await;
+        let (state, admin_token, lib_a, _, _, _db) = seed().await;
         let app = test_app(state);
 
         let res = app
@@ -552,7 +535,7 @@ mod tests {
 
     #[tokio::test]
     async fn admin_creates_item_share_token() {
-        let (state, admin_token, _, item_a, _) = seed().await;
+        let (state, admin_token, _, item_a, _, _db) = seed().await;
         let app = test_app(state);
 
         let res = app
@@ -579,7 +562,7 @@ mod tests {
 
     #[tokio::test]
     async fn standard_user_cannot_create_share_tokens() {
-        let (state, _admin_token, lib_a, _, _) = seed().await;
+        let (state, _admin_token, lib_a, _, _, _db) = seed().await;
         let std_user = state
             .user_service
             .create_user("bob", "bobpass1", None, false)
@@ -612,7 +595,7 @@ mod tests {
 
     #[tokio::test]
     async fn admin_share_token_endpoints_require_auth() {
-        let (state, _, _, _, _) = seed().await;
+        let (state, _, _, _, _, _db) = seed().await;
         let app = test_app(state);
 
         for (method, uri) in [
@@ -641,7 +624,7 @@ mod tests {
 
     #[tokio::test]
     async fn create_token_with_unknown_scope_type_is_422() {
-        let (state, admin_token, _, _, _) = seed().await;
+        let (state, admin_token, _, _, _, _db) = seed().await;
         let app = test_app(state);
 
         let res = app
@@ -663,7 +646,7 @@ mod tests {
 
     #[tokio::test]
     async fn create_token_for_missing_library_is_404() {
-        let (state, admin_token, _, _, _) = seed().await;
+        let (state, admin_token, _, _, _, _db) = seed().await;
         let app = test_app(state);
 
         let res = app
@@ -685,7 +668,7 @@ mod tests {
 
     #[tokio::test]
     async fn admin_lists_own_tokens() {
-        let (state, admin_token, lib_a, _, _) = seed().await;
+        let (state, admin_token, lib_a, _, _, _db) = seed().await;
         let token = create_library_token_via_api(&state, &admin_token, lib_a).await;
         let app = test_app(state);
 
@@ -711,7 +694,7 @@ mod tests {
 
     #[tokio::test]
     async fn admin_revokes_token_then_guest_is_rejected() {
-        let (state, admin_token, lib_a, _, _) = seed().await;
+        let (state, admin_token, lib_a, _, _, _db) = seed().await;
         let token = create_library_token_via_api(&state, &admin_token, lib_a).await;
 
         let app = test_app(state.clone());
@@ -745,7 +728,7 @@ mod tests {
 
     #[tokio::test]
     async fn revoking_nonexistent_token_is_unauthorized() {
-        let (state, admin_token, _, _, _) = seed().await;
+        let (state, admin_token, _, _, _, _db) = seed().await;
         let app = test_app(state);
 
         let res = app
@@ -764,11 +747,9 @@ mod tests {
         assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
     }
 
-    // ── Guest access ────────────────────────────────────────────────────
-
     #[tokio::test]
     async fn guest_library_token_resolves_to_library() {
-        let (state, admin_token, lib_a, _, _) = seed().await;
+        let (state, admin_token, lib_a, _, _, _db) = seed().await;
         let token = create_library_token_via_api(&state, &admin_token, lib_a.clone()).await;
         let app = test_app(state);
 
@@ -791,7 +772,7 @@ mod tests {
 
     #[tokio::test]
     async fn guest_item_token_resolves_to_item() {
-        let (state, _admin_token, _, item_a, _) = seed().await;
+        let (state, _admin_token, _, item_a, _, _db) = seed().await;
         let token = state
             .share_service
             .create_item_token(admin_id(&state).await, item_a.clone(), None)
@@ -819,7 +800,7 @@ mod tests {
 
     #[tokio::test]
     async fn guest_library_token_lists_only_that_library() {
-        let (state, admin_token, lib_a, item_a, item_b) = seed().await;
+        let (state, admin_token, lib_a, item_a, item_b, _db) = seed().await;
         let token = create_library_token_via_api(&state, &admin_token, lib_a).await;
         let app = test_app(state);
 
@@ -859,7 +840,6 @@ mod tests {
             "library token must not grant items from another library"
         );
 
-        // The scoped library's item reads fine.
         let res = app
             .oneshot(
                 Request::builder()
@@ -875,7 +855,7 @@ mod tests {
 
     #[tokio::test]
     async fn item_scoped_token_cannot_browse_the_containing_library() {
-        let (state, _admin_token, _, item_a, _) = seed().await;
+        let (state, _admin_token, _, item_a, _, _db) = seed().await;
         let token = state
             .share_service
             .create_item_token(admin_id(&state).await, item_a.clone(), None)
@@ -884,8 +864,8 @@ mod tests {
             .token;
         let app = test_app(state);
 
-        // Browsing the library with an item token → 403 (MAR-036 acceptance
-        // criterion: an item token cannot browse the containing library).
+        // Browsing the library with an item token → 403 (an item token cannot
+        // browse the containing library).
         let res = app
             .clone()
             .oneshot(
@@ -899,7 +879,6 @@ mod tests {
             .unwrap();
         assert_eq!(res.status(), StatusCode::FORBIDDEN);
 
-        // The scoped item itself reads fine.
         let res = app
             .oneshot(
                 Request::builder()
@@ -915,7 +894,7 @@ mod tests {
 
     #[tokio::test]
     async fn library_token_for_missing_item_returns_404() {
-        let (state, admin_token, lib_a, _, _) = seed().await;
+        let (state, admin_token, lib_a, _, _, _db) = seed().await;
         let token = create_library_token_via_api(&state, &admin_token, lib_a).await;
         let app = test_app(state);
 
@@ -939,14 +918,13 @@ mod tests {
 
     #[tokio::test]
     async fn expired_token_is_rejected() {
-        let (state, _admin_token, lib_a, _, _) = seed().await;
+        let (state, _, lib_a, _, _, db) = seed().await;
         let admin = admin_id(&state).await;
-        let pool = state.stream_service.pool();
 
         // Insert a token whose expiry is already in the past.
         let now = mariner_core::test_support::now_secs();
         let expired = share_token::insert(
-            &pool,
+            &db.handle,
             &NewShareToken {
                 token: "expired-test-token".to_owned(),
                 scope: ShareScope::Library,
@@ -976,7 +954,7 @@ mod tests {
 
     #[tokio::test]
     async fn unknown_token_is_rejected() {
-        let (state, _, _, _, _) = seed().await;
+        let (state, _, _, _, _, _db) = seed().await;
         let app = test_app(state);
 
         let res = app
@@ -994,19 +972,28 @@ mod tests {
 
     #[tokio::test]
     async fn guest_stream_serves_scoped_item_and_blocks_out_of_scope() {
-        let (state, admin_token, lib_a, item_a, item_b) = seed().await;
+        let (state, admin_token, lib_a, item_a, item_b, _db) = seed().await;
         let token = create_library_token_via_api(&state, &admin_token, lib_a).await;
 
         // A real file on disk for item_a so the stream can serve it.
         let dir = tempfile::tempdir().expect("tempdir");
         let file_path = dir.path().join("a.mp4");
         std::fs::write(&file_path, vec![0u8; 1024]).expect("write file");
-        sqlx::query("UPDATE media_items SET path = ?1 WHERE id = ?2")
-            .bind(file_path.to_string_lossy().to_string())
-            .bind(item_a.clone())
-            .execute(&state.stream_service.pool())
+        _db.handle
+            .update(
+                mariner_core::write_actor::WritePriority::Low,
+                mariner_core::write_actor::TableName::MediaItems,
+                vec!["path"],
+                vec![mariner_core::write_actor::SqlValue::text(
+                    file_path.to_string_lossy().to_string(),
+                )],
+                vec!["id"],
+                vec![mariner_core::write_actor::SqlValue::text(
+                    item_a.to_string(),
+                )],
+            )
             .await
-            .expect("point item_a at a real file");
+            .expect("update item path");
 
         let app = test_app(state);
 

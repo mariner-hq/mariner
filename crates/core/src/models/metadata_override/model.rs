@@ -49,7 +49,7 @@ pub struct ApplyOverride {
 /// `poster_url`) can differ from the provider values. All other fields pass
 /// through unchanged.
 ///
-/// ADR-026: a computed read-model consumed by the API layer, so its fields stay
+/// a computed read-model consumed by the API layer, so its fields stay
 /// public for reading; [`EffectiveMetadata::builder`] is the only construction
 /// path and rejects an empty `title`.
 #[derive(Debug, Clone, PartialEq)]
@@ -84,13 +84,13 @@ pub struct EffectiveMetadata {
 }
 
 impl EffectiveMetadata {
-    /// Start building effective metadata (ADR-026).
+    /// Start building effective metadata.
     pub fn builder() -> EffectiveMetadataBuilder {
         EffectiveMetadataBuilder::default()
     }
 }
 
-/// Builder for [`EffectiveMetadata`] (ADR-026).
+/// Builder for [`EffectiveMetadata`].
 ///
 /// Required fields are `media_item_id` and `title` (non-empty); everything else
 /// defaults to `None`/`false`, mirroring a pure provider pass-through.

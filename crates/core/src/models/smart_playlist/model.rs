@@ -1,10 +1,10 @@
-//! Data types for smart playlists (ADR-023: this module holds types only; the
-//! repository lives in the sibling [`repo`] module).
+//! Data types for smart playlists; the repository lives in the sibling [`repo`]
+//! module.
 //!
-//! MAR-026: a smart playlist is a saved query — a name, a flat AND-combined
-//! list of `{field, operator, value}` rule clauses, and a result-level sort
-//! order. Rules are evaluated against the current DB state on every read
-//! (never materialized).
+//! A smart playlist is a saved query — a name, a flat AND-combined list of
+//! `{field, operator, value}` rule clauses, and a result-level sort order.
+//! Rules are evaluated against the current DB state on every read (never
+//! materialized).
 
 use crate::domain::{SmartPlaylistId, UserId};
 use crate::models::error::ModelError;
@@ -33,7 +33,7 @@ pub struct SmartPlaylist {
 
 /// Fields needed to create a new smart playlist row.
 ///
-/// ADR-026: fields are private and the only construction path is
+/// Fields are private and the only construction path is
 /// [`NewSmartPlaylist::builder`], which requires every non-optional field and
 /// rejects an empty `name`. The repository layer reads fields through the
 /// `pub(crate)` accessors below.
@@ -48,7 +48,7 @@ pub struct NewSmartPlaylist {
 }
 
 impl NewSmartPlaylist {
-    /// Start building a new smart playlist (ADR-026).
+    /// Start building a new smart playlist.
     pub fn builder() -> NewSmartPlaylistBuilder {
         NewSmartPlaylistBuilder::default()
     }
@@ -74,7 +74,7 @@ impl NewSmartPlaylist {
     }
 }
 
-/// Builder for [`NewSmartPlaylist`] (ADR-026).
+/// Builder for [`NewSmartPlaylist`].
 #[derive(Debug, Clone, Default)]
 pub struct NewSmartPlaylistBuilder {
     owner_user_id: Option<UserId>,
@@ -138,10 +138,6 @@ impl NewSmartPlaylistBuilder {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Rule schema — the saved-query contract (MAR-026)
-// ---------------------------------------------------------------------------
-//
 // A rule serializes to `{"field": <tag>, "operator": ..., "value": ...}`.
 // Serde's internal tagging makes an unknown `field` a deserialization error —
 // that is the create-time rejection of unknown rule fields (the acceptance
@@ -153,20 +149,19 @@ impl NewSmartPlaylistBuilder {
 #[serde(tag = "field", rename_all = "snake_case")]
 pub enum SmartPlaylistRule {
     /// Genre membership — item has any of the listed genre names (OR within
-    /// the array, AND across rules). Matches against the lowercase genre
-    /// names stored per MAR-024.
+    /// the array, AND across rules). Matches against the lowercase genre names.
     Genre {
         operator: GenreOperator,
         value: Vec<String>,
     },
     /// Release-year comparison against `media_metadata.year`.
-    /// Items without a year (NULL) never match — stated MAR-026 decision.
+    /// Items without a year (NULL) never match.
     Year {
         operator: ComparisonOperator,
         value: i64,
     },
     /// Rating comparison against `media_metadata.vote_average`.
-    /// Items without a rating (NULL) never match — stated MAR-026 decision.
+    /// Items without a rating (NULL) never match.
     Rating {
         operator: ComparisonOperator,
         value: f64,
@@ -176,14 +171,14 @@ pub enum SmartPlaylistRule {
     AddedWithinDays { value: i64 },
     /// Watched state for the playlist owner: `true` = playback completed
     /// (`playback_state.completed = 1`); `false` = not completed (includes
-    /// partial progress and never-started items). MAR-025 semantics.
+    /// partial progress and never-started items).
     Watched { value: bool },
     /// Library-type equality against `libraries.type`.
     LibraryType {
         operator: EqualityOperator,
         value: String,
     },
-    /// Title substring match (`mm.title LIKE '%value%'`) — the MAR-015
+    /// Title substring match (`mm.title LIKE '%value%'`) — the
     /// LIKE-infrastructure reuse, no FTS5.
     Title { value: String },
 }
@@ -214,10 +209,6 @@ pub enum EqualityOperator {
     Eq,
     NotEq,
 }
-
-// ---------------------------------------------------------------------------
-// Result-level sort order
-// ---------------------------------------------------------------------------
 
 /// How the evaluated result set is ordered. Stored as a bare string
 /// (`SmartPlaylistSort::as_str`) in `smart_playlists.sort_order`.

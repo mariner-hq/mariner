@@ -1,10 +1,9 @@
-//! Guest sharing service — share token lifecycle and guest scope resolution
-//! (MAR-036).
+//! Guest sharing service — share token lifecycle and guest scope resolution.
 //!
-//! One business capability (ADR-027): issuing, listing, revoking, and
-//! validating time-limited share tokens scoped to exactly one library or one
-//! media item. Token issuance is admin-gated at the API layer; this service
-//! owns the token lifecycle and the scope rules:
+//! One business capability: issuing, listing, revoking, and validating
+//! time-limited share tokens scoped to exactly one library or one media item.
+//! Token issuance is admin-gated at the API layer; this service owns the token
+//! lifecycle and the scope rules:
 //!
 //! - **Scope is exactly one library or one item per token** — a library token
 //!   grants read/stream access to every item in that library; an item token
@@ -24,6 +23,7 @@ use crate::models::share_token::{self, NewShareToken, ShareScope, ShareToken};
 use crate::models::{Library, MediaItem};
 use crate::services::ServiceError;
 use crate::util;
+use crate::write_actor::WriteActorHandle;
 use sqlx::SqlitePool;
 
 /// Floor for explicit token expiry — a token can never be created
@@ -34,12 +34,32 @@ const MIN_EXPIRY_SECONDS: i64 = 60;
 #[derive(Clone)]
 pub struct ShareService {
     pool: SqlitePool,
+    write_actor: Option<WriteActorHandle>,
 }
 
 impl ShareService {
     /// Create a share service backed by the given pool.
     pub fn new(pool: SqlitePool) -> Self {
-        Self { pool }
+        Self {
+            pool,
+            write_actor: None,
+        }
+    }
+
+    /// Attach a WriteActor handle. Called from main.rs after AppState
+    /// construction.
+    pub fn with_write_actor(mut self, handle: WriteActorHandle) -> Self {
+        self.write_actor = Some(handle);
+        self
+    }
+
+    /// Private accessor — all write call sites use this instead of directly
+    /// referencing `self.write_actor`.
+    #[allow(dead_code)]
+    fn wa(&self) -> Result<&WriteActorHandle, ServiceError> {
+        self.write_actor
+            .as_ref()
+            .ok_or(ServiceError::WriteActorNotConfigured)
     }
 
     /// Issue a token scoped to a whole library. The library must exist
@@ -108,7 +128,7 @@ impl ShareService {
 
         let token = uuid::Uuid::new_v4().to_string();
         Ok(share_token::insert(
-            &self.pool,
+            self.wa()?,
             &NewShareToken {
                 token,
                 scope,
@@ -131,11 +151,11 @@ impl ShareService {
         Ok(share_token::list_by_creator(&self.pool, created_by).await?)
     }
 
-    /// Revoke a token immediately — independent of its natural expiry
-    /// (MAR-036 design decision). Idempotent for already-revoked tokens;
-    /// `ShareTokenNotFound` when the token does not exist.
+    /// Revoke a token immediately — independent of its natural expiry.
+    /// Idempotent for already-revoked tokens; `ShareTokenNotFound` when the
+    /// token does not exist.
     pub async fn revoke(&self, token: &str) -> Result<(), ServiceError> {
-        Ok(share_token::revoke(&self.pool, token).await?)
+        Ok(share_token::revoke(&self.pool, self.wa()?, token).await?)
     }
 
     /// Validate a token for a guest request. Rejects tokens that do not
@@ -180,14 +200,12 @@ impl ShareService {
     /// whose library matches (resolved via a single-column lookup); an item
     /// token covers exactly its own item. Anything else is
     /// `ShareTokenScopeMismatch` (403) — in particular, an item token can
-    /// never be used to browse the containing library (MAR-036 acceptance
-    /// criterion).
+    /// never be used to browse the containing library.
     ///
     /// Callers that need the item row itself (detail, stream) fetch it after
-    /// this check passes — this method exists so those callers don't pay for
-    /// a bare `media_item::find_by_id` just to scope-check (round-2 review
-    /// finding: `get_share_item` was fetching the row twice). Item existence
-    /// is the caller's concern downstream: `browse_service.get_item` and
+    /// this check passes — this method exists so those callers don't pay for a
+    /// bare `media_item::find_by_id` just to scope-check. Item existence is
+    /// the caller's concern downstream: `browse_service.get_item` and
     /// `StreamService::resolve_metadata` both report missing items as 404.
     pub async fn validate_scope_for_item(
         &self,
@@ -241,18 +259,20 @@ mod tests {
     /// Seed an admin, a library with two items, and a second library with one
     /// item. Returns `(admin_id, lib_a, item_a1, item_a2, lib_b, item_b)`.
     async fn setup(
-        pool: &sqlx::SqlitePool,
+        db: &test_support::TestDb,
     ) -> (UserId, LibraryId, ItemId, ItemId, LibraryId, ItemId) {
+        let pool = &db.pool;
         let admin = UserService::new(pool.clone())
+            .with_write_actor(db.handle.clone())
             .register_first_admin("admin", "hunter22", None)
             .await
             .expect("register admin");
 
         let t = test_support::now_secs();
-        let lib_a = test_support::seed_library(pool, "A", LibraryType::Movie, "").await;
+        let lib_a = test_support::seed_library(&db.handle, "A", LibraryType::Movie, "").await;
 
         async fn insert_item(
-            pool: &sqlx::SqlitePool,
+            handle: &WriteActorHandle,
             path: &str,
             lib: LibraryId,
             t: i64,
@@ -266,14 +286,16 @@ mod tests {
                 .updated_at(t)
                 .build()
                 .expect("valid NewMediaItem");
-            media_item::insert(pool, &item).await.expect("insert item")
+            media_item::insert(handle, &item)
+                .await
+                .expect("insert item")
         }
 
-        let item_a1 = insert_item(pool, "/media/a1.mp4", lib_a.id.clone(), t).await;
-        let item_a2 = insert_item(pool, "/media/a2.mp4", lib_a.id.clone(), t).await;
+        let item_a1 = insert_item(&db.handle, "/media/a1.mp4", lib_a.id.clone(), t).await;
+        let item_a2 = insert_item(&db.handle, "/media/a2.mp4", lib_a.id.clone(), t).await;
 
-        let lib_b = test_support::seed_library(pool, "B", LibraryType::Movie, "").await;
-        let item_b = insert_item(pool, "/media/b1.mp4", lib_b.id.clone(), t).await;
+        let lib_b = test_support::seed_library(&db.handle, "B", LibraryType::Movie, "").await;
+        let item_b = insert_item(&db.handle, "/media/b1.mp4", lib_b.id.clone(), t).await;
 
         (
             admin.id, lib_a.id, item_a1.id, item_a2.id, lib_b.id, item_b.id,
@@ -282,9 +304,9 @@ mod tests {
 
     #[tokio::test]
     async fn library_token_validates_and_resolves() {
-        let pool = test_support::test_pool().await;
-        let (admin, lib_a, _, _, _, _) = setup(&pool).await;
-        let svc = ShareService::new(pool);
+        let db = test_support::test_db().await;
+        let (admin, lib_a, _, _, _, _) = setup(&db).await;
+        let svc = ShareService::new(db.pool.clone()).with_write_actor(db.handle.clone());
 
         let token = svc
             .create_library_token(admin, lib_a.clone(), None)
@@ -301,9 +323,9 @@ mod tests {
 
     #[tokio::test]
     async fn item_token_validates_and_resolves_only_its_item() {
-        let pool = test_support::test_pool().await;
-        let (admin, _, item_a1, item_a2, _, _) = setup(&pool).await;
-        let svc = ShareService::new(pool);
+        let db = test_support::test_db().await;
+        let (admin, _, item_a1, item_a2, _, _) = setup(&db).await;
+        let svc = ShareService::new(db.pool.clone()).with_write_actor(db.handle.clone());
 
         let token = svc
             .create_item_token(admin, item_a1.clone(), None)
@@ -348,9 +370,9 @@ mod tests {
 
     #[tokio::test]
     async fn validate_scope_for_item_library_token_covers_its_library() {
-        let pool = test_support::test_pool().await;
-        let (admin, lib_a, item_a1, _, _, _) = setup(&pool).await;
-        let svc = ShareService::new(pool);
+        let db = test_support::test_db().await;
+        let (admin, lib_a, item_a1, _, _, _) = setup(&db).await;
+        let svc = ShareService::new(db.pool.clone()).with_write_actor(db.handle.clone());
 
         let token = svc
             .create_library_token(admin, lib_a, None)
@@ -363,9 +385,9 @@ mod tests {
 
     #[tokio::test]
     async fn validate_scope_for_item_library_token_rejects_other_library() {
-        let pool = test_support::test_pool().await;
-        let (admin, lib_a, _, _, _, item_b) = setup(&pool).await;
-        let svc = ShareService::new(pool);
+        let db = test_support::test_db().await;
+        let (admin, lib_a, _, _, _, item_b) = setup(&db).await;
+        let svc = ShareService::new(db.pool.clone()).with_write_actor(db.handle.clone());
 
         let token = svc
             .create_library_token(admin, lib_a, None)
@@ -383,9 +405,9 @@ mod tests {
 
     #[tokio::test]
     async fn validate_scope_for_item_library_token_missing_item_is_not_found() {
-        let pool = test_support::test_pool().await;
-        let (admin, lib_a, _, _, _, _) = setup(&pool).await;
-        let svc = ShareService::new(pool);
+        let db = test_support::test_db().await;
+        let (admin, lib_a, _, _, _, _) = setup(&db).await;
+        let svc = ShareService::new(db.pool.clone()).with_write_actor(db.handle.clone());
 
         let token = svc
             .create_library_token(admin, lib_a, None)
@@ -403,9 +425,9 @@ mod tests {
 
     #[tokio::test]
     async fn validate_scope_for_item_item_token_covers_only_its_item() {
-        let pool = test_support::test_pool().await;
-        let (admin, _, item_a1, item_a2, _, _) = setup(&pool).await;
-        let svc = ShareService::new(pool);
+        let db = test_support::test_db().await;
+        let (admin, _, item_a1, item_a2, _, _) = setup(&db).await;
+        let svc = ShareService::new(db.pool.clone()).with_write_actor(db.handle.clone());
 
         let token = svc
             .create_item_token(admin, item_a1.clone(), None)
@@ -434,17 +456,22 @@ mod tests {
         // via `resolve_metadata`'s FileMissing). Hard deletion of a
         // token-pinned item is impossible — the scope FK is ON DELETE
         // RESTRICT.
-        let pool = test_support::test_pool().await;
-        let (admin, _, item_a1, _, _, _) = setup(&pool).await;
-        let svc = ShareService::new(pool.clone());
+        let db = test_support::test_db().await;
+        let (admin, _, item_a1, _, _, _) = setup(&db).await;
+        let svc = ShareService::new(db.pool.clone()).with_write_actor(db.handle.clone());
 
         let token = svc
             .create_item_token(admin, item_a1.clone(), None)
             .await
             .expect("create item token");
-        media_item::mark_missing(&pool, item_a1.clone(), test_support::now_secs())
-            .await
-            .expect("soft-delete the item");
+        media_item::mark_missing(
+            &db.pool,
+            &db.handle,
+            item_a1.clone(),
+            test_support::now_secs(),
+        )
+        .await
+        .expect("soft-delete the item");
         svc.validate_scope_for_item(&token.token, item_a1)
             .await
             .expect("scope check is id-only and does not reject soft-deleted items");
@@ -452,9 +479,9 @@ mod tests {
 
     #[tokio::test]
     async fn library_token_does_not_cover_other_libraries() {
-        let pool = test_support::test_pool().await;
-        let (admin, lib_a, _, _, lib_b, item_b) = setup(&pool).await;
-        let svc = ShareService::new(pool);
+        let db = test_support::test_db().await;
+        let (admin, lib_a, _, _, lib_b, item_b) = setup(&db).await;
+        let svc = ShareService::new(db.pool.clone()).with_write_actor(db.handle.clone());
 
         let token = svc
             .create_library_token(admin, lib_a, None)
@@ -474,16 +501,16 @@ mod tests {
 
     #[tokio::test]
     async fn expired_token_is_rejected() {
-        let pool = test_support::test_pool().await;
-        let (admin, lib_a, _, _, _, _) = setup(&pool).await;
-        let svc = ShareService::new(pool.clone());
+        let db = test_support::test_db().await;
+        let (admin, lib_a, _, _, _, _) = setup(&db).await;
+        let svc = ShareService::new(db.pool.clone()).with_write_actor(db.handle.clone());
 
         // Insert a token whose expiry is already in the past (repo-level
         // insert bypasses the service's floor — the service decides validity
         // at validate() time).
         let now = test_support::now_secs();
         let expired = share_token::insert(
-            &pool,
+            &db.handle,
             &NewShareToken {
                 token: uuid::Uuid::new_v4().to_string(),
                 scope: ShareScope::Library,
@@ -512,9 +539,9 @@ mod tests {
 
     #[tokio::test]
     async fn revoked_but_not_expired_token_is_rejected() {
-        let pool = test_support::test_pool().await;
-        let (admin, lib_a, _, _, _, _) = setup(&pool).await;
-        let svc = ShareService::new(pool);
+        let db = test_support::test_db().await;
+        let (admin, lib_a, _, _, _, _) = setup(&db).await;
+        let svc = ShareService::new(db.pool.clone()).with_write_actor(db.handle.clone());
 
         // Never-expiring token (expires_at NULL) — only revocation can kill it.
         let token = svc
@@ -540,8 +567,8 @@ mod tests {
 
     #[tokio::test]
     async fn unknown_token_is_rejected_as_not_found() {
-        let pool = test_support::test_pool().await;
-        let svc = ShareService::new(pool);
+        let db = test_support::test_db().await;
+        let svc = ShareService::new(db.pool.clone()).with_write_actor(db.handle.clone());
 
         let err = svc
             .validate("not-a-real-token")
@@ -558,9 +585,9 @@ mod tests {
 
     #[tokio::test]
     async fn revoke_is_idempotent_and_rejects_unknown_tokens() {
-        let pool = test_support::test_pool().await;
-        let (admin, lib_a, _, _, _, _) = setup(&pool).await;
-        let svc = ShareService::new(pool);
+        let db = test_support::test_db().await;
+        let (admin, lib_a, _, _, _, _) = setup(&db).await;
+        let svc = ShareService::new(db.pool.clone()).with_write_actor(db.handle.clone());
 
         let token = svc
             .create_library_token(admin, lib_a, None)
@@ -583,9 +610,9 @@ mod tests {
 
     #[tokio::test]
     async fn create_token_validates_target_exists() {
-        let pool = test_support::test_pool().await;
-        let (admin, _, _, _, _, _) = setup(&pool).await;
-        let svc = ShareService::new(pool);
+        let db = test_support::test_db().await;
+        let (admin, _, _, _, _, _) = setup(&db).await;
+        let svc = ShareService::new(db.pool.clone()).with_write_actor(db.handle.clone());
 
         let err = svc
             .create_library_token(admin.clone(), LibraryId::new(), None)
@@ -608,9 +635,9 @@ mod tests {
 
     #[tokio::test]
     async fn create_token_rejects_too_short_expiry() {
-        let pool = test_support::test_pool().await;
-        let (admin, lib_a, _, _, _, _) = setup(&pool).await;
-        let svc = ShareService::new(pool);
+        let db = test_support::test_db().await;
+        let (admin, lib_a, _, _, _, _) = setup(&db).await;
+        let svc = ShareService::new(db.pool.clone()).with_write_actor(db.handle.clone());
 
         let err = svc
             .create_library_token(admin, lib_a, Some(10))
@@ -624,9 +651,9 @@ mod tests {
 
     #[tokio::test]
     async fn list_by_creator_shows_revoked_and_expired_tokens() {
-        let pool = test_support::test_pool().await;
-        let (admin, lib_a, _, _, _, _) = setup(&pool).await;
-        let svc = ShareService::new(pool);
+        let db = test_support::test_db().await;
+        let (admin, lib_a, _, _, _, _) = setup(&db).await;
+        let svc = ShareService::new(db.pool.clone()).with_write_actor(db.handle.clone());
 
         let active = svc
             .create_library_token(admin.clone(), lib_a.clone(), None)
@@ -656,9 +683,9 @@ mod tests {
 
     #[tokio::test]
     async fn explicit_expiry_lands_in_the_future() {
-        let pool = test_support::test_pool().await;
-        let (admin, lib_a, _, _, _, _) = setup(&pool).await;
-        let svc = ShareService::new(pool);
+        let db = test_support::test_db().await;
+        let (admin, lib_a, _, _, _, _) = setup(&db).await;
+        let svc = ShareService::new(db.pool.clone()).with_write_actor(db.handle.clone());
 
         let now = test_support::now_secs();
         let token = svc

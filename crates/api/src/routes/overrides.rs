@@ -1,4 +1,4 @@
-//! Metadata override endpoints (MAR-012) — read, apply, and clear the manual
+//! Metadata override endpoints — read, apply, and clear the manual
 //! per-field overrides that layer on top of provider metadata.
 //!
 //! Field-name and value-shape validation happens in the repository
@@ -149,10 +149,6 @@ pub async fn clear_override(
     Ok(StatusCode::NO_CONTENT)
 }
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -162,8 +158,9 @@ mod tests {
     use http_body_util::BodyExt;
     use mariner_core::models::library::LibraryType;
     use mariner_core::models::media_item::{self, NewMediaItem};
-    use mariner_core::models::media_metadata::{self, NewMediaMetadata};
-    use mariner_core::test_support::{now_secs, test_pool};
+    use mariner_core::models::media_metadata::NewMediaMetadata;
+    use mariner_core::test_support::now_secs;
+    use mariner_core::write_actor::WriteActorHandle;
     use sqlx::SqlitePool;
     use tower::util::ServiceExt;
 
@@ -172,12 +169,16 @@ mod tests {
         serde_json::from_slice(&bytes).unwrap()
     }
 
-    async fn seed_item_with_metadata(pool: &SqlitePool) -> (String, String) {
+    async fn seed_item_with_metadata(
+        handle: &WriteActorHandle,
+        _pool: &SqlitePool,
+    ) -> (String, String) {
         let t = now_secs();
         let lib =
-            mariner_core::test_support::seed_library(pool, "Movies", LibraryType::Movie, "").await;
+            mariner_core::test_support::seed_library(handle, "Movies", LibraryType::Movie, "")
+                .await;
         let item = media_item::insert(
-            pool,
+            handle,
             &NewMediaItem::builder()
                 .library_id(lib.id.clone())
                 .path("/movies/inception.mkv".to_owned())
@@ -194,8 +195,8 @@ mod tests {
         )
         .await
         .expect("seed item");
-        media_metadata::insert(
-            pool,
+        mariner_core::test_support::insert_media_metadata(
+            handle,
             &NewMediaMetadata::builder()
                 .media_item_id(item.id.clone())
                 .title("Inception".to_owned())
@@ -221,23 +222,10 @@ mod tests {
 
     #[tokio::test]
     async fn apply_override_and_read_metadata() {
-        let pool = test_pool().await;
-        let (_, item_id) = seed_item_with_metadata(&pool).await;
-
-        let state = crate::AppState::new(pool, None);
-        let user = state
-            .user_service
-            .register_first_admin("admin", "password", None)
-            .await
-            .expect("register admin");
-        let token = state
-            .auth_service
-            .create_session(user.id)
-            .await
-            .expect("create session");
+        let (state, token, _db) = authenticated_test_state().await;
+        let (_, item_id) = seed_item_with_metadata(&_db.handle, &_db.pool).await;
         let app = router().with_state(state);
 
-        // Apply an override.
         let res = app
             .clone()
             .oneshot(
@@ -258,7 +246,6 @@ mod tests {
         assert_eq!(body["field_name"], "title");
         assert_eq!(body["override_value"], "Inception (Director's Cut)");
 
-        // GET returns provider row + the override row.
         let res = app
             .clone()
             .oneshot(
@@ -276,7 +263,6 @@ mod tests {
         assert_eq!(body["overrides"].as_array().unwrap().len(), 1);
         assert_eq!(body["overrides"][0]["field_name"], "title");
 
-        // Clear the override.
         let res = app
             .oneshot(
                 Request::builder()
@@ -294,20 +280,8 @@ mod tests {
 
     #[tokio::test]
     async fn apply_override_rejects_invalid_field_and_value() {
-        let pool = test_pool().await;
-        let (_, item_id) = seed_item_with_metadata(&pool).await;
-
-        let state = crate::AppState::new(pool, None);
-        let user = state
-            .user_service
-            .register_first_admin("admin", "password", None)
-            .await
-            .expect("register admin");
-        let token = state
-            .auth_service
-            .create_session(user.id)
-            .await
-            .expect("create session");
+        let (state, token, _db) = authenticated_test_state().await;
+        let (_, item_id) = seed_item_with_metadata(&_db.handle, &_db.pool).await;
         let app = router().with_state(state);
 
         // Unknown field → 422.
@@ -344,7 +318,7 @@ mod tests {
 
     #[tokio::test]
     async fn metadata_endpoints_return_404_for_nonexistent_item() {
-        let (state, token) = authenticated_test_state().await;
+        let (state, token, _db) = authenticated_test_state().await;
         let app = router().with_state(state);
 
         let res = app

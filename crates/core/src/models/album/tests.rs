@@ -10,18 +10,19 @@ fn now() -> i64 {
     test_support::now_secs()
 }
 
-async fn seed_artist(pool: &sqlx::SqlitePool) -> ArtistId {
-    test_support::seed_artist(pool, "Radiohead").await.id
+async fn seed_artist(handle: &crate::write_actor::WriteActorHandle) -> ArtistId {
+    test_support::seed_artist(handle, "Radiohead").await.id
 }
 
 #[tokio::test]
 async fn insert_and_query_album() {
-    let pool = test_support::test_pool().await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
     let t = now();
-    let artist_id = seed_artist(&pool).await;
+    let artist_id = seed_artist(&db.handle).await;
 
-    let album = insert_via_pool(
-        &pool,
+    let album = test_support::insert_album(
+        &db.handle,
         &NewAlbum::builder()
             .artist_id(artist_id.clone())
             .title("OK Computer")
@@ -63,12 +64,13 @@ async fn find_by_id_returns_not_found_for_nonexistent_id() {
 
 #[tokio::test]
 async fn find_by_artist_id_returns_albums_ordered() {
-    let pool = test_support::test_pool().await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
     let t = now();
-    let artist_id = seed_artist(&pool).await;
+    let artist_id = seed_artist(&db.handle).await;
 
-    insert_via_pool(
-        &pool,
+    test_support::insert_album(
+        &db.handle,
         &NewAlbum::builder()
             .artist_id(artist_id.clone())
             .title("In Rainbows")
@@ -82,8 +84,8 @@ async fn find_by_artist_id_returns_albums_ordered() {
     .await
     .expect("album 2007");
 
-    insert_via_pool(
-        &pool,
+    test_support::insert_album(
+        &db.handle,
         &NewAlbum::builder()
             .artist_id(artist_id.clone())
             .title("Kid A")
@@ -107,8 +109,9 @@ async fn find_by_artist_id_returns_albums_ordered() {
 
 #[tokio::test]
 async fn find_by_artist_id_returns_empty_when_none() {
-    let pool = test_support::test_pool().await;
-    let artist_id = seed_artist(&pool).await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
+    let artist_id = seed_artist(&db.handle).await;
 
     let albums = find_by_artist_id(&pool, artist_id)
         .await
@@ -118,12 +121,12 @@ async fn find_by_artist_id_returns_empty_when_none() {
 
 #[tokio::test]
 async fn delete_album_succeeds_when_no_media_items() {
-    let pool = test_support::test_pool().await;
+    let db = test_support::test_db().await;
     let t = now();
-    let artist_id = seed_artist(&pool).await;
+    let artist_id = seed_artist(&db.handle).await;
 
-    let album = insert_via_pool(
-        &pool,
+    let album = test_support::insert_album(
+        &db.handle,
         &NewAlbum::builder()
             .artist_id(artist_id)
             .title("The Bends")
@@ -137,11 +140,11 @@ async fn delete_album_succeeds_when_no_media_items() {
     .await
     .expect("insert album");
 
-    delete(&pool, album.id.clone())
+    delete(&db.handle, album.id.clone())
         .await
         .expect("delete should succeed");
 
-    let err = find_by_id(&pool, album.id)
+    let err = find_by_id(&db.pool, album.id)
         .await
         .expect_err("should be gone");
     assert!(matches!(&err, ModelError::AlbumNotFound(_)));
@@ -149,23 +152,23 @@ async fn delete_album_succeeds_when_no_media_items() {
 
 #[tokio::test]
 async fn delete_nonexistent_album_is_noop() {
-    let pool = test_support::test_pool().await;
-    delete(&pool, AlbumId::new())
+    let db = test_support::test_db().await;
+    delete(&db.handle, AlbumId::new())
         .await
         .expect("delete of missing id should be Ok");
 }
 
 #[tokio::test]
 async fn delete_album_with_linked_media_items_fails() {
-    let pool = test_support::test_pool().await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
     let t = now();
-    let artist_id = seed_artist(&pool).await;
+    let artist_id = seed_artist(&db.handle).await;
 
-    // Seed a library for the media item.
-    let lib = test_support::seed_library(&pool, "Music", LibraryType::Music, "").await;
+    let lib = test_support::seed_library(&db.handle, "Music", LibraryType::Music, "").await;
 
-    let album = insert_via_pool(
-        &pool,
+    let album = test_support::insert_album(
+        &db.handle,
         &NewAlbum::builder()
             .artist_id(artist_id)
             .title("Kid A")
@@ -179,9 +182,8 @@ async fn delete_album_with_linked_media_items_fails() {
     .await
     .expect("insert album");
 
-    // Link a media item to the album.
     let _item = crate::models::media_item::insert(
-        &pool,
+        &db.handle,
         &crate::models::NewMediaItem::builder()
             .library_id(lib.id)
             .path("/music/kid_a/01_everything_in_its_right_place.flac".to_owned())
@@ -199,8 +201,8 @@ async fn delete_album_with_linked_media_items_fails() {
     .await
     .expect("insert media item");
 
-    // Attempt to delete the album — should fail with FK constraint.
-    let err = delete(&pool, album.id.clone())
+    // The delete should fail on the foreign-key constraint.
+    let err = delete(&db.handle, album.id.clone())
         .await
         .expect_err("delete should fail");
 
@@ -210,7 +212,6 @@ async fn delete_album_with_linked_media_items_fails() {
         "expected foreign key constraint error, got: {err}"
     );
 
-    // The album should still exist.
     let found = find_by_id(&pool, album.id)
         .await
         .expect("album still exists");

@@ -1,4 +1,4 @@
-//! Webhook configuration endpoints (MAR-048).
+//! Webhook configuration endpoints.
 //!
 //! Admin-only CRUD for webhook destinations. Each config pairs a URL with the
 //! list of event names it wants delivered. Event names are not validated
@@ -39,7 +39,7 @@ pub struct CreateWebhookRequest {
     event_types: Vec<String>,
 }
 
-/// Create a webhook config (admin only, MAR-034 role gate).
+/// Create a webhook config (admin only).
 #[utoipa::path(
     post,
     path = "/api/v1/webhooks",
@@ -115,8 +115,6 @@ async fn delete_webhook(
     Ok(Json(serde_json::json!({"deleted": true})))
 }
 
-// ── Tests ──────────────────────────────────────────────────────────────────
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -126,13 +124,15 @@ mod tests {
     use serde_json::json;
     use tower::util::ServiceExt;
 
-    async fn test_state_with_admin() -> (crate::AppState, String) {
-        let pool = mariner_core::test_support::test_pool().await;
-        let user = mariner_core::test_support::seed_user(&pool, "admin", true).await;
-        let session = mariner_core::test_support::seed_session(&pool, &user.id).await;
-        let state = crate::AppState::new(pool, None);
+    use mariner_core::test_support::TestDb;
 
-        (state, session.token)
+    async fn test_state_with_admin() -> (crate::AppState, String, TestDb) {
+        let db = mariner_core::test_support::test_db().await;
+        let user = mariner_core::test_support::seed_user(&db.handle, "admin", true).await;
+        let session = mariner_core::test_support::seed_session(&db.handle, &user.id).await;
+        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
+
+        (state, session.token, db)
     }
 
     fn test_app(state: crate::AppState) -> axum::Router {
@@ -174,7 +174,7 @@ mod tests {
 
     #[tokio::test]
     async fn admin_can_create_list_and_delete_webhooks() {
-        let (state, token) = test_state_with_admin().await;
+        let (state, token, _db) = test_state_with_admin().await;
         let app = test_app(state);
 
         let res = app
@@ -193,7 +193,6 @@ mod tests {
         assert_eq!(created["enabled"], true);
         let id = created["id"].as_str().unwrap().to_owned();
 
-        // List shows the config.
         let res = app
             .clone()
             .oneshot(auth_get(&token, "/api/v1/webhooks"))
@@ -203,7 +202,6 @@ mod tests {
         let listed = body_json(res).await;
         assert_eq!(listed["items"].as_array().unwrap().len(), 1);
 
-        // Delete removes it.
         let res = app
             .clone()
             .oneshot(auth_delete(&token, &format!("/api/v1/webhooks/{id}")))
@@ -221,12 +219,10 @@ mod tests {
 
     #[tokio::test]
     async fn standard_user_cannot_manage_webhooks() {
-        let pool = mariner_core::test_support::test_pool().await;
-        let admin = mariner_core::test_support::seed_user(&pool, "admin", true).await;
-        let _admin_session = mariner_core::test_support::seed_session(&pool, &admin.id).await;
-        let std_user = mariner_core::test_support::seed_user(&pool, "bob", false).await;
-        let bob_session = mariner_core::test_support::seed_session(&pool, &std_user.id).await;
-        let state = crate::AppState::new(pool, None);
+        let db = mariner_core::test_support::test_db().await;
+        let std_user = mariner_core::test_support::seed_user(&db.handle, "bob", false).await;
+        let bob_session = mariner_core::test_support::seed_session(&db.handle, &std_user.id).await;
+        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
 
         let app = test_app(state);
         let res = app
@@ -242,7 +238,7 @@ mod tests {
 
     #[tokio::test]
     async fn unauthenticated_webhook_requests_are_rejected() {
-        let (state, _token) = test_state_with_admin().await;
+        let (state, _token, _db) = test_state_with_admin().await;
         let app = test_app(state);
 
         for req in [
@@ -268,7 +264,7 @@ mod tests {
 
     #[tokio::test]
     async fn create_rejects_invalid_url() {
-        let (state, token) = test_state_with_admin().await;
+        let (state, token, _db) = test_state_with_admin().await;
         let app = test_app(state);
 
         let res = app
@@ -284,7 +280,7 @@ mod tests {
 
     #[tokio::test]
     async fn create_rejects_empty_event_types() {
-        let (state, token) = test_state_with_admin().await;
+        let (state, token, _db) = test_state_with_admin().await;
         let app = test_app(state);
 
         let res = app
@@ -300,7 +296,7 @@ mod tests {
 
     #[tokio::test]
     async fn delete_missing_webhook_returns_404() {
-        let (state, token) = test_state_with_admin().await;
+        let (state, token, _db) = test_state_with_admin().await;
         let app = test_app(state);
 
         let res = app

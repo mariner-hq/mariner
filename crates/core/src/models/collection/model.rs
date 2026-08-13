@@ -1,5 +1,5 @@
-//! Data types for collections (ADR-023: this module holds types only; the
-//! repository lives in the sibling [`repo`] module).
+//! Data types for collections; the repository lives in the sibling [`repo`]
+//! module.
 
 use crate::domain::{CollectionId, CollectionItemId, ItemId, UserId};
 use crate::models::error::ModelError;
@@ -16,7 +16,7 @@ pub struct Collection {
 
 /// Fields needed to create a new collection row.
 ///
-/// ADR-026: fields are private and the only construction path is
+/// Fields are private and the only construction path is
 /// [`NewCollection::builder`], which requires every field and rejects an empty
 /// `name`. The repository layer reads fields through the `pub(crate)` accessors
 /// below.
@@ -29,7 +29,7 @@ pub struct NewCollection {
 }
 
 impl NewCollection {
-    /// Start building a new collection (ADR-026).
+    /// Start building a new collection.
     pub fn builder() -> NewCollectionBuilder {
         NewCollectionBuilder::default()
     }
@@ -49,7 +49,7 @@ impl NewCollection {
     }
 }
 
-/// Builder for [`NewCollection`] (ADR-026).
+/// Builder for [`NewCollection`].
 ///
 /// All four fields must be set before [`build`](Self::build) succeeds, and
 /// `name` must not be empty.

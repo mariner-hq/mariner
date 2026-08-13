@@ -1,4 +1,4 @@
-//! Person browsing endpoints — list, detail, and paginated credits (MAR-020).
+//! Person browsing endpoints — list, detail, and paginated credits.
 //!
 //! Every response uses DTOs distinct from internal domain structs so that
 //! future schema changes don't become API-breaking changes.
@@ -25,10 +25,6 @@ pub fn router() -> Router<crate::AppState> {
         .route("/api/v1/people/:id", get(get_person))
         .route("/api/v1/people/:id/credits", get(get_person_credits))
 }
-
-// ---------------------------------------------------------------------------
-// Endpoints
-// ---------------------------------------------------------------------------
 
 /// List all people.
 ///
@@ -126,10 +122,6 @@ pub async fn get_person_credits(
     Ok(Json(PaginatedItemsResponse::from_result(result)))
 }
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -139,17 +131,17 @@ mod tests {
     use http_body_util::BodyExt;
     use mariner_core::domain::{ItemId, LibraryId};
     use mariner_core::models::library::{Library, LibraryType};
-    use mariner_core::models::media_metadata::{self, NewMediaMetadata};
-    use mariner_core::models::person::{self as person_repo, NewMediaItemCast, NewMediaItemCrew};
-    use mariner_core::test_support::{now_secs, test_pool};
+    use mariner_core::models::media_metadata::NewMediaMetadata;
+    use mariner_core::models::person::{NewMediaItemCast, NewMediaItemCrew};
+    use mariner_core::test_support::now_secs;
+    use mariner_core::write_actor::WriteActorHandle;
     use serde_json::Value;
-    use sqlx::SqlitePool;
     use tower::util::ServiceExt;
 
-    async fn seed_library(pool: &SqlitePool) -> Library {
+    async fn seed_library(handle: &WriteActorHandle) -> Library {
         let t = now_secs();
         mariner_core::test_support::seed_library(
-            pool,
+            handle,
             &format!("test_lib_person_api_{}", t),
             LibraryType::Movie,
             "",
@@ -157,10 +149,10 @@ mod tests {
         .await
     }
 
-    async fn seed_item(pool: &SqlitePool, library_id: LibraryId) -> ItemId {
+    async fn seed_item(handle: &WriteActorHandle, library_id: LibraryId) -> ItemId {
         let t = now_secs();
         let item = mariner_core::test_support::seed_media_item(
-            pool,
+            handle,
             &library_id,
             &format!("/tmp/test_{}.mkv", t),
         )
@@ -168,10 +160,10 @@ mod tests {
         item.id
     }
 
-    async fn seed_metadata(pool: &SqlitePool, media_item_id: ItemId, title: &str) {
+    async fn seed_metadata(handle: &WriteActorHandle, media_item_id: ItemId, title: &str) {
         let t = now_secs();
-        media_metadata::insert(
-            pool,
+        mariner_core::test_support::insert_media_metadata(
+            handle,
             &NewMediaMetadata::builder()
                 .media_item_id(media_item_id)
                 .title(title.to_owned())
@@ -193,8 +185,8 @@ mod tests {
         .expect("seed metadata");
     }
 
-    async fn seed_person(pool: &SqlitePool, name: &str) -> mariner_core::models::Person {
-        mariner_core::test_support::seed_person(pool, name).await
+    async fn seed_person(handle: &WriteActorHandle, name: &str) -> mariner_core::models::Person {
+        mariner_core::test_support::seed_person(handle, name).await
     }
 
     async fn body_json(response: axum::response::Response) -> Value {
@@ -202,13 +194,9 @@ mod tests {
         serde_json::from_slice(&bytes).unwrap()
     }
 
-    // -----------------------------------------------------------------------
-    // List people
-    // -----------------------------------------------------------------------
-
     #[tokio::test]
     async fn list_people_returns_empty_array_when_none() {
-        let (state, token) = authenticated_test_state().await;
+        let (state, token, _db) = authenticated_test_state().await;
         let app = router().with_state(state);
 
         let res = app
@@ -229,17 +217,17 @@ mod tests {
 
     #[tokio::test]
     async fn list_people_returns_all_with_credit_counts() {
-        let pool = test_pool().await;
-        let lib = seed_library(&pool).await;
-        let item_id = seed_item(&pool, lib.id).await;
+        let (state, token, _db) = authenticated_test_state().await;
+        let lib = seed_library(&_db.handle).await;
+        let item_id = seed_item(&_db.handle, lib.id).await;
 
-        let keanu = seed_person(&pool, "Keanu Reeves").await;
-        let nolan = seed_person(&pool, "Christopher Nolan").await;
+        let keanu = seed_person(&_db.handle, "Keanu Reeves").await;
+        let nolan = seed_person(&_db.handle, "Christopher Nolan").await;
 
         let t = now_secs();
         // Keanu as cast.
-        person_repo::credit_as_cast(
-            &pool,
+        mariner_core::test_support::credit_as_cast(
+            &_db.handle,
             &NewMediaItemCast {
                 media_item_id: item_id.clone(),
                 person_id: keanu.id,
@@ -252,8 +240,8 @@ mod tests {
         .expect("credit keanu");
 
         // Nolan as director.
-        person_repo::credit_as_crew(
-            &pool,
+        mariner_core::test_support::credit_as_crew(
+            &_db.handle,
             &NewMediaItemCrew {
                 media_item_id: item_id,
                 person_id: nolan.id,
@@ -263,18 +251,6 @@ mod tests {
         )
         .await
         .expect("credit nolan");
-
-        let state = crate::AppState::new(pool, None);
-        let user = state
-            .user_service
-            .register_first_admin("admin", "password", None)
-            .await
-            .expect("register admin");
-        let token = state
-            .auth_service
-            .create_session(user.id)
-            .await
-            .expect("create session");
         let app = router().with_state(state);
 
         let res = app
@@ -300,20 +276,16 @@ mod tests {
         assert_eq!(people[1]["credit_count"], 1);
     }
 
-    // -----------------------------------------------------------------------
-    // Get a single person
-    // -----------------------------------------------------------------------
-
     #[tokio::test]
     async fn get_person_returns_person_by_id() {
-        let pool = test_pool().await;
-        let lib = seed_library(&pool).await;
-        let item_id = seed_item(&pool, lib.id).await;
+        let (state, token, _db) = authenticated_test_state().await;
+        let lib = seed_library(&_db.handle).await;
+        let item_id = seed_item(&_db.handle, lib.id).await;
 
-        let person = seed_person(&pool, "Keanu Reeves").await;
+        let person = seed_person(&_db.handle, "Keanu Reeves").await;
         let t = now_secs();
-        person_repo::credit_as_cast(
-            &pool,
+        mariner_core::test_support::credit_as_cast(
+            &_db.handle,
             &NewMediaItemCast {
                 media_item_id: item_id,
                 person_id: person.id.clone(),
@@ -324,18 +296,6 @@ mod tests {
         )
         .await
         .expect("credit");
-
-        let state = crate::AppState::new(pool, None);
-        let user = state
-            .user_service
-            .register_first_admin("admin", "password", None)
-            .await
-            .expect("register admin");
-        let token = state
-            .auth_service
-            .create_session(user.id)
-            .await
-            .expect("create session");
         let app = router().with_state(state);
 
         let res = app
@@ -358,7 +318,7 @@ mod tests {
 
     #[tokio::test]
     async fn get_person_returns_404_for_nonexistent_id() {
-        let (state, token) = authenticated_test_state().await;
+        let (state, token, _db) = authenticated_test_state().await;
         let app = router().with_state(state);
 
         let res = app
@@ -377,21 +337,17 @@ mod tests {
         assert_eq!(body["code"], "not_found");
     }
 
-    // -----------------------------------------------------------------------
-    // Person credits (paginated)
-    // -----------------------------------------------------------------------
-
     #[tokio::test]
     async fn person_credits_returns_paginated_items_with_metadata() {
-        let pool = test_pool().await;
-        let lib = seed_library(&pool).await;
-        let item_id = seed_item(&pool, lib.id).await;
-        seed_metadata(&pool, item_id.clone(), "The Matrix").await;
+        let (state, token, _db) = authenticated_test_state().await;
+        let lib = seed_library(&_db.handle).await;
+        let item_id = seed_item(&_db.handle, lib.id).await;
+        seed_metadata(&_db.handle, item_id.clone(), "The Matrix").await;
 
-        let keanu = seed_person(&pool, "Keanu Reeves").await;
+        let keanu = seed_person(&_db.handle, "Keanu Reeves").await;
         let t = now_secs();
-        person_repo::credit_as_cast(
-            &pool,
+        mariner_core::test_support::credit_as_cast(
+            &_db.handle,
             &NewMediaItemCast {
                 media_item_id: item_id,
                 person_id: keanu.id.clone(),
@@ -402,18 +358,6 @@ mod tests {
         )
         .await
         .expect("credit");
-
-        let state = crate::AppState::new(pool, None);
-        let user = state
-            .user_service
-            .register_first_admin("admin", "password", None)
-            .await
-            .expect("register admin");
-        let token = state
-            .auth_service
-            .create_session(user.id)
-            .await
-            .expect("create session");
         let app = router().with_state(state);
 
         let res = app
@@ -439,7 +383,7 @@ mod tests {
 
     #[tokio::test]
     async fn person_credits_returns_404_for_nonexistent_person() {
-        let (state, token) = authenticated_test_state().await;
+        let (state, token, _db) = authenticated_test_state().await;
         let app = router().with_state(state);
 
         let res = app
@@ -460,20 +404,8 @@ mod tests {
 
     #[tokio::test]
     async fn person_credits_returns_empty_items_when_no_credits() {
-        let pool = test_pool().await;
-        let person = seed_person(&pool, "Unknown Person").await;
-
-        let state = crate::AppState::new(pool, None);
-        let user = state
-            .user_service
-            .register_first_admin("admin", "password", None)
-            .await
-            .expect("register admin");
-        let token = state
-            .auth_service
-            .create_session(user.id)
-            .await
-            .expect("create session");
+        let (state, token, _db) = authenticated_test_state().await;
+        let person = seed_person(&_db.handle, "Unknown Person").await;
         let app = router().with_state(state);
 
         let res = app
@@ -495,16 +427,16 @@ mod tests {
 
     #[tokio::test]
     async fn person_credits_returns_items_with_crew_only_credits() {
-        let pool = test_pool().await;
-        let lib = seed_library(&pool).await;
-        let item_id = seed_item(&pool, lib.id).await;
-        seed_metadata(&pool, item_id.clone(), "Inception").await;
+        let (state, token, _db) = authenticated_test_state().await;
+        let lib = seed_library(&_db.handle).await;
+        let item_id = seed_item(&_db.handle, lib.id).await;
+        seed_metadata(&_db.handle, item_id.clone(), "Inception").await;
 
-        let nolan = seed_person(&pool, "Christopher Nolan").await;
+        let nolan = seed_person(&_db.handle, "Christopher Nolan").await;
         let t = now_secs();
-        person_repo::credit_as_crew(
-            &pool,
-            &person_repo::NewMediaItemCrew {
+        mariner_core::test_support::credit_as_crew(
+            &_db.handle,
+            &NewMediaItemCrew {
                 media_item_id: item_id,
                 person_id: nolan.id.clone(),
                 job: "Director".to_owned(),
@@ -513,18 +445,6 @@ mod tests {
         )
         .await
         .expect("credit");
-
-        let state = crate::AppState::new(pool, None);
-        let user = state
-            .user_service
-            .register_first_admin("admin", "password", None)
-            .await
-            .expect("register admin");
-        let token = state
-            .auth_service
-            .create_session(user.id)
-            .await
-            .expect("create session");
         let app = router().with_state(state);
 
         let res = app
@@ -553,18 +473,18 @@ mod tests {
 
     #[tokio::test]
     async fn person_credits_deduplicates_cast_and_crew_on_same_item() {
-        let pool = test_pool().await;
-        let lib = seed_library(&pool).await;
-        let item_id = seed_item(&pool, lib.id).await;
-        seed_metadata(&pool, item_id.clone(), "The Matrix").await;
+        let (state, token, _db) = authenticated_test_state().await;
+        let lib = seed_library(&_db.handle).await;
+        let item_id = seed_item(&_db.handle, lib.id).await;
+        seed_metadata(&_db.handle, item_id.clone(), "The Matrix").await;
 
-        let keanu = seed_person(&pool, "Keanu Reeves").await;
+        let keanu = seed_person(&_db.handle, "Keanu Reeves").await;
         let t = now_secs();
 
         // Keanu as cast.
-        person_repo::credit_as_cast(
-            &pool,
-            &person_repo::NewMediaItemCast {
+        mariner_core::test_support::credit_as_cast(
+            &_db.handle,
+            &NewMediaItemCast {
                 media_item_id: item_id.clone(),
                 person_id: keanu.id.clone(),
                 character_name: Some("Neo".to_owned()),
@@ -576,9 +496,9 @@ mod tests {
         .expect("cast");
 
         // Keanu also as producer.
-        person_repo::credit_as_crew(
-            &pool,
-            &person_repo::NewMediaItemCrew {
+        mariner_core::test_support::credit_as_crew(
+            &_db.handle,
+            &NewMediaItemCrew {
                 media_item_id: item_id.clone(),
                 person_id: keanu.id.clone(),
                 job: "Producer".to_owned(),
@@ -587,18 +507,6 @@ mod tests {
         )
         .await
         .expect("crew");
-
-        let state = crate::AppState::new(pool, None);
-        let user = state
-            .user_service
-            .register_first_admin("admin", "password", None)
-            .await
-            .expect("register admin");
-        let token = state
-            .auth_service
-            .create_session(user.id)
-            .await
-            .expect("create session");
         let app = router().with_state(state);
 
         let res = app

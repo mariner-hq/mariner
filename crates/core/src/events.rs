@@ -1,4 +1,4 @@
-//! In-process domain events (ADR-025).
+//! In-process domain events.
 //!
 //! Business actions emit *facts that already happened* ([`DomainEvent`]) onto
 //! the [`EventBus`] instead of directly coordinating unrelated concerns. This
@@ -80,7 +80,7 @@ impl EventBus {
     }
 }
 
-/// Emitted after a library scan completes (MAR-004/005).
+/// Emitted after a library scan completes.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct LibraryScanned {
     /// The library that was scanned.
@@ -107,7 +107,7 @@ impl DomainEvent for LibraryScanned {
 /// Emitted after a media item's metadata is (re)written by a provider.
 ///
 /// Published by [`EnrichmentService::enrich_item`](crate::services::EnrichmentService::enrich_item)
-/// after a successful enrichment commit (MAR-024).
+/// after a successful enrichment commit.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct ItemMetadataUpdated {
     /// The media item whose metadata changed.
@@ -131,7 +131,7 @@ impl DomainEvent for ItemMetadataUpdated {
     }
 }
 
-/// Emitted periodically during a bulk enrichment run (MAR-024).
+/// Emitted periodically during a bulk enrichment run.
 ///
 /// Subscribers (logging, metrics, UI) receive progress updates without
 /// polling. Published every N items (N=1 for small libraries, N=100 for large).
@@ -169,7 +169,7 @@ impl DomainEvent for BulkEnrichmentProgress {
 }
 
 /// Emitted periodically while [`ProbeService`](crate::services::ProbeService)
-/// probes a batch of files in parallel (MAR-024 follow-up).
+/// probes a batch of files in parallel.
 ///
 /// Published from the batch collector as each probe task completes, so
 /// subscribers see live progress during the otherwise-silent probe phase.
@@ -204,19 +204,19 @@ impl DomainEvent for ProbeBatchProgress {
     }
 }
 
-/// Emitted when a client begins streaming a media item (MAR-027).
+/// Emitted when a client begins streaming a media item.
 ///
 /// Published by the streaming handler after the playback session row is
 /// created. Subscribers (analytics, WebSocket notifications, …) can react
 /// without the streaming handler knowing about them.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct StreamStarted {
-    /// The user who started the stream (default owner until MAR-033/034).
+    /// The user who started the stream (the default owner in v1).
     pub user_id: UserId,
     /// The media item being streamed.
     pub item_id: ItemId,
     /// Always 0.0 — position tracking is the player's job via
-    /// `PUT /items/{id}/playback-state` (MAR-025).
+    /// `PUT /items/{id}/playback-state`.
     pub position_seconds: f64,
 }
 
@@ -235,7 +235,7 @@ impl DomainEvent for StreamStarted {
     }
 }
 
-/// Emitted when a scan pipeline starts for a library (MAR-101).
+/// Emitted when a scan pipeline starts for a library.
 ///
 /// The pipeline is walk → probe → enrich → trickplay, driven by the
 /// [`ScanOrchestratorService`](crate::scanner::ScanOrchestratorService).
@@ -260,7 +260,7 @@ impl DomainEvent for ScanStarted {
     }
 }
 
-/// Emitted periodically while the filesystem walk discovers files (MAR-101).
+/// Emitted periodically while the filesystem walk discovers files.
 ///
 /// The walk cannot know its total up front, so this carries the cumulative
 /// count — the UI shows "Finding files… · N found", not a fake ratio.
@@ -287,8 +287,8 @@ impl DomainEvent for ScanWalkProgress {
     }
 }
 
-/// Emitted when a scan pipeline's walk phase completes for a library
-/// (MAR-101). Enrichment, probing, and trickplay run as independent
+/// Emitted when a scan pipeline's walk phase completes for a library.
+/// Enrichment, probing, and trickplay run as independent
 /// background pools and publish their own progress events — this event
 /// signals only that the filesystem walk finished and items were enqueued.
 ///

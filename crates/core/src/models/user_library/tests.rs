@@ -2,12 +2,13 @@ use super::*;
 use crate::domain::LibraryId;
 use crate::models::library::LibraryType;
 use crate::test_support;
+use crate::write_actor::WriteActorHandle;
 
-async fn setup(pool: &sqlx::SqlitePool) -> (crate::domain::UserId, LibraryId, LibraryId) {
+async fn setup(handle: &WriteActorHandle) -> (crate::domain::UserId, LibraryId, LibraryId) {
     let t = test_support::now_secs();
 
     let user = crate::models::user::insert(
-        pool,
+        handle,
         &crate::models::NewUser {
             username: "libuser".to_owned(),
             password_hash: "$argon2id$v=19$m=65536,t=3,p=4$salt$hash".to_owned(),
@@ -20,26 +21,26 @@ async fn setup(pool: &sqlx::SqlitePool) -> (crate::domain::UserId, LibraryId, Li
     .await
     .expect("insert user");
 
-    let lib1 = test_support::seed_library(pool, "Movies", LibraryType::Movie, "").await;
+    let lib1 = test_support::seed_library(handle, "Movies", LibraryType::Movie, "").await;
 
-    let lib2 = test_support::seed_library(pool, "TV", LibraryType::Tv, "").await;
+    let lib2 = test_support::seed_library(handle, "TV", LibraryType::Tv, "").await;
 
     (user.id, lib1.id, lib2.id)
 }
 
 #[tokio::test]
 async fn grant_and_find_round_trips() {
-    let pool = test_support::test_pool().await;
-    let (user_id, lib1_id, lib2_id) = setup(&pool).await;
+    let db = test_support::test_db().await;
+    let (user_id, lib1_id, lib2_id) = setup(&db.handle).await;
 
-    grant(&pool, user_id.clone(), lib1_id.clone())
+    grant(&db.handle, user_id.clone(), lib1_id.clone())
         .await
         .expect("grant lib1");
-    grant(&pool, user_id.clone(), lib2_id.clone())
+    grant(&db.handle, user_id.clone(), lib2_id.clone())
         .await
         .expect("grant lib2");
 
-    let libs = find_for_user(&pool, user_id.clone())
+    let libs = find_for_user(&db.pool, user_id.clone())
         .await
         .expect("find_for_user");
     assert_eq!(libs.len(), 2);
@@ -49,17 +50,17 @@ async fn grant_and_find_round_trips() {
 
 #[tokio::test]
 async fn grant_is_idempotent() {
-    let pool = test_support::test_pool().await;
-    let (user_id, lib1_id, _) = setup(&pool).await;
+    let db = test_support::test_db().await;
+    let (user_id, lib1_id, _) = setup(&db.handle).await;
 
-    grant(&pool, user_id.clone(), lib1_id.clone())
+    grant(&db.handle, user_id.clone(), lib1_id.clone())
         .await
         .expect("first grant");
-    grant(&pool, user_id.clone(), lib1_id.clone())
+    grant(&db.handle, user_id.clone(), lib1_id.clone())
         .await
         .expect("second grant should be idempotent");
 
-    let libs = find_for_user(&pool, user_id.clone())
+    let libs = find_for_user(&db.pool, user_id.clone())
         .await
         .expect("find_for_user");
     assert_eq!(
@@ -71,21 +72,21 @@ async fn grant_is_idempotent() {
 
 #[tokio::test]
 async fn revoke_removes_access() {
-    let pool = test_support::test_pool().await;
-    let (user_id, lib1_id, lib2_id) = setup(&pool).await;
+    let db = test_support::test_db().await;
+    let (user_id, lib1_id, lib2_id) = setup(&db.handle).await;
 
-    grant(&pool, user_id.clone(), lib1_id.clone())
+    grant(&db.handle, user_id.clone(), lib1_id.clone())
         .await
         .expect("grant 1");
-    grant(&pool, user_id.clone(), lib2_id.clone())
+    grant(&db.handle, user_id.clone(), lib2_id.clone())
         .await
         .expect("grant 2");
 
-    revoke(&pool, user_id.clone(), lib1_id.clone())
+    revoke(&db.handle, user_id.clone(), lib1_id.clone())
         .await
         .expect("revoke");
 
-    let libs = find_for_user(&pool, user_id.clone())
+    let libs = find_for_user(&db.pool, user_id.clone())
         .await
         .expect("find_for_user");
     assert_eq!(libs.len(), 1);
@@ -94,20 +95,18 @@ async fn revoke_removes_access() {
 
 #[tokio::test]
 async fn set_libraries_replaces_entire_list() {
-    let pool = test_support::test_pool().await;
-    let (user_id, lib1_id, lib2_id) = setup(&pool).await;
+    let db = test_support::test_db().await;
+    let (user_id, lib1_id, lib2_id) = setup(&db.handle).await;
 
-    // Start with one library.
-    grant(&pool, user_id.clone(), lib1_id.clone())
+    grant(&db.handle, user_id.clone(), lib1_id.clone())
         .await
         .expect("grant");
 
-    // Replace with only lib2.
-    set_libraries(&pool, user_id.clone(), std::slice::from_ref(&lib2_id))
+    set_libraries(&db.handle, user_id.clone(), std::slice::from_ref(&lib2_id))
         .await
         .expect("set_libraries");
 
-    let libs = find_for_user(&pool, user_id.clone())
+    let libs = find_for_user(&db.pool, user_id.clone())
         .await
         .expect("find_for_user");
     assert_eq!(libs, vec![lib2_id]);
@@ -115,10 +114,12 @@ async fn set_libraries_replaces_entire_list() {
 
 #[tokio::test]
 async fn new_user_sees_zero_libraries() {
-    let pool = test_support::test_pool().await;
-    let (user_id, _, _) = setup(&pool).await;
+    let db = test_support::test_db().await;
+    let (user_id, _, _) = setup(&db.handle).await;
 
-    let libs = find_for_user(&pool, user_id).await.expect("find_for_user");
+    let libs = find_for_user(&db.pool, user_id)
+        .await
+        .expect("find_for_user");
     assert!(
         libs.is_empty(),
         "new non-admin user should see zero libraries by default"
@@ -127,21 +128,21 @@ async fn new_user_sees_zero_libraries() {
 
 #[tokio::test]
 async fn delete_by_user_cleans_all_grants() {
-    let pool = test_support::test_pool().await;
-    let (user_id, lib1_id, lib2_id) = setup(&pool).await;
+    let db = test_support::test_db().await;
+    let (user_id, lib1_id, lib2_id) = setup(&db.handle).await;
 
-    grant(&pool, user_id.clone(), lib1_id.clone())
+    grant(&db.handle, user_id.clone(), lib1_id.clone())
         .await
         .expect("grant 1");
-    grant(&pool, user_id.clone(), lib2_id.clone())
+    grant(&db.handle, user_id.clone(), lib2_id.clone())
         .await
         .expect("grant 2");
 
-    delete_by_user(&pool, user_id.clone())
+    delete_by_user(&db.handle, user_id.clone())
         .await
         .expect("delete_by_user");
 
-    let libs = find_for_user(&pool, user_id.clone())
+    let libs = find_for_user(&db.pool, user_id.clone())
         .await
         .expect("find_for_user");
     assert!(libs.is_empty());

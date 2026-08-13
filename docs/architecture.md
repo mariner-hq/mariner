@@ -1018,7 +1018,45 @@ write SQL themselves and never reach into another table's module.
 
 ---
 
-## 11. Current Gaps (Explicitly Deferred)
+## 11. WriteActor: Single-Writer Architecture
+
+All SQLite **writes** go through a single serial `WriteActor` that owns one
+dedicated connection; **reads** stay concurrent on the `SqlitePool` (WAL mode).
+This removes the write-lock contention (`database is locked`) that the
+concurrent enrichment/probe/scan workers previously caused.
+
+```mermaid
+graph LR
+    SVC[Application Services] --> WA[WriteActorHandle]
+    SVC --> POOL[SqlitePool<br/>reads]
+    WA -->|high / low priority| ACT[WriteActor<br/>single connection]
+    ACT --> DB[(mariner.db)]
+    POOL --> DB
+    EV[ActivityFeedService] --> EVDB[(events.db<br/>activity_feed only)]
+```
+
+Key invariants:
+- The **repo** is still the only layer that touches the database (ADR-014). A
+  repo write function now sends a `WriteCommand` through the handle; the
+  service calls the repo as before and never constructs SQL or `SqlValue`s.
+- `WriteCommand` carries dedicated atomic variants (`EnrichItem`, `EnrichShow`,
+  `ProbeItem`, `InsertBatch`, `UpdateSizeMtimeBatch`, `ClearMissingBatch`,
+  `MarkMissingBatch`, `ScaffoldTvHierarchy`, `DeleteLibrary`, …) plus generic
+  CRUD (`GenericInsert`/`GenericUpdate`/`GenericDelete`/`GenericUpsert`).
+- Two priority lanes: `send_high()` for user actions, `send_low()` for
+  background work (enrichment, probe, scan). Low-priority commands are
+  opportunistically batched into one `BEGIN IMMEDIATE` transaction (up to 64).
+- A panicking command is caught (`catch_unwind`) and reported back over its
+  oneshot channel without taking down the actor.
+- `activity_feed` stays on its own `events.db` and does **not** go through the
+  actor (append-only, and the highest-frequency writer).
+
+See `docs/plans/write-actor.md` for the full plan, invariants, and Day 1-14
+build order.
+
+---
+
+## 12. Current Gaps (Explicitly Deferred)
 
 | Gap | Deferred to | Why |
 |-----|-------------|-----|
@@ -1043,7 +1081,7 @@ browse (MAR-018), technical-info reads (MAR-021), metadata override endpoints
 
 ---
 
-## 12. Feature deep-dives
+## 13. Feature deep-dives
 
 Per ADR-012, this document keeps the system's *stable shape* (schema, flows,
 config, errors, repos). Features that need prose beyond the OpenAPI spec live

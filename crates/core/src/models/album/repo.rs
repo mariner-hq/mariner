@@ -1,39 +1,8 @@
-use super::model::{Album, NewAlbum};
+use super::model::Album;
 use crate::domain::{AlbumId, ArtistId};
 use crate::models::error::ModelError;
+use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WritePriority};
 use sqlx::SqlitePool;
-
-// ---------------------------------------------------------------------------
-// Album repository functions
-// ---------------------------------------------------------------------------
-
-/// Insert a new album and return the full row with its generated id.
-///
-/// Takes an explicit `&mut Transaction` because the pre-validation
-/// (artist FK check) requires a second executor call on the same connection.
-pub async fn insert(
-    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
-    new: &NewAlbum,
-) -> Result<Album, ModelError> {
-    crate::models::artist::find_by_id(&mut **tx, new.artist_id()).await?;
-
-    let id = AlbumId::new();
-    sqlx::query_as::<_, Album>(
-        "INSERT INTO albums (id, artist_id, title, year, provider_id, created_at, updated_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) \
-             RETURNING id, artist_id, title, year, provider_id, created_at, updated_at",
-    )
-    .bind(id)
-    .bind(new.artist_id())
-    .bind(new.title())
-    .bind(new.year())
-    .bind(new.provider_id())
-    .bind(new.created_at())
-    .bind(new.updated_at())
-    .fetch_one(&mut **tx)
-    .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))
-}
 
 /// Find an album by its id.
 pub async fn find_by_id(
@@ -116,28 +85,15 @@ pub async fn find_by_artist_id_and_title(
 ///
 /// Returns `DatabaseError` if a foreign key constraint is triggered
 /// (e.g. the album still has linked media_items — `ON DELETE RESTRICT`).
-pub async fn delete(pool: &SqlitePool, id: AlbumId) -> Result<(), ModelError> {
-    sqlx::query("DELETE FROM albums WHERE id = ?1")
-        .bind(id)
-        .execute(pool)
+pub async fn delete(write_actor: &WriteActorHandle, id: AlbumId) -> Result<(), ModelError> {
+    write_actor
+        .delete(
+            WritePriority::High,
+            TableName::Albums,
+            vec!["id"],
+            vec![SqlValue::text(id.to_string())],
+        )
         .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
-
     Ok(())
-}
-
-/// Convenience wrapper that calls [`insert`] inside a short-lived transaction.
-/// Use this when you have a `&SqlitePool` (e.g. in tests) rather than an
-/// existing transaction.
-#[cfg(any(test, feature = "test-utils"))]
-pub async fn insert_via_pool(pool: &SqlitePool, new: &NewAlbum) -> Result<Album, ModelError> {
-    let mut tx = pool
-        .begin()
-        .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
-    let album = insert(&mut tx, new).await?;
-    tx.commit()
-        .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
-    Ok(album)
 }

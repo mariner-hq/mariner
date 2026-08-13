@@ -17,6 +17,7 @@ pub mod subtitles;
 pub mod transcode;
 pub mod trickplay;
 pub mod util;
+pub mod write_actor;
 
 pub use domain::{
     ActivityFeedId, AlbumId, ArtistId, CollectionId, CollectionItemId, DownloadId, GenreId, ItemId,

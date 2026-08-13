@@ -1,4 +1,4 @@
-//! User-library access model and repository (ADR-023 facade, MAR-033).
+//! User-library access model and repository.
 
 mod model;
 mod repo;

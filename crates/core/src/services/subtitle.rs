@@ -1,14 +1,13 @@
-//! Subtitle service — discovery, extraction, and WebVTT conversion (MAR-030).
+//! Subtitle service — discovery, extraction, and WebVTT conversion.
 //!
-//! One business capability (ADR-027): make every subtitle track for a media
-//! item available to browsers as WebVTT. The service owns the on-demand
-//! pipeline:
+//! One business capability: make every subtitle track for a media item
+//! available to browsers as WebVTT. The service owns the on-demand pipeline:
 //!
 //! 1. **Discovery** (first `GET /items/{id}/subtitles`): enumerate embedded
 //!    subtitle streams via ffprobe and co-located sidecar files
 //!    (.srt/.ass/.vtt matching the media filename). Rows persist in the
 //!    `subtitles` table, so discovery runs once per item — never during
-//!    scanning (MAR-004/005) or enrichment (MAR-024).
+//!    scanning or enrichment.
 //! 2. **Extraction** (first serve of an embedded track): ffmpeg extracts the
 //!    stream to a standalone file in its native format, cached on disk.
 //! 3. **Conversion** (first serve of an SRT/ASS track): ffmpeg converts to
@@ -29,6 +28,7 @@ use crate::subtitles::{
     format_from_codec, format_from_extension, format_from_string, format_label, match_sidecar_stem,
     native_extension, SubtitleError, SubtitleFormat, SubtitleRunner,
 };
+use crate::write_actor::WriteActorHandle;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -114,10 +114,11 @@ struct DiscoveredSidecar {
     forced: bool,
 }
 
-/// Subtitle capability: discover, extract, convert, and serve (ADR-027).
+/// Subtitle capability: discover, extract, convert, and serve.
 #[derive(Clone)]
 pub struct SubtitleService {
     pool: sqlx::SqlitePool,
+    write_actor: Option<WriteActorHandle>,
     runner: Arc<dyn SubtitleRunner>,
     cache_dir: PathBuf,
     semaphore: Arc<Semaphore>,
@@ -162,11 +163,29 @@ impl SubtitleService {
     ) -> Self {
         Self {
             pool,
+            write_actor: None,
             runner,
             cache_dir,
             semaphore: Arc::new(Semaphore::new(MAX_CONCURRENT_SUBTITLE_JOBS)),
             discovery_locks: Arc::new(std::sync::Mutex::new(HashMap::new())),
         }
+    }
+
+    /// Attach a WriteActor handle. Called from main.rs after AppState
+    /// construction.
+    pub fn with_write_actor(mut self, handle: WriteActorHandle) -> Self {
+        self.write_actor = Some(handle);
+        self
+    }
+
+    /// Private accessor — all write call sites use this instead of directly
+    /// referencing `self.write_actor`.
+    fn wa(&self) -> Result<&WriteActorHandle, SubtitleServiceError> {
+        self.write_actor.as_ref().ok_or_else(|| {
+            SubtitleServiceError::DatabaseError(
+                "write_actor not set — call with_write_actor() before any write".into(),
+            )
+        })
     }
 
     /// List every discoverable subtitle track for a media item.
@@ -178,7 +197,7 @@ impl SubtitleService {
     /// file may be unprobeable while its sidecars are still servable.
     ///
     /// Rejects items that are not found or marked missing by the scanner. A
-    /// `restriction` (MAR-034) reports restricted items as not found.
+    /// `restriction` reports restricted items as not found.
     pub async fn list(
         &self,
         item_id: ItemId,
@@ -223,11 +242,6 @@ impl SubtitleService {
         }
 
         let now = crate::util::now_secs()?;
-        let mut tx = self
-            .pool
-            .begin()
-            .await
-            .map_err(|e| SubtitleServiceError::DatabaseError(e.to_string()))?;
 
         for stream in embedded {
             let format = stream
@@ -236,7 +250,7 @@ impl SubtitleService {
                 .map(format_from_codec)
                 .unwrap_or(SubtitleFormat::Unsupported);
             subtitle::insert_or_ignore(
-                &mut *tx,
+                self.wa()?,
                 &NewSubtitle {
                     media_item_id: item_id.clone(),
                     language: stream.language,
@@ -257,7 +271,7 @@ impl SubtitleService {
         for sidecar in sidecars {
             let format = format_from_extension(&sidecar.extension);
             subtitle::insert_or_ignore(
-                &mut *tx,
+                self.wa()?,
                 &NewSubtitle {
                     media_item_id: item_id.clone(),
                     language: sidecar.language,
@@ -275,10 +289,6 @@ impl SubtitleService {
             .await?;
         }
 
-        tx.commit()
-            .await
-            .map_err(|e| SubtitleServiceError::DatabaseError(e.to_string()))?;
-
         Ok(subtitle::find_by_media_item_id(&self.pool, item_id).await?)
     }
 
@@ -294,7 +304,7 @@ impl SubtitleService {
     /// - Unsupported formats (bitmap subs like `hdmv_pgs_subtitle`) are
     ///   listed at discovery but rejected here with
     ///   [`SubtitleServiceError::UnsupportedFormat`].
-    ///   A `restriction` (MAR-034) reports restricted items as not found.
+    ///   A `restriction` reports restricted items as not found.
     pub async fn serve(
         &self,
         item_id: ItemId,
@@ -331,7 +341,7 @@ impl SubtitleService {
             self.runner
                 .extract(Path::new(&item.path), track_index, format, &output)
                 .await?;
-            subtitle::mark_extracted(&self.pool, track.id.clone(), &output.to_string_lossy())
+            subtitle::mark_extracted(self.wa()?, track.id.clone(), &output.to_string_lossy())
                 .await?;
             source = Some(output);
         }
@@ -359,7 +369,7 @@ impl SubtitleService {
                 self.create_cache_dir(item_id).await?;
                 let _permit = self.acquire_job().await?;
                 self.runner.convert_to_vtt(&source, &output).await?;
-                subtitle::mark_converted(&self.pool, track.id, &output.to_string_lossy()).await?;
+                subtitle::mark_converted(self.wa()?, track.id, &output.to_string_lossy()).await?;
                 Ok(ServedSubtitle { path: output })
             }
         }
@@ -518,22 +528,28 @@ mod tests {
     use crate::test_support;
 
     struct TestContext {
+        #[allow(dead_code)]
+        _db: test_support::TestDb,
         pool: sqlx::SqlitePool,
+        handle: WriteActorHandle,
         cache: tempfile::TempDir,
         t: i64,
     }
 
     async fn setup() -> TestContext {
+        let db = test_support::test_db().await;
         TestContext {
-            pool: test_support::test_pool().await,
+            pool: db.pool.clone(),
+            handle: db.handle.clone(),
             cache: tempfile::tempdir().expect("tempdir"),
             t: test_support::now_secs(),
+            _db: db,
         }
     }
 
     async fn insert_movie(ctx: &TestContext, suffix: &str) -> ItemId {
         let lib = test_support::seed_library(
-            &ctx.pool,
+            &ctx.handle,
             &format!("SubLib_{suffix}"),
             LibraryType::Movie,
             "",
@@ -541,7 +557,7 @@ mod tests {
         .await;
 
         media_item::insert(
-            &ctx.pool,
+            &ctx.handle,
             &NewMediaItem::builder()
                 .library_id(lib.id)
                 .path(format!("/movies/{suffix}.mkv"))
@@ -567,7 +583,7 @@ mod tests {
         std::fs::write(&path, b"dummy media").expect("write dummy media file");
 
         let lib = test_support::seed_library(
-            &ctx.pool,
+            &ctx.handle,
             &format!("SubDirLib_{}", filename),
             LibraryType::Movie,
             "",
@@ -575,7 +591,7 @@ mod tests {
         .await;
 
         media_item::insert(
-            &ctx.pool,
+            &ctx.handle,
             &NewMediaItem::builder()
                 .library_id(lib.id)
                 .path(path.to_string_lossy().to_string())
@@ -601,6 +617,7 @@ mod tests {
             runner,
             ctx.cache.path().to_path_buf(),
         )
+        .with_write_actor(ctx.handle.clone())
     }
 
     // -------------------------------------------------------------------
@@ -1028,7 +1045,7 @@ mod tests {
         // Seed a track row directly (list would need a real file path).
         let t = ctx.t;
         subtitle::insert_or_ignore(
-            &ctx.pool,
+            &ctx.handle,
             &NewSubtitle {
                 media_item_id: item_a.clone(),
                 language: None,

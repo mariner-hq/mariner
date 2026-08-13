@@ -1,12 +1,11 @@
-//! Data types for albums (ADR-023: this module holds types only; the
-//! repository lives in the sibling [`repo`] module).
+//! Data types for albums; the repository lives in the sibling [`repo`] module.
 
 use crate::domain::{AlbumId, ArtistId};
 use crate::models::error::ModelError;
 
 /// An album belonging to an artist.
 /// Links to an artist via `artist_id`. Albums are populated by the enrichment
-/// pipeline (MAR-024), not by the scanner.
+/// pipeline, not by the scanner.
 ///
 /// **Known simplification:** No disc-number support in v1. Multi-disc albums
 /// with colliding track numbers (e.g. two discs each with "track 1") are not
@@ -24,10 +23,9 @@ pub struct Album {
 
 /// Fields needed to create a new album row.
 ///
-/// ADR-026: fields are private and the only construction path is
-/// [`NewAlbum::builder`], which requires every non-optional field and rejects
-/// an empty `title`. The repository layer reads fields through the `pub(crate)`
-/// accessors below.
+/// Fields are private and the only construction path is [`NewAlbum::builder`],
+/// which requires every non-optional field and rejects an empty `title`. The
+/// repository layer reads fields through the `pub(crate)` accessors below.
 #[derive(Debug, Clone)]
 pub struct NewAlbum {
     artist_id: ArtistId,
@@ -39,7 +37,7 @@ pub struct NewAlbum {
 }
 
 impl NewAlbum {
-    /// Start building a new album (ADR-026).
+    /// Start building a new album.
     pub fn builder() -> NewAlbumBuilder {
         NewAlbumBuilder::default()
     }
@@ -65,7 +63,7 @@ impl NewAlbum {
     }
 }
 
-/// Builder for [`NewAlbum`] (ADR-026).
+/// Builder for [`NewAlbum`].
 ///
 /// Every non-optional field (`artist_id`, `title`, `created_at`, `updated_at`)
 /// must be set before [`build`](Self::build) succeeds, and `title` must not be

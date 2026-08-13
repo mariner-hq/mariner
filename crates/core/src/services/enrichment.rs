@@ -5,33 +5,36 @@
 //! Technical probing is handled by the standalone [`super::probe::ProbeService`]
 //! and its [`ProbeWorkerPool`] — independent of enrichment.
 //!
-//! This is the central use case of MAR-024, wired as a distinct operation
-//! (not auto-chained to scanning per the task's design decision).
+//! This is wired as a distinct operation — not auto-chained to scanning.
 
-use crate::domain::{GenreId, ItemId, LibraryId, PersonId, ShowId};
+use crate::domain::{ItemId, LibraryId, ShowId};
 use crate::events::{BulkEnrichmentProgress, EventBus, ItemMetadataUpdated};
 use crate::filename_parser::{self, ParsedFilename};
 use crate::metadata::gateway::Gateway;
 use crate::metadata::{GatewayError, NfoError, ProviderError, ProviderMetadata};
-use crate::models::genre::{self, NewGenre, NewMediaItemGenre};
-use crate::models::media_item::{self, LinkToAlbumParams, LinkToSeasonParams, MediaItem};
-use crate::models::media_metadata::{self, UpsertMetadata};
-use crate::models::person::{self, NewMediaItemCast, NewMediaItemCrew, NewPerson};
-// `models` imported as `self` for test code that references `models::Library`.
-#[allow(unused_imports)]
-use crate::models::{self, album, artist, tv_season, tv_show, LibraryType, ModelError};
+use crate::models::media_item::{self, MediaItem};
+use crate::models::media_metadata;
+#[cfg(test)]
+use crate::models::media_metadata::UpsertMetadata;
+#[cfg(test)]
+use crate::models::{genre, person};
+use crate::models::{tv_season, tv_show, LibraryType, ModelError};
+// Tests reference items via `models::Foo`.
+#[cfg(test)]
+use crate::models;
 use crate::parental::ContentRestriction;
 use crate::services::parental::assert_item_viewable;
+use crate::write_actor::{WriteActorHandle, WriteCommand};
 use futures_util::FutureExt;
 use sqlx::SqlitePool;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::Path;
 use std::str::FromStr;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use thiserror::Error;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 
 // ---------------------------------------------------------------------------
 // Per-library counters
@@ -307,12 +310,17 @@ pub struct EnrichmentService {
     /// API handlers use this to enqueue on-demand show enrichment
     /// through the same worker pool as batch scans.
     pool_tx: Arc<Mutex<Option<mpsc::UnboundedSender<EnrichmentTask>>>>,
+    /// WriteActor handle — all enrichment writes go through the actor.
+    write_actor: WriteActorHandle,
 }
 
 impl EnrichmentService {
-    /// Create the service. The gateway is injected so the caller controls
-    /// provider configuration, auth/credentials, and testability.
-    pub fn new(pool: SqlitePool, gateway: Gateway, events: EventBus) -> Self {
+    pub fn new(
+        pool: SqlitePool,
+        gateway: Gateway,
+        events: EventBus,
+        write_actor: WriteActorHandle,
+    ) -> Self {
         Self {
             pool,
             gateway,
@@ -321,7 +329,18 @@ impl EnrichmentService {
             per_item_timeout: Duration::from_secs(120),
             max_concurrent: 1,
             pool_tx: Arc::new(Mutex::new(None)),
+            write_actor,
         }
+    }
+
+    #[cfg(any(test, feature = "test-utils"))]
+    pub async fn new_for_test(
+        pool: SqlitePool,
+        gateway: Gateway,
+        events: EventBus,
+        write_actor: WriteActorHandle,
+    ) -> Self {
+        Self::new(pool, gateway, events, write_actor)
     }
 
     /// Override the per-item enrichment timeout (default: 120s).
@@ -577,8 +596,8 @@ impl EnrichmentService {
     /// rate-limiting queue so concurrent callers don't hammer providers.
     /// All database writes happen inside a single transaction — a crash
     /// mid-enrichment rolls back, leaving no partial state. A `restriction`
-    /// (MAR-034) rejects restricted items (404) so a restricted user cannot
-    /// access the content via the enrichment trigger.
+    /// rejects restricted items (404) so a restricted user cannot access the
+    /// content via the enrichment trigger.
     pub async fn enrich_item(
         &self,
         item_id: ItemId,
@@ -615,33 +634,39 @@ impl EnrichmentService {
                 .await?
         };
 
-        // 4. BEGIN TRANSACTION — all writes from here are atomic.
-        let mut tx =
-            self.pool.begin().await.map_err(|e| {
-                EnrichmentError::Repository(ModelError::DatabaseError(e.to_string()))
+        // 4. Send write command to the WriteActor — all writes atomic.
+        let (tx, rx) = oneshot::channel();
+        self.write_actor
+            .send_low(WriteCommand::EnrichItem {
+                item_id: item_id.clone(),
+                library_id,
+                metadata: provider_metadata.clone(),
+                parsed,
+                library_type,
+                needs_review,
+                reply: tx,
+            })
+            .map_err(|e| {
+                EnrichmentError::Provider(ProviderError::ProviderFailure(format!(
+                    "write actor not available: {e}"
+                )))
             })?;
 
-        // 5. Write metadata inside the transaction.
-        self.write_metadata_in_tx(&mut tx, item_id.clone(), &provider_metadata, needs_review)
-            .await?;
+        match rx.await {
+            Ok(Ok(_)) => {}
+            Ok(Err(e)) => {
+                return Err(EnrichmentError::Repository(ModelError::DatabaseError(
+                    e.to_string(),
+                )));
+            }
+            Err(_) => {
+                return Err(EnrichmentError::Provider(ProviderError::ProviderFailure(
+                    "write actor disconnected".into(),
+                )));
+            }
+        }
 
-        // 6. Write linked tables (TV show/season, artist/album, genres, cast/crew).
-        self.write_linked_tables_in_tx(
-            &mut tx,
-            item_id.clone(),
-            library_id.clone(),
-            &provider_metadata,
-            &parsed,
-            &library_type,
-        )
-        .await?;
-
-        // 7. COMMIT — all writes succeed together or none do.
-        tx.commit()
-            .await
-            .map_err(|e| EnrichmentError::Repository(ModelError::DatabaseError(e.to_string())))?;
-
-        // 8. Publish the enrichment fact.
+        // 5. Publish the enrichment fact.
         self.events
             .publish(&ItemMetadataUpdated {
                 item_id,
@@ -689,51 +714,29 @@ impl EnrichmentService {
             .await
             .map_err(EnrichmentError::Gateway)?;
 
-        let mut tx =
-            self.pool.begin().await.map_err(|e| {
-                EnrichmentError::Repository(ModelError::DatabaseError(e.to_string()))
+        // Send write command to the WriteActor — all writes atomic.
+        let (tx, rx) = oneshot::channel();
+        self.write_actor
+            .send_low(WriteCommand::EnrichShow {
+                show_id: show.id,
+                metadata,
+                reply: tx,
+            })
+            .map_err(|e| {
+                EnrichmentError::Provider(ProviderError::ProviderFailure(format!(
+                    "write actor not available: {e}"
+                )))
             })?;
 
-        // Update show metadata.
-        tv_show::update_metadata(
-            &mut *tx,
-            show.id.clone(),
-            &tv_show::ShowMetadataUpdate {
-                provider_id: Some(metadata.provider_id.as_str()),
-                provider: Some(metadata.provider.as_str()),
-                poster_url: metadata.poster_url.as_deref(),
-                overview: metadata.overview.as_deref(),
-                year: metadata.year,
-                content_rating: metadata.content_rating.as_deref(),
-            },
-        )
-        .await?;
-
-        // Update season metadata from provider season list.
-        for s in &metadata.seasons {
-            if let Some(season) = tv_season::find_by_show_id_and_season_number(
-                &mut *tx,
-                show.id.clone(),
-                s.season_number,
-            )
-            .await?
-            {
-                tv_season::update_metadata(
-                    &mut *tx,
-                    season.id,
-                    s.poster_url.as_deref(),
-                    s.overview.as_deref(),
-                    s.name.as_deref(),
-                )
-                .await?;
-            }
+        match rx.await {
+            Ok(Ok(_)) => Ok(()),
+            Ok(Err(e)) => Err(EnrichmentError::Repository(ModelError::DatabaseError(
+                e.to_string(),
+            ))),
+            Err(_) => Err(EnrichmentError::Provider(ProviderError::ProviderFailure(
+                "write actor disconnected".into(),
+            ))),
         }
-
-        tx.commit()
-            .await
-            .map_err(|e| EnrichmentError::Repository(ModelError::DatabaseError(e.to_string())))?;
-
-        Ok(())
     }
 
     /// Enrich all items in a library that lack metadata (or are flagged `needs_review`).
@@ -885,57 +888,7 @@ impl EnrichmentService {
         self.search_and_fetch(parsed, library_type).await
     }
 
-    /// Write metadata inside a transaction.
-    async fn write_metadata_in_tx(
-        &self,
-        tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
-        item_id: ItemId,
-        metadata: &ProviderMetadata,
-        needs_review: bool,
-    ) -> Result<(), EnrichmentError> {
-        media_metadata::upsert_from_provider(
-            &mut **tx,
-            UpsertMetadata {
-                media_item_id: item_id,
-                metadata,
-                needs_review,
-            },
-        )
-        .await?;
-        Ok(())
-    }
-
-    /// Write linked tables inside a transaction.
-    async fn write_linked_tables_in_tx(
-        &self,
-        tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
-        item_id: ItemId,
-        library_id: LibraryId,
-        metadata: &ProviderMetadata,
-        parsed: &ParsedFilename,
-        library_type: &LibraryType,
-    ) -> Result<(), EnrichmentError> {
-        match library_type {
-            LibraryType::Tv => {
-                self.write_tv_linkage_in_tx(tx, item_id.clone(), library_id, metadata, parsed)
-                    .await?;
-            }
-            LibraryType::Music => {
-                self.write_music_linkage_in_tx(tx, item_id.clone(), metadata, parsed)
-                    .await?;
-            }
-            _ => {}
-        }
-
-        self.write_genres_in_tx(tx, item_id.clone(), &metadata.genres)
-            .await?;
-        self.write_cast_in_tx(tx, item_id.clone(), &metadata.cast)
-            .await?;
-        self.write_crew_in_tx(tx, item_id, &metadata.crew).await?;
-
-        Ok(())
-    }
-
+    // ---- read helpers ----
     /// Find items in a library that need enrichment (no metadata, or
     /// metadata flagged `needs_review`). Uses a LEFT JOIN in SQL to avoid
     /// loading every item into memory for filtering.
@@ -960,418 +913,12 @@ impl EnrichmentService {
             .map_err(EnrichmentError::Gateway)
     }
 
-    // ---- write helpers (all inside transaction) ----
-
-    async fn write_tv_linkage_in_tx(
-        &self,
-        tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
-        item_id: ItemId,
-        library_id: LibraryId,
-        // Passed for signature compatibility; show metadata is now handled
-        // by `enrich_show` (Phase 5) — episode provider IDs no longer leak
-        // into the show record.
-        _metadata: &ProviderMetadata,
-        parsed: &ParsedFilename,
-    ) -> Result<(), EnrichmentError> {
-        let show_name = crate::services::enrichment::normalize_name(&parsed.title);
-
-        // Scanner already created the show scaffold — just look it up.
-        // Fallback: create if somehow missing (shouldn't happen).
-        let show =
-            match tv_show::find_by_title_and_library(&mut **tx, &show_name, library_id.clone())
-                .await?
-            {
-                Some(s) => s,
-                None => {
-                    let now = crate::util::now_secs()?;
-                    tv_show::insert(
-                        &mut **tx,
-                        &tv_show::NewTvShow {
-                            library_id,
-                            title: parsed.title.clone(),
-                            provider_id: None,
-                            provider: None,
-                            created_at: now,
-                            updated_at: now,
-                        },
-                    )
-                    .await?
-                }
-            };
-
-        // Link episode to season. The scanner already created the season scaffold
-        // and set season_id on new items. For items scanned before Phase 1, this
-        // is the first time they get linked — scanner-created items already have
-        // the link and this is a no-op update.
-        if let Some(season_number) = parsed.season {
-            // Try to find the scanner-created season first.
-            let season = match tv_season::find_by_show_id_and_season_number(
-                &mut **tx,
-                show.id.clone(),
-                season_number,
-            )
-            .await?
-            {
-                Some(s) => s,
-                None => {
-                    // Scanner didn't create this season (shouldn't happen, but
-                    // handle gracefully — e.g. multi-episode file, or the
-                    // filename parser extracted a season the scanner missed).
-                    let now = crate::util::now_secs()?;
-                    tv_season::insert(
-                        &mut **tx,
-                        &tv_season::NewTvSeason {
-                            show_id: show.id.clone(),
-                            season_number,
-                            provider_id: None,
-                            created_at: now,
-                            updated_at: now,
-                        },
-                    )
-                    .await?
-                }
-            };
-
-            for &episode_number in &parsed.episodes {
-                media_item::link_to_season(
-                    tx,
-                    &LinkToSeasonParams {
-                        id: item_id.clone(),
-                        season_id: season.id.clone(),
-                        episode_number,
-                    },
-                )
-                .await?;
-            }
-        }
-
-        Ok(())
-    }
-
-    async fn write_music_linkage_in_tx(
-        &self,
-        tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
-        item_id: ItemId,
-        metadata: &ProviderMetadata,
-        parsed: &ParsedFilename,
-    ) -> Result<(), EnrichmentError> {
-        let artist_name = metadata
-            .artist_credits
-            .first()
-            .map(|a| normalize_name(&a.name))
-            .or_else(|| parsed.artist_hint.as_ref().map(|n| normalize_name(n)));
-
-        if let Some(artist_name) = artist_name {
-            let artist =
-                match artist::find_by_name_case_insensitive(&mut **tx, &artist_name).await? {
-                    Some(a) => a,
-                    None => {
-                        let now = crate::util::now_secs()?;
-                        artist::insert(
-                            &mut **tx,
-                            &artist::NewArtist::builder()
-                                .name(artist_name)
-                                .provider_id(
-                                    metadata
-                                        .artist_credits
-                                        .first()
-                                        .and_then(|a| a.provider_id.clone()),
-                                )
-                                .provider(Some(metadata.provider.clone()))
-                                .created_at(now)
-                                .updated_at(now)
-                                .build()
-                                .map_err(EnrichmentError::Repository)?,
-                        )
-                        .await?
-                    }
-                };
-
-            let album_title = match &parsed.album_hint {
-                Some(hint) => normalize_name(hint),
-                None => return Ok(()),
-            };
-
-            let album = match album::find_by_artist_id_and_title(
-                &mut **tx,
-                artist.id.clone(),
-                &album_title,
-            )
-            .await?
-            {
-                Some(a) => a,
-                None => {
-                    let now = crate::util::now_secs()?;
-                    album::insert(
-                        tx,
-                        &album::NewAlbum::builder()
-                            .artist_id(artist.id)
-                            .title(album_title)
-                            .year(metadata.year)
-                            .provider_id(None)
-                            .created_at(now)
-                            .updated_at(now)
-                            .build()
-                            .map_err(EnrichmentError::Repository)?,
-                    )
-                    .await?
-                }
-            };
-
-            if let Some(track_number) = parsed.track_number {
-                media_item::link_to_album(
-                    tx,
-                    &LinkToAlbumParams {
-                        id: item_id,
-                        album_id: album.id,
-                        track_number,
-                    },
-                )
-                .await?;
-            }
-        }
-
-        Ok(())
-    }
-
-    async fn write_genres_in_tx(
-        &self,
-        tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
-        item_id: ItemId,
-        genres: &[crate::metadata::ProviderGenre],
-    ) -> Result<(), EnrichmentError> {
-        // Clear old genre tags before writing new ones — prevents stale
-        // entries from accumulating across re-enrichment runs.
-        genre::clear_genres_for_item(&mut **tx, item_id.clone()).await?;
-
-        if genres.is_empty() {
-            return Ok(());
-        }
-
-        let now = crate::util::now_secs()?;
-
-        // Normalize and deduplicate names.
-        let names: Vec<String> = genres
-            .iter()
-            .map(|g| normalize_name(&g.name))
-            .collect::<HashSet<_>>()
-            .into_iter()
-            .collect();
-
-        // 1. Batch-lookup existing genres by exact (lowercase) name.
-        let existing = genre::find_by_names(&mut **tx, &names).await?;
-        let existing_map: HashMap<&str, GenreId> = existing
-            .iter()
-            .map(|g| (g.name.as_str(), g.id.clone()))
-            .collect();
-
-        // 2. Determine which are new and batch-insert them.
-        let new_names: Vec<&String> = names
-            .iter()
-            .filter(|n| !existing_map.contains_key(n.as_str()))
-            .collect();
-
-        let mut all_genre_ids: Vec<GenreId> = existing.iter().map(|g| g.id.clone()).collect();
-
-        if !new_names.is_empty() {
-            let new_genres: Vec<NewGenre> = new_names
-                .iter()
-                .map(|name| NewGenre {
-                    name: (*name).clone(),
-                    created_at: now,
-                    updated_at: now,
-                })
-                .collect();
-            let inserted = genre::insert_batch(&mut **tx, &new_genres).await?;
-            all_genre_ids.extend(inserted.iter().map(|g| g.id.clone()));
-        }
-
-        // 3. Batch-tag the item with all genre IDs in one query.
-        if !all_genre_ids.is_empty() {
-            let tags: Vec<NewMediaItemGenre> = all_genre_ids
-                .iter()
-                .map(|genre_id| NewMediaItemGenre {
-                    media_item_id: item_id.clone(),
-                    genre_id: genre_id.clone(),
-                    created_at: now,
-                })
-                .collect();
-            genre::tag_items_batch(&mut **tx, &tags).await?;
-        }
-
-        Ok(())
-    }
-
-    async fn write_cast_in_tx(
-        &self,
-        tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
-        item_id: ItemId,
-        cast: &[crate::metadata::ProviderCastMember],
-    ) -> Result<(), EnrichmentError> {
-        // Clear old cast credits before writing new ones.
-        person::clear_cast_for_item(&mut **tx, item_id.clone()).await?;
-
-        if cast.is_empty() {
-            return Ok(());
-        }
-
-        let now = crate::util::now_secs()?;
-
-        // Normalize and deduplicate person names.
-        let names: Vec<String> = cast
-            .iter()
-            .map(|m| normalize_name(&m.name))
-            .collect::<HashSet<_>>()
-            .into_iter()
-            .collect();
-
-        // 1. Batch-lookup existing persons.
-        let existing = person::find_by_names(&mut **tx, &names).await?;
-        let existing_map: HashMap<&str, PersonId> = existing
-            .iter()
-            .map(|p| (p.name.as_str(), p.id.clone()))
-            .collect();
-
-        // 2. Determine which are new and batch-insert them.
-        let new_names: Vec<&String> = names
-            .iter()
-            .filter(|n| !existing_map.contains_key(n.as_str()))
-            .collect();
-
-        let mut all_person_ids: HashMap<String, PersonId> = existing
-            .iter()
-            .map(|p| (p.name.clone(), p.id.clone()))
-            .collect();
-
-        if !new_names.is_empty() {
-            let new_persons: Vec<NewPerson> = new_names
-                .iter()
-                .map(|name| NewPerson {
-                    name: (*name).clone(),
-                    provider_id: cast
-                        .iter()
-                        .find(|m| normalize_name(&m.name) == **name)
-                        .and_then(|m| m.provider_id.clone()),
-                    headshot_url: cast
-                        .iter()
-                        .find(|m| normalize_name(&m.name) == **name)
-                        .and_then(|m| m.image_url.clone()),
-                    created_at: now,
-                    updated_at: now,
-                })
-                .collect();
-            let inserted = person::insert_batch(&mut **tx, &new_persons).await?;
-            for p in inserted {
-                all_person_ids.insert(p.name.clone(), p.id);
-            }
-        }
-
-        // 3. Batch-credit all cast members in one query.
-        let credits: Vec<NewMediaItemCast> = cast
-            .iter()
-            .filter_map(|member| {
-                let name = normalize_name(&member.name);
-                all_person_ids.get(&name).map(|person_id| NewMediaItemCast {
-                    media_item_id: item_id.clone(),
-                    person_id: person_id.clone(),
-                    character_name: member.character.clone(),
-                    billing_order: member.order,
-                    created_at: now,
-                })
-            })
-            .collect();
-
-        if !credits.is_empty() {
-            person::credit_as_cast_batch(&mut **tx, &credits).await?;
-        }
-
-        Ok(())
-    }
-
-    async fn write_crew_in_tx(
-        &self,
-        tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
-        item_id: ItemId,
-        crew: &[crate::metadata::ProviderCrewMember],
-    ) -> Result<(), EnrichmentError> {
-        // Clear old crew credits before writing new ones.
-        person::clear_crew_for_item(&mut **tx, item_id.clone()).await?;
-
-        if crew.is_empty() {
-            return Ok(());
-        }
-
-        let now = crate::util::now_secs()?;
-
-        // Normalize and deduplicate person names.
-        let names: Vec<String> = crew
-            .iter()
-            .map(|m| normalize_name(&m.name))
-            .collect::<HashSet<_>>()
-            .into_iter()
-            .collect();
-
-        // 1. Batch-lookup existing persons.
-        let existing = person::find_by_names(&mut **tx, &names).await?;
-        let existing_map: HashMap<&str, PersonId> = existing
-            .iter()
-            .map(|p| (p.name.as_str(), p.id.clone()))
-            .collect();
-
-        // 2. Determine which are new and batch-insert them.
-        let new_names: Vec<&String> = names
-            .iter()
-            .filter(|n| !existing_map.contains_key(n.as_str()))
-            .collect();
-
-        let mut all_person_ids: HashMap<String, PersonId> = existing
-            .iter()
-            .map(|p| (p.name.clone(), p.id.clone()))
-            .collect();
-
-        if !new_names.is_empty() {
-            let new_persons: Vec<NewPerson> = new_names
-                .iter()
-                .map(|name| NewPerson {
-                    name: (*name).clone(),
-                    provider_id: crew
-                        .iter()
-                        .find(|m| normalize_name(&m.name) == **name)
-                        .and_then(|m| m.provider_id.clone()),
-                    headshot_url: crew
-                        .iter()
-                        .find(|m| normalize_name(&m.name) == **name)
-                        .and_then(|m| m.image_url.clone()),
-                    created_at: now,
-                    updated_at: now,
-                })
-                .collect();
-            let inserted = person::insert_batch(&mut **tx, &new_persons).await?;
-            for p in inserted {
-                all_person_ids.insert(p.name.clone(), p.id);
-            }
-        }
-
-        // 3. Batch-credit all crew members in one query.
-        let credits: Vec<NewMediaItemCrew> = crew
-            .iter()
-            .filter_map(|member| {
-                let name = normalize_name(&member.name);
-                all_person_ids.get(&name).map(|person_id| NewMediaItemCrew {
-                    media_item_id: item_id.clone(),
-                    person_id: person_id.clone(),
-                    job: member.job.clone(),
-                    created_at: now,
-                })
-            })
-            .collect();
-
-        if !credits.is_empty() {
-            person::credit_as_crew_batch(&mut **tx, &credits).await?;
-        }
-
-        Ok(())
-    }
+    // ---- write helpers ----
+    //
+    // All write helpers now live in `crates/core/src/write_actor.rs`.
+    // The actor's `execute_enrich_item` / `write_tv_linkage` /
+    // `write_music_linkage` / `write_genres` / `write_cast` / `write_crew`
+    // supersede the old `*_in_tx` functions that took a raw transaction.
 }
 
 // ---------------------------------------------------------------------------
@@ -1391,8 +938,8 @@ mod tests {
     use crate::events::{DomainEvent, EventSubscriber};
     use crate::metadata::gateway::Gateway;
     use crate::metadata::{
-        MatchProvider, ProviderMediaType, ProviderMetadata, ProviderSearchResult, RateLimit,
-        StubProvider,
+        MatchProvider, ProviderCastMember, ProviderCrewMember, ProviderMediaType, ProviderMetadata,
+        ProviderSearchResult, RateLimit, StubProvider,
     };
     use crate::models::media_item;
     use crate::test_support;
@@ -1403,14 +950,18 @@ mod tests {
 
     /// Create a library, insert a media item, and return both.
     async fn setup_library_with_item(
-        pool: &SqlitePool,
+        handle: &WriteActorHandle,
         lib_type: LibraryType,
         dir: &TempDir,
         filename: &str,
     ) -> (models::Library, MediaItem) {
-        let lib =
-            test_support::seed_library(pool, &format!("test-{}", lib_type.as_str()), lib_type, "")
-                .await;
+        let lib = test_support::seed_library(
+            handle,
+            &format!("test-{}", lib_type.as_str()),
+            lib_type,
+            "",
+        )
+        .await;
         let t = lib.created_at;
 
         let file_path = dir.path().join(filename);
@@ -1418,7 +969,7 @@ mod tests {
         let meta = std::fs::metadata(&file_path).expect("metadata");
 
         let item = media_item::insert(
-            pool,
+            handle,
             &models::NewMediaItem::builder()
                 .library_id(lib.id.clone())
                 .path(file_path.to_string_lossy().to_string())
@@ -1449,23 +1000,29 @@ mod tests {
         Arc::new(StubProvider::new())
     }
 
-    fn enrichment_service(pool: SqlitePool) -> EnrichmentService {
+    async fn enrichment_service(
+        pool: SqlitePool,
+        write_actor: WriteActorHandle,
+    ) -> EnrichmentService {
         let gateway = Gateway::new()
             .with_match_providers(LibraryType::Movie, vec![stub_provider()])
             .with_match_providers(LibraryType::Tv, vec![stub_provider(), stub_provider()])
             .with_match_providers(LibraryType::Music, vec![stub_provider()]);
-        EnrichmentService::new(pool, gateway, EventBus::new())
+        EnrichmentService::new_for_test(pool, gateway, EventBus::new(), write_actor).await
     }
 
     // ---- NFO-first test ----
 
     #[tokio::test]
     async fn enrich_item_with_nfo_skips_provider() {
-        let pool = test_support::test_pool().await;
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
         let dir = TempDir::new().expect("temp dir");
 
         let (_lib, _item) =
-            setup_library_with_item(&pool, LibraryType::Movie, &dir, "Inception (2010).mkv").await;
+            setup_library_with_item(&handle, LibraryType::Movie, &dir, "Inception (2010).mkv")
+                .await;
 
         // Write a co-located NFO file.
         let nfo_path = crate::metadata::nfo_path_for(&dir.path().join("Inception (2010).mkv"));
@@ -1508,7 +1065,9 @@ mod tests {
                 vec![Arc::new(PanicProvider), Arc::new(PanicProvider)],
             )
             .with_match_providers(LibraryType::Music, vec![Arc::new(PanicProvider)]);
-        let service = EnrichmentService::new(pool.clone(), gateway, EventBus::new());
+        let service =
+            EnrichmentService::new_for_test(pool.clone(), gateway, EventBus::new(), handle.clone())
+                .await;
 
         let item = media_item::find_by_id(&pool, _item.id)
             .await
@@ -1532,15 +1091,17 @@ mod tests {
 
     #[tokio::test]
     async fn ambiguous_match_is_auto_resolved_and_flagged_needs_review() {
-        let pool = test_support::test_pool().await;
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
         let dir = TempDir::new().expect("temp dir");
 
         // Use "Matrix" which matches 2 stub results (movie + TV).
         // No year in filename so the match remains ambiguous.
         let (_lib, item) =
-            setup_library_with_item(&pool, LibraryType::Movie, &dir, "Matrix.mkv").await;
+            setup_library_with_item(&handle, LibraryType::Movie, &dir, "Matrix.mkv").await;
 
-        let service = enrichment_service(pool.clone());
+        let service = enrichment_service(pool.clone(), handle.clone()).await;
         service
             .enrich_item(item.id.clone(), None)
             .await
@@ -1557,19 +1118,21 @@ mod tests {
 
     #[tokio::test]
     async fn successful_match_populates_all_related_tables() {
-        let pool = test_support::test_pool().await;
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
         let dir = TempDir::new().expect("temp dir");
 
         // Use "Full Test Movie" which matches the stub-full record with genres/cast/crew.
         let (_lib, item) = setup_library_with_item(
-            &pool,
+            &handle,
             LibraryType::Movie,
             &dir,
             "Full Test Movie (2020).mkv",
         )
         .await;
 
-        let service = enrichment_service(pool.clone());
+        let service = enrichment_service(pool.clone(), handle.clone()).await;
         service
             .enrich_item(item.id.clone(), None)
             .await
@@ -1605,16 +1168,125 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn already_enriched_item_is_skipped() {
-        let pool = test_support::test_pool().await;
+    async fn cast_and_crew_persist_headshot_and_billing_order() {
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
         let dir = TempDir::new().expect("temp dir");
 
         let (_lib, item) =
-            setup_library_with_item(&pool, LibraryType::Movie, &dir, "Inception (2010).mkv").await;
+            setup_library_with_item(&handle, LibraryType::Movie, &dir, "Cast Crew (2020).mkv")
+                .await;
+
+        struct CastCrewProvider;
+        #[async_trait::async_trait]
+        impl MatchProvider for CastCrewProvider {
+            fn name(&self) -> &'static str {
+                "cast-crew"
+            }
+            async fn search(
+                &self,
+                _query: &str,
+                _media_type: &LibraryType,
+            ) -> Result<Vec<ProviderSearchResult>, ProviderError> {
+                Ok(vec![ProviderSearchResult {
+                    provider_id: "cast-crew-1".into(),
+                    title: "Cast Crew".into(),
+                    year: Some(2020),
+                    media_type: ProviderMediaType::Movie,
+                }])
+            }
+            async fn fetch_details(
+                &self,
+                _provider_id: &str,
+            ) -> Result<ProviderMetadata, ProviderError> {
+                Ok(ProviderMetadata {
+                    provider_id: "cast-crew-1".into(),
+                    title: "Cast Crew".into(),
+                    year: Some(2020),
+                    media_type: ProviderMediaType::Movie,
+                    runtime: None,
+                    overview: None,
+                    poster_url: None,
+                    provider: "cast-crew".into(),
+                    release_date: None,
+                    vote_average: None,
+                    vote_count: None,
+                    content_rating: None,
+                    genres: vec![],
+                    cast: vec![ProviderCastMember {
+                        provider_id: Some("actor-1".into()),
+                        name: "Actor One".into(),
+                        character: Some("Hero".into()),
+                        order: Some(3),
+                        image_url: Some("https://img.example/actor.jpg".into()),
+                    }],
+                    crew: vec![ProviderCrewMember {
+                        provider_id: Some("director-1".into()),
+                        name: "Director One".into(),
+                        job: "Director".into(),
+                        image_url: Some("https://img.example/director.jpg".into()),
+                    }],
+                    seasons: vec![],
+                    artist_credits: vec![],
+                })
+            }
+        }
+
+        let gateway = Gateway::new()
+            .with_match_providers(LibraryType::Movie, vec![Arc::new(CastCrewProvider)])
+            .with_match_providers(LibraryType::Tv, vec![Arc::new(CastCrewProvider)])
+            .with_match_providers(LibraryType::Music, vec![Arc::new(CastCrewProvider)]);
+        let service =
+            EnrichmentService::new_for_test(pool.clone(), gateway, EventBus::new(), handle.clone())
+                .await;
+
+        service
+            .enrich_item(item.id.clone(), None)
+            .await
+            .expect("enrichment should succeed");
+
+        let cast = person::find_cast_for_item(&pool, item.id.clone())
+            .await
+            .expect("find cast");
+        assert_eq!(cast.len(), 1, "one cast member persisted");
+        assert_eq!(
+            cast[0].headshot_url.as_deref(),
+            Some("https://img.example/actor.jpg"),
+            "cast headshot_url must round-trip"
+        );
+        assert_eq!(
+            cast[0].billing_order,
+            Some(3),
+            "cast billing_order must round-trip the provider's order"
+        );
+
+        let crew = person::find_crew_for_item(&pool, item.id)
+            .await
+            .expect("find crew");
+        assert_eq!(crew.len(), 1, "one crew member persisted");
+        assert_eq!(
+            crew[0].headshot_url.as_deref(),
+            Some("https://img.example/director.jpg"),
+            "crew headshot_url must round-trip"
+        );
+    }
+
+    #[tokio::test]
+    async fn already_enriched_item_is_skipped() {
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
+        let dir = TempDir::new().expect("temp dir");
+
+        let (_lib, item) =
+            setup_library_with_item(&handle, LibraryType::Movie, &dir, "Inception (2010).mkv")
+                .await;
 
         // Pre-populate metadata with needs_review=false.
-        media_metadata::upsert_from_provider(
-            &pool,
+        test_support::upsert_media_metadata(
+            &db.handle,
+            &db.pool,
             UpsertMetadata {
                 media_item_id: item.id,
                 metadata: &StubProvider::new()
@@ -1628,7 +1300,7 @@ mod tests {
         .expect("upsert");
 
         // Enrich the library — should skip this item.
-        let service = enrichment_service(pool.clone());
+        let service = enrichment_service(pool.clone(), handle.clone()).await;
         let report = service
             .enrich_library(_lib.id, Arc::new(AtomicBool::new(false)))
             .await
@@ -1646,11 +1318,13 @@ mod tests {
 
     #[tokio::test]
     async fn tv_falls_back_to_tmdb_when_tvdb_has_no_match() {
-        let pool = test_support::test_pool().await;
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
         let dir = TempDir::new().expect("temp dir");
 
         let (_lib, item) =
-            setup_library_with_item(&pool, LibraryType::Tv, &dir, "Show.Name.S01E02.mkv").await;
+            setup_library_with_item(&handle, LibraryType::Tv, &dir, "Show.Name.S01E02.mkv").await;
 
         // Primary provider returns NotFound.
         struct NotFoundProvider;
@@ -1729,7 +1403,9 @@ mod tests {
                 ],
             )
             .with_match_providers(LibraryType::Music, vec![Arc::new(NotFoundProvider)]);
-        let service = EnrichmentService::new(pool.clone(), gateway, EventBus::new());
+        let service =
+            EnrichmentService::new_for_test(pool.clone(), gateway, EventBus::new(), handle.clone())
+                .await;
 
         let result = service.enrich_item(item.id.clone(), None).await;
         assert!(result.is_ok(), "fallback to TMDb should succeed");
@@ -1744,11 +1420,13 @@ mod tests {
     async fn music_enrichment_respects_rate_limit() {
         use std::time::Duration;
 
-        let pool = test_support::test_pool().await;
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
         let dir = TempDir::new().expect("temp dir");
 
         let t = test_support::now_secs();
-        let lib = test_support::seed_library(&pool, "test-music", LibraryType::Music, "").await;
+        let lib = test_support::seed_library(&handle, "test-music", LibraryType::Music, "").await;
 
         // Provider with a 1s delay in fetch_details — simulates MusicBrainz pacing.
         struct PacedProvider {
@@ -1810,7 +1488,7 @@ mod tests {
             std::fs::write(&file_path, b"test").expect("write");
             let meta = std::fs::metadata(&file_path).expect("metadata");
             let item = media_item::insert(
-                &pool,
+                &handle,
                 &models::NewMediaItem::builder()
                     .library_id(lib.id.clone())
                     .path(file_path.to_string_lossy().to_string())
@@ -1840,7 +1518,9 @@ mod tests {
             .with_match_providers(LibraryType::Movie, vec![paced.clone()])
             .with_match_providers(LibraryType::Tv, vec![paced.clone(), paced.clone()])
             .with_match_providers(LibraryType::Music, vec![paced.clone()]);
-        let service = EnrichmentService::new(pool.clone(), gateway, EventBus::new());
+        let service =
+            EnrichmentService::new_for_test(pool.clone(), gateway, EventBus::new(), handle.clone())
+                .await;
 
         let s1 = service.clone();
         let s2 = service.clone();
@@ -1875,11 +1555,14 @@ mod tests {
 
     #[tokio::test]
     async fn movie_uses_tmdb_only() {
-        let pool = test_support::test_pool().await;
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
         let dir = TempDir::new().expect("temp dir");
 
         let (_lib, item) =
-            setup_library_with_item(&pool, LibraryType::Movie, &dir, "Inception (2010).mkv").await;
+            setup_library_with_item(&handle, LibraryType::Movie, &dir, "Inception (2010).mkv")
+                .await;
 
         // A provider that panics if called — proves it's never reached.
         struct PanicProvider;
@@ -1913,7 +1596,9 @@ mod tests {
                 ],
             )
             .with_match_providers(LibraryType::Music, vec![Arc::new(PanicProvider)]); // music
-        let service = EnrichmentService::new(pool.clone(), gateway, EventBus::new());
+        let service =
+            EnrichmentService::new_for_test(pool.clone(), gateway, EventBus::new(), handle.clone())
+                .await;
 
         let result = service.enrich_item(item.id, None).await;
         assert!(
@@ -1925,11 +1610,13 @@ mod tests {
 
     #[tokio::test]
     async fn tv_uses_tvdb_first_when_match_found() {
-        let pool = test_support::test_pool().await;
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
         let dir = TempDir::new().expect("temp dir");
 
         let (_lib, item) =
-            setup_library_with_item(&pool, LibraryType::Tv, &dir, "Show.Name.S01E02.mkv").await;
+            setup_library_with_item(&handle, LibraryType::Tv, &dir, "Show.Name.S01E02.mkv").await;
 
         // TV primary has the match, fallback should never be called.
         struct PrimaryOkProvider;
@@ -2002,12 +1689,14 @@ mod tests {
             .with_match_providers(
                 LibraryType::Tv,
                 vec![
-                    Arc::new(PrimaryOkProvider),     // TVDb → success
-                    Arc::new(PanicFallbackProvider), // TMDb fallback → must not be called
+                    Arc::new(PrimaryOkProvider),     // TVDb → match
+                    Arc::new(PanicFallbackProvider), // TMDb fallback (should not be called)
                 ],
             )
             .with_match_providers(LibraryType::Music, vec![stub_provider()]);
-        let service = EnrichmentService::new(pool.clone(), gateway, EventBus::new());
+        let service =
+            EnrichmentService::new_for_test(pool.clone(), gateway, EventBus::new(), handle.clone())
+                .await;
 
         let result = service.enrich_item(item.id, None).await;
         assert!(
@@ -2019,15 +1708,19 @@ mod tests {
 
     #[tokio::test]
     async fn needs_review_item_is_re_enriched() {
-        let pool = test_support::test_pool().await;
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
         let dir = TempDir::new().expect("temp dir");
 
         let (_lib, item) =
-            setup_library_with_item(&pool, LibraryType::Movie, &dir, "Inception (2010).mkv").await;
+            setup_library_with_item(&handle, LibraryType::Movie, &dir, "Inception (2010).mkv")
+                .await;
 
         // Pre-populate with needs_review=true.
-        media_metadata::upsert_from_provider(
-            &pool,
+        test_support::upsert_media_metadata(
+            &db.handle,
+            &db.pool,
             UpsertMetadata {
                 media_item_id: item.id.clone(),
                 metadata: &StubProvider::new()
@@ -2041,7 +1734,7 @@ mod tests {
         .expect("upsert");
 
         // Re-run enrichment — should NOT skip the item.
-        let service = enrichment_service(pool.clone());
+        let service = enrichment_service(pool.clone(), handle.clone()).await;
         service
             .enrich_item(item.id.clone(), None)
             .await
@@ -2064,11 +1757,13 @@ mod tests {
         // TV fallback (TVDb→TMDb) should only activate on NotFound/empty results,
         // NOT on ProviderFailure (network error) or RateLimited. This negative
         // test proves the code doesn't silently retry on transient errors.
-        let pool = test_support::test_pool().await;
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
         let dir = TempDir::new().expect("temp dir");
 
         let (_lib, item) =
-            setup_library_with_item(&pool, LibraryType::Tv, &dir, "Show.Name.S01E02.mkv").await;
+            setup_library_with_item(&handle, LibraryType::Tv, &dir, "Show.Name.S01E02.mkv").await;
 
         // TVDb returns ProviderFailure — should propagate, not fall back.
         struct FailingPrimaryProvider;
@@ -2119,17 +1814,19 @@ mod tests {
             .with_match_providers(
                 LibraryType::Tv,
                 vec![
-                    Arc::new(FailingPrimaryProvider), // TVDb → ProviderFailure
-                    Arc::new(PanicFallbackProvider),  // TMDb → must not be called
+                    Arc::new(FailingPrimaryProvider), // TVDb → Fails
+                    Arc::new(PanicFallbackProvider),  // TMDb (should NOT be reached)
                 ],
             )
             .with_match_providers(LibraryType::Music, vec![stub_provider()]);
-        let service = EnrichmentService::new(pool.clone(), gateway, EventBus::new());
+        let service =
+            EnrichmentService::new_for_test(pool.clone(), gateway, EventBus::new(), handle.clone())
+                .await;
 
-        let result = service.enrich_item(item.id, None).await;
+        let result = service.enrich_item(item.id.clone(), None).await;
         assert!(
             result.is_err(),
-            "enrichment should fail on ProviderFailure without falling back"
+            "tv enrichment should fail when primary provider errors"
         );
         // Verify it's the ProviderFailure, not a fallback NotFound.
         match result.unwrap_err() {
@@ -2142,11 +1839,13 @@ mod tests {
 
     #[tokio::test]
     async fn enrich_library_cancellation_stops_early() {
-        let pool = test_support::test_pool().await;
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
         let dir = TempDir::new().expect("temp dir");
 
         let t = test_support::now_secs();
-        let lib = test_support::seed_library(&pool, "test-cancel", LibraryType::Movie, "").await;
+        let lib = test_support::seed_library(&handle, "test-cancel", LibraryType::Movie, "").await;
 
         // Insert three items under the same library.
         for i in 1..=3 {
@@ -2154,7 +1853,7 @@ mod tests {
             std::fs::write(&file_path, b"test").expect("write");
             let meta = std::fs::metadata(&file_path).expect("metadata");
             media_item::insert(
-                &pool,
+                &handle,
                 &models::NewMediaItem::builder()
                     .library_id(lib.id.clone())
                     .path(file_path.to_string_lossy().to_string())
@@ -2179,7 +1878,7 @@ mod tests {
             .expect("insert item");
         }
 
-        let service = enrichment_service(pool.clone());
+        let service = enrichment_service(pool.clone(), handle.clone()).await;
 
         // Set cancel = true before starting — the loop must break
         // immediately on the first iteration without enriching anything.
@@ -2197,18 +1896,21 @@ mod tests {
         assert_eq!(report.items_failed, 0, "cancellation is not a failure");
     }
 
-    // ---- Parental controls (MAR-034) ----
+    // ---- Parental controls ----
 
     #[tokio::test]
     async fn enrich_item_rejects_restricted_items() {
-        let pool = test_support::test_pool().await;
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
         let dir = TempDir::new().expect("temp dir");
         let (_lib, item) =
-            setup_library_with_item(&pool, LibraryType::Movie, &dir, "Inception (2010).mkv").await;
+            setup_library_with_item(&handle, LibraryType::Movie, &dir, "Inception (2010).mkv")
+                .await;
 
         // Give the item an R rating.
-        media_metadata::insert(
-            &pool,
+        test_support::insert_media_metadata(
+            &db.handle,
             &models::NewMediaMetadata::builder()
                 .media_item_id(item.id.clone())
                 .title("Inception".to_owned())
@@ -2221,7 +1923,7 @@ mod tests {
         .await
         .expect("insert metadata");
 
-        let service = enrichment_service(pool.clone());
+        let service = enrichment_service(pool.clone(), handle.clone()).await;
         let restriction = crate::parental::ContentRestriction::from_max_rating("PG-13");
 
         let err = service
@@ -2279,9 +1981,12 @@ mod tests {
         use std::time::Duration;
         use std::time::Instant;
 
-        let pool = test_support::test_pool().await;
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
         let dir = TempDir::new().expect("temp dir");
-        let lib = test_support::seed_library(&pool, "concurrent-lib", LibraryType::Movie, "").await;
+        let lib =
+            test_support::seed_library(&handle, "concurrent-lib", LibraryType::Movie, "").await;
 
         // Slow provider that takes 500ms per fetch_details.
         struct SlowProvider {
@@ -2325,7 +2030,7 @@ mod tests {
             let filename = format!("Movie {i} (2020).mkv");
             let path = dir.path().join(&filename);
             std::fs::write(&path, b"dummy content").unwrap();
-            let item = test_support::seed_media_item(&pool, &lib.id, filename.as_str()).await;
+            let item = test_support::seed_media_item(&handle, &lib.id, filename.as_str()).await;
             item_ids.push(item.id);
         }
 
@@ -2334,7 +2039,9 @@ mod tests {
             .with_match_providers(LibraryType::Tv, vec![slow.clone(), slow.clone()])
             .with_match_providers(LibraryType::Music, vec![slow.clone()]);
         let service =
-            EnrichmentService::new(pool.clone(), gateway, EventBus::new()).with_max_concurrent(3);
+            EnrichmentService::new_for_test(pool.clone(), gateway, EventBus::new(), handle.clone())
+                .await
+                .with_max_concurrent(3);
 
         let start = Instant::now();
         let (r1, r2, r3) = tokio::join!(
@@ -2368,9 +2075,11 @@ mod tests {
     async fn per_item_timeout_marks_slow_item_as_failed() {
         use std::time::Duration;
 
-        let pool = test_support::test_pool().await;
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
         let dir = TempDir::new().expect("temp dir");
-        let lib = test_support::seed_library(&pool, "timeout-lib", LibraryType::Movie, "").await;
+        let lib = test_support::seed_library(&handle, "timeout-lib", LibraryType::Movie, "").await;
 
         // Provider that takes 5s per fetch_details — way over a 1s timeout.
         struct HangProvider;
@@ -2405,14 +2114,16 @@ mod tests {
         // Seed 1 item.
         let path = dir.path().join("Timeout Movie (2020).mkv");
         std::fs::write(&path, b"dummy content").unwrap();
-        test_support::seed_media_item(&pool, &lib.id, "Timeout Movie (2020).mkv").await;
+        test_support::seed_media_item(&handle, &lib.id, "Timeout Movie (2020).mkv").await;
 
         let gateway = Gateway::new()
             .with_match_providers(LibraryType::Movie, vec![hang.clone()])
             .with_match_providers(LibraryType::Tv, vec![hang.clone(), hang.clone()])
             .with_match_providers(LibraryType::Music, vec![hang.clone()]);
         let service =
-            EnrichmentService::new(pool.clone(), gateway, EventBus::new()).with_per_item_timeout(1); // 1s timeout
+            EnrichmentService::new_for_test(pool.clone(), gateway, EventBus::new(), handle.clone())
+                .await
+                .with_per_item_timeout(1); // 1s timeout
 
         let start = std::time::Instant::now();
         let report = service
@@ -2443,9 +2154,12 @@ mod tests {
     async fn worker_pool_processes_enqueued_items() {
         use std::time::Duration;
 
-        let pool = test_support::test_pool().await;
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
         let dir = TempDir::new().expect("temp dir");
-        let lib = test_support::seed_library(&pool, "pool-test-lib", LibraryType::Movie, "").await;
+        let lib =
+            test_support::seed_library(&handle, "pool-test-lib", LibraryType::Movie, "").await;
 
         // Provider that succeeds immediately.
         struct QuickProvider;
@@ -2482,7 +2196,7 @@ mod tests {
             let filename = format!("Movie {i} (2020).mkv");
             let path = dir.path().join(&filename);
             std::fs::write(&path, b"dummy content").unwrap();
-            let item = test_support::seed_media_item(&pool, &lib.id, filename.as_str()).await;
+            let item = test_support::seed_media_item(&handle, &lib.id, filename.as_str()).await;
             item_ids.push(item.id);
         }
 
@@ -2491,7 +2205,9 @@ mod tests {
             .with_match_providers(LibraryType::Tv, vec![quick.clone(), quick.clone()])
             .with_match_providers(LibraryType::Music, vec![quick.clone()]);
         let service =
-            EnrichmentService::new(pool.clone(), gateway, EventBus::new()).with_max_concurrent(2);
+            EnrichmentService::new_for_test(pool.clone(), gateway, EventBus::new(), handle.clone())
+                .await
+                .with_max_concurrent(2);
 
         // Spawn the pool — production path.
         let worker_pool = service.clone().spawn_pool();
@@ -2547,9 +2263,11 @@ mod tests {
     /// reset (with the bumped generation) are processed.
     #[tokio::test]
     async fn reset_counters_discards_stale_tasks() {
-        let pool = test_support::test_pool().await;
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
         let dir = TempDir::new().unwrap();
-        let lib = test_support::seed_library(&pool, "gen-reset", LibraryType::Movie, "").await;
+        let lib = test_support::seed_library(&handle, "gen-reset", LibraryType::Movie, "").await;
 
         // A provider that blocks until we release a gate, letting us control
         // exactly when workers make progress.
@@ -2594,7 +2312,9 @@ mod tests {
             Gateway::new().with_match_providers(LibraryType::Movie, vec![provider.clone()]);
         // Single worker so we can control ordering deterministically.
         let service =
-            EnrichmentService::new(pool.clone(), gateway, EventBus::new()).with_max_concurrent(1);
+            EnrichmentService::new_for_test(pool.clone(), gateway, EventBus::new(), handle.clone())
+                .await
+                .with_max_concurrent(1);
         let worker_pool = service.spawn_pool();
 
         // Seed 4 items: 2 "old" (before reset), 2 "new" (after reset).
@@ -2604,14 +2324,14 @@ mod tests {
             let filename = format!("Old {i} (2020).mkv");
             let path = dir.path().join(&filename);
             std::fs::write(&path, b"old").unwrap();
-            let item = test_support::seed_media_item(&pool, &lib.id, filename.as_str()).await;
+            let item = test_support::seed_media_item(&handle, &lib.id, filename.as_str()).await;
             old_ids.push(item.id);
         }
         for i in 0..2 {
             let filename = format!("New {i} (2020).mkv");
             let path = dir.path().join(&filename);
             std::fs::write(&path, b"new").unwrap();
-            let item = test_support::seed_media_item(&pool, &lib.id, filename.as_str()).await;
+            let item = test_support::seed_media_item(&handle, &lib.id, filename.as_str()).await;
             new_ids.push(item.id);
         }
 
@@ -2708,9 +2428,11 @@ mod tests {
     /// not `tp + pen` which fluctuates as items are popped from the channel.
     #[tokio::test]
     async fn enqueued_total_stays_stable_in_progress_events() {
-        let pool = test_support::test_pool().await;
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
         let dir = TempDir::new().unwrap();
-        let lib = test_support::seed_library(&pool, "total-stable", LibraryType::Movie, "").await;
+        let lib = test_support::seed_library(&handle, "total-stable", LibraryType::Movie, "").await;
 
         // Seed 3 items.
         let mut item_ids = Vec::new();
@@ -2718,7 +2440,7 @@ mod tests {
             let filename = format!("Item {i} (2020).mkv");
             let path = dir.path().join(&filename);
             std::fs::write(&path, b"data").unwrap();
-            let item = test_support::seed_media_item(&pool, &lib.id, filename.as_str()).await;
+            let item = test_support::seed_media_item(&handle, &lib.id, filename.as_str()).await;
             item_ids.push(item.id);
         }
 
@@ -2750,7 +2472,9 @@ mod tests {
             LibraryType::Movie,
             vec![Arc::new(StubProvider::new()) as Arc<dyn MatchProvider>],
         );
-        let service = EnrichmentService::new(pool.clone(), gateway, bus).with_max_concurrent(3);
+        let service = EnrichmentService::new_for_test(pool.clone(), gateway, bus, handle.clone())
+            .await
+            .with_max_concurrent(3);
         let worker_pool = service.spawn_pool();
 
         let tasks: Vec<EnrichmentTask> = item_ids
@@ -2800,11 +2524,13 @@ mod tests {
     /// events report per-library counts — not pool-wide totals.
     #[tokio::test]
     async fn per_library_counters_are_independent() {
-        let pool = test_support::test_pool().await;
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
         let dir_a = TempDir::new().unwrap();
         let dir_b = TempDir::new().unwrap();
-        let lib_a = test_support::seed_library(&pool, "lib-a", LibraryType::Movie, "").await;
-        let lib_b = test_support::seed_library(&pool, "lib-b", LibraryType::Movie, "").await;
+        let lib_a = test_support::seed_library(&handle, "lib-a", LibraryType::Movie, "").await;
+        let lib_b = test_support::seed_library(&handle, "lib-b", LibraryType::Movie, "").await;
 
         // Seed 2 items for lib A, 3 items for lib B.
         let mut ids_a = Vec::new();
@@ -2812,12 +2538,20 @@ mod tests {
         for i in 0..2 {
             let f = format!("A{i}.mkv");
             std::fs::write(dir_a.path().join(&f), b"a").unwrap();
-            ids_a.push(test_support::seed_media_item(&pool, &lib_a.id, &f).await.id);
+            ids_a.push(
+                test_support::seed_media_item(&handle, &lib_a.id, &f)
+                    .await
+                    .id,
+            );
         }
         for i in 0..3 {
             let f = format!("B{i}.mkv");
             std::fs::write(dir_b.path().join(&f), b"b").unwrap();
-            ids_b.push(test_support::seed_media_item(&pool, &lib_b.id, &f).await.id);
+            ids_b.push(
+                test_support::seed_media_item(&handle, &lib_b.id, &f)
+                    .await
+                    .id,
+            );
         }
 
         // Capture progress events keyed by library_id.
@@ -2851,7 +2585,9 @@ mod tests {
             LibraryType::Movie,
             vec![Arc::new(StubProvider::new()) as Arc<dyn MatchProvider>],
         );
-        let service = EnrichmentService::new(pool.clone(), gateway, bus).with_max_concurrent(2);
+        let service = EnrichmentService::new_for_test(pool.clone(), gateway, bus, handle.clone())
+            .await
+            .with_max_concurrent(2);
         let worker_pool = service.spawn_pool();
 
         // Enqueue lib A items.
@@ -2931,13 +2667,15 @@ mod tests {
 
     #[tokio::test]
     async fn enrich_show_populates_show_metadata() {
-        let pool = test_support::test_pool().await;
-        let lib = test_support::seed_library(&pool, "TV", LibraryType::Tv, "").await;
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
+        let lib = test_support::seed_library(&handle, "TV", LibraryType::Tv, "").await;
         let t = test_support::now_secs();
 
         // Pre-create a show with no metadata.
-        let show = tv_show::insert(
-            &pool,
+        let show = test_support::insert_tv_show(
+            &db.handle,
             &tv_show::NewTvShow {
                 library_id: lib.id.clone(),
                 title: "Test Show".to_owned(),
@@ -2951,8 +2689,8 @@ mod tests {
         .expect("insert show");
 
         // Create a season.
-        let _season = tv_season::insert(
-            &pool,
+        let _season = test_support::insert_tv_season(
+            &db.handle,
             &tv_season::NewTvSeason {
                 show_id: show.id.clone(),
                 season_number: 1,
@@ -2965,7 +2703,7 @@ mod tests {
         .expect("insert season");
 
         // The stub provider has a fixed "Test Show" entry with known metadata.
-        let service = enrichment_service(pool.clone());
+        let service = enrichment_service(pool.clone(), handle.clone()).await;
         service
             .enrich_show(show.id.clone())
             .await

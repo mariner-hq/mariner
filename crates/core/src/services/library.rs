@@ -1,5 +1,5 @@
 //! Library service — library CRUD, list/detail with item counts, and media
-//! folder detection for onboarding (ADR-022, ADR-027).
+//! folder detection for onboarding.
 
 use crate::domain::LibraryId;
 use crate::models::library;
@@ -8,11 +8,12 @@ use crate::models::{Library, LibraryType, NewLibrary};
 use crate::parental::ContentRestriction;
 use crate::scanner::matching_extensions;
 use crate::services::ServiceError;
+use crate::write_actor::WriteActorHandle;
 use sqlx::SqlitePool;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-/// A media folder discovered on the server filesystem during setup (MAR-101).
+/// A media folder discovered on the server filesystem during setup.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DetectedFolder {
     /// Absolute path of the folder.
@@ -42,21 +43,30 @@ struct DetectedFoldersCache {
 }
 
 /// Library capability: list, fetch, create, update and delete libraries,
-/// each with its item count, plus media-folder detection for onboarding
-/// (ADR-027).
+/// each with its item count, plus media-folder detection for onboarding.
 #[derive(Clone)]
 pub struct LibraryService {
     pool: SqlitePool,
+    write_actor: Option<WriteActorHandle>,
     detect_cache: Arc<std::sync::Mutex<Option<DetectedFoldersCache>>>,
 }
 
 impl LibraryService {
     /// Create a library service backed by the given pool.
+    ///
+    /// Call [`Self::with_write_actor`] before any write operation.
     pub fn new(pool: SqlitePool) -> Self {
         Self {
             pool,
+            write_actor: None,
             detect_cache: Arc::new(std::sync::Mutex::new(None)),
         }
+    }
+
+    /// Attach a WriteActor handle — all writes route through the actor.
+    pub fn with_write_actor(mut self, handle: WriteActorHandle) -> Self {
+        self.write_actor = Some(handle);
+        self
     }
 
     /// Return all libraries ordered by name, each with its item count.
@@ -104,7 +114,9 @@ impl LibraryService {
 
         let now = crate::util::now_secs()?;
         let library = library::insert(
-            &self.pool,
+            self.write_actor
+                .as_ref()
+                .ok_or(ServiceError::WriteActorNotConfigured)?,
             &NewLibrary {
                 name,
                 r#type,
@@ -124,10 +136,10 @@ impl LibraryService {
 
     /// Update a library's name, type and/or path.
     ///
-    /// Fields not provided keep their current values. The **path-lock rule**
-    /// (P11.2): a path may be set or changed only when the current path is
-    /// unset (pre-1.0 backfill) or the library has no items — otherwise 409,
-    /// pointing at the planned move/migrate feature (MAR-072).
+    /// Fields not provided keep their current values. The **path-lock rule**:
+    /// a path may be set or changed only when the current path is unset
+    /// (pre-1.0 backfill) or the library has no items — otherwise 409,
+    /// pointing at the planned move/migrate feature.
     pub async fn update(
         &self,
         id: LibraryId,
@@ -162,6 +174,9 @@ impl LibraryService {
 
         let library = library::update(
             &self.pool,
+            self.write_actor
+                .as_ref()
+                .ok_or(ServiceError::WriteActorNotConfigured)?,
             &library::UpdateLibrary {
                 id,
                 name: name.unwrap_or(current.library.name),
@@ -178,17 +193,22 @@ impl LibraryService {
     }
 
     /// Delete a library and all of its database rows (metadata pointers only —
-    /// media files on disk are never touched, per P11.1). See
-    /// `library::delete_cascade` for the FK-order transaction.
+    /// media files on disk are never touched). See `library::delete_cascade`
+    /// for the FK-order transaction.
     pub async fn delete(&self, id: LibraryId) -> Result<(), ServiceError> {
         // 404 before touching anything if the library does not exist.
         let _ = library::find_by_id(&self.pool, id.clone()).await?;
-        library::delete_cascade(&self.pool, id).await?;
+        library::delete_cascade(
+            self.write_actor
+                .as_ref()
+                .ok_or(ServiceError::WriteActorNotConfigured)?,
+            id,
+        )
+        .await?;
         Ok(())
     }
 
-    /// Probe common media folders on the server for the setup/onboarding UI
-    /// (P11.2 "Detect folders").
+    /// Probe common media folders on the server for the setup/onboarding UI.
     ///
     /// The probe walks at most two directory levels per candidate and caps the
     /// file count, so it stays bounded even on large trees; results are cached
@@ -244,9 +264,9 @@ const PROBE_FILE_CAP: i64 = 10_000;
 /// Maximum directory depth walked per candidate folder (root counts as 0).
 const PROBE_MAX_DEPTH: usize = 2;
 
-/// Guess the library type from a folder name (P11.2 — the user can correct
-/// the guess in the form; it never drives metadata providers directly).
-/// Also used by the startup config import (MAR-101).
+/// Guess the library type from a folder name — the user can correct the guess
+/// in the form; it never drives metadata providers directly. Also used by the
+/// startup config import.
 pub fn guess_library_type(dir_name: &str) -> LibraryType {
     let lower = dir_name.to_lowercase();
     if lower.contains("movie") || lower.contains("film") {
@@ -327,7 +347,7 @@ async fn count_matching_files(dir: &Path, extensions: &[&str]) -> (i64, i64) {
     (count, size)
 }
 
-/// Probe the given roots for media folders (MAR-101).
+/// Probe the given roots for media folders.
 ///
 /// One level of subdirectories under each existing root is classified; folders
 /// are returned sorted by size, largest first. Tests pass temp dirs directly;
@@ -382,10 +402,10 @@ mod tests {
     }
 
     /// Seed a media item into a library so the path-lock rule engages.
-    async fn seed_item(pool: &SqlitePool, library_id: &LibraryId) {
+    async fn seed_item(handle: &WriteActorHandle, library_id: &LibraryId) {
         let t = now();
         media_item::insert(
-            pool,
+            handle,
             &NewMediaItem::builder()
                 .library_id(library_id.clone())
                 .path("/media/items/movie.mkv".to_owned())
@@ -406,8 +426,8 @@ mod tests {
 
     #[tokio::test]
     async fn create_requires_an_existing_directory() {
-        let pool = test_support::test_pool().await;
-        let svc = LibraryService::new(pool);
+        let db = test_support::test_db().await;
+        let svc = LibraryService::new(db.pool.clone()).with_write_actor(db.handle.clone());
 
         let err = svc
             .create(
@@ -448,8 +468,8 @@ mod tests {
 
     #[tokio::test]
     async fn create_rejects_duplicate_names() {
-        let pool = test_support::test_pool().await;
-        let svc = LibraryService::new(pool);
+        let db = test_support::test_db().await;
+        let svc = LibraryService::new(db.pool.clone()).with_write_actor(db.handle.clone());
         let dir = tempfile::tempdir().expect("temp dir");
 
         svc.create(
@@ -476,8 +496,8 @@ mod tests {
 
     #[tokio::test]
     async fn update_changes_name_type_and_keeps_path_when_absent() {
-        let pool = test_support::test_pool().await;
-        let svc = LibraryService::new(pool);
+        let db = test_support::test_db().await;
+        let svc = LibraryService::new(db.pool.clone()).with_write_actor(db.handle.clone());
         let dir = tempfile::tempdir().expect("temp dir");
         let created = svc
             .create(
@@ -504,8 +524,8 @@ mod tests {
 
     #[tokio::test]
     async fn update_path_is_locked_once_items_exist() {
-        let pool = test_support::test_pool().await;
-        let svc = LibraryService::new(pool.clone());
+        let db = test_support::test_db().await;
+        let svc = LibraryService::new(db.pool.clone()).with_write_actor(db.handle.clone());
         let dir = tempfile::tempdir().expect("temp dir");
         let created = svc
             .create(
@@ -515,7 +535,7 @@ mod tests {
             )
             .await
             .expect("create");
-        seed_item(&pool, &created.library.id).await;
+        seed_item(&db.handle, &created.library.id).await;
 
         let other = tempfile::tempdir().expect("other temp dir");
         let err = svc
@@ -535,12 +555,12 @@ mod tests {
 
     #[tokio::test]
     async fn update_path_allows_backfill_when_current_path_is_empty() {
-        let pool = test_support::test_pool().await;
-        let svc = LibraryService::new(pool.clone());
+        let db = test_support::test_db().await;
+        let svc = LibraryService::new(db.pool.clone()).with_write_actor(db.handle.clone());
 
         // Pre-1.0 style row: empty path, but items already present.
-        let lib = test_support::seed_library(&pool, "Legacy", LibraryType::Movie, "").await;
-        seed_item(&pool, &lib.id).await;
+        let lib = test_support::seed_library(&db.handle, "Legacy", LibraryType::Movie, "").await;
+        seed_item(&db.handle, &lib.id).await;
 
         let dir = tempfile::tempdir().expect("temp dir");
         let updated = svc
@@ -572,8 +592,8 @@ mod tests {
 
     #[tokio::test]
     async fn delete_removes_library_and_its_items() {
-        let pool = test_support::test_pool().await;
-        let svc = LibraryService::new(pool.clone());
+        let db = test_support::test_db().await;
+        let svc = LibraryService::new(db.pool.clone()).with_write_actor(db.handle.clone());
         let dir = tempfile::tempdir().expect("temp dir");
         let created = svc
             .create(
@@ -583,7 +603,7 @@ mod tests {
             )
             .await
             .expect("create");
-        seed_item(&pool, &created.library.id).await;
+        seed_item(&db.handle, &created.library.id).await;
 
         svc.delete(created.library.id.clone())
             .await
@@ -599,7 +619,7 @@ mod tests {
         ));
 
         let items: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM media_items")
-            .fetch_one(&pool)
+            .fetch_one(&db.pool)
             .await
             .expect("count");
         assert_eq!(items.0, 0, "items must be deleted with the library");
@@ -622,8 +642,8 @@ mod tests {
 
     #[tokio::test]
     async fn media_file_on_disk_is_untouched_by_delete() {
-        let pool = test_support::test_pool().await;
-        let svc = LibraryService::new(pool);
+        let db = test_support::test_db().await;
+        let svc = LibraryService::new(db.pool.clone()).with_write_actor(db.handle.clone());
         let dir = tempfile::tempdir().expect("temp dir");
         let media_file = dir.path().join("movie.mkv");
         fs::write(&media_file, b"content").expect("write media file");
@@ -641,7 +661,7 @@ mod tests {
         assert!(media_file.exists(), "media files are never deleted");
     }
 
-    // ── Folder detection (MAR-101) ───────────────────────────────────────────
+    // ── Folder detection ────────────────────────────────────────────────────
 
     #[test]
     fn guess_library_type_from_folder_name() {

@@ -1,4 +1,4 @@
-//! Domain-event subscriber wiring (ADR-025).
+//! Domain-event subscriber wiring.
 //!
 //! [`LoggingSubscriber`] is the first consumer of the event bus: it downcasts
 //! every published event and logs it with structured, event-specific fields so
@@ -197,10 +197,6 @@ fn log_trickplay_batch_progress(e: &TrickplayBatchProgress) {
         );
     }
 }
-
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
 
 #[cfg(test)]
 mod tests {

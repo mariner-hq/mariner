@@ -1,11 +1,8 @@
 use super::model::{NewSubtitle, Subtitle};
 use crate::domain::{ItemId, SubtitleId};
 use crate::models::error::ModelError;
-use sqlx::{Executor, Sqlite};
-
-// ---------------------------------------------------------------------------
-// Subtitle repository functions
-// ---------------------------------------------------------------------------
+use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand};
+use tokio::sync::oneshot;
 
 /// Insert a subtitle track row, ignoring rows that would violate the
 /// `UNIQUE(media_item_id, source, track_index)` constraint.
@@ -16,34 +13,55 @@ use sqlx::{Executor, Sqlite};
 /// indexes, so the constraint never dedupes sidecars — the discovery
 /// check-then-insert flow guards those.
 ///
-/// Accepts any sqlx executor so the discovery flow can insert all rows for
-/// an item in a single transaction.
+/// The WriteActor's `GenericInsert` is a plain `INSERT`, so a UNIQUE
+/// constraint violation surfaces as an error; we treat that specific error
+/// as success to preserve the idempotent semantics.
 pub async fn insert_or_ignore(
-    executor: impl Executor<'_, Database = Sqlite>,
+    write_actor: &WriteActorHandle,
     new: &NewSubtitle,
 ) -> Result<(), ModelError> {
-    sqlx::query(
-        "INSERT OR IGNORE INTO subtitles \
-             (id, media_item_id, language, format, source, forced, is_default, \
-              track_index, file_path, converted_path, created_at, updated_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
-    )
-    .bind(SubtitleId::new())
-    .bind(&new.media_item_id)
-    .bind(&new.language)
-    .bind(&new.format)
-    .bind(new.source.as_str())
-    .bind(new.forced)
-    .bind(new.is_default)
-    .bind(new.track_index)
-    .bind(&new.file_path)
-    .bind(&new.converted_path)
-    .bind(new.created_at)
-    .bind(new.updated_at)
-    .execute(executor)
-    .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
-    Ok(())
+    let (tx, rx) = oneshot::channel();
+    write_actor
+        .send_high(WriteCommand::GenericInsert {
+            table: TableName::Subtitles,
+            columns: vec![
+                "id",
+                "media_item_id",
+                "language",
+                "format",
+                "source",
+                "forced",
+                "is_default",
+                "track_index",
+                "file_path",
+                "converted_path",
+                "created_at",
+                "updated_at",
+            ],
+            values: vec![
+                SqlValue::text(SubtitleId::new().to_string()),
+                SqlValue::text(new.media_item_id.to_string()),
+                SqlValue::opt_text(new.language.as_deref()),
+                SqlValue::text(&new.format),
+                SqlValue::text(new.source.as_str()),
+                SqlValue::integer(if new.forced { 1 } else { 0 }),
+                SqlValue::integer(if new.is_default { 1 } else { 0 }),
+                SqlValue::opt_integer(new.track_index),
+                SqlValue::opt_text(new.file_path.as_deref()),
+                SqlValue::opt_text(new.converted_path.as_deref()),
+                SqlValue::integer(new.created_at),
+                SqlValue::integer(new.updated_at),
+            ],
+            reply: tx,
+        })
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+
+    match rx.await {
+        Ok(Ok(_)) => Ok(()),
+        Ok(Err(e)) if e.is_unique_violation() => Ok(()),
+        Ok(Err(e)) => Err(ModelError::DatabaseError(e.to_string())),
+        Err(_) => Err(ModelError::DatabaseError("write actor stopped".to_string())),
+    }
 }
 
 /// Find all subtitle tracks for a media item — embedded first (by track
@@ -85,38 +103,58 @@ pub async fn find_by_id_and_item(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Record the extracted standalone file for an embedded track (MAR-030:
-/// extraction happens on the first serve request, then the path is cached
-/// in this row so later requests skip extraction).
+/// Record the extracted standalone file for an embedded track. Extraction
+/// happens on the first serve request, then the path is cached in this row so
+/// later requests skip extraction.
 pub async fn mark_extracted(
-    pool: &sqlx::SqlitePool,
+    write_actor: &WriteActorHandle,
     track_id: SubtitleId,
     file_path: &str,
 ) -> Result<(), ModelError> {
-    sqlx::query("UPDATE subtitles SET file_path = ?1, updated_at = ?2 WHERE id = ?3")
-        .bind(file_path)
-        .bind(crate::util::now_secs()?)
-        .bind(track_id)
-        .execute(pool)
-        .await
+    let now = crate::util::now_secs()?;
+
+    let (tx, rx) = oneshot::channel();
+    write_actor
+        .send_high(WriteCommand::GenericUpdate {
+            table: TableName::Subtitles,
+            set_columns: vec!["file_path", "updated_at"],
+            set_values: vec![SqlValue::text(file_path), SqlValue::integer(now)],
+            filter_columns: vec!["id"],
+            filter_values: vec![SqlValue::text(track_id.to_string())],
+            reply: tx,
+        })
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    rx.await
+        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+
     Ok(())
 }
 
-/// Record the converted WebVTT cache file for a track (MAR-030: conversion
-/// happens on the first serve request, then the path is cached in this row
-/// so later requests skip conversion).
+/// Record the converted WebVTT cache file for a track. Conversion happens on
+/// the first serve request, then the path is cached in this row so later
+/// requests skip conversion.
 pub async fn mark_converted(
-    pool: &sqlx::SqlitePool,
+    write_actor: &WriteActorHandle,
     track_id: SubtitleId,
     converted_path: &str,
 ) -> Result<(), ModelError> {
-    sqlx::query("UPDATE subtitles SET converted_path = ?1, updated_at = ?2 WHERE id = ?3")
-        .bind(converted_path)
-        .bind(crate::util::now_secs()?)
-        .bind(track_id)
-        .execute(pool)
-        .await
+    let now = crate::util::now_secs()?;
+
+    let (tx, rx) = oneshot::channel();
+    write_actor
+        .send_high(WriteCommand::GenericUpdate {
+            table: TableName::Subtitles,
+            set_columns: vec!["converted_path", "updated_at"],
+            set_values: vec![SqlValue::text(converted_path), SqlValue::integer(now)],
+            filter_columns: vec!["id"],
+            filter_values: vec![SqlValue::text(track_id.to_string())],
+            reply: tx,
+        })
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    rx.await
+        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+
     Ok(())
 }

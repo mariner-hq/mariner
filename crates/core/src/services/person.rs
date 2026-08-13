@@ -1,4 +1,4 @@
-//! Person service — person list/detail with credit counts (ADR-022).
+//! Person service — person list/detail with credit counts.
 
 use crate::domain::PersonId;
 use crate::models::person;

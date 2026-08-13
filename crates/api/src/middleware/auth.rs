@@ -5,7 +5,7 @@
 //!
 //! The session token is read from a cookie (`mariner_session`). Server-side
 //! sessions are the design choice — simpler to revoke/audit than stateless JWTs
-//! for a self-hosted, single-instance server (MAR-032).
+//! for a self-hosted, single-instance server.
 
 use async_trait::async_trait;
 use axum::extract::FromRequestParts;
@@ -24,7 +24,7 @@ pub struct AuthUser {
     /// The raw session token — used by the logout handler to destroy only
     /// this session, not all of the user's sessions.
     pub session_token: String,
-    /// True while the session-scoped PIN override (MAR-034) is active — the
+    /// True while the session-scoped PIN override is active — the
     /// user's content restriction is lifted for this session.
     pub pin_override_active: bool,
 }

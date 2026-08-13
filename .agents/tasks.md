@@ -7,6 +7,110 @@
 
 ## Active
 
+## WriteActor: Single-Writer Architecture
+
+Scope: backend
+
+Status: **Day 1-10 complete** (core implementation). Remaining: Day 11-14
+(sweep/CI enforcement, load test, docs/architecture.md update).
+
+### Implemented
+
+- [x] Day 1 — `activity_feed` separation: `events_path` config, `init_event_pool`,
+  wired in `main.rs` (ActivityFeedService on events_pool)
+- [x] Day 2 — `BEGIN IMMEDIATE` + `busy_timeout` on pool connections
+- [x] Day 3-4 — `WriteActor` module: `WriteCommand` enum, `WriteError`,
+  `WriteActorHandle`, priority channels, batching, `catch_unwind` recovery,
+  unit tests
+- [x] Day 5-10 — Migrate enrichment: `EnrichItem`/`EnrichShow` commands built
+  by `EnrichmentService`, applied atomically by actor. Migrate probe:
+  `ProbeItem` command. Migrate scan batch ops: `InsertBatch`,
+  `UpdateSizeMtimeBatch`, `ClearMissingBatch`, `MarkMissingBatch`.
+  `new_for_test()` constructors keep tests green (868 passing).
+
+### Pending
+
+- [x] Migrate `webhook_config` entity: repo, service, test_support, AppState injection
+  via `with_write_actor` builder (MAR-048).
+- [x] Migrate `user_library` entity: grant/revoke/set_libraries/delete_by_user
+  through WriteActor with `send_high` (MAR-033). Idempotent grant catches UNIQUE
+  violation at repo layer.
+- [x] Migrate `user` entity: insert/update/delete/link_oidc/PIN state ops through
+  WriteActor (MAR-032/033/034). `update` and `record_pin_failure` use read-back
+  pattern. Added `with_write_actor_all()` to `AppState` for centralized handle
+  injection. Cascaded to PlaybackService, BrowseService, CollectionService,
+  FavoriteService, ShareService, AuthService, SmartPlaylistService,
+  SearchService, ShowService, MusicService, OidcService.
+- [x] Migrate `share_token` entity: `insert`/`revoke` through WriteActor via
+  `send_high` GenericInsert/GenericUpdate (MAR-036). `revoke` preserves the
+  `revoked_at IS NULL` guard with a read-back-first check. `ShareService` write
+  call sites use `self.wa()`.
+- [x] Migrate `favorite`: `add`/`remove` via GenericInsert/GenericDelete (send_high).
+- [x] Migrate `playback_state`: `upsert` via GenericUpsert + read-back (send_high).
+- [x] Migrate `session`: `insert`/`delete`/`delete_by_user` via generics; added
+  dedicated `WriteCommand::ActivatePinOverride` + `DeleteExpiredSessions` for
+  column-to-column SET and inequality filters.
+- [x] Migrate `collection`: `insert`/`update_name`/`delete`/`add_item`/`remove_item`/
+  `update_item_position`/`reorder_items` (two tables; reorder delegates per-item).
+- [x] Migrate `download`: `insert`/`delete_by_id` via generics.
+- [x] Migrate `metadata_override`: `apply_override` via GenericUpsert (UNIQUE),
+  `clear_override` via GenericDelete; `OverrideService` gained with_write_actor.
+- [x] Migrate `smart_playlist`: `insert`/`update`/`delete` via generics.
+- [x] Migrate `subtitle`: `insert_or_ignore` (catch UNIQUE), `mark_extracted`,
+  `mark_converted`; `SubtitleService` gained with_write_actor.
+- [x] Migrate `library` entity: `insert`/`update`/`set_scan_status`/
+  `record_scan_completed` via GenericInsert/GenericUpdate; `delete_cascade` via a
+  new dedicated `WriteCommand::DeleteLibrary` variant (multi-table atomic).
+  `LibraryService` gained `with_write_actor`; wired in `with_write_actor_all`.
+- [x] Migrate `trickplay`: `store_trickplay_data` via `GenericUpsert` + read-back
+  (single-table — no new variant needed). `TrickplayService` gained
+  `with_write_actor`, wired in `build_trickplay_service`.
+- [x] Migrate `media_item` single-item writes: `insert` (GenericInsert +
+  construct return), `update`/`update_size_mtime`/`mark_missing`/`clear_missing`
+  (GenericUpdate + read-back), `delete` (GenericDelete). Batch ops
+  `insert_batch`/`update_size_mtime_batch`/`clear_missing_batch`/
+  `mark_missing_batch` now send `WriteCommand::InsertBatch`/`UpdateSizeMtimeBatch`/
+  `ClearMissingBatch`/`MarkMissingBatch`; scanner rewired via `ScannerService::with_write_actor`.
+- [x] Fix the scan-batch `WriteCommand` handlers (they were broken and never wired):
+  `execute_insert_batch` dropped nested BEGIN/COMMIT and now returns rows-affected;
+  `execute_update_size_mtime_batch`/`execute_clear_missing_batch`/
+  `execute_mark_missing_batch` corrected to `size`/`mtime`/`missing_since` columns
+  matching `models/media_item/repo.rs`.
+- [x] `scaffold_tv_hierarchy` (scanner) migrated to a new typed-reply
+  `WriteCommand::ScaffoldTvHierarchy` variant — the actor does the atomic
+  find-or-insert of `tv_shows`/`tv_seasons` and returns the
+  `(normalized_title, season) → SeasonId` map. No pool transaction remains.
+- [x] Eliminated every single-line `sqlx::query` write outside the actor
+  (the §5 grep is now ZERO outside `write_actor.rs` + `activity_feed`): removed
+  the dead `delete` functions, inlined the actor-invoked `clear_genres_for_item`/
+  `clear_cast_for_item`/`clear_crew_for_item`, migrated the CRUD `delete` fns to
+  `GenericDelete`, rewrote `technical_info::store_probe_result` to send
+  `ProbeItem`, and routed the two raw-SQL test helpers through the actor.
+- [x] Inlined the remaining actor-invoked write SQL into `write_actor.rs`
+  (option a): removed `media_metadata::{insert,update,upsert_from_provider}`,
+  `tv_show`/`tv_season`/`artist`/`album`/`genre`/`person` write fns and
+  `media_item` linkages; their SQL now lives in the actor's linkage/genre/cast/
+  crew handlers + generic commands. Migrated every `test_support` seed factory
+  to actor-backed commands, rewired `crates/api` route tests to pass
+  `&db.handle`, and fixed `upsert_media_metadata` id/created_at read-back.
+  Workspace tests green (1134), clippy/fmt clean, `scripts/verify.sh` passes.
+- [x] Day 11-12 — Added the §5 write-SQL grep to `scripts/verify.sh`; verified
+  `activity_feed` is the only table on `events.db` (added idempotent
+  `CREATE TABLE IF NOT EXISTS activity_feed` to `init_event_pool` + a
+  repo-backed test).
+- [x] Hardening (review follow-up): added `WriteError::is_unique_violation()`
+  (replaces four fragile `msg.contains("UNIQUE")` matches in favorite/library/
+  subtitle/user_library), added `WriteError::InvalidCommand` (replaces the
+  `assert_eq!` panics in the generic commands), and amended ADR-014 with the
+  single-writer write-path exception.
+- [ ] Day 13-14 — Full load test (two libraries, 8-worker enrichment+probe,
+  activity feed live, 10 clean runs) still needs a real media library + provider
+  keys. Scan write-path smoke test is recorded in `docs/benchmarks.md` (2000
+  files: 23 ms cold / 20 ms incremental, 0 issues). `docs/architecture.md`
+  WriteActor section is done. Plan archive pending the load test.
+
+See: `docs/plans/write-actor.md`
+
 ## MAR-074: Web UI
 
 Scope: mixed (rust + web) — API surface, static serving, and the SPA itself.

@@ -1,30 +1,54 @@
-//! Repository functions for the `webhook_configs` table (ADR-014).
+//! Repository functions for the `webhook_configs` table.
 //!
 //! All typed async functions that touch this table live here — callers
 //! (services, handlers) never write SQL directly.
 
 use super::model::{NewWebhookConfig, WebhookConfig};
 use crate::models::error::ModelError;
+use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand};
 use sqlx::Sqlite;
+use tokio::sync::oneshot;
 
 /// Insert a new webhook config.
 pub async fn insert(
-    executor: impl sqlx::Executor<'_, Database = Sqlite>,
+    write_actor: &WriteActorHandle,
     config: &NewWebhookConfig,
 ) -> Result<WebhookConfig, ModelError> {
-    sqlx::query_as::<_, WebhookConfig>(
-        "INSERT INTO webhook_configs (id, url, event_types, created_by, created_at, enabled)
-         VALUES (?1, ?2, ?3, ?4, ?5, 1)
-         RETURNING id, url, event_types, created_by, created_at, enabled",
-    )
-    .bind(&config.id)
-    .bind(&config.url)
-    .bind(&config.event_types)
-    .bind(&config.created_by)
-    .bind(config.created_at)
-    .fetch_one(executor)
-    .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+    let (tx, rx) = oneshot::channel();
+    write_actor
+        .send_high(WriteCommand::GenericInsert {
+            table: TableName::WebhookConfigs,
+            columns: vec![
+                "id",
+                "url",
+                "event_types",
+                "created_by",
+                "created_at",
+                "enabled",
+            ],
+            values: vec![
+                SqlValue::text(config.id.to_string()),
+                SqlValue::text(&config.url),
+                SqlValue::text(&config.event_types),
+                SqlValue::text(config.created_by.to_string()),
+                SqlValue::integer(config.created_at),
+                SqlValue::integer(1),
+            ],
+            reply: tx,
+        })
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    rx.await
+        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+
+    Ok(WebhookConfig {
+        id: config.id.clone(),
+        url: config.url.clone(),
+        event_types: config.event_types.clone(),
+        created_by: config.created_by.clone(),
+        created_at: config.created_at,
+        enabled: true,
+    })
 }
 
 /// Find a config by id.
@@ -81,13 +105,21 @@ pub async fn find_enabled_for_event(
 
 /// Delete a config by id (returns true if a row was deleted).
 pub async fn delete_by_id(
-    executor: impl sqlx::Executor<'_, Database = Sqlite>,
+    write_actor: &WriteActorHandle,
     id: crate::WebhookConfigId,
 ) -> Result<bool, ModelError> {
-    let result = sqlx::query("DELETE FROM webhook_configs WHERE id = ?1")
-        .bind(&id)
-        .execute(executor)
-        .await
+    let (tx, rx) = oneshot::channel();
+    write_actor
+        .send_high(WriteCommand::GenericDelete {
+            table: TableName::WebhookConfigs,
+            filter_columns: vec!["id"],
+            filter_values: vec![SqlValue::text(id.to_string())],
+            reply: tx,
+        })
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
-    Ok(result.rows_affected() > 0)
+    let rows = rx
+        .await
+        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    Ok(rows > 0)
 }

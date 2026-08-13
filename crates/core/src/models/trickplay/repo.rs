@@ -1,11 +1,8 @@
 use super::model::{TrickplayData, TrickplaySpriteResult};
 use crate::domain::{ItemId, TrickplayId};
 use crate::models::error::ModelError;
+use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WritePriority};
 use sqlx::SqlitePool;
-
-// ---------------------------------------------------------------------------
-// TrickplayData repository functions
-// ---------------------------------------------------------------------------
 
 /// Store trickplay sprite data for a media item.
 ///
@@ -14,53 +11,68 @@ use sqlx::SqlitePool;
 /// technical_info repository.
 pub async fn store_trickplay_data(
     pool: &SqlitePool,
+    write_actor: &WriteActorHandle,
     media_item_id: ItemId,
     result: &TrickplaySpriteResult,
     source_mtime: i64,
 ) -> Result<TrickplayData, ModelError> {
     let now = crate::util::now_secs()?;
-
     let id = TrickplayId::new();
-    let row = sqlx::query_as::<_, TrickplayData>(
-        "INSERT INTO trickplay_data \
-             (id, media_item_id, frame_count, interval_seconds, thumb_width, thumb_height, \
-              tile_columns, tile_rows, sprite_path, manifest_json, source_mtime, \
-              created_at, updated_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13) \
-             ON CONFLICT(media_item_id) DO UPDATE SET \
-             frame_count = excluded.frame_count, \
-             interval_seconds = excluded.interval_seconds, \
-             thumb_width = excluded.thumb_width, \
-             thumb_height = excluded.thumb_height, \
-             tile_columns = excluded.tile_columns, \
-             tile_rows = excluded.tile_rows, \
-             sprite_path = excluded.sprite_path, \
-             manifest_json = excluded.manifest_json, \
-             source_mtime = excluded.source_mtime, \
-             updated_at = excluded.updated_at \
-             RETURNING id, media_item_id, frame_count, interval_seconds, \
-                       thumb_width, thumb_height, tile_columns, tile_rows, \
-                       sprite_path, manifest_json, source_mtime, \
-                       created_at, updated_at",
-    )
-    .bind(id)
-    .bind(media_item_id)
-    .bind(result.frame_count)
-    .bind(result.interval_seconds)
-    .bind(result.thumb_width)
-    .bind(result.thumb_height)
-    .bind(result.tile_columns)
-    .bind(result.tile_rows)
-    .bind(&result.sprite_path)
-    .bind(&result.manifest_json)
-    .bind(source_mtime)
-    .bind(now)
-    .bind(now)
-    .fetch_one(pool)
-    .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
 
-    Ok(row)
+    write_actor
+        .upsert(
+            WritePriority::Low,
+            TableName::TrickplayData,
+            vec![
+                "id",
+                "media_item_id",
+                "frame_count",
+                "interval_seconds",
+                "thumb_width",
+                "thumb_height",
+                "tile_columns",
+                "tile_rows",
+                "sprite_path",
+                "manifest_json",
+                "source_mtime",
+                "created_at",
+                "updated_at",
+            ],
+            vec![
+                SqlValue::text(id.to_string()),
+                SqlValue::text(media_item_id.to_string()),
+                SqlValue::integer(result.frame_count),
+                SqlValue::integer(result.interval_seconds),
+                SqlValue::integer(result.thumb_width),
+                SqlValue::integer(result.thumb_height),
+                SqlValue::integer(result.tile_columns),
+                SqlValue::integer(result.tile_rows),
+                SqlValue::text(&result.sprite_path),
+                SqlValue::text(&result.manifest_json),
+                SqlValue::integer(source_mtime),
+                SqlValue::integer(now),
+                SqlValue::integer(now),
+            ],
+            vec!["media_item_id"],
+            vec![
+                "frame_count",
+                "interval_seconds",
+                "thumb_width",
+                "thumb_height",
+                "tile_columns",
+                "tile_rows",
+                "sprite_path",
+                "manifest_json",
+                "source_mtime",
+                "updated_at",
+            ],
+        )
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+
+    find_optional_by_media_item_id(pool, media_item_id.clone())
+        .await?
+        .ok_or_else(|| ModelError::TrickplayNotFound(media_item_id.to_string()))
 }
 
 /// Find the trickplay row for a media item, if one has been generated.

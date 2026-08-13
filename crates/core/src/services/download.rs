@@ -3,6 +3,7 @@ use crate::models::error::ModelError;
 use crate::models::media_item;
 use crate::services::parental::assert_item_viewable;
 use crate::services::transcode::{audio_encoder_for, container_args, video_encoder_for};
+use crate::write_actor::WriteActorHandle;
 use crate::{DownloadId, ItemId, UserId};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -74,6 +75,7 @@ impl From<ModelError> for DownloadServiceError {
 #[derive(Clone)]
 pub struct DownloadService {
     pool: sqlx::SqlitePool,
+    write_actor: Option<WriteActorHandle>,
     cache_dir: PathBuf,
     ttl_seconds: u64,
     semaphore: Arc<Semaphore>,
@@ -83,10 +85,24 @@ impl DownloadService {
     pub fn new(pool: sqlx::SqlitePool, cache_dir: PathBuf, ttl_seconds: u64) -> Self {
         Self {
             pool,
+            write_actor: None,
             cache_dir,
             ttl_seconds,
             semaphore: Arc::new(Semaphore::new(MAX_CONCURRENT_DOWNLOAD_JOBS)),
         }
+    }
+
+    /// Attach the write actor. Called after construction in the binary crate.
+    pub fn with_write_actor(mut self, handle: WriteActorHandle) -> Self {
+        self.write_actor = Some(handle);
+        self
+    }
+
+    /// The write actor handle, required for any write path.
+    fn wa(&self) -> Result<&WriteActorHandle, DownloadServiceError> {
+        self.write_actor.as_ref().ok_or_else(|| {
+            DownloadServiceError::Internal("write_actor not set — call with_write_actor()".into())
+        })
     }
 
     /// Request a download for a media item — transcode, cache, and track.
@@ -140,7 +156,7 @@ impl DownloadService {
             expires_at,
         };
 
-        match download::insert(&self.pool, download_id, &new_download).await {
+        match download::insert(self.wa()?, download_id, &new_download).await {
             Ok(download) => Ok(download),
             Err(e) => {
                 // Clean up the cached file — no DB row references it
@@ -177,7 +193,7 @@ impl DownloadService {
             if path.exists() {
                 let _ = tokio::fs::remove_file(path).await;
             }
-            let _ = download::delete_by_id(&self.pool, download_id.clone()).await;
+            let _ = download::delete_by_id(self.wa()?, download_id.clone()).await;
             return Err(DownloadServiceError::DownloadExpired(
                 download_id.to_string(),
             ));
@@ -185,7 +201,7 @@ impl DownloadService {
 
         let path = PathBuf::from(&download.file_path);
         if !path.exists() {
-            let _ = download::delete_by_id(&self.pool, download_id.clone()).await;
+            let _ = download::delete_by_id(self.wa()?, download_id.clone()).await;
             return Err(DownloadServiceError::DownloadExpired(
                 download_id.to_string(),
             ));
@@ -233,7 +249,7 @@ impl DownloadService {
                 .map_err(|e| DownloadServiceError::IoError(e.to_string()))?;
         }
 
-        download::delete_by_id(&self.pool, download_id)
+        download::delete_by_id(self.wa()?, download_id)
             .await
             .map_err(DownloadServiceError::from)
     }
@@ -258,7 +274,7 @@ impl DownloadService {
 
     /// Count active downloads for a user and device.
     ///
-    /// Reserved for MAR-073 (device-management screen showing download counts).
+    /// Reserved for a future device-management screen showing download counts.
     pub async fn count_active(
         &self,
         user_id: UserId,
@@ -283,7 +299,7 @@ impl DownloadService {
             if path.exists() {
                 let _ = tokio::fs::remove_file(path).await;
             }
-            let _ = download::delete_by_id(&self.pool, record.id.clone()).await;
+            let _ = download::delete_by_id(self.wa()?, record.id.clone()).await;
             cleaned += 1;
         }
 
@@ -419,10 +435,10 @@ mod tests {
         test_support::now_secs()
     }
 
-    async fn seed_user(pool: &sqlx::SqlitePool) -> crate::UserId {
+    async fn seed_user(db: &test_support::TestDb) -> crate::UserId {
         let t = now();
         crate::models::user::insert(
-            pool,
+            &db.handle,
             &NewUser {
                 username: "dl-test-user".to_owned(),
                 password_hash: "$argon2id$v=19$m=65536,t=3,p=4$c29tZXNhbHQ$c29tZWhhc2g".to_owned(),
@@ -438,18 +454,19 @@ mod tests {
     }
 
     async fn seed_media_item(
-        pool: &sqlx::SqlitePool,
+        db: &test_support::TestDb,
         source_path: &std::path::Path,
     ) -> crate::ItemId {
         let t = now();
-        let lib = test_support::seed_library(pool, "dl-test-lib", LibraryType::Movie, "").await;
+        let lib =
+            test_support::seed_library(&db.handle, "dl-test-lib", LibraryType::Movie, "").await;
 
         let size = std::fs::metadata(source_path)
             .map(|m| m.len() as i64)
             .unwrap_or(0);
 
         crate::models::media_item::insert(
-            pool,
+            &db.handle,
             &NewMediaItem::builder()
                 .library_id(lib.id)
                 .path(source_path.to_string_lossy().to_string())
@@ -521,11 +538,12 @@ mod tests {
             return;
         }
 
-        let pool = test_support::test_pool().await;
-        let user_id = seed_user(&pool).await;
-        let item_id = seed_media_item(&pool, &input).await;
+        let db = test_support::test_db().await;
+        let user_id = seed_user(&db).await;
+        let item_id = seed_media_item(&db, &input).await;
 
-        let service = DownloadService::new(pool.clone(), cache_dir.clone(), 3600);
+        let service = DownloadService::new(db.pool.clone(), cache_dir.clone(), 3600)
+            .with_write_actor(db.handle.clone());
         let device_id = "test-device-001";
 
         // Request the download.
@@ -552,7 +570,7 @@ mod tests {
             36,
             "download ID should be a UUID"
         );
-        // ADR-030 decision 7: the download id is the cache filename stem.
+        // The download id is the cache filename stem.
         assert!(
             download.file_path.contains(download.id.as_str()),
             "cache file path should contain the download UUID, got {}",

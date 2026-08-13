@@ -1,5 +1,5 @@
 use crate::models::error::ModelError;
-use sqlx::SqlitePool;
+use crate::write_actor::WriteActorHandle;
 use uuid::Uuid;
 
 use super::*;
@@ -11,19 +11,20 @@ fn now() -> i64 {
     test_support::now_secs()
 }
 
-async fn seed_library(pool: &SqlitePool) -> LibraryId {
-    let lib = test_support::seed_library(pool, "TV Shows", LibraryType::Tv, "").await;
+async fn seed_library(handle: &WriteActorHandle) -> LibraryId {
+    let lib = test_support::seed_library(handle, "TV Shows", LibraryType::Tv, "").await;
     lib.id
 }
 
 #[tokio::test]
 async fn insert_and_query_tv_show() {
-    let pool = test_support::test_pool().await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
     let t = now();
-    let lib_id = seed_library(&pool).await;
+    let lib_id = seed_library(&db.handle).await;
 
-    let show = insert(
-        &pool,
+    let show = test_support::insert_tv_show(
+        &db.handle,
         &NewTvShow {
             library_id: lib_id.clone(),
             title: "Breaking Bad".to_owned(),
@@ -64,12 +65,13 @@ async fn find_by_id_returns_not_found_for_nonexistent_id() {
 
 #[tokio::test]
 async fn find_by_library_id_returns_shows() {
-    let pool = test_support::test_pool().await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
     let t = now();
-    let lib_id = seed_library(&pool).await;
+    let lib_id = seed_library(&db.handle).await;
 
-    let _show_a = insert(
-        &pool,
+    let _show_a = test_support::insert_tv_show(
+        &db.handle,
         &NewTvShow {
             library_id: lib_id.clone(),
             title: "Better Call Saul".to_owned(),
@@ -82,8 +84,8 @@ async fn find_by_library_id_returns_shows() {
     .await
     .expect("insert show A");
 
-    let _show_b = insert(
-        &pool,
+    let _show_b = test_support::insert_tv_show(
+        &db.handle,
         &NewTvShow {
             library_id: lib_id.clone(),
             title: "Breaking Bad".to_owned(),
@@ -106,8 +108,9 @@ async fn find_by_library_id_returns_shows() {
 
 #[tokio::test]
 async fn find_by_library_id_returns_empty_when_none() {
-    let pool = test_support::test_pool().await;
-    let lib_id = seed_library(&pool).await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
+    let lib_id = seed_library(&db.handle).await;
 
     let shows = find_by_library_id(&pool, lib_id)
         .await
@@ -117,12 +120,13 @@ async fn find_by_library_id_returns_empty_when_none() {
 
 #[tokio::test]
 async fn delete_show_succeeds_when_no_seasons() {
-    let pool = test_support::test_pool().await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
     let t = now();
-    let lib_id = seed_library(&pool).await;
+    let lib_id = seed_library(&db.handle).await;
 
-    let show = insert(
-        &pool,
+    let show = test_support::insert_tv_show(
+        &db.handle,
         &NewTvShow {
             library_id: lib_id,
             title: "The Wire".to_owned(),
@@ -135,7 +139,7 @@ async fn delete_show_succeeds_when_no_seasons() {
     .await
     .expect("insert show");
 
-    delete(&pool, show.id.clone())
+    delete(&db.handle, show.id.clone())
         .await
         .expect("delete should succeed");
 
@@ -147,20 +151,21 @@ async fn delete_show_succeeds_when_no_seasons() {
 
 #[tokio::test]
 async fn delete_nonexistent_show_is_noop() {
-    let pool = test_support::test_pool().await;
-    delete(&pool, ShowId::new())
+    let db = test_support::test_db().await;
+    delete(&db.handle, ShowId::new())
         .await
         .expect("delete of missing id should be Ok");
 }
 
 #[tokio::test]
 async fn delete_show_with_seasons_fails() {
-    let pool = test_support::test_pool().await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
     let t = now();
-    let lib_id = seed_library(&pool).await;
+    let lib_id = seed_library(&db.handle).await;
 
-    let show = insert(
-        &pool,
+    let show = test_support::insert_tv_show(
+        &db.handle,
         &NewTvShow {
             library_id: lib_id,
             title: "The Office".to_owned(),
@@ -173,9 +178,8 @@ async fn delete_show_with_seasons_fails() {
     .await
     .expect("insert show");
 
-    // Insert a season under the show.
-    let season = crate::models::tv_season::insert(
-        &pool,
+    let season = test_support::insert_tv_season(
+        &db.handle,
         &crate::models::NewTvSeason {
             show_id: show.id.clone(),
             season_number: 1,
@@ -187,8 +191,8 @@ async fn delete_show_with_seasons_fails() {
     .await
     .expect("insert season");
 
-    // Attempt to delete the show — should fail with FK constraint.
-    let err = delete(&pool, show.id.clone())
+    // The delete should fail on the foreign-key constraint.
+    let err = delete(&db.handle, show.id.clone())
         .await
         .expect_err("delete should fail");
 
@@ -203,20 +207,21 @@ async fn delete_show_with_seasons_fails() {
     assert_eq!(found.title, "The Office");
 
     // Clean up season for test isolation.
-    crate::models::tv_season::delete(&pool, season.id)
+    crate::models::tv_season::delete(&db.handle, season.id)
         .await
         .expect("cleanup season");
 }
 
 #[tokio::test]
 async fn find_by_title_and_library_is_case_insensitive() {
-    let pool = test_support::test_pool().await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
     let t = now();
-    let lib_id = seed_library(&pool).await;
+    let lib_id = seed_library(&db.handle).await;
 
     // Insert with mixed case.
-    insert(
-        &pool,
+    test_support::insert_tv_show(
+        &db.handle,
         &NewTvShow {
             library_id: lib_id.clone(),
             title: "Vikings".to_owned(),
@@ -229,14 +234,12 @@ async fn find_by_title_and_library_is_case_insensitive() {
     .await
     .expect("insert show");
 
-    // Query with lowercase.
     let found = find_by_title_and_library(&pool, "vikings", lib_id.clone())
         .await
         .expect("find");
     assert!(found.is_some(), "should find by lowercase");
     assert_eq!(found.unwrap().title, "Vikings");
 
-    // Query with uppercase.
     let found = find_by_title_and_library(&pool, "VIKINGS", lib_id.clone())
         .await
         .expect("find");

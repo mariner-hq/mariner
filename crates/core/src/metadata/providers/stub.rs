@@ -397,7 +397,7 @@ mod tests {
         assert_eq!(meta.year, Some(1999));
     }
 
-    // ---- MAR-024: extended data tests ----
+    // ---- extended data tests ----
 
     #[tokio::test]
     async fn stub_fetch_details_returns_genres() {

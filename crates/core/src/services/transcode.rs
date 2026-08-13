@@ -1,8 +1,8 @@
-//! Transcode service — capability-decision layer + ffmpeg orchestration (MAR-028).
+//! Transcode service — capability-decision layer + ffmpeg orchestration.
 //!
-//! One business capability (ADR-027): determine whether a probed source can
-//! be served directly to a client with a given profile, and if not, spawn a
-//! transcode subprocess via the injected [`TranscodeRunner`].
+//! One business capability: determine whether a probed source can be served
+//! directly to a client with a given profile, and if not, spawn a transcode
+//! subprocess via the injected [`TranscodeRunner`].
 //!
 //! The runner is injectable so tests can substitute a stub without a real
 //! ffmpeg on `PATH` — the same pattern as `ProbeService` / `ProbeRunner`.
@@ -96,12 +96,11 @@ pub(crate) fn container_args(container: &str) -> Option<(&'static str, &'static 
 /// uses a semaphore of 8 for ffprobe).
 const MAX_CONCURRENT_TRANSCODES: usize = 2;
 
-/// Transcoding capability — software + optional hardware (NVENC) (ADR-027).
+/// Transcoding capability — software + optional hardware (NVENC).
 ///
 /// Owns the decision logic, ffmpeg flag construction, and a
-/// try-hardware-then-software fallback chain. The software runner is
-/// always present (MAR-028 baseline). The hardware runner is `None`
-/// when NVENC is unavailable at startup (MAR-029).
+/// try-hardware-then-software fallback chain. The software runner is always
+/// present. The hardware runner is `None` when NVENC is unavailable at startup.
 #[derive(Clone)]
 pub struct TranscodeService {
     software_runner: Arc<dyn TranscodeRunner>,
@@ -261,7 +260,7 @@ impl TranscodeService {
             }
         }
 
-        // Software path (MAR-028 baseline, also the fallback).
+        // Software path (also the fallback).
         self.software_runner
             .run(input, sw_video_enc, audio_enc, container_fmt, &extra_flags)
             .await
@@ -270,7 +269,7 @@ impl TranscodeService {
 }
 
 // ---------------------------------------------------------------------------
-// NVENC encoder mapping (MAR-029)
+// NVENC encoder mapping
 // ---------------------------------------------------------------------------
 
 /// Map a resolved software encoder name to its NVENC equivalent.
@@ -308,7 +307,7 @@ fn build_extra_flags<'a>(base_flags: &[&'a str], video_enc: &str, audio_enc: &st
 }
 
 // ---------------------------------------------------------------------------
-// NVENC detection (MAR-029)
+// NVENC detection
 // ---------------------------------------------------------------------------
 
 /// Check whether NVENC is available by probing ffmpeg's encoder list.
@@ -663,7 +662,7 @@ mod tests {
     }
 
     // ------------------------------------------------------------------
-    // NVENC encoder mapping (MAR-029)
+    // NVENC encoder mapping
     // ------------------------------------------------------------------
 
     #[test]
@@ -687,7 +686,7 @@ mod tests {
     }
 
     // ------------------------------------------------------------------
-    // NVENC detection (MAR-029)
+    // NVENC detection
     // ------------------------------------------------------------------
 
     #[tokio::test]
@@ -696,7 +695,7 @@ mod tests {
     }
 
     // ------------------------------------------------------------------
-    // Hardware/software routing (MAR-029)
+    // Hardware/software routing
     // ------------------------------------------------------------------
 
     /// A runner that records how many times it was called and returns a

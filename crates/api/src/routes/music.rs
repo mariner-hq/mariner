@@ -1,4 +1,4 @@
-//! Artist & album endpoints (MAR-018) — the music browse path:
+//! Artist & album endpoints — the music browse path:
 //! artists → albums → tracks.
 //!
 //! Tracks are ordinary `media_items` with `album_id` set; listings are
@@ -210,10 +210,6 @@ pub async fn get_album_items(
     Ok(Json(PaginatedItemsResponse::from_result(result)))
 }
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -222,11 +218,12 @@ mod tests {
     use axum::http::{Request, StatusCode};
     use http_body_util::BodyExt;
     use mariner_core::domain::ItemId;
-    use mariner_core::models::album::{self, NewAlbum};
-    use mariner_core::models::artist::{self, NewArtist};
+    use mariner_core::models::album::NewAlbum;
+    use mariner_core::models::artist::NewArtist;
     use mariner_core::models::library::LibraryType;
     use mariner_core::models::media_item::{self, NewMediaItem};
-    use mariner_core::test_support::{now_secs, test_pool};
+    use mariner_core::test_support::now_secs;
+    use mariner_core::write_actor::WriteActorHandle;
     use sqlx::SqlitePool;
     use tower::util::ServiceExt;
 
@@ -235,10 +232,13 @@ mod tests {
         serde_json::from_slice(&bytes).unwrap()
     }
 
-    async fn seed_artist(pool: &SqlitePool) -> (String, String, ItemId) {
+    async fn seed_artist(
+        handle: &WriteActorHandle,
+        _pool: &SqlitePool,
+    ) -> (String, String, ItemId) {
         let t = now_secs();
-        let artist = artist::insert(
-            pool,
+        let artist = mariner_core::test_support::insert_artist(
+            handle,
             &NewArtist::builder()
                 .name("Beethoven".to_owned())
                 .provider_id(Some("mb-1".to_owned()))
@@ -250,8 +250,8 @@ mod tests {
         )
         .await
         .expect("seed artist");
-        let album = album::insert_via_pool(
-            pool,
+        let album = mariner_core::test_support::insert_album(
+            handle,
             &NewAlbum::builder()
                 .artist_id(artist.id.clone())
                 .title("Symphony No. 9".to_owned())
@@ -265,9 +265,9 @@ mod tests {
         .await
         .expect("seed album");
         let lib =
-            mariner_core::test_support::seed_library(pool, "Music", LibraryType::Music, "").await;
+            mariner_core::test_support::seed_library(handle, "Music", LibraryType::Music, "").await;
         let track = media_item::insert(
-            pool,
+            handle,
             &NewMediaItem::builder()
                 .library_id(lib.id)
                 .path("/music/beethoven/symphony9/01-ode-to-joy.flac".to_owned())
@@ -289,23 +289,10 @@ mod tests {
 
     #[tokio::test]
     async fn artist_and_album_browsing() {
-        let pool = test_pool().await;
-        let (artist_id, album_id, track_id) = seed_artist(&pool).await;
-
-        let state = crate::AppState::new(pool, None);
-        let user = state
-            .user_service
-            .register_first_admin("admin", "password", None)
-            .await
-            .expect("register admin");
-        let token = state
-            .auth_service
-            .create_session(user.id)
-            .await
-            .expect("create session");
+        let (state, token, _db) = authenticated_test_state().await;
+        let (artist_id, album_id, track_id) = seed_artist(&_db.handle, &_db.pool).await;
         let app = router().with_state(state);
 
-        // List artists.
         let res = app
             .clone()
             .oneshot(
@@ -323,7 +310,6 @@ mod tests {
         assert_eq!(body[0]["name"], "Beethoven");
         assert_eq!(body[0]["album_count"], 1);
 
-        // Artist detail with albums.
         let res = app
             .clone()
             .oneshot(
@@ -340,7 +326,6 @@ mod tests {
         assert_eq!(body["albums"].as_array().unwrap().len(), 1);
         assert_eq!(body["albums"][0]["title"], "Symphony No. 9");
 
-        // Artist albums listing.
         let res = app
             .clone()
             .oneshot(
@@ -355,7 +340,6 @@ mod tests {
         let body = body_json(res).await;
         assert_eq!(body.as_array().unwrap().len(), 1);
 
-        // Artist items (tracks).
         let res = app
             .clone()
             .oneshot(
@@ -371,7 +355,6 @@ mod tests {
         assert_eq!(body["total"], 1);
         assert_eq!(body["items"][0]["track_number"], 1);
 
-        // Album detail with artist.
         let res = app
             .clone()
             .oneshot(
@@ -388,7 +371,6 @@ mod tests {
         assert_eq!(body["album"]["year"], 1824);
         assert_eq!(body["artist"]["name"], "Beethoven");
 
-        // Album items (tracks).
         let res = app
             .oneshot(
                 Request::builder()
@@ -406,7 +388,7 @@ mod tests {
 
     #[tokio::test]
     async fn music_endpoints_return_404_for_nonexistent_ids() {
-        let (state, token) = authenticated_test_state().await;
+        let (state, token, _db) = authenticated_test_state().await;
         let app = router().with_state(state);
 
         for path in [

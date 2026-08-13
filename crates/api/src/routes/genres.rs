@@ -26,10 +26,6 @@ pub fn router() -> Router<crate::AppState> {
         .route("/api/v1/genres/:id/items", get(get_genre_items))
 }
 
-// ---------------------------------------------------------------------------
-// Endpoints
-// ---------------------------------------------------------------------------
-
 /// List all genres.
 ///
 /// Returns every genre ordered by name, each with the count of tagged media
@@ -132,10 +128,6 @@ pub async fn get_genre_items(
     Ok(Json(PaginatedItemsResponse::from_result(result)))
 }
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -144,19 +136,19 @@ mod tests {
     use axum::http::{Request, StatusCode};
     use http_body_util::BodyExt;
     use mariner_core::domain::{ItemId, LibraryId};
-    use mariner_core::models::genre::{self as genre_repo, NewMediaItemGenre};
+    use mariner_core::models::genre::NewMediaItemGenre;
     use mariner_core::models::library::LibraryType;
-    use mariner_core::models::media_metadata::{self, NewMediaMetadata};
+    use mariner_core::models::media_metadata::NewMediaMetadata;
     use mariner_core::models::Library;
-    use mariner_core::test_support::{now_secs, test_pool};
+    use mariner_core::test_support::now_secs;
+    use mariner_core::write_actor::WriteActorHandle;
     use serde_json::Value;
-    use sqlx::SqlitePool;
     use tower::util::ServiceExt;
 
-    async fn seed_library(pool: &SqlitePool) -> Library {
+    async fn seed_library(handle: &WriteActorHandle) -> Library {
         let t = now_secs();
         mariner_core::test_support::seed_library(
-            pool,
+            handle,
             &format!("test_lib_genre_api_{t}"),
             LibraryType::Movie,
             "",
@@ -164,10 +156,10 @@ mod tests {
         .await
     }
 
-    async fn seed_item(pool: &SqlitePool, library_id: LibraryId) -> ItemId {
+    async fn seed_item(handle: &WriteActorHandle, library_id: LibraryId) -> ItemId {
         let t = now_secs();
         let item = mariner_core::test_support::seed_media_item(
-            pool,
+            handle,
             &library_id,
             &format!("/tmp/test_{}.mkv", t),
         )
@@ -175,10 +167,10 @@ mod tests {
         item.id
     }
 
-    async fn seed_metadata(pool: &SqlitePool, media_item_id: ItemId, title: &str) {
+    async fn seed_metadata(handle: &WriteActorHandle, media_item_id: ItemId, title: &str) {
         let t = now_secs();
-        media_metadata::insert(
-            pool,
+        mariner_core::test_support::insert_media_metadata(
+            handle,
             &NewMediaMetadata::builder()
                 .media_item_id(media_item_id)
                 .title(title.to_owned())
@@ -200,8 +192,8 @@ mod tests {
         .expect("seed metadata");
     }
 
-    async fn seed_genre(pool: &SqlitePool, name: &str) -> mariner_core::models::Genre {
-        mariner_core::test_support::seed_genre(pool, name).await
+    async fn seed_genre(handle: &WriteActorHandle, name: &str) -> mariner_core::models::Genre {
+        mariner_core::test_support::seed_genre(handle, name).await
     }
 
     async fn body_json(response: axum::response::Response) -> Value {
@@ -209,13 +201,9 @@ mod tests {
         serde_json::from_slice(&bytes).unwrap()
     }
 
-    // -----------------------------------------------------------------------
-    // List genres
-    // -----------------------------------------------------------------------
-
     #[tokio::test]
     async fn list_genres_returns_empty_array_when_none() {
-        let (state, token) = authenticated_test_state().await;
+        let (state, token, _db) = authenticated_test_state().await;
         let app = router().with_state(state);
 
         let res = app
@@ -236,17 +224,17 @@ mod tests {
 
     #[tokio::test]
     async fn list_genres_returns_all_with_item_counts() {
-        let pool = test_pool().await;
-        let lib = seed_library(&pool).await;
-        let item_id = seed_item(&pool, lib.id).await;
+        let (state, token, _db) = authenticated_test_state().await;
+        let lib = seed_library(&_db.handle).await;
+        let item_id = seed_item(&_db.handle, lib.id).await;
 
-        let action = seed_genre(&pool, "Action").await;
-        let comedy = seed_genre(&pool, "Comedy").await;
+        let action = seed_genre(&_db.handle, "Action").await;
+        let comedy = seed_genre(&_db.handle, "Comedy").await;
 
         // Tag the item with both genres.
         let t = now_secs();
-        genre_repo::tag_item(
-            &pool,
+        mariner_core::test_support::tag_genre(
+            &_db.handle,
             &NewMediaItemGenre {
                 media_item_id: item_id.clone(),
                 genre_id: action.id,
@@ -255,8 +243,8 @@ mod tests {
         )
         .await
         .expect("tag action");
-        genre_repo::tag_item(
-            &pool,
+        mariner_core::test_support::tag_genre(
+            &_db.handle,
             &NewMediaItemGenre {
                 media_item_id: item_id,
                 genre_id: comedy.id,
@@ -265,18 +253,6 @@ mod tests {
         )
         .await
         .expect("tag comedy");
-
-        let state = crate::AppState::new(pool, None);
-        let user = state
-            .user_service
-            .register_first_admin("admin", "password", None)
-            .await
-            .expect("register admin");
-        let token = state
-            .auth_service
-            .create_session(user.id)
-            .await
-            .expect("create session");
         let app = router().with_state(state);
 
         let res = app
@@ -302,20 +278,16 @@ mod tests {
         assert_eq!(genres[1]["item_count"], 1);
     }
 
-    // -----------------------------------------------------------------------
-    // Get a single genre
-    // -----------------------------------------------------------------------
-
     #[tokio::test]
     async fn get_genre_returns_genre_by_id() {
-        let pool = test_pool().await;
-        let lib = seed_library(&pool).await;
-        let item_id = seed_item(&pool, lib.id).await;
+        let (state, token, _db) = authenticated_test_state().await;
+        let lib = seed_library(&_db.handle).await;
+        let item_id = seed_item(&_db.handle, lib.id).await;
 
-        let genre = seed_genre(&pool, "Sci-Fi").await;
+        let genre = seed_genre(&_db.handle, "Sci-Fi").await;
         let t = now_secs();
-        genre_repo::tag_item(
-            &pool,
+        mariner_core::test_support::tag_genre(
+            &_db.handle,
             &NewMediaItemGenre {
                 media_item_id: item_id,
                 genre_id: genre.id.clone(),
@@ -324,18 +296,6 @@ mod tests {
         )
         .await
         .expect("tag");
-
-        let state = crate::AppState::new(pool, None);
-        let user = state
-            .user_service
-            .register_first_admin("admin", "password", None)
-            .await
-            .expect("register admin");
-        let token = state
-            .auth_service
-            .create_session(user.id)
-            .await
-            .expect("create session");
         let app = router().with_state(state);
 
         let res = app
@@ -358,7 +318,7 @@ mod tests {
 
     #[tokio::test]
     async fn get_genre_returns_404_for_nonexistent_id() {
-        let (state, token) = authenticated_test_state().await;
+        let (state, token, _db) = authenticated_test_state().await;
         let app = router().with_state(state);
 
         let res = app
@@ -377,21 +337,17 @@ mod tests {
         assert_eq!(body["code"], "not_found");
     }
 
-    // -----------------------------------------------------------------------
-    // Genre items (paginated)
-    // -----------------------------------------------------------------------
-
     #[tokio::test]
     async fn genre_items_returns_paginated_items_with_metadata() {
-        let pool = test_pool().await;
-        let lib = seed_library(&pool).await;
-        let item_id = seed_item(&pool, lib.id).await;
-        seed_metadata(&pool, item_id.clone(), "The Matrix").await;
+        let (state, token, _db) = authenticated_test_state().await;
+        let lib = seed_library(&_db.handle).await;
+        let item_id = seed_item(&_db.handle, lib.id).await;
+        seed_metadata(&_db.handle, item_id.clone(), "The Matrix").await;
 
-        let genre = seed_genre(&pool, "Action").await;
+        let genre = seed_genre(&_db.handle, "Action").await;
         let t = now_secs();
-        genre_repo::tag_item(
-            &pool,
+        mariner_core::test_support::tag_genre(
+            &_db.handle,
             &NewMediaItemGenre {
                 media_item_id: item_id,
                 genre_id: genre.id.clone(),
@@ -400,18 +356,6 @@ mod tests {
         )
         .await
         .expect("tag");
-
-        let state = crate::AppState::new(pool, None);
-        let user = state
-            .user_service
-            .register_first_admin("admin", "password", None)
-            .await
-            .expect("register admin");
-        let token = state
-            .auth_service
-            .create_session(user.id)
-            .await
-            .expect("create session");
         let app = router().with_state(state);
 
         let res = app
@@ -437,7 +381,7 @@ mod tests {
 
     #[tokio::test]
     async fn genre_items_returns_404_for_nonexistent_genre() {
-        let (state, token) = authenticated_test_state().await;
+        let (state, token, _db) = authenticated_test_state().await;
         let app = router().with_state(state);
 
         let res = app
@@ -458,20 +402,8 @@ mod tests {
 
     #[tokio::test]
     async fn genre_items_returns_empty_items_when_no_tags() {
-        let pool = test_pool().await;
-        let genre = seed_genre(&pool, "EmptyGenre").await;
-
-        let state = crate::AppState::new(pool, None);
-        let user = state
-            .user_service
-            .register_first_admin("admin", "password", None)
-            .await
-            .expect("register admin");
-        let token = state
-            .auth_service
-            .create_session(user.id)
-            .await
-            .expect("create session");
+        let (state, token, _db) = authenticated_test_state().await;
+        let genre = seed_genre(&_db.handle, "EmptyGenre").await;
         let app = router().with_state(state);
 
         let res = app

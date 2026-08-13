@@ -1,10 +1,10 @@
 //! Application services — the use-case layer between HTTP handlers and
-//! repositories (ADR-021, ADR-022, ADR-027).
+//! repositories.
 //!
 //! Dependency direction: `api` → `services` → `models` (repositories).
 //! Handlers coordinate requests and map results to DTOs; services implement
 //! use cases, coordinate repositories, and own business rules. Each service
-//! represents exactly one business capability (ADR-027).
+//! represents exactly one business capability.
 
 pub mod browse;
 pub mod collection;

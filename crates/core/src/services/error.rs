@@ -31,7 +31,7 @@ pub enum ServiceError {
     #[error("OIDC discovery failed: {0}")]
     OidcDiscovery(String),
 
-    /// A library path that is empty or not an existing directory (MAR-101).
+    /// A library path that is empty or not an existing directory.
     #[error("invalid library path {path:?}: {reason}")]
     LibraryPathInvalid {
         /// The offending path.
@@ -40,13 +40,19 @@ pub enum ServiceError {
         reason: String,
     },
 
-    /// A library path change rejected by the path-lock rule (MAR-101, P11.2):
-    /// a path may only change while the library is empty or its path is unset.
+    /// A library path change rejected by the path-lock rule: a path may only
+    /// change while the library is empty or its path is unset.
     #[error(
-        "library path is locked — it contains {item_count} item(s); moving a library is planned work (MAR-072)"
+        "library path is locked — it contains {item_count} item(s); moving a library is planned work"
     )]
     LibraryPathLocked {
         /// Number of items currently in the library.
         item_count: i64,
     },
+
+    /// The single-writer `WriteActor` handle was not attached before a write
+    /// was attempted. Indicates a wiring bug — every service that writes must
+    /// call `with_write_actor()` during construction.
+    #[error("write actor is not configured")]
+    WriteActorNotConfigured,
 }

@@ -1,4 +1,4 @@
-//! Webhook dispatch subscriber (MAR-048).
+//! Webhook dispatch subscriber.
 //!
 //! On every event, queries the enabled webhook configs subscribed to that
 //! event name and spawns one fire-and-forget delivery task per matching URL.

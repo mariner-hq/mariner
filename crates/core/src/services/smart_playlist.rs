@@ -1,5 +1,4 @@
-//! Smart playlist service — rule-based playlists evaluated at read time
-//! (MAR-026, ADR-022/027).
+//! Smart playlist service — rule-based playlists evaluated at read time.
 //!
 //! One business capability: saved, rule-based queries over the current
 //! library state. The service owns rule validation/normalization (create-time
@@ -18,27 +17,45 @@ use crate::services::browse::{enrich_items, PaginatedItemsResult};
 use crate::services::playback::PlaybackService;
 use crate::services::ServiceError;
 use crate::util;
+use crate::write_actor::WriteActorHandle;
 use sqlx::types::Json;
 use sqlx::SqlitePool;
 use std::str::FromStr;
 
-/// Smart playlist capability (ADR-027).
+/// Smart playlist capability.
 #[derive(Clone)]
 pub struct SmartPlaylistService {
     pool: SqlitePool,
+    write_actor: Option<WriteActorHandle>,
 }
 
 impl SmartPlaylistService {
     /// Create a smart playlist service backed by the given pool.
     pub fn new(pool: SqlitePool) -> Self {
-        Self { pool }
+        Self {
+            pool,
+            write_actor: None,
+        }
     }
 
-    /// The single default owner account (MAR-025). Playlists attach to this
-    /// user until MAR-033/034 introduce real accounts; reuses the idempotent
-    /// owner-ensuring helper rather than duplicating owner creation.
+    /// Attach the handle. Called from main.rs after AppState construction.
+    pub fn with_write_actor(mut self, handle: WriteActorHandle) -> Self {
+        self.write_actor = Some(handle);
+        self
+    }
+
+    fn wa(&self) -> Result<&WriteActorHandle, ServiceError> {
+        self.write_actor
+            .as_ref()
+            .ok_or(ServiceError::WriteActorNotConfigured)
+    }
+
+    /// The single default owner account. Playlists attach to this user until
+    /// real accounts land; reuses the idempotent owner-ensuring helper rather
+    /// than duplicating owner creation.
     async fn owner(&self) -> Result<User, ServiceError> {
         PlaybackService::new(self.pool.clone())
+            .with_write_actor(self.wa()?.clone())
             .ensure_default_owner()
             .await
     }
@@ -64,7 +81,7 @@ impl SmartPlaylistService {
             .updated_at(now)
             .build()?;
 
-        let playlist = smart_playlist::insert(&self.pool, &new).await?;
+        let playlist = smart_playlist::insert(self.wa()?, &new).await?;
         tracing::info!(
             playlist_id = %playlist.id,
             name = %playlist.name,
@@ -98,6 +115,7 @@ impl SmartPlaylistService {
 
         let playlist = smart_playlist::update(
             &self.pool,
+            self.wa()?,
             id.clone(),
             name,
             &Json(rules),
@@ -115,7 +133,7 @@ impl SmartPlaylistService {
 
     /// Delete a playlist by id.
     pub async fn delete(&self, id: SmartPlaylistId) -> Result<(), ServiceError> {
-        smart_playlist::delete(&self.pool, id.clone()).await?;
+        smart_playlist::delete(self.wa()?, id.clone()).await?;
         tracing::info!(playlist_id = %id, "smart playlist deleted");
         Ok(())
     }
@@ -124,7 +142,7 @@ impl SmartPlaylistService {
     /// current DB state, sorted and paginated, with the same batch enrichment
     /// as every other item-returning listing. Never materialized — every
     /// evaluation re-runs the query.
-    /// `restriction` (MAR-034) excludes restricted items at the query layer.
+    /// `restriction` excludes restricted items at the query layer.
     pub async fn evaluate(
         &self,
         id: SmartPlaylistId,
@@ -162,7 +180,7 @@ impl SmartPlaylistService {
             smart_playlist::count_matching_items(&self.pool, &params.filter, restriction),
             smart_playlist::find_matching_items(&self.pool, &params, restriction),
         )?;
-        let items = enrich_items(&self.pool, items).await?;
+        let items = enrich_items(&self.pool, self.wa()?, items).await?;
 
         Ok(PaginatedItemsResult {
             items,
@@ -176,8 +194,8 @@ impl SmartPlaylistService {
 /// Validate rule semantics and normalize for canonical storage.
 ///
 /// Genre and library-type values are lowercased and trimmed (names are stored
-/// lowercase per MAR-024); title values are trimmed (but not lowercased — titles
-/// are stored as-is). Empty multi-values and impossible values are rejected
+/// lowercase); title values are trimmed (but not lowercased — titles are
+/// stored as-is). Empty multi-values and impossible values are rejected
 /// here — before any DB write — so read-time evaluation only ever sees rules
 /// this codebase can turn into SQL. `rules == []` (match-everything) is allowed.
 fn validate_and_normalize(

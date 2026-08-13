@@ -1,5 +1,5 @@
-//! User management endpoints (MAR-033): admin-invite flow, user listing,
-//! deletion, and per-user library access grants.
+//! User management endpoints — admin-invite flow, user listing, deletion,
+//! and per-user library access grants.
 //!
 //! All mutating endpoints require an admin session. Read endpoints are
 //! available to any authenticated user for their own data, and to admins
@@ -31,8 +31,6 @@ pub fn router() -> Router<crate::AppState> {
         )
 }
 
-// ── DTOs ───────────────────────────────────────────────────────────────────
-
 #[derive(Debug, Deserialize, ToSchema)]
 pub(crate) struct CreateUserRequest {
     username: String,
@@ -44,8 +42,7 @@ pub(crate) struct CreateUserRequest {
 }
 
 /// Full-replace body for `PUT /users/{id}`: every field is set to the
-/// provided value; `null` clears it (MAR-033 profile + MAR-034 parental
-/// controls).
+/// provided value; `null` clears it.
 #[derive(Debug, Deserialize, ToSchema)]
 pub(crate) struct UpdateUserRequest {
     /// New display name (`null` clears it).
@@ -66,8 +63,6 @@ pub(crate) struct SetLibrariesRequest {
     library_ids: Vec<String>,
 }
 
-// ── Helpers ────────────────────────────────────────────────────────────────
-
 /// Require that `auth` is an admin, returning 403 if not.
 fn require_admin(auth: &AuthUser) -> Result<(), ApiError> {
     if !auth.is_admin() {
@@ -75,8 +70,6 @@ fn require_admin(auth: &AuthUser) -> Result<(), ApiError> {
     }
     Ok(())
 }
-
-// ── Handlers ───────────────────────────────────────────────────────────────
 
 /// List all users. Admin only.
 #[utoipa::path(
@@ -101,7 +94,7 @@ async fn list_users(
     Ok(Json(dtos))
 }
 
-/// Create a new user account (admin-invite flow, MAR-033). Admin only.
+/// Create a new user account (admin-invite flow). Admin only.
 #[utoipa::path(
     post,
     path = "/api/v1/users",
@@ -166,7 +159,7 @@ async fn get_user(
     Ok(Json(dto::UserResponse::from_user(&user)))
 }
 
-/// Update a user's profile and parental-control settings (MAR-033/034).
+/// Update a user's profile and parental-control settings.
 /// Admin only. Full-replace semantics: every field is set to the provided
 /// value; `null` clears it. The PIN is stored as an Argon2id hash.
 #[utoipa::path(
@@ -320,8 +313,6 @@ async fn set_user_libraries(
     Ok(Json(serde_json::json!({"status": "updated"})))
 }
 
-// ── Tests ──────────────────────────────────────────────────────────────────
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -331,13 +322,14 @@ mod tests {
     use serde_json::json;
     use tower::util::ServiceExt;
 
-    async fn test_state_with_admin() -> (crate::AppState, String) {
-        let pool = mariner_core::test_support::test_pool().await;
-        let user = mariner_core::test_support::seed_user(&pool, "admin", true).await;
-        let session = mariner_core::test_support::seed_session(&pool, &user.id).await;
-        let state = crate::AppState::new(pool, None);
+    async fn test_state_with_admin() -> (crate::AppState, String, mariner_core::test_support::TestDb)
+    {
+        let db = mariner_core::test_support::test_db().await;
+        let user = mariner_core::test_support::seed_user(&db.handle, "admin", true).await;
+        let session = mariner_core::test_support::seed_session(&db.handle, &user.id).await;
+        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
 
-        (state, session.token)
+        (state, session.token, db)
     }
 
     fn test_app(state: crate::AppState) -> axum::Router {
@@ -346,7 +338,7 @@ mod tests {
 
     #[tokio::test]
     async fn admin_can_create_standard_user() {
-        let (state, token) = test_state_with_admin().await;
+        let (state, token, _db) = test_state_with_admin().await;
         let app = test_app(state);
 
         let res = app
@@ -375,12 +367,10 @@ mod tests {
 
     #[tokio::test]
     async fn standard_user_cannot_create_users() {
-        let pool = mariner_core::test_support::test_pool().await;
-        let admin = mariner_core::test_support::seed_user(&pool, "admin", true).await;
-        let _admin_session = mariner_core::test_support::seed_session(&pool, &admin.id).await;
-        let std_user = mariner_core::test_support::seed_user(&pool, "bob", false).await;
-        let bob_session = mariner_core::test_support::seed_session(&pool, &std_user.id).await;
-        let state = crate::AppState::new(pool, None);
+        let db = mariner_core::test_support::test_db().await;
+        let std_user = mariner_core::test_support::seed_user(&db.handle, "bob", false).await;
+        let bob_session = mariner_core::test_support::seed_session(&db.handle, &std_user.id).await;
+        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
 
         let app = test_app(state);
 
@@ -408,7 +398,7 @@ mod tests {
 
     #[tokio::test]
     async fn admin_can_list_users() {
-        let (state, token) = test_state_with_admin().await;
+        let (state, token, _db) = test_state_with_admin().await;
         let app = test_app(state);
 
         let res = app
@@ -432,12 +422,10 @@ mod tests {
 
     #[tokio::test]
     async fn standard_user_cannot_list_users() {
-        let pool = mariner_core::test_support::test_pool().await;
-        let admin = mariner_core::test_support::seed_user(&pool, "admin", true).await;
-        let _admin_session = mariner_core::test_support::seed_session(&pool, &admin.id).await;
-        let std_user = mariner_core::test_support::seed_user(&pool, "bob", false).await;
-        let bob_session = mariner_core::test_support::seed_session(&pool, &std_user.id).await;
-        let state = crate::AppState::new(pool, None);
+        let db = mariner_core::test_support::test_db().await;
+        let std_user = mariner_core::test_support::seed_user(&db.handle, "bob", false).await;
+        let bob_session = mariner_core::test_support::seed_session(&db.handle, &std_user.id).await;
+        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
 
         let app = test_app(state);
 

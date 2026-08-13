@@ -1,10 +1,9 @@
-//! Probed technical/stream metadata data model (MAR-021).
+//! Probed technical/stream metadata data model.
 //!
 //! `media_technical_info` holds one summary row per media item (1:1);
-//! `media_audio_tracks` and `media_subtitle_tracks` hold one row per
-//! probed stream. All three tables are populated by the enrichment
-//! pipeline (MAR-024) via `repo::store_probe_result` — never inline during
-//! scanning.
+//! `media_audio_tracks` and `media_subtitle_tracks` hold one row per probed
+//! stream. All three tables are populated by the enrichment pipeline via
+//! `repo::store_probe_result` — never inline during scanning.
 
 use crate::domain::{ItemId, MediaAudioTrackId, MediaSubtitleTrackId, MediaTechnicalInfoId};
 
