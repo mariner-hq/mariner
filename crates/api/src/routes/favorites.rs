@@ -1,4 +1,4 @@
-//! Favorite endpoints (MAR-022) — the default owner's watchlist.
+//! Favorite endpoints — the default owner's watchlist.
 //!
 //! Add/remove are idempotent toggles; listing is paginated and fully
 //! enriched. Every `ItemResponse` across the API also carries the
@@ -110,10 +110,6 @@ pub async fn remove_favorite(
     Ok(StatusCode::NO_CONTENT)
 }
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -122,8 +118,7 @@ mod tests {
     use axum::http::{Request, StatusCode};
     use http_body_util::BodyExt;
     use mariner_core::models::library::LibraryType;
-    use mariner_core::test_support::test_pool;
-    use sqlx::SqlitePool;
+    use mariner_core::write_actor::WriteActorHandle;
     use tower::util::ServiceExt;
 
     async fn body_json(response: axum::response::Response) -> serde_json::Value {
@@ -131,16 +126,16 @@ mod tests {
         serde_json::from_slice(&bytes).unwrap()
     }
 
-    async fn seed_item(pool: &SqlitePool, name: &str) -> ItemId {
+    async fn seed_item(handle: &WriteActorHandle, name: &str) -> ItemId {
         let lib = mariner_core::test_support::seed_library(
-            pool,
+            handle,
             &format!("test_lib_fav_{name}"),
             LibraryType::Movie,
             "",
         )
         .await;
         let item = mariner_core::test_support::seed_media_item(
-            pool,
+            handle,
             &lib.id,
             &format!("/movies/{name}.mkv"),
         )
@@ -150,25 +145,12 @@ mod tests {
 
     #[tokio::test]
     async fn add_list_and_remove_favorite() {
-        let pool = test_pool().await;
+        let (state, token, _db) = authenticated_test_state().await;
 
-        let item_a = seed_item(&pool, "movie_a").await;
-        let item_b = seed_item(&pool, "movie_b").await;
-
-        let state = crate::AppState::new(pool, None);
-        let user = state
-            .user_service
-            .register_first_admin("admin", "password", None)
-            .await
-            .expect("register admin");
-        let token = state
-            .auth_service
-            .create_session(user.id)
-            .await
-            .expect("create session");
+        let item_a = seed_item(&_db.handle, "movie_a").await;
+        let item_b = seed_item(&_db.handle, "movie_b").await;
         let app = router().with_state(state);
 
-        // Add both.
         for item in [item_a.clone(), item_b.clone()] {
             let res = app
                 .clone()
@@ -231,7 +213,6 @@ mod tests {
             "movie_b must be in the favorites list: {paths:?}"
         );
 
-        // Remove one.
         let res = app
             .clone()
             .oneshot(
@@ -262,7 +243,7 @@ mod tests {
 
     #[tokio::test]
     async fn add_favorite_returns_404_for_nonexistent_item() {
-        let (state, token) = authenticated_test_state().await;
+        let (state, token, _db) = authenticated_test_state().await;
         let app = router().with_state(state);
 
         let res = app
@@ -281,7 +262,7 @@ mod tests {
 
     #[tokio::test]
     async fn list_favorites_returns_empty_when_none() {
-        let (state, token) = authenticated_test_state().await;
+        let (state, token, _db) = authenticated_test_state().await;
         let app = router().with_state(state);
 
         let res = app

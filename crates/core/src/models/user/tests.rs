@@ -5,17 +5,17 @@ use super::*;
 use crate::test_support;
 
 fn phc_hash() -> String {
-    // PHC-format placeholder hash — real Argon2id hashing is MAR-025.
+    // PHC-format placeholder hash — real Argon2id hashing is not exercised here.
     "$argon2id$v=19$m=65536,t=3,p=4$c29tZXNhbHQ$c29tZWhhc2g".to_owned()
 }
 
 #[tokio::test]
 async fn insert_user_round_trips_correctly() {
-    let pool = test_support::test_pool().await;
+    let db = test_support::test_db().await;
     let t = test_support::now_secs();
 
     let user = insert(
-        &pool,
+        &db.handle,
         &NewUser {
             username: "alice".to_owned(),
             password_hash: phc_hash(),
@@ -39,25 +39,22 @@ async fn insert_user_round_trips_correctly() {
     assert_eq!(user.created_at, t);
     assert_eq!(user.updated_at, t);
 
-    // Verify find_by_username works.
-    let found = find_by_username(&pool, "alice")
+    let found = find_by_username(&db.pool, "alice")
         .await
         .expect("find_by_username");
     assert_eq!(found.id, user.id);
 
-    // Verify find_by_id works.
-    let found_by_id = find_by_id(&pool, user.id).await.expect("find_by_id");
+    let found_by_id = find_by_id(&db.pool, user.id).await.expect("find_by_id");
     assert_eq!(found_by_id.username, "alice");
 }
 
 #[tokio::test]
 async fn duplicate_username_rejected() {
-    let pool = test_support::test_pool().await;
+    let db = test_support::test_db().await;
     let t = test_support::now_secs();
 
-    // Insert the first user.
     insert(
-        &pool,
+        &db.handle,
         &NewUser {
             username: "bob".to_owned(),
             password_hash: phc_hash(),
@@ -72,7 +69,7 @@ async fn duplicate_username_rejected() {
 
     // Attempt to insert a second user with the same username.
     let err = insert(
-        &pool,
+        &db.handle,
         &NewUser {
             username: "bob".to_owned(),
             password_hash: phc_hash(),
@@ -116,15 +113,16 @@ async fn find_by_id_nonexistent_returns_not_found() {
 
 #[tokio::test]
 async fn update_happy_path() {
-    let pool = test_support::test_pool().await;
+    let db = test_support::test_db().await;
 
-    let user = test_support::seed_user(&pool, "carol", false).await;
+    let user = test_support::seed_user(&db.handle, "carol", false).await;
 
     // Wait a full second so the seconds-precision updated_at advances.
     tokio::time::sleep(std::time::Duration::from_secs(1)).await;
 
     let updated = update(
-        &pool,
+        &db.pool,
+        &db.handle,
         &UpdateUser {
             id: user.id.clone(),
             display_name: Some("Carol Davies".to_owned()),
@@ -155,11 +153,12 @@ async fn update_happy_path() {
 
 #[tokio::test]
 async fn update_nonexistent_returns_not_found() {
-    let pool = test_support::test_pool().await;
+    let db = test_support::test_db().await;
     let missing = UserId::new();
 
     let err = update(
-        &pool,
+        &db.pool,
+        &db.handle,
         &UpdateUser {
             id: missing.clone(),
             display_name: None,
@@ -176,17 +175,15 @@ async fn update_nonexistent_returns_not_found() {
 
 #[tokio::test]
 async fn delete_happy_path() {
-    let pool = test_support::test_pool().await;
+    let db = test_support::test_db().await;
 
-    let user = test_support::seed_user(&pool, "dave", false).await;
+    let user = test_support::seed_user(&db.handle, "dave", false).await;
 
-    // Delete and verify it succeeds.
-    delete(&pool, user.id.clone())
+    delete(&db.handle, user.id.clone())
         .await
         .expect("delete should succeed");
 
-    // Verify the user is gone.
-    let err = find_by_id(&pool, user.id.clone())
+    let err = find_by_id(&db.pool, user.id.clone())
         .await
         .expect_err("user should not exist after delete");
 
@@ -195,10 +192,10 @@ async fn delete_happy_path() {
 
 #[tokio::test]
 async fn delete_nonexistent_is_idempotent() {
-    let pool = test_support::test_pool().await;
+    let db = test_support::test_db().await;
 
     // Deleting a non-existent id should return Ok(()).
-    let result = delete(&pool, UserId::new()).await;
+    let result = delete(&db.handle, UserId::new()).await;
     assert!(
         result.is_ok(),
         "deleting a non-existent user should be idempotent"

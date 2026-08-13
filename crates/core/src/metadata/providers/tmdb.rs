@@ -284,7 +284,7 @@ pub struct TmdbProvider {
 
 /// Configuration for constructing a [`TmdbProvider`] pointed at a mock server.
 ///
-/// Only available in test builds (ADR-018).
+/// Only available in test builds.
 #[cfg(test)]
 pub struct MockBaseConfig {
     pub access_token: String,
@@ -582,7 +582,6 @@ impl MatchProvider for TmdbProvider {
     }
 
     async fn fetch_details(&self, provider_id: &str) -> Result<ProviderMetadata, ProviderError> {
-        // Parse the provider_id to determine the type and numeric TMDb ID.
         let (tmdb_id, media_type) =
             if let Some(id_str) = provider_id.strip_prefix(PROVIDER_ID_MOVIE_PREFIX) {
                 (id_str, ProviderMediaType::Movie)

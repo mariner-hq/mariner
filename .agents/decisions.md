@@ -137,6 +137,12 @@ shorter versions of descriptions. Refrain from mentioning other brands
 (tools and services) unless 100% necessary -- even then, mention them in
 docs (`.md` files), not in-code comments, unless truly needed.
 
+Inline (`//`) comments are reserved for non-obvious intent, constraints,
+or tradeoffs; delete a comment that merely restates the code. Do not
+reference task or decision identifiers (`MAR-XXX`, `ADR-XXX`, issue
+numbers) in code comments -- those live in `.agents/decisions.md`,
+`.agents/tasks.md`, and `docs/`.
+
 Later on, all written comments will be used to generate our docs, so
 we must ensure that upon completing any task, we do a quick check that
 all documentation points are updated (rust files, and markdown files).
@@ -246,6 +252,15 @@ are inherited automatically by every future caller, instead of being
 re-implemented (and potentially re-broken) differently by each new
 task that touches the table. Apply this from the very first model
 module onward -- do not treat it as a refactor to do later.
+
+**Write path (amended 2026-08-13):** the single-writer architecture
+centralizes the *mechanical* write-SQL templates in
+`crates/core/src/write_actor.rs`. The repository module still owns everything
+business-relevant -- `TableName`, column lists, bound values, conflict
+targets, idempotency rules, and error mapping -- and the service/handler
+still calls the repository function. This deliberately relaxes the "no SQL
+outside `models/`" wording above for the **write path only**; reads remain
+unchanged on `SqlitePool`. See `docs/plans/write-actor.md`.
 
 ------------------------------------------------------------------------
 
@@ -468,6 +483,16 @@ Responsibilities are split as follows:
 - **Repositories**
   - Persist and retrieve data.
   - Never contain business decisions.
+
+- **WriteActor (single-writer exception)**
+  - Owns the *mechanical* write-side rules for multi-table atomic commands
+    (`EnrichItem`, `ProbeItem`, `ScaffoldTvHierarchy`): name normalization,
+    dedup, and find-or-insert of linkage rows (shows/seasons/artists/albums/
+    genres/people). These rules live in the actor — not a service — because
+    they must run inside the single write transaction to stay atomic. The
+    higher-level business decisions (what metadata to write, `needs_review`,
+    provider selection, rate limiting) stay in the enrichment/probe services,
+    which build the typed `WriteCommand` payload.
 
 If a handler begins orchestrating multiple repositories or providers, that logic belongs in a service.
 

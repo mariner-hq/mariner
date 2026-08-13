@@ -1,4 +1,4 @@
-//! JSON serialization of domain events (MAR-048).
+//! JSON serialization of domain events.
 //!
 //! The webhook, activity-feed, and SSE subscribers all need the event as a
 //! JSON value. `DomainEvent` deliberately has no `Serialize` supertrait

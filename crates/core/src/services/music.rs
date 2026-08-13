@@ -1,4 +1,4 @@
-//! Music service — artist/album/track browsing (MAR-018, ADR-022/027).
+//! Music service — artist/album/track browsing.
 //!
 //! One business capability: the music browse path (artists → albums →
 //! tracks). Tracks are ordinary `media_items` with `album_id` set; artists
@@ -12,6 +12,7 @@ use crate::models::media_item::{self, FindByAlbumIdPaginated, FindByArtistIdPagi
 use crate::parental::ContentRestriction;
 use crate::services::browse::{enrich_items, PaginatedItemsResult};
 use crate::services::ServiceError;
+use crate::write_actor::WriteActorHandle;
 use sqlx::SqlitePool;
 
 /// An artist paired with its album count.
@@ -23,16 +24,32 @@ pub struct ArtistWithCount {
     pub album_count: i64,
 }
 
-/// Music capability: artist/album listings and track browsing (ADR-027).
+/// Music capability: artist/album listings and track browsing.
 #[derive(Clone)]
 pub struct MusicService {
     pool: SqlitePool,
+    write_actor: Option<WriteActorHandle>,
 }
 
 impl MusicService {
     /// Create a music service backed by the given pool.
     pub fn new(pool: SqlitePool) -> Self {
-        Self { pool }
+        Self {
+            pool,
+            write_actor: None,
+        }
+    }
+
+    /// Attach the handle. Called from main.rs after AppState construction.
+    pub fn with_write_actor(mut self, handle: WriteActorHandle) -> Self {
+        self.write_actor = Some(handle);
+        self
+    }
+
+    fn wa(&self) -> Result<&WriteActorHandle, ServiceError> {
+        self.write_actor
+            .as_ref()
+            .ok_or(ServiceError::WriteActorNotConfigured)
     }
 
     /// List all artists, ordered by name, each with its album count.
@@ -61,8 +78,8 @@ impl MusicService {
 
     /// List every track by an artist (across albums), paginated and fully
     /// enriched, ordered by album title then track number. `restriction`
-    /// (MAR-034) excludes restricted items at the query layer (a no-op for
-    /// music, which has no ratings).
+    /// excludes restricted items at the query layer (a no-op for music, which
+    /// has no ratings).
     pub async fn list_artist_items(
         &self,
         artist_id: ArtistId,
@@ -83,7 +100,7 @@ impl MusicService {
             restriction,
         )
         .await?;
-        let items = enrich_items(&self.pool, items).await?;
+        let items = enrich_items(&self.pool, self.wa()?, items).await?;
         Ok(PaginatedItemsResult {
             items,
             total,
@@ -102,8 +119,8 @@ impl MusicService {
     }
 
     /// List an album's tracks, paginated and fully enriched, ordered by track
-    /// number. `restriction` (MAR-034) excludes restricted items at the query
-    /// layer (a no-op for music, which has no ratings).
+    /// number. `restriction` excludes restricted items at the query layer (a
+    /// no-op for music, which has no ratings).
     pub async fn list_album_items(
         &self,
         album_id: AlbumId,
@@ -124,7 +141,7 @@ impl MusicService {
             restriction,
         )
         .await?;
-        let items = enrich_items(&self.pool, items).await?;
+        let items = enrich_items(&self.pool, self.wa()?, items).await?;
         Ok(PaginatedItemsResult {
             items,
             total,

@@ -5,9 +5,9 @@ use crate::models::error::ModelError;
 /// One row per media item — original provider values are never overwritten;
 /// manual edits go into `metadata_overrides`.
 ///
-/// ADR-026: this is a DB row snapshot (produced by `sqlx::FromRow`), so its
-/// fields stay public for reading; [`MediaMetadata::builder`] provides the
-/// canonical construction path and rejects an empty title.
+/// This is a DB row snapshot (produced by `sqlx::FromRow`), so its fields stay
+/// public for reading; [`MediaMetadata::builder`] provides the canonical
+/// construction path and rejects an empty title.
 #[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
 pub struct MediaMetadata {
     pub id: MediaMetadataId,
@@ -25,20 +25,20 @@ pub struct MediaMetadata {
     /// Free-text content rating (e.g. "PG-13", "TV-MA") — stored verbatim.
     pub content_rating: Option<String>,
     /// Whether this metadata was auto-selected from ambiguous search results
-    /// (needs human review). MAR-024.
+    /// (needs human review).
     pub needs_review: bool,
     pub created_at: i64,
     pub updated_at: i64,
 }
 
 impl MediaMetadata {
-    /// Start building a metadata row (ADR-026).
+    /// Start building a metadata row.
     pub fn builder() -> MediaMetadataBuilder {
         MediaMetadataBuilder::default()
     }
 }
 
-/// Builder for [`MediaMetadata`] (ADR-026).
+/// Builder for [`MediaMetadata`].
 ///
 /// Required fields (`id`, `media_item_id`, `title`, `created_at`, `updated_at`)
 /// must be set before [`build`](Self::build) succeeds; the provider-sourced
@@ -168,7 +168,7 @@ impl MediaMetadataBuilder {
 
 /// Fields needed to create a new metadata row.
 ///
-/// ADR-026: fields are private and the only construction path is
+/// Fields are private and the only construction path is
 /// [`NewMediaMetadata::builder`], which requires every non-optional field and
 /// rejects an empty `title`. The repository layer reads fields through the
 /// `pub(crate)` accessors below.
@@ -192,7 +192,7 @@ pub struct NewMediaMetadata {
 }
 
 impl NewMediaMetadata {
-    /// Start building new metadata (ADR-026).
+    /// Start building new metadata.
     pub fn builder() -> NewMediaMetadataBuilder {
         NewMediaMetadataBuilder::default()
     }
@@ -245,7 +245,7 @@ impl NewMediaMetadata {
     }
 }
 
-/// Builder for [`NewMediaMetadata`] (ADR-026).
+/// Builder for [`NewMediaMetadata`].
 ///
 /// Required fields (`media_item_id`, `title`, `created_at`, `updated_at`) must
 /// be set before [`build`](Self::build) succeeds; the provider-sourced optional
@@ -382,7 +382,7 @@ pub struct UpdateMediaMetadata {
     pub vote_count: Option<i64>,
     /// Free-text content rating (e.g. "PG-13", "TV-MA") — stored verbatim.
     pub content_rating: Option<String>,
-    /// Whether auto-selected from ambiguous search (MAR-024).
+    /// Whether auto-selected from ambiguous search.
     pub needs_review: bool,
 }
 
@@ -391,6 +391,6 @@ pub struct UpdateMediaMetadata {
 pub struct UpsertMetadata<'a> {
     pub media_item_id: ItemId,
     pub metadata: &'a crate::metadata::ProviderMetadata,
-    /// Whether the match was auto-resolved from ambiguous results (MAR-024).
+    /// Whether the match was auto-resolved from ambiguous results.
     pub needs_review: bool,
 }

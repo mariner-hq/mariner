@@ -1,5 +1,5 @@
-//! MAR-034 acceptance tests — parental-controls enforcement across browse,
-//! search, and smart-playlist surfaces, plus the PIN-gated session override.
+//! Parental-controls acceptance tests — enforcement across browse, search,
+//! and smart-playlist surfaces, plus the PIN-gated session override.
 //!
 //! These run against the full router (auth + users + content routes) exactly
 //! as a client would: restricted content must be absent from a restricted
@@ -16,8 +16,9 @@ use http_body_util::BodyExt;
 use mariner_core::domain::{ItemId, LibraryId};
 use mariner_core::models::library::{Library, LibraryType};
 use mariner_core::models::media_item::{self, NewMediaItem};
-use mariner_core::models::media_metadata::{self, NewMediaMetadata};
-use mariner_core::test_support::{now_secs, test_pool};
+use mariner_core::models::media_metadata::NewMediaMetadata;
+use mariner_core::test_support::{now_secs, test_db};
+use mariner_core::write_actor::WriteActorHandle;
 use serde_json::{json, Value};
 use sqlx::SqlitePool;
 use tower::util::ServiceExt;
@@ -26,10 +27,10 @@ fn app(state: AppState) -> axum::Router {
     crate::create_router(state, Vec::new())
 }
 
-async fn seed_library(pool: &SqlitePool) -> Library {
+async fn seed_library(handle: &WriteActorHandle) -> Library {
     let t = now_secs();
     mariner_core::test_support::seed_library(
-        pool,
+        handle,
         &format!("parental_lib_{t}"),
         LibraryType::Movie,
         "",
@@ -39,14 +40,15 @@ async fn seed_library(pool: &SqlitePool) -> Library {
 
 /// Seed a movie with the given content rating (None = no rating data).
 async fn seed_item(
-    pool: &SqlitePool,
+    handle: &WriteActorHandle,
+    _pool: &SqlitePool,
     library_id: LibraryId,
     path: &str,
     rating: Option<&str>,
 ) -> String {
     let t = now_secs();
     let item = media_item::insert(
-        pool,
+        handle,
         &NewMediaItem::builder()
             .library_id(library_id)
             .path(path.to_owned())
@@ -64,8 +66,8 @@ async fn seed_item(
     .await
     .expect("seed item");
 
-    media_metadata::insert(
-        pool,
+    mariner_core::test_support::insert_media_metadata(
+        handle,
         &NewMediaMetadata::builder()
             .media_item_id(item.id.clone())
             .title(path.to_owned())
@@ -94,9 +96,16 @@ async fn seed_item(
 /// and a library with three items — a G-rated movie, an R-rated movie
 /// (restricted, backed by a real temp file so streaming works once allowed),
 /// and an unrated movie (no rating data to enforce).
-async fn restricted_fixture() -> (AppState, String, String, String, LibraryId) {
-    let pool = test_pool().await;
-    let state = AppState::new(pool.clone(), None);
+async fn restricted_fixture() -> (
+    AppState,
+    String,
+    String,
+    String,
+    LibraryId,
+    mariner_core::test_support::TestDb,
+) {
+    let db = test_db().await;
+    let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
 
     let admin = state
         .user_service
@@ -129,12 +138,33 @@ async fn restricted_fixture() -> (AppState, String, String, String, LibraryId) {
         .await
         .expect("kid session");
 
-    let library = seed_library(&pool).await;
-    let _g = seed_item(&pool, library.id.clone(), "/movies/g_rated.mkv", Some("G")).await;
-    let restricted = seed_item(&pool, library.id.clone(), "/movies/r_rated.mkv", Some("R")).await;
-    let _unrated = seed_item(&pool, library.id.clone(), "/movies/unrated.mkv", None).await;
+    let library = seed_library(&db.handle).await;
+    let _g = seed_item(
+        &db.handle,
+        &db.pool,
+        library.id.clone(),
+        "/movies/g_rated.mkv",
+        Some("G"),
+    )
+    .await;
+    let restricted = seed_item(
+        &db.handle,
+        &db.pool,
+        library.id.clone(),
+        "/movies/r_rated.mkv",
+        Some("R"),
+    )
+    .await;
+    let _unrated = seed_item(
+        &db.handle,
+        &db.pool,
+        library.id.clone(),
+        "/movies/unrated.mkv",
+        None,
+    )
+    .await;
 
-    (state, admin_token, kid_token, restricted, library.id)
+    (state, admin_token, kid_token, restricted, library.id, db)
 }
 
 /// Parse the JSON body of a response.
@@ -208,16 +238,12 @@ async fn browse_library(app: &axum::Router, token: &str, library_id: LibraryId) 
     item_ids(&body_json(res).await)
 }
 
-// ---------------------------------------------------------------------------
-// Query-layer enforcement across browse / search / smart-playlists
-// ---------------------------------------------------------------------------
-
 #[tokio::test]
 async fn restricted_item_absent_from_browse_search_and_playlist_results() {
-    let (state, admin_token, kid_token, restricted_id, library_id) = restricted_fixture().await;
+    let (state, admin_token, kid_token, restricted_id, library_id, _db) =
+        restricted_fixture().await;
     let app = app(state);
 
-    // --- Browse: library items ---
     let res = app
         .clone()
         .oneshot(request(
@@ -255,7 +281,6 @@ async fn restricted_item_absent_from_browse_search_and_playlist_results() {
         "admins are never restricted: {admin_ids:?}"
     );
 
-    // --- Search (MAR-015) ---
     let res = app
         .clone()
         .oneshot(request("GET", "/api/v1/search?q=r_rated", &kid_token))
@@ -280,7 +305,6 @@ async fn restricted_item_absent_from_browse_search_and_playlist_results() {
         "G-rated movie should be searchable: {g_ids:?}"
     );
 
-    // --- Smart playlist (MAR-026) ---
     // Empty rules = match-everything playlist.
     let res = app
         .clone()
@@ -316,7 +340,8 @@ async fn restricted_item_absent_from_browse_search_and_playlist_results() {
 
 #[tokio::test]
 async fn restricted_item_detail_returns_404_for_restricted_user() {
-    let (state, _admin_token, kid_token, restricted_id, _library_id) = restricted_fixture().await;
+    let (state, _admin_token, kid_token, restricted_id, _library_id, _db) =
+        restricted_fixture().await;
     let app = app(state);
 
     let res = app
@@ -334,13 +359,10 @@ async fn restricted_item_detail_returns_404_for_restricted_user() {
     );
 }
 
-// ---------------------------------------------------------------------------
-// PIN-gated session override
-// ---------------------------------------------------------------------------
-
 #[tokio::test]
 async fn correct_pin_lifts_restriction_for_the_session() {
-    let (state, _admin_token, kid_token, restricted_id, library_id) = restricted_fixture().await;
+    let (state, _admin_token, kid_token, restricted_id, library_id, _db) =
+        restricted_fixture().await;
     let app = app(state);
 
     // Before the PIN: restricted.
@@ -390,7 +412,8 @@ async fn correct_pin_lifts_restriction_for_the_session() {
 
 #[tokio::test]
 async fn restriction_returns_on_a_new_session_after_override() {
-    let (state, _admin_token, _kid_token, restricted_id, library_id) = restricted_fixture().await;
+    let (state, _admin_token, _kid_token, restricted_id, library_id, _db) =
+        restricted_fixture().await;
     let app = app(state);
 
     // Log in as the kid through the real auth endpoint to get a session.
@@ -414,7 +437,7 @@ async fn restriction_returns_on_a_new_session_after_override() {
     assert!(ids.contains(&restricted_id), "override should be active");
 
     // Session 2 (fresh login): the restriction is back — the override is
-    // session-scoped and never outlives its session (MAR-034).
+    // session-scoped and never outlives its session.
     let token2 = login(&app, "kid", "kidpass1").await;
     let ids = browse_library(&app, &token2, library_id).await;
     assert!(
@@ -425,8 +448,8 @@ async fn restriction_returns_on_a_new_session_after_override() {
 
 #[tokio::test]
 async fn pin_override_rejected_when_account_unrestricted_or_pin_unset() {
-    let pool = test_pool().await;
-    let state = AppState::new(pool, None);
+    let db = test_db().await;
+    let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
     let admin = state
         .user_service
         .register_first_admin("admin", "password", None)
@@ -485,8 +508,8 @@ async fn pin_override_rejected_when_account_unrestricted_or_pin_unset() {
 
 #[tokio::test]
 async fn admin_can_set_restriction_via_users_endpoint() {
-    let pool = test_pool().await;
-    let state = AppState::new(pool, None);
+    let db = test_db().await;
+    let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
     let admin = state
         .user_service
         .register_first_admin("admin", "password", None)
@@ -581,16 +604,12 @@ async fn admin_can_set_restriction_via_users_endpoint() {
     assert_eq!(res.status(), StatusCode::FORBIDDEN);
 }
 
-// ---------------------------------------------------------------------------
-// Consumption surfaces: streaming, subtitles, technical info, playback state
-// ---------------------------------------------------------------------------
-
 /// Fixture for the streaming test: a restricted kid, a real media file on
 /// disk, and an R-rated item pointing at it. The tempdir is leaked so the
 /// file survives for the whole test process.
-async fn streaming_fixture() -> (AppState, String, String) {
-    let pool = test_pool().await;
-    let state = AppState::new(pool.clone(), None);
+async fn streaming_fixture() -> (AppState, String, String, mariner_core::test_support::TestDb) {
+    let db = test_db().await;
+    let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
 
     let admin = state
         .user_service
@@ -624,15 +643,22 @@ async fn streaming_fixture() -> (AppState, String, String) {
     std::fs::write(&file_path, b"fake media bytes").expect("write media file");
     std::mem::forget(dir); // keep the file alive for the process lifetime
 
-    let library = seed_library(&pool).await;
-    let restricted = seed_item(&pool, library.id, file_path.to_str().unwrap(), Some("R")).await;
+    let library = seed_library(&db.handle).await;
+    let restricted = seed_item(
+        &db.handle,
+        &db.pool,
+        library.id,
+        file_path.to_str().unwrap(),
+        Some("R"),
+    )
+    .await;
 
-    (state, kid_token, restricted)
+    (state, kid_token, restricted, db)
 }
 
 #[tokio::test]
 async fn restricted_item_cannot_be_streamed_until_pin_override() {
-    let (state, kid_token, restricted_id) = streaming_fixture().await;
+    let (state, kid_token, restricted_id, _db) = streaming_fixture().await;
     let app = app(state);
 
     // Restricted: the stream endpoint reports the item as not found.
@@ -694,7 +720,8 @@ async fn restricted_item_cannot_be_streamed_until_pin_override() {
 
 #[tokio::test]
 async fn restricted_item_subtitles_and_technical_info_are_blocked() {
-    let (state, _admin_token, kid_token, restricted_id, _library_id) = restricted_fixture().await;
+    let (state, _admin_token, kid_token, restricted_id, _library_id, _db) =
+        restricted_fixture().await;
     let app = app(state);
 
     let res = app
@@ -735,7 +762,8 @@ async fn restricted_item_subtitles_and_technical_info_are_blocked() {
 
 #[tokio::test]
 async fn restricted_item_playback_state_is_blocked() {
-    let (state, _admin_token, kid_token, restricted_id, _library_id) = restricted_fixture().await;
+    let (state, _admin_token, kid_token, restricted_id, _library_id, _db) =
+        restricted_fixture().await;
     let app = app(state);
 
     let res = app
@@ -762,10 +790,6 @@ async fn restricted_item_playback_state_is_blocked() {
     assert_eq!(res.status(), StatusCode::NOT_FOUND);
 }
 
-// ---------------------------------------------------------------------------
-// Remaining item-returning listings
-// ---------------------------------------------------------------------------
-
 /// The id of the fixture's non-restricted (G-rated) item.
 fn allowed_item_id(items: &[mariner_core::models::MediaItem], restricted_id: String) -> ItemId {
     items
@@ -778,8 +802,9 @@ fn allowed_item_id(items: &[mariner_core::models::MediaItem], restricted_id: Str
 
 #[tokio::test]
 async fn continue_watching_excludes_restricted_items() {
-    let (state, _admin_token, kid_token, restricted_id, library_id) = restricted_fixture().await;
-    let pool = state.stream_service.pool();
+    let (state, _admin_token, kid_token, restricted_id, library_id, db) =
+        restricted_fixture().await;
+    let pool = db.pool.clone();
 
     let kid = state
         .user_service
@@ -867,8 +892,8 @@ async fn continue_watching_excludes_restricted_items() {
 
 #[tokio::test]
 async fn next_up_suppresses_restricted_episode() {
-    let pool = test_pool().await;
-    let state = AppState::new(pool.clone(), None);
+    let db = test_db().await;
+    let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
 
     let admin = state
         .user_service
@@ -898,18 +923,18 @@ async fn next_up_suppresses_restricted_episode() {
 
     let t = now_secs();
     let lib = mariner_core::test_support::seed_library(
-        &pool,
+        &db.handle,
         &format!("nextup_lib_{t}"),
         LibraryType::Tv,
         "",
     )
     .await;
-    let show = mariner_core::test_support::seed_tv_show(&pool, &lib.id, "Show").await;
-    let season = mariner_core::test_support::seed_tv_season(&pool, &show.id, 1).await;
+    let show = mariner_core::test_support::seed_tv_show(&db.handle, &lib.id, "Show").await;
+    let season = mariner_core::test_support::seed_tv_season(&db.handle, &show.id, 1).await;
 
     // s01e01 (PG — allowed) then s01e02 (R — restricted next-up).
     let e1 = media_item::insert(
-        &pool,
+        &db.handle,
         &NewMediaItem::builder()
             .library_id(lib.id.clone())
             .path("/tv/show/s01e01.mkv".to_owned())
@@ -927,7 +952,7 @@ async fn next_up_suppresses_restricted_episode() {
     .await
     .expect("seed e1");
     let e2 = media_item::insert(
-        &pool,
+        &db.handle,
         &NewMediaItem::builder()
             .library_id(lib.id.clone())
             .path("/tv/show/s01e02.mkv".to_owned())
@@ -949,8 +974,8 @@ async fn next_up_suppresses_restricted_episode() {
         (e1.id.clone(), "S01E01", Some("PG")),
         (e2.id.clone(), "S01E02", Some("R")),
     ] {
-        media_metadata::insert(
-            &pool,
+        mariner_core::test_support::insert_media_metadata(
+            &db.handle,
             &NewMediaMetadata::builder()
                 .media_item_id(item_id)
                 .title(title.to_owned())
@@ -996,8 +1021,9 @@ async fn next_up_suppresses_restricted_episode() {
 
 #[tokio::test]
 async fn collection_items_exclude_restricted_items() {
-    let (state, _admin_token, kid_token, restricted_id, library_id) = restricted_fixture().await;
-    let pool = state.stream_service.pool();
+    let (state, _admin_token, kid_token, restricted_id, library_id, db) =
+        restricted_fixture().await;
+    let pool = db.pool.clone();
     let allowed = allowed_item_id(
         &media_item::find_by_library_id(&pool, library_id)
             .await
@@ -1046,8 +1072,9 @@ async fn collection_items_exclude_restricted_items() {
 
 #[tokio::test]
 async fn favorites_exclude_restricted_items() {
-    let (state, _admin_token, kid_token, restricted_id, library_id) = restricted_fixture().await;
-    let pool = state.stream_service.pool();
+    let (state, _admin_token, kid_token, restricted_id, library_id, db) =
+        restricted_fixture().await;
+    let pool = db.pool.clone();
     let allowed = allowed_item_id(
         &media_item::find_by_library_id(&pool, library_id)
             .await
@@ -1082,7 +1109,8 @@ async fn favorites_exclude_restricted_items() {
 
 #[tokio::test]
 async fn pin_override_locks_after_repeated_wrong_attempts() {
-    let (state, _admin_token, kid_token, _restricted_id, _library_id) = restricted_fixture().await;
+    let (state, _admin_token, kid_token, _restricted_id, _library_id, _db) =
+        restricted_fixture().await;
     let app = app(state);
 
     // MAX_PIN_ATTEMPTS wrong attempts, then the endpoint returns 429.
@@ -1131,7 +1159,8 @@ async fn pin_override_locks_after_repeated_wrong_attempts() {
 
 #[tokio::test]
 async fn membership_endpoints_cannot_enumerate_restricted_items() {
-    let (state, _admin_token, kid_token, restricted_id, _library_id) = restricted_fixture().await;
+    let (state, _admin_token, kid_token, restricted_id, _library_id, _db) =
+        restricted_fixture().await;
 
     // Create the collection before the state is moved into the router.
     let collection = state
@@ -1171,7 +1200,8 @@ async fn membership_endpoints_cannot_enumerate_restricted_items() {
 
 #[tokio::test]
 async fn metadata_override_endpoints_are_blocked_for_restricted_items() {
-    let (state, _admin_token, kid_token, restricted_id, _library_id) = restricted_fixture().await;
+    let (state, _admin_token, kid_token, restricted_id, _library_id, _db) =
+        restricted_fixture().await;
     let app = app(state);
 
     // The raw metadata view must not leak restricted item details.

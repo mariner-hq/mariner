@@ -1,4 +1,4 @@
-//! Favorite service — the user's watchlist (MAR-022, ADR-022/027).
+//! Favorite service — the user's watchlist.
 //!
 //! One business capability: the set of media items a user has marked as a
 //! favorite. Add/remove are idempotent toggles; listing is paginated and
@@ -11,20 +11,37 @@ use crate::parental::ContentRestriction;
 use crate::services::browse::{default_owner_id, enrich_items, PaginatedItemsResult};
 use crate::services::parental::assert_item_viewable;
 use crate::services::ServiceError;
+use crate::write_actor::WriteActorHandle;
 use sqlx::SqlitePool;
 use std::collections::HashMap;
 
-/// Watchlist capability: add/remove/list favorites for the default owner
-/// (ADR-027). Replaced by the authenticated user at MAR-033/034.
+/// Watchlist capability: add/remove/list favorites for the default owner.
+/// The authenticated-user model supersedes the single-owner lookup.
 #[derive(Clone)]
 pub struct FavoriteService {
     pool: SqlitePool,
+    write_actor: Option<WriteActorHandle>,
 }
 
 impl FavoriteService {
     /// Create a favorite service backed by the given pool.
     pub fn new(pool: SqlitePool) -> Self {
-        Self { pool }
+        Self {
+            pool,
+            write_actor: None,
+        }
+    }
+
+    /// Attach the handle. Called from main.rs after AppState construction.
+    pub fn with_write_actor(mut self, handle: WriteActorHandle) -> Self {
+        self.write_actor = Some(handle);
+        self
+    }
+
+    fn wa(&self) -> Result<&WriteActorHandle, ServiceError> {
+        self.write_actor
+            .as_ref()
+            .ok_or(ServiceError::WriteActorNotConfigured)
     }
 
     /// List the owner's favorites, most recently added first, paginated and
@@ -32,14 +49,14 @@ impl FavoriteService {
     ///
     /// Pagination happens in SQL (`LIMIT/OFFSET` on the `list_for_user_paginated`
     /// query) rather than loading every favorite and slicing in memory.
-    /// `restriction` (MAR-034) excludes restricted items at the query layer.
+    /// `restriction` excludes restricted items at the query layer.
     pub async fn list(
         &self,
         offset: i64,
         limit: i64,
         restriction: Option<&ContentRestriction>,
     ) -> Result<PaginatedItemsResult, ServiceError> {
-        let owner = default_owner_id(&self.pool).await?;
+        let owner = default_owner_id(&self.pool, self.wa()?).await?;
         let total = favorite::count_by_user_id(&self.pool, owner.clone(), restriction).await?;
         let page = favorite::list_for_user_paginated(&self.pool, owner, offset, limit, restriction)
             .await?;
@@ -56,7 +73,7 @@ impl FavoriteService {
             .filter_map(|f| by_id.remove(&f.media_item_id))
             .collect();
 
-        let items = enrich_items(&self.pool, ordered).await?;
+        let items = enrich_items(&self.pool, self.wa()?, ordered).await?;
         Ok(PaginatedItemsResult {
             items,
             total,
@@ -69,8 +86,8 @@ impl FavoriteService {
     /// returns the existing row unchanged (the toggle-button no-op).
     ///
     /// Returns `ModelError::MediaItemNotFound` for a nonexistent item. A
-    /// `restriction` (MAR-034) also reports restricted items as not found so
-    /// the toggle cannot be used to enumerate restricted items.
+    /// `restriction` also reports restricted items as not found so the toggle
+    /// cannot be used to enumerate restricted items.
     pub async fn add(
         &self,
         media_item_id: ItemId,
@@ -78,8 +95,8 @@ impl FavoriteService {
     ) -> Result<(), ServiceError> {
         assert_item_viewable(&self.pool, restriction, media_item_id.clone()).await?;
         media_item::find_by_id(&self.pool, media_item_id.clone()).await?;
-        let owner = default_owner_id(&self.pool).await?;
-        favorite::add(&self.pool, owner, media_item_id.clone()).await?;
+        let owner = default_owner_id(&self.pool, self.wa()?).await?;
+        favorite::add(&self.pool, self.wa()?, owner, media_item_id.clone()).await?;
         tracing::info!(item_id = %media_item_id, "favorite added");
         Ok(())
     }
@@ -87,8 +104,8 @@ impl FavoriteService {
     /// Remove a media item from the watchlist. Idempotent — removing a
     /// never-favorited item succeeds.
     pub async fn remove(&self, media_item_id: ItemId) -> Result<(), ServiceError> {
-        let owner = default_owner_id(&self.pool).await?;
-        favorite::remove(&self.pool, owner, media_item_id.clone()).await?;
+        let owner = default_owner_id(&self.pool, self.wa()?).await?;
+        favorite::remove(self.wa()?, owner, media_item_id.clone()).await?;
         tracing::info!(item_id = %media_item_id, "favorite removed");
         Ok(())
     }

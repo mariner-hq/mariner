@@ -1,38 +1,10 @@
-use super::model::{FindItemsByGenreParams, Genre, MediaItemGenre, NewGenre, NewMediaItemGenre};
-use crate::domain::{GenreId, ItemId, MediaItemGenreId};
+use super::model::{FindItemsByGenreParams, Genre};
+use crate::domain::{GenreId, ItemId};
 use crate::models::error::ModelError;
 use crate::models::media_metadata::{push_content_rating_filter, push_content_rating_join};
 use crate::parental::ContentRestriction;
+use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WritePriority};
 use sqlx::{QueryBuilder, Sqlite, SqlitePool};
-
-// ---------------------------------------------------------------------------
-// Genre repository functions
-// ---------------------------------------------------------------------------
-
-/// Insert a new genre and return the full row with its generated id.
-///
-/// # Errors
-///
-/// Returns `DatabaseError` if a genre with the same `name` already exists
-/// (violates the `UNIQUE(name)` constraint).
-pub async fn insert(
-    executor: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
-    new: &NewGenre,
-) -> Result<Genre, ModelError> {
-    let id = GenreId::new();
-    sqlx::query_as::<_, Genre>(
-        "INSERT INTO genres (id, name, created_at, updated_at) \
-             VALUES (?1, ?2, ?3, ?4) \
-             RETURNING id, name, created_at, updated_at",
-    )
-    .bind(id)
-    .bind(&new.name)
-    .bind(new.created_at)
-    .bind(new.updated_at)
-    .fetch_one(executor)
-    .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))
-}
 
 /// Find a genre by its id.
 pub async fn find_by_id(pool: &SqlitePool, id: GenreId) -> Result<Genre, ModelError> {
@@ -67,22 +39,6 @@ pub async fn find_by_name(pool: &SqlitePool, name: &str) -> Result<Option<Genre>
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Find a genre by name (case-insensitive), returning `None` if no match.
-/// Used by the enrichment pipeline to avoid duplicates from providers with
-/// inconsistent casing.
-pub async fn find_by_name_case_insensitive(
-    executor: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
-    name: &str,
-) -> Result<Option<Genre>, ModelError> {
-    sqlx::query_as::<_, Genre>(
-        "SELECT id, name, created_at, updated_at FROM genres WHERE LOWER(name) = LOWER(?1)",
-    )
-    .bind(name)
-    .fetch_optional(executor)
-    .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))
-}
-
 /// Find genres by exact names (case-sensitive, used after normalize_name).
 /// Returns only the genres that exist — missing names are silently omitted.
 pub async fn find_by_names(
@@ -105,137 +61,6 @@ pub async fn find_by_names(
         .fetch_all(executor)
         .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))
-}
-
-/// Insert multiple genres in a single query. Returns all inserted rows with
-/// their generated IDs. Caller must ensure names are unique (no UNIQUE violations).
-pub async fn insert_batch(
-    executor: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
-    genres: &[NewGenre],
-) -> Result<Vec<Genre>, ModelError> {
-    if genres.is_empty() {
-        return Ok(vec![]);
-    }
-    use sqlx::QueryBuilder;
-    let mut qb =
-        QueryBuilder::<sqlx::Sqlite>::new("INSERT INTO genres (id, name, created_at, updated_at) ");
-    qb.push_values(genres.iter(), |mut b, g| {
-        b.push_bind(GenreId::new());
-        b.push_bind(&g.name);
-        b.push_bind(g.created_at);
-        b.push_bind(g.updated_at);
-    });
-    qb.push(" RETURNING id, name, created_at, updated_at");
-    qb.build_query_as::<Genre>()
-        .fetch_all(executor)
-        .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))
-}
-
-/// Tag multiple media items with genres in a single query. Caller must
-/// ensure no duplicate (media_item_id, genre_id) pairs.
-pub async fn tag_items_batch(
-    executor: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
-    tags: &[NewMediaItemGenre],
-) -> Result<(), ModelError> {
-    if tags.is_empty() {
-        return Ok(());
-    }
-    use sqlx::QueryBuilder;
-    let mut qb = QueryBuilder::<sqlx::Sqlite>::new(
-        "INSERT INTO media_item_genres (id, media_item_id, genre_id, created_at) ",
-    );
-    qb.push_values(tags.iter(), |mut b, t| {
-        b.push_bind(MediaItemGenreId::new());
-        b.push_bind(&t.media_item_id);
-        b.push_bind(&t.genre_id);
-        b.push_bind(t.created_at);
-    });
-    qb.build()
-        .execute(executor)
-        .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
-    Ok(())
-}
-
-/// Delete a genre by its id.
-///
-/// Genre tags in `media_item_genres` are cascade-deleted automatically
-/// (ON DELETE CASCADE on the FK). The `genres` row itself is removed.
-/// This is idempotent — deleting a nonexistent genre returns `Ok(())`.
-pub async fn delete(pool: &SqlitePool, id: GenreId) -> Result<(), ModelError> {
-    sqlx::query("DELETE FROM genres WHERE id = ?1")
-        .bind(id)
-        .execute(pool)
-        .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
-
-    Ok(())
-}
-
-// ---------------------------------------------------------------------------
-// Join operations (media_item_genres)
-// ---------------------------------------------------------------------------
-
-/// Tag a media item with a genre. Inserts a row into `media_item_genres`.
-///
-/// # Errors
-///
-/// Returns `DatabaseError` if the same `(media_item_id, genre_id)` pair
-/// already exists (violates the `UNIQUE(media_item_id, genre_id)` constraint).
-pub async fn tag_item(
-    executor: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
-    new: &NewMediaItemGenre,
-) -> Result<MediaItemGenre, ModelError> {
-    let id = MediaItemGenreId::new();
-    sqlx::query_as::<_, MediaItemGenre>(
-        "INSERT INTO media_item_genres (id, media_item_id, genre_id, created_at) \
-             VALUES (?1, ?2, ?3, ?4) \
-             RETURNING id, media_item_id, genre_id, created_at",
-    )
-    .bind(id)
-    .bind(&new.media_item_id)
-    .bind(&new.genre_id)
-    .bind(new.created_at)
-    .fetch_one(executor)
-    .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))
-}
-
-/// Remove a genre tag from a media item.
-///
-/// Returns `Ok(true)` if a row was actually deleted, `Ok(false)` if no
-/// matching tag existed (idempotent).
-pub async fn untag_item(
-    pool: &SqlitePool,
-    media_item_id: ItemId,
-    genre_id: GenreId,
-) -> Result<bool, ModelError> {
-    let result = sqlx::query(
-        "DELETE FROM media_item_genres \
-             WHERE media_item_id = ?1 AND genre_id = ?2",
-    )
-    .bind(media_item_id)
-    .bind(genre_id)
-    .execute(pool)
-    .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
-
-    Ok(result.rows_affected() > 0)
-}
-
-/// Clear all genre tags for a media item — used before re-enrichment to
-/// replace stale entries with fresh provider data (MAR-024).
-pub async fn clear_genres_for_item(
-    executor: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
-    media_item_id: ItemId,
-) -> Result<(), ModelError> {
-    sqlx::query("DELETE FROM media_item_genres WHERE media_item_id = ?1")
-        .bind(media_item_id)
-        .execute(executor)
-        .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
-    Ok(())
 }
 
 /// Find all genres tagged to a given media item.
@@ -343,7 +168,7 @@ pub async fn find_item_ids_by_genre(
 
 /// Return the count of media items tagged with a given genre.
 ///
-/// `restriction` (MAR-034) optionally excludes items whose content rating
+/// `restriction` optionally excludes items whose content rating
 /// exceeds the user's maximum, mirroring the genre items listing.
 pub async fn count_items_by_genre(
     pool: &SqlitePool,
@@ -405,4 +230,22 @@ pub async fn count_items_by_genres_batch(
     }
 
     Ok(map)
+}
+
+/// Delete a genre by its id.
+///
+/// Genre tags in `media_item_genres` are cascade-deleted automatically
+/// (ON DELETE CASCADE on the FK). The `genres` row itself is removed.
+/// This is idempotent — deleting a nonexistent genre returns `Ok(())`.
+pub async fn delete(write_actor: &WriteActorHandle, id: GenreId) -> Result<(), ModelError> {
+    write_actor
+        .delete(
+            WritePriority::High,
+            TableName::Genres,
+            vec!["id"],
+            vec![SqlValue::text(id.to_string())],
+        )
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    Ok(())
 }

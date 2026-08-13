@@ -1,4 +1,4 @@
-//! Trickplay scrubbing thumbnails endpoints (MAR-044).
+//! Trickplay scrubbing thumbnails endpoints.
 //!
 //! Serves the per-frame manifest and sprite sheet JPEG for seek-bar
 //! thumbnail previews. Trickplay data is generated during enrichment;
@@ -20,10 +20,6 @@ use mariner_core::TrickplayServiceError;
 #[allow(unused_imports)]
 use crate::error::ErrorBody;
 
-// ---------------------------------------------------------------------------
-// Router
-// ---------------------------------------------------------------------------
-
 /// Register trickplay routes under `/api/v1/items/:id/trickplay`.
 pub fn router() -> Router<crate::AppState> {
     Router::new()
@@ -37,10 +33,6 @@ pub fn router() -> Router<crate::AppState> {
             get(get_trickplay_status),
         )
 }
-
-// ---------------------------------------------------------------------------
-// Handlers
-// ---------------------------------------------------------------------------
 
 /// `GET /api/v1/items/{item_id}/trickplay`
 ///
@@ -71,7 +63,7 @@ async fn get_trickplay_manifest(
     })?;
     let item_id = ItemId::parse_str(&item_id)?;
 
-    // Enforce content restrictions (MAR-034).
+    // Enforce content restrictions.
     let restriction = ContentRestriction::for_session(
         auth.is_admin(),
         auth.user.max_content_rating.as_deref(),
@@ -127,7 +119,7 @@ async fn get_trickplay_sprite(
     })?;
     let item_id = ItemId::parse_str(&item_id)?;
 
-    // Enforce content restrictions (MAR-034).
+    // Enforce content restrictions.
     let restriction = ContentRestriction::for_session(
         auth.is_admin(),
         auth.user.max_content_rating.as_deref(),

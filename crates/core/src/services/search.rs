@@ -1,9 +1,10 @@
-//! Search service — local title-substring search (ADR-022).
+//! Search service — local title-substring search.
 
 use crate::models::media_item;
 use crate::parental::ContentRestriction;
 use crate::services::browse::{enrich_items, PaginatedItemsResult};
 use crate::services::ServiceError;
+use crate::write_actor::WriteActorHandle;
 use sqlx::SqlitePool;
 
 /// Search capability: title substring matching against effective metadata,
@@ -11,19 +12,35 @@ use sqlx::SqlitePool;
 #[derive(Clone)]
 pub struct SearchService {
     pool: SqlitePool,
+    write_actor: Option<WriteActorHandle>,
 }
 
 impl SearchService {
     /// Create a search service backed by the given pool.
     pub fn new(pool: SqlitePool) -> Self {
-        Self { pool }
+        Self {
+            pool,
+            write_actor: None,
+        }
+    }
+
+    /// Attach the handle. Called from main.rs after AppState construction.
+    pub fn with_write_actor(mut self, handle: WriteActorHandle) -> Self {
+        self.write_actor = Some(handle);
+        self
+    }
+
+    fn wa(&self) -> Result<&WriteActorHandle, ServiceError> {
+        self.write_actor
+            .as_ref()
+            .ok_or(ServiceError::WriteActorNotConfigured)
     }
 
     /// Search media items by title substring, optionally filtered by media
     /// type, paginated and enriched.
     ///
     /// An empty or whitespace-only query returns an empty page (not an error).
-    /// `restriction` (MAR-034) excludes restricted items at the query layer.
+    /// `restriction` excludes restricted items at the query layer.
     pub async fn search(
         &self,
         query: &str,
@@ -32,7 +49,6 @@ impl SearchService {
         limit: i64,
         restriction: Option<&ContentRestriction>,
     ) -> Result<PaginatedItemsResult, ServiceError> {
-        // Empty query returns empty results — not an error.
         if query.trim().is_empty() {
             return Ok(PaginatedItemsResult {
                 items: Vec::new(),
@@ -42,7 +58,6 @@ impl SearchService {
             });
         }
 
-        // Run count and results queries in parallel.
         let search_params = media_item::SearchByTitle {
             query,
             media_type,
@@ -54,7 +69,7 @@ impl SearchService {
             media_item::search_by_title(&self.pool, &search_params, restriction),
         )?;
 
-        let items = enrich_items(&self.pool, items).await?;
+        let items = enrich_items(&self.pool, self.wa()?, items).await?;
         Ok(PaginatedItemsResult {
             items,
             total,

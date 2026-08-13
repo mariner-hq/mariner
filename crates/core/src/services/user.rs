@@ -1,8 +1,8 @@
 //! User management service — account CRUD, password hashing, credential
-//! verification (MAR-032 + MAR-033).
+//! verification.
 //!
-//! One business capability (ADR-027): user lifecycle management. Session
-//! management is delegated to [`super::auth::AuthService`].
+//! One business capability: user lifecycle management. Session management is
+//! delegated to [`super::auth::AuthService`].
 
 use crate::domain::{LibraryId, UserId};
 use crate::models::error::ModelError;
@@ -10,6 +10,7 @@ use crate::models::user::{self, NewUser, UpdateUser, User};
 use crate::models::user_library;
 use crate::services::ServiceError;
 use crate::util;
+use crate::write_actor::WriteActorHandle;
 use argon2::{
     password_hash::{rand_core::OsRng, PasswordHash, PasswordHasher, PasswordVerifier, SaltString},
     Argon2,
@@ -17,25 +18,25 @@ use argon2::{
 use sqlx::SqlitePool;
 
 /// Manages user accounts — creation, credential verification, and library
-/// access grants (MAR-033).
+/// access grants.
 #[derive(Debug, Clone)]
 pub struct UserService {
     pool: SqlitePool,
-    /// PIN lockout window in seconds (MAR-034 production hardening).
+    write_actor: Option<WriteActorHandle>,
+    /// PIN lockout window in seconds.
     pin_lockout_seconds: i64,
 }
 
-/// Minimum password length enforced by [`UserService`] (MAR-032 review).
+/// Minimum password length enforced by [`UserService`].
 pub const MIN_PASSWORD_LENGTH: usize = 8;
 
-/// Consecutive wrong-PIN attempts before the PIN override is locked
-/// (MAR-034 production hardening).
+/// Consecutive wrong-PIN attempts before the PIN override is locked.
 pub const MAX_PIN_ATTEMPTS: i64 = 5;
 
 /// Default PIN lockout window (seconds) — 5 minutes.
 pub const DEFAULT_PIN_LOCKOUT_SECONDS: i64 = 300;
 
-/// Outcome of a PIN override attempt (MAR-034).
+/// Outcome of a PIN override attempt.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PinCheck {
     /// Correct PIN — the caller may lift the restriction for the session.
@@ -52,8 +53,24 @@ impl UserService {
     pub fn new(pool: SqlitePool) -> Self {
         Self {
             pool,
+            write_actor: None,
             pin_lockout_seconds: DEFAULT_PIN_LOCKOUT_SECONDS,
         }
+    }
+
+    /// Attach a WriteActor handle — all library-access writes route through
+    /// the actor. Called from `main.rs` after `AppState` construction.
+    pub fn with_write_actor(mut self, handle: WriteActorHandle) -> Self {
+        self.write_actor = Some(handle);
+        self
+    }
+
+    /// Private accessor — all write call sites use this instead of directly
+    /// referencing `self.write_actor`.
+    fn wa(&self) -> Result<&WriteActorHandle, ServiceError> {
+        self.write_actor
+            .as_ref()
+            .ok_or(ServiceError::WriteActorNotConfigured)
     }
 
     /// Create a user service with a custom PIN lockout window — used by tests
@@ -61,6 +78,7 @@ impl UserService {
     pub fn with_pin_lockout_seconds(pool: SqlitePool, seconds: i64) -> Self {
         Self {
             pool,
+            write_actor: None,
             pin_lockout_seconds: seconds.max(1),
         }
     }
@@ -109,8 +127,8 @@ impl UserService {
         Ok(())
     }
 
-    /// Reject PINs that are not 4–8 ASCII digits (MAR-034 — a short numeric
-    /// PIN, separate from the account password).
+    /// Reject PINs that are not 4–8 ASCII digits — a short numeric PIN,
+    /// separate from the account password.
     fn validate_pin(pin: &str) -> Result<(), ServiceError> {
         if !(4..=8).contains(&pin.len()) || !pin.bytes().all(|b| b.is_ascii_digit()) {
             return Err(ServiceError::Repository(ModelError::InvalidFieldValue {
@@ -122,12 +140,12 @@ impl UserService {
     }
 
     // ------------------------------------------------------------------
-    // First-run registration (MAR-032)
+    // First-run registration
     // ------------------------------------------------------------------
 
     /// Register the first admin account. Only succeeds when no users exist
     /// in the database (first-run check). After this, further registrations
-    /// must go through [`Self::create_user`] (admin-invite flow, MAR-033).
+    /// must go through [`Self::create_user`] (admin-invite flow).
     pub async fn register_first_admin(
         &self,
         username: &str,
@@ -145,7 +163,7 @@ impl UserService {
         let password_hash = Self::hash_password(password)?;
 
         let user = user::insert(
-            &self.pool,
+            self.wa()?,
             &NewUser {
                 username: username.to_owned(),
                 password_hash,
@@ -172,7 +190,7 @@ impl UserService {
 
     /// Verify username and password. Returns the authenticated user on
     /// success. Deliberately returns the same error for "no such user" and
-    /// "wrong password" to prevent username enumeration (MAR-032).
+    /// "wrong password" to prevent username enumeration.
     ///
     /// For timing-side-channel resistance: when the username does not exist,
     /// Argon2id verification still runs against a dummy PHC hash so both
@@ -216,7 +234,7 @@ impl UserService {
     }
 
     // ------------------------------------------------------------------
-    // Admin-invite user creation (MAR-033)
+    // Admin-invite user creation
     // ------------------------------------------------------------------
 
     /// Create a new user account. The caller must be an admin (verified by
@@ -234,7 +252,7 @@ impl UserService {
         let password_hash = Self::hash_password(password)?;
 
         let user = user::insert(
-            &self.pool,
+            self.wa()?,
             &NewUser {
                 username: username.to_owned(),
                 password_hash,
@@ -257,7 +275,7 @@ impl UserService {
     }
 
     // ------------------------------------------------------------------
-    // User queries (MAR-033)
+    // User queries
     // ------------------------------------------------------------------
 
     /// Find a user by id.
@@ -281,21 +299,21 @@ impl UserService {
         // Verify the user exists before deleting (UserNotFound is a better
         // error than a FK constraint failure).
         user::find_by_id(&self.pool, id.clone()).await?;
-        user::delete(&self.pool, id.clone()).await?;
+        user::delete(self.wa()?, id.clone()).await?;
 
         tracing::info!(user_id = %id, "user account deleted");
         Ok(())
     }
 
     // ------------------------------------------------------------------
-    // Profile + parental controls (MAR-033 / MAR-034)
+    // Profile + parental controls
     // ------------------------------------------------------------------
 
     /// Update a user's mutable profile fields and parental-control settings
     /// (admin-only — the handler verifies the caller's role). Full-replace
     /// semantics: `None` clears the field, `Some` sets it.
     ///
-    /// MAR-034 validation:
+    /// Validation:
     /// - `max_content_rating` must be a known rating string (from the curated
     ///   table in [`crate::parental`]) — unknown strings are rejected at write
     ///   time rather than silently disabling/enabling enforcement.
@@ -350,6 +368,7 @@ impl UserService {
 
         let user = user::update(
             &self.pool,
+            self.wa()?,
             &UpdateUser {
                 id: id.clone(),
                 display_name: display_name.map(str::to_owned),
@@ -364,8 +383,8 @@ impl UserService {
         Ok(user)
     }
 
-    /// Verify a PIN against the account's stored hash (MAR-034), enforcing
-    /// the per-account lockout: after [`MAX_PIN_ATTEMPTS`] consecutive wrong
+    /// Verify a PIN against the account's stored hash, enforcing the
+    /// per-account lockout: after [`MAX_PIN_ATTEMPTS`] consecutive wrong
     /// attempts the PIN is locked for `pin_lockout_seconds` (per-account, so
     /// re-login cannot reset it). A successful entry resets the counter.
     ///
@@ -384,7 +403,7 @@ impl UserService {
                 });
             }
             // Lock expired — clear it and start a fresh attempt window.
-            user::clear_pin_failures(&self.pool, fresh.id.clone()).await?;
+            user::clear_pin_failures(self.wa()?, fresh.id.clone()).await?;
         }
 
         let Some(hash) = fresh.pin_hash.as_deref() else {
@@ -392,13 +411,13 @@ impl UserService {
         };
 
         if Self::verify_password(pin, hash)? {
-            user::clear_pin_failures(&self.pool, fresh.id.clone()).await?;
+            user::clear_pin_failures(self.wa()?, fresh.id.clone()).await?;
             return Ok(PinCheck::Valid);
         }
 
-        let attempts = user::record_pin_failure(&self.pool, fresh.id.clone()).await?;
+        let attempts = user::record_pin_failure(&self.pool, self.wa()?, fresh.id.clone()).await?;
         if attempts >= MAX_PIN_ATTEMPTS {
-            user::set_pin_locked(&self.pool, fresh.id, Some(now + self.pin_lockout_seconds))
+            user::set_pin_locked(self.wa()?, fresh.id, Some(now + self.pin_lockout_seconds))
                 .await?;
             return Ok(PinCheck::Locked {
                 retry_after_seconds: self.pin_lockout_seconds,
@@ -408,7 +427,7 @@ impl UserService {
     }
 
     // ------------------------------------------------------------------
-    // Library access grants (MAR-033)
+    // Library access grants
     // ------------------------------------------------------------------
 
     /// Grant a user access to a library. The caller must be an admin.
@@ -419,7 +438,11 @@ impl UserService {
     ) -> Result<(), ServiceError> {
         // Verify the user exists.
         user::find_by_id(&self.pool, user_id.clone()).await?;
-        Ok(user_library::grant(&self.pool, user_id, library_id).await?)
+        let wa = self
+            .write_actor
+            .as_ref()
+            .ok_or(ServiceError::WriteActorNotConfigured)?;
+        Ok(user_library::grant(wa, user_id, library_id).await?)
     }
 
     /// Revoke a user's access to a library.
@@ -428,7 +451,11 @@ impl UserService {
         user_id: UserId,
         library_id: LibraryId,
     ) -> Result<(), ServiceError> {
-        Ok(user_library::revoke(&self.pool, user_id, library_id).await?)
+        let wa = self
+            .write_actor
+            .as_ref()
+            .ok_or(ServiceError::WriteActorNotConfigured)?;
+        Ok(user_library::revoke(wa, user_id, library_id).await?)
     }
 
     /// Replace a user's entire library access list.
@@ -438,7 +465,11 @@ impl UserService {
         library_ids: &[LibraryId],
     ) -> Result<(), ServiceError> {
         user::find_by_id(&self.pool, user_id.clone()).await?;
-        Ok(user_library::set_libraries(&self.pool, user_id, library_ids).await?)
+        let wa = self
+            .write_actor
+            .as_ref()
+            .ok_or(ServiceError::WriteActorNotConfigured)?;
+        Ok(user_library::set_libraries(wa, user_id, library_ids).await?)
     }
 
     /// Return the library IDs a user is explicitly granted access to.
@@ -453,7 +484,11 @@ impl UserService {
     /// for potential future use.
     #[allow(dead_code)]
     pub(crate) async fn delete_user_libraries(&self, user_id: UserId) -> Result<(), ServiceError> {
-        Ok(user_library::delete_by_user(&self.pool, user_id).await?)
+        let wa = self
+            .write_actor
+            .as_ref()
+            .ok_or(ServiceError::WriteActorNotConfigured)?;
+        Ok(user_library::delete_by_user(wa, user_id).await?)
     }
 }
 
@@ -469,8 +504,8 @@ mod tests {
 
     #[tokio::test]
     async fn password_too_short_rejected() {
-        let pool = test_support::test_pool().await;
-        let svc = UserService::new(pool);
+        let db = test_support::test_db().await;
+        let svc = UserService::new(db.pool.clone()).with_write_actor(db.handle.clone());
 
         let err = svc
             .register_first_admin("admin", "short", None)
@@ -484,8 +519,8 @@ mod tests {
 
     #[tokio::test]
     async fn password_minimum_length_accepted() {
-        let pool = test_support::test_pool().await;
-        let svc = UserService::new(pool);
+        let db = test_support::test_db().await;
+        let svc = UserService::new(db.pool.clone()).with_write_actor(db.handle.clone());
 
         let user = svc
             .register_first_admin("admin", "12345678", None)
@@ -496,8 +531,8 @@ mod tests {
 
     #[tokio::test]
     async fn first_run_registration_succeeds_when_no_users_exist() {
-        let pool = test_support::test_pool().await;
-        let svc = UserService::new(pool);
+        let db = test_support::test_db().await;
+        let svc = UserService::new(db.pool.clone()).with_write_actor(db.handle.clone());
 
         let user = svc
             .register_first_admin("admin", "secret123", Some("Admin User"))
@@ -516,8 +551,8 @@ mod tests {
 
     #[tokio::test]
     async fn first_run_registration_rejected_after_first_admin_exists() {
-        let pool = test_support::test_pool().await;
-        let svc = UserService::new(pool);
+        let db = test_support::test_db().await;
+        let svc = UserService::new(db.pool.clone()).with_write_actor(db.handle.clone());
 
         svc.register_first_admin("admin", "secret123", None)
             .await
@@ -543,8 +578,8 @@ mod tests {
 
     #[tokio::test]
     async fn correct_credentials_verify_successfully() {
-        let pool = test_support::test_pool().await;
-        let svc = UserService::new(pool);
+        let db = test_support::test_db().await;
+        let svc = UserService::new(db.pool.clone()).with_write_actor(db.handle.clone());
 
         let created = svc
             .register_first_admin("admin", "hunter22", None)
@@ -560,8 +595,8 @@ mod tests {
 
     #[tokio::test]
     async fn incorrect_password_returns_invalid_credentials() {
-        let pool = test_support::test_pool().await;
-        let svc = UserService::new(pool);
+        let db = test_support::test_db().await;
+        let svc = UserService::new(db.pool.clone()).with_write_actor(db.handle.clone());
 
         svc.register_first_admin("admin", "correct1", None)
             .await
@@ -582,8 +617,8 @@ mod tests {
 
     #[tokio::test]
     async fn nonexistent_username_returns_same_error_as_wrong_password() {
-        let pool = test_support::test_pool().await;
-        let svc = UserService::new(pool);
+        let db = test_support::test_db().await;
+        let svc = UserService::new(db.pool.clone()).with_write_actor(db.handle.clone());
 
         svc.register_first_admin("admin", "correct1", None)
             .await
@@ -609,8 +644,8 @@ mod tests {
 
     #[tokio::test]
     async fn create_standard_user_succeeds() {
-        let pool = test_support::test_pool().await;
-        let svc = UserService::new(pool);
+        let db = test_support::test_db().await;
+        let svc = UserService::new(db.pool.clone()).with_write_actor(db.handle.clone());
 
         // Need a first admin to satisfy the count check (even though create_user
         // doesn't call count — the handler checks admin role).
@@ -629,8 +664,8 @@ mod tests {
 
     #[tokio::test]
     async fn duplicate_username_rejected() {
-        let pool = test_support::test_pool().await;
-        let svc = UserService::new(pool);
+        let db = test_support::test_db().await;
+        let svc = UserService::new(db.pool.clone()).with_write_actor(db.handle.clone());
 
         svc.register_first_admin("admin", "password", None)
             .await
@@ -656,15 +691,15 @@ mod tests {
 
     #[tokio::test]
     async fn grant_and_list_libraries() {
-        let pool = test_support::test_pool().await;
-        let svc = UserService::new(pool.clone());
+        let db = test_support::test_db().await;
+        let svc = UserService::new(db.pool.clone()).with_write_actor(db.handle.clone());
 
         let user = svc
             .register_first_admin("admin", "password", None)
             .await
             .expect("register");
 
-        let lib = test_support::seed_library(&pool, "Movies", LibraryType::Movie, "").await;
+        let lib = test_support::seed_library(&db.handle, "Movies", LibraryType::Movie, "").await;
 
         svc.grant_library(user.id.clone(), lib.id.clone())
             .await
@@ -676,15 +711,15 @@ mod tests {
 
     #[tokio::test]
     async fn revoke_library_removes_access() {
-        let pool = test_support::test_pool().await;
-        let svc = UserService::new(pool.clone());
+        let db = test_support::test_db().await;
+        let svc = UserService::new(db.pool.clone()).with_write_actor(db.handle.clone());
 
         let user = svc
             .register_first_admin("admin", "password", None)
             .await
             .expect("register");
 
-        let lib = test_support::seed_library(&pool, "TV", LibraryType::Tv, "").await;
+        let lib = test_support::seed_library(&db.handle, "TV", LibraryType::Tv, "").await;
 
         svc.grant_library(user.id.clone(), lib.id.clone())
             .await
@@ -700,8 +735,8 @@ mod tests {
 
     #[tokio::test]
     async fn delete_user_cascades_cleanly() {
-        let pool = test_support::test_pool().await;
-        let svc = UserService::new(pool);
+        let db = test_support::test_db().await;
+        let svc = UserService::new(db.pool.clone()).with_write_actor(db.handle.clone());
 
         // create_user does not check admin status — that's the handler's job.
         // Here we call it directly to test the service-level delete flow.
@@ -723,13 +758,13 @@ mod tests {
     }
 
     // ------------------------------------------------------------------
-    // Profile update + parental controls (MAR-034)
+    // Profile update + parental controls
     // ------------------------------------------------------------------
 
     #[tokio::test]
     async fn update_user_sets_restriction_and_pin() {
-        let pool = test_support::test_pool().await;
-        let svc = UserService::new(pool.clone());
+        let db = test_support::test_db().await;
+        let svc = UserService::new(db.pool.clone()).with_write_actor(db.handle.clone());
 
         svc.register_first_admin("admin", "password", None)
             .await
@@ -763,8 +798,8 @@ mod tests {
 
     #[tokio::test]
     async fn update_user_clears_restriction_and_pin() {
-        let pool = test_support::test_pool().await;
-        let svc = UserService::new(pool.clone());
+        let db = test_support::test_db().await;
+        let svc = UserService::new(db.pool.clone()).with_write_actor(db.handle.clone());
 
         svc.register_first_admin("admin", "password", None)
             .await
@@ -788,8 +823,8 @@ mod tests {
 
     #[tokio::test]
     async fn update_user_rejects_unknown_max_rating() {
-        let pool = test_support::test_pool().await;
-        let svc = UserService::new(pool);
+        let db = test_support::test_db().await;
+        let svc = UserService::new(db.pool.clone()).with_write_actor(db.handle.clone());
 
         svc.register_first_admin("admin", "password", None)
             .await
@@ -817,8 +852,8 @@ mod tests {
 
     #[tokio::test]
     async fn update_user_rejects_invalid_pin() {
-        let pool = test_support::test_pool().await;
-        let svc = UserService::new(pool);
+        let db = test_support::test_db().await;
+        let svc = UserService::new(db.pool.clone()).with_write_actor(db.handle.clone());
 
         svc.register_first_admin("admin", "password", None)
             .await
@@ -846,8 +881,8 @@ mod tests {
 
     #[tokio::test]
     async fn update_user_nonexistent_returns_not_found() {
-        let pool = test_support::test_pool().await;
-        let svc = UserService::new(pool);
+        let db = test_support::test_db().await;
+        let svc = UserService::new(db.pool.clone()).with_write_actor(db.handle.clone());
 
         let err = svc
             .update_user(UserId::new(), None, false, None, None)
@@ -861,8 +896,8 @@ mod tests {
 
     #[tokio::test]
     async fn verify_pin_accepts_correct_pin() {
-        let pool = test_support::test_pool().await;
-        let svc = UserService::new(pool);
+        let db = test_support::test_db().await;
+        let svc = UserService::new(db.pool.clone()).with_write_actor(db.handle.clone());
 
         svc.register_first_admin("admin", "password", None)
             .await
@@ -888,8 +923,8 @@ mod tests {
 
     #[tokio::test]
     async fn verify_pin_without_configured_pin_returns_invalid() {
-        let pool = test_support::test_pool().await;
-        let svc = UserService::new(pool);
+        let db = test_support::test_db().await;
+        let svc = UserService::new(db.pool.clone()).with_write_actor(db.handle.clone());
 
         svc.register_first_admin("admin", "password", None)
             .await
@@ -907,8 +942,9 @@ mod tests {
 
     #[tokio::test]
     async fn repeated_wrong_pins_lock_the_override() {
-        let pool = test_support::test_pool().await;
-        let svc = UserService::with_pin_lockout_seconds(pool, 3600);
+        let db = test_support::test_db().await;
+        let svc = UserService::with_pin_lockout_seconds(db.pool.clone(), 3600)
+            .with_write_actor(db.handle.clone());
 
         svc.register_first_admin("admin", "password", None)
             .await
@@ -951,8 +987,8 @@ mod tests {
 
     #[tokio::test]
     async fn successful_pin_resets_the_failure_counter() {
-        let pool = test_support::test_pool().await;
-        let svc = UserService::new(pool);
+        let db = test_support::test_db().await;
+        let svc = UserService::new(db.pool.clone()).with_write_actor(db.handle.clone());
 
         svc.register_first_admin("admin", "password", None)
             .await
@@ -990,11 +1026,12 @@ mod tests {
 
     #[tokio::test]
     async fn pin_lock_expires_after_the_window() {
-        let pool = test_support::test_pool().await;
+        let db = test_support::test_db().await;
         // 2-second window: the lock-set and the "still locked" assertion can
         // land on different whole-second boundaries (now_secs truncates), so
         // a 1-second window would race that assertion.
-        let svc = UserService::with_pin_lockout_seconds(pool, 2);
+        let svc = UserService::with_pin_lockout_seconds(db.pool.clone(), 2)
+            .with_write_actor(db.handle.clone());
 
         svc.register_first_admin("admin", "password", None)
             .await

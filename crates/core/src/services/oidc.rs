@@ -1,7 +1,7 @@
 //! OIDC (OpenID Connect) service — SSO login via external identity providers.
 //!
-//! One business capability (ADR-027): discover the provider, build auth URLs,
-//! verify callbacks, and find-or-create local users. Session creation and
+//! One business capability: discover the provider, build auth URLs, verify
+//! callbacks, and find-or-create local users. Session creation and
 //! cookie-setting reuse the existing `AuthService` + `set_cookie_header` flow.
 //!
 //! Design decisions:
@@ -16,6 +16,7 @@ use crate::config::OidcConfig;
 use crate::models::user::{self, NewUser, User};
 use crate::services::ServiceError;
 use crate::util;
+use crate::write_actor::WriteActorHandle;
 use openidconnect::core::{
     CoreAuthenticationFlow, CoreClient, CoreIdTokenVerifier, CoreProviderMetadata,
 };
@@ -36,6 +37,7 @@ pub struct OidcCallbackResult {
 #[derive(Debug, Clone)]
 pub struct OidcService {
     pool: SqlitePool,
+    write_actor: Option<WriteActorHandle>,
     provider_metadata: CoreProviderMetadata,
     client_id: ClientId,
     client_secret: Option<ClientSecret>,
@@ -116,6 +118,7 @@ impl OidcService {
 
         Ok(Some(OidcService {
             pool,
+            write_actor: None,
             provider_metadata,
             client_id,
             client_secret,
@@ -123,6 +126,19 @@ impl OidcService {
             auto_provision: config.auto_provision,
             http_client,
         }))
+    }
+
+    /// Attach a WriteActor handle — OIDC identity linking writes go through
+    /// the actor. Called from `main.rs` after `AppState` construction.
+    pub fn with_write_actor(mut self, handle: WriteActorHandle) -> Self {
+        self.write_actor = Some(handle);
+        self
+    }
+
+    fn wa(&self) -> Result<&WriteActorHandle, ServiceError> {
+        self.write_actor
+            .as_ref()
+            .ok_or(ServiceError::WriteActorNotConfigured)
     }
 
     /// Build the authorization URL. Returns (url, csrf_token, nonce).
@@ -165,6 +181,7 @@ impl OidcService {
         // Clone owned values before any .await — the borrows must be 'static
         // for Axum's Send-bound requirement on handler futures.
         let pool = self.pool.clone();
+        let wa = self.wa()?.clone();
         let http = self.http_client.clone();
         let auto_provision = self.auto_provision;
 
@@ -256,7 +273,7 @@ impl OidcService {
             };
 
             let user = user::insert(
-                &pool,
+                &wa,
                 &NewUser {
                     username: final_username,
                     password_hash: String::new(),
@@ -268,7 +285,7 @@ impl OidcService {
             )
             .await?;
 
-            user::link_oidc(&pool, user.id.clone(), &issuer, &subject).await?;
+            user::link_oidc(&wa, user.id.clone(), &issuer, &subject).await?;
 
             tracing::info!(
                 user_id = %user.id,
@@ -348,6 +365,7 @@ mod tests {
     fn build_service(pool: SqlitePool, auto_provision: bool) -> OidcService {
         OidcService {
             pool,
+            write_actor: None,
             provider_metadata: stub_metadata(),
             client_id: ClientId::new("test-client".to_owned()),
             client_secret: Some(ClientSecret::new("test-secret".to_owned())),
@@ -390,13 +408,13 @@ mod tests {
 
     #[tokio::test]
     async fn link_and_find_oidc_identity_round_trips() {
-        let pool = crate::test_support::test_pool().await;
+        let db = crate::test_support::test_db().await;
 
-        let user = crate::test_support::seed_user(&pool, "oidcuser", false).await;
+        let user = crate::test_support::seed_user(&db.handle, "oidcuser", false).await;
 
         // Link OIDC identity.
         crate::models::user::link_oidc(
-            &pool,
+            &db.handle,
             user.id.clone(),
             "https://example.com",
             "subject-123",
@@ -405,9 +423,10 @@ mod tests {
         .expect("link oidc");
 
         // Find by OIDC identity.
-        let found = crate::models::user::find_by_oidc(&pool, "https://example.com", "subject-123")
-            .await
-            .expect("find by oidc");
+        let found =
+            crate::models::user::find_by_oidc(&db.pool, "https://example.com", "subject-123")
+                .await
+                .expect("find by oidc");
 
         assert_eq!(found.id, user.id);
         assert_eq!(found.username, "oidcuser");

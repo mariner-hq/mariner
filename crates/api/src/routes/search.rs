@@ -2,7 +2,7 @@
 //!
 //! This is **local library search** — finding content already in Mariner's
 //! own scanned/cached data. It is **not** a live query against external
-//! metadata providers (TMDb/TVDb/MusicBrainz). See MAR-015.
+//! metadata providers (TMDb/TVDb/MusicBrainz).
 
 use crate::error::ApiError;
 use crate::middleware::AuthUser;
@@ -82,10 +82,6 @@ pub async fn global_search(
     Ok(Json(PaginatedItemsResponse::from_result(result)))
 }
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -95,8 +91,9 @@ mod tests {
     use mariner_core::domain::LibraryId;
     use mariner_core::models::library::LibraryType;
     use mariner_core::models::media_item::{self, NewMediaItem};
-    use mariner_core::models::media_metadata::{self, NewMediaMetadata};
-    use mariner_core::test_support::{now_secs, test_pool};
+    use mariner_core::models::media_metadata::NewMediaMetadata;
+    use mariner_core::test_support::{now_secs, test_db};
+    use mariner_core::write_actor::WriteActorHandle;
     use sqlx::SqlitePool;
     use tower::util::ServiceExt;
 
@@ -107,7 +104,8 @@ mod tests {
 
     /// Seed a media item with metadata in the given library for testing.
     async fn seed_item_in_library(
-        pool: &SqlitePool,
+        handle: &WriteActorHandle,
+        _pool: &SqlitePool,
         lib_id: LibraryId,
         title: &str,
         year: Option<i64>,
@@ -116,7 +114,7 @@ mod tests {
         let t = now_secs();
 
         let item = media_item::insert(
-            pool,
+            handle,
             &NewMediaItem::builder()
                 .library_id(lib_id)
                 .path(path.to_owned())
@@ -134,8 +132,8 @@ mod tests {
         .await
         .expect("seed item");
 
-        media_metadata::insert(
-            pool,
+        mariner_core::test_support::insert_media_metadata(
+            handle,
             &NewMediaMetadata::builder()
                 .media_item_id(item.id.clone())
                 .title(title.to_owned())
@@ -160,10 +158,12 @@ mod tests {
     }
 
     /// Create a movie library for testing.
-    async fn seed_movie_library(pool: &SqlitePool) -> mariner_core::models::library::Library {
+    async fn seed_movie_library(
+        handle: &WriteActorHandle,
+    ) -> mariner_core::models::library::Library {
         let t = now_secs();
         mariner_core::test_support::seed_library(
-            pool,
+            handle,
             &format!("Movies {}", t),
             LibraryType::Movie,
             "",
@@ -173,11 +173,12 @@ mod tests {
 
     #[tokio::test]
     async fn search_finds_matching_items_by_substring() {
-        let pool = test_pool().await;
+        let db = test_db().await;
 
-        let lib = seed_movie_library(&pool).await;
+        let lib = seed_movie_library(&db.handle).await;
         seed_item_in_library(
-            &pool,
+            &db.handle,
+            &db.pool,
             lib.id.clone(),
             "Example Title",
             Some(2010),
@@ -185,7 +186,8 @@ mod tests {
         )
         .await;
         seed_item_in_library(
-            &pool,
+            &db.handle,
+            &db.pool,
             lib.id.clone(),
             "Example Title",
             Some(2014),
@@ -193,16 +195,25 @@ mod tests {
         )
         .await;
         seed_item_in_library(
-            &pool,
+            &db.handle,
+            &db.pool,
             lib.id.clone(),
             "Example Title",
             Some(2008),
             "/movies/example_title.mkv",
         )
         .await;
-        seed_item_in_library(&pool, lib.id, "Example Title", Some(2020), "/movies/example_title.mkv").await;
+        seed_item_in_library(
+            &db.handle,
+            &db.pool,
+            lib.id,
+            "Example Title",
+            Some(2020),
+            "/movies/example_title.mkv",
+        )
+        .await;
 
-        let state = crate::AppState::new(pool, None);
+        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
         let user = state
             .user_service
             .register_first_admin("admin", "password", None)
@@ -234,11 +245,12 @@ mod tests {
 
     #[tokio::test]
     async fn search_returns_empty_list_when_no_match() {
-        let pool = test_pool().await;
+        let db = test_db().await;
 
-        let lib = seed_movie_library(&pool).await;
+        let lib = seed_movie_library(&db.handle).await;
         seed_item_in_library(
-            &pool,
+            &db.handle,
+            &db.pool,
             lib.id,
             "Example Title",
             Some(2010),
@@ -246,7 +258,7 @@ mod tests {
         )
         .await;
 
-        let state = crate::AppState::new(pool, None);
+        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
         let user = state
             .user_service
             .register_first_admin("admin", "password", None)
@@ -278,11 +290,12 @@ mod tests {
 
     #[tokio::test]
     async fn search_empty_query_returns_empty_list() {
-        let pool = test_pool().await;
+        let db = test_db().await;
 
-        let lib = seed_movie_library(&pool).await;
+        let lib = seed_movie_library(&db.handle).await;
         seed_item_in_library(
-            &pool,
+            &db.handle,
+            &db.pool,
             lib.id,
             "Example Title",
             Some(2010),
@@ -290,7 +303,7 @@ mod tests {
         )
         .await;
 
-        let state = crate::AppState::new(pool, None);
+        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
         let user = state
             .user_service
             .register_first_admin("admin", "password", None)
@@ -322,12 +335,12 @@ mod tests {
 
     #[tokio::test]
     async fn search_filters_by_media_type() {
-        let pool = test_pool().await;
+        let db = test_db().await;
 
-        // Movie
-        let movie_lib = seed_movie_library(&pool).await;
+        let movie_lib = seed_movie_library(&db.handle).await;
         seed_item_in_library(
-            &pool,
+            &db.handle,
+            &db.pool,
             movie_lib.id,
             "Example Title",
             Some(2010),
@@ -335,13 +348,13 @@ mod tests {
         )
         .await;
 
-        // Show (TV library)
         let t = now_secs();
         let tv_lib =
-            mariner_core::test_support::seed_library(&pool, "TV Shows", LibraryType::Tv, "").await;
+            mariner_core::test_support::seed_library(&db.handle, "TV Shows", LibraryType::Tv, "")
+                .await;
 
         let tv_item = media_item::insert(
-            &pool,
+            &db.handle,
             &NewMediaItem::builder()
                 .library_id(tv_lib.id)
                 .path("/tv/example_title_ep1.mkv".to_owned())
@@ -359,8 +372,8 @@ mod tests {
         .await
         .expect("seed tv item");
 
-        media_metadata::insert(
-            &pool,
+        mariner_core::test_support::insert_media_metadata(
+            &db.handle,
             &NewMediaMetadata::builder()
                 .media_item_id(tv_item.id)
                 .title("Example Title: The Series - Pilot".to_owned())
@@ -381,7 +394,7 @@ mod tests {
         .await
         .expect("seed tv metadata");
 
-        let state = crate::AppState::new(pool.clone(), None);
+        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
         let user = state
             .user_service
             .register_first_admin("admin", "password", None)
@@ -394,7 +407,6 @@ mod tests {
             .expect("create session");
         let app = router().with_state(state);
 
-        // Search with movie filter
         let res = app
             .clone()
             .oneshot(
@@ -412,7 +424,6 @@ mod tests {
         assert_eq!(body["total"], 1, "should find only movie results");
         assert_eq!(body["items"][0]["title"], "Example Title");
 
-        // Search without type filter returns both
         let res = app
             .clone()
             .oneshot(
@@ -429,7 +440,6 @@ mod tests {
         let body = body_json(res).await;
         assert_eq!(body["total"], 2, "no type filter finds all matches");
 
-        // Search with tv filter
         let res = app
             .oneshot(
                 Request::builder()
@@ -449,11 +459,12 @@ mod tests {
 
     #[tokio::test]
     async fn search_returns_empty_list_when_type_has_no_matches() {
-        let pool = test_pool().await;
+        let db = test_db().await;
 
-        let lib = seed_movie_library(&pool).await;
+        let lib = seed_movie_library(&db.handle).await;
         seed_item_in_library(
-            &pool,
+            &db.handle,
+            &db.pool,
             lib.id,
             "Example Title",
             Some(2010),
@@ -461,7 +472,7 @@ mod tests {
         )
         .await;
 
-        let state = crate::AppState::new(pool, None);
+        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
         let user = state
             .user_service
             .register_first_admin("admin", "password", None)
@@ -474,7 +485,6 @@ mod tests {
             .expect("create session");
         let app = router().with_state(state);
 
-        // Search with a type that has no matching items
         let res = app
             .oneshot(
                 Request::builder()
@@ -494,12 +504,13 @@ mod tests {
 
     #[tokio::test]
     async fn search_paginates_results() {
-        let pool = test_pool().await;
+        let db = test_db().await;
 
         // Seed 3 movies all matching "The"
-        let lib = seed_movie_library(&pool).await;
+        let lib = seed_movie_library(&db.handle).await;
         seed_item_in_library(
-            &pool,
+            &db.handle,
+            &db.pool,
             lib.id.clone(),
             "Example Title",
             Some(1999),
@@ -507,7 +518,8 @@ mod tests {
         )
         .await;
         seed_item_in_library(
-            &pool,
+            &db.handle,
+            &db.pool,
             lib.id.clone(),
             "Example Title",
             Some(2008),
@@ -515,7 +527,8 @@ mod tests {
         )
         .await;
         seed_item_in_library(
-            &pool,
+            &db.handle,
+            &db.pool,
             lib.id,
             "Example Title",
             Some(1972),
@@ -523,7 +536,7 @@ mod tests {
         )
         .await;
 
-        let state = crate::AppState::new(pool.clone(), None);
+        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
         let user = state
             .user_service
             .register_first_admin("admin", "password", None)
@@ -536,7 +549,6 @@ mod tests {
             .expect("create session");
         let app = router().with_state(state);
 
-        // First page: limit=2
         let res = app
             .clone()
             .oneshot(
@@ -556,7 +568,6 @@ mod tests {
         assert_eq!(body["offset"], 0);
         assert_eq!(body["limit"], 2);
 
-        // Second page: offset=2, limit=2
         let res = app
             .oneshot(
                 Request::builder()
@@ -578,11 +589,12 @@ mod tests {
 
     #[tokio::test]
     async fn search_case_insensitive_by_default() {
-        let pool = test_pool().await;
+        let db = test_db().await;
 
-        let lib = seed_movie_library(&pool).await;
+        let lib = seed_movie_library(&db.handle).await;
         seed_item_in_library(
-            &pool,
+            &db.handle,
+            &db.pool,
             lib.id,
             "Example Title",
             Some(2010),
@@ -590,7 +602,7 @@ mod tests {
         )
         .await;
 
-        let state = crate::AppState::new(pool, None);
+        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
         let user = state
             .user_service
             .register_first_admin("admin", "password", None)
@@ -623,13 +635,13 @@ mod tests {
 
     #[tokio::test]
     async fn search_returns_effective_metadata_with_items() {
-        let pool = test_pool().await;
+        let db = test_db().await;
 
-        let lib = seed_movie_library(&pool).await;
+        let lib = seed_movie_library(&db.handle).await;
         let t = now_secs();
 
         let item = media_item::insert(
-            &pool,
+            &db.handle,
             &NewMediaItem::builder()
                 .library_id(lib.id)
                 .path("/movies/example_title.mkv".to_owned())
@@ -647,8 +659,8 @@ mod tests {
         .await
         .expect("seed item");
 
-        media_metadata::insert(
-            &pool,
+        mariner_core::test_support::insert_media_metadata(
+            &db.handle,
             &NewMediaMetadata::builder()
                 .media_item_id(item.id.clone())
                 .title("Example Title".to_owned())
@@ -669,7 +681,7 @@ mod tests {
         .await
         .expect("seed metadata");
 
-        let state = crate::AppState::new(pool, None);
+        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
         let user = state
             .user_service
             .register_first_admin("admin", "password", None)
@@ -698,12 +710,10 @@ mod tests {
         assert_eq!(body["total"], 1);
         let result = &body["items"][0];
 
-        // Item fields
         assert_eq!(result["id"], item.id.to_string());
         assert_eq!(result["path"], "/movies/example_title.mkv");
         assert_eq!(result["size"], 2_000_000_000);
 
-        // Metadata fields
         assert_eq!(result["title"], "Example Title");
         assert_eq!(result["year"], 2010);
         assert_eq!(result["runtime"], 148);

@@ -1,5 +1,5 @@
-//! Data types for libraries (ADR-023: this module holds types only; the
-//! repository lives in the sibling [`repo`] module).
+//! Data types for libraries; the repository lives in the sibling [`repo`]
+//! module.
 
 use crate::domain::LibraryId;
 use crate::models::error::ModelError;
@@ -76,9 +76,9 @@ impl<'r> sqlx::Decode<'r, sqlx::Sqlite> for ScanStatus {
     }
 }
 
-/// Persisted scan lifecycle state for a library (MAR-101). Written by the
-/// scan orchestrator; read by the libraries list so live status survives SSE
-/// reconnects (the SSE stream is live-only, MAR-048).
+/// Persisted scan lifecycle state for a library. Written by the scan
+/// orchestrator; read by the libraries list so live status survives SSE
+/// reconnects (the SSE stream is live-only).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ScanStatus {
     /// No scan is running for this library.

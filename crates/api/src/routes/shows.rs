@@ -1,4 +1,4 @@
-//! Show & season endpoints (MAR-017) — the show-centric TV browse path:
+//! Show & season endpoints — the show-centric TV browse path:
 //! shows → seasons → episodes.
 //!
 //! Episodes are ordinary `media_items` with `season_id` set; listings are
@@ -269,10 +269,6 @@ pub async fn enrich_show(
     Ok(StatusCode::ACCEPTED)
 }
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -283,9 +279,10 @@ mod tests {
     use mariner_core::domain::ItemId;
     use mariner_core::models::library::LibraryType;
     use mariner_core::models::media_item::{self, NewMediaItem};
-    use mariner_core::models::tv_season::{self, NewTvSeason};
-    use mariner_core::models::tv_show::{self, NewTvShow};
-    use mariner_core::test_support::{now_secs, test_pool};
+    use mariner_core::models::tv_season::NewTvSeason;
+    use mariner_core::models::tv_show::NewTvShow;
+    use mariner_core::test_support::now_secs;
+    use mariner_core::write_actor::WriteActorHandle;
     use sqlx::SqlitePool;
     use tower::util::ServiceExt;
 
@@ -294,11 +291,11 @@ mod tests {
         serde_json::from_slice(&bytes).unwrap()
     }
 
-    async fn seed_show(pool: &SqlitePool) -> (String, String, ItemId) {
+    async fn seed_show(handle: &WriteActorHandle, _pool: &SqlitePool) -> (String, String, ItemId) {
         let t = now_secs();
-        let lib = mariner_core::test_support::seed_library(pool, "TV", LibraryType::Tv, "").await;
-        let show = tv_show::insert(
-            pool,
+        let lib = mariner_core::test_support::seed_library(handle, "TV", LibraryType::Tv, "").await;
+        let show = mariner_core::test_support::insert_tv_show(
+            handle,
             &NewTvShow {
                 library_id: lib.id.clone(),
                 title: "The Show".to_owned(),
@@ -310,8 +307,8 @@ mod tests {
         )
         .await
         .expect("seed show");
-        let season = tv_season::insert(
-            pool,
+        let season = mariner_core::test_support::insert_tv_season(
+            handle,
             &NewTvSeason {
                 show_id: show.id.clone(),
                 season_number: 1,
@@ -323,7 +320,7 @@ mod tests {
         .await
         .expect("seed season");
         let episode = media_item::insert(
-            pool,
+            handle,
             &NewMediaItem::builder()
                 .library_id(lib.id.clone())
                 .path("/tv/the-show/s01e01.mkv".to_owned())
@@ -345,23 +342,10 @@ mod tests {
 
     #[tokio::test]
     async fn show_list_detail_and_episodes() {
-        let pool = test_pool().await;
-        let (show_id, season_id, episode_id) = seed_show(&pool).await;
-
-        let state = crate::AppState::new(pool, None);
-        let user = state
-            .user_service
-            .register_first_admin("admin", "password", None)
-            .await
-            .expect("register admin");
-        let token = state
-            .auth_service
-            .create_session(user.id)
-            .await
-            .expect("create session");
+        let (state, token, _db) = authenticated_test_state().await;
+        let (show_id, season_id, episode_id) = seed_show(&_db.handle, &_db.pool).await;
         let app = router().with_state(state);
 
-        // List shows.
         let res = app
             .clone()
             .oneshot(
@@ -379,7 +363,6 @@ mod tests {
         assert_eq!(body[0]["title"], "The Show");
         assert_eq!(body[0]["episode_count"], 1);
 
-        // Show detail with seasons.
         let res = app
             .clone()
             .oneshot(
@@ -396,7 +379,6 @@ mod tests {
         assert_eq!(body["seasons"].as_array().unwrap().len(), 1);
         assert_eq!(body["seasons"][0]["season_number"], 1);
 
-        // Show seasons listing.
         let res = app
             .clone()
             .oneshot(
@@ -411,7 +393,6 @@ mod tests {
         let body = body_json(res).await;
         assert_eq!(body.as_array().unwrap().len(), 1);
 
-        // Show items (episodes) — enriched.
         let res = app
             .clone()
             .oneshot(
@@ -427,7 +408,6 @@ mod tests {
         assert_eq!(body["total"], 1);
         assert_eq!(body["items"][0]["episode_number"], 1);
 
-        // Season detail with parent show.
         let res = app
             .clone()
             .oneshot(
@@ -443,7 +423,6 @@ mod tests {
         assert_eq!(body["season"]["season_number"], 1);
         assert_eq!(body["show"]["title"], "The Show");
 
-        // Season items.
         let res = app
             .oneshot(
                 Request::builder()
@@ -461,7 +440,7 @@ mod tests {
 
     #[tokio::test]
     async fn show_endpoints_return_404_for_nonexistent_ids() {
-        let (state, token) = authenticated_test_state().await;
+        let (state, token, _db) = authenticated_test_state().await;
         let app = router().with_state(state);
 
         for path in [

@@ -1,16 +1,11 @@
-//! Cast & crew data model — people, cast roles, and crew credits (MAR-020).
+//! Cast & crew data model — people, cast roles, and crew credits.
 //!
 //! People are stored in a flat `people` table. Two join tables —
 //! `media_item_cast` (acting roles with character_name + billing_order) and
 //! `media_item_crew` (production roles with job title) — link people to media
-//! items. Both use the same `media_item_id`-level convention as genres
-//! (MAR-019).
+//! items. Both use the same `media_item_id`-level convention as genres.
 
 use crate::domain::{ItemId, MediaItemCastId, MediaItemCrewId, PersonId};
-
-// ---------------------------------------------------------------------------
-// People
-// ---------------------------------------------------------------------------
 
 /// A person — actor, director, writer, etc.
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
@@ -33,10 +28,6 @@ pub struct NewPerson {
     pub updated_at: i64,
 }
 
-// ---------------------------------------------------------------------------
-// Media item cast (acting roles)
-// ---------------------------------------------------------------------------
-
 /// A join-row linking a media item to an actor via a cast role.
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
 pub struct MediaItemCast {
@@ -57,10 +48,6 @@ pub struct NewMediaItemCast {
     pub billing_order: Option<i64>,
     pub created_at: i64,
 }
-
-// ---------------------------------------------------------------------------
-// Media item crew (production roles)
-// ---------------------------------------------------------------------------
 
 /// A join-row linking a media item to a crew member.
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]

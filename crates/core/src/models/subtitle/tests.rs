@@ -1,4 +1,4 @@
-//! Repository tests for the `subtitles` table (MAR-030).
+//! Repository tests for the `subtitles` table.
 
 use super::model::{NewSubtitle, SubtitleSource};
 use super::repo::*;
@@ -11,9 +11,9 @@ fn now() -> i64 {
     test_support::now_secs()
 }
 
-async fn seed_item(pool: &sqlx::SqlitePool, suffix: &str) -> ItemId {
+async fn seed_item(handle: &crate::write_actor::WriteActorHandle, suffix: &str) -> ItemId {
     let lib = test_support::seed_library(
-        pool,
+        handle,
         &format!("SubtitleLib_{suffix}"),
         LibraryType::Movie,
         "",
@@ -22,7 +22,7 @@ async fn seed_item(pool: &sqlx::SqlitePool, suffix: &str) -> ItemId {
     let t = lib.created_at;
 
     media_item::insert(
-        pool,
+        handle,
         &NewMediaItem::builder()
             .library_id(lib.id)
             .path(format!("/movies/{suffix}.mkv"))
@@ -76,16 +76,20 @@ fn new_external(item_id: &ItemId, path: &str, language: Option<&str>) -> NewSubt
 
 #[tokio::test]
 async fn insert_and_find_round_trip_with_ordering() {
-    let pool = test_support::test_pool().await;
-    let item_id = seed_item(&pool, "roundtrip").await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
+    let item_id = seed_item(&db.handle, "roundtrip").await;
 
-    insert_or_ignore(&pool, &new_external(&item_id, "/movies/z.srt", Some("fra")))
-        .await
-        .expect("insert external");
-    insert_or_ignore(&pool, &new_embedded(&item_id, 2, "eng"))
+    insert_or_ignore(
+        &db.handle,
+        &new_external(&item_id, "/movies/z.srt", Some("fra")),
+    )
+    .await
+    .expect("insert external");
+    insert_or_ignore(&db.handle, &new_embedded(&item_id, 2, "eng"))
         .await
         .expect("insert embedded 2");
-    insert_or_ignore(&pool, &new_embedded(&item_id, 1, "fra"))
+    insert_or_ignore(&db.handle, &new_embedded(&item_id, 1, "fra"))
         .await
         .expect("insert embedded 1");
 
@@ -109,13 +113,14 @@ async fn insert_and_find_round_trip_with_ordering() {
 
 #[tokio::test]
 async fn insert_or_ignore_deduplicates_embedded_tracks() {
-    let pool = test_support::test_pool().await;
-    let item_id = seed_item(&pool, "dedupe").await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
+    let item_id = seed_item(&db.handle, "dedupe").await;
 
-    insert_or_ignore(&pool, &new_embedded(&item_id, 1, "eng"))
+    insert_or_ignore(&db.handle, &new_embedded(&item_id, 1, "eng"))
         .await
         .expect("first insert");
-    insert_or_ignore(&pool, &new_embedded(&item_id, 1, "eng"))
+    insert_or_ignore(&db.handle, &new_embedded(&item_id, 1, "eng"))
         .await
         .expect("second insert");
 
@@ -131,13 +136,14 @@ async fn insert_or_ignore_deduplicates_embedded_tracks() {
 
 #[tokio::test]
 async fn insert_or_ignore_does_not_dedupe_distinct_external_paths() {
-    let pool = test_support::test_pool().await;
-    let item_id = seed_item(&pool, "externals").await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
+    let item_id = seed_item(&db.handle, "externals").await;
 
-    insert_or_ignore(&pool, &new_external(&item_id, "/movies/a.srt", None))
+    insert_or_ignore(&db.handle, &new_external(&item_id, "/movies/a.srt", None))
         .await
         .expect("a");
-    insert_or_ignore(&pool, &new_external(&item_id, "/movies/b.srt", None))
+    insert_or_ignore(&db.handle, &new_external(&item_id, "/movies/b.srt", None))
         .await
         .expect("b");
 
@@ -149,11 +155,12 @@ async fn insert_or_ignore_does_not_dedupe_distinct_external_paths() {
 
 #[tokio::test]
 async fn find_by_id_and_item_scopes_to_owning_item() {
-    let pool = test_support::test_pool().await;
-    let item_a = seed_item(&pool, "owner_a").await;
-    let item_b = seed_item(&pool, "owner_b").await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
+    let item_a = seed_item(&db.handle, "owner_a").await;
+    let item_b = seed_item(&db.handle, "owner_b").await;
 
-    insert_or_ignore(&pool, &new_embedded(&item_a, 1, "eng"))
+    insert_or_ignore(&db.handle, &new_embedded(&item_a, 1, "eng"))
         .await
         .expect("insert");
 
@@ -175,10 +182,11 @@ async fn find_by_id_and_item_scopes_to_owning_item() {
 
 #[tokio::test]
 async fn mark_extracted_and_mark_converted_update_paths() {
-    let pool = test_support::test_pool().await;
-    let item_id = seed_item(&pool, "paths").await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
+    let item_id = seed_item(&db.handle, "paths").await;
 
-    insert_or_ignore(&pool, &new_embedded(&item_id, 1, "eng"))
+    insert_or_ignore(&db.handle, &new_embedded(&item_id, 1, "eng"))
         .await
         .expect("insert");
     let rows = find_by_media_item_id(&pool, item_id.clone())
@@ -188,10 +196,10 @@ async fn mark_extracted_and_mark_converted_update_paths() {
     assert!(rows[0].file_path.is_none());
     assert!(rows[0].converted_path.is_none());
 
-    mark_extracted(&pool, track_id.clone(), "/cache/1.srt")
+    mark_extracted(&db.handle, track_id.clone(), "/cache/1.srt")
         .await
         .expect("mark extracted");
-    mark_converted(&pool, track_id, "/cache/1.vtt")
+    mark_converted(&db.handle, track_id, "/cache/1.vtt")
         .await
         .expect("mark converted");
 
@@ -202,8 +210,9 @@ async fn mark_extracted_and_mark_converted_update_paths() {
 
 #[tokio::test]
 async fn find_by_media_item_id_returns_empty_for_unscanned_item() {
-    let pool = test_support::test_pool().await;
-    let item_id = seed_item(&pool, "empty").await;
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
+    let item_id = seed_item(&db.handle, "empty").await;
 
     let rows = find_by_media_item_id(&pool, item_id)
         .await

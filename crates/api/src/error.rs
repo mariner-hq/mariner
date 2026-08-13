@@ -98,6 +98,8 @@ impl From<ServiceError> for ApiError {
             // Only reachable at startup (the service is built once, before the
             // router) — map to 503 if it ever surfaces at runtime.
             ServiceError::OidcDiscovery(msg) => ApiError::ServiceUnavailable(msg),
+            // A programming/wiring error — never a client mistake, so 500.
+            ServiceError::WriteActorNotConfigured => ApiError::Internal(e.to_string()),
         }
     }
 }
@@ -269,7 +271,6 @@ impl From<ActivityFeedError> for ApiError {
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         let (status, code) = match &self {
-            // ── ModelError mappings ─────────────────────────────────────────
             ApiError::Model(e) => match e {
                 ModelError::LibraryNotFound(_)
                 | ModelError::MediaItemNotFound(_)
@@ -303,11 +304,11 @@ impl IntoResponse for ApiError {
                 ModelError::InvalidCredentials | ModelError::InvalidPin => {
                     (StatusCode::UNAUTHORIZED, "unauthorized")
                 }
-                // A library with the same name already exists (MAR-101).
+                // A library with the same name already exists.
                 ModelError::DuplicateLibrary(_) => (StatusCode::CONFLICT, "conflict"),
-                // Invalid share tokens (MAR-036) — unknown, expired, and
-                // revoked are all rejected as unauthorized with distinct
-                // messages so the guest UI can tell the cases apart.
+                // Invalid share tokens — unknown, expired, and revoked are all
+                // rejected as unauthorized with distinct messages so the guest
+                // UI can tell the cases apart.
                 ModelError::ShareTokenNotFound(_)
                 | ModelError::ShareTokenExpired(_)
                 | ModelError::ShareTokenRevoked(_) => (StatusCode::UNAUTHORIZED, "unauthorized"),
@@ -324,7 +325,6 @@ impl IntoResponse for ApiError {
                 }
             },
 
-            // ── ProviderError mappings ──────────────────────────────────────
             ApiError::Provider(e) => match e {
                 ProviderError::NotFound(_) => (StatusCode::NOT_FOUND, "not_found"),
                 ProviderError::AmbiguousMatch(_) => (StatusCode::CONFLICT, "conflict"),
@@ -335,7 +335,6 @@ impl IntoResponse for ApiError {
                 }
             },
 
-            // ── ScanError mappings ──────────────────────────────────────────
             ApiError::Scan(e) => match e {
                 ScanError::InvalidLibraryPath { .. } => {
                     (StatusCode::UNPROCESSABLE_ENTITY, "unprocessable_entity")
@@ -345,7 +344,6 @@ impl IntoResponse for ApiError {
                 }
             },
 
-            // ── ConfigError mappings ────────────────────────────────────────
             ApiError::Config(e) => match e {
                 ConfigError::FileNotFound(_) => (StatusCode::NOT_FOUND, "not_found"),
                 ConfigError::ParseError(_)
@@ -355,20 +353,16 @@ impl IntoResponse for ApiError {
                 }
             },
 
-            // ── Internal fallback ───────────────────────────────────────────
             ApiError::Internal(_) => (StatusCode::INTERNAL_SERVER_ERROR, "internal_server_error"),
 
-            // ── Client semantic errors ──────────────────────────────────────
             ApiError::UnprocessableEntity(_) => {
                 (StatusCode::UNPROCESSABLE_ENTITY, "unprocessable_entity")
             }
 
             ApiError::BadRequest(_) => (StatusCode::BAD_REQUEST, "bad_request"),
 
-            // ── Conflict (duplicate resource / locked resource) ──────────────
             ApiError::Conflict(_) => (StatusCode::CONFLICT, "conflict"),
 
-            // ── Service unavailable (missing capability) ────────────────────
             ApiError::ServiceUnavailable(_) => {
                 (StatusCode::SERVICE_UNAVAILABLE, "service_unavailable")
             }
@@ -401,10 +395,6 @@ impl From<String> for ApiError {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -425,8 +415,6 @@ mod tests {
         let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
         (status, value)
     }
-
-    // ── ModelError mappings ────────────────────────────────────────────────
 
     #[tokio::test]
     async fn library_not_found_returns_404() {
@@ -573,8 +561,6 @@ mod tests {
         );
     }
 
-    // ── ProviderError mappings ─────────────────────────────────────────────
-
     #[tokio::test]
     async fn provider_not_found_returns_404_with_detailed_message() {
         let err = ApiError::Provider(ProviderError::NotFound("no results".into()));
@@ -618,8 +604,6 @@ mod tests {
         assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
     }
 
-    // ── ScanError mappings ─────────────────────────────────────────────────
-
     #[tokio::test]
     async fn scan_invalid_path_returns_422() {
         let err = ApiError::Scan(ScanError::InvalidLibraryPath {
@@ -654,8 +638,6 @@ mod tests {
         );
     }
 
-    // ── ConfigError mappings ───────────────────────────────────────────────
-
     #[tokio::test]
     async fn config_file_not_found_returns_404() {
         let err = ApiError::Config(ConfigError::FileNotFound("mariner.toml".into()));
@@ -682,8 +664,6 @@ mod tests {
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     }
 
-    // ── Internal error ─────────────────────────────────────────────────────
-
     #[tokio::test]
     async fn internal_error_returns_500_with_generic_message() {
         let err = ApiError::Internal("something broke".into());
@@ -696,8 +676,6 @@ mod tests {
         );
     }
 
-    // ── Playback state mapping ──────────────────────────────────────────────
-
     #[tokio::test]
     async fn playback_state_not_found_returns_404() {
         let err = ApiError::Model(ModelError::PlaybackStateNotFound("user 1, item 42".into()));
@@ -709,8 +687,6 @@ mod tests {
             .unwrap()
             .contains("user 1, item 42"));
     }
-
-    // ── Subtitle mappings (MAR-030) ─────────────────────────────────────────
 
     #[tokio::test]
     async fn subtitle_not_found_returns_404() {
@@ -773,8 +749,6 @@ mod tests {
         );
     }
 
-    // ── Service unavailable mapping ─────────────────────────────────────────
-
     #[tokio::test]
     async fn service_unavailable_returns_503() {
         let err = ApiError::ServiceUnavailable("no metadata providers configured".into());
@@ -807,8 +781,6 @@ mod tests {
         assert_eq!(body["code"], "service_unavailable");
     }
 
-    // ── spawn_blocking test: concurrent requests ───────────────────────────
-    //
     // This test proves that a handler wrapping blocking work in
     // `tokio::task::spawn_blocking` does not stall other concurrent requests.
     // If the rule is violated (blocking work runs directly on the async

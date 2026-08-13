@@ -1,4 +1,4 @@
-//! Download endpoints for offline sync (MAR-046).
+//! Download endpoints for offline sync.
 //!
 //! - `POST /api/v1/items/:id/download` — request a download (transcodes and
 //!   caches the file, returns download metadata).
@@ -43,10 +43,6 @@ pub fn router() -> Router<crate::AppState> {
         .route("/api/v1/downloads", axum::routing::get(list_downloads))
 }
 
-// ---------------------------------------------------------------------------
-// Request types
-// ---------------------------------------------------------------------------
-
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct DownloadRequest {
     device_id: String,
@@ -56,10 +52,6 @@ pub struct DownloadRequest {
 struct ListDownloadsQuery {
     device_id: Option<String>,
 }
-
-// ---------------------------------------------------------------------------
-// Handlers
-// ---------------------------------------------------------------------------
 
 /// Request a download for a media item.
 ///
@@ -208,10 +200,6 @@ async fn list_downloads(
     ))
 }
 
-// ---------------------------------------------------------------------------
-// File serving helper
-// ---------------------------------------------------------------------------
-
 async fn serve_file(
     path: &std::path::Path,
     filename: &str,
@@ -276,10 +264,6 @@ async fn serve_file(
     }
 }
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -289,8 +273,8 @@ mod tests {
     use http_body_util::BodyExt;
     use mariner_core::models::download::{self, NewDownload};
     use mariner_core::models::library::LibraryType;
-    use mariner_core::test_support::{now_secs, test_pool};
-    use sqlx::SqlitePool;
+    use mariner_core::test_support::{now_secs, test_db};
+    use mariner_core::write_actor::WriteActorHandle;
     use tower::util::ServiceExt;
 
     async fn body_json(response: axum::response::Response) -> serde_json::Value {
@@ -298,20 +282,23 @@ mod tests {
         serde_json::from_slice(&bytes).unwrap()
     }
 
-    async fn seed_item(pool: &SqlitePool, name: &str) -> (mariner_core::ItemId, tempfile::TempDir) {
+    async fn seed_item(
+        handle: &WriteActorHandle,
+        name: &str,
+    ) -> (mariner_core::ItemId, tempfile::TempDir) {
         let dir = tempfile::tempdir().expect("tempdir for test media file");
         let file_path = dir.path().join(format!("{name}.mkv"));
         std::fs::write(&file_path, b"fake media content").expect("write test file");
 
         let lib = mariner_core::test_support::seed_library(
-            pool,
+            handle,
             &format!("test_lib_dl_{name}"),
             LibraryType::Movie,
             "",
         )
         .await;
         let item = mariner_core::test_support::seed_media_item(
-            pool,
+            handle,
             &lib.id,
             &file_path.to_string_lossy(),
         )
@@ -320,7 +307,7 @@ mod tests {
     }
 
     async fn seed_download_row(
-        pool: &SqlitePool,
+        handle: &mariner_core::write_actor::WriteActorHandle,
         user_id: mariner_core::UserId,
         item_id: mariner_core::ItemId,
         device_id: &str,
@@ -331,7 +318,7 @@ mod tests {
         std::fs::write(&dl_path, b"fake cached content").expect("write fake cached file");
 
         let dl = download::insert(
-            pool,
+            handle,
             DownloadId::new(),
             &NewDownload {
                 user_id,
@@ -348,11 +335,9 @@ mod tests {
         (dl.id, dir)
     }
 
-    // -- request_download --
-
     #[tokio::test]
     async fn request_download_with_nonexistent_item_returns_404() {
-        let (state, token) = authenticated_test_state().await;
+        let (state, token, _db) = authenticated_test_state().await;
         let app = router().with_state(state);
 
         let res = app
@@ -373,8 +358,8 @@ mod tests {
 
     #[tokio::test]
     async fn request_download_without_auth_returns_401() {
-        let pool = test_pool().await;
-        let state = crate::AppState::new(pool, None);
+        let db = test_db().await;
+        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
         let app = router().with_state(state);
 
         let res = app
@@ -392,13 +377,11 @@ mod tests {
         assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
     }
 
-    // -- serve_download --
-
     #[tokio::test]
     async fn serve_download_returns_file_with_attachment_header() {
-        let pool = test_pool().await;
-        let (item_id, _item_dir) = seed_item(&pool, "test_movie").await;
-        let state = crate::AppState::new(pool.clone(), None);
+        let db = test_db().await;
+        let (item_id, _item_dir) = seed_item(&db.handle, "test_movie").await;
+        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
         let user = state
             .user_service
             .register_first_admin("admin", "password", None)
@@ -410,7 +393,7 @@ mod tests {
             .await
             .expect("create session");
 
-        let (dl_id, _dl_dir) = seed_download_row(&pool, user.id, item_id, "phone-1").await;
+        let (dl_id, _dl_dir) = seed_download_row(&db.handle, user.id, item_id, "phone-1").await;
 
         let app = router().with_state(state);
 
@@ -449,7 +432,7 @@ mod tests {
 
     #[tokio::test]
     async fn serve_download_with_nonexistent_id_returns_404() {
-        let (state, token) = authenticated_test_state().await;
+        let (state, token, _db) = authenticated_test_state().await;
         let app = router().with_state(state);
 
         let res = app
@@ -468,16 +451,16 @@ mod tests {
 
     #[tokio::test]
     async fn serve_download_wrong_user_returns_404() {
-        let pool = test_pool().await;
-        let (item_id, _item_dir) = seed_item(&pool, "owned_movie").await;
+        let db = test_db().await;
+        let (item_id, _item_dir) = seed_item(&db.handle, "owned_movie").await;
 
-        let state = crate::AppState::new(pool.clone(), None);
+        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
         let owner = state
             .user_service
             .register_first_admin("owner", "password", None)
             .await
             .expect("register owner");
-        let (dl_id, _dl_dir) = seed_download_row(&pool, owner.id, item_id, "phone-1").await;
+        let (dl_id, _dl_dir) = seed_download_row(&db.handle, owner.id, item_id, "phone-1").await;
 
         let second = state
             .user_service
@@ -509,13 +492,11 @@ mod tests {
         );
     }
 
-    // -- delete_download --
-
     #[tokio::test]
     async fn delete_download_returns_204_and_then_404() {
-        let pool = test_pool().await;
-        let (item_id, _item_dir) = seed_item(&pool, "deletable").await;
-        let state = crate::AppState::new(pool.clone(), None);
+        let db = test_db().await;
+        let (item_id, _item_dir) = seed_item(&db.handle, "deletable").await;
+        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
         let user = state
             .user_service
             .register_first_admin("admin", "password", None)
@@ -526,7 +507,7 @@ mod tests {
             .create_session(user.id.clone())
             .await
             .expect("create session");
-        let (dl_id, _dl_dir) = seed_download_row(&pool, user.id, item_id, "phone-1").await;
+        let (dl_id, _dl_dir) = seed_download_row(&db.handle, user.id, item_id, "phone-1").await;
 
         let app = router().with_state(state);
 
@@ -558,13 +539,11 @@ mod tests {
         assert_eq!(res.status(), StatusCode::NOT_FOUND);
     }
 
-    // -- list_downloads --
-
     #[tokio::test]
     async fn list_downloads_with_device_filter() {
-        let pool = test_pool().await;
-        let (item_id, _item_dir) = seed_item(&pool, "listable").await;
-        let state = crate::AppState::new(pool.clone(), None);
+        let db = test_db().await;
+        let (item_id, _item_dir) = seed_item(&db.handle, "listable").await;
+        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
         let user = state
             .user_service
             .register_first_admin("admin", "password", None)
@@ -576,8 +555,8 @@ mod tests {
             .await
             .expect("create session");
 
-        seed_download_row(&pool, user.id.clone(), item_id.clone(), "phone-a").await;
-        seed_download_row(&pool, user.id, item_id, "phone-b").await;
+        seed_download_row(&db.handle, user.id.clone(), item_id.clone(), "phone-a").await;
+        seed_download_row(&db.handle, user.id, item_id, "phone-b").await;
 
         let app = router().with_state(state);
 
@@ -601,9 +580,9 @@ mod tests {
 
     #[tokio::test]
     async fn list_downloads_without_device_returns_all() {
-        let pool = test_pool().await;
-        let (item_id, _item_dir) = seed_item(&pool, "multi_device").await;
-        let state = crate::AppState::new(pool.clone(), None);
+        let db = test_db().await;
+        let (item_id, _item_dir) = seed_item(&db.handle, "multi_device").await;
+        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
         let user = state
             .user_service
             .register_first_admin("admin", "password", None)
@@ -615,8 +594,8 @@ mod tests {
             .await
             .expect("create session");
 
-        seed_download_row(&pool, user.id.clone(), item_id.clone(), "phone-a").await;
-        seed_download_row(&pool, user.id, item_id, "tablet-x").await;
+        seed_download_row(&db.handle, user.id.clone(), item_id.clone(), "phone-a").await;
+        seed_download_row(&db.handle, user.id, item_id, "tablet-x").await;
 
         let app = router().with_state(state);
 
@@ -639,8 +618,8 @@ mod tests {
 
     #[tokio::test]
     async fn list_downloads_without_auth_returns_401() {
-        let pool = test_pool().await;
-        let state = crate::AppState::new(pool, None);
+        let db = test_db().await;
+        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
         let app = router().with_state(state);
 
         let res = app

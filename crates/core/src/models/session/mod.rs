@@ -1,4 +1,4 @@
-//! Session data model and repository (ADR-023 facade, MAR-032).
+//! Session data model and repository.
 
 mod model;
 mod repo;

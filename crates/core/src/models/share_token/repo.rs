@@ -1,34 +1,69 @@
 //! Guest share token repository — typed database access for the share_tokens
-//! table (MAR-036).
+//! table.
 
 use super::model::{NewShareToken, ShareScope, ShareToken};
 use crate::domain::{ItemId, LibraryId, UserId};
 use crate::models::error::ModelError;
+use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand};
 use sqlx::SqlitePool;
+use tokio::sync::oneshot;
 
 /// Insert a new share token. The token must be unique (PRIMARY KEY in the
 /// table). The schema-level CHECK enforces that exactly one of `library_id` /
 /// `item_id` is set for the token's scope — a violation surfaces as a
 /// `DatabaseError` from the constraint.
-pub async fn insert(pool: &SqlitePool, new: &NewShareToken) -> Result<ShareToken, ModelError> {
-    sqlx::query_as::<_, ShareTokenRow>(
-        "INSERT INTO share_tokens \
-            (token, scope_type, library_id, item_id, created_by, created_at, expires_at) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) \
-         RETURNING token, scope_type, library_id, item_id, created_by, created_at, \
-                   expires_at, revoked_at",
-    )
-    .bind(&new.token)
-    .bind(new.scope.as_str())
-    .bind(&new.library_id)
-    .bind(&new.item_id)
-    .bind(&new.created_by)
-    .bind(new.created_at)
-    .bind(new.expires_at)
-    .fetch_one(pool)
-    .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))
-    .map(|r| r.into())
+pub async fn insert(
+    write_actor: &WriteActorHandle,
+    new: &NewShareToken,
+) -> Result<ShareToken, ModelError> {
+    let (tx, rx) = oneshot::channel();
+    write_actor
+        .send_high(WriteCommand::GenericInsert {
+            table: TableName::ShareTokens,
+            columns: vec![
+                "token",
+                "scope_type",
+                "library_id",
+                "item_id",
+                "created_by",
+                "created_at",
+                "expires_at",
+            ],
+            values: vec![
+                SqlValue::text(&new.token),
+                SqlValue::text(new.scope.as_str()),
+                match &new.library_id {
+                    Some(id) => SqlValue::text(id.to_string()),
+                    None => SqlValue::null(),
+                },
+                match &new.item_id {
+                    Some(id) => SqlValue::text(id.to_string()),
+                    None => SqlValue::null(),
+                },
+                SqlValue::text(new.created_by.to_string()),
+                SqlValue::integer(new.created_at),
+                match new.expires_at {
+                    Some(v) => SqlValue::integer(v),
+                    None => SqlValue::null(),
+                },
+            ],
+            reply: tx,
+        })
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    rx.await
+        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+
+    Ok(ShareToken {
+        token: new.token.clone(),
+        scope: new.scope,
+        library_id: new.library_id.clone(),
+        item_id: new.item_id.clone(),
+        created_by: new.created_by.clone(),
+        created_at: new.created_at,
+        expires_at: new.expires_at,
+        revoked_at: None,
+    })
 }
 
 /// Find a share token by its value.
@@ -73,39 +108,44 @@ pub async fn list_by_creator(
     .map(|rows| rows.into_iter().map(|r| r.into()).collect())
 }
 
-/// Revoke a share token: set `revoked_at` to now (MAR-036 — revocation is
-/// independent of natural expiry; an admin can kill a link immediately).
+/// Revoke a share token: set `revoked_at` to now. Revocation is independent
+/// of natural expiry; an admin can kill a link immediately.
 ///
 /// Idempotent for tokens that are already revoked (a second revoke succeeds).
 /// Returns `ShareTokenNotFound` when no such token exists at all.
-pub async fn revoke(pool: &SqlitePool, token: &str) -> Result<(), ModelError> {
+pub async fn revoke(
+    pool: &SqlitePool,
+    write_actor: &WriteActorHandle,
+    token: &str,
+) -> Result<(), ModelError> {
     let now = crate::util::now_secs()?;
 
-    let affected = sqlx::query(
-        "UPDATE share_tokens SET revoked_at = ?2 WHERE token = ?1 AND revoked_at IS NULL",
-    )
-    .bind(token)
-    .bind(now)
-    .execute(pool)
-    .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))?
-    .rows_affected();
-
-    if affected == 0 {
-        // Either the token does not exist, or it was already revoked. Both
-        // are resolved with one more lookup so the errors stay distinct.
-        match find_by_token(pool, token).await? {
-            Some(_) => Ok(()), // already revoked — idempotent
-            None => Err(ModelError::ShareTokenNotFound(token.to_owned())),
+    // GenericUpdate only expresses `col = value` filters, so the original
+    // `AND revoked_at IS NULL` guard is preserved with a read-back first: an
+    // already-revoked token stays untouched (idempotent), and a missing token
+    // is a hard NotFound.
+    match find_by_token(pool, token).await? {
+        None => Err(ModelError::ShareTokenNotFound(token.to_owned())),
+        Some(existing) if existing.revoked_at.is_some() => Ok(()),
+        Some(_) => {
+            let (tx, rx) = oneshot::channel();
+            write_actor
+                .send_high(WriteCommand::GenericUpdate {
+                    table: TableName::ShareTokens,
+                    set_columns: vec!["revoked_at"],
+                    set_values: vec![SqlValue::integer(now)],
+                    filter_columns: vec!["token"],
+                    filter_values: vec![SqlValue::text(token)],
+                    reply: tx,
+                })
+                .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+            rx.await
+                .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
+                .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+            Ok(())
         }
-    } else {
-        Ok(())
     }
 }
-
-// ---------------------------------------------------------------------------
-// Internal row type for sqlx::query_as.
-// ---------------------------------------------------------------------------
 
 #[derive(Debug, sqlx::FromRow)]
 struct ShareTokenRow {

@@ -1,7 +1,7 @@
-//! Authentication service — session lifecycle and credential verification (MAR-032).
+//! Authentication service — session lifecycle and credential verification.
 //!
-//! One business capability (ADR-027): login/logout/session management. Password
-//! hashing and verification is delegated to [`super::user::UserService`].
+//! One business capability: login/logout/session management. Password hashing
+//! and verification is delegated to [`super::user::UserService`].
 
 use crate::domain::UserId;
 use crate::models::error::ModelError;
@@ -9,6 +9,7 @@ use crate::models::session::{self, NewSession};
 use crate::models::User;
 use crate::services::ServiceError;
 use crate::util;
+use crate::write_actor::WriteActorHandle;
 use sqlx::SqlitePool;
 
 /// Default session lifetime — 72 hours (3 days). Used when the caller
@@ -21,8 +22,8 @@ pub const DEFAULT_SESSION_EXPIRY_SECONDS: i64 = 72 * 3600;
 pub struct ValidatedSession {
     /// The authenticated user.
     pub user: User,
-    /// True while the session-scoped PIN override (MAR-034) is active — the
-    /// user's content restriction is lifted for this session.
+    /// True while the session-scoped PIN override is active — the user's
+    /// content restriction is lifted for this session.
     pub pin_override_active: bool,
 }
 
@@ -31,6 +32,7 @@ pub struct ValidatedSession {
 #[derive(Debug, Clone)]
 pub struct AuthService {
     pool: SqlitePool,
+    write_actor: Option<WriteActorHandle>,
     /// Session lifetime in seconds — configurable via `[auth] session_expiry_hours`.
     session_expiry_seconds: i64,
 }
@@ -41,14 +43,32 @@ impl AuthService {
     pub fn new(pool: SqlitePool) -> Self {
         Self {
             pool,
+            write_actor: None,
             session_expiry_seconds: DEFAULT_SESSION_EXPIRY_SECONDS,
         }
+    }
+
+    /// Attach a WriteActor handle. Called from main.rs after AppState
+    /// construction.
+    pub fn with_write_actor(mut self, handle: WriteActorHandle) -> Self {
+        self.write_actor = Some(handle);
+        self
+    }
+
+    /// Private accessor — all write call sites use this instead of directly
+    /// referencing `self.write_actor`.
+    #[allow(dead_code)]
+    fn wa(&self) -> Result<&WriteActorHandle, ServiceError> {
+        self.write_actor
+            .as_ref()
+            .ok_or(ServiceError::WriteActorNotConfigured)
     }
 
     /// Create an auth service with a custom session expiry duration (seconds).
     pub fn with_expiry(pool: SqlitePool, session_expiry_seconds: i64) -> Self {
         Self {
             pool,
+            write_actor: None,
             session_expiry_seconds: session_expiry_seconds.max(60), // floor at 1 minute
         }
     }
@@ -67,7 +87,7 @@ impl AuthService {
         let token = uuid::Uuid::new_v4().to_string();
 
         session::insert(
-            &self.pool,
+            self.wa()?,
             &NewSession {
                 token: token.clone(),
                 user_id,
@@ -90,7 +110,7 @@ impl AuthService {
     /// Only fetches the user columns needed by every handler. Excludes
     /// `password_hash` (never consumed from the middleware snapshot — login
     /// goes through `UserService::verify_credentials` directly) and PIN
-    /// state (the PIN override handler re-reads a fresh user row, MAR-034).
+    /// state (the PIN override handler re-reads a fresh user row).
     pub async fn validate_session(&self, token: &str) -> Result<ValidatedSession, ServiceError> {
         let row = sqlx::query_as::<_, ValidatedSessionRow>(
             "SELECT u.id, u.username, u.display_name, u.is_admin, \
@@ -111,30 +131,30 @@ impl AuthService {
         Ok(row.into())
     }
 
-    /// Activate the session-scoped PIN override (MAR-034): the user's
-    /// content restriction is lifted for the remainder of this session.
-    /// Returns the override expiry timestamp (the session's own `expires_at`).
-    /// Errors with `InvalidCredentials` if the session is missing/expired.
+    /// Activate the session-scoped PIN override: the user's content
+    /// restriction is lifted for the remainder of this session. Returns the
+    /// override expiry timestamp (the session's own `expires_at`). Errors with
+    /// `InvalidCredentials` if the session is missing/expired.
     pub async fn activate_pin_override(&self, token: &str) -> Result<i64, ServiceError> {
-        Ok(session::activate_pin_override(&self.pool, token).await?)
+        Ok(session::activate_pin_override(&self.pool, self.wa()?, token).await?)
     }
 
     /// Destroy a session (logout). Idempotent — returns `Ok(())` even if
     /// the token was already removed.
     pub async fn destroy_session(&self, token: &str) -> Result<(), ServiceError> {
-        Ok(session::delete(&self.pool, token).await?)
+        Ok(session::delete(self.wa()?, token).await?)
     }
 
     /// Destroy all sessions for a user (e.g. on password change or account
     /// deletion).
     pub async fn destroy_user_sessions(&self, user_id: UserId) -> Result<u64, ServiceError> {
-        Ok(session::delete_by_user(&self.pool, user_id).await?)
+        Ok(session::delete_by_user(self.wa()?, user_id).await?)
     }
 
     /// Delete all expired sessions. Returns the number removed. Called
     /// periodically by the background cleanup task.
     pub async fn cleanup_expired(&self) -> Result<u64, ServiceError> {
-        Ok(session::delete_expired(&self.pool).await?)
+        Ok(session::delete_expired(self.wa()?).await?)
     }
 }
 
@@ -143,7 +163,7 @@ impl AuthService {
 /// Deliberately excludes `password_hash` (login goes through
 /// `UserService::verify_credentials` directly, not the middleware snapshot),
 /// `pin_hash`, `pin_failed_attempts`, and `pin_locked_until`
-/// (the PIN override handler re-reads a fresh user row — MAR-034).
+/// (the PIN override handler re-reads a fresh user row).
 #[derive(sqlx::FromRow)]
 struct ValidatedSessionRow {
     id: UserId,
@@ -188,9 +208,9 @@ mod tests {
 
     #[tokio::test]
     async fn create_and_validate_session_round_trips() {
-        let pool = test_support::test_pool().await;
-        let user_svc = UserService::new(pool.clone());
-        let auth = AuthService::new(pool);
+        let db = test_support::test_db().await;
+        let user_svc = UserService::new(db.pool.clone()).with_write_actor(db.handle.clone());
+        let auth = AuthService::new(db.pool.clone()).with_write_actor(db.handle.clone());
 
         let user = user_svc
             .register_first_admin("admin", "hunter22", None)
@@ -215,8 +235,8 @@ mod tests {
 
     #[tokio::test]
     async fn validate_nonexistent_token_returns_error() {
-        let pool = test_support::test_pool().await;
-        let auth = AuthService::new(pool);
+        let db = test_support::test_db().await;
+        let auth = AuthService::new(db.pool.clone()).with_write_actor(db.handle.clone());
 
         let err = auth
             .validate_session("not-a-real-token")
@@ -233,9 +253,9 @@ mod tests {
 
     #[tokio::test]
     async fn destroy_session_then_validate_fails() {
-        let pool = test_support::test_pool().await;
-        let user_svc = UserService::new(pool.clone());
-        let auth = AuthService::new(pool);
+        let db = test_support::test_db().await;
+        let user_svc = UserService::new(db.pool.clone()).with_write_actor(db.handle.clone());
+        let auth = AuthService::new(db.pool.clone()).with_write_actor(db.handle.clone());
 
         let user = user_svc
             .register_first_admin("admin2", "hunter22", None)
@@ -258,9 +278,9 @@ mod tests {
 
     #[tokio::test]
     async fn activate_pin_override_lifts_until_session_expiry() {
-        let pool = test_support::test_pool().await;
-        let user_svc = UserService::new(pool.clone());
-        let auth = AuthService::new(pool.clone());
+        let db = test_support::test_db().await;
+        let user_svc = UserService::new(db.pool.clone()).with_write_actor(db.handle.clone());
+        let auth = AuthService::new(db.pool.clone()).with_write_actor(db.handle.clone());
 
         let user = user_svc
             .register_first_admin("pinuser", "hunter22", None)
@@ -276,7 +296,7 @@ mod tests {
         assert!(!before.pin_override_active);
 
         // Activating the override returns the session's own expiry.
-        let session = crate::models::session::find_by_token(&pool, &token)
+        let session = crate::models::session::find_by_token(&db.pool, &token)
             .await
             .expect("find session")
             .expect("session exists");
@@ -290,8 +310,8 @@ mod tests {
         let after = auth.validate_session(&token).await.expect("validate");
         assert!(after.pin_override_active, "override should be active");
 
-        // A brand-new session does not inherit the override (MAR-034: the
-        // override is session-scoped; the restriction returns on a new session).
+        // A brand-new session does not inherit the override — the override
+        // is session-scoped and the restriction returns on a new session.
         let token2 = auth.create_session(user.id).await.expect("second session");
         let fresh = auth.validate_session(&token2).await.expect("validate");
         assert!(!fresh.pin_override_active);
@@ -299,8 +319,8 @@ mod tests {
 
     #[tokio::test]
     async fn activate_pin_override_on_missing_session_fails() {
-        let pool = test_support::test_pool().await;
-        let auth = AuthService::new(pool);
+        let db = test_support::test_db().await;
+        let auth = AuthService::new(db.pool.clone()).with_write_actor(db.handle.clone());
 
         let err = auth
             .activate_pin_override("not-a-real-token")
@@ -317,17 +337,17 @@ mod tests {
 
     #[tokio::test]
     async fn cleanup_expired_removes_old_sessions() {
-        let pool = test_support::test_pool().await;
-        let auth = AuthService::new(pool.clone());
+        let db = test_support::test_db().await;
+        let auth = AuthService::new(db.pool.clone()).with_write_actor(db.handle.clone());
         let t = test_support::now_secs();
 
-        let user = test_support::seed_user(&pool, "admin3", true).await;
+        let user = test_support::seed_user(&db.handle, "admin3", true).await;
 
         // Manually insert an expired session (not using create_session which
         // sets a far-future expiry).
         let expired_token = uuid::Uuid::new_v4().to_string();
         crate::models::session::insert(
-            &pool,
+            &db.handle,
             &NewSession {
                 token: expired_token.clone(),
                 user_id: user.id.clone(),

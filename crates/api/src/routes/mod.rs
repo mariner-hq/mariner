@@ -2,7 +2,7 @@
 //!
 //! All routes are mounted under `/api/v1` in the main router.
 //!
-//! # Sub-router convention (2026-08-01)
+//! # Sub-router convention
 //!
 //! Every resource module exposes its own `pub fn router() -> Router<AppState>`
 //! registering its full paths (identical to the `#[utoipa::path]` annotations,

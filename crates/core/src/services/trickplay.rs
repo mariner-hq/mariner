@@ -1,9 +1,9 @@
-//! Trickplay thumbnail sprite service (MAR-044).
+//! Trickplay thumbnail sprite service.
 //!
 //! Generates sprite sheets from video files and serves them on demand for
 //! seek-bar thumbnail previews. Generation runs via a background worker pool
 //! that the scan pipeline enqueues tasks into — generation no longer blocks
-//! scan completion (Milestone 2).
+//! scan completion.
 
 use crate::domain::{ItemId, LibraryId};
 use crate::events::EventBus;
@@ -13,6 +13,7 @@ use crate::models::media_item;
 use crate::models::technical_info;
 use crate::models::trickplay::{self as trickplay_repo, TrickplayData, TrickplaySpriteResult};
 use crate::trickplay::{self as trickplay_mod, TrickplayFrame};
+use crate::write_actor::WriteActorHandle;
 use sqlx::SqlitePool;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -142,10 +143,11 @@ pub struct TrickplayPoolStatus {
 // Service
 // ---------------------------------------------------------------------------
 
-/// Trickplay sprite generation and serving capability (ADR-027).
+/// Trickplay sprite generation and serving capability.
 #[derive(Clone)]
 pub struct TrickplayService {
     pool: SqlitePool,
+    write_actor: Option<WriteActorHandle>,
     runner: Arc<dyn trickplay_mod::TrickplayRunner>,
     cache_dir: PathBuf,
     interval_seconds: u32,
@@ -162,9 +164,9 @@ pub struct TrickplayService {
     /// over months of uptime.
     lock_insert_count: Arc<AtomicU64>,
     events: EventBus,
-    /// Optional background worker pool for on-demand generation (MAR-044 Milestone 4).
-    /// When set, `generate_on_demand` enqueues into the pool instead of spawning
-    /// a standalone task — this routes all ffmpeg concurrency through one place.
+    /// Optional background worker pool for on-demand generation. When set,
+    /// `generate_on_demand` enqueues into the pool instead of spawning a
+    /// standalone task — this routes all ffmpeg concurrency through one place.
     worker_pool: Option<TrickplayWorkerPool>,
 }
 
@@ -185,6 +187,7 @@ impl TrickplayService {
         assert!(max_concurrent > 0, "max_concurrent must be >= 1");
         Self {
             pool,
+            write_actor: None,
             runner,
             cache_dir,
             interval_seconds,
@@ -205,8 +208,14 @@ impl TrickplayService {
         &self.pool
     }
 
+    /// Attach a WriteActor handle — all writes route through the actor.
+    pub fn with_write_actor(mut self, handle: WriteActorHandle) -> Self {
+        self.write_actor = Some(handle);
+        self
+    }
+
     /// Inject the background worker pool so `generate_on_demand` enqueues
-    /// into it instead of spawning a standalone task (MAR-044 Milestone 4).
+    /// into it instead of spawning a standalone task.
     pub fn with_pool(mut self, pool: TrickplayWorkerPool) -> Self {
         self.worker_pool = Some(pool);
         self
@@ -303,9 +312,18 @@ impl TrickplayService {
             manifest_json,
         };
 
-        let stored =
-            trickplay_repo::store_trickplay_data(&self.pool, item_id, &result, source_mtime)
-                .await?;
+        let stored = trickplay_repo::store_trickplay_data(
+            &self.pool,
+            self.write_actor.as_ref().ok_or_else(|| {
+                TrickplayServiceError::Database(
+                    "write_actor not set — call with_write_actor()".into(),
+                )
+            })?,
+            item_id,
+            &result,
+            source_mtime,
+        )
+        .await?;
 
         Ok(Some(stored))
     }
@@ -380,9 +398,9 @@ impl TrickplayService {
             }
         }
 
-        // Route through the background worker pool when available (MAR-044
-        // Milestone 4) — keeps all ffmpeg concurrency in one place instead of
-        // spawning a separate semaphore-guarded task.
+        // Route through the background worker pool when available — keeps all
+        // ffmpeg concurrency in one place instead of spawning a separate
+        // semaphore-guarded task.
         if let Some(ref pool) = self.worker_pool {
             pool.enqueue(vec![TrickplayTask {
                 item_id: item_id.clone(),
@@ -695,7 +713,7 @@ mod tests {
     use crate::models::media_item::{self, NewMediaItem};
     use crate::models::technical_info;
     use crate::probe::ProbedTechnicalInfo;
-    use crate::test_support::{now_secs, test_pool};
+    use crate::test_support::{now_secs, test_db, test_pool};
     use crate::trickplay::TrickplayRunner;
     use async_trait::async_trait;
     use sqlx::SqlitePool;
@@ -757,10 +775,10 @@ mod tests {
         now_secs()
     }
 
-    async fn insert_test_library(pool: &SqlitePool) -> LibraryId {
+    async fn insert_test_library(handle: &crate::write_actor::WriteActorHandle) -> LibraryId {
         let t = now();
         crate::test_support::seed_library(
-            pool,
+            handle,
             &format!("test_lib_tp_{}", t),
             LibraryType::Movie,
             "",
@@ -770,28 +788,39 @@ mod tests {
     }
 
     /// Like `insert_test_library` but with trickplay disabled.
-    async fn insert_test_library_trickplay_disabled(pool: &SqlitePool) -> LibraryId {
+    async fn insert_test_library_trickplay_disabled(
+        handle: &crate::write_actor::WriteActorHandle,
+    ) -> LibraryId {
         let t = now();
         let lib = crate::test_support::seed_library(
-            pool,
+            handle,
             &format!("test_lib_tp_disabled_{}", t),
             LibraryType::Movie,
             "",
         )
         .await;
         // Override the default (true) to false.
-        sqlx::query("UPDATE libraries SET trickplay_enabled = 0 WHERE id = ?")
-            .bind(&lib.id)
-            .execute(pool)
+        handle
+            .update(
+                crate::write_actor::WritePriority::Low,
+                crate::write_actor::TableName::Libraries,
+                vec!["trickplay_enabled"],
+                vec![crate::write_actor::SqlValue::integer(0)],
+                vec!["id"],
+                vec![crate::write_actor::SqlValue::text(lib.id.to_string())],
+            )
             .await
             .expect("disable trickplay");
         lib.id
     }
 
-    async fn insert_test_item(pool: &SqlitePool, library_id: LibraryId) -> ItemId {
+    async fn insert_test_item(
+        handle: &crate::write_actor::WriteActorHandle,
+        library_id: LibraryId,
+    ) -> ItemId {
         let t = now();
         media_item::insert(
-            pool,
+            handle,
             &NewMediaItem::builder()
                 .library_id(library_id)
                 .path("/v/test.mkv".to_owned())
@@ -811,7 +840,12 @@ mod tests {
         .id
     }
 
-    async fn insert_tech_info(pool: &SqlitePool, item_id: ItemId, duration: f64) {
+    async fn insert_tech_info(
+        handle: &crate::write_actor::WriteActorHandle,
+        pool: &SqlitePool,
+        item_id: ItemId,
+        duration: f64,
+    ) {
         let probed = ProbedTechnicalInfo {
             container: Some("matroska,webm".into()),
             video_codec: Some("h264".into()),
@@ -822,7 +856,7 @@ mod tests {
             audio_tracks: vec![],
             subtitle_tracks: vec![],
         };
-        technical_info::store_probe_result(pool, item_id, &probed)
+        technical_info::store_probe_result(pool, handle, item_id, &probed)
             .await
             .expect("store probe result");
     }
@@ -843,13 +877,14 @@ mod tests {
 
     #[tokio::test]
     async fn generate_if_needed_produces_expected_frame_count() {
-        let pool = test_pool().await;
-        let lib = insert_test_library(&pool).await;
-        let item = insert_test_item(&pool, lib).await;
+        let db = test_db().await;
+        let pool = db.pool.clone();
+        let lib = insert_test_library(&db.handle).await;
+        let item = insert_test_item(&db.handle, lib).await;
         // 125 seconds at 10s interval → 13 frames.
-        insert_tech_info(&pool, item.clone(), 125.0).await;
+        insert_tech_info(&db.handle, &pool, item.clone(), 125.0).await;
         let cache = TempDir::new().expect("tempdir");
-        let svc = make_service(pool.clone(), &cache);
+        let svc = make_service(pool.clone(), &cache).with_write_actor(db.handle.clone());
 
         let result = svc
             .generate_if_needed(item, Path::new("/v/test.mkv"), 100)
@@ -868,13 +903,14 @@ mod tests {
 
     #[tokio::test]
     async fn manifest_correctly_maps_timestamps_to_positions() {
-        let pool = test_pool().await;
-        let lib = insert_test_library(&pool).await;
-        let item = insert_test_item(&pool, lib).await;
+        let db = test_db().await;
+        let pool = db.pool.clone();
+        let lib = insert_test_library(&db.handle).await;
+        let item = insert_test_item(&db.handle, lib).await;
         // 25 seconds at 10s interval → 3 frames.
-        insert_tech_info(&pool, item.clone(), 25.0).await;
+        insert_tech_info(&db.handle, &pool, item.clone(), 25.0).await;
         let cache = TempDir::new().expect("tempdir");
-        let svc = make_service(pool.clone(), &cache);
+        let svc = make_service(pool.clone(), &cache).with_write_actor(db.handle.clone());
 
         let result = svc
             .generate_if_needed(item, Path::new("/v/test.mkv"), 100)
@@ -898,12 +934,13 @@ mod tests {
 
     #[tokio::test]
     async fn freshness_guard_skips_unchanged_mtime() {
-        let pool = test_pool().await;
-        let lib = insert_test_library(&pool).await;
-        let item = insert_test_item(&pool, lib).await;
-        insert_tech_info(&pool, item.clone(), 125.0).await;
+        let db = test_db().await;
+        let pool = db.pool.clone();
+        let lib = insert_test_library(&db.handle).await;
+        let item = insert_test_item(&db.handle, lib).await;
+        insert_tech_info(&db.handle, &pool, item.clone(), 125.0).await;
         let cache = TempDir::new().expect("tempdir");
-        let svc = make_service(pool.clone(), &cache);
+        let svc = make_service(pool.clone(), &cache).with_write_actor(db.handle.clone());
 
         // First run: generates.
         let r1 = svc
@@ -922,12 +959,13 @@ mod tests {
 
     #[tokio::test]
     async fn changed_mtime_triggers_re_generation() {
-        let pool = test_pool().await;
-        let lib = insert_test_library(&pool).await;
-        let item = insert_test_item(&pool, lib).await;
-        insert_tech_info(&pool, item.clone(), 125.0).await;
+        let db = test_db().await;
+        let pool = db.pool.clone();
+        let lib = insert_test_library(&db.handle).await;
+        let item = insert_test_item(&db.handle, lib).await;
+        insert_tech_info(&db.handle, &pool, item.clone(), 125.0).await;
         let cache = TempDir::new().expect("tempdir");
-        let svc = make_service(pool.clone(), &cache);
+        let svc = make_service(pool.clone(), &cache).with_write_actor(db.handle.clone());
 
         // First run.
         let r1 = svc
@@ -946,12 +984,13 @@ mod tests {
 
     #[tokio::test]
     async fn item_without_duration_returns_error() {
-        let pool = test_pool().await;
-        let lib = insert_test_library(&pool).await;
-        let item = insert_test_item(&pool, lib).await;
+        let db = test_db().await;
+        let pool = db.pool.clone();
+        let lib = insert_test_library(&db.handle).await;
+        let item = insert_test_item(&db.handle, lib).await;
         // No technical_info inserted — duration unavailable.
         let cache = TempDir::new().expect("tempdir");
-        let svc = make_service(pool.clone(), &cache);
+        let svc = make_service(pool.clone(), &cache).with_write_actor(db.handle.clone());
 
         let err = svc
             .generate_if_needed(item, Path::new("/v/test.mkv"), 100)
@@ -962,12 +1001,13 @@ mod tests {
 
     #[tokio::test]
     async fn get_sprite_path_returns_stored_path() {
-        let pool = test_pool().await;
-        let lib = insert_test_library(&pool).await;
-        let item = insert_test_item(&pool, lib).await;
-        insert_tech_info(&pool, item.clone(), 125.0).await;
+        let db = test_db().await;
+        let pool = db.pool.clone();
+        let lib = insert_test_library(&db.handle).await;
+        let item = insert_test_item(&db.handle, lib).await;
+        insert_tech_info(&db.handle, &pool, item.clone(), 125.0).await;
         let cache = TempDir::new().expect("tempdir");
-        let svc = make_service(pool.clone(), &cache);
+        let svc = make_service(pool.clone(), &cache).with_write_actor(db.handle.clone());
 
         svc.generate_if_needed(item.clone(), Path::new("/v/test.mkv"), 100)
             .await
@@ -993,12 +1033,13 @@ mod tests {
 
     #[tokio::test]
     async fn on_demand_generation_produces_data_after_spawn() {
-        let pool = test_pool().await;
-        let lib = insert_test_library(&pool).await;
-        let item = insert_test_item(&pool, lib).await;
-        insert_tech_info(&pool, item.clone(), 125.0).await;
+        let db = test_db().await;
+        let pool = db.pool.clone();
+        let lib = insert_test_library(&db.handle).await;
+        let item = insert_test_item(&db.handle, lib).await;
+        insert_tech_info(&db.handle, &pool, item.clone(), 125.0).await;
         let cache = TempDir::new().expect("tempdir");
-        let svc = make_service(pool.clone(), &cache);
+        let svc = make_service(pool.clone(), &cache).with_write_actor(db.handle.clone());
 
         // Verify no trickplay data exists yet.
         let err = svc
@@ -1023,12 +1064,13 @@ mod tests {
 
     #[tokio::test]
     async fn on_demand_respects_library_trickplay_disabled() {
-        let pool = test_pool().await;
-        let lib = insert_test_library_trickplay_disabled(&pool).await;
-        let item = insert_test_item(&pool, lib).await;
-        insert_tech_info(&pool, item.clone(), 125.0).await;
+        let db = test_db().await;
+        let pool = db.pool.clone();
+        let lib = insert_test_library_trickplay_disabled(&db.handle).await;
+        let item = insert_test_item(&db.handle, lib).await;
+        insert_tech_info(&db.handle, &pool, item.clone(), 125.0).await;
         let cache = TempDir::new().expect("tempdir");
-        let svc = make_service(pool.clone(), &cache);
+        let svc = make_service(pool.clone(), &cache).with_write_actor(db.handle.clone());
 
         // Trigger on-demand — should be silently skipped because the
         // library has trickplay_enabled = false.

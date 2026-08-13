@@ -27,6 +27,7 @@ use mariner_core::metadata::StubProvider;
 use mariner_core::models::{self, library, media_item, Library, LibraryType, NewLibrary};
 use mariner_core::scanner::{ScanError, ScanReport, ScannerService};
 use mariner_core::services::{EnrichmentReport, EnrichmentService};
+use mariner_core::write_actor::{WriteActor, WriteActorHandle};
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use sqlx::SqlitePool;
 use std::path::{Path, PathBuf};
@@ -200,7 +201,11 @@ async fn init_pool(path: &Path) -> Result<SqlitePool, String> {
 }
 
 /// Ensure a Library row exists in the DB (create if missing), return it.
-async fn ensure_library(pool: &SqlitePool, target: &LibraryTarget) -> Result<Library, String> {
+async fn ensure_library(
+    pool: &SqlitePool,
+    handle: &WriteActorHandle,
+    target: &LibraryTarget,
+) -> Result<Library, String> {
     match library::find_by_name(pool, &target.name).await {
         Ok(lib) => {
             println!(
@@ -219,7 +224,7 @@ async fn ensure_library(pool: &SqlitePool, target: &LibraryTarget) -> Result<Lib
                 created_at: now,
                 updated_at: now,
             };
-            let lib = library::insert(pool, &new_lib)
+            let lib = library::insert(handle, &new_lib)
                 .await
                 .map_err(|e| format!("failed to insert library '{}': {e}", target.name))?;
             println!(
@@ -277,6 +282,7 @@ fn fmt_duration(dur: std::time::Duration) -> String {
 
 async fn benchmark_library(
     pool: &SqlitePool,
+    write_actor: &WriteActorHandle,
     lib: &Library,
     target: &LibraryTarget,
     existing_count: usize,
@@ -295,12 +301,12 @@ async fn benchmark_library(
     let start = Instant::now();
 
     let report = ScannerService::new(pool.clone())
+        .with_write_actor(write_actor.clone())
         .scan_library(lib, &target.root)
         .await?;
 
     let elapsed = start.elapsed();
 
-    // Compute throughput.
     let total_processed = report.files_found.max(1);
     let files_per_sec = total_processed as f64 / elapsed.as_secs_f64();
 
@@ -641,14 +647,18 @@ fn enrichment_event_bus(lib_name: &str) -> EventBus {
 /// Build an enrichment service backed only by the StubProvider — zero
 /// network cost, useful for measuring pipeline overhead.
 /// Registers a live-progress subscriber on the event bus.
-fn build_stub_enrichment_service(pool: &SqlitePool, lib_name: &str) -> EnrichmentService {
+fn build_stub_enrichment_service(
+    pool: &SqlitePool,
+    lib_name: &str,
+    wa: WriteActorHandle,
+) -> EnrichmentService {
     use mariner_core::metadata::Gateway;
     let stub = Arc::new(StubProvider::new());
     let gateway = Gateway::new()
         .with_match_providers(LibraryType::Movie, vec![stub.clone()])
         .with_match_providers(LibraryType::Tv, vec![stub.clone(), stub.clone()])
         .with_match_providers(LibraryType::Music, vec![stub.clone()]);
-    EnrichmentService::new(pool.clone(), gateway, enrichment_event_bus(lib_name))
+    EnrichmentService::new(pool.clone(), gateway, enrichment_event_bus(lib_name), wa)
 }
 
 /// Build an enrichment service with real providers from the config.
@@ -659,6 +669,7 @@ fn build_live_enrichment_service(
     pool: &SqlitePool,
     config: &Config,
     lib_name: &str,
+    wa: WriteActorHandle,
 ) -> EnrichmentService {
     use mariner_core::metadata::providers::{
         ItunesProvider, MusicBrainzProvider, NotFoundProvider, TmdbProvider, TvdbProvider,
@@ -736,7 +747,7 @@ fn build_live_enrichment_service(
         .with_match_providers(LibraryType::Tv, vec![tvdb, tmdb.clone()])
         .with_match_providers(LibraryType::Music, vec![musicbrainz, itunes]);
 
-    EnrichmentService::new(pool.clone(), gateway, enrichment_event_bus(lib_name))
+    EnrichmentService::new(pool.clone(), gateway, enrichment_event_bus(lib_name), wa)
 }
 
 // ---------------------------------------------------------------------------
@@ -753,7 +764,6 @@ async fn main() {
     eprintln!("  ╚══════════════════════════════════════════════════════════════╝");
     eprintln!();
 
-    // 1. Load config.
     let config_path = args.config_path.as_deref();
     eprintln!("  CFG   Config path: {:?}", config_path);
     let config = Config::load(config_path).unwrap_or_else(|e| {
@@ -765,14 +775,12 @@ async fn main() {
         config.database.path.display()
     );
 
-    // 2. Override DB path if flag given.
     let db_path = args
         .db_path
         .clone()
         .unwrap_or_else(|| config.database.path.clone());
     eprintln!("  CFG   Using DB path: {}", db_path.display());
 
-    // 3. Resolve library targets.
     let targets = resolve_libraries(&args, &config);
     if targets.is_empty() {
         eprintln!("  ERROR No library paths provided.");
@@ -795,7 +803,6 @@ async fn main() {
     }
     eprintln!();
 
-    // 4. Validate paths.
     eprintln!("  ── Validating library paths ──────────────────────────────────");
     if !validate_library_paths(&targets) {
         eprintln!();
@@ -804,20 +811,25 @@ async fn main() {
     }
     eprintln!();
 
-    // 5. Initialize database.
     eprintln!("  ── Initialising database ─────────────────────────────────────");
     let pool = init_pool(&db_path).await.unwrap_or_else(|e| {
         eprintln!("  ERROR Database init failed: {e}");
         std::process::exit(1);
     });
     eprintln!("  DB    Database ready at: {}", db_path.display());
+
+    // Create WriteActor for enrichment (same architecture as production).
+    let (write_actor, write_actor_handle) = WriteActor::new(&db_path).await.unwrap_or_else(|e| {
+        eprintln!("  ERROR WriteActor creation failed: {e}");
+        std::process::exit(1);
+    });
+    write_actor.spawn();
     eprintln!();
 
-    // 6. Ensure DB rows for each library, count existing items.
     eprintln!("  ── Ensuring library rows ─────────────────────────────────────");
     let mut library_map: Vec<(LibraryTarget, Library, usize)> = Vec::new();
     for target in &targets {
-        match ensure_library(&pool, target).await {
+        match ensure_library(&pool, &write_actor_handle, target).await {
             Ok(lib) => {
                 let count = count_media_items(&pool, lib.id.clone()).await.unwrap_or(0);
                 library_map.push((
@@ -837,7 +849,6 @@ async fn main() {
     }
     eprintln!();
 
-    // 7. Run benchmarks.
     eprintln!("  ── Running scans ─────────────────────────────────────────────");
     let mut summary = BenchSummary {
         db_path: db_path.clone(),
@@ -846,7 +857,7 @@ async fn main() {
 
     for (target, lib, existing_count) in &library_map {
         let start = Instant::now();
-        match benchmark_library(&pool, lib, target, *existing_count).await {
+        match benchmark_library(&pool, &write_actor_handle, lib, target, *existing_count).await {
             Ok(report) => {
                 summary.libraries.push((
                     target.name.clone(),
@@ -861,7 +872,6 @@ async fn main() {
         }
     }
 
-    // 8. Run enrichment if requested.
     if args.enrich {
         eprintln!();
         eprintln!("  ── Running metadata enrichment ────────────────────────────────");
@@ -884,9 +894,14 @@ async fn main() {
 
         for (target, lib, _) in &library_map {
             let enrichment_service = if args.live {
-                build_live_enrichment_service(&pool, &config, &target.name)
+                build_live_enrichment_service(
+                    &pool,
+                    &config,
+                    &target.name,
+                    write_actor_handle.clone(),
+                )
             } else {
-                build_stub_enrichment_service(&pool, &target.name)
+                build_stub_enrichment_service(&pool, &target.name, write_actor_handle.clone())
             };
             let start = Instant::now();
             let result = enrichment_service
@@ -931,10 +946,8 @@ async fn main() {
         }
     }
 
-    // 9. Grand summary.
     print_grand_summary(&summary);
 
-    // 10. Readability hints.
     eprintln!("  ── Post-scan info ───────────────────────────────────────────");
     eprintln!("  To query the DB directly:");
     eprintln!(
@@ -948,12 +961,10 @@ async fn main() {
     );
     eprintln!();
 
-    // 10. Re-run suggestions.
     eprintln!("  To re-run (incremental): same command — most files should be skipped.");
     eprintln!("  To force full re-scan: delete the DB file and re-run.");
     eprintln!();
 
-    // Done.
     eprintln!("  Done.");
 }
 
@@ -964,7 +975,7 @@ async fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mariner_core::test_support::test_pool;
+    use mariner_core::test_support::test_db;
     use std::fs;
     use tempfile::TempDir;
 
@@ -975,7 +986,9 @@ mod tests {
 
     #[tokio::test]
     async fn bench_scan_library_inserts_files() {
-        let pool = test_pool().await;
+        let db = test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
         let dir = TempDir::new().expect("temp dir");
 
         // Create a few test media files.
@@ -984,10 +997,11 @@ mod tests {
         create_test_file(dir.path(), "README.txt", b"not a media file");
 
         let lib =
-            mariner_core::test_support::seed_library(&pool, "Bench Test", LibraryType::Movie, "")
+            mariner_core::test_support::seed_library(&handle, "Bench Test", LibraryType::Movie, "")
                 .await;
 
         let report = ScannerService::new(pool.clone())
+            .with_write_actor(handle.clone())
             .scan_library(&lib, dir.path())
             .await
             .expect("scan should succeed");
@@ -1000,13 +1014,15 @@ mod tests {
 
     #[tokio::test]
     async fn bench_scan_incremental_skips_unchanged_files() {
-        let pool = test_pool().await;
+        let db = test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
         let dir = TempDir::new().expect("temp dir");
 
         create_test_file(dir.path(), "movie.mp4", &[0u8; 100]);
 
         let lib = mariner_core::test_support::seed_library(
-            &pool,
+            &handle,
             "Incremental Test",
             LibraryType::Movie,
             "",
@@ -1015,6 +1031,7 @@ mod tests {
 
         // First scan — all files should be inserted.
         let report1 = ScannerService::new(pool.clone())
+            .with_write_actor(handle.clone())
             .scan_library(&lib, dir.path())
             .await
             .expect("first scan");
@@ -1022,6 +1039,7 @@ mod tests {
 
         // Second scan — file unchanged, should be skipped.
         let report2 = ScannerService::new(pool.clone())
+            .with_write_actor(handle.clone())
             .scan_library(&lib, dir.path())
             .await
             .expect("second scan");
@@ -1031,13 +1049,17 @@ mod tests {
 
     #[tokio::test]
     async fn bench_scan_empty_library_succeeds() {
-        let pool = test_pool().await;
+        let db = test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
         let dir = TempDir::new().expect("temp dir");
 
         let lib =
-            mariner_core::test_support::seed_library(&pool, "Empty", LibraryType::Movie, "").await;
+            mariner_core::test_support::seed_library(&handle, "Empty", LibraryType::Movie, "")
+                .await;
 
         let report = ScannerService::new(pool.clone())
+            .with_write_actor(handle.clone())
             .scan_library(&lib, dir.path())
             .await
             .expect("empty scan should succeed");

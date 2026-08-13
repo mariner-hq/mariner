@@ -1,4 +1,4 @@
-/// An admin-defined webhook destination (MAR-048).
+/// An admin-defined webhook destination.
 ///
 /// `event_types` holds the raw JSON array text from the database — callers
 /// parse it via [`Self::parsed_event_types`]. The raw text is stored so the

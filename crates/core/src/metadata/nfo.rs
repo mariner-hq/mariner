@@ -9,21 +9,20 @@
 //!
 //! * This is **not** a [`MetadataProvider`] implementation — the provider
 //!   trait's search/fetch-by-id shape does not fit the "read the file that's
-//!   already sitting there" use case (see MAR-010 task description).
+//!   already sitting there" use case.
 //! * Only the **movie** NFO schema (`<movie>` root element) is supported
-//!   in this task. TV-episode NFO (`<episodedetails>`) support is deferred
-//!   to a follow-up — when adding it, do not silently merge shapes.
+//!   here. TV-episode NFO (`<episodedetails>`) support is deferred to a
+//!   follow-up — when adding it, do not silently merge shapes.
 //! * Export is deliberately a standalone function callable on demand.
-//!   It is **not** wired into the scanner or any automatic trigger
-//!   (per ADR-011 — export writes files into the user's media library,
-//!   which is a human-in-the-loop action).
+//!   It is **not** wired into the scanner or any automatic trigger — export
+//!   writes files into the user's media library, which is a
+//!   human-in-the-loop action.
 //! * [`export`] requires the caller to supply the target path. The helper
 //!   [`nfo_path_for`] derives the deterministic path (`same_dir/same_stem.nfo`)
 //!   from a media item's path — use it rather than constructing paths manually
 //!   or, worse, trusting any path found inside parsed NFO content.
 //! * [`import`] uses synchronous `std::fs::read_to_string`. Callers in an async
-//!   context (e.g. HTTP handlers) must wrap it in `tokio::task::spawn_blocking`
-//!   per ADR-016.
+//!   context (e.g. HTTP handlers) must wrap it in `tokio::task::spawn_blocking`.
 
 use std::fs;
 use std::path::Path;

@@ -1,11 +1,9 @@
 use super::model::{Library, LibraryType, NewLibrary, ScanStatus};
 use crate::domain::LibraryId;
 use crate::models::error::ModelError;
+use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand, WritePriority};
 use sqlx::SqlitePool;
-
-// ---------------------------------------------------------------------------
-// Library repository functions
-// ---------------------------------------------------------------------------
+use tokio::sync::oneshot;
 
 /// Return the current Unix time in seconds, or a `DatabaseError` if the system
 /// clock is before the Unix epoch (practically impossible on modern hardware).
@@ -13,39 +11,66 @@ fn now_or_err() -> Result<i64, ModelError> {
     crate::util::now_secs()
 }
 
-/// Map an insert error: a UNIQUE violation on `libraries.name` becomes the
+/// Map a write error: a UNIQUE violation on `libraries.name` becomes the
 /// typed `DuplicateLibrary` error (→ 409); everything else stays a generic
 /// database error (→ 500).
-fn map_insert_error(e: sqlx::Error, name: &str) -> ModelError {
-    let msg = e.to_string();
-    if msg.contains("UNIQUE constraint failed: libraries.name") {
+fn map_write_error(e: crate::write_actor::WriteError, name: &str) -> ModelError {
+    if e.is_unique_violation() {
         ModelError::DuplicateLibrary(name.to_owned())
     } else {
-        ModelError::DatabaseError(msg)
+        ModelError::DatabaseError(e.to_string())
     }
 }
 
 /// Insert a new library and return the full row with its generated id.
-pub async fn insert(pool: &SqlitePool, new: &NewLibrary) -> Result<Library, ModelError> {
-    let now = new.created_at;
-    let type_str = new.r#type.as_str();
+pub async fn insert(
+    write_actor: &WriteActorHandle,
+    new: &NewLibrary,
+) -> Result<Library, ModelError> {
     let id = LibraryId::new();
+    let type_str = new.r#type.as_str();
 
-    sqlx::query_as::<_, Library>(
-        "INSERT INTO libraries (id, name, type, path, trickplay_enabled, created_at, updated_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) \
-             RETURNING id, name, type, path, trickplay_enabled, last_scan_at, scan_status, created_at, updated_at",
-    )
-    .bind(id)
-    .bind(&new.name)
-    .bind(type_str)
-    .bind(&new.path)
-    .bind(new.trickplay_enabled)
-    .bind(now)
-    .bind(now)
-    .fetch_one(pool)
-    .await
-    .map_err(|e| map_insert_error(e, &new.name))
+    let (tx, rx) = oneshot::channel();
+    write_actor
+        .send_high(WriteCommand::GenericInsert {
+            table: TableName::Libraries,
+            columns: vec![
+                "id",
+                "name",
+                "type",
+                "path",
+                "trickplay_enabled",
+                "created_at",
+                "updated_at",
+            ],
+            values: vec![
+                SqlValue::text(id.to_string()),
+                SqlValue::text(&new.name),
+                SqlValue::text(type_str),
+                SqlValue::text(&new.path),
+                SqlValue::integer(if new.trickplay_enabled { 1 } else { 0 }),
+                SqlValue::integer(new.created_at),
+                SqlValue::integer(new.updated_at),
+            ],
+            reply: tx,
+        })
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+
+    match rx.await {
+        Ok(Ok(_)) => Ok(Library {
+            id,
+            name: new.name.clone(),
+            r#type: new.r#type,
+            path: new.path.clone(),
+            trickplay_enabled: new.trickplay_enabled,
+            last_scan_at: None,
+            scan_status: ScanStatus::Idle,
+            created_at: new.created_at,
+            updated_at: new.updated_at,
+        }),
+        Ok(Err(e)) => Err(map_write_error(e, &new.name)),
+        Err(_) => Err(ModelError::DatabaseError("write actor stopped".to_string())),
+    }
 }
 
 /// Find a library by its id.
@@ -81,8 +106,8 @@ pub async fn find_by_name(pool: &SqlitePool, name: &str) -> Result<Library, Mode
 /// Find a library by its root path.
 ///
 /// Returns `Ok(None)` when no library has the given path — used by the
-/// startup config import (MAR-101) to avoid creating duplicate rows across
-/// boots, where absence is a normal case, not an error.
+/// startup config import to avoid creating duplicate rows across boots,
+/// where absence is a normal case, not an error.
 pub async fn find_by_path(pool: &SqlitePool, path: &str) -> Result<Option<Library>, ModelError> {
     sqlx::query_as::<_, Library>(
         "SELECT id, name, type, path, trickplay_enabled, last_scan_at, scan_status, created_at, updated_at \
@@ -119,44 +144,76 @@ pub struct UpdateLibrary {
 /// updated row.
 ///
 /// Returns `ModelError::LibraryNotFound` if no library with the given id exists.
-pub async fn update(pool: &SqlitePool, params: &UpdateLibrary) -> Result<Library, ModelError> {
+pub async fn update(
+    pool: &SqlitePool,
+    write_actor: &WriteActorHandle,
+    params: &UpdateLibrary,
+) -> Result<Library, ModelError> {
     let now = now_or_err()?;
     let type_str = params.r#type.as_str();
 
-    let rows_affected = sqlx::query(
-        "UPDATE libraries SET name = ?1, type = ?2, path = COALESCE(?3, path), updated_at = ?4 \
-         WHERE id = ?5",
-    )
-    .bind(&params.name)
-    .bind(type_str)
-    .bind(params.path.as_deref())
-    .bind(now)
-    .bind(params.id.clone())
-    .execute(pool)
-    .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))?
-    .rows_affected();
+    let rows = match &params.path {
+        Some(path) => {
+            write_actor
+                .update(
+                    WritePriority::High,
+                    TableName::Libraries,
+                    vec!["name", "type", "path", "updated_at"],
+                    vec![
+                        SqlValue::text(&params.name),
+                        SqlValue::text(type_str),
+                        SqlValue::text(path),
+                        SqlValue::integer(now),
+                    ],
+                    vec!["id"],
+                    vec![SqlValue::text(params.id.to_string())],
+                )
+                .await
+        }
+        None => {
+            write_actor
+                .update(
+                    WritePriority::High,
+                    TableName::Libraries,
+                    vec!["name", "type", "updated_at"],
+                    vec![
+                        SqlValue::text(&params.name),
+                        SqlValue::text(type_str),
+                        SqlValue::integer(now),
+                    ],
+                    vec!["id"],
+                    vec![SqlValue::text(params.id.to_string())],
+                )
+                .await
+        }
+    }
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
 
-    if rows_affected == 0 {
+    if rows == 0 {
         return Err(ModelError::LibraryNotFound(params.id.to_string()));
     }
 
     find_by_id(pool, params.id.clone()).await
 }
 
-/// Set the live scan status (`idle`/`scanning`) for a library (MAR-101).
+/// Set the live scan status (`idle`/`scanning`) for a library.
 ///
 /// Written by the scan orchestrator at pipeline start/end so the status
-/// survives SSE reconnects (the SSE stream is live-only, MAR-048).
+/// survives SSE reconnects (the SSE stream is live-only).
 pub async fn set_scan_status(
-    pool: &SqlitePool,
+    write_actor: &WriteActorHandle,
     id: LibraryId,
     status: ScanStatus,
 ) -> Result<(), ModelError> {
-    sqlx::query("UPDATE libraries SET scan_status = ?1 WHERE id = ?2")
-        .bind(status.as_str())
-        .bind(id)
-        .execute(pool)
+    write_actor
+        .update(
+            WritePriority::Low,
+            TableName::Libraries,
+            vec!["scan_status"],
+            vec![SqlValue::text(status.as_str())],
+            vec!["id"],
+            vec![SqlValue::text(id.to_string())],
+        )
         .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
     Ok(())
@@ -164,24 +221,30 @@ pub async fn set_scan_status(
 
 /// Record a completed scan: set `last_scan_at` and return status to `idle`.
 pub async fn record_scan_completed(
-    pool: &SqlitePool,
+    write_actor: &WriteActorHandle,
     id: LibraryId,
     now: i64,
 ) -> Result<(), ModelError> {
-    sqlx::query(
-        "UPDATE libraries SET last_scan_at = ?1, scan_status = 'idle', updated_at = ?1 \
-         WHERE id = ?2",
-    )
-    .bind(now)
-    .bind(id)
-    .execute(pool)
-    .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    write_actor
+        .update(
+            WritePriority::Low,
+            TableName::Libraries,
+            vec!["last_scan_at", "scan_status", "updated_at"],
+            vec![
+                SqlValue::integer(now),
+                SqlValue::text("idle"),
+                SqlValue::integer(now),
+            ],
+            vec!["id"],
+            vec![SqlValue::text(id.to_string())],
+        )
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
     Ok(())
 }
 
 /// Delete a library and every database row that references it or its media
-/// items, in FK order, inside one transaction (MAR-101).
+/// items, in FK order, inside one transaction.
 ///
 /// Order matters — most item-scoped FKs are `ON DELETE RESTRICT`, with the
 /// documented CASCADE exceptions handling the rest:
@@ -196,36 +259,19 @@ pub async fn record_scan_completed(
 ///
 /// Artists, albums, genres and people are deliberately NOT deleted: they are
 /// name-keyed shared resources that may span libraries.
-pub async fn delete_cascade(pool: &SqlitePool, id: LibraryId) -> Result<(), ModelError> {
-    let mut tx = pool
-        .begin()
-        .await
+pub async fn delete_cascade(
+    write_actor: &WriteActorHandle,
+    id: LibraryId,
+) -> Result<(), ModelError> {
+    let (tx, rx) = oneshot::channel();
+    write_actor
+        .send_high(WriteCommand::DeleteLibrary {
+            library_id: id,
+            reply: tx,
+        })
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
-
-    let statements = [
-        "DELETE FROM share_tokens WHERE library_id = ?1 \
-             OR item_id IN (SELECT id FROM media_items WHERE library_id = ?1)",
-        "DELETE FROM metadata_overrides \
-             WHERE media_item_id IN (SELECT id FROM media_items WHERE library_id = ?1)",
-        "DELETE FROM media_metadata \
-             WHERE media_item_id IN (SELECT id FROM media_items WHERE library_id = ?1)",
-        "DELETE FROM media_items WHERE library_id = ?1",
-        "DELETE FROM tv_seasons \
-             WHERE show_id IN (SELECT id FROM tv_shows WHERE library_id = ?1)",
-        "DELETE FROM tv_shows WHERE library_id = ?1",
-        "DELETE FROM libraries WHERE id = ?1",
-    ];
-
-    for statement in statements {
-        sqlx::query(statement)
-            .bind(id.clone())
-            .execute(&mut *tx)
-            .await
-            .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
-    }
-
-    tx.commit()
-        .await
+    rx.await
+        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
     Ok(())
 }

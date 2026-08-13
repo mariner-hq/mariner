@@ -1,4 +1,4 @@
-//! Subtitle discovery, extraction, and WebVTT conversion (MAR-030).
+//! Subtitle discovery, extraction, and WebVTT conversion.
 //!
 //! Spawns `ffprobe` to enumerate embedded subtitle streams (with forced /
 //! default disposition flags) and `ffmpeg` to extract embedded tracks to
@@ -10,9 +10,9 @@
 //!
 //! # Host dependency
 //!
-//! `ffprobe` and `ffmpeg` are required host dependencies (MAR-021 / MAR-028
-//! already made them so). Both binaries are resolved from `PATH` by default;
-//! the executable paths are injectable for tests.
+//! `ffprobe` and `ffmpeg` are required host dependencies. Both binaries are
+//! resolved from `PATH` by default; the executable paths are injectable for
+//! tests.
 //!
 //! # Command safety
 //!
@@ -23,8 +23,8 @@
 //!
 //! # Runtime safety
 //!
-//! `tokio::process::Command` is async — ADR-016 compliant when called from
-//! async contexts (no blocking of executor threads).
+//! `tokio::process::Command` is async, so it never blocks executor threads
+//! when called from async contexts.
 
 use std::path::Path;
 
@@ -243,7 +243,7 @@ pub enum SubtitleFormat {
     /// SubRip — extracted natively, converted to VTT on demand.
     Srt,
     /// Advanced SubStation Alpha — extracted natively, converted to VTT on
-    /// demand (styling is lossy — see the MAR-030 design decision).
+    /// demand (styling is lossy).
     Ass,
     /// WebVTT — extracted natively, served as-is (no conversion).
     Vtt,
@@ -316,7 +316,7 @@ pub fn native_extension(format: SubtitleFormat) -> Option<&'static str> {
 }
 
 // ---------------------------------------------------------------------------
-// Sidecar filename matching (best-effort, per MAR-030 design decision)
+// Sidecar filename matching (best-effort)
 // ---------------------------------------------------------------------------
 
 /// Match a sidecar's file stem against the media file's stem.
@@ -329,7 +329,7 @@ pub fn native_extension(format: SubtitleFormat) -> Option<&'static str> {
 /// The language segment is matched against common ISO 639-1 (two-letter) and
 /// ISO 639-2/3 (three-letter) codes, case-insensitively. An unrecognized
 /// suffix is **not** an error — the sidecar still matches, but with a
-/// `None` language (never guessed at, per the MAR-030 design decision).
+/// `None` language (never guessed at).
 /// Anything that does not structurally match the media stem returns `None`
 /// (no match — the file is not a sidecar for this media item).
 ///
@@ -552,7 +552,7 @@ impl SubtitleRunner for StubSubtitleRunner {
 /// A [`SubtitleRunner`] that records per-operation call counts and serves
 /// canned embedded streams — the "recording runner" pattern from the
 /// transcode service tests, shared across the core and api test suites via
-/// the `test-utils` feature (ADR-018).
+/// the `test-utils` feature.
 ///
 /// - `discover_embedded` returns the configured canned streams and counts
 ///   calls (an optional delay widens the race window for the concurrent-
@@ -826,7 +826,7 @@ mod tests {
     #[test]
     fn sidecar_unrecognized_suffix_matches_with_unknown_language() {
         // Unknown suffix — still a structural match, language stored as null
-        // rather than guessed (the MAR-030 design decision).
+        // rather than guessed.
         assert_eq!(
             match_sidecar_stem("Movie", "Movie.xyz"),
             Some((None, false))
@@ -880,10 +880,9 @@ mod tests {
     // ── Real-binary integration (ffprobe/ffmpeg on PATH) ─────────────────
     //
     // These tests exercise the actual subprocess commands against real
-    // binaries. ffprobe (MAR-021) and ffmpeg (MAR-028) are required host
-    // dependencies, so they are present in production; when a binary is
-    // absent (e.g. bare CI) the tests pass without asserting rather than
-    // fail spuriously.
+    // binaries. ffprobe and ffmpeg are required host dependencies, so they
+    // are present in production; when a binary is absent (e.g. bare CI) the
+    // tests pass without asserting rather than fail spuriously.
 
     async fn ffmpeg_available() -> bool {
         tokio::process::Command::new(FFMPEG)
@@ -1049,7 +1048,7 @@ mod tests {
         }
         let tmp = tempfile::tempdir().expect("tempdir");
         // An ASS source with styling tags — content correctness is what is
-        // asserted, not styling fidelity (the documented MAR-030 limitation).
+        // asserted, not styling fidelity (a documented limitation).
         let ass = tmp.path().join("in.ass");
         std::fs::write(
             &ass,

@@ -1,9 +1,9 @@
-//! Streaming service — direct-play file serving metadata (MAR-027).
+//! Streaming service — direct-play file serving metadata.
 //!
-//! One business capability (ADR-027): resolve the metadata needed to serve
-//! a media file over HTTP — item lookup, missing-file guard, content-type
-//! resolution, and Range-header parsing. File I/O and HTTP response
-//! construction stay in the API handler.
+//! One business capability: resolve the metadata needed to serve a media file
+//! over HTTP — item lookup, missing-file guard, content-type resolution, and
+//! Range-header parsing. File I/O and HTTP response construction stay in the
+//! API handler.
 //!
 //! # Content-type resolution order
 //!
@@ -86,7 +86,7 @@ impl From<ModelError> for StreamError {
 // StreamService
 // ---------------------------------------------------------------------------
 
-/// Direct-play streaming capability (ADR-027).
+/// Direct-play streaming capability.
 ///
 /// Resolves item metadata from the database, maps container/extension to MIME
 /// types, and parses HTTP Range headers. File I/O stays in the API handler so
@@ -111,9 +111,9 @@ impl StreamService {
     /// Fetch the probed technical-info summary for an item, or `None` if the
     /// item has not been probed yet.
     ///
-    /// Exposed here so the API crate's transcode decision layer (MAR-028)
-    /// reaches the repository through a service, per ADR-023 — the repo
-    /// module is crate-internal in production builds.
+    /// Exposed here so the API crate's transcode decision layer reaches the
+    /// repository through a service — the repo module is crate-internal in
+    /// production builds.
     pub async fn technical_info(
         &self,
         item_id: ItemId,
@@ -126,7 +126,7 @@ impl StreamService {
     /// Returns an error if the item is not found, is marked missing, or if
     /// a database error occurs. The returned [`StreamMetadata`] is used by
     /// the handler to open the file and construct the HTTP response.
-    /// `restriction` (MAR-034) reports restricted items as not found.
+    /// `restriction` reports restricted items as not found.
     pub async fn resolve_metadata(
         &self,
         item_id: ItemId,
@@ -164,7 +164,7 @@ impl StreamService {
     /// not the stale DB value. For a zero-byte file, any range request is
     /// automatically unsatisfiable.
     ///
-    /// This is a pure function — no I/O, no allocations beyond string trimming.
+    /// This is a pure function — no I/O or database access.
     pub fn parse_range(header: Option<&str>, file_size: u64) -> ParseRangeResult {
         let header = match header {
             Some(h) => h.trim(),
@@ -371,8 +371,9 @@ mod tests {
 
     #[tokio::test]
     async fn resolve_metadata_returns_metadata_for_valid_item() {
-        let pool = test_support::test_pool().await;
-        let item = seed_movie_item(&pool, "/media/movies/test.mp4", 1024).await;
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let item = seed_movie_item(&db.handle, "/media/movies/test.mp4", 1024).await;
 
         let service = StreamService::new(pool);
         let meta = service
@@ -403,15 +404,14 @@ mod tests {
 
     #[tokio::test]
     async fn resolve_metadata_rejects_missing_since() {
-        let pool = test_support::test_pool().await;
-        let item = seed_movie_item(&pool, "/media/movies/gone.mp4", 512).await;
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let item = seed_movie_item(&db.handle, "/media/movies/gone.mp4", 512).await;
 
         // Manually mark the item as missing.
-        sqlx::query("UPDATE media_items SET missing_since = 1 WHERE id = ?1")
-            .bind(item.id.clone())
-            .execute(&pool)
+        crate::models::media_item::mark_missing(&db.pool, &db.handle, item.id.clone(), 1)
             .await
-            .expect("update missing_since");
+            .expect("mark missing");
 
         let service = StreamService::new(pool);
         let err = service
@@ -658,12 +658,16 @@ mod tests {
     // Helpers
     // ------------------------------------------------------------------
 
-    async fn seed_movie_item(pool: &sqlx::SqlitePool, path: &str, size: i64) -> MediaItem {
+    async fn seed_movie_item(
+        handle: &crate::write_actor::WriteActorHandle,
+        path: &str,
+        size: i64,
+    ) -> MediaItem {
         use std::sync::atomic::{AtomicU64, Ordering};
         static LIB_COUNTER: AtomicU64 = AtomicU64::new(0);
 
         let lib = test_support::seed_library(
-            pool,
+            handle,
             &format!("test-lib-{}", LIB_COUNTER.fetch_add(1, Ordering::SeqCst)),
             LibraryType::Movie,
             "",
@@ -680,13 +684,20 @@ mod tests {
             .build()
             .expect("build NewMediaItem");
 
-        media_item::insert(pool, &item).await.expect("insert item")
+        media_item::insert(handle, &item)
+            .await
+            .expect("insert item")
     }
 
-    async fn seed_metadata(pool: &sqlx::SqlitePool, item_id: ItemId, content_rating: Option<&str>) {
+    async fn seed_metadata(
+        handle: &crate::write_actor::WriteActorHandle,
+        _pool: &sqlx::SqlitePool,
+        item_id: ItemId,
+        content_rating: Option<&str>,
+    ) {
         let t = test_support::now_secs();
-        crate::models::media_metadata::insert(
-            pool,
+        test_support::insert_media_metadata(
+            handle,
             &crate::models::NewMediaMetadata::builder()
                 .media_item_id(item_id)
                 .title("Movie".to_owned())
@@ -701,18 +712,19 @@ mod tests {
     }
 
     // ------------------------------------------------------------------
-    // Parental controls (MAR-034)
+    // Parental controls
     // ------------------------------------------------------------------
 
     #[tokio::test]
     async fn resolve_metadata_rejects_restricted_items() {
-        let pool = test_support::test_pool().await;
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
         let service = StreamService::new(pool.clone());
 
-        let allowed = seed_movie_item(&pool, "/movies/kid.mkv", 1000).await;
-        seed_metadata(&pool, allowed.id.clone(), Some("G")).await;
-        let restricted = seed_movie_item(&pool, "/movies/scary.mkv", 1000).await;
-        seed_metadata(&pool, restricted.id.clone(), Some("R")).await;
+        let allowed = seed_movie_item(&db.handle, "/movies/kid.mkv", 1000).await;
+        seed_metadata(&db.handle, &pool, allowed.id.clone(), Some("G")).await;
+        let restricted = seed_movie_item(&db.handle, "/movies/scary.mkv", 1000).await;
+        seed_metadata(&db.handle, &pool, restricted.id.clone(), Some("R")).await;
 
         let restriction = crate::parental::ContentRestriction::from_max_rating("PG-13");
 
@@ -737,15 +749,15 @@ mod tests {
     }
 
     // ------------------------------------------------------------------
-    // technical_info (MAR-040 — the ADR-023 accessor used by the API
-    // crate's transcode decision layer)
+    // technical_info (the API crate's transcode decision layer accessor)
     // ------------------------------------------------------------------
 
     #[tokio::test]
     async fn technical_info_returns_none_for_unprobed_item() {
-        let pool = test_support::test_pool().await;
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
         let service = StreamService::new(pool.clone());
-        let item = seed_movie_item(&pool, "/media/movies/unprobed.mkv", 1024).await;
+        let item = seed_movie_item(&db.handle, "/media/movies/unprobed.mkv", 1024).await;
 
         let info = service
             .technical_info(item.id)
@@ -758,9 +770,10 @@ mod tests {
     async fn technical_info_returns_stored_probe_summary() {
         use crate::probe::{ProbedAudioTrack, ProbedTechnicalInfo};
 
-        let pool = test_support::test_pool().await;
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
         let service = StreamService::new(pool.clone());
-        let item = seed_movie_item(&pool, "/media/movies/probed.mkv", 1024).await;
+        let item = seed_movie_item(&db.handle, "/media/movies/probed.mkv", 1024).await;
 
         let probed = ProbedTechnicalInfo {
             container: Some("matroska,webm".to_string()),
@@ -777,9 +790,14 @@ mod tests {
             }],
             subtitle_tracks: vec![],
         };
-        crate::models::technical_info::store_probe_result(&pool, item.id.clone(), &probed)
-            .await
-            .expect("store probe result");
+        crate::models::technical_info::store_probe_result(
+            &pool,
+            &db.handle,
+            item.id.clone(),
+            &probed,
+        )
+        .await
+        .expect("store probe result");
 
         let info = service
             .technical_info(item.id)

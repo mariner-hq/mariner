@@ -1,4 +1,4 @@
-//! Enrichment endpoints (MAR-024) — trigger metadata enrichment for a single
+//! Enrichment endpoints — trigger metadata enrichment for a single
 //! item.
 //!
 //! The bulk library-wide variant is deferred: it is a long-running operation

@@ -2,8 +2,8 @@
 //!
 //! Walks the library root, filtering by extension and collecting
 //! `ScannedFile` metadata into an in-memory buffer. No database I/O
-//! happens here. Per ADR-023 this module is not part of the scanner's
-//! public API — `ScannerService` is the only entry point.
+//! happens here. This module is not part of the scanner's public API —
+//! `ScannerService` is the only entry point.
 
 use crate::models::LibraryType;
 use crate::scanner::service::{ScanIssue, ScanReport};
@@ -74,7 +74,7 @@ pub(crate) struct WalkDirectoryParams<'a> {
     pub(crate) scanned_files: &'a mut Vec<ScannedFile>,
     pub(crate) seen: &'a mut HashSet<String>,
     pub(crate) report: &'a mut ScanReport,
-    /// Invoked after every file with a matching extension is found (MAR-101).
+    /// Invoked after every file with a matching extension is found.
     /// The scanner uses it to publish walk progress; throttling is the
     /// caller's job. `None` when no progress reporting is wanted.
     pub(crate) on_file_found: Option<Box<dyn FnMut() + Send>>,
@@ -198,8 +198,8 @@ async fn handle_entry(params: &mut HandleEntryParams<'_>) {
     // DirEntry::file_type() does not follow symlinks, so a symlink to a
     // directory reports is_symlink() == true with is_dir() == false.
     // Resolve via tokio::fs::metadata (async, follows symlinks) to stay
-    // ADR-016 compliant — sync Path::is_dir()/is_file() can block on
-    // network filesystems.
+    // async — sync Path::is_dir()/is_file() can block on network
+    // filesystems.
     let is_dir = if file_type.is_dir() {
         true
     } else if file_type.is_symlink() {

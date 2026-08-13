@@ -1,11 +1,11 @@
-//! Runtime external-dependency checks (MAR-040).
+//! Runtime external-dependency checks.
 //!
 //! The single-binary distribution does **not** vendor ffmpeg/ffprobe: a GPL
 //! ffmpeg build would be incompatible with Mariner's MIT/Apache-2.0 dual
-//! license (ADR-007, MAR-042), and maintaining a custom LGPL-only build is a
-//! real ongoing cost. They are instead a *required separate install* resolved
-//! from `PATH` at runtime — the deliberate split vs the Docker image
-//! (MAR-039), which bundles them. See `docs/deployment.md`.
+//! license, and maintaining a custom LGPL-only build is a real ongoing cost.
+//! They are instead a *required separate install* resolved from `PATH` at
+//! runtime — the deliberate split vs the Docker image, which bundles them.
+//! See `docs/deployment.md`.
 //!
 //! [`check_external_tools`] runs once at startup so a machine missing ffmpeg
 //! fails with a single plain-language message instead of panicking later or
@@ -21,8 +21,8 @@ use thiserror::Error;
 ///
 /// | Tool | Used by |
 /// |---|---|
-/// | `ffmpeg` | software transcoding (MAR-028/029), subtitle extraction + WebVTT conversion (MAR-030), HLS segmentation (MAR-031), trickplay sprite generation (MAR-044) |
-/// | `ffprobe` | technical probing (MAR-021), embedded-subtitle discovery (MAR-030) |
+/// | `ffmpeg` | software transcoding, subtitle extraction + WebVTT conversion, HLS segmentation, trickplay sprite generation |
+/// | `ffprobe` | technical probing, embedded-subtitle discovery |
 pub const REQUIRED_EXTERNAL_TOOLS: &[&str] = &["ffmpeg", "ffprobe"];
 
 /// One or more required external tools are missing from `PATH`.

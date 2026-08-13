@@ -1,4 +1,4 @@
-//! Trickplay thumbnail sprite generation via ffmpeg (MAR-044).
+//! Trickplay thumbnail sprite generation via ffmpeg.
 //!
 //! Takes a video file, samples frames at a fixed interval, and composites
 //! them into a single JPEG sprite sheet using ffmpeg's `tile` filter. The
@@ -7,9 +7,8 @@
 //!
 //! # Host dependency
 //!
-//! `ffmpeg` is a required host dependency (already so: MAR-028/030/031).
-//! The binary is resolved from `PATH` by default; the executable path is
-//! injectable for tests.
+//! `ffmpeg` is a required host dependency. The binary is resolved from
+//! `PATH` by default; the executable path is injectable for tests.
 //!
 //! # Command safety
 //!
@@ -19,8 +18,8 @@
 //!
 //! # Runtime safety
 //!
-//! `tokio::process::Command` is async — ADR-016 compliant when called from
-//! async contexts.
+//! `tokio::process::Command` is async, so it never blocks executor threads
+//! when called from async contexts.
 
 use std::path::Path;
 

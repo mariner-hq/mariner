@@ -1,4 +1,4 @@
-//! Technical media probing via `ffprobe` (MAR-021).
+//! Technical media probing via `ffprobe`.
 //!
 //! Probes a media file on disk and parses ffprobe's JSON output into the
 //! schema-shaped [`ProbedTechnicalInfo`] struct consumed by the
@@ -7,21 +7,20 @@
 //!
 //! # Host dependency
 //!
-//! `ffprobe` becomes a required host dependency starting at this task (see
-//! the MAR-021 design decision). The binary is resolved from `PATH` by
-//! default; the executable path is injectable for tests.
+//! `ffprobe` is a required host dependency. The binary is resolved from
+//! `PATH` by default; the executable path is injectable for tests.
 //!
 //! # Command safety
 //!
 //! The probe uses `tokio::process::Command` with explicit argument vectors —
 //! no shell, no string interpolation, the file path is passed as a single
 //! argument. This is the same command-construction rule the ffmpeg
-//! transcoding pipeline (MAR-028) commits to.
+//! transcoding pipeline commits to.
 //!
 //! # Runtime safety
 //!
-//! `tokio::process::Command` is async — this is ADR-016 compliant when called
-//! from async contexts (no blocking of executor threads).
+//! `tokio::process::Command` is async, so it never blocks executor threads
+//! when called from async contexts.
 
 use std::path::Path;
 

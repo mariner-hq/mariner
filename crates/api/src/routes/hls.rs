@@ -1,4 +1,4 @@
-//! HLS adaptive-bitrate streaming endpoints (MAR-031).
+//! HLS adaptive-bitrate streaming endpoints.
 //!
 //! Two endpoints:
 //! - `GET /api/v1/items/:id/hls` — initiate an HLS session, returns the
@@ -38,10 +38,6 @@ pub fn router() -> Router<crate::AppState> {
         )
 }
 
-// ---------------------------------------------------------------------------
-// DTOs
-// ---------------------------------------------------------------------------
-
 /// Response body for a newly-created HLS session.
 #[derive(Debug, Serialize, ToSchema)]
 pub(crate) struct HlsSessionResponse {
@@ -59,10 +55,6 @@ impl HlsSessionResponse {
         }
     }
 }
-
-// ---------------------------------------------------------------------------
-// Handlers
-// ---------------------------------------------------------------------------
 
 /// Start an HLS adaptive-bitrate transcoding session for a media item.
 ///
@@ -94,8 +86,8 @@ async fn start_hls_session(
 ) -> Result<Response, ApiError> {
     let item_id = ItemId::parse_str(&id)?;
 
-    // Resolve item metadata (validates item exists, file present, and — for
-    // restricted sessions — the item is viewable, MAR-034).
+    // Resolve item metadata (validates the item exists, the file is present,
+    // and — for restricted sessions — the item is viewable).
     let restriction = ContentRestriction::for_session(
         auth.is_admin(),
         auth.user.max_content_rating.as_deref(),
@@ -105,7 +97,6 @@ async fn start_hls_session(
         .resolve_metadata(item_id.clone(), restriction.as_ref())
         .await?;
 
-    // Create playback session + publish event.
     let _session = playback
         .start_session(
             auth.id(),
@@ -123,7 +114,6 @@ async fn start_hls_session(
         })
         .await;
 
-    // Start HLS transcode session.
     let file_path = std::path::Path::new(&meta.file_path);
     let info = hls
         .start_session(&stream.pool(), item_id, file_path, restriction.as_ref())
@@ -222,10 +212,6 @@ async fn serve_hls_file(
     }
 }
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
 /// Resolve an MIME type for an HLS file path.
 fn mime_for_path(path: &str) -> &'static str {
     if path.ends_with(".m3u8") {
@@ -249,14 +235,12 @@ fn normalize_hls_path(session_dir: &std::path::Path, file_path: &str) -> Result<
     // Strip leading '/' if present (axum's wildcard captures it).
     let relative = file_path.strip_prefix('/').unwrap_or(file_path);
 
-    // Reject paths that try to escape with `..`.
     if relative.contains("..") {
         return Err(ApiError::BadRequest("invalid HLS file path".into()));
     }
 
     let resolved = session_dir.join(relative);
 
-    // Canonicalize if possible, otherwise check starts_with.
     match resolved.canonicalize() {
         Ok(canon) => {
             let canon_session = session_dir
@@ -278,10 +262,6 @@ fn normalize_hls_path(session_dir: &std::path::Path, file_path: &str) -> Result<
         }
     }
 }
-
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
 
 #[cfg(test)]
 mod tests {

@@ -1,8 +1,8 @@
-//! Collection endpoints (MAR-016) — CRUD for user-owned collections plus
-//! item membership management.
+//! Collection endpoints — CRUD for user-owned collections plus item
+//! membership management.
 //!
-//! All collections attach to the single default owner (MAR-025) until
-//! MAR-033/034 introduce real accounts; the service resolves ownership.
+//! Collections attach to the single default owner; the service resolves
+//! ownership.
 
 use crate::error::ApiError;
 use crate::middleware::AuthUser;
@@ -51,10 +51,6 @@ pub struct ReorderRequest {
     pub order: Vec<ReorderEntry>,
 }
 
-// ---------------------------------------------------------------------------
-// Router (sub-router per resource — see routes/mod.rs)
-// ---------------------------------------------------------------------------
-
 /// Routes for the collections resource.
 pub fn router() -> Router<crate::AppState> {
     Router::new()
@@ -81,10 +77,6 @@ pub fn router() -> Router<crate::AppState> {
             delete(remove_collection_item),
         )
 }
-
-// ---------------------------------------------------------------------------
-// Endpoints
-// ---------------------------------------------------------------------------
 
 /// List the default owner's collections, each with its item count.
 #[utoipa::path(
@@ -341,10 +333,6 @@ pub async fn reorder_collection_items(
     Ok(StatusCode::NO_CONTENT)
 }
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -353,8 +341,7 @@ mod tests {
     use axum::http::{Request, StatusCode};
     use http_body_util::BodyExt;
     use mariner_core::models::library::LibraryType;
-    use mariner_core::test_support::test_pool;
-    use sqlx::SqlitePool;
+    use mariner_core::write_actor::WriteActorHandle;
     use tower::util::ServiceExt;
 
     async fn body_json(response: axum::response::Response) -> serde_json::Value {
@@ -362,16 +349,16 @@ mod tests {
         serde_json::from_slice(&bytes).unwrap()
     }
 
-    async fn seed_item(pool: &SqlitePool, name: &str) -> ItemId {
+    async fn seed_item(handle: &WriteActorHandle, name: &str) -> ItemId {
         let lib = mariner_core::test_support::seed_library(
-            pool,
+            handle,
             &format!("test_lib_{name}"),
             LibraryType::Movie,
             "",
         )
         .await;
         let item = mariner_core::test_support::seed_media_item(
-            pool,
+            handle,
             &lib.id,
             &format!("/movies/{name}.mkv"),
         )
@@ -381,7 +368,7 @@ mod tests {
 
     #[tokio::test]
     async fn create_and_list_collection() {
-        let (state, token) = authenticated_test_state().await;
+        let (state, token, _db) = authenticated_test_state().await;
         let app = router().with_state(state);
 
         let res = app
@@ -419,7 +406,7 @@ mod tests {
 
     #[tokio::test]
     async fn create_collection_rejects_empty_name() {
-        let (state, token) = authenticated_test_state().await;
+        let (state, token, _db) = authenticated_test_state().await;
         let app = router().with_state(state);
 
         let res = app
@@ -439,7 +426,7 @@ mod tests {
 
     #[tokio::test]
     async fn get_collection_returns_404_for_nonexistent_id() {
-        let (state, token) = authenticated_test_state().await;
+        let (state, token, _db) = authenticated_test_state().await;
         let app = router().with_state(state);
 
         let res = app
@@ -457,24 +444,11 @@ mod tests {
 
     #[tokio::test]
     async fn add_item_then_list_items() {
-        let pool = test_pool().await;
+        let (state, token, _db) = authenticated_test_state().await;
 
-        let item_id = seed_item(&pool, "example_title").await;
-
-        let state = crate::AppState::new(pool, None);
-        let user = state
-            .user_service
-            .register_first_admin("admin", "password", None)
-            .await
-            .expect("register admin");
-        let token = state
-            .auth_service
-            .create_session(user.id)
-            .await
-            .expect("create session");
+        let item_id = seed_item(&_db.handle, "example_title").await;
         let app = router().with_state(state);
 
-        // Create a collection.
         let res = app
             .clone()
             .oneshot(
@@ -491,7 +465,6 @@ mod tests {
         let collection = body_json(res).await;
         let collection_id = collection["id"].as_str().unwrap().to_owned();
 
-        // Add the item.
         let res = app
             .clone()
             .oneshot(
@@ -507,7 +480,7 @@ mod tests {
             .unwrap();
         assert_eq!(res.status(), StatusCode::NO_CONTENT);
 
-        // Duplicate add is a no-op (200-range success, no error).
+        // Duplicate add is a no-op.
         let res = app
             .clone()
             .oneshot(
@@ -523,7 +496,6 @@ mod tests {
             .unwrap();
         assert_eq!(res.status(), StatusCode::NO_CONTENT);
 
-        // Listing shows one enriched item.
         let res = app
             .clone()
             .oneshot(
@@ -540,7 +512,6 @@ mod tests {
         assert_eq!(body["total"], 1);
         assert_eq!(body["items"][0]["path"], "/movies/example_title.mkv");
 
-        // Rename.
         let res = app
             .clone()
             .oneshot(
@@ -558,7 +529,6 @@ mod tests {
         let body = body_json(res).await;
         assert_eq!(body["name"], "Renamed");
 
-        // Remove the item.
         let res = app
             .clone()
             .oneshot(
@@ -590,7 +560,6 @@ mod tests {
         let body = body_json(res).await;
         assert_eq!(body["total"], 0);
 
-        // Delete the collection.
         let res = app
             .oneshot(
                 Request::builder()
@@ -607,7 +576,7 @@ mod tests {
 
     #[tokio::test]
     async fn add_item_returns_404_for_nonexistent_item() {
-        let (state, token) = authenticated_test_state().await;
+        let (state, token, _db) = authenticated_test_state().await;
         let app = router().with_state(state);
 
         let res = app
@@ -644,25 +613,12 @@ mod tests {
 
     #[tokio::test]
     async fn reorder_items_changes_positions() {
-        let pool = test_pool().await;
+        let (state, token, _db) = authenticated_test_state().await;
 
-        let item_a = seed_item(&pool, "first").await;
-        let item_b = seed_item(&pool, "second").await;
-
-        let state = crate::AppState::new(pool, None);
-        let user = state
-            .user_service
-            .register_first_admin("admin", "password", None)
-            .await
-            .expect("register admin");
-        let token = state
-            .auth_service
-            .create_session(user.id)
-            .await
-            .expect("create session");
+        let item_a = seed_item(&_db.handle, "first").await;
+        let item_b = seed_item(&_db.handle, "second").await;
         let app = router().with_state(state);
 
-        // Create a collection.
         let res = app
             .clone()
             .oneshot(

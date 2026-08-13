@@ -1,15 +1,16 @@
-//! Webhook service (MAR-048) — admin-managed webhook configs and bounded-retry
-//! HTTP delivery.
+//! Webhook service — admin-managed webhook configs and bounded-retry HTTP
+//! delivery.
 //!
-//! Delivery is fire-and-forget with bounded retry (ADR-011: stated
-//! explicitly): a down webhook endpoint never blocks or degrades the server.
-//! The [`WebhookSubscriber`](crate::event_subscribers::WebhookSubscriber)
-//! queries configs and spawns one delivery task per matching URL.
+//! Delivery is fire-and-forget with bounded retry: a down webhook endpoint
+//! never blocks or degrades the server. The
+//! [`WebhookSubscriber`](crate::event_subscribers::WebhookSubscriber) queries
+//! configs and spawns one delivery task per matching URL.
 
 use crate::domain::{UserId, WebhookConfigId};
 use crate::models::webhook_config::{NewWebhookConfig, WebhookConfig};
 use crate::models::ModelError;
 use crate::util;
+use crate::write_actor::WriteActorHandle;
 use reqwest::Url;
 use sqlx::SqlitePool;
 use thiserror::Error;
@@ -35,10 +36,11 @@ pub enum WebhookError {
     InvalidEventTypes,
 }
 
-/// Manages webhook configs and delivers event payloads (ADR-027).
+/// Manages webhook configs and delivers event payloads.
 #[derive(Clone)]
 pub struct WebhookService {
     pool: SqlitePool,
+    write_actor: Option<WriteActorHandle>,
     client: reqwest::Client,
     max_retries: u32,
     base_delay_secs: u64,
@@ -46,13 +48,24 @@ pub struct WebhookService {
 
 impl WebhookService {
     /// Create the service with the default delivery policy (3 retries, 1s base).
+    ///
+    /// Call [`Self::with_write_actor`] to attach a WriteActor handle before
+    /// any write operations are performed.
     pub fn new(pool: SqlitePool) -> Self {
         Self {
             pool,
+            write_actor: None,
             client: reqwest::Client::new(),
             max_retries: WEBHOOK_MAX_RETRIES,
             base_delay_secs: WEBHOOK_RETRY_BASE_DELAY_SECS,
         }
+    }
+
+    /// Attach a WriteActor handle — all writes route through the actor.
+    /// Called from `main.rs` after the actor is spawned.
+    pub fn with_write_actor(mut self, handle: WriteActorHandle) -> Self {
+        self.write_actor = Some(handle);
+        self
     }
 
     /// Override the retry policy — used by tests to keep retry loops fast.
@@ -84,7 +97,15 @@ impl WebhookService {
             created_by,
             util::now_secs()?,
         );
-        Ok(crate::models::webhook_config::insert(&self.pool, &config).await?)
+        Ok(crate::models::webhook_config::insert(
+            self.write_actor.as_ref().ok_or_else(|| {
+                WebhookError::Repository(ModelError::DatabaseError(
+                    "write_actor not set — call with_write_actor()".into(),
+                ))
+            })?,
+            &config,
+        )
+        .await?)
     }
 
     /// List all configs, newest first (includes disabled ones — admins need
@@ -96,7 +117,15 @@ impl WebhookService {
     /// Delete a config by id. Deleting a nonexistent config is an error so
     /// stale client state is surfaced (404) rather than silently ignored.
     pub async fn delete(&self, id: WebhookConfigId) -> Result<(), WebhookError> {
-        let deleted = crate::models::webhook_config::delete_by_id(&self.pool, id.clone()).await?;
+        let deleted = crate::models::webhook_config::delete_by_id(
+            self.write_actor.as_ref().ok_or_else(|| {
+                WebhookError::Repository(ModelError::DatabaseError(
+                    "write_actor not set — call with_write_actor()".into(),
+                ))
+            })?,
+            id.clone(),
+        )
+        .await?;
         if !deleted {
             return Err(ModelError::WebhookConfigNotFound(id.to_string()).into());
         }
@@ -184,8 +213,8 @@ mod tests {
 
     #[tokio::test]
     async fn create_rejects_invalid_urls() {
-        let pool = test_support::test_pool().await;
-        let service = WebhookService::new(pool);
+        let db = test_support::test_db().await;
+        let service = WebhookService::new(db.pool).with_write_actor(db.handle);
 
         for bad in ["not-a-url", "ftp://example.com/hook", "http://"] {
             let err = service
@@ -209,10 +238,10 @@ mod tests {
 
     #[tokio::test]
     async fn create_accepts_http_and_https() {
-        let pool = test_support::test_pool().await;
-        let service = WebhookService::new(pool);
+        let db = test_support::test_db().await;
+        let service = WebhookService::new(db.pool.clone()).with_write_actor(db.handle.clone());
 
-        let user = test_support::seed_user(&service.pool, "admin", true).await;
+        let user = test_support::seed_user(&db.handle, "admin", true).await;
 
         for url in ["https://example.com/hook", "http://localhost:8080/hook"] {
             let created = service
@@ -238,9 +267,11 @@ mod tests {
             .mount(&server)
             .await;
 
-        let pool = test_support::test_pool().await;
+        let db = test_support::test_db().await;
         // 0s base delay + 1 retry keeps the test fast even on the failure path.
-        let service = WebhookService::new(pool).with_backoff(1, 0);
+        let service = WebhookService::new(db.pool)
+            .with_write_actor(db.handle)
+            .with_backoff(1, 0);
         let payload_json = r#"{"event":"library.scanned"}"#;
 
         let ok = service
@@ -259,9 +290,11 @@ mod tests {
             .mount(&server)
             .await;
 
-        let pool = test_support::test_pool().await;
+        let db = test_support::test_db().await;
         // Default policy: 3 retries. 0s base delay keeps the test instant.
-        let service = WebhookService::new(pool).with_backoff(3, 0);
+        let service = WebhookService::new(db.pool)
+            .with_write_actor(db.handle)
+            .with_backoff(3, 0);
         let payload_json = r#"{"event":"library.scanned"}"#;
 
         let ok = service
@@ -288,8 +321,10 @@ mod tests {
             .mount(&server)
             .await;
 
-        let pool = test_support::test_pool().await;
-        let service = WebhookService::new(pool).with_backoff(3, 0);
+        let db = test_support::test_db().await;
+        let service = WebhookService::new(db.pool)
+            .with_write_actor(db.handle)
+            .with_backoff(3, 0);
         let payload_json = r#"{"event":"library.scanned"}"#;
 
         let ok = service
@@ -300,10 +335,10 @@ mod tests {
 
     #[tokio::test]
     async fn find_enabled_for_event_filters_by_event_name() {
-        let pool = test_support::test_pool().await;
-        let service = WebhookService::new(pool);
+        let db = test_support::test_db().await;
+        let service = WebhookService::new(db.pool.clone()).with_write_actor(db.handle.clone());
 
-        let user = test_support::seed_user(&service.pool, "admin", true).await;
+        let user = test_support::seed_user(&db.handle, "admin", true).await;
 
         // Three configs, each watching different events.
         service

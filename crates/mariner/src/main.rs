@@ -14,6 +14,7 @@ use mariner_core::services::{
     ActivityFeedService, DownloadService, EnrichmentService, OidcService, ServiceError,
     TrickplayService, TrickplayWorkerPool, WebhookService,
 };
+use mariner_core::write_actor::{WriteActor, WriteActorHandle};
 use std::net::SocketAddr;
 use std::sync::Arc;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
@@ -24,9 +25,9 @@ mod db;
 
 #[tokio::main]
 async fn main() {
-    // MAR-074: dump the compile-time OpenAPI spec and exit. No config load,
-    // no database, no external-tools check — the spec is a compile-time
-    // constant, so this works on any machine that can build the binary.
+    // Dump the compile-time OpenAPI spec and exit. No config load, no database,
+    // no external-tools check — the spec is a compile-time constant, so this
+    // works on any machine that can build the binary.
     if std::env::args().any(|a| a == "--dump-openapi") {
         match api::openapi_json() {
             Ok(json) => {
@@ -48,11 +49,10 @@ async fn main() {
             std::process::exit(1);
         });
 
-    // Initialise tracing.
     init_tracing(&config);
 
-    // MAR-074: warn (not fail) when the built SPA is missing — a dev workflow
-    // runs the Vite dev server instead and never builds web/dist.
+    // Warn (not fail) when the built SPA is missing — a dev workflow runs the
+    // Vite dev server instead and never builds web/dist.
     let spa_index = std::path::Path::new(api::SPA_STATIC_DIR).join("index.html");
     if !spa_index.is_file() {
         tracing::warn!(
@@ -61,11 +61,11 @@ async fn main() {
         );
     }
 
-    // MAR-040: ffmpeg/ffprobe are a required separate install for the
-    // single-binary distribution — deliberately NOT vendored (a GPL ffmpeg
-    // build would be incompatible with the MIT/Apache-2.0 dual license; see
-    // docs/deployment.md). Fail fast with a plain-language message instead
-    // of a panic or a cryptic subprocess error on the first transcode/probe.
+    // ffmpeg/ffprobe are a required separate install for the single-binary
+    // distribution — deliberately NOT vendored (a GPL ffmpeg build would be
+    // incompatible with the MIT/Apache-2.0 dual license; see
+    // docs/deployment.md). Fail fast with a plain-language message instead of
+    // a panic or a cryptic subprocess error on the first transcode/probe.
     if let Err(e) = mariner_core::external::check_external_tools() {
         print_external_tools_error(&e);
         std::process::exit(1);
@@ -73,7 +73,6 @@ async fn main() {
 
     tracing::info!("Mariner starting");
 
-    // Open database pool and run migrations.
     let pool = db::init_pool(&config.database.path)
         .await
         .unwrap_or_else(|e| {
@@ -81,21 +80,40 @@ async fn main() {
             std::process::exit(1);
         });
 
-    // Build the event bus and register every subscriber (MAR-048). The bus
-    // must be fully populated BEFORE the enrichment service is constructed —
-    // enrichment clones the bus, and clones taken earlier would miss
-    // subscribers registered later.
+    // Open the events DB (activity_feed on separate file — write-actor plan §7).
+    let events_pool = db::init_event_pool(&config.database.events_path)
+        .await
+        .unwrap_or_else(|e| {
+            tracing::error!("events database error: {e}");
+            std::process::exit(1);
+        });
+
+    // Create and spawn the WriteActor — single serial writer for SQLite.
+    let (write_actor, write_actor_handle) = WriteActor::new(&config.database.path)
+        .await
+        .unwrap_or_else(|e| {
+            tracing::error!("write actor creation failed: {e}");
+            std::process::exit(1);
+        });
+    write_actor.spawn();
+    tracing::info!("write actor started");
+
+    // Build the event bus and register every subscriber. The bus must be fully
+    // populated BEFORE the enrichment service is constructed — enrichment
+    // clones the bus, and clones taken earlier would miss subscribers
+    // registered later.
     let (event_tx, _) = tokio::sync::broadcast::channel(SSE_CHANNEL_CAPACITY);
-    let webhook_service = WebhookService::new(pool.clone());
-    let activity_feed_service = ActivityFeedService::new(pool.clone());
+    let webhook_service =
+        WebhookService::new(pool.clone()).with_write_actor(write_actor_handle.clone());
+    let activity_feed_service = ActivityFeedService::new(events_pool.clone());
     let mut events = EventBus::new();
     events.subscribe(LoggingSubscriber);
     events.subscribe(SseSubscriber::new(event_tx.clone()));
     events.subscribe(WebhookSubscriber::new(webhook_service.clone()));
     events.subscribe(ActivityFeedSubscriber::new(activity_feed_service.clone()));
 
-    // Build optional enrichment service.
-    let enrichment = build_enrichment_service(pool.clone(), &config, &events);
+    let enrichment =
+        build_enrichment_service(pool.clone(), &config, &events, write_actor_handle.clone());
     if enrichment.is_some() {
         tracing::info!(
             max_concurrent = config.enrichment.max_concurrent,
@@ -108,20 +126,21 @@ async fn main() {
         );
     }
 
-    // Build trickplay service and background worker pool (MAR-044).
-    // The pool lives for the lifetime of the server — workers pull from an
-    // unbounded channel and exit when the pool is dropped.
+    // Build trickplay service and background worker pool. The pool lives for
+    // the lifetime of the server — workers pull from an unbounded channel and
+    // exit when the pool is dropped.
     let (trickplay_svc, trickplay_pool) =
-        match build_trickplay_service(pool.clone(), &config, &events).await {
+        match build_trickplay_service(pool.clone(), &config, &events, &write_actor_handle).await {
             Some((svc, pool)) => (Some(svc), Some(pool)),
             None => (None, None),
         };
 
-    // Build app state.
     let mut state = AppState::new(
         pool.clone(),
         Some(config.auth.session_expiry_hours as i64 * 3600),
     );
+    // Inject the WriteActor handle into all migrated services.
+    state = state.with_write_actor_all(&write_actor_handle);
     if let Some(svc) = enrichment {
         state = state.with_enrichment(svc);
     }
@@ -132,11 +151,15 @@ async fn main() {
     // point; the SseSubscriber is registered on the `events` bus above.
     {
         use mariner_core::services::ProbeService;
-        let probe_svc = ProbeService::new(pool.clone(), config.enrichment.probe_max_concurrent)
-            .with_events(events.clone())
-            .with_per_probe_timeout(std::time::Duration::from_secs(
-                config.enrichment.probe_timeout_seconds,
-            ));
+        let probe_svc = ProbeService::new(
+            pool.clone(),
+            config.enrichment.probe_max_concurrent,
+            write_actor_handle.clone(),
+        )
+        .with_events(events.clone())
+        .with_per_probe_timeout(std::time::Duration::from_secs(
+            config.enrichment.probe_timeout_seconds,
+        ));
         tracing::info!(
             max_concurrent = config.enrichment.probe_max_concurrent,
             timeout_s = config.enrichment.probe_timeout_seconds,
@@ -149,14 +172,15 @@ async fn main() {
         state = state.with_trickplay(svc);
     }
 
-    // Wire OIDC single sign-on (MAR-037) when configured. from_config returns
-    // None when issuer_url is unset, so existing installs are unaffected.
-    // Permanent misconfiguration (invalid issuer URL, missing client_id) fails
-    // fast here; a transient discovery failure (IdP unreachable at boot) only
-    // disables SSO — it must not take down local media serving.
+    // Wire OIDC single sign-on when configured. from_config returns None when
+    // issuer_url is unset, so existing installs are unaffected. Permanent
+    // misconfiguration (invalid issuer URL, missing client_id) fails fast here;
+    // a transient discovery failure (IdP unreachable at boot) only disables SSO
+    // — it must not take down local media serving.
     match OidcService::from_config(pool.clone(), &config.oidc).await {
         Ok(Some(svc)) => {
             tracing::info!(issuer = ?config.oidc.issuer_url, "OIDC SSO enabled");
+            let svc = svc.with_write_actor(write_actor_handle.clone());
             state = state.with_oidc(svc);
         }
         Ok(None) => {}
@@ -169,7 +193,7 @@ async fn main() {
         }
     }
 
-    // Wire download service with configured cache dir + TTL (MAR-046).
+    // Wire the download service with configured cache dir + TTL.
     state = state.with_downloads(wire_download_service(pool.clone(), &config));
 
     // Wire the shared webhook + activity-feed services into app state so the
@@ -177,7 +201,6 @@ async fn main() {
     state.webhook_service = webhook_service;
     state.activity_feed_service = activity_feed_service;
 
-    // Start background download cleanup task.
     let dl_service = state.download_service.clone();
     tokio::spawn(async move {
         let interval_secs = config.downloads.ttl_seconds.max(60) / 2;
@@ -191,8 +214,8 @@ async fn main() {
         }
     });
 
-    // Start background activity-feed cleanup task (MAR-048): hourly prune of
-    // entries past the retention window or the row cap.
+    // Start the background activity-feed cleanup task: hourly prune of entries
+    // past the retention window or the row cap.
     let feed_service = state.activity_feed_service.clone();
     tokio::spawn(async move {
         loop {
@@ -218,16 +241,18 @@ async fn main() {
         state = state.with_trickplay_pool(pool);
     }
 
-    // MAR-101: build the scan orchestrator on the fully-populated bus (all
-    // subscribers registered above). Spawn independent background worker
-    // pools for enrichment, probing, and trickplay — each pool has its own
-    // concurrency and processes items from the shared queue populated by the
-    // walk phase. Pools are plug-and-play: omit a pool and that stage is
-    // skipped with zero code changes elsewhere.
+    // Build the scan orchestrator on the fully-populated bus (all subscribers
+    // registered above). Spawn independent background worker pools for
+    // enrichment, probing, and trickplay — each pool has its own concurrency
+    // and processes items from the shared queue populated by the walk phase.
+    // Pools are plug-and-play: omit a pool and that stage is skipped with zero
+    // code changes elsewhere.
     let mut orch = mariner_core::scanner::ScanOrchestratorService::new(
         pool.clone(),
-        mariner_core::scanner::ScannerService::with_event_bus(pool.clone(), state.events.clone()),
+        mariner_core::scanner::ScannerService::with_event_bus(pool.clone(), state.events.clone())
+            .with_write_actor(write_actor_handle.clone()),
         state.events.clone(),
+        Some(write_actor_handle.clone()),
     );
 
     // Enrichment pool: metadata (provider search + fetch + DB write).
@@ -263,10 +288,10 @@ async fn main() {
 
     state.scan_orchestrator = orch;
 
-    // MAR-101: register config-declared library paths at first boot and scan
-    // each newly-created library once. Existing rows (matched by path) are
-    // skipped — no re-scan on every boot. This closes the long-standing hole
-    // where `config.libraries` was loaded but never acted on.
+    // Register config-declared library paths at first boot and scan each
+    // newly-created library once. Existing rows (matched by path) are skipped —
+    // no re-scan on every boot. This closes the long-standing hole where
+    // `config.libraries` was loaded but never acted on.
     if !config.libraries.is_empty() {
         match state
             .scan_orchestrator
@@ -286,10 +311,8 @@ async fn main() {
         }
     }
 
-    // Build router.
     let router = create_router(state, vec![]);
 
-    // Start listening.
     let addr: SocketAddr = format!("{}:{}", config.server.bind_address, config.server.port)
         .parse()
         .unwrap();
@@ -312,7 +335,7 @@ fn init_tracing(config: &Config) {
         .init();
 }
 
-// ── Missing external tools (MAR-040) ─────────────────────────────────────────
+// ── Missing external tools ───────────────────────────────────────────────────
 
 /// Print the missing-tools startup error as a plain-language banner.
 ///
@@ -346,6 +369,7 @@ fn build_enrichment_service(
     pool: sqlx::SqlitePool,
     config: &Config,
     events: &EventBus,
+    write_actor: mariner_core::write_actor::WriteActorHandle,
 ) -> Option<EnrichmentService> {
     use mariner_core::metadata::gateway::Gateway;
     use mariner_core::metadata::providers::{
@@ -363,7 +387,6 @@ fn build_enrichment_service(
     // This picks up keys from env vars (MARINER_PROVIDERS__*), TOML file,
     // and legacy fields (auto-mapped in Config::load).
     fn resolve_key(config: &Config, provider_name: &str) -> Option<String> {
-        // Check all library types' match_providers and field_enrichers.
         for lt in &[LibraryType::Movie, LibraryType::Tv, LibraryType::Music] {
             let cfg = config.providers.effective(lt);
             for entry in cfg.match_providers.iter().chain(cfg.field_enrichers.iter()) {
@@ -458,7 +481,7 @@ fn build_enrichment_service(
                 .with_match_providers(LibraryType::Tv, vec![tvdb, tmdb.clone()])
                 .with_match_providers(LibraryType::Music, vec![musicbrainz, itunes]);
             return Some(
-                EnrichmentService::new(pool, gateway, events.clone())
+                EnrichmentService::new(pool, gateway, events.clone(), write_actor.clone())
                     .with_max_concurrent(config.enrichment.max_concurrent)
                     .with_per_item_timeout(config.enrichment.per_item_timeout_seconds),
             );
@@ -476,18 +499,19 @@ fn build_enrichment_service(
         .with_field_enrichers(LibraryType::Music, vec![wikipedia]);
 
     Some(
-        EnrichmentService::new(pool, gateway, events.clone())
+        EnrichmentService::new(pool, gateway, events.clone(), write_actor)
             .with_max_concurrent(config.enrichment.max_concurrent)
             .with_per_item_timeout(config.enrichment.per_item_timeout_seconds),
     )
 }
 
-// ── Trickplay service builder (MAR-044) ────────────────────────────────────
+// ── Trickplay service builder ───────────────────────────────────────────────
 
 async fn build_trickplay_service(
     pool: sqlx::SqlitePool,
     config: &Config,
     events: &EventBus,
+    write_actor: &WriteActorHandle,
 ) -> Option<(TrickplayService, TrickplayWorkerPool)> {
     use mariner_core::trickplay::{FfmpegTrickplayRunner, HwAccel};
 
@@ -575,7 +599,8 @@ async fn build_trickplay_service(
         config.trickplay.tile_columns,
         config.trickplay.max_concurrent,
         events.clone(),
-    );
+    )
+    .with_write_actor(write_actor.clone());
     // TrickplayService is designed for cheap cloning: all heavy state (pool,
     // runner, semaphore, events) lives behind Arc. `spawn_pool` consumes one
     // clone; `with_pool` attaches the pool to the clone we keep for API handlers
@@ -585,10 +610,9 @@ async fn build_trickplay_service(
     Some((service, worker_pool))
 }
 
-// ── Download service builder (MAR-046) ──────────────────────────────────────
+// ── Download service builder ────────────────────────────────────────────────
 
 fn wire_download_service(pool: sqlx::SqlitePool, config: &Config) -> DownloadService {
-    // Create the cache directory on startup.
     if let Err(e) = std::fs::create_dir_all(&config.downloads.cache_dir) {
         tracing::warn!(
             "cannot create downloads cache dir {}: {e}",

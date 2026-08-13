@@ -1,9 +1,9 @@
-//! Playback service — where a user left off (MAR-025).
+//! Playback service — where a user left off.
 //!
-//! One business capability (ADR-027): record resume positions, surface
-//! continue-watching, and resolve TV "next up". Streaming tasks (MAR-027
-//! onward) call [`PlaybackService::update_position`] from the player, and
-//! read [`PlaybackService::get_state`] before starting a stream.
+//! One business capability: record resume positions, surface continue-watching,
+//! and resolve TV "next up". Streaming tasks call
+//! [`PlaybackService::update_position`] from the player, and read
+//! [`PlaybackService::get_state`] before starting a stream.
 
 use crate::domain::{ItemId, UserId};
 use crate::models::error::ModelError;
@@ -14,34 +14,34 @@ use crate::parental::ContentRestriction;
 use crate::services::parental::{assert_item_viewable, item_is_viewable};
 use crate::services::ServiceError;
 use crate::util;
+use crate::write_actor::WriteActorHandle;
 use sqlx::SqlitePool;
 
 /// A position update at or above this fraction of the item's duration marks
-/// it `completed` (MAR-025) — mirrors the industry-standard credits-skipping
-/// convention rather than requiring 100%.
+/// it `completed` — mirrors the industry-standard credits-skipping convention
+/// rather than requiring 100%.
 pub const COMPLETION_THRESHOLD: f64 = 0.95;
 
 /// A position update below this fraction of the item's duration creates no
-/// resume row at all (MAR-025) — prevents accidental brief opens from
-/// cluttering continue-watching.
+/// resume row at all — prevents accidental brief opens from cluttering
+/// continue-watching.
 pub const IGNORE_FLOOR: f64 = 0.05;
 
-/// Username of the single default owner account (MAR-025 design decision:
-/// `user_id` is populated with one owner account created at first run until
-/// MAR-033/034 introduce real accounts). The schema does not change when
-/// multi-user lands — only the number of distinct `user_id` values does.
+/// Username of the single default owner account: `user_id` is populated with
+/// one owner account created at first run until real accounts land. The schema
+/// does not change when multi-user lands — only the number of distinct
+/// `user_id` values does.
 pub const OWNER_USERNAME: &str = "owner";
 
 /// Placeholder Argon2id PHC-format hash for the owner account.
 ///
 /// The `users.password_hash` column is NOT NULL, but login does not exist
-/// yet (MAR-033). This string is well-formed PHC but is not a valid Argon2id
-/// digest — it can never authenticate. Real password hashing lands with
-/// MAR-033; MAR-025 only needs a stable user row to attach playback state
-/// to.
+/// yet. This string is well-formed PHC but is not a valid Argon2id digest —
+/// it can never authenticate. Real password hashing lands later; for now the
+/// owner only needs a stable user row to attach playback state to.
 const OWNER_PLACEHOLDER_HASH: &str = "$argon2id$v=19$m=65536,t=3,p=4$c29tZXNhbHQ$c29tZWhhc2g";
 
-/// Outcome of a position update (MAR-025).
+/// Outcome of a position update.
 #[derive(Debug, Clone, PartialEq)]
 pub enum PositionUpdate {
     /// The update was below the ignore floor — no row was created and any
@@ -52,31 +52,47 @@ pub enum PositionUpdate {
 }
 
 /// Playback resume capability: positions, continue-watching, and TV
-/// "next up" (ADR-027).
+/// "next up".
 #[derive(Clone)]
 pub struct PlaybackService {
     pool: SqlitePool,
+    write_actor: Option<WriteActorHandle>,
 }
 
 impl PlaybackService {
     /// Create a playback service backed by the given pool.
     pub fn new(pool: SqlitePool) -> Self {
-        Self { pool }
+        Self {
+            pool,
+            write_actor: None,
+        }
+    }
+
+    /// Attach a WriteActor handle.
+    pub fn with_write_actor(mut self, handle: WriteActorHandle) -> Self {
+        self.write_actor = Some(handle);
+        self
+    }
+
+    fn wa(&self) -> Result<&WriteActorHandle, ServiceError> {
+        self.write_actor
+            .as_ref()
+            .ok_or(ServiceError::WriteActorNotConfigured)
     }
 
     /// Ensure the single default owner account exists, creating it on first
-    /// run (MAR-025). Idempotent — repeated calls return the same row.
+    /// run. Idempotent — repeated calls return the same row.
     ///
-    /// Lives here rather than on a user service because no user service
-    /// exists yet; the owner account exists today solely so playback state
-    /// has a stable `user_id` to attach to. MAR-033 replaces this.
+    /// Lives here rather than on a user service because no user service exists
+    /// yet; the owner account exists today solely so playback state has a
+    /// stable `user_id` to attach to. The user service later replaces this.
     pub async fn ensure_default_owner(&self) -> Result<User, ServiceError> {
         match user::find_by_username(&self.pool, OWNER_USERNAME).await {
             Ok(existing) => Ok(existing),
             Err(ModelError::UserNotFound(_)) => {
                 let now = util::now_secs()?;
                 let owner = user::insert(
-                    &self.pool,
+                    self.wa()?,
                     &NewUser {
                         username: OWNER_USERNAME.to_owned(),
                         password_hash: OWNER_PLACEHOLDER_HASH.to_owned(),
@@ -93,7 +109,7 @@ impl PlaybackService {
         }
     }
 
-    /// Record a playback position for a (user, item) pair (MAR-025).
+    /// Record a playback position for a (user, item) pair.
     ///
     /// Applies the ignore floor and completion threshold:
     /// - `position < 5%` of duration → [`PositionUpdate::BelowFloor`]; an
@@ -106,9 +122,9 @@ impl PlaybackService {
     /// append. Intended to be called periodically (e.g. every 10s) and on
     /// pause/stop, not on every frame.
     ///
-    /// Rejects a non-positive duration or a negative position (client
-    /// errors) before any write. A `restriction` (MAR-034) reports restricted
-    /// items as not found.
+    /// Rejects a non-positive duration or a negative position (client errors)
+    /// before any write. A `restriction` reports restricted items as not
+    /// found.
     pub async fn update_position(
         &self,
         user_id: UserId,
@@ -141,6 +157,7 @@ impl PlaybackService {
 
         let state = playback_state::upsert(
             &self.pool,
+            self.wa()?,
             &UpsertPlaybackState {
                 user_id: user_id.clone(),
                 media_item_id: media_item_id.clone(),
@@ -169,9 +186,8 @@ impl PlaybackService {
 
     /// Fetch the saved resume state for a (user, item) pair, if any.
     ///
-    /// Streaming tasks call this before playback to tell the player where
-    /// to resume (MAR-027). A `restriction` (MAR-034) reports restricted
-    /// items as not found.
+    /// Streaming tasks call this before playback to tell the player where to
+    /// resume. A `restriction` reports restricted items as not found.
     pub async fn get_state(
         &self,
         user_id: UserId,
@@ -182,7 +198,7 @@ impl PlaybackService {
         Ok(playback_state::find_by_user_and_item(&self.pool, user_id, media_item_id).await?)
     }
 
-    /// Create or reset a playback session when streaming starts (MAR-027).
+    /// Create or reset a playback session when streaming starts.
     ///
     /// Unlike [`update_position`](Self::update_position), this bypasses the
     /// [`IGNORE_FLOOR`] — the streaming endpoint must create a session row
@@ -191,7 +207,7 @@ impl PlaybackService {
     ///
     /// Repeated calls reset the position to 0 (upsert on the (user, item)
     /// pair; `created_at` is preserved from the first call). A `restriction`
-    /// (MAR-034) reports restricted items as not found.
+    /// reports restricted items as not found.
     pub async fn start_session(
         &self,
         user_id: UserId,
@@ -203,6 +219,7 @@ impl PlaybackService {
         let updated_at = util::now_secs()?;
         let state = playback_state::upsert(
             &self.pool,
+            self.wa()?,
             &UpsertPlaybackState {
                 user_id,
                 media_item_id,
@@ -217,11 +234,11 @@ impl PlaybackService {
     }
 
     /// Continue-watching: in-progress rows with a position at or above the
-    /// 5% ignore floor, most recently updated first (MAR-025).
+    /// 5% ignore floor, most recently updated first.
     ///
     /// Completed rows are excluded — they live on the "next up" surface
-    /// instead, which is distinct. `restriction` (MAR-034) excludes
-    /// restricted items at the query layer.
+    /// instead, which is distinct. `restriction` excludes restricted items at
+    /// the query layer.
     pub async fn continue_watching(
         &self,
         user_id: UserId,
@@ -233,7 +250,7 @@ impl PlaybackService {
         )
     }
 
-    /// Resolve the "next up" episode after a completed episode (MAR-025).
+    /// Resolve the "next up" episode after a completed episode.
     ///
     /// TV only: the next episode in the same season, falling back to the
     /// first episode of the next season. Returns `None` for non-episodes
@@ -241,10 +258,10 @@ impl PlaybackService {
     ///
     /// Playback completion is the caller's trigger — this method resolves
     /// the episode sequence and does not itself read `playback_state` (the
-    /// completion check is a separate [`PlaybackService::get_state`] call
-    /// by the caller). A `restriction` (MAR-034) reports a restricted
-    /// starting item as not found and suppresses a restricted next episode
-    /// (returns `None`, as if the show had ended).
+    /// completion check is a separate [`PlaybackService::get_state`] call by
+    /// the caller). A `restriction` reports a restricted starting item as not
+    /// found and suppresses a restricted next episode (returns `None`, as if
+    /// the show had ended).
     pub async fn next_up(
         &self,
         media_item_id: ItemId,
@@ -297,21 +314,30 @@ mod tests {
     use crate::domain::ShowId;
     use crate::models::library::LibraryType;
     use crate::models::media_item::{self, NewMediaItem};
-    use crate::models::tv_season::{self, NewTvSeason};
-    use crate::models::tv_show::{self, NewTvShow};
+    use crate::models::tv_season::NewTvSeason;
+    use crate::models::tv_show::NewTvShow;
     use crate::test_support;
 
     const DURATION: f64 = 1000.0;
 
     struct TestContext {
+        #[allow(dead_code)]
+        _db: test_support::TestDb,
         pool: sqlx::SqlitePool,
+        #[allow(dead_code)]
+        handle: crate::write_actor::WriteActorHandle,
         user_id: UserId,
         t: i64,
     }
 
-    async fn insert_user(pool: &sqlx::SqlitePool, username: &str, t: i64) -> UserId {
+    async fn insert_user(
+        handle: &crate::write_actor::WriteActorHandle,
+        _pool: &sqlx::SqlitePool,
+        username: &str,
+        t: i64,
+    ) -> UserId {
         user::insert(
-            pool,
+            handle,
             &NewUser {
                 username: username.to_owned(),
                 password_hash: "$argon2id$v=19$m=65536,t=3,p=4$c29tZXNhbHQ$c29tZWhhc2g".to_owned(),
@@ -327,20 +353,34 @@ mod tests {
     }
 
     async fn setup() -> TestContext {
-        let pool = test_support::test_pool().await;
+        let db = test_support::test_db().await;
         let t = test_support::now_secs();
-        let user_id = insert_user(&pool, "testuser", t).await;
-        TestContext { pool, user_id, t }
+        let user_id = insert_user(&db.handle, &db.pool, "testuser", t).await;
+        TestContext {
+            pool: db.pool.clone(),
+            handle: db.handle.clone(),
+            user_id,
+            t,
+            _db: db,
+        }
     }
 
     /// Insert a movie library + item, returning the item id.
-    async fn insert_movie_item(pool: &sqlx::SqlitePool, t: i64, suffix: &str) -> ItemId {
-        let lib =
-            test_support::seed_library(pool, &format!("MovieLib_{suffix}"), LibraryType::Movie, "")
-                .await;
+    async fn insert_movie_item(
+        handle: &crate::write_actor::WriteActorHandle,
+        t: i64,
+        suffix: &str,
+    ) -> ItemId {
+        let lib = test_support::seed_library(
+            handle,
+            &format!("MovieLib_{suffix}"),
+            LibraryType::Movie,
+            "",
+        )
+        .await;
 
         media_item::insert(
-            pool,
+            handle,
             &NewMediaItem::builder()
                 .library_id(lib.id)
                 .path(format!("/movies/{suffix}.mkv"))
@@ -363,7 +403,8 @@ mod tests {
     /// Seed a TV library with one show, two seasons, and the given episodes
     /// per season. Returns (library_id, show_id, season1_id, season2_id).
     async fn seed_tv(
-        pool: &sqlx::SqlitePool,
+        _pool: &sqlx::SqlitePool,
+        handle: &crate::write_actor::WriteActorHandle,
         t: i64,
         season1_episodes: &[i64],
         season2_episodes: &[i64],
@@ -373,10 +414,10 @@ mod tests {
         crate::domain::SeasonId,
         crate::domain::SeasonId,
     ) {
-        let lib = test_support::seed_library(pool, "TVLib", LibraryType::Tv, "").await;
+        let lib = test_support::seed_library(handle, "TVLib", LibraryType::Tv, "").await;
 
-        let show = tv_show::insert(
-            pool,
+        let show = test_support::insert_tv_show(
+            handle,
             &NewTvShow {
                 library_id: lib.id.clone(),
                 title: "Test Show".to_owned(),
@@ -389,8 +430,8 @@ mod tests {
         .await
         .expect("insert show");
 
-        let season1 = tv_season::insert(
-            pool,
+        let season1 = test_support::insert_tv_season(
+            handle,
             &NewTvSeason {
                 show_id: show.id.clone(),
                 season_number: 1,
@@ -402,8 +443,8 @@ mod tests {
         .await
         .expect("insert season 1");
 
-        let season2 = tv_season::insert(
-            pool,
+        let season2 = test_support::insert_tv_season(
+            handle,
             &NewTvSeason {
                 show_id: show.id.clone(),
                 season_number: 2,
@@ -416,24 +457,24 @@ mod tests {
         .expect("insert season 2");
 
         for &ep in season1_episodes {
-            insert_episode(pool, lib.id.clone(), season1.id.clone(), ep, t).await;
+            insert_episode(handle, lib.id.clone(), season1.id.clone(), ep, t).await;
         }
         for &ep in season2_episodes {
-            insert_episode(pool, lib.id.clone(), season2.id.clone(), ep, t).await;
+            insert_episode(handle, lib.id.clone(), season2.id.clone(), ep, t).await;
         }
 
         (lib.id, show.id, season1.id, season2.id)
     }
 
     async fn insert_episode(
-        pool: &sqlx::SqlitePool,
+        handle: &crate::write_actor::WriteActorHandle,
         library_id: crate::domain::LibraryId,
         season_id: crate::domain::SeasonId,
         episode_number: i64,
         t: i64,
     ) -> ItemId {
         media_item::insert(
-            pool,
+            handle,
             &NewMediaItem::builder()
                 .library_id(library_id)
                 // season id in the path keeps rows unique across seasons
@@ -464,19 +505,19 @@ mod tests {
 
     #[tokio::test]
     async fn ensure_default_owner_creates_owner_on_first_run() {
-        let pool = test_support::test_pool().await;
-        let service = PlaybackService::new(pool);
+        let db = test_support::test_db().await;
+        let service = PlaybackService::new(db.pool).with_write_actor(db.handle);
 
         let owner = service.ensure_default_owner().await.expect("ensure owner");
 
         assert_eq!(owner.username, OWNER_USERNAME);
-        assert!(owner.is_admin, "the single owner is an admin until MAR-034");
+        assert!(owner.is_admin, "the single owner is an admin");
     }
 
     #[tokio::test]
     async fn ensure_default_owner_is_idempotent() {
-        let pool = test_support::test_pool().await;
-        let service = PlaybackService::new(pool);
+        let db = test_support::test_db().await;
+        let service = PlaybackService::new(db.pool).with_write_actor(db.handle);
 
         let first = service.ensure_default_owner().await.expect("first run");
         let second = service.ensure_default_owner().await.expect("second run");
@@ -485,14 +526,14 @@ mod tests {
     }
 
     // -------------------------------------------------------------------
-    // Position updates and thresholds (MAR-025)
+    // Position updates and thresholds
     // -------------------------------------------------------------------
 
     #[tokio::test]
     async fn update_position_below_ignore_floor_creates_no_row() {
         let ctx = setup().await;
-        let service = PlaybackService::new(ctx.pool.clone());
-        let item_id = insert_movie_item(&ctx.pool, ctx.t, "floor").await;
+        let service = PlaybackService::new(ctx.pool.clone()).with_write_actor(ctx.handle.clone());
+        let item_id = insert_movie_item(&ctx.handle, ctx.t, "floor").await;
 
         // 4% of 1000s = 40s — below the 5% floor.
         let outcome = service
@@ -511,8 +552,8 @@ mod tests {
     #[tokio::test]
     async fn update_position_at_ignore_floor_creates_row() {
         let ctx = setup().await;
-        let service = PlaybackService::new(ctx.pool.clone());
-        let item_id = insert_movie_item(&ctx.pool, ctx.t, "floor_edge").await;
+        let service = PlaybackService::new(ctx.pool.clone()).with_write_actor(ctx.handle.clone());
+        let item_id = insert_movie_item(&ctx.handle, ctx.t, "floor_edge").await;
 
         // Exactly 5% of 1000s = 50s — at/above the floor creates a row.
         let outcome = service
@@ -532,8 +573,8 @@ mod tests {
     #[tokio::test]
     async fn update_position_between_floor_and_threshold_is_in_progress() {
         let ctx = setup().await;
-        let service = PlaybackService::new(ctx.pool.clone());
-        let item_id = insert_movie_item(&ctx.pool, ctx.t, "in_progress").await;
+        let service = PlaybackService::new(ctx.pool.clone()).with_write_actor(ctx.handle.clone());
+        let item_id = insert_movie_item(&ctx.handle, ctx.t, "in_progress").await;
 
         // 50% of 1000s = 500s — in progress, not completed.
         let outcome = service
@@ -551,8 +592,8 @@ mod tests {
     async fn update_position_at_completion_threshold_flips_completed_and_drops_out_of_continue_watching(
     ) {
         let ctx = setup().await;
-        let service = PlaybackService::new(ctx.pool.clone());
-        let item_id = insert_movie_item(&ctx.pool, ctx.t, "complete").await;
+        let service = PlaybackService::new(ctx.pool.clone()).with_write_actor(ctx.handle.clone());
+        let item_id = insert_movie_item(&ctx.handle, ctx.t, "complete").await;
 
         // 95% of 1000s = 950s — at/above the completion threshold.
         let outcome = service
@@ -580,8 +621,8 @@ mod tests {
     #[tokio::test]
     async fn update_position_upserts_a_single_row() {
         let ctx = setup().await;
-        let service = PlaybackService::new(ctx.pool.clone());
-        let item_id = insert_movie_item(&ctx.pool, ctx.t, "single_row").await;
+        let service = PlaybackService::new(ctx.pool.clone()).with_write_actor(ctx.handle.clone());
+        let item_id = insert_movie_item(&ctx.handle, ctx.t, "single_row").await;
 
         service
             .update_position(ctx.user_id.clone(), item_id.clone(), 100.0, DURATION, None)
@@ -605,8 +646,8 @@ mod tests {
     #[tokio::test]
     async fn update_position_rejects_non_finite_duration() {
         let ctx = setup().await;
-        let service = PlaybackService::new(ctx.pool.clone());
-        let item_id = insert_movie_item(&ctx.pool, ctx.t, "bad_duration_nan").await;
+        let service = PlaybackService::new(ctx.pool.clone()).with_write_actor(ctx.handle.clone());
+        let item_id = insert_movie_item(&ctx.handle, ctx.t, "bad_duration_nan").await;
 
         let err = service
             .update_position(ctx.user_id.clone(), item_id.clone(), 100.0, f64::NAN, None)
@@ -630,8 +671,8 @@ mod tests {
     #[tokio::test]
     async fn update_position_rejects_non_positive_duration() {
         let ctx = setup().await;
-        let service = PlaybackService::new(ctx.pool.clone());
-        let item_id = insert_movie_item(&ctx.pool, ctx.t, "bad_duration").await;
+        let service = PlaybackService::new(ctx.pool.clone()).with_write_actor(ctx.handle.clone());
+        let item_id = insert_movie_item(&ctx.handle, ctx.t, "bad_duration").await;
 
         let err = service
             .update_position(ctx.user_id.clone(), item_id.clone(), 100.0, 0.0, None)
@@ -655,8 +696,8 @@ mod tests {
     #[tokio::test]
     async fn update_position_rejects_non_finite_position() {
         let ctx = setup().await;
-        let service = PlaybackService::new(ctx.pool.clone());
-        let item_id = insert_movie_item(&ctx.pool, ctx.t, "bad_position_nan").await;
+        let service = PlaybackService::new(ctx.pool.clone()).with_write_actor(ctx.handle.clone());
+        let item_id = insert_movie_item(&ctx.handle, ctx.t, "bad_position_nan").await;
 
         let err = service
             .update_position(
@@ -686,8 +727,8 @@ mod tests {
     #[tokio::test]
     async fn update_position_rejects_negative_position() {
         let ctx = setup().await;
-        let service = PlaybackService::new(ctx.pool.clone());
-        let item_id = insert_movie_item(&ctx.pool, ctx.t, "bad_position").await;
+        let service = PlaybackService::new(ctx.pool.clone()).with_write_actor(ctx.handle.clone());
+        let item_id = insert_movie_item(&ctx.handle, ctx.t, "bad_position").await;
 
         let err = service
             .update_position(ctx.user_id, item_id, -5.0, DURATION, None)
@@ -702,8 +743,8 @@ mod tests {
     #[tokio::test]
     async fn get_state_returns_saved_position() {
         let ctx = setup().await;
-        let service = PlaybackService::new(ctx.pool.clone());
-        let item_id = insert_movie_item(&ctx.pool, ctx.t, "get_state").await;
+        let service = PlaybackService::new(ctx.pool.clone()).with_write_actor(ctx.handle.clone());
+        let item_id = insert_movie_item(&ctx.handle, ctx.t, "get_state").await;
 
         service
             .update_position(ctx.user_id.clone(), item_id.clone(), 300.5, DURATION, None)
@@ -726,9 +767,9 @@ mod tests {
     #[tokio::test]
     async fn continue_watching_lists_in_progress_above_floor() {
         let ctx = setup().await;
-        let service = PlaybackService::new(ctx.pool.clone());
-        let item_a = insert_movie_item(&ctx.pool, ctx.t, "cw_a").await;
-        let item_b = insert_movie_item(&ctx.pool, ctx.t, "cw_b").await;
+        let service = PlaybackService::new(ctx.pool.clone()).with_write_actor(ctx.handle.clone());
+        let item_a = insert_movie_item(&ctx.handle, ctx.t, "cw_a").await;
+        let item_b = insert_movie_item(&ctx.handle, ctx.t, "cw_b").await;
 
         // A: 10% (in progress). B: 4% (below floor).
         service
@@ -749,14 +790,15 @@ mod tests {
     }
 
     // -------------------------------------------------------------------
-    // Next up (MAR-025) — TV only
+    // Next up — TV only
     // -------------------------------------------------------------------
 
     #[tokio::test]
     async fn next_up_returns_next_episode_in_same_season() {
         let ctx = setup().await;
-        let service = PlaybackService::new(ctx.pool.clone());
-        let (_lib, _show, season1, _season2) = seed_tv(&ctx.pool, ctx.t, &[1, 2, 3], &[]).await;
+        let service = PlaybackService::new(ctx.pool.clone()).with_write_actor(ctx.handle.clone());
+        let (_lib, _show, season1, _season2) =
+            seed_tv(&ctx.pool, &ctx.handle, ctx.t, &[1, 2, 3], &[]).await;
 
         let s1e2 = media_item::find_by_season_id(&ctx.pool, season1.clone())
             .await
@@ -777,8 +819,9 @@ mod tests {
     #[tokio::test]
     async fn next_up_resolves_across_season_boundary() {
         let ctx = setup().await;
-        let service = PlaybackService::new(ctx.pool.clone());
-        let (_lib, _show, season1, season2) = seed_tv(&ctx.pool, ctx.t, &[1], &[1]).await;
+        let service = PlaybackService::new(ctx.pool.clone()).with_write_actor(ctx.handle.clone());
+        let (_lib, _show, season1, season2) =
+            seed_tv(&ctx.pool, &ctx.handle, ctx.t, &[1], &[1]).await;
 
         // s01e01 is the only episode of season 1 — next up falls back to
         // season 2's first episode.
@@ -800,8 +843,9 @@ mod tests {
     #[tokio::test]
     async fn next_up_returns_none_for_last_episode_of_show() {
         let ctx = setup().await;
-        let service = PlaybackService::new(ctx.pool.clone());
-        let (_lib, _show, season1, _season2) = seed_tv(&ctx.pool, ctx.t, &[1], &[]).await;
+        let service = PlaybackService::new(ctx.pool.clone()).with_write_actor(ctx.handle.clone());
+        let (_lib, _show, season1, _season2) =
+            seed_tv(&ctx.pool, &ctx.handle, ctx.t, &[1], &[]).await;
 
         let s1e1 = media_item::find_by_season_id(&ctx.pool, season1)
             .await
@@ -816,8 +860,8 @@ mod tests {
     #[tokio::test]
     async fn next_up_returns_none_for_movie() {
         let ctx = setup().await;
-        let service = PlaybackService::new(ctx.pool.clone());
-        let item_id = insert_movie_item(&ctx.pool, ctx.t, "movie").await;
+        let service = PlaybackService::new(ctx.pool.clone()).with_write_actor(ctx.handle.clone());
+        let item_id = insert_movie_item(&ctx.handle, ctx.t, "movie").await;
 
         let next = service.next_up(item_id, None).await.expect("next_up");
         assert!(next.is_none(), "movies have no episode sequence");

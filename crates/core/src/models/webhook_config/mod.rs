@@ -3,7 +3,7 @@ mod repo;
 
 pub use model::*;
 
-// Repo functions: pub(crate) in production, pub with test-utils feature (ADR-018).
+// Repo functions are pub(crate) in production and pub with the test-utils feature.
 #[cfg(feature = "test-utils")]
 pub use repo::*;
 #[cfg(not(feature = "test-utils"))]

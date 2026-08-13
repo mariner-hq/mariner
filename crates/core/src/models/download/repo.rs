@@ -1,41 +1,66 @@
-//! Repository functions for the `downloads` table (ADR-014).
+//! Repository functions for the `downloads` table.
 //!
 //! All typed async functions that touch this table live here — callers
 //! (services, handlers) never write SQL directly.
 
 use super::model::{Download, NewDownload};
 use crate::models::error::ModelError;
+use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand};
 use crate::{DownloadId, UserId};
 use sqlx::Sqlite;
+use tokio::sync::oneshot;
 
 /// Insert a new download record with an explicit caller-supplied id.
 ///
 /// The id is minted by the caller (`request_download`) and stored in the
-/// row's `id` column — the same UUID is used as the cache file name stem
-/// (ADR-030 decision 7) so the record id and cache file stay in sync.
+/// row's `id` column — the same UUID is used as the cache file name stem,
+/// so the record id and cache file stay in sync.
 pub async fn insert(
-    executor: impl sqlx::Executor<'_, Database = Sqlite>,
+    write_actor: &WriteActorHandle,
     id: DownloadId,
     download: &NewDownload,
 ) -> Result<Download, ModelError> {
-    sqlx::query_as::<_, Download>(
-        "INSERT INTO downloads (id, user_id, media_item_id, device_id, file_path,
-               file_size, created_at, expires_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
-         RETURNING id, user_id, media_item_id, device_id, file_path,
-                   file_size, created_at, expires_at",
-    )
-    .bind(id)
-    .bind(&download.user_id)
-    .bind(&download.media_item_id)
-    .bind(&download.device_id)
-    .bind(&download.file_path)
-    .bind(download.file_size)
-    .bind(download.created_at)
-    .bind(download.expires_at)
-    .fetch_one(executor)
-    .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+    let (tx, rx) = oneshot::channel();
+    write_actor
+        .send_high(WriteCommand::GenericInsert {
+            table: TableName::Downloads,
+            columns: vec![
+                "id",
+                "user_id",
+                "media_item_id",
+                "device_id",
+                "file_path",
+                "file_size",
+                "created_at",
+                "expires_at",
+            ],
+            values: vec![
+                SqlValue::text(id.to_string()),
+                SqlValue::text(download.user_id.to_string()),
+                SqlValue::text(download.media_item_id.to_string()),
+                SqlValue::text(&download.device_id),
+                SqlValue::text(&download.file_path),
+                SqlValue::integer(download.file_size),
+                SqlValue::integer(download.created_at),
+                SqlValue::integer(download.expires_at),
+            ],
+            reply: tx,
+        })
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    rx.await
+        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+
+    Ok(Download {
+        id,
+        user_id: download.user_id.clone(),
+        media_item_id: download.media_item_id.clone(),
+        device_id: download.device_id.clone(),
+        file_path: download.file_path.clone(),
+        file_size: download.file_size,
+        created_at: download.created_at,
+        expires_at: download.expires_at,
+    })
 }
 
 /// Find a download by its ID.
@@ -120,15 +145,23 @@ pub async fn count_active_by_user_and_device(
 
 /// Delete a download record by ID (returns true if a row was deleted).
 pub async fn delete_by_id(
-    executor: impl sqlx::Executor<'_, Database = Sqlite>,
+    write_actor: &WriteActorHandle,
     id: DownloadId,
 ) -> Result<bool, ModelError> {
-    let result = sqlx::query("DELETE FROM downloads WHERE id = ?1")
-        .bind(id)
-        .execute(executor)
-        .await
+    let (tx, rx) = oneshot::channel();
+    write_actor
+        .send_high(WriteCommand::GenericDelete {
+            table: TableName::Downloads,
+            filter_columns: vec!["id"],
+            filter_values: vec![SqlValue::text(id.to_string())],
+            reply: tx,
+        })
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
-    Ok(result.rows_affected() > 0)
+    let rows = rx
+        .await
+        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    Ok(rows > 0)
 }
 
 /// Find all expired download records (for background cleanup).

@@ -5,33 +5,38 @@ use sqlx::SqlitePool;
 use super::*;
 use crate::test_support;
 
-// -----------------------------------------------------------------------
-// Helper: create a test user and return the pool + user_id
-// -----------------------------------------------------------------------
-
 struct TestContext {
+    #[allow(dead_code)]
+    _db: test_support::TestDb,
     pool: SqlitePool,
+    handle: crate::write_actor::WriteActorHandle,
     user_id: UserId,
     t: i64,
 }
 
 async fn setup() -> TestContext {
-    let pool = test_support::test_pool().await;
+    let db = test_support::test_db().await;
     let t = test_support::now_secs();
 
-    let user = test_support::seed_user(&pool, "testuser", false).await;
+    let user = test_support::seed_user(&db.handle, "testuser", false).await;
 
     TestContext {
-        pool,
+        pool: db.pool.clone(),
+        handle: db.handle.clone(),
         user_id: user.id,
         t,
+        _db: db,
     }
 }
 
 /// Helper: insert a library and a media item, returning the media_item_id.
-async fn insert_test_media_item(pool: &SqlitePool, t: i64, suffix: &str) -> ItemId {
+async fn insert_test_media_item(
+    handle: &crate::write_actor::WriteActorHandle,
+    t: i64,
+    suffix: &str,
+) -> ItemId {
     let lib = test_support::seed_library(
-        pool,
+        handle,
         &format!("TestLib_{suffix}"),
         crate::models::LibraryType::Movie,
         "",
@@ -39,7 +44,7 @@ async fn insert_test_media_item(pool: &SqlitePool, t: i64, suffix: &str) -> Item
     .await;
 
     let item = crate::models::media_item::insert(
-        pool,
+        handle,
         &crate::models::NewMediaItem::builder()
             .library_id(lib.id)
             .path(format!("/test/movie_{suffix}.mkv"))
@@ -69,7 +74,7 @@ async fn create_collection_round_trips() {
     let ctx = setup().await;
 
     let col = insert(
-        &ctx.pool,
+        &ctx.handle,
         &NewCollection::builder()
             .name("Favorites".to_owned())
             .owner_user_id(ctx.user_id.clone())
@@ -87,7 +92,6 @@ async fn create_collection_round_trips() {
     assert_eq!(col.updated_at, ctx.t);
     assert!(!col.id.as_str().is_empty());
 
-    // Verify find_by_id round-trips.
     let found = find_by_id(&ctx.pool, col.id.clone())
         .await
         .expect("find_by_id");
@@ -115,7 +119,7 @@ async fn find_collections_by_owner_id() {
     let ctx = setup().await;
 
     let _a = insert(
-        &ctx.pool,
+        &ctx.handle,
         &NewCollection::builder()
             .name("B List".to_owned())
             .owner_user_id(ctx.user_id.clone())
@@ -128,7 +132,7 @@ async fn find_collections_by_owner_id() {
     .expect("insert B List");
 
     let _b = insert(
-        &ctx.pool,
+        &ctx.handle,
         &NewCollection::builder()
             .name("A List".to_owned())
             .owner_user_id(ctx.user_id.clone())
@@ -166,7 +170,7 @@ async fn update_collection_name() {
     let ctx = setup().await;
 
     let col = insert(
-        &ctx.pool,
+        &ctx.handle,
         &NewCollection::builder()
             .name("Old Name".to_owned())
             .owner_user_id(ctx.user_id.clone())
@@ -180,7 +184,7 @@ async fn update_collection_name() {
 
     tokio::time::sleep(std::time::Duration::from_secs(1)).await;
 
-    let updated = update_name(&ctx.pool, col.id.clone(), "New Name")
+    let updated = update_name(&ctx.pool, &ctx.handle, col.id.clone(), "New Name")
         .await
         .expect("update_name");
 
@@ -201,7 +205,7 @@ async fn update_nonexistent_collection_returns_not_found() {
     let ctx = setup().await;
     let missing = CollectionId::new();
 
-    let err = update_name(&ctx.pool, missing.clone(), "Ghost")
+    let err = update_name(&ctx.pool, &ctx.handle, missing.clone(), "Ghost")
         .await
         .expect_err("should fail");
 
@@ -216,7 +220,7 @@ async fn delete_collection_succeeds() {
     let ctx = setup().await;
 
     let col = insert(
-        &ctx.pool,
+        &ctx.handle,
         &NewCollection::builder()
             .name("To Delete".to_owned())
             .owner_user_id(ctx.user_id)
@@ -228,11 +232,10 @@ async fn delete_collection_succeeds() {
     .await
     .expect("insert collection");
 
-    delete(&ctx.pool, col.id.clone())
+    delete(&ctx.handle, col.id.clone())
         .await
         .expect("delete should succeed");
 
-    // Verify it's gone.
     let err = find_by_id(&ctx.pool, col.id)
         .await
         .expect_err("should be gone");
@@ -243,7 +246,7 @@ async fn delete_collection_succeeds() {
 async fn delete_nonexistent_collection_is_idempotent() {
     let ctx = setup().await;
 
-    let result = delete(&ctx.pool, CollectionId::new()).await;
+    let result = delete(&ctx.handle, CollectionId::new()).await;
     assert!(
         result.is_ok(),
         "deleting a non-existent collection is idempotent"
@@ -260,7 +263,7 @@ async fn count_collections_by_owner() {
     assert_eq!(cnt, 0);
 
     let _col = insert(
-        &ctx.pool,
+        &ctx.handle,
         &NewCollection::builder()
             .name("Only One".to_owned())
             .owner_user_id(ctx.user_id.clone())
@@ -278,17 +281,13 @@ async fn count_collections_by_owner() {
     assert_eq!(cnt, 1);
 }
 
-// -----------------------------------------------------------------------
-// CollectionItem tests
-// -----------------------------------------------------------------------
-
 #[tokio::test]
 async fn add_item_to_collection() {
     let ctx = setup().await;
-    let media_item_id = insert_test_media_item(&ctx.pool, ctx.t, "add_test").await;
+    let media_item_id = insert_test_media_item(&ctx.handle, ctx.t, "add_test").await;
 
     let col = insert(
-        &ctx.pool,
+        &ctx.handle,
         &NewCollection::builder()
             .name("Playlist".to_owned())
             .owner_user_id(ctx.user_id)
@@ -301,7 +300,7 @@ async fn add_item_to_collection() {
     .expect("insert collection");
 
     let item = add_item(
-        &ctx.pool,
+        &ctx.handle,
         &NewCollectionItem {
             collection_id: col.id.clone(),
             media_item_id: media_item_id.clone(),
@@ -321,10 +320,10 @@ async fn add_item_to_collection() {
 #[tokio::test]
 async fn add_duplicate_item_to_collection_rejected() {
     let ctx = setup().await;
-    let media_item_id = insert_test_media_item(&ctx.pool, ctx.t, "dup_test").await;
+    let media_item_id = insert_test_media_item(&ctx.handle, ctx.t, "dup_test").await;
 
     let col = insert(
-        &ctx.pool,
+        &ctx.handle,
         &NewCollection::builder()
             .name("Dup Test".to_owned())
             .owner_user_id(ctx.user_id)
@@ -337,7 +336,7 @@ async fn add_duplicate_item_to_collection_rejected() {
     .expect("insert collection");
 
     add_item(
-        &ctx.pool,
+        &ctx.handle,
         &NewCollectionItem {
             collection_id: col.id.clone(),
             media_item_id: media_item_id.clone(),
@@ -349,7 +348,7 @@ async fn add_duplicate_item_to_collection_rejected() {
     .expect("first add should succeed");
 
     let err = add_item(
-        &ctx.pool,
+        &ctx.handle,
         &NewCollectionItem {
             collection_id: col.id,
             media_item_id,
@@ -369,10 +368,10 @@ async fn add_duplicate_item_to_collection_rejected() {
 #[tokio::test]
 async fn remove_item_from_collection() {
     let ctx = setup().await;
-    let media_item_id = insert_test_media_item(&ctx.pool, ctx.t, "remove_test").await;
+    let media_item_id = insert_test_media_item(&ctx.handle, ctx.t, "remove_test").await;
 
     let col = insert(
-        &ctx.pool,
+        &ctx.handle,
         &NewCollection::builder()
             .name("Remove Test".to_owned())
             .owner_user_id(ctx.user_id)
@@ -385,7 +384,7 @@ async fn remove_item_from_collection() {
     .expect("insert collection");
 
     add_item(
-        &ctx.pool,
+        &ctx.handle,
         &NewCollectionItem {
             collection_id: col.id.clone(),
             media_item_id: media_item_id.clone(),
@@ -396,12 +395,10 @@ async fn remove_item_from_collection() {
     .await
     .expect("add item");
 
-    // Remove the item.
-    remove_item(&ctx.pool, col.id.clone(), media_item_id.clone())
+    remove_item(&ctx.handle, col.id.clone(), media_item_id.clone())
         .await
         .expect("remove item");
 
-    // Verify the collection is now empty.
     let items = find_items_by_collection_id(&ctx.pool, col.id)
         .await
         .expect("find items");
@@ -413,7 +410,7 @@ async fn remove_item_idempotent() {
     let ctx = setup().await;
 
     let col = insert(
-        &ctx.pool,
+        &ctx.handle,
         &NewCollection::builder()
             .name("Idempotent".to_owned())
             .owner_user_id(ctx.user_id)
@@ -426,7 +423,7 @@ async fn remove_item_idempotent() {
     .expect("insert collection");
 
     // Removing a non-existent item should not error.
-    let result = remove_item(&ctx.pool, col.id, ItemId::new()).await;
+    let result = remove_item(&ctx.handle, col.id, ItemId::new()).await;
     assert!(
         result.is_ok(),
         "removing a non-existent item should be idempotent"
@@ -438,7 +435,7 @@ async fn update_item_position_idempotent_on_nonexistent_row() {
     let ctx = setup().await;
 
     let col = insert(
-        &ctx.pool,
+        &ctx.handle,
         &NewCollection::builder()
             .name("Pos Idempotent".to_owned())
             .owner_user_id(ctx.user_id)
@@ -452,7 +449,7 @@ async fn update_item_position_idempotent_on_nonexistent_row() {
 
     // Updating a position on a non-existent item should not error.
     let result = update_item_position(
-        &ctx.pool,
+        &ctx.handle,
         &UpdateItemPosition {
             collection_id: col.id,
             media_item_id: ItemId::new(),
@@ -469,11 +466,11 @@ async fn update_item_position_idempotent_on_nonexistent_row() {
 #[tokio::test]
 async fn update_item_position_works() {
     let ctx = setup().await;
-    let item_a = insert_test_media_item(&ctx.pool, ctx.t, "pos_a").await;
-    let item_b = insert_test_media_item(&ctx.pool, ctx.t, "pos_b").await;
+    let item_a = insert_test_media_item(&ctx.handle, ctx.t, "pos_a").await;
+    let item_b = insert_test_media_item(&ctx.handle, ctx.t, "pos_b").await;
 
     let col = insert(
-        &ctx.pool,
+        &ctx.handle,
         &NewCollection::builder()
             .name("Reorder Test".to_owned())
             .owner_user_id(ctx.user_id)
@@ -486,7 +483,7 @@ async fn update_item_position_works() {
     .expect("insert collection");
 
     add_item(
-        &ctx.pool,
+        &ctx.handle,
         &NewCollectionItem {
             collection_id: col.id.clone(),
             media_item_id: item_a.clone(),
@@ -498,7 +495,7 @@ async fn update_item_position_works() {
     .expect("add item A");
 
     add_item(
-        &ctx.pool,
+        &ctx.handle,
         &NewCollectionItem {
             collection_id: col.id.clone(),
             media_item_id: item_b.clone(),
@@ -511,7 +508,7 @@ async fn update_item_position_works() {
 
     // Swap positions: A → 1, B → 0.
     update_item_position(
-        &ctx.pool,
+        &ctx.handle,
         &UpdateItemPosition {
             collection_id: col.id.clone(),
             media_item_id: item_a.clone(),
@@ -521,7 +518,7 @@ async fn update_item_position_works() {
     .await
     .expect("update position A");
     update_item_position(
-        &ctx.pool,
+        &ctx.handle,
         &UpdateItemPosition {
             collection_id: col.id.clone(),
             media_item_id: item_b.clone(),
@@ -546,12 +543,12 @@ async fn update_item_position_works() {
 #[tokio::test]
 async fn reorder_items_in_transaction() {
     let ctx = setup().await;
-    let item_a = insert_test_media_item(&ctx.pool, ctx.t, "reorder_a").await;
-    let item_b = insert_test_media_item(&ctx.pool, ctx.t, "reorder_b").await;
-    let item_c = insert_test_media_item(&ctx.pool, ctx.t, "reorder_c").await;
+    let item_a = insert_test_media_item(&ctx.handle, ctx.t, "reorder_a").await;
+    let item_b = insert_test_media_item(&ctx.handle, ctx.t, "reorder_b").await;
+    let item_c = insert_test_media_item(&ctx.handle, ctx.t, "reorder_c").await;
 
     let col = insert(
-        &ctx.pool,
+        &ctx.handle,
         &NewCollection::builder()
             .name("Transaction Reorder".to_owned())
             .owner_user_id(ctx.user_id)
@@ -564,7 +561,7 @@ async fn reorder_items_in_transaction() {
     .expect("insert collection");
 
     add_item(
-        &ctx.pool,
+        &ctx.handle,
         &NewCollectionItem {
             collection_id: col.id.clone(),
             media_item_id: item_a.clone(),
@@ -576,7 +573,7 @@ async fn reorder_items_in_transaction() {
     .expect("add A");
 
     add_item(
-        &ctx.pool,
+        &ctx.handle,
         &NewCollectionItem {
             collection_id: col.id.clone(),
             media_item_id: item_b.clone(),
@@ -588,7 +585,7 @@ async fn reorder_items_in_transaction() {
     .expect("add B");
 
     add_item(
-        &ctx.pool,
+        &ctx.handle,
         &NewCollectionItem {
             collection_id: col.id.clone(),
             media_item_id: item_c.clone(),
@@ -601,7 +598,7 @@ async fn reorder_items_in_transaction() {
 
     // Reverse order: C→0, B→1, A→2.
     reorder_items(
-        &ctx.pool,
+        &ctx.handle,
         col.id.clone(),
         &[
             (item_c.clone(), 0),
@@ -630,7 +627,7 @@ async fn find_items_by_collection_id_returns_empty_for_empty_collection() {
     let ctx = setup().await;
 
     let col = insert(
-        &ctx.pool,
+        &ctx.handle,
         &NewCollection::builder()
             .name("Empty".to_owned())
             .owner_user_id(ctx.user_id)
@@ -651,11 +648,11 @@ async fn find_items_by_collection_id_returns_empty_for_empty_collection() {
 #[tokio::test]
 async fn count_items_by_collection_id_works() {
     let ctx = setup().await;
-    let item_a = insert_test_media_item(&ctx.pool, ctx.t, "count_a").await;
-    let item_b = insert_test_media_item(&ctx.pool, ctx.t, "count_b").await;
+    let item_a = insert_test_media_item(&ctx.handle, ctx.t, "count_a").await;
+    let item_b = insert_test_media_item(&ctx.handle, ctx.t, "count_b").await;
 
     let col = insert(
-        &ctx.pool,
+        &ctx.handle,
         &NewCollection::builder()
             .name("Count Test".to_owned())
             .owner_user_id(ctx.user_id)
@@ -675,7 +672,7 @@ async fn count_items_by_collection_id_works() {
     );
 
     add_item(
-        &ctx.pool,
+        &ctx.handle,
         &NewCollectionItem {
             collection_id: col.id.clone(),
             media_item_id: item_a.clone(),
@@ -687,7 +684,7 @@ async fn count_items_by_collection_id_works() {
     .expect("add A");
 
     add_item(
-        &ctx.pool,
+        &ctx.handle,
         &NewCollectionItem {
             collection_id: col.id.clone(),
             media_item_id: item_b.clone(),
@@ -709,11 +706,11 @@ async fn count_items_by_collection_id_works() {
 #[tokio::test]
 async fn collection_items_respect_content_restriction() {
     let ctx = setup().await;
-    let allowed = insert_test_media_item(&ctx.pool, ctx.t, "restrict_ok").await;
-    let restricted = insert_test_media_item(&ctx.pool, ctx.t, "restrict_no").await;
+    let allowed = insert_test_media_item(&ctx.handle, ctx.t, "restrict_ok").await;
+    let restricted = insert_test_media_item(&ctx.handle, ctx.t, "restrict_no").await;
 
     let col = insert(
-        &ctx.pool,
+        &ctx.handle,
         &NewCollection::builder()
             .name("Restriction Test".to_owned())
             .owner_user_id(ctx.user_id)
@@ -730,7 +727,7 @@ async fn collection_items_respect_content_restriction() {
         .enumerate()
     {
         add_item(
-            &ctx.pool,
+            &ctx.handle,
             &NewCollectionItem {
                 collection_id: col.id.clone(),
                 media_item_id: item_id,
@@ -743,8 +740,8 @@ async fn collection_items_respect_content_restriction() {
     }
 
     // The restricted item carries an R rating; the other has none.
-    crate::models::media_metadata::insert(
-        &ctx.pool,
+    test_support::insert_media_metadata(
+        &ctx.handle,
         &crate::models::NewMediaMetadata::builder()
             .media_item_id(restricted.clone())
             .title("Scary".to_owned())
@@ -777,17 +774,13 @@ async fn collection_items_respect_content_restriction() {
     assert_eq!(unfiltered, 2);
 }
 
-// -----------------------------------------------------------------------
-// CASCADE / RESTRICT behavioural tests
-// -----------------------------------------------------------------------
-
 #[tokio::test]
 async fn deleting_media_item_cascades_from_collection_items() {
     let ctx = setup().await;
-    let media_item_id = insert_test_media_item(&ctx.pool, ctx.t, "cascade_test").await;
+    let media_item_id = insert_test_media_item(&ctx.handle, ctx.t, "cascade_test").await;
 
     let col = insert(
-        &ctx.pool,
+        &ctx.handle,
         &NewCollection::builder()
             .name("Cascade Test".to_owned())
             .owner_user_id(ctx.user_id)
@@ -800,7 +793,7 @@ async fn deleting_media_item_cascades_from_collection_items() {
     .expect("insert collection");
 
     add_item(
-        &ctx.pool,
+        &ctx.handle,
         &NewCollectionItem {
             collection_id: col.id.clone(),
             media_item_id: media_item_id.clone(),
@@ -812,11 +805,10 @@ async fn deleting_media_item_cascades_from_collection_items() {
     .expect("add item");
 
     // Delete the media item — the membership row should cascade.
-    crate::models::media_item::delete(&ctx.pool, media_item_id.clone())
+    crate::models::media_item::delete(&ctx.handle, media_item_id.clone())
         .await
         .expect("delete media item");
 
-    // The collection should still exist.
     let found = find_by_id(&ctx.pool, col.id.clone())
         .await
         .expect("collection should survive");
@@ -835,10 +827,10 @@ async fn deleting_media_item_cascades_from_collection_items() {
 #[tokio::test]
 async fn deleting_collection_cascades_its_items() {
     let ctx = setup().await;
-    let media_item_id = insert_test_media_item(&ctx.pool, ctx.t, "col_cascade").await;
+    let media_item_id = insert_test_media_item(&ctx.handle, ctx.t, "col_cascade").await;
 
     let col = insert(
-        &ctx.pool,
+        &ctx.handle,
         &NewCollection::builder()
             .name("Will Be Deleted".to_owned())
             .owner_user_id(ctx.user_id)
@@ -851,7 +843,7 @@ async fn deleting_collection_cascades_its_items() {
     .expect("insert collection");
 
     add_item(
-        &ctx.pool,
+        &ctx.handle,
         &NewCollectionItem {
             collection_id: col.id.clone(),
             media_item_id: media_item_id.clone(),
@@ -863,7 +855,7 @@ async fn deleting_collection_cascades_its_items() {
     .expect("add item");
 
     // Delete the collection — its items should cascade away.
-    delete(&ctx.pool, col.id.clone())
+    delete(&ctx.handle, col.id.clone())
         .await
         .expect("delete collection");
 
@@ -879,7 +871,7 @@ async fn deleting_user_with_collections_rejected() {
     let ctx = setup().await;
 
     let col = insert(
-        &ctx.pool,
+        &ctx.handle,
         &NewCollection::builder()
             .name("User Dep".to_owned())
             .owner_user_id(ctx.user_id.clone())
@@ -891,8 +883,8 @@ async fn deleting_user_with_collections_rejected() {
     .await
     .expect("insert collection");
 
-    // Attempt to delete the user — should fail with FK constraint (RESTRICT).
-    let err = crate::models::user::delete(&ctx.pool, ctx.user_id)
+    // The delete should fail on the foreign-key constraint (RESTRICT).
+    let err = crate::models::user::delete(&ctx.handle, ctx.user_id)
         .await
         .expect_err("delete user should fail");
 
@@ -902,16 +894,11 @@ async fn deleting_user_with_collections_rejected() {
         "expected foreign key constraint error, got: {err}"
     );
 
-    // The collection should still exist.
     let found = find_by_id(&ctx.pool, col.id)
         .await
         .expect("collection should survive");
     assert_eq!(found.name, "User Dep");
 }
-
-// ------------------------------------------------------------------
-// NewCollection::builder (ADR-026)
-// ------------------------------------------------------------------
 
 #[test]
 fn new_collection_builder_builds_valid_collection() {

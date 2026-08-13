@@ -1,4 +1,4 @@
-//! Parental-controls enforcement helpers (MAR-034) — the shared single-item
+//! Parental-controls enforcement helpers — the shared single-item
 //! viewability check used by every content-returning service.
 //!
 //! Listing surfaces enforce at the query layer (SQL pushdown via
@@ -51,7 +51,7 @@ pub async fn assert_item_viewable(
         tracing::debug!(
             item_id = %item_id,
             max_rating = %restriction.map(|r| r.max_rating.as_str()).unwrap_or("<none>"),
-            "content rating exceeds the session restriction — reported as not found (MAR-034)"
+            "content rating exceeds the session restriction — reported as not found"
         );
         return Err(ModelError::MediaItemNotFound(item_id.to_string()));
     }
@@ -63,11 +63,12 @@ mod tests {
     use super::*;
     use crate::models::library::LibraryType;
     use crate::models::media_item::{self, NewMediaItem};
-    use crate::models::media_metadata::{self, NewMediaMetadata};
+    use crate::models::media_metadata::NewMediaMetadata;
     use crate::test_support;
 
     async fn seed_item_with_rating(
-        pool: &sqlx::SqlitePool,
+        handle: &crate::write_actor::WriteActorHandle,
+        _pool: &sqlx::SqlitePool,
         path: &str,
         rating: Option<&str>,
     ) -> ItemId {
@@ -75,7 +76,7 @@ mod tests {
         static SEED_COUNTER: AtomicU64 = AtomicU64::new(0);
         let t = test_support::now_secs();
         let lib = test_support::seed_library(
-            pool,
+            handle,
             &format!(
                 "parental_svc_{}_{}",
                 t,
@@ -86,7 +87,7 @@ mod tests {
         )
         .await;
         let item = media_item::insert(
-            pool,
+            handle,
             &NewMediaItem::builder()
                 .library_id(lib.id)
                 .path(path.to_owned())
@@ -103,8 +104,8 @@ mod tests {
         )
         .await
         .expect("insert item");
-        media_metadata::insert(
-            pool,
+        test_support::insert_media_metadata(
+            handle,
             &NewMediaMetadata::builder()
                 .media_item_id(item.id.clone())
                 .title(path.to_owned())
@@ -131,10 +132,12 @@ mod tests {
 
     #[tokio::test]
     async fn item_is_viewable_applies_allow_list_semantics() {
-        let pool = test_support::test_pool().await;
-        let allowed = seed_item_with_rating(&pool, "/movies/kid.mkv", Some("G")).await;
-        let restricted = seed_item_with_rating(&pool, "/movies/scary.mkv", Some("R")).await;
-        let unrated = seed_item_with_rating(&pool, "/movies/unrated.mkv", None).await;
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let allowed = seed_item_with_rating(&db.handle, &pool, "/movies/kid.mkv", Some("G")).await;
+        let restricted =
+            seed_item_with_rating(&db.handle, &pool, "/movies/scary.mkv", Some("R")).await;
+        let unrated = seed_item_with_rating(&db.handle, &pool, "/movies/unrated.mkv", None).await;
 
         let restriction = ContentRestriction::from_max_rating("PG-13");
         assert!(item_is_viewable(&pool, Some(&restriction), allowed)
@@ -150,8 +153,10 @@ mod tests {
 
     #[tokio::test]
     async fn assert_item_viewable_returns_404_for_restricted_items() {
-        let pool = test_support::test_pool().await;
-        let restricted = seed_item_with_rating(&pool, "/movies/scary.mkv", Some("R")).await;
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let restricted =
+            seed_item_with_rating(&db.handle, &pool, "/movies/scary.mkv", Some("R")).await;
         let restriction = ContentRestriction::from_max_rating("PG-13");
 
         let err = assert_item_viewable(&pool, Some(&restriction), restricted.clone())

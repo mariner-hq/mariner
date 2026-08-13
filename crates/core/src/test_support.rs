@@ -4,7 +4,7 @@
 //! so each model-file test module can get a ready-to-use pool
 //! without duplicating the setup boilerplate.
 //!
-//! # Entity factories (MAR-101 follow-up)
+//! # Entity factories
 //!
 //! Every test that needs a library, media item, or other domain entity should
 //! use the factory functions below instead of constructing `NewLibrary` /
@@ -21,13 +21,8 @@ use sqlx::SqlitePool;
 
 /// Create an in-memory SQLite database with all migrations applied.
 ///
-/// Call this at the start of every test that needs a real database.
-/// The pool is destroyed when it goes out of scope (no cleanup needed).
-///
-/// Note: an in-memory SQLite database is **per connection** — a pool with
-/// more than one active connection gives each connection its own empty
-/// database. Use [`test_pool_file`] for tests that run concurrent tasks
-/// against the pool.
+/// For tests that don't yet use the WriteActor. When the test's service is
+/// migrated to the actor, switch to [`test_db`].
 pub async fn test_pool() -> SqlitePool {
     let pool = SqlitePool::connect(":memory:")
         .await
@@ -41,12 +36,74 @@ pub async fn test_pool() -> SqlitePool {
     pool
 }
 
-/// Create a temporary **file-backed** SQLite database with all migrations
-/// applied, returning the pool and a guard that keeps the file alive.
+// ---------------------------------------------------------------------------
+// TestDb — canonical actor-aware test database
+// ---------------------------------------------------------------------------
+
+/// A test database that owns a file-backed pool, a spawned WriteActor on the
+/// same file, and the [`TempDir`] that keeps everything alive.
 ///
-/// Every connection sees the same database, so this is the right choice when
-/// a background task (e.g. a spawned scan pipeline) queries the pool while the
-/// test itself queries it too.
+/// `TestDb` is dropped at the end of the test — the directory, pool, and
+/// actor are all cleaned up automatically.
+///
+/// `SqlitePool` is `Arc`-backed — `db.pool.clone()` is cheap.
+#[cfg(any(test, feature = "test-utils"))]
+pub struct TestDb {
+    pub pool: SqlitePool,
+    pub handle: crate::write_actor::WriteActorHandle,
+    _dir: tempfile::TempDir,
+}
+
+/// Canonical actor-aware test database: file-backed pool + WriteActor on the
+/// **same** database, migrations applied, actor spawned.
+///
+/// Every test of an actor-backed service calls this. For tests of services
+/// not yet migrated, use [`test_pool`] and switch to `test_db` on migration.
+///
+/// ```ignore
+/// let db = test_support::test_db().await;
+/// let pool = db.pool.clone(); // cheap Arc clone
+/// // db.handle for the WriteActor
+/// ```
+#[cfg(any(test, feature = "test-utils"))]
+pub async fn test_db() -> TestDb {
+    let dir = tempfile::tempdir().expect("temp dir for test database");
+    let db_path = dir.path().join("test.db");
+
+    let pool = sqlx::sqlite::SqlitePoolOptions::new()
+        .max_connections(4)
+        .connect_with(
+            sqlx::sqlite::SqliteConnectOptions::new()
+                .filename(&db_path)
+                .create_if_missing(true)
+                .pragma("journal_mode", "WAL")
+                .pragma("synchronous", "NORMAL")
+                .busy_timeout(std::time::Duration::from_secs(5)),
+        )
+        .await
+        .expect("failed to create file-backed SQLite pool");
+
+    sqlx::migrate!("../../migrations")
+        .run(&pool)
+        .await
+        .expect("failed to run migrations on test database");
+
+    let (actor, handle) = crate::write_actor::WriteActor::new(&db_path)
+        .await
+        .expect("WriteActor");
+    actor.spawn();
+
+    TestDb {
+        pool,
+        handle,
+        _dir: dir,
+    }
+}
+
+/// File-backed pool without an actor — only for tests that need the
+/// `TempDir` and pool separately (currently just `scan.rs`).
+/// Prefer [`test_db`] for new tests.
+#[doc(hidden)]
 pub async fn test_pool_file() -> (SqlitePool, tempfile::TempDir) {
     let dir = tempfile::tempdir().expect("temp dir for file-backed test db");
     let db_path = dir.path().join("test.db");
@@ -55,7 +112,8 @@ pub async fn test_pool_file() -> (SqlitePool, tempfile::TempDir) {
         .connect_with(
             sqlx::sqlite::SqliteConnectOptions::new()
                 .filename(db_path)
-                .create_if_missing(true),
+                .create_if_missing(true)
+                .pragma("journal_mode", "WAL"),
         )
         .await
         .expect("failed to create file-backed SQLite pool");
@@ -63,11 +121,12 @@ pub async fn test_pool_file() -> (SqlitePool, tempfile::TempDir) {
     sqlx::migrate!("../../migrations")
         .run(&pool)
         .await
-        .expect("failed to run migrations on file-backed SQLite pool");
+        .expect("failed to run migrations on test pool");
 
     (pool, dir)
 }
 
+// ---------------------------------------------------------------------------
 /// Return the current Unix time in seconds.
 ///
 /// In tests this is infallible — `SystemTime::now` always returns a time
@@ -80,26 +139,33 @@ pub fn now_secs() -> i64 {
 }
 
 // ---------------------------------------------------------------------------
-// Entity factories — canonical test-data constructors (MAR-101 follow-up)
+// Entity factories — canonical test-data constructors
 // ---------------------------------------------------------------------------
 
 use crate::domain::{
-    ActivityFeedId, DownloadId, ItemId, LibraryId, ShowId, UserId, WebhookConfigId,
+    ActivityFeedId, AlbumId, ArtistId, DownloadId, GenreId, ItemId, LibraryId, MediaItemCastId,
+    MediaItemCrewId, MediaItemGenreId, MediaMetadataId, PersonId, SeasonId, ShowId, UserId,
+    WebhookConfigId,
 };
 use crate::models::activity_feed::NewActivityFeedEntry;
 use crate::models::download::NewDownload;
+use crate::models::media_metadata::UpsertMetadata;
 use crate::models::smart_playlist::NewSmartPlaylist;
+use crate::models::ModelError;
 use crate::models::{
-    activity_feed, album, artist, collection, download, favorite, genre, library, media_item,
-    media_metadata, metadata_override, person, playback_state, session, share_token,
-    smart_playlist, subtitle, tv_season, tv_show, user, webhook_config, ActivityFeedEntry, Album,
-    Artist, Collection, Download, Genre, Library, LibraryType, MediaItem, MediaMetadata,
-    MetadataOverride, NewAlbum, NewArtist, NewCollection, NewGenre, NewLibrary, NewMediaItem,
+    activity_feed, collection, download, favorite, library, media_item, media_metadata,
+    metadata_override, playback_state, session, share_token, smart_playlist, subtitle, tv_season,
+    user, webhook_config, ActivityFeedEntry, Album, Artist, Collection, Download, Genre, Library,
+    LibraryType, LinkToAlbumParams, LinkToSeasonParams, MediaItem, MediaItemCast, MediaItemCrew,
+    MediaItemGenre, MediaMetadata, MetadataOverride, NewAlbum, NewArtist, NewCollection, NewGenre,
+    NewLibrary, NewMediaItem, NewMediaItemCast, NewMediaItemCrew, NewMediaItemGenre,
     NewMediaMetadata, NewMetadataOverride, NewPerson, NewSession, NewShareToken, NewSubtitle,
     NewTvSeason, NewTvShow, NewUser, NewWebhookConfig, Person, PlaybackState, Session, ShareScope,
-    ShareToken, SmartPlaylist, Subtitle, SubtitleSource, TvSeason, TvShow, UpsertPlaybackState,
-    User, UserFavorite, WebhookConfig,
+    ShareToken, SmartPlaylist, Subtitle, SubtitleSource, TvSeason, TvShow, UncreditCastParams,
+    UncreditCrewParams, UpdateMediaMetadata, UpsertPlaybackState, User, UserFavorite,
+    WebhookConfig,
 };
+use crate::write_actor::{SqlValue, TableName, WritePriority};
 
 /// Seed a library with defaults for every non-essential field.
 ///
@@ -107,14 +173,14 @@ use crate::models::{
 /// `NewLibrary` gains a required field, only this function changes — no test
 /// call site needs updating.
 pub async fn seed_library(
-    pool: &SqlitePool,
+    handle: &crate::write_actor::WriteActorHandle,
     name: &str,
     r#type: LibraryType,
     path: &str,
 ) -> Library {
     let now = now_secs();
     library::insert(
-        pool,
+        handle,
         &NewLibrary {
             name: name.to_owned(),
             r#type,
@@ -133,9 +199,13 @@ pub async fn seed_library(
 /// The caller provides the temp dir (and owns its lifetime); the library row
 /// points at it. This covers the most common test pattern: "I need a library
 /// with a real path on disk so the scanner / path validation can run."
-pub async fn seed_movie_library(pool: &SqlitePool, name: &str, dir: &tempfile::TempDir) -> Library {
+pub async fn seed_movie_library(
+    handle: &crate::write_actor::WriteActorHandle,
+    name: &str,
+    dir: &tempfile::TempDir,
+) -> Library {
     seed_library(
-        pool,
+        handle,
         name,
         LibraryType::Movie,
         &dir.path().to_string_lossy(),
@@ -146,10 +216,14 @@ pub async fn seed_movie_library(pool: &SqlitePool, name: &str, dir: &tempfile::T
 /// Seed a media item linked to the given library. Uses sensible defaults for
 /// size, mtime, and optional fields (no season/album/track). This is the
 /// single source of truth for creating a media item in tests.
-pub async fn seed_media_item(pool: &SqlitePool, library_id: &LibraryId, path: &str) -> MediaItem {
+pub async fn seed_media_item(
+    handle: &crate::write_actor::WriteActorHandle,
+    library_id: &LibraryId,
+    path: &str,
+) -> MediaItem {
     let now = now_secs();
     media_item::insert(
-        pool,
+        handle,
         &NewMediaItem::builder()
             .library_id(library_id.clone())
             .path(path.to_owned())
@@ -173,10 +247,14 @@ pub async fn seed_media_item(pool: &SqlitePool, library_id: &LibraryId, path: &s
 /// `display_name` defaults to `username`. `password_hash` is a hardcoded PHC
 /// hash for the string "password" (only meaningful for Argon2id verification
 /// tests — most tests treat the hash as an opaque blob).
-pub async fn seed_user(pool: &SqlitePool, username: &str, is_admin: bool) -> User {
+pub async fn seed_user(
+    handle: &crate::write_actor::WriteActorHandle,
+    username: &str,
+    is_admin: bool,
+) -> User {
     let now = now_secs();
     user::insert(
-        pool,
+        handle,
         &NewUser {
             username: username.to_owned(),
             password_hash: "$argon2id$v=19$m=65536,t=3,p=4$c29tZXNhbHQ$RdescudvJCsgt3ub+b+dWRWJT1e8LlNnR5GbMfIHrUM"
@@ -196,35 +274,101 @@ pub async fn seed_user(pool: &SqlitePool, username: &str, is_admin: bool) -> Use
 /// All provider-sourced optional fields default to `None`; `needs_review`
 /// defaults to `false`.
 pub async fn seed_media_metadata(
-    pool: &SqlitePool,
+    handle: &crate::write_actor::WriteActorHandle,
     item_id: &ItemId,
     title: &str,
 ) -> MediaMetadata {
     let now = now_secs();
-    media_metadata::insert(
-        pool,
-        &NewMediaMetadata::builder()
-            .media_item_id(item_id.clone())
-            .title(title)
-            .created_at(now)
-            .updated_at(now)
-            .build()
-            .expect("seed_media_metadata: builder must not fail"),
-    )
-    .await
-    .expect("seed_media_metadata: insert must succeed")
+    let id = MediaMetadataId::new();
+    handle
+        .upsert(
+            WritePriority::Low,
+            TableName::MediaMetadata,
+            vec![
+                "id",
+                "media_item_id",
+                "title",
+                "year",
+                "runtime",
+                "overview",
+                "poster_url",
+                "provider_id",
+                "provider",
+                "release_date",
+                "vote_average",
+                "vote_count",
+                "content_rating",
+                "needs_review",
+                "created_at",
+                "updated_at",
+            ],
+            vec![
+                SqlValue::text(id.to_string()),
+                SqlValue::text(item_id.to_string()),
+                SqlValue::text(title),
+                SqlValue::null(),
+                SqlValue::null(),
+                SqlValue::null(),
+                SqlValue::null(),
+                SqlValue::null(),
+                SqlValue::null(),
+                SqlValue::null(),
+                SqlValue::null(),
+                SqlValue::null(),
+                SqlValue::null(),
+                SqlValue::integer(0),
+                SqlValue::integer(now),
+                SqlValue::integer(now),
+            ],
+            vec!["media_item_id"],
+            vec![
+                "title",
+                "year",
+                "runtime",
+                "overview",
+                "poster_url",
+                "provider_id",
+                "provider",
+                "release_date",
+                "vote_average",
+                "vote_count",
+                "content_rating",
+                "needs_review",
+                "updated_at",
+            ],
+        )
+        .await
+        .expect("seed_media_metadata: upsert must succeed");
+    MediaMetadata {
+        id,
+        media_item_id: item_id.clone(),
+        title: title.to_owned(),
+        year: None,
+        runtime: None,
+        overview: None,
+        poster_url: None,
+        provider_id: None,
+        provider: None,
+        release_date: None,
+        vote_average: None,
+        vote_count: None,
+        content_rating: None,
+        needs_review: false,
+        created_at: now,
+        updated_at: now,
+    }
 }
 
 /// Seed a metadata override for an item.
 pub async fn seed_metadata_override(
-    pool: &SqlitePool,
+    handle: &crate::write_actor::WriteActorHandle,
     item_id: &ItemId,
     field_name: &str,
     override_value: &str,
 ) -> MetadataOverride {
     let now = now_secs();
     metadata_override::insert(
-        pool,
+        handle,
         &NewMetadataOverride {
             media_item_id: item_id.clone(),
             field_name: field_name.to_owned(),
@@ -240,42 +384,77 @@ pub async fn seed_metadata_override(
 /// Seed a person with sensible defaults.
 ///
 /// `provider_id` and `headshot_url` default to `None`.
-pub async fn seed_person(pool: &SqlitePool, name: &str) -> Person {
+pub async fn seed_person(handle: &crate::write_actor::WriteActorHandle, name: &str) -> Person {
     let now = now_secs();
-    person::insert(
-        pool,
-        &NewPerson {
-            name: name.to_owned(),
-            provider_id: None,
-            headshot_url: None,
-            created_at: now,
-            updated_at: now,
-        },
-    )
-    .await
-    .expect("seed_person: insert must succeed")
+    let id = PersonId::new();
+    handle
+        .insert(
+            WritePriority::Low,
+            TableName::People,
+            vec![
+                "id",
+                "name",
+                "provider_id",
+                "headshot_url",
+                "created_at",
+                "updated_at",
+            ],
+            vec![
+                SqlValue::text(id.to_string()),
+                SqlValue::text(name),
+                SqlValue::null(),
+                SqlValue::null(),
+                SqlValue::integer(now),
+                SqlValue::integer(now),
+            ],
+        )
+        .await
+        .expect("seed_person: insert must succeed");
+    Person {
+        id,
+        name: name.to_owned(),
+        provider_id: None,
+        headshot_url: None,
+        created_at: now,
+        updated_at: now,
+    }
 }
 
 /// Seed a genre with sensible defaults.
-pub async fn seed_genre(pool: &SqlitePool, name: &str) -> Genre {
+pub async fn seed_genre(handle: &crate::write_actor::WriteActorHandle, name: &str) -> Genre {
     let now = now_secs();
-    genre::insert(
-        pool,
-        &NewGenre {
-            name: name.to_owned(),
-            created_at: now,
-            updated_at: now,
-        },
-    )
-    .await
-    .expect("seed_genre: insert must succeed")
+    let id = GenreId::new();
+    handle
+        .insert(
+            WritePriority::Low,
+            TableName::Genres,
+            vec!["id", "name", "created_at", "updated_at"],
+            vec![
+                SqlValue::text(id.to_string()),
+                SqlValue::text(name),
+                SqlValue::integer(now),
+                SqlValue::integer(now),
+            ],
+        )
+        .await
+        .expect("seed_genre: insert must succeed");
+    Genre {
+        id,
+        name: name.to_owned(),
+        created_at: now,
+        updated_at: now,
+    }
 }
 
 /// Seed a collection owned by a user with sensible defaults.
-pub async fn seed_collection(pool: &SqlitePool, owner_user_id: &UserId, name: &str) -> Collection {
+pub async fn seed_collection(
+    handle: &crate::write_actor::WriteActorHandle,
+    owner_user_id: &UserId,
+    name: &str,
+) -> Collection {
     let now = now_secs();
     collection::insert(
-        pool,
+        handle,
         &NewCollection::builder()
             .name(name)
             .owner_user_id(owner_user_id.clone())
@@ -291,40 +470,111 @@ pub async fn seed_collection(pool: &SqlitePool, owner_user_id: &UserId, name: &s
 /// Seed a TV show linked to a library with sensible defaults.
 ///
 /// `provider_id` and `provider` default to `None`.
-pub async fn seed_tv_show(pool: &SqlitePool, library_id: &LibraryId, title: &str) -> TvShow {
+pub async fn seed_tv_show(
+    handle: &crate::write_actor::WriteActorHandle,
+    library_id: &LibraryId,
+    title: &str,
+) -> TvShow {
     let now = now_secs();
-    tv_show::insert(
-        pool,
-        &NewTvShow {
-            library_id: library_id.clone(),
-            title: title.to_owned(),
-            provider_id: None,
-            provider: None,
-            created_at: now,
-            updated_at: now,
-        },
-    )
-    .await
-    .expect("seed_tv_show: insert must succeed")
+    let id = ShowId::new();
+    handle
+        .insert(
+            WritePriority::Low,
+            TableName::TvShows,
+            vec![
+                "id",
+                "library_id",
+                "title",
+                "provider_id",
+                "provider",
+                "poster_url",
+                "overview",
+                "year",
+                "content_rating",
+                "created_at",
+                "updated_at",
+            ],
+            vec![
+                SqlValue::text(id.to_string()),
+                SqlValue::text(library_id.to_string()),
+                SqlValue::text(title),
+                SqlValue::null(),
+                SqlValue::null(),
+                SqlValue::null(),
+                SqlValue::null(),
+                SqlValue::null(),
+                SqlValue::null(),
+                SqlValue::integer(now),
+                SqlValue::integer(now),
+            ],
+        )
+        .await
+        .expect("seed_tv_show: insert must succeed");
+    TvShow {
+        id,
+        library_id: library_id.clone(),
+        title: title.to_owned(),
+        provider_id: None,
+        provider: None,
+        poster_url: None,
+        overview: None,
+        year: None,
+        content_rating: None,
+        created_at: now,
+        updated_at: now,
+    }
 }
 
 /// Seed a TV season belonging to a show with sensible defaults.
 ///
 /// `provider_id` defaults to `None`.
-pub async fn seed_tv_season(pool: &SqlitePool, show_id: &ShowId, season_number: i64) -> TvSeason {
+pub async fn seed_tv_season(
+    handle: &crate::write_actor::WriteActorHandle,
+    show_id: &ShowId,
+    season_number: i64,
+) -> TvSeason {
     let now = now_secs();
-    tv_season::insert(
-        pool,
-        &NewTvSeason {
-            show_id: show_id.clone(),
-            season_number,
-            provider_id: None,
-            created_at: now,
-            updated_at: now,
-        },
-    )
-    .await
-    .expect("seed_tv_season: insert must succeed")
+    let id = SeasonId::new();
+    handle
+        .insert(
+            WritePriority::Low,
+            TableName::TvSeasons,
+            vec![
+                "id",
+                "show_id",
+                "season_number",
+                "provider_id",
+                "poster_url",
+                "overview",
+                "name",
+                "created_at",
+                "updated_at",
+            ],
+            vec![
+                SqlValue::text(id.to_string()),
+                SqlValue::text(show_id.to_string()),
+                SqlValue::integer(season_number),
+                SqlValue::null(),
+                SqlValue::null(),
+                SqlValue::null(),
+                SqlValue::null(),
+                SqlValue::integer(now),
+                SqlValue::integer(now),
+            ],
+        )
+        .await
+        .expect("seed_tv_season: insert must succeed");
+    TvSeason {
+        id,
+        show_id: show_id.clone(),
+        season_number,
+        provider_id: None,
+        poster_url: None,
+        overview: None,
+        name: None,
+        created_at: now,
+        updated_at: now,
+    }
 }
 
 /// Seed an album with sensible defaults.
@@ -332,46 +582,91 @@ pub async fn seed_tv_season(pool: &SqlitePool, show_id: &ShowId, season_number: 
 /// `provider_id` defaults to `None`. An artist matching the album's
 /// `artist_id` must exist before calling this factory (the repo validates
 /// the FK inside its transaction).
-pub async fn seed_album(pool: &SqlitePool, name: &str) -> Album {
+pub async fn seed_album(handle: &crate::write_actor::WriteActorHandle, name: &str) -> Album {
     // The album insert requires an existing artist, so create one inline.
-    let artist = seed_artist(pool, &format!("{name} Artist")).await;
+    let artist = seed_artist(handle, &format!("{name} Artist")).await;
     let now = now_secs();
-    album::insert_via_pool(
-        pool,
-        &NewAlbum::builder()
-            .artist_id(artist.id)
-            .title(name)
-            .created_at(now)
-            .updated_at(now)
-            .build()
-            .expect("seed_album: builder must not fail"),
-    )
-    .await
-    .expect("seed_album: insert must succeed")
+    let id = AlbumId::new();
+    handle
+        .insert(
+            WritePriority::Low,
+            TableName::Albums,
+            vec![
+                "id",
+                "artist_id",
+                "title",
+                "year",
+                "provider_id",
+                "created_at",
+                "updated_at",
+            ],
+            vec![
+                SqlValue::text(id.to_string()),
+                SqlValue::text(artist.id.to_string()),
+                SqlValue::text(name),
+                SqlValue::null(),
+                SqlValue::null(),
+                SqlValue::integer(now),
+                SqlValue::integer(now),
+            ],
+        )
+        .await
+        .expect("seed_album: insert must succeed");
+    Album {
+        id,
+        artist_id: artist.id,
+        title: name.to_owned(),
+        year: None,
+        provider_id: None,
+        created_at: now,
+        updated_at: now,
+    }
 }
 
 /// Seed an artist with sensible defaults.
 ///
 /// `provider_id` and `provider` default to `None`.
-pub async fn seed_artist(pool: &SqlitePool, name: &str) -> Artist {
+pub async fn seed_artist(handle: &crate::write_actor::WriteActorHandle, name: &str) -> Artist {
     let now = now_secs();
-    artist::insert(
-        pool,
-        &NewArtist::builder()
-            .name(name)
-            .created_at(now)
-            .updated_at(now)
-            .build()
-            .expect("seed_artist: builder must not fail"),
-    )
-    .await
-    .expect("seed_artist: insert must succeed")
+    let id = ArtistId::new();
+    handle
+        .insert(
+            WritePriority::Low,
+            TableName::Artists,
+            vec![
+                "id",
+                "name",
+                "provider_id",
+                "provider",
+                "created_at",
+                "updated_at",
+            ],
+            vec![
+                SqlValue::text(id.to_string()),
+                SqlValue::text(name),
+                SqlValue::null(),
+                SqlValue::null(),
+                SqlValue::integer(now),
+                SqlValue::integer(now),
+            ],
+        )
+        .await
+        .expect("seed_artist: insert must succeed");
+    Artist {
+        id,
+        name: name.to_owned(),
+        provider_id: None,
+        provider: None,
+        created_at: now,
+        updated_at: now,
+    }
 }
 
 /// Seed a playback state row for a (user, item) pair.
 ///
 /// `completed` defaults to `false`.
 pub async fn seed_playback_state(
+    handle: &crate::write_actor::WriteActorHandle,
     pool: &SqlitePool,
     user_id: &UserId,
     item_id: &ItemId,
@@ -381,6 +676,7 @@ pub async fn seed_playback_state(
     let now = now_secs();
     playback_state::upsert(
         pool,
+        handle,
         &UpsertPlaybackState {
             user_id: user_id.clone(),
             media_item_id: item_id.clone(),
@@ -398,11 +694,14 @@ pub async fn seed_playback_state(
 ///
 /// `token` defaults to a fresh UUID v4 string. `created_at` defaults to
 /// `now_secs()`. `expires_at` defaults to `created_at + 86400` (24 hours).
-pub async fn seed_session(pool: &SqlitePool, user_id: &UserId) -> Session {
+pub async fn seed_session(
+    handle: &crate::write_actor::WriteActorHandle,
+    user_id: &UserId,
+) -> Session {
     let now = now_secs();
     let token = uuid::Uuid::new_v4().to_string();
     session::insert(
-        pool,
+        handle,
         &NewSession {
             token,
             user_id: user_id.clone(),
@@ -419,13 +718,13 @@ pub async fn seed_session(pool: &SqlitePool, user_id: &UserId) -> Session {
 /// `token` defaults to a fresh UUID v4 string. `expires_at` and `revoked_at`
 /// default to `None`.
 pub async fn seed_share_token_library(
-    pool: &SqlitePool,
+    handle: &crate::write_actor::WriteActorHandle,
     library_id: &LibraryId,
     created_by: &UserId,
 ) -> ShareToken {
     let token = uuid::Uuid::new_v4().to_string();
     share_token::insert(
-        pool,
+        handle,
         &NewShareToken {
             token,
             scope: ShareScope::Library,
@@ -445,13 +744,13 @@ pub async fn seed_share_token_library(
 /// `token` defaults to a fresh UUID v4 string. `expires_at` and `revoked_at`
 /// default to `None`.
 pub async fn seed_share_token_item(
-    pool: &SqlitePool,
+    handle: &crate::write_actor::WriteActorHandle,
     item_id: &ItemId,
     created_by: &UserId,
 ) -> ShareToken {
     let token = uuid::Uuid::new_v4().to_string();
     share_token::insert(
-        pool,
+        handle,
         &NewShareToken {
             token,
             scope: ShareScope::Item,
@@ -471,6 +770,7 @@ pub async fn seed_share_token_item(
 /// `forced` and `is_default` default to `false`. `converted_path` defaults
 /// to `None`.
 pub async fn seed_subtitle_embedded(
+    handle: &crate::write_actor::WriteActorHandle,
     pool: &SqlitePool,
     item_id: &ItemId,
     language: &str,
@@ -479,7 +779,7 @@ pub async fn seed_subtitle_embedded(
 ) -> Subtitle {
     let now = now_secs();
     subtitle::insert_or_ignore(
-        pool,
+        handle,
         &NewSubtitle {
             media_item_id: item_id.clone(),
             language: Some(language.to_owned()),
@@ -512,6 +812,7 @@ pub async fn seed_subtitle_embedded(
 /// `forced` and `is_default` default to `false`. `converted_path` defaults
 /// to `None`.
 pub async fn seed_subtitle_external(
+    handle: &crate::write_actor::WriteActorHandle,
     pool: &SqlitePool,
     item_id: &ItemId,
     language: &str,
@@ -521,7 +822,7 @@ pub async fn seed_subtitle_external(
     let now = now_secs();
     let file_path_owned = file_path.to_owned();
     subtitle::insert_or_ignore(
-        pool,
+        handle,
         &NewSubtitle {
             media_item_id: item_id.clone(),
             language: Some(language.to_owned()),
@@ -553,13 +854,13 @@ pub async fn seed_subtitle_external(
 ///
 /// `sort` defaults to `"path"`. `rules` defaults to an empty JSON array.
 pub async fn seed_smart_playlist(
-    pool: &SqlitePool,
+    handle: &crate::write_actor::WriteActorHandle,
     name: &str,
     owner_user_id: &UserId,
 ) -> SmartPlaylist {
     let now = now_secs();
     smart_playlist::insert(
-        pool,
+        handle,
         &NewSmartPlaylist::builder()
             .owner_user_id(owner_user_id.clone())
             .name(name)
@@ -599,10 +900,11 @@ pub async fn seed_activity_feed_entry(
 
 /// Seed a download record.
 ///
-/// `id` is auto-generated (UUID v7, matching the cache file stem convention
-/// ADR-030 decision 7). `created_at` defaults to `now_secs()`.
+/// `id` is auto-generated (UUID v7, matching the cache file stem convention).
+/// `created_at` defaults to `now_secs()`.
+#[allow(clippy::too_many_arguments)]
 pub async fn seed_download(
-    pool: &SqlitePool,
+    handle: &crate::write_actor::WriteActorHandle,
     user_id: &UserId,
     media_item_id: &ItemId,
     device_id: &str,
@@ -612,7 +914,7 @@ pub async fn seed_download(
 ) -> Download {
     let now = now_secs();
     download::insert(
-        pool,
+        handle,
         DownloadId::new(),
         &NewDownload {
             user_id: user_id.clone(),
@@ -634,14 +936,14 @@ pub async fn seed_download(
 /// The repo always inserts `enabled = 1` — no additional `enabled` field
 /// exists on the input struct.
 pub async fn seed_webhook_config(
-    pool: &SqlitePool,
+    handle: &crate::write_actor::WriteActorHandle,
     url: &str,
     event_filter: &[&str],
     created_by: &UserId,
 ) -> WebhookConfig {
     let now = now_secs();
     webhook_config::insert(
-        pool,
+        handle,
         &NewWebhookConfig::from_event_types(
             WebhookConfigId::new(),
             url.to_owned(),
@@ -659,13 +961,738 @@ pub async fn seed_webhook_config(
 /// Idempotent: if the (user, item) pair is already favorited, the existing
 /// row is returned unchanged. `created_at` is set by the repo internally.
 pub async fn seed_user_favorite(
+    handle: &crate::write_actor::WriteActorHandle,
     pool: &SqlitePool,
     user_id: &UserId,
     media_item_id: &ItemId,
 ) -> UserFavorite {
-    favorite::add(pool, user_id.clone(), media_item_id.clone())
+    favorite::add(pool, handle, user_id.clone(), media_item_id.clone())
         .await
         .expect("seed_user_favorite: add must succeed")
+}
+
+// ---------------------------------------------------------------------------
+// Actor-backed write helpers (test-only equivalents of removed repo writers)
+// ---------------------------------------------------------------------------
+
+pub async fn insert_media_metadata(
+    handle: &crate::write_actor::WriteActorHandle,
+    new: &NewMediaMetadata,
+) -> Result<MediaMetadata, ModelError> {
+    let id = MediaMetadataId::new();
+    let vote_average = match new.vote_average() {
+        Some(v) => SqlValue::real(v),
+        None => SqlValue::null(),
+    };
+    handle
+        .insert(
+            WritePriority::Low,
+            TableName::MediaMetadata,
+            vec![
+                "id",
+                "media_item_id",
+                "title",
+                "year",
+                "runtime",
+                "overview",
+                "poster_url",
+                "provider_id",
+                "provider",
+                "release_date",
+                "vote_average",
+                "vote_count",
+                "content_rating",
+                "needs_review",
+                "created_at",
+                "updated_at",
+            ],
+            vec![
+                SqlValue::text(id.to_string()),
+                SqlValue::text(new.media_item_id().to_string()),
+                SqlValue::text(new.title()),
+                SqlValue::opt_integer(new.year()),
+                SqlValue::opt_integer(new.runtime()),
+                SqlValue::opt_text(new.overview()),
+                SqlValue::opt_text(new.poster_url()),
+                SqlValue::opt_text(new.provider_id()),
+                SqlValue::opt_text(new.provider()),
+                SqlValue::opt_text(new.release_date()),
+                vote_average,
+                SqlValue::opt_integer(new.vote_count()),
+                SqlValue::opt_text(new.content_rating()),
+                SqlValue::integer(if new.needs_review() { 1 } else { 0 }),
+                SqlValue::integer(new.created_at()),
+                SqlValue::integer(new.updated_at()),
+            ],
+        )
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    Ok(MediaMetadata {
+        id,
+        media_item_id: new.media_item_id(),
+        title: new.title().to_owned(),
+        year: new.year(),
+        runtime: new.runtime(),
+        overview: new.overview().map(str::to_owned),
+        poster_url: new.poster_url().map(str::to_owned),
+        provider_id: new.provider_id().map(str::to_owned),
+        provider: new.provider().map(str::to_owned),
+        release_date: new.release_date().map(str::to_owned),
+        vote_average: new.vote_average(),
+        vote_count: new.vote_count(),
+        content_rating: new.content_rating().map(str::to_owned),
+        needs_review: new.needs_review(),
+        created_at: new.created_at(),
+        updated_at: new.updated_at(),
+    })
+}
+
+pub async fn update_media_metadata(
+    handle: &crate::write_actor::WriteActorHandle,
+    pool: &SqlitePool,
+    fields: &UpdateMediaMetadata,
+) -> Result<MediaMetadata, ModelError> {
+    let now = now_secs();
+    let vote_average = match fields.vote_average {
+        Some(v) => SqlValue::real(v),
+        None => SqlValue::null(),
+    };
+    handle
+        .update(
+            WritePriority::Low,
+            TableName::MediaMetadata,
+            vec![
+                "title",
+                "year",
+                "runtime",
+                "overview",
+                "poster_url",
+                "provider_id",
+                "provider",
+                "release_date",
+                "vote_average",
+                "vote_count",
+                "content_rating",
+                "needs_review",
+                "updated_at",
+            ],
+            vec![
+                SqlValue::text(&fields.title),
+                SqlValue::opt_integer(fields.year),
+                SqlValue::opt_integer(fields.runtime),
+                SqlValue::opt_text(fields.overview.as_deref()),
+                SqlValue::opt_text(fields.poster_url.as_deref()),
+                SqlValue::opt_text(fields.provider_id.as_deref()),
+                SqlValue::opt_text(fields.provider.as_deref()),
+                SqlValue::opt_text(fields.release_date.as_deref()),
+                vote_average,
+                SqlValue::opt_integer(fields.vote_count),
+                SqlValue::opt_text(fields.content_rating.as_deref()),
+                SqlValue::integer(if fields.needs_review { 1 } else { 0 }),
+                SqlValue::integer(now),
+            ],
+            vec!["media_item_id"],
+            vec![SqlValue::text(fields.media_item_id.to_string())],
+        )
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    media_metadata::find_by_media_item_id(pool, fields.media_item_id.clone()).await
+}
+
+pub async fn upsert_media_metadata(
+    handle: &crate::write_actor::WriteActorHandle,
+    pool: &SqlitePool,
+    params: UpsertMetadata<'_>,
+) -> Result<MediaMetadata, ModelError> {
+    let now = now_secs();
+    let id = MediaMetadataId::new();
+    handle
+        .upsert(
+            WritePriority::Low,
+            TableName::MediaMetadata,
+            vec![
+                "id",
+                "media_item_id",
+                "title",
+                "year",
+                "runtime",
+                "overview",
+                "poster_url",
+                "provider_id",
+                "provider",
+                "release_date",
+                "vote_average",
+                "vote_count",
+                "content_rating",
+                "needs_review",
+                "created_at",
+                "updated_at",
+            ],
+            vec![
+                SqlValue::text(id.to_string()),
+                SqlValue::text(params.media_item_id.to_string()),
+                SqlValue::text(&params.metadata.title),
+                SqlValue::opt_integer(params.metadata.year),
+                SqlValue::opt_integer(params.metadata.runtime),
+                SqlValue::opt_text(params.metadata.overview.as_deref()),
+                SqlValue::opt_text(params.metadata.poster_url.as_deref()),
+                SqlValue::text(&params.metadata.provider_id),
+                SqlValue::text(&params.metadata.provider),
+                SqlValue::opt_text(params.metadata.release_date.as_deref()),
+                match params.metadata.vote_average {
+                    Some(v) => SqlValue::real(v),
+                    None => SqlValue::null(),
+                },
+                SqlValue::opt_integer(params.metadata.vote_count),
+                SqlValue::opt_text(params.metadata.content_rating.as_deref()),
+                SqlValue::integer(if params.needs_review { 1 } else { 0 }),
+                SqlValue::integer(now),
+                SqlValue::integer(now),
+            ],
+            vec!["media_item_id"],
+            vec![
+                "title",
+                "year",
+                "runtime",
+                "overview",
+                "poster_url",
+                "provider_id",
+                "provider",
+                "release_date",
+                "vote_average",
+                "vote_count",
+                "content_rating",
+                "needs_review",
+                "updated_at",
+            ],
+        )
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    // Read back the persisted row: ON CONFLICT (media_item_id) DO UPDATE keeps
+    // the existing id and created_at stable, which the actor's u64 rows-affected
+    // reply cannot report.
+    media_metadata::find_by_media_item_id(pool, params.media_item_id.clone()).await
+}
+
+pub async fn insert_tv_show(
+    handle: &crate::write_actor::WriteActorHandle,
+    new: &NewTvShow,
+) -> Result<TvShow, ModelError> {
+    let id = ShowId::new();
+    handle
+        .insert(
+            WritePriority::Low,
+            TableName::TvShows,
+            vec![
+                "id",
+                "library_id",
+                "title",
+                "provider_id",
+                "provider",
+                "poster_url",
+                "overview",
+                "year",
+                "content_rating",
+                "created_at",
+                "updated_at",
+            ],
+            vec![
+                SqlValue::text(id.to_string()),
+                SqlValue::text(new.library_id.to_string()),
+                SqlValue::text(&new.title),
+                SqlValue::opt_text(new.provider_id.as_deref()),
+                SqlValue::opt_text(new.provider.as_deref()),
+                SqlValue::null(),
+                SqlValue::null(),
+                SqlValue::null(),
+                SqlValue::null(),
+                SqlValue::integer(new.created_at),
+                SqlValue::integer(new.updated_at),
+            ],
+        )
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    Ok(TvShow {
+        id,
+        library_id: new.library_id.clone(),
+        title: new.title.clone(),
+        provider_id: new.provider_id.clone(),
+        provider: new.provider.clone(),
+        poster_url: None,
+        overview: None,
+        year: None,
+        content_rating: None,
+        created_at: new.created_at,
+        updated_at: new.updated_at,
+    })
+}
+
+pub async fn insert_tv_season(
+    handle: &crate::write_actor::WriteActorHandle,
+    new: &NewTvSeason,
+) -> Result<TvSeason, ModelError> {
+    let id = SeasonId::new();
+    handle
+        .insert(
+            WritePriority::Low,
+            TableName::TvSeasons,
+            vec![
+                "id",
+                "show_id",
+                "season_number",
+                "provider_id",
+                "poster_url",
+                "overview",
+                "name",
+                "created_at",
+                "updated_at",
+            ],
+            vec![
+                SqlValue::text(id.to_string()),
+                SqlValue::text(new.show_id.to_string()),
+                SqlValue::integer(new.season_number),
+                SqlValue::opt_text(new.provider_id.as_deref()),
+                SqlValue::null(),
+                SqlValue::null(),
+                SqlValue::null(),
+                SqlValue::integer(new.created_at),
+                SqlValue::integer(new.updated_at),
+            ],
+        )
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    Ok(TvSeason {
+        id,
+        show_id: new.show_id.clone(),
+        season_number: new.season_number,
+        provider_id: new.provider_id.clone(),
+        poster_url: None,
+        overview: None,
+        name: None,
+        created_at: new.created_at,
+        updated_at: new.updated_at,
+    })
+}
+
+pub async fn insert_artist(
+    handle: &crate::write_actor::WriteActorHandle,
+    new: &NewArtist,
+) -> Result<Artist, ModelError> {
+    let id = ArtistId::new();
+    handle
+        .insert(
+            WritePriority::Low,
+            TableName::Artists,
+            vec![
+                "id",
+                "name",
+                "provider_id",
+                "provider",
+                "created_at",
+                "updated_at",
+            ],
+            vec![
+                SqlValue::text(id.to_string()),
+                SqlValue::text(new.name()),
+                SqlValue::opt_text(new.provider_id()),
+                SqlValue::opt_text(new.provider()),
+                SqlValue::integer(new.created_at()),
+                SqlValue::integer(new.updated_at()),
+            ],
+        )
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    Ok(Artist {
+        id,
+        name: new.name().to_owned(),
+        provider_id: new.provider_id().map(str::to_owned),
+        provider: new.provider().map(str::to_owned),
+        created_at: new.created_at(),
+        updated_at: new.updated_at(),
+    })
+}
+
+pub async fn insert_genre(
+    handle: &crate::write_actor::WriteActorHandle,
+    new: &NewGenre,
+) -> Result<Genre, ModelError> {
+    let id = GenreId::new();
+    handle
+        .insert(
+            WritePriority::Low,
+            TableName::Genres,
+            vec!["id", "name", "created_at", "updated_at"],
+            vec![
+                SqlValue::text(id.to_string()),
+                SqlValue::text(&new.name),
+                SqlValue::integer(new.created_at),
+                SqlValue::integer(new.updated_at),
+            ],
+        )
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    Ok(Genre {
+        id,
+        name: new.name.clone(),
+        created_at: new.created_at,
+        updated_at: new.updated_at,
+    })
+}
+
+pub async fn insert_genres_batch(
+    handle: &crate::write_actor::WriteActorHandle,
+    genres: &[NewGenre],
+) -> Result<Vec<Genre>, ModelError> {
+    let mut out = Vec::with_capacity(genres.len());
+    for g in genres {
+        out.push(insert_genre(handle, g).await?);
+    }
+    Ok(out)
+}
+
+pub async fn insert_person(
+    handle: &crate::write_actor::WriteActorHandle,
+    new: &NewPerson,
+) -> Result<Person, ModelError> {
+    let id = PersonId::new();
+    handle
+        .insert(
+            WritePriority::Low,
+            TableName::People,
+            vec![
+                "id",
+                "name",
+                "provider_id",
+                "headshot_url",
+                "created_at",
+                "updated_at",
+            ],
+            vec![
+                SqlValue::text(id.to_string()),
+                SqlValue::text(&new.name),
+                SqlValue::opt_text(new.provider_id.as_deref()),
+                SqlValue::opt_text(new.headshot_url.as_deref()),
+                SqlValue::integer(new.created_at),
+                SqlValue::integer(new.updated_at),
+            ],
+        )
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    Ok(Person {
+        id,
+        name: new.name.clone(),
+        provider_id: new.provider_id.clone(),
+        headshot_url: new.headshot_url.clone(),
+        created_at: new.created_at,
+        updated_at: new.updated_at,
+    })
+}
+
+pub async fn insert_persons_batch(
+    handle: &crate::write_actor::WriteActorHandle,
+    persons: &[NewPerson],
+) -> Result<Vec<Person>, ModelError> {
+    let mut out = Vec::with_capacity(persons.len());
+    for p in persons {
+        out.push(insert_person(handle, p).await?);
+    }
+    Ok(out)
+}
+
+pub async fn insert_album(
+    handle: &crate::write_actor::WriteActorHandle,
+    new: &NewAlbum,
+) -> Result<Album, ModelError> {
+    let id = AlbumId::new();
+    handle
+        .insert(
+            WritePriority::Low,
+            TableName::Albums,
+            vec![
+                "id",
+                "artist_id",
+                "title",
+                "year",
+                "provider_id",
+                "created_at",
+                "updated_at",
+            ],
+            vec![
+                SqlValue::text(id.to_string()),
+                SqlValue::text(new.artist_id().to_string()),
+                SqlValue::text(new.title()),
+                SqlValue::opt_integer(new.year()),
+                SqlValue::opt_text(new.provider_id()),
+                SqlValue::integer(new.created_at()),
+                SqlValue::integer(new.updated_at()),
+            ],
+        )
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    Ok(Album {
+        id,
+        artist_id: new.artist_id(),
+        title: new.title().to_owned(),
+        year: new.year(),
+        provider_id: new.provider_id().map(str::to_owned),
+        created_at: new.created_at(),
+        updated_at: new.updated_at(),
+    })
+}
+
+pub async fn tag_genre(
+    handle: &crate::write_actor::WriteActorHandle,
+    new: &NewMediaItemGenre,
+) -> Result<MediaItemGenre, ModelError> {
+    let id = MediaItemGenreId::new();
+    handle
+        .insert(
+            WritePriority::Low,
+            TableName::GenreTags,
+            vec!["id", "media_item_id", "genre_id", "created_at"],
+            vec![
+                SqlValue::text(id.to_string()),
+                SqlValue::text(new.media_item_id.to_string()),
+                SqlValue::text(new.genre_id.to_string()),
+                SqlValue::integer(new.created_at),
+            ],
+        )
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    Ok(MediaItemGenre {
+        id,
+        media_item_id: new.media_item_id.clone(),
+        genre_id: new.genre_id.clone(),
+        created_at: new.created_at,
+    })
+}
+
+pub async fn tag_genres_batch(
+    handle: &crate::write_actor::WriteActorHandle,
+    tags: &[NewMediaItemGenre],
+) -> Result<(), ModelError> {
+    for t in tags {
+        tag_genre(handle, t).await?;
+    }
+    Ok(())
+}
+
+pub async fn untag_genre(
+    handle: &crate::write_actor::WriteActorHandle,
+    media_item_id: ItemId,
+    genre_id: GenreId,
+) -> Result<bool, ModelError> {
+    handle
+        .delete(
+            WritePriority::Low,
+            TableName::GenreTags,
+            vec!["media_item_id", "genre_id"],
+            vec![
+                SqlValue::text(media_item_id.to_string()),
+                SqlValue::text(genre_id.to_string()),
+            ],
+        )
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))
+        .map(|n| n > 0)
+}
+
+pub async fn credit_as_cast(
+    handle: &crate::write_actor::WriteActorHandle,
+    new: &NewMediaItemCast,
+) -> Result<MediaItemCast, ModelError> {
+    if let Some(order) = new.billing_order {
+        if order < 0 {
+            return Err(ModelError::DatabaseError(
+                "billing_order must be non-negative".to_string(),
+            ));
+        }
+    }
+    let id = MediaItemCastId::new();
+    handle
+        .insert(
+            WritePriority::Low,
+            TableName::MediaItemCast,
+            vec![
+                "id",
+                "media_item_id",
+                "person_id",
+                "character_name",
+                "billing_order",
+                "created_at",
+            ],
+            vec![
+                SqlValue::text(id.to_string()),
+                SqlValue::text(new.media_item_id.to_string()),
+                SqlValue::text(new.person_id.to_string()),
+                SqlValue::opt_text(new.character_name.as_deref()),
+                SqlValue::opt_integer(new.billing_order),
+                SqlValue::integer(new.created_at),
+            ],
+        )
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    Ok(MediaItemCast {
+        id,
+        media_item_id: new.media_item_id.clone(),
+        person_id: new.person_id.clone(),
+        character_name: new.character_name.clone(),
+        billing_order: new.billing_order,
+        created_at: new.created_at,
+    })
+}
+
+pub async fn credit_as_cast_batch(
+    handle: &crate::write_actor::WriteActorHandle,
+    credits: &[NewMediaItemCast],
+) -> Result<(), ModelError> {
+    for c in credits {
+        credit_as_cast(handle, c).await?;
+    }
+    Ok(())
+}
+
+pub async fn credit_as_crew(
+    handle: &crate::write_actor::WriteActorHandle,
+    new: &NewMediaItemCrew,
+) -> Result<MediaItemCrew, ModelError> {
+    let id = MediaItemCrewId::new();
+    handle
+        .insert(
+            WritePriority::Low,
+            TableName::MediaItemCrew,
+            vec!["id", "media_item_id", "person_id", "job", "created_at"],
+            vec![
+                SqlValue::text(id.to_string()),
+                SqlValue::text(new.media_item_id.to_string()),
+                SqlValue::text(new.person_id.to_string()),
+                SqlValue::text(&new.job),
+                SqlValue::integer(new.created_at),
+            ],
+        )
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    Ok(MediaItemCrew {
+        id,
+        media_item_id: new.media_item_id.clone(),
+        person_id: new.person_id.clone(),
+        job: new.job.clone(),
+        created_at: new.created_at,
+    })
+}
+
+pub async fn credit_as_crew_batch(
+    handle: &crate::write_actor::WriteActorHandle,
+    credits: &[NewMediaItemCrew],
+) -> Result<(), ModelError> {
+    for c in credits {
+        credit_as_crew(handle, c).await?;
+    }
+    Ok(())
+}
+
+pub async fn uncredit_cast(
+    handle: &crate::write_actor::WriteActorHandle,
+    pool: &SqlitePool,
+    params: &UncreditCastParams<'_>,
+) -> Result<bool, ModelError> {
+    let row: Option<(MediaItemCastId,)> = sqlx::query_as(
+        "SELECT id FROM media_item_cast \
+             WHERE media_item_id = ?1 AND person_id = ?2 \
+               AND character_name IS NOT DISTINCT FROM ?3 \
+             LIMIT 1",
+    )
+    .bind(&params.media_item_id)
+    .bind(&params.person_id)
+    .bind(params.character_name)
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+
+    let Some((id,)) = row else {
+        return Ok(false);
+    };
+
+    handle
+        .delete(
+            WritePriority::Low,
+            TableName::MediaItemCast,
+            vec!["id"],
+            vec![SqlValue::text(id.to_string())],
+        )
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))
+        .map(|n| n > 0)
+}
+
+pub async fn uncredit_crew(
+    handle: &crate::write_actor::WriteActorHandle,
+    params: &UncreditCrewParams<'_>,
+) -> Result<bool, ModelError> {
+    handle
+        .delete(
+            WritePriority::Low,
+            TableName::MediaItemCrew,
+            vec!["media_item_id", "person_id", "job"],
+            vec![
+                SqlValue::text(params.media_item_id.to_string()),
+                SqlValue::text(params.person_id.to_string()),
+                SqlValue::text(params.job),
+            ],
+        )
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))
+        .map(|n| n > 0)
+}
+
+pub async fn link_item_to_season(
+    handle: &crate::write_actor::WriteActorHandle,
+    pool: &SqlitePool,
+    params: &LinkToSeasonParams,
+) -> Result<MediaItem, ModelError> {
+    tv_season::find_by_id(pool, params.season_id.clone()).await?;
+    let now = now_secs();
+    handle
+        .update(
+            WritePriority::Low,
+            TableName::MediaItems,
+            vec!["season_id", "episode_number", "updated_at"],
+            vec![
+                SqlValue::text(params.season_id.to_string()),
+                SqlValue::integer(params.episode_number),
+                SqlValue::integer(now),
+            ],
+            vec!["id"],
+            vec![SqlValue::text(params.id.to_string())],
+        )
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    media_item::find_by_id(pool, params.id.clone()).await
+}
+
+pub async fn link_item_to_album(
+    handle: &crate::write_actor::WriteActorHandle,
+    pool: &SqlitePool,
+    params: &LinkToAlbumParams,
+) -> Result<MediaItem, ModelError> {
+    crate::models::album::find_by_id(pool, params.album_id.clone()).await?;
+    let now = now_secs();
+    handle
+        .update(
+            WritePriority::Low,
+            TableName::MediaItems,
+            vec!["album_id", "track_number", "updated_at"],
+            vec![
+                SqlValue::text(params.album_id.to_string()),
+                SqlValue::integer(params.track_number),
+                SqlValue::integer(now),
+            ],
+            vec!["id"],
+            vec![SqlValue::text(params.id.to_string())],
+        )
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    media_item::find_by_id(pool, params.id.clone()).await
 }
 
 // ---------------------------------------------------------------------------
