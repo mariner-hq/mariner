@@ -122,6 +122,7 @@ pub async fn get_genre_items(
             offset,
             limit,
             restriction.as_ref(),
+            Some(auth.id()),
         )
         .await?;
 

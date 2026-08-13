@@ -56,6 +56,11 @@ pub enum ModelError {
     #[error("user not found: {0}")]
     UserNotFound(String),
 
+    /// A user with the given username already exists (unique constraint on
+    /// `users.username`). Carries the offending name for the 409 message.
+    #[error("a user named '{0}' already exists")]
+    DuplicateUser(String),
+
     /// A user favorite (watchlist) entry for the given (user, item) pair was not found.
     #[error("user favorite not found: {0}")]
     UserFavoriteNotFound(String),

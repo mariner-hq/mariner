@@ -240,7 +240,7 @@ async fn get_share_scope(
         }
         ShareScope::Item => {
             let item_id = token.item_id.ok_or(ModelError::ShareTokenScopeMismatch)?;
-            let item = state.browse_service.get_item(item_id, None).await?;
+            let item = state.browse_service.get_item(item_id, None, None).await?;
             Ok(Json(GuestShareResponse::for_item(
                 ItemResponse::from_enriched(&item),
                 token.expires_at,
@@ -286,7 +286,7 @@ async fn get_share_library_items(
     let (offset, limit) = clamp_pagination(params);
     let result = state
         .browse_service
-        .list_library_items(library_id, offset, limit, Default::default(), None)
+        .list_library_items(library_id, offset, limit, Default::default(), None, None)
         .await?;
 
     Ok(Json(PaginatedItemsResponse::from_result(result)))
@@ -322,7 +322,7 @@ async fn get_share_item(
         .validate_scope_for_item(&token, item_id.clone())
         .await?;
 
-    let item = state.browse_service.get_item(item_id, None).await?;
+    let item = state.browse_service.get_item(item_id, None, None).await?;
     Ok(Json(ItemResponse::from_enriched(&item)))
 }
 

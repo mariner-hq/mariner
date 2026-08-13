@@ -680,8 +680,8 @@ mod tests {
             .await
             .expect_err("duplicate username should fail");
         assert!(
-            matches!(&err, ServiceError::Repository(ModelError::DatabaseError(msg)) if msg.contains("UNIQUE")),
-            "expected DatabaseError with UNIQUE, got {err:?}"
+            matches!(&err, ServiceError::Repository(ModelError::DuplicateUser(name)) if name == "dup"),
+            "expected DuplicateUser, got {err:?}"
         );
     }
 

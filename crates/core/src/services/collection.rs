@@ -5,13 +5,13 @@
 //! (the same pattern as smart playlists and playback state) until real
 //! accounts land.
 
-use crate::domain::{CollectionId, ItemId};
+use crate::domain::{CollectionId, ItemId, UserId};
 use crate::models::collection::{self, NewCollection, NewCollectionItem};
 use crate::models::media_item;
 use crate::models::Collection;
 use crate::models::ModelError;
 use crate::parental::ContentRestriction;
-use crate::services::browse::{default_owner_id, enrich_items, PaginatedItemsResult};
+use crate::services::browse::{enrich_items, PaginatedItemsResult};
 use crate::services::parental::assert_item_viewable;
 use crate::services::ServiceError;
 use crate::util;
@@ -57,10 +57,9 @@ impl CollectionService {
             .ok_or(ServiceError::WriteActorNotConfigured)
     }
 
-    /// List the owner's collections, ordered by name, each with its item count.
-    pub async fn list(&self) -> Result<Vec<CollectionWithCount>, ServiceError> {
-        let owner = default_owner_id(&self.pool, self.wa()?).await?;
-        let collections = collection::find_by_owner_id(&self.pool, owner).await?;
+    /// List a user's collections, ordered by name, each with its item count.
+    pub async fn list(&self, user_id: UserId) -> Result<Vec<CollectionWithCount>, ServiceError> {
+        let collections = collection::find_by_owner_id(&self.pool, user_id).await?;
         let ids: Vec<CollectionId> = collections.iter().map(|c| c.id.clone()).collect();
         let counts = collection::count_items_by_collection_ids(&self.pool, &ids).await?;
 
@@ -85,16 +84,15 @@ impl CollectionService {
         })
     }
 
-    /// Create a collection for the default owner.
+    /// Create a collection for the authenticated user.
     ///
     /// An empty (or whitespace-only) name is rejected with
     /// `ModelError::InvalidModel` (422) before any write.
-    pub async fn create(&self, name: &str) -> Result<Collection, ServiceError> {
-        let owner = default_owner_id(&self.pool, self.wa()?).await?;
+    pub async fn create(&self, user_id: UserId, name: &str) -> Result<Collection, ServiceError> {
         let now = util::now_secs()?;
 
         let new = NewCollection::builder()
-            .owner_user_id(owner)
+            .owner_user_id(user_id)
             .name(name.to_owned())
             .created_at(now)
             .updated_at(now)
@@ -154,6 +152,7 @@ impl CollectionService {
         offset: i64,
         limit: i64,
         restriction: Option<&ContentRestriction>,
+        viewer: Option<UserId>,
     ) -> Result<PaginatedItemsResult, ServiceError> {
         collection::find_by_id(&self.pool, id.clone()).await?;
         let total =
@@ -178,7 +177,7 @@ impl CollectionService {
             .filter_map(|r| by_id.remove(&r.media_item_id))
             .collect();
 
-        let items = enrich_items(&self.pool, self.wa()?, ordered).await?;
+        let items = enrich_items(&self.pool, ordered, viewer).await?;
         Ok(PaginatedItemsResult {
             items,
             total,

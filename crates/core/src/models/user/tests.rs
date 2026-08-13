@@ -83,8 +83,8 @@ async fn duplicate_username_rejected() {
     .expect_err("duplicate username should fail");
 
     assert!(
-        matches!(&err, ModelError::DatabaseError(msg) if msg.contains("UNIQUE")),
-        "expected DatabaseError with UNIQUE constraint, got {err:?}",
+        matches!(&err, ModelError::DuplicateUser(name) if name == "bob"),
+        "expected DuplicateUser, got {err:?}",
     );
 }
 

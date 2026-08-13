@@ -77,7 +77,14 @@ pub async fn global_search(
     );
 
     let result = service
-        .search(&params.q, media_type, offset, limit, restriction.as_ref())
+        .search(
+            &params.q,
+            media_type,
+            offset,
+            limit,
+            restriction.as_ref(),
+            Some(auth.id()),
+        )
         .await?;
     Ok(Json(PaginatedItemsResponse::from_result(result)))
 }

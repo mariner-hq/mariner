@@ -56,7 +56,9 @@ pub async fn list_favorites(
         auth.user.max_content_rating.as_deref(),
         auth.pin_override_active,
     );
-    let result = service.list(offset, limit, restriction.as_ref()).await?;
+    let result = service
+        .list(auth.id(), offset, limit, restriction.as_ref())
+        .await?;
     Ok(Json(PaginatedItemsResponse::from_result(result)))
 }
 
@@ -84,7 +86,11 @@ pub async fn add_favorite(
         auth.pin_override_active,
     );
     service
-        .add(ItemId::parse_str(&item_id)?, restriction.as_ref())
+        .add(
+            auth.id(),
+            ItemId::parse_str(&item_id)?,
+            restriction.as_ref(),
+        )
         .await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -103,10 +109,15 @@ pub async fn add_favorite(
 )]
 pub async fn remove_favorite(
     State(service): State<FavoriteService>,
-    _auth: AuthUser,
+    auth: AuthUser,
     Path(item_id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
-    service.remove(ItemId::parse_str(&item_id)?).await?;
+    service
+        .remove(auth.id(), ItemId::parse_str(&item_id)?)
+        .await?;
+    service
+        .remove(auth.id(), ItemId::parse_str(&item_id)?)
+        .await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

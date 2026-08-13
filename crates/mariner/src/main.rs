@@ -373,15 +373,11 @@ fn build_enrichment_service(
 ) -> Option<EnrichmentService> {
     use mariner_core::metadata::gateway::Gateway;
     use mariner_core::metadata::providers::{
-        ItunesProvider, MusicBrainzProvider, NotFoundProvider, TmdbProvider, TvdbProvider,
-        WikipediaEnricher,
+        ItunesProvider, MusicBrainzProvider, TmdbProvider, TvdbProvider, WikipediaEnricher,
     };
     use mariner_core::metadata::traits::{FieldEnricher, MatchProvider};
     use mariner_core::models::LibraryType;
-
-    fn into_match<T: MatchProvider + 'static>(p: T) -> Arc<dyn MatchProvider> {
-        Arc::new(p)
-    }
+    use std::collections::HashMap;
 
     // Resolve provider keys from the new config system.
     // This picks up keys from env vars (MARINER_PROVIDERS__*), TOML file,
@@ -400,69 +396,60 @@ fn build_enrichment_service(
         None
     }
 
-    // TMDb (keyed).
-    let tmdb: Arc<dyn MatchProvider> = if let Some(key) = resolve_key(config, "tmdb") {
+    // Build only the providers that are actually configured. Keyed providers
+    // (TMDb, TVDb) need a key; keyless ones (MusicBrainz, iTunes, Wikipedia)
+    // need successful init. Anything missing is skipped entirely — never
+    // substituted with a NotFound placeholder, which would still be "hit"
+    // (and logged) during enrichment.
+    let mut match_registry: HashMap<&'static str, Arc<dyn MatchProvider>> = HashMap::new();
+
+    if let Some(key) = resolve_key(config, "tmdb") {
         match TmdbProvider::new(key, Some(config.enrichment.metadata_language.clone())) {
             Ok(p) => {
                 tracing::info!(
                     "TMDb provider configured (language={})",
                     config.enrichment.metadata_language
                 );
-                Arc::new(p)
+                match_registry.insert("tmdb", Arc::new(p));
             }
-            Err(e) => {
-                tracing::warn!("TMDb provider init failed: {e}");
-                return None;
-            }
+            Err(e) => tracing::warn!("TMDb provider init failed — skipped: {e}"),
         }
     } else {
-        tracing::info!("no TMDb key — movie/TV enrichment disabled");
-        into_match(NotFoundProvider)
-    };
+        tracing::info!(
+            "no TMDb key — TMDb skipped; movie/TV enrichment uses other configured providers"
+        );
+    }
 
-    // TVDb (keyed).
-    let tvdb: Arc<dyn MatchProvider> = if let Some(key) = resolve_key(config, "tvdb") {
+    if let Some(key) = resolve_key(config, "tvdb") {
         match TvdbProvider::new(key) {
             Ok(p) => {
                 tracing::info!("TVDb provider configured");
-                Arc::new(p)
+                match_registry.insert("tvdb", Arc::new(p));
             }
-            Err(e) => {
-                tracing::warn!("TVDb provider init failed: {e}");
-                return None;
-            }
+            Err(e) => tracing::warn!("TVDb provider init failed — skipped: {e}"),
         }
     } else {
-        tracing::info!("no TVDb key — TV enrichment will fall back to TMDb");
-        into_match(NotFoundProvider)
-    };
+        tracing::info!("no TVDb key — TVDb skipped; TV enrichment will use TMDb");
+    }
 
-    // MusicBrainz (keyless — always available).
-    let musicbrainz: Arc<dyn MatchProvider> = match MusicBrainzProvider::new() {
+    match MusicBrainzProvider::new() {
         Ok(p) => {
             tracing::info!("MusicBrainz provider configured");
-            Arc::new(p)
+            match_registry.insert("musicbrainz", Arc::new(p));
         }
-        Err(e) => {
-            tracing::warn!("MusicBrainz provider init failed: {e}");
-            return None;
-        }
-    };
+        Err(e) => tracing::warn!("MusicBrainz provider init failed — skipped: {e}"),
+    }
 
-    // iTunes (keyless — always available, music fallback).
-    let itunes: Arc<dyn MatchProvider> = match ItunesProvider::new() {
+    match ItunesProvider::new() {
         Ok(p) => {
             tracing::info!("iTunes provider configured");
-            Arc::new(p)
+            match_registry.insert("itunes", Arc::new(p));
         }
-        Err(_e) => {
-            tracing::warn!("iTunes provider init failed (non-fatal) — using NotFound fallback");
-            into_match(NotFoundProvider)
-        }
-    };
+        Err(e) => tracing::warn!("iTunes provider init failed — skipped: {e}"),
+    }
 
-    // Wikipedia (keyless — field enricher for all types).
-    let wikipedia: Arc<dyn FieldEnricher> = match WikipediaEnricher::new(
+    let mut enricher_registry: HashMap<&'static str, Arc<dyn FieldEnricher>> = HashMap::new();
+    match WikipediaEnricher::new(
         config.server.public_url.as_deref(),
         Some(&config.enrichment.metadata_language),
     ) {
@@ -471,32 +458,33 @@ fn build_enrichment_service(
                 "Wikipedia enricher configured (language={})",
                 config.enrichment.metadata_language
             );
-            Arc::new(e)
+            enricher_registry.insert("wikipedia", Arc::new(e));
         }
-        Err(_e) => {
-            tracing::warn!("Wikipedia enricher init failed (non-fatal) — skipping");
-            // Build gateway without enricher.
-            let gateway = Gateway::new()
-                .with_match_providers(LibraryType::Movie, vec![tmdb.clone()])
-                .with_match_providers(LibraryType::Tv, vec![tvdb, tmdb.clone()])
-                .with_match_providers(LibraryType::Music, vec![musicbrainz, itunes]);
-            return Some(
-                EnrichmentService::new(pool, gateway, events.clone(), write_actor.clone())
-                    .with_max_concurrent(config.enrichment.max_concurrent)
-                    .with_per_item_timeout(config.enrichment.per_item_timeout_seconds),
-            );
+        Err(e) => tracing::warn!("Wikipedia enricher init failed — skipped: {e}"),
+    }
+
+    // Assemble the per-library-type pipeline from the configured provider
+    // lists, keeping only providers that are actually available.
+    let mut gateway = Gateway::new();
+    for lt in [LibraryType::Movie, LibraryType::Tv, LibraryType::Music] {
+        let cfg = config.providers.effective(&lt);
+        let chain: Vec<Arc<dyn MatchProvider>> = cfg
+            .match_providers
+            .iter()
+            .filter_map(|entry| match_registry.get(entry.name.as_str()).cloned())
+            .collect();
+        let field_chain: Vec<Arc<dyn FieldEnricher>> = cfg
+            .field_enrichers
+            .iter()
+            .filter_map(|entry| enricher_registry.get(entry.name.as_str()).cloned())
+            .collect();
+        if !chain.is_empty() {
+            gateway = gateway.with_match_providers(lt, chain);
         }
-    };
-
-    // ── Gateway assembly ─────────────────────────────────────────────────
-
-    let gateway = Gateway::new()
-        .with_match_providers(LibraryType::Movie, vec![tmdb.clone()])
-        .with_field_enrichers(LibraryType::Movie, vec![wikipedia.clone()])
-        .with_match_providers(LibraryType::Tv, vec![tvdb, tmdb])
-        .with_field_enrichers(LibraryType::Tv, vec![wikipedia.clone()])
-        .with_match_providers(LibraryType::Music, vec![musicbrainz, itunes])
-        .with_field_enrichers(LibraryType::Music, vec![wikipedia]);
+        if !field_chain.is_empty() {
+            gateway = gateway.with_field_enrichers(lt, field_chain);
+        }
+    }
 
     Some(
         EnrichmentService::new(pool, gateway, events.clone(), write_actor)

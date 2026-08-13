@@ -18,10 +18,8 @@ use crate::models::technical_info::{
 use crate::models::{Genre, MediaItem};
 use crate::parental::ContentRestriction;
 use crate::services::parental::assert_item_viewable;
-use crate::services::playback::PlaybackService;
 use crate::services::probe::{ProbeTask, ProbeWorkerPool};
 use crate::services::ServiceError;
-use crate::write_actor::WriteActorHandle;
 use sqlx::SqlitePool;
 use std::collections::HashSet;
 
@@ -38,9 +36,8 @@ pub struct EnrichedItem {
     pub cast: Vec<person::CastWithPerson>,
     /// Crew credited on the item, ordered by job.
     pub crew: Vec<person::CrewWithPerson>,
-    /// Whether the default owner has favorited this item. Under the
-    /// single-owner model this is a boolean per item; the authenticated-user
-    /// model replaces the owner lookup.
+    /// Whether the viewing user has favorited this item. `None` viewers
+    /// (guest share tokens, which have no account) always see `false`.
     pub favorited: bool,
 }
 
@@ -62,28 +59,12 @@ pub struct PaginatedItemsResult {
 #[derive(Clone)]
 pub struct BrowseService {
     pool: SqlitePool,
-    write_actor: Option<WriteActorHandle>,
 }
 
 impl BrowseService {
     /// Create a browse service backed by the given pool.
     pub fn new(pool: SqlitePool) -> Self {
-        Self {
-            pool,
-            write_actor: None,
-        }
-    }
-
-    /// Attach the handle. Called from main.rs after AppState construction.
-    pub fn with_write_actor(mut self, handle: WriteActorHandle) -> Self {
-        self.write_actor = Some(handle);
-        self
-    }
-
-    fn wa(&self) -> Result<&WriteActorHandle, ServiceError> {
-        self.write_actor
-            .as_ref()
-            .ok_or(ServiceError::WriteActorNotConfigured)
+        Self { pool }
     }
 
     /// List items in a library, paginated and enriched.
@@ -98,6 +79,7 @@ impl BrowseService {
         limit: i64,
         sort: media_item::LibraryItemSort,
         restriction: Option<&ContentRestriction>,
+        viewer: Option<UserId>,
     ) -> Result<PaginatedItemsResult, ServiceError> {
         // Verify the library exists first (404 for a bad id, not an empty list).
         library::find_by_id(&self.pool, library_id.clone()).await?;
@@ -114,7 +96,7 @@ impl BrowseService {
             restriction,
         )
         .await?;
-        let items = self.enrich_batch(items).await?;
+        let items = self.enrich_batch(items, viewer).await?;
         Ok(PaginatedItemsResult {
             items,
             total,
@@ -131,6 +113,7 @@ impl BrowseService {
         offset: i64,
         limit: i64,
         restriction: Option<&ContentRestriction>,
+        viewer: Option<UserId>,
     ) -> Result<PaginatedItemsResult, ServiceError> {
         genre::find_by_id(&self.pool, genre_id.clone()).await?;
         let total = genre::count_items_by_genre(&self.pool, genre_id.clone(), restriction).await?;
@@ -144,7 +127,7 @@ impl BrowseService {
             restriction,
         )
         .await?;
-        let items = self.enrich_batch(items).await?;
+        let items = self.enrich_batch(items, viewer).await?;
         Ok(PaginatedItemsResult {
             items,
             total,
@@ -161,6 +144,7 @@ impl BrowseService {
         offset: i64,
         limit: i64,
         restriction: Option<&ContentRestriction>,
+        viewer: Option<UserId>,
     ) -> Result<PaginatedItemsResult, ServiceError> {
         person::find_by_id(&self.pool, person_id.clone()).await?;
         let total =
@@ -175,7 +159,7 @@ impl BrowseService {
             restriction,
         )
         .await?;
-        let items = self.enrich_batch(items).await?;
+        let items = self.enrich_batch(items, viewer).await?;
         Ok(PaginatedItemsResult {
             items,
             total,
@@ -193,9 +177,10 @@ impl BrowseService {
         &self,
         item_id: ItemId,
         restriction: Option<&ContentRestriction>,
+        viewer: Option<UserId>,
     ) -> Result<EnrichedItem, ServiceError> {
         let item = media_item::find_by_id(&self.pool, item_id.clone()).await?;
-        let mut enriched = self.enrich_batch(vec![item]).await?;
+        let mut enriched = self.enrich_batch(vec![item], viewer).await?;
         // The batch is guaranteed to have exactly one element.
         let enriched = enriched.remove(0);
 
@@ -220,12 +205,13 @@ impl BrowseService {
     pub async fn get_items_in_order(
         &self,
         item_ids: Vec<ItemId>,
+        viewer: Option<UserId>,
     ) -> Result<Vec<EnrichedItem>, ServiceError> {
         let items = media_item::find_by_ids(&self.pool, &item_ids).await?;
         let mut by_id: std::collections::HashMap<ItemId, MediaItem> =
             items.into_iter().map(|i| (i.id.clone(), i)).collect();
         let ordered: Vec<MediaItem> = item_ids.iter().filter_map(|id| by_id.remove(id)).collect();
-        enrich_items(&self.pool, self.wa()?, ordered).await
+        enrich_items(&self.pool, ordered, viewer).await
     }
 
     /// Get an item's probed technical data: the summary row plus audio and
@@ -290,8 +276,12 @@ impl BrowseService {
 
     /// Attach effective metadata, genres, cast, crew, and favorites to a page
     /// of items in parallel batch round-trips (no N+1 per-item queries).
-    async fn enrich_batch(&self, items: Vec<MediaItem>) -> Result<Vec<EnrichedItem>, ServiceError> {
-        enrich_items(&self.pool, self.wa()?, items).await
+    async fn enrich_batch(
+        &self,
+        items: Vec<MediaItem>,
+        viewer: Option<UserId>,
+    ) -> Result<Vec<EnrichedItem>, ServiceError> {
+        enrich_items(&self.pool, items, viewer).await
     }
 }
 
@@ -306,28 +296,15 @@ pub struct TechnicalInfoDetail {
     pub subtitle_tracks: Vec<MediaSubtitleTrack>,
 }
 
-/// Resolve the single default owner's id.
-///
-/// Reuses [`PlaybackService::ensure_default_owner`] so the owner row is
-/// created exactly once and every user-scoped capability shares the same
-/// helper. The authenticated-user model replaces this lookup.
-pub(crate) async fn default_owner_id(
-    pool: &SqlitePool,
-    wa: &WriteActorHandle,
-) -> Result<UserId, ServiceError> {
-    Ok(PlaybackService::new(pool.clone())
-        .with_write_actor(wa.clone())
-        .ensure_default_owner()
-        .await?
-        .id)
-}
-
 /// Shared enrichment helper used by other services (e.g. search) that need
 /// the same batch round-trip without owning a browse capability.
+///
+/// `viewer` is the authenticated user whose `favorited` flags are stamped;
+/// `None` (guest share tokens — no account) yields `favorited: false`.
 pub(crate) async fn enrich_items(
     pool: &SqlitePool,
-    wa: &WriteActorHandle,
     items: Vec<MediaItem>,
+    viewer: Option<UserId>,
 ) -> Result<Vec<EnrichedItem>, ServiceError> {
     let item_ids: Vec<ItemId> = items.iter().map(|i| i.id.clone()).collect();
     let (metadata_map, genre_map, cast_map, crew_map) = tokio::try_join!(
@@ -337,12 +314,12 @@ pub(crate) async fn enrich_items(
         person::find_crew_for_items_batch(pool, &item_ids),
     )?;
 
-    // Favorites: one bounded IN query per page for the default owner, so
+    // Favorites: one bounded IN query per page for the viewing user, so
     // every item-returning surface can stamp `favorited` without an N+1.
-    // Under multi-user this becomes the authenticated user's id.
-    let owner_id = default_owner_id(pool, wa).await?;
-    let favorited: HashSet<ItemId> =
-        favorite::find_favorited_item_ids(pool, owner_id, &item_ids).await?;
+    let favorited: HashSet<ItemId> = match viewer {
+        Some(viewer) => favorite::find_favorited_item_ids(pool, viewer, &item_ids).await?,
+        None => HashSet::new(),
+    };
 
     Ok(items
         .into_iter()

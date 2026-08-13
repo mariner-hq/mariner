@@ -1,10 +1,10 @@
 //! Search service — local title-substring search.
 
+use crate::domain::UserId;
 use crate::models::media_item;
 use crate::parental::ContentRestriction;
 use crate::services::browse::{enrich_items, PaginatedItemsResult};
 use crate::services::ServiceError;
-use crate::write_actor::WriteActorHandle;
 use sqlx::SqlitePool;
 
 /// Search capability: title substring matching against effective metadata,
@@ -12,28 +12,12 @@ use sqlx::SqlitePool;
 #[derive(Clone)]
 pub struct SearchService {
     pool: SqlitePool,
-    write_actor: Option<WriteActorHandle>,
 }
 
 impl SearchService {
     /// Create a search service backed by the given pool.
     pub fn new(pool: SqlitePool) -> Self {
-        Self {
-            pool,
-            write_actor: None,
-        }
-    }
-
-    /// Attach the handle. Called from main.rs after AppState construction.
-    pub fn with_write_actor(mut self, handle: WriteActorHandle) -> Self {
-        self.write_actor = Some(handle);
-        self
-    }
-
-    fn wa(&self) -> Result<&WriteActorHandle, ServiceError> {
-        self.write_actor
-            .as_ref()
-            .ok_or(ServiceError::WriteActorNotConfigured)
+        Self { pool }
     }
 
     /// Search media items by title substring, optionally filtered by media
@@ -48,6 +32,7 @@ impl SearchService {
         offset: i64,
         limit: i64,
         restriction: Option<&ContentRestriction>,
+        viewer: Option<UserId>,
     ) -> Result<PaginatedItemsResult, ServiceError> {
         if query.trim().is_empty() {
             return Ok(PaginatedItemsResult {
@@ -69,7 +54,7 @@ impl SearchService {
             media_item::search_by_title(&self.pool, &search_params, restriction),
         )?;
 
-        let items = enrich_items(&self.pool, self.wa()?, items).await?;
+        let items = enrich_items(&self.pool, items, viewer).await?;
         Ok(PaginatedItemsResult {
             items,
             total,

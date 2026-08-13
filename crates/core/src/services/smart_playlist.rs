@@ -5,16 +5,14 @@
 //! rejection of bad rules) and the parse of stored rules back into typed
 //! [`SmartPlaylistRule`]s at evaluation; the repository owns the SQL.
 
-use crate::domain::SmartPlaylistId;
+use crate::domain::{SmartPlaylistId, UserId};
 use crate::models::error::ModelError;
 use crate::models::library::LibraryType;
 use crate::models::smart_playlist::{
     self, NewSmartPlaylist, SmartPlaylist, SmartPlaylistRule, SmartPlaylistSort,
 };
-use crate::models::user::User;
 use crate::parental::ContentRestriction;
 use crate::services::browse::{enrich_items, PaginatedItemsResult};
-use crate::services::playback::PlaybackService;
 use crate::services::ServiceError;
 use crate::util;
 use crate::write_actor::WriteActorHandle;
@@ -50,30 +48,20 @@ impl SmartPlaylistService {
             .ok_or(ServiceError::WriteActorNotConfigured)
     }
 
-    /// The single default owner account. Playlists attach to this user until
-    /// real accounts land; reuses the idempotent owner-ensuring helper rather
-    /// than duplicating owner creation.
-    async fn owner(&self) -> Result<User, ServiceError> {
-        PlaybackService::new(self.pool.clone())
-            .with_write_actor(self.wa()?.clone())
-            .ensure_default_owner()
-            .await
-    }
-
-    /// Create a playlist for the default owner, validating and normalizing
-    /// its rules before anything touches the DB.
+    /// Create a playlist for the authenticated user, validating and
+    /// normalizing its rules before anything touches the DB.
     pub async fn create(
         &self,
+        user_id: UserId,
         name: &str,
         rules: Vec<SmartPlaylistRule>,
         sort_order: Option<SmartPlaylistSort>,
     ) -> Result<SmartPlaylist, ServiceError> {
-        let owner = self.owner().await?;
         let now = util::now_secs()?;
         let rules = validate_and_normalize(rules)?;
 
         let new = NewSmartPlaylist::builder()
-            .owner_user_id(owner.id)
+            .owner_user_id(user_id)
             .name(name.to_owned())
             .rules(rules)
             .sort_order(sort_order.map(SmartPlaylistSort::as_str).map(str::to_owned))
@@ -90,10 +78,9 @@ impl SmartPlaylistService {
         Ok(playlist)
     }
 
-    /// List the default owner's playlists, newest first.
-    pub async fn list(&self) -> Result<Vec<SmartPlaylist>, ServiceError> {
-        let owner = self.owner().await?;
-        Ok(smart_playlist::find_by_owner_id(&self.pool, owner.id).await?)
+    /// List a user's playlists, newest first.
+    pub async fn list(&self, user_id: UserId) -> Result<Vec<SmartPlaylist>, ServiceError> {
+        Ok(smart_playlist::find_by_owner_id(&self.pool, user_id).await?)
     }
 
     /// Get one playlist by id.
@@ -149,6 +136,7 @@ impl SmartPlaylistService {
         offset: i64,
         limit: i64,
         restriction: Option<&ContentRestriction>,
+        viewer: Option<UserId>,
     ) -> Result<PaginatedItemsResult, ServiceError> {
         let playlist = smart_playlist::find_by_id(&self.pool, id).await?;
 
@@ -180,7 +168,7 @@ impl SmartPlaylistService {
             smart_playlist::count_matching_items(&self.pool, &params.filter, restriction),
             smart_playlist::find_matching_items(&self.pool, &params, restriction),
         )?;
-        let items = enrich_items(&self.pool, self.wa()?, items).await?;
+        let items = enrich_items(&self.pool, items, viewer).await?;
 
         Ok(PaginatedItemsResult {
             items,

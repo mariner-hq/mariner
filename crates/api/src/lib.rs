@@ -440,18 +440,14 @@ impl AppState {
         self.webhook_service = self.webhook_service.with_write_actor(h.clone());
         self.user_service = self.user_service.with_write_actor(h.clone());
         self.playback_service = self.playback_service.with_write_actor(h.clone());
-        self.browse_service = self.browse_service.with_write_actor(h.clone());
         self.collection_service = self.collection_service.with_write_actor(h.clone());
         self.favorite_service = self.favorite_service.with_write_actor(h.clone());
-        self.search_service = self.search_service.with_write_actor(h.clone());
         self.smart_playlist_service = self.smart_playlist_service.with_write_actor(h.clone());
-        self.show_service = self.show_service.with_write_actor(h.clone());
         self.auth_service = self.auth_service.with_write_actor(h.clone());
         self.share_service = self.share_service.with_write_actor(h.clone());
         self.download_service = self.download_service.with_write_actor(h.clone());
         self.override_service = self.override_service.with_write_actor(h.clone());
         self.subtitle_service = self.subtitle_service.with_write_actor(h.clone());
-        self.music_service = self.music_service.with_write_actor(h);
         self
     }
 

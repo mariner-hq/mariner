@@ -1021,9 +1021,15 @@ async fn next_up_suppresses_restricted_episode() {
 
 #[tokio::test]
 async fn collection_items_exclude_restricted_items() {
-    let (state, _admin_token, kid_token, restricted_id, library_id, db) =
-        restricted_fixture().await;
+    let (state, admin_token, kid_token, restricted_id, library_id, db) = restricted_fixture().await;
     let pool = db.pool.clone();
+    let admin_id = state
+        .auth_service
+        .validate_session(&admin_token)
+        .await
+        .expect("admin session")
+        .user
+        .id;
     let allowed = allowed_item_id(
         &media_item::find_by_library_id(&pool, library_id)
             .await
@@ -1033,7 +1039,7 @@ async fn collection_items_exclude_restricted_items() {
 
     let collection = state
         .collection_service
-        .create("Test Collection")
+        .create(admin_id.clone(), "Test Collection")
         .await
         .expect("create collection");
     state
@@ -1075,6 +1081,13 @@ async fn favorites_exclude_restricted_items() {
     let (state, _admin_token, kid_token, restricted_id, library_id, db) =
         restricted_fixture().await;
     let pool = db.pool.clone();
+    let kid_id = state
+        .auth_service
+        .validate_session(&kid_token)
+        .await
+        .expect("kid session")
+        .user
+        .id;
     let allowed = allowed_item_id(
         &media_item::find_by_library_id(&pool, library_id)
             .await
@@ -1084,12 +1097,12 @@ async fn favorites_exclude_restricted_items() {
 
     state
         .favorite_service
-        .add(allowed.clone(), None)
+        .add(kid_id.clone(), allowed.clone(), None)
         .await
         .expect("favorite allowed");
     state
         .favorite_service
-        .add(ItemId::parse_str(&restricted_id).unwrap(), None)
+        .add(kid_id, ItemId::parse_str(&restricted_id).unwrap(), None)
         .await
         .expect("favorite restricted");
 
@@ -1159,13 +1172,20 @@ async fn pin_override_locks_after_repeated_wrong_attempts() {
 
 #[tokio::test]
 async fn membership_endpoints_cannot_enumerate_restricted_items() {
-    let (state, _admin_token, kid_token, restricted_id, _library_id, _db) =
+    let (state, admin_token, kid_token, restricted_id, _library_id, _db) =
         restricted_fixture().await;
+    let admin_id = state
+        .auth_service
+        .validate_session(&admin_token)
+        .await
+        .expect("admin session")
+        .user
+        .id;
 
     // Create the collection before the state is moved into the router.
     let collection = state
         .collection_service
-        .create("Enum Probe")
+        .create(admin_id, "Enum Probe")
         .await
         .expect("create collection");
 

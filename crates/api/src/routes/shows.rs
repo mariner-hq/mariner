@@ -166,7 +166,13 @@ pub async fn get_show_items(
         auth.pin_override_active,
     );
     let result = service
-        .list_show_items(ShowId::parse_str(&id)?, offset, limit, restriction.as_ref())
+        .list_show_items(
+            ShowId::parse_str(&id)?,
+            offset,
+            limit,
+            restriction.as_ref(),
+            Some(auth.id()),
+        )
         .await?;
     Ok(Json(PaginatedItemsResponse::from_result(result)))
 }
@@ -231,6 +237,7 @@ pub async fn get_season_items(
             offset,
             limit,
             restriction.as_ref(),
+            Some(auth.id()),
         )
         .await?;
     Ok(Json(PaginatedItemsResponse::from_result(result)))

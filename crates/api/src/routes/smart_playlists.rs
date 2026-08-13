@@ -89,12 +89,12 @@ fn parse_sort(value: Option<String>) -> Result<Option<SmartPlaylistSort>, ApiErr
 )]
 pub async fn create_playlist(
     State(service): State<SmartPlaylistService>,
-    _auth: AuthUser,
+    auth: AuthUser,
     Json(body): Json<SmartPlaylistRequest>,
 ) -> Result<(StatusCode, Json<SmartPlaylistResponse>), ApiError> {
     let rules = parse_rules(body.rules)?;
     let sort = parse_sort(body.sort_order)?;
-    let playlist = service.create(&body.name, rules, sort).await?;
+    let playlist = service.create(auth.id(), &body.name, rules, sort).await?;
     Ok((
         StatusCode::CREATED,
         Json(SmartPlaylistResponse::from_playlist(&playlist)),
@@ -113,9 +113,9 @@ pub async fn create_playlist(
 )]
 pub async fn list_playlists(
     State(service): State<SmartPlaylistService>,
-    _auth: AuthUser,
+    auth: AuthUser,
 ) -> Result<Json<Vec<SmartPlaylistResponse>>, ApiError> {
-    let playlists = service.list().await?;
+    let playlists = service.list(auth.id()).await?;
     let result = playlists
         .iter()
         .map(SmartPlaylistResponse::from_playlist)
@@ -232,6 +232,7 @@ pub async fn get_playlist_items(
             offset,
             limit,
             restriction.as_ref(),
+            Some(auth.id()),
         )
         .await?;
     Ok(Json(PaginatedItemsResponse::from_result(result)))
@@ -244,7 +245,7 @@ mod tests {
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
     use http_body_util::BodyExt;
-    use mariner_core::domain::{ItemId, LibraryId};
+    use mariner_core::domain::{ItemId, LibraryId, UserId};
     use mariner_core::models::library::{Library, LibraryType};
     use mariner_core::models::media_item::{self, NewMediaItem};
     use mariner_core::models::media_metadata::NewMediaMetadata;
@@ -252,6 +253,18 @@ mod tests {
     use mariner_core::test_support::now_secs;
     use mariner_core::write_actor::WriteActorHandle;
     use tower::util::ServiceExt;
+
+    /// The id of the user authenticated by `token` — direct service calls in
+    /// tests bypass the router, so they need the user explicitly.
+    async fn session_user_id(state: &crate::AppState, token: &str) -> UserId {
+        state
+            .auth_service
+            .validate_session(token)
+            .await
+            .expect("valid session")
+            .user
+            .id
+    }
 
     async fn seed_library(handle: &WriteActorHandle, name: &str, type_: LibraryType) -> Library {
         mariner_core::test_support::seed_library(handle, name, type_, "").await
@@ -383,9 +396,11 @@ mod tests {
     #[tokio::test]
     async fn list_playlists_returns_created_playlists() {
         let (state, token, _db) = authenticated_test_state().await;
+        let user_id = session_user_id(&state, &token).await;
         state
             .smart_playlist_service
             .create(
+                user_id.clone(),
                 "One",
                 vec![SmartPlaylistRule::Watched { value: false }],
                 None,
@@ -394,7 +409,7 @@ mod tests {
             .expect("create one");
         state
             .smart_playlist_service
-            .create("Two", vec![], Some(SmartPlaylistSort::RatingDesc))
+            .create(user_id, "Two", vec![], Some(SmartPlaylistSort::RatingDesc))
             .await
             .expect("create two");
 
@@ -430,9 +445,10 @@ mod tests {
     #[tokio::test]
     async fn get_playlist_returns_playlist_and_404_when_missing() {
         let (state, token, _db) = authenticated_test_state().await;
+        let user_id = session_user_id(&state, &token).await;
         let created = state
             .smart_playlist_service
-            .create("Solo", vec![], None)
+            .create(user_id, "Solo", vec![], None)
             .await
             .expect("create");
 
@@ -469,9 +485,11 @@ mod tests {
     #[tokio::test]
     async fn update_playlist_replaces_definition() {
         let (state, token, _db) = authenticated_test_state().await;
+        let user_id = session_user_id(&state, &token).await;
         let created = state
             .smart_playlist_service
             .create(
+                user_id,
                 "Before",
                 vec![SmartPlaylistRule::Watched { value: false }],
                 None,
@@ -509,9 +527,10 @@ mod tests {
     #[tokio::test]
     async fn delete_playlist_returns_204_then_404() {
         let (state, token, _db) = authenticated_test_state().await;
+        let user_id = session_user_id(&state, &token).await;
         let created = state
             .smart_playlist_service
-            .create("Doomed", vec![], None)
+            .create(user_id, "Doomed", vec![], None)
             .await
             .expect("create");
 
@@ -547,6 +566,7 @@ mod tests {
     #[tokio::test]
     async fn playlist_items_returns_matching_enriched_items() {
         let (state, token, _db) = authenticated_test_state().await;
+        let user_id = session_user_id(&state, &token).await;
         let lib = seed_library(&_db.handle, "Movies", LibraryType::Movie).await;
         let die_hard = seed_item(&_db.handle, lib.id.clone(), "/movies/die-hard.mkv").await;
         seed_metadata(&_db.handle, die_hard.id, "Die Hard", Some(1988)).await;
@@ -556,6 +576,7 @@ mod tests {
         let playlist = state
             .smart_playlist_service
             .create(
+                user_id,
                 "2000s",
                 vec![SmartPlaylistRule::Year {
                     operator: mariner_core::models::ComparisonOperator::Gte,

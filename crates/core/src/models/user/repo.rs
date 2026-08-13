@@ -43,7 +43,13 @@ pub async fn insert(write_actor: &WriteActorHandle, new: &NewUser) -> Result<Use
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
     rx.await
         .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+        .map_err(|e| {
+            if e.is_unique_violation() {
+                ModelError::DuplicateUser(new.username.clone())
+            } else {
+                ModelError::DatabaseError(e.to_string())
+            }
+        })?;
 
     Ok(User {
         id,

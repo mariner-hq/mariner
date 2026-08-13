@@ -90,9 +90,9 @@ pub fn router() -> Router<crate::AppState> {
 )]
 pub async fn list_collections(
     State(service): State<CollectionService>,
-    _auth: AuthUser,
+    auth: AuthUser,
 ) -> Result<Json<Vec<CollectionResponse>>, ApiError> {
-    let collections = service.list().await?;
+    let collections = service.list(auth.id()).await?;
     let result = collections
         .iter()
         .map(|c| CollectionResponse::from_collection(&c.collection, c.item_count))
@@ -114,10 +114,10 @@ pub async fn list_collections(
 )]
 pub async fn create_collection(
     State(service): State<CollectionService>,
-    _auth: AuthUser,
+    auth: AuthUser,
     Json(body): Json<CollectionRequest>,
 ) -> Result<(StatusCode, Json<CollectionResponse>), ApiError> {
-    let collection = service.create(&body.name).await?;
+    let collection = service.create(auth.id(), &body.name).await?;
     let item_count = 0;
     Ok((
         StatusCode::CREATED,
@@ -235,6 +235,7 @@ pub async fn get_collection_items(
             offset,
             limit,
             restriction.as_ref(),
+            Some(auth.id()),
         )
         .await?;
     Ok(Json(PaginatedItemsResponse::from_result(result)))
