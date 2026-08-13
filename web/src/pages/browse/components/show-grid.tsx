@@ -1,6 +1,6 @@
-import { Film } from "lucide-react";
 import { ArtImage } from "@/components/ui/art-image";
 import { EmptyState } from "@/components/ui/empty-state";
+import { MissingArtwork } from "@/components/media/missing-artwork";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { components } from "@/types/api";
@@ -15,7 +15,8 @@ interface ShowGridProps {
   onSelect: (id: string) => void;
 }
 
-/** TV show grid — grouped by show with poster or Film fallback. */
+/** TV show grid — grouped by show with poster or the shared Mariner-mark
+ *  fallback. */
 export function ShowGrid({ shows, isLoading, view, onSelect }: ShowGridProps) {
   if (isLoading) {
     return (
@@ -50,9 +51,7 @@ export function ShowGrid({ shows, isLoading, view, onSelect }: ShowGridProps) {
               {show.poster_url ? (
                 <ArtImage src={show.poster_url} alt={show.title} className="h-14 w-10 shrink-0 rounded-md object-cover" />
               ) : (
-                <div className="flex h-14 w-10 shrink-0 items-center justify-center rounded-md bg-surface-container">
-                  <Film className="h-5 w-5 text-outline-variant/50" aria-hidden="true" />
-                </div>
+                <MissingArtwork className="h-14 w-10 shrink-0 rounded-md" />
               )}
               <div className="min-w-0 flex-1">
                 <p className="truncate font-medium text-on-surface">{show.title}</p>
@@ -79,9 +78,7 @@ export function ShowGrid({ shows, isLoading, view, onSelect }: ShowGridProps) {
           {show.poster_url ? (
             <ArtImage src={show.poster_url} alt={show.title} className="mb-3 aspect-[2/3] w-full rounded-lg object-cover" />
           ) : (
-            <div className="mb-3 flex aspect-[2/3] w-full items-center justify-center rounded-lg bg-gradient-to-b from-surface-container-high to-surface-container">
-              <Film className="h-10 w-10 text-outline-variant/40" aria-hidden="true" />
-            </div>
+            <MissingArtwork className="mb-3 aspect-[2/3] w-full rounded-lg" />
           )}
           <p className="truncate text-body-md font-medium text-on-surface">{show.title}</p>
           <p className="mt-1 text-label-md text-on-surface-variant">
