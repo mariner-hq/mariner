@@ -2,7 +2,7 @@ use super::model::MediaMetadata;
 use crate::domain::ItemId;
 use crate::models::error::ModelError;
 use crate::parental::ContentRestriction;
-use crate::write_actor::{SqlValue, TableName, WriteActorHandle};
+use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WritePriority};
 use sqlx::{QueryBuilder, Sqlite, SqlitePool};
 
 /// Conditionally push `LEFT JOIN media_metadata mm` — a no-op when the user
@@ -130,6 +130,7 @@ pub async fn delete(
 ) -> Result<(), ModelError> {
     write_actor
         .delete(
+            WritePriority::High,
             TableName::MediaMetadata,
             vec!["media_item_id"],
             vec![SqlValue::text(media_item_id.to_string())],

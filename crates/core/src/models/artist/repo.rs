@@ -1,7 +1,7 @@
 use super::model::Artist;
 use crate::domain::ArtistId;
 use crate::models::error::ModelError;
-use crate::write_actor::{SqlValue, TableName, WriteActorHandle};
+use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WritePriority};
 use sqlx::SqlitePool;
 
 /// Find all artists across every library, ordered by name.
@@ -67,6 +67,7 @@ pub async fn find_by_name_case_insensitive(
 pub async fn delete(write_actor: &WriteActorHandle, id: ArtistId) -> Result<(), ModelError> {
     write_actor
         .delete(
+            WritePriority::High,
             TableName::Artists,
             vec!["id"],
             vec![SqlValue::text(id.to_string())],

@@ -1,7 +1,7 @@
 use super::model::TvSeason;
 use crate::domain::{SeasonId, ShowId};
 use crate::models::error::ModelError;
-use crate::write_actor::{SqlValue, TableName, WriteActorHandle};
+use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WritePriority};
 use sqlx::SqlitePool;
 
 /// Find a TV season by its id.
@@ -62,6 +62,7 @@ pub async fn find_by_show_id_and_season_number(
 pub async fn delete(write_actor: &WriteActorHandle, id: SeasonId) -> Result<(), ModelError> {
     write_actor
         .delete(
+            WritePriority::High,
             TableName::TvSeasons,
             vec!["id"],
             vec![SqlValue::text(id.to_string())],

@@ -1,7 +1,7 @@
 use super::model::{Library, LibraryType, NewLibrary, ScanStatus};
 use crate::domain::LibraryId;
 use crate::models::error::ModelError;
-use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand};
+use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand, WritePriority};
 use sqlx::SqlitePool;
 use tokio::sync::oneshot;
 
@@ -156,6 +156,7 @@ pub async fn update(
         Some(path) => {
             write_actor
                 .update(
+                    WritePriority::High,
                     TableName::Libraries,
                     vec!["name", "type", "path", "updated_at"],
                     vec![
@@ -172,6 +173,7 @@ pub async fn update(
         None => {
             write_actor
                 .update(
+                    WritePriority::High,
                     TableName::Libraries,
                     vec!["name", "type", "updated_at"],
                     vec![
@@ -205,6 +207,7 @@ pub async fn set_scan_status(
 ) -> Result<(), ModelError> {
     write_actor
         .update(
+            WritePriority::Low,
             TableName::Libraries,
             vec!["scan_status"],
             vec![SqlValue::text(status.as_str())],
@@ -224,6 +227,7 @@ pub async fn record_scan_completed(
 ) -> Result<(), ModelError> {
     write_actor
         .update(
+            WritePriority::Low,
             TableName::Libraries,
             vec!["last_scan_at", "scan_status", "updated_at"],
             vec![
