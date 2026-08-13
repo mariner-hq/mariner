@@ -484,6 +484,16 @@ Responsibilities are split as follows:
   - Persist and retrieve data.
   - Never contain business decisions.
 
+- **WriteActor (single-writer exception)**
+  - Owns the *mechanical* write-side rules for multi-table atomic commands
+    (`EnrichItem`, `ProbeItem`, `ScaffoldTvHierarchy`): name normalization,
+    dedup, and find-or-insert of linkage rows (shows/seasons/artists/albums/
+    genres/people). These rules live in the actor — not a service — because
+    they must run inside the single write transaction to stay atomic. The
+    higher-level business decisions (what metadata to write, `needs_review`,
+    provider selection, rate limiting) stay in the enrichment/probe services,
+    which build the typed `WriteCommand` payload.
+
 If a handler begins orchestrating multiple repositories or providers, that logic belongs in a service.
 
 ------------------------------------------------------------------------
