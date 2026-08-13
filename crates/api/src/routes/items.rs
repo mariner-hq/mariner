@@ -45,7 +45,11 @@ pub async fn get_item(
         auth.pin_override_active,
     );
     let enriched = service
-        .get_item(ItemId::parse_str(&id)?, restriction.as_ref())
+        .get_item(
+            ItemId::parse_str(&id)?,
+            restriction.as_ref(),
+            Some(auth.id()),
+        )
         .await?;
     Ok(Json(ItemResponse::from_enriched(&enriched)))
 }

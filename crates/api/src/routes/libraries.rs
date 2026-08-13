@@ -199,6 +199,7 @@ pub async fn get_library_items(
             limit,
             sort,
             restriction.as_ref(),
+            Some(auth.id()),
         )
         .await?;
 

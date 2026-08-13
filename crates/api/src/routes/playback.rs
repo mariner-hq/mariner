@@ -136,7 +136,7 @@ pub async fn get_continue_watching(
         .continue_watching(auth.id(), restriction.as_ref())
         .await?;
     let item_ids: Vec<ItemId> = states.iter().map(|s| s.media_item_id.clone()).collect();
-    let items = browse.get_items_in_order(item_ids).await?;
+    let items = browse.get_items_in_order(item_ids, Some(auth.id())).await?;
     let result: Vec<ItemResponse> = items.iter().map(ItemResponse::from_enriched).collect();
     Ok(Json(result))
 }
@@ -169,7 +169,9 @@ pub async fn get_next_up(
         .await?
     {
         Some(next) => {
-            let enriched = browse.get_item(next.id, restriction.as_ref()).await?;
+            let enriched = browse
+                .get_item(next.id, restriction.as_ref(), Some(auth.id()))
+                .await?;
             Ok(Json(ItemResponse::from_enriched(&enriched)).into_response())
         }
         None => Ok(StatusCode::NO_CONTENT.into_response()),

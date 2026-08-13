@@ -5,14 +5,13 @@
 //! and albums are populated by the enrichment pipeline. Listing surfaces
 //! enrich through the same batch path as every other item-returning endpoint.
 
-use crate::domain::{AlbumId, ArtistId};
+use crate::domain::{AlbumId, ArtistId, UserId};
 use crate::models::album::{self, Album};
 use crate::models::artist::{self, Artist};
 use crate::models::media_item::{self, FindByAlbumIdPaginated, FindByArtistIdPaginated};
 use crate::parental::ContentRestriction;
 use crate::services::browse::{enrich_items, PaginatedItemsResult};
 use crate::services::ServiceError;
-use crate::write_actor::WriteActorHandle;
 use sqlx::SqlitePool;
 
 /// An artist paired with its album count.
@@ -28,28 +27,12 @@ pub struct ArtistWithCount {
 #[derive(Clone)]
 pub struct MusicService {
     pool: SqlitePool,
-    write_actor: Option<WriteActorHandle>,
 }
 
 impl MusicService {
     /// Create a music service backed by the given pool.
     pub fn new(pool: SqlitePool) -> Self {
-        Self {
-            pool,
-            write_actor: None,
-        }
-    }
-
-    /// Attach the handle. Called from main.rs after AppState construction.
-    pub fn with_write_actor(mut self, handle: WriteActorHandle) -> Self {
-        self.write_actor = Some(handle);
-        self
-    }
-
-    fn wa(&self) -> Result<&WriteActorHandle, ServiceError> {
-        self.write_actor
-            .as_ref()
-            .ok_or(ServiceError::WriteActorNotConfigured)
+        Self { pool }
     }
 
     /// List all artists, ordered by name, each with its album count.
@@ -86,6 +69,7 @@ impl MusicService {
         offset: i64,
         limit: i64,
         restriction: Option<&ContentRestriction>,
+        viewer: Option<UserId>,
     ) -> Result<PaginatedItemsResult, ServiceError> {
         artist::find_by_id(&self.pool, artist_id.clone()).await?;
         let total =
@@ -100,7 +84,7 @@ impl MusicService {
             restriction,
         )
         .await?;
-        let items = enrich_items(&self.pool, self.wa()?, items).await?;
+        let items = enrich_items(&self.pool, items, viewer).await?;
         Ok(PaginatedItemsResult {
             items,
             total,
@@ -127,6 +111,7 @@ impl MusicService {
         offset: i64,
         limit: i64,
         restriction: Option<&ContentRestriction>,
+        viewer: Option<UserId>,
     ) -> Result<PaginatedItemsResult, ServiceError> {
         album::find_by_id(&self.pool, album_id.clone()).await?;
         let total =
@@ -141,7 +126,7 @@ impl MusicService {
             restriction,
         )
         .await?;
-        let items = enrich_items(&self.pool, self.wa()?, items).await?;
+        let items = enrich_items(&self.pool, items, viewer).await?;
         Ok(PaginatedItemsResult {
             items,
             total,

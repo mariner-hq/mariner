@@ -140,6 +140,7 @@ pub async fn get_artist_items(
             offset,
             limit,
             restriction.as_ref(),
+            Some(auth.id()),
         )
         .await?;
     Ok(Json(PaginatedItemsResponse::from_result(result)))
@@ -205,6 +206,7 @@ pub async fn get_album_items(
             offset,
             limit,
             restriction.as_ref(),
+            Some(auth.id()),
         )
         .await?;
     Ok(Json(PaginatedItemsResponse::from_result(result)))

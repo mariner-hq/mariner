@@ -5,7 +5,7 @@
 //! service resolves the show/season hierarchy over them and enriches episode
 //! listings through the same batch path as every other item-returning surface.
 
-use crate::domain::{LibraryId, SeasonId, ShowId};
+use crate::domain::{LibraryId, SeasonId, ShowId, UserId};
 use crate::models::media_item::{
     self, FindBySeasonIdPaginated, FindByShowIdPaginated, LibraryItemSort,
 };
@@ -14,7 +14,6 @@ use crate::models::tv_show::{self, TvShow};
 use crate::parental::ContentRestriction;
 use crate::services::browse::{enrich_items, PaginatedItemsResult};
 use crate::services::ServiceError;
-use crate::write_actor::WriteActorHandle;
 use sqlx::SqlitePool;
 
 /// A TV show paired with its episode count.
@@ -38,31 +37,16 @@ pub struct ShowDetail {
 }
 
 /// Show capability: show/season listings and episode browsing.
+/// Show capability: the show/season browse path.
 #[derive(Clone)]
 pub struct ShowService {
     pool: SqlitePool,
-    write_actor: Option<WriteActorHandle>,
 }
 
 impl ShowService {
     /// Create a show service backed by the given pool.
     pub fn new(pool: SqlitePool) -> Self {
-        Self {
-            pool,
-            write_actor: None,
-        }
-    }
-
-    /// Attach the handle. Called from main.rs after AppState construction.
-    pub fn with_write_actor(mut self, handle: WriteActorHandle) -> Self {
-        self.write_actor = Some(handle);
-        self
-    }
-
-    fn wa(&self) -> Result<&WriteActorHandle, ServiceError> {
-        self.write_actor
-            .as_ref()
-            .ok_or(ServiceError::WriteActorNotConfigured)
+        Self { pool }
     }
 
     /// List shows — optionally filtered to one library — ordered by title,
@@ -152,6 +136,7 @@ impl ShowService {
         offset: i64,
         limit: i64,
         restriction: Option<&ContentRestriction>,
+        viewer: Option<UserId>,
     ) -> Result<PaginatedItemsResult, ServiceError> {
         tv_show::find_by_id(&self.pool, show_id.clone()).await?;
         let total = media_item::count_by_show_id(&self.pool, show_id.clone(), restriction).await?;
@@ -165,7 +150,7 @@ impl ShowService {
             restriction,
         )
         .await?;
-        let items = enrich_items(&self.pool, self.wa()?, items).await?;
+        let items = enrich_items(&self.pool, items, viewer).await?;
         Ok(PaginatedItemsResult {
             items,
             total,
@@ -183,6 +168,7 @@ impl ShowService {
         offset: i64,
         limit: i64,
         restriction: Option<&ContentRestriction>,
+        viewer: Option<UserId>,
     ) -> Result<PaginatedItemsResult, ServiceError> {
         tv_season::find_by_id(&self.pool, season_id.clone()).await?;
         let total =
@@ -197,7 +183,7 @@ impl ShowService {
             restriction,
         )
         .await?;
-        let items = enrich_items(&self.pool, self.wa()?, items).await?;
+        let items = enrich_items(&self.pool, items, viewer).await?;
         Ok(PaginatedItemsResult {
             items,
             total,

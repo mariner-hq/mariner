@@ -457,9 +457,9 @@ mod tests {
         let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
         let owner = state
             .user_service
-            .register_first_admin("owner", "password", None)
+            .register_first_admin("admin", "password", None)
             .await
-            .expect("register owner");
+            .expect("register admin");
         let (dl_id, _dl_dir) = seed_download_row(&db.handle, owner.id, item_id, "phone-1").await;
 
         let second = state

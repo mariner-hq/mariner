@@ -4,19 +4,18 @@
 //! favorite. Add/remove are idempotent toggles; listing is paginated and
 //! fully enriched (same batch path as every item-returning surface).
 
-use crate::domain::ItemId;
+use crate::domain::{ItemId, UserId};
 use crate::models::favorite;
 use crate::models::media_item;
 use crate::parental::ContentRestriction;
-use crate::services::browse::{default_owner_id, enrich_items, PaginatedItemsResult};
+use crate::services::browse::{enrich_items, PaginatedItemsResult};
 use crate::services::parental::assert_item_viewable;
 use crate::services::ServiceError;
 use crate::write_actor::WriteActorHandle;
 use sqlx::SqlitePool;
 use std::collections::HashMap;
 
-/// Watchlist capability: add/remove/list favorites for the default owner.
-/// The authenticated-user model supersedes the single-owner lookup.
+/// Watchlist capability: add/remove/list a user's favorites.
 #[derive(Clone)]
 pub struct FavoriteService {
     pool: SqlitePool,
@@ -44,7 +43,7 @@ impl FavoriteService {
             .ok_or(ServiceError::WriteActorNotConfigured)
     }
 
-    /// List the owner's favorites, most recently added first, paginated and
+    /// List a user's favorites, most recently added first, paginated and
     /// fully enriched.
     ///
     /// Pagination happens in SQL (`LIMIT/OFFSET` on the `list_for_user_paginated`
@@ -52,14 +51,20 @@ impl FavoriteService {
     /// `restriction` excludes restricted items at the query layer.
     pub async fn list(
         &self,
+        user_id: UserId,
         offset: i64,
         limit: i64,
         restriction: Option<&ContentRestriction>,
     ) -> Result<PaginatedItemsResult, ServiceError> {
-        let owner = default_owner_id(&self.pool, self.wa()?).await?;
-        let total = favorite::count_by_user_id(&self.pool, owner.clone(), restriction).await?;
-        let page = favorite::list_for_user_paginated(&self.pool, owner, offset, limit, restriction)
-            .await?;
+        let total = favorite::count_by_user_id(&self.pool, user_id.clone(), restriction).await?;
+        let page = favorite::list_for_user_paginated(
+            &self.pool,
+            user_id.clone(),
+            offset,
+            limit,
+            restriction,
+        )
+        .await?;
 
         let item_ids: Vec<ItemId> = page.iter().map(|f| f.media_item_id.clone()).collect();
 
@@ -73,7 +78,7 @@ impl FavoriteService {
             .filter_map(|f| by_id.remove(&f.media_item_id))
             .collect();
 
-        let items = enrich_items(&self.pool, self.wa()?, ordered).await?;
+        let items = enrich_items(&self.pool, ordered, Some(user_id)).await?;
         Ok(PaginatedItemsResult {
             items,
             total,
@@ -90,22 +95,21 @@ impl FavoriteService {
     /// cannot be used to enumerate restricted items.
     pub async fn add(
         &self,
+        user_id: UserId,
         media_item_id: ItemId,
         restriction: Option<&ContentRestriction>,
     ) -> Result<(), ServiceError> {
         assert_item_viewable(&self.pool, restriction, media_item_id.clone()).await?;
         media_item::find_by_id(&self.pool, media_item_id.clone()).await?;
-        let owner = default_owner_id(&self.pool, self.wa()?).await?;
-        favorite::add(&self.pool, self.wa()?, owner, media_item_id.clone()).await?;
+        favorite::add(&self.pool, self.wa()?, user_id, media_item_id.clone()).await?;
         tracing::info!(item_id = %media_item_id, "favorite added");
         Ok(())
     }
 
     /// Remove a media item from the watchlist. Idempotent — removing a
     /// never-favorited item succeeds.
-    pub async fn remove(&self, media_item_id: ItemId) -> Result<(), ServiceError> {
-        let owner = default_owner_id(&self.pool, self.wa()?).await?;
-        favorite::remove(self.wa()?, owner, media_item_id.clone()).await?;
+    pub async fn remove(&self, user_id: UserId, media_item_id: ItemId) -> Result<(), ServiceError> {
+        favorite::remove(self.wa()?, user_id, media_item_id.clone()).await?;
         tracing::info!(item_id = %media_item_id, "favorite removed");
         Ok(())
     }

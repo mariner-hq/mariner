@@ -306,6 +306,8 @@ impl IntoResponse for ApiError {
                 }
                 // A library with the same name already exists.
                 ModelError::DuplicateLibrary(_) => (StatusCode::CONFLICT, "conflict"),
+                // A user with the same username already exists.
+                ModelError::DuplicateUser(_) => (StatusCode::CONFLICT, "conflict"),
                 // Invalid share tokens — unknown, expired, and revoked are all
                 // rejected as unauthorized with distinct messages so the guest
                 // UI can tell the cases apart.

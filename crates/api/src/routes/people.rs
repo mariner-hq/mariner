@@ -116,6 +116,7 @@ pub async fn get_person_credits(
             offset,
             limit,
             restriction.as_ref(),
+            Some(auth.id()),
         )
         .await?;
 

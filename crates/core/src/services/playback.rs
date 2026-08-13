@@ -8,8 +8,7 @@
 use crate::domain::{ItemId, UserId};
 use crate::models::error::ModelError;
 use crate::models::playback_state::{self, PlaybackState, UpsertPlaybackState};
-use crate::models::user::{self, User};
-use crate::models::{media_item, tv_season, MediaItem, NewUser};
+use crate::models::{media_item, tv_season, MediaItem};
 use crate::parental::ContentRestriction;
 use crate::services::parental::{assert_item_viewable, item_is_viewable};
 use crate::services::ServiceError;
@@ -26,20 +25,6 @@ pub const COMPLETION_THRESHOLD: f64 = 0.95;
 /// resume row at all — prevents accidental brief opens from cluttering
 /// continue-watching.
 pub const IGNORE_FLOOR: f64 = 0.05;
-
-/// Username of the single default owner account: `user_id` is populated with
-/// one owner account created at first run until real accounts land. The schema
-/// does not change when multi-user lands — only the number of distinct
-/// `user_id` values does.
-pub const OWNER_USERNAME: &str = "owner";
-
-/// Placeholder Argon2id PHC-format hash for the owner account.
-///
-/// The `users.password_hash` column is NOT NULL, but login does not exist
-/// yet. This string is well-formed PHC but is not a valid Argon2id digest —
-/// it can never authenticate. Real password hashing lands later; for now the
-/// owner only needs a stable user row to attach playback state to.
-const OWNER_PLACEHOLDER_HASH: &str = "$argon2id$v=19$m=65536,t=3,p=4$c29tZXNhbHQ$c29tZWhhc2g";
 
 /// Outcome of a position update.
 #[derive(Debug, Clone, PartialEq)]
@@ -78,35 +63,6 @@ impl PlaybackService {
         self.write_actor
             .as_ref()
             .ok_or(ServiceError::WriteActorNotConfigured)
-    }
-
-    /// Ensure the single default owner account exists, creating it on first
-    /// run. Idempotent — repeated calls return the same row.
-    ///
-    /// Lives here rather than on a user service because no user service exists
-    /// yet; the owner account exists today solely so playback state has a
-    /// stable `user_id` to attach to. The user service later replaces this.
-    pub async fn ensure_default_owner(&self) -> Result<User, ServiceError> {
-        match user::find_by_username(&self.pool, OWNER_USERNAME).await {
-            Ok(existing) => Ok(existing),
-            Err(ModelError::UserNotFound(_)) => {
-                let now = util::now_secs()?;
-                let owner = user::insert(
-                    self.wa()?,
-                    &NewUser {
-                        username: OWNER_USERNAME.to_owned(),
-                        password_hash: OWNER_PLACEHOLDER_HASH.to_owned(),
-                        display_name: Some("Default Owner".to_owned()),
-                        is_admin: true,
-                        created_at: now,
-                        updated_at: now,
-                    },
-                )
-                .await?;
-                Ok(owner)
-            }
-            Err(e) => Err(e.into()),
-        }
     }
 
     /// Record a playback position for a (user, item) pair.
@@ -316,6 +272,8 @@ mod tests {
     use crate::models::media_item::{self, NewMediaItem};
     use crate::models::tv_season::NewTvSeason;
     use crate::models::tv_show::NewTvShow;
+    use crate::models::user;
+    use crate::models::NewUser;
     use crate::test_support;
 
     const DURATION: f64 = 1000.0;
@@ -497,32 +455,6 @@ mod tests {
         .await
         .expect("insert episode")
         .id
-    }
-
-    // -------------------------------------------------------------------
-    // Default owner account
-    // -------------------------------------------------------------------
-
-    #[tokio::test]
-    async fn ensure_default_owner_creates_owner_on_first_run() {
-        let db = test_support::test_db().await;
-        let service = PlaybackService::new(db.pool).with_write_actor(db.handle);
-
-        let owner = service.ensure_default_owner().await.expect("ensure owner");
-
-        assert_eq!(owner.username, OWNER_USERNAME);
-        assert!(owner.is_admin, "the single owner is an admin");
-    }
-
-    #[tokio::test]
-    async fn ensure_default_owner_is_idempotent() {
-        let db = test_support::test_db().await;
-        let service = PlaybackService::new(db.pool).with_write_actor(db.handle);
-
-        let first = service.ensure_default_owner().await.expect("first run");
-        let second = service.ensure_default_owner().await.expect("second run");
-
-        assert_eq!(first.id, second.id, "must not create a duplicate owner");
     }
 
     // -------------------------------------------------------------------
