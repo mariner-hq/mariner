@@ -74,8 +74,10 @@ impl PlaybackService {
         self
     }
 
-    fn wa(&self) -> &WriteActorHandle {
-        self.write_actor.as_ref().expect("write_actor not set")
+    fn wa(&self) -> Result<&WriteActorHandle, ServiceError> {
+        self.write_actor
+            .as_ref()
+            .ok_or(ServiceError::WriteActorNotConfigured)
     }
 
     /// Ensure the single default owner account exists, creating it on first
@@ -90,7 +92,7 @@ impl PlaybackService {
             Err(ModelError::UserNotFound(_)) => {
                 let now = util::now_secs()?;
                 let owner = user::insert(
-                    self.wa(),
+                    self.wa()?,
                     &NewUser {
                         username: OWNER_USERNAME.to_owned(),
                         password_hash: OWNER_PLACEHOLDER_HASH.to_owned(),
@@ -155,7 +157,7 @@ impl PlaybackService {
 
         let state = playback_state::upsert(
             &self.pool,
-            self.wa(),
+            self.wa()?,
             &UpsertPlaybackState {
                 user_id: user_id.clone(),
                 media_item_id: media_item_id.clone(),
@@ -217,7 +219,7 @@ impl PlaybackService {
         let updated_at = util::now_secs()?;
         let state = playback_state::upsert(
             &self.pool,
-            self.wa(),
+            self.wa()?,
             &UpsertPlaybackState {
                 user_id,
                 media_item_id,

@@ -59,10 +59,10 @@ impl ShowService {
         self
     }
 
-    fn wa(&self) -> &WriteActorHandle {
+    fn wa(&self) -> Result<&WriteActorHandle, ServiceError> {
         self.write_actor
             .as_ref()
-            .expect("write_actor not set — call with_write_actor() before any write")
+            .ok_or(ServiceError::WriteActorNotConfigured)
     }
 
     /// List shows — optionally filtered to one library — ordered by title,
@@ -165,7 +165,7 @@ impl ShowService {
             restriction,
         )
         .await?;
-        let items = enrich_items(&self.pool, self.wa(), items).await?;
+        let items = enrich_items(&self.pool, self.wa()?, items).await?;
         Ok(PaginatedItemsResult {
             items,
             total,
@@ -197,7 +197,7 @@ impl ShowService {
             restriction,
         )
         .await?;
-        let items = enrich_items(&self.pool, self.wa(), items).await?;
+        let items = enrich_items(&self.pool, self.wa()?, items).await?;
         Ok(PaginatedItemsResult {
             items,
             total,

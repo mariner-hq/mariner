@@ -38,10 +38,10 @@ impl FavoriteService {
         self
     }
 
-    fn wa(&self) -> &WriteActorHandle {
+    fn wa(&self) -> Result<&WriteActorHandle, ServiceError> {
         self.write_actor
             .as_ref()
-            .expect("write_actor not set — call with_write_actor() before any write")
+            .ok_or(ServiceError::WriteActorNotConfigured)
     }
 
     /// List the owner's favorites, most recently added first, paginated and
@@ -56,7 +56,7 @@ impl FavoriteService {
         limit: i64,
         restriction: Option<&ContentRestriction>,
     ) -> Result<PaginatedItemsResult, ServiceError> {
-        let owner = default_owner_id(&self.pool, self.wa()).await?;
+        let owner = default_owner_id(&self.pool, self.wa()?).await?;
         let total = favorite::count_by_user_id(&self.pool, owner.clone(), restriction).await?;
         let page = favorite::list_for_user_paginated(&self.pool, owner, offset, limit, restriction)
             .await?;
@@ -73,7 +73,7 @@ impl FavoriteService {
             .filter_map(|f| by_id.remove(&f.media_item_id))
             .collect();
 
-        let items = enrich_items(&self.pool, self.wa(), ordered).await?;
+        let items = enrich_items(&self.pool, self.wa()?, ordered).await?;
         Ok(PaginatedItemsResult {
             items,
             total,
@@ -95,8 +95,8 @@ impl FavoriteService {
     ) -> Result<(), ServiceError> {
         assert_item_viewable(&self.pool, restriction, media_item_id.clone()).await?;
         media_item::find_by_id(&self.pool, media_item_id.clone()).await?;
-        let owner = default_owner_id(&self.pool, self.wa()).await?;
-        favorite::add(&self.pool, self.wa(), owner, media_item_id.clone()).await?;
+        let owner = default_owner_id(&self.pool, self.wa()?).await?;
+        favorite::add(&self.pool, self.wa()?, owner, media_item_id.clone()).await?;
         tracing::info!(item_id = %media_item_id, "favorite added");
         Ok(())
     }
@@ -104,8 +104,8 @@ impl FavoriteService {
     /// Remove a media item from the watchlist. Idempotent — removing a
     /// never-favorited item succeeds.
     pub async fn remove(&self, media_item_id: ItemId) -> Result<(), ServiceError> {
-        let owner = default_owner_id(&self.pool, self.wa()).await?;
-        favorite::remove(self.wa(), owner, media_item_id.clone()).await?;
+        let owner = default_owner_id(&self.pool, self.wa()?).await?;
+        favorite::remove(self.wa()?, owner, media_item_id.clone()).await?;
         tracing::info!(item_id = %media_item_id, "favorite removed");
         Ok(())
     }

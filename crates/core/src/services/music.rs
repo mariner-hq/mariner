@@ -46,10 +46,10 @@ impl MusicService {
         self
     }
 
-    fn wa(&self) -> &WriteActorHandle {
+    fn wa(&self) -> Result<&WriteActorHandle, ServiceError> {
         self.write_actor
             .as_ref()
-            .expect("write_actor not set — call with_write_actor() before any write")
+            .ok_or(ServiceError::WriteActorNotConfigured)
     }
 
     /// List all artists, ordered by name, each with its album count.
@@ -100,7 +100,7 @@ impl MusicService {
             restriction,
         )
         .await?;
-        let items = enrich_items(&self.pool, self.wa(), items).await?;
+        let items = enrich_items(&self.pool, self.wa()?, items).await?;
         Ok(PaginatedItemsResult {
             items,
             total,
@@ -141,7 +141,7 @@ impl MusicService {
             restriction,
         )
         .await?;
-        let items = enrich_items(&self.pool, self.wa(), items).await?;
+        let items = enrich_items(&self.pool, self.wa()?, items).await?;
         Ok(PaginatedItemsResult {
             items,
             total,

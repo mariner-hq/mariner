@@ -116,7 +116,7 @@ impl LibraryService {
         let library = library::insert(
             self.write_actor
                 .as_ref()
-                .expect("write_actor not set — call with_write_actor() before any write"),
+                .ok_or(ServiceError::WriteActorNotConfigured)?,
             &NewLibrary {
                 name,
                 r#type,
@@ -176,7 +176,7 @@ impl LibraryService {
             &self.pool,
             self.write_actor
                 .as_ref()
-                .expect("write_actor not set — call with_write_actor() before any write"),
+                .ok_or(ServiceError::WriteActorNotConfigured)?,
             &library::UpdateLibrary {
                 id,
                 name: name.unwrap_or(current.library.name),
@@ -201,7 +201,7 @@ impl LibraryService {
         library::delete_cascade(
             self.write_actor
                 .as_ref()
-                .expect("write_actor not set — call with_write_actor() before any write"),
+                .ok_or(ServiceError::WriteActorNotConfigured)?,
             id,
         )
         .await?;

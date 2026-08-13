@@ -67,10 +67,10 @@ impl UserService {
 
     /// Private accessor — all write call sites use this instead of directly
     /// referencing `self.write_actor`.
-    fn wa(&self) -> &WriteActorHandle {
+    fn wa(&self) -> Result<&WriteActorHandle, ServiceError> {
         self.write_actor
             .as_ref()
-            .expect("write_actor not set — call with_write_actor() before any write")
+            .ok_or(ServiceError::WriteActorNotConfigured)
     }
 
     /// Create a user service with a custom PIN lockout window — used by tests
@@ -163,7 +163,7 @@ impl UserService {
         let password_hash = Self::hash_password(password)?;
 
         let user = user::insert(
-            self.wa(),
+            self.wa()?,
             &NewUser {
                 username: username.to_owned(),
                 password_hash,
@@ -252,7 +252,7 @@ impl UserService {
         let password_hash = Self::hash_password(password)?;
 
         let user = user::insert(
-            self.wa(),
+            self.wa()?,
             &NewUser {
                 username: username.to_owned(),
                 password_hash,
@@ -299,7 +299,7 @@ impl UserService {
         // Verify the user exists before deleting (UserNotFound is a better
         // error than a FK constraint failure).
         user::find_by_id(&self.pool, id.clone()).await?;
-        user::delete(self.wa(), id.clone()).await?;
+        user::delete(self.wa()?, id.clone()).await?;
 
         tracing::info!(user_id = %id, "user account deleted");
         Ok(())
@@ -368,7 +368,7 @@ impl UserService {
 
         let user = user::update(
             &self.pool,
-            self.wa(),
+            self.wa()?,
             &UpdateUser {
                 id: id.clone(),
                 display_name: display_name.map(str::to_owned),
@@ -403,7 +403,7 @@ impl UserService {
                 });
             }
             // Lock expired — clear it and start a fresh attempt window.
-            user::clear_pin_failures(self.wa(), fresh.id.clone()).await?;
+            user::clear_pin_failures(self.wa()?, fresh.id.clone()).await?;
         }
 
         let Some(hash) = fresh.pin_hash.as_deref() else {
@@ -411,13 +411,14 @@ impl UserService {
         };
 
         if Self::verify_password(pin, hash)? {
-            user::clear_pin_failures(self.wa(), fresh.id.clone()).await?;
+            user::clear_pin_failures(self.wa()?, fresh.id.clone()).await?;
             return Ok(PinCheck::Valid);
         }
 
-        let attempts = user::record_pin_failure(&self.pool, self.wa(), fresh.id.clone()).await?;
+        let attempts = user::record_pin_failure(&self.pool, self.wa()?, fresh.id.clone()).await?;
         if attempts >= MAX_PIN_ATTEMPTS {
-            user::set_pin_locked(self.wa(), fresh.id, Some(now + self.pin_lockout_seconds)).await?;
+            user::set_pin_locked(self.wa()?, fresh.id, Some(now + self.pin_lockout_seconds))
+                .await?;
             return Ok(PinCheck::Locked {
                 retry_after_seconds: self.pin_lockout_seconds,
             });
@@ -440,7 +441,7 @@ impl UserService {
         let wa = self
             .write_actor
             .as_ref()
-            .expect("write_actor not set — call with_write_actor() before any write");
+            .ok_or(ServiceError::WriteActorNotConfigured)?;
         Ok(user_library::grant(wa, user_id, library_id).await?)
     }
 
@@ -453,7 +454,7 @@ impl UserService {
         let wa = self
             .write_actor
             .as_ref()
-            .expect("write_actor not set — call with_write_actor() before any write");
+            .ok_or(ServiceError::WriteActorNotConfigured)?;
         Ok(user_library::revoke(wa, user_id, library_id).await?)
     }
 
@@ -467,7 +468,7 @@ impl UserService {
         let wa = self
             .write_actor
             .as_ref()
-            .expect("write_actor not set — call with_write_actor() before any write");
+            .ok_or(ServiceError::WriteActorNotConfigured)?;
         Ok(user_library::set_libraries(wa, user_id, library_ids).await?)
     }
 
@@ -486,7 +487,7 @@ impl UserService {
         let wa = self
             .write_actor
             .as_ref()
-            .expect("write_actor not set — call with_write_actor() before any write");
+            .ok_or(ServiceError::WriteActorNotConfigured)?;
         Ok(user_library::delete_by_user(wa, user_id).await?)
     }
 }

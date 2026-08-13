@@ -207,7 +207,6 @@ pub enum WriteCommand {
     },
     EnrichShow {
         show_id: ShowId,
-        library_id: LibraryId,
         metadata: ProviderMetadata,
         reply: oneshot::Sender<Result<u64, WriteError>>,
     },
@@ -1611,7 +1610,7 @@ impl WriteActor {
                     }
                 }
             };
-            let _ = sqlx::query(
+            sqlx::query(
                 "INSERT OR IGNORE INTO media_item_genres \
                      (id, media_item_id, genre_id, created_at) \
                      VALUES (?1, ?2, ?3, ?4)",
@@ -1621,7 +1620,7 @@ impl WriteActor {
             .bind(&g.id)
             .bind(now)
             .execute(&mut self.conn)
-            .await;
+            .await?;
         }
         Ok(())
     }
@@ -1642,7 +1641,7 @@ impl WriteActor {
 
         let now = crate::util::now_secs()
             .map_err(|e| WriteError::Repository(ModelError::DatabaseError(e.to_string())))?;
-        for (i, member) in cast.iter().enumerate() {
+        for member in cast.iter() {
             let name = crate::services::enrichment::normalize_name(&member.name);
             let p = match person::find_by_name_case_insensitive(&mut self.conn, &name).await? {
                 Some(p) => p,
@@ -1655,7 +1654,7 @@ impl WriteActor {
                     .bind(&id)
                     .bind(&name)
                     .bind(member.provider_id.as_deref())
-                    .bind(None::<&str>)
+                    .bind(member.image_url.as_deref())
                     .bind(now)
                     .bind(now)
                     .execute(&mut self.conn)
@@ -1671,7 +1670,7 @@ impl WriteActor {
                 }
             };
 
-            let _ = sqlx::query(
+            sqlx::query(
                 "INSERT OR IGNORE INTO media_item_cast \
                      (id, media_item_id, person_id, character_name, billing_order, created_at) \
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
@@ -1680,10 +1679,10 @@ impl WriteActor {
             .bind(&item_id)
             .bind(&p.id)
             .bind(&member.character)
-            .bind(Some(i as i32))
+            .bind(member.order)
             .bind(now)
             .execute(&mut self.conn)
-            .await;
+            .await?;
         }
         Ok(())
     }
@@ -1717,7 +1716,7 @@ impl WriteActor {
                     .bind(&id)
                     .bind(&name)
                     .bind(member.provider_id.as_deref())
-                    .bind(None::<&str>)
+                    .bind(member.image_url.as_deref())
                     .bind(now)
                     .bind(now)
                     .execute(&mut self.conn)
@@ -1733,7 +1732,7 @@ impl WriteActor {
                 }
             };
 
-            let _ = sqlx::query(
+            sqlx::query(
                 "INSERT OR IGNORE INTO media_item_crew \
                      (id, media_item_id, person_id, job, created_at) \
                      VALUES (?1, ?2, ?3, ?4, ?5)",
@@ -1744,7 +1743,7 @@ impl WriteActor {
             .bind(&member.job)
             .bind(now)
             .execute(&mut self.conn)
-            .await;
+            .await?;
         }
         Ok(())
     }

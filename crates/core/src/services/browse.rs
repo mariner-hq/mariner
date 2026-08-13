@@ -80,10 +80,10 @@ impl BrowseService {
         self
     }
 
-    fn wa(&self) -> &WriteActorHandle {
+    fn wa(&self) -> Result<&WriteActorHandle, ServiceError> {
         self.write_actor
             .as_ref()
-            .expect("write_actor not set — call with_write_actor() before any write")
+            .ok_or(ServiceError::WriteActorNotConfigured)
     }
 
     /// List items in a library, paginated and enriched.
@@ -225,7 +225,7 @@ impl BrowseService {
         let mut by_id: std::collections::HashMap<ItemId, MediaItem> =
             items.into_iter().map(|i| (i.id.clone(), i)).collect();
         let ordered: Vec<MediaItem> = item_ids.iter().filter_map(|id| by_id.remove(id)).collect();
-        enrich_items(&self.pool, self.wa(), ordered).await
+        enrich_items(&self.pool, self.wa()?, ordered).await
     }
 
     /// Get an item's probed technical data: the summary row plus audio and
@@ -291,7 +291,7 @@ impl BrowseService {
     /// Attach effective metadata, genres, cast, crew, and favorites to a page
     /// of items in parallel batch round-trips (no N+1 per-item queries).
     async fn enrich_batch(&self, items: Vec<MediaItem>) -> Result<Vec<EnrichedItem>, ServiceError> {
-        enrich_items(&self.pool, self.wa(), items).await
+        enrich_items(&self.pool, self.wa()?, items).await
     }
 }
 
