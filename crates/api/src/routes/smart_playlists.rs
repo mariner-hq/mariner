@@ -259,7 +259,6 @@ mod tests {
     use mariner_core::models::{SmartPlaylistRule, SmartPlaylistSort};
     use mariner_core::test_support::now_secs;
     use mariner_core::write_actor::WriteActorHandle;
-
     use tower::util::ServiceExt;
 
     async fn seed_library(handle: &WriteActorHandle, name: &str, type_: LibraryType) -> Library {

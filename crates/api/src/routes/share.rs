@@ -997,10 +997,18 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let file_path = dir.path().join("a.mp4");
         std::fs::write(&file_path, vec![0u8; 1024]).expect("write file");
-        sqlx::query("UPDATE media_items SET path = ?1 WHERE id = ?2")
-            .bind(file_path.to_string_lossy().to_string())
-            .bind(item_a.clone())
-            .execute(&_db.pool)
+        _db.handle
+            .update(
+                mariner_core::write_actor::TableName::MediaItems,
+                vec!["path"],
+                vec![mariner_core::write_actor::SqlValue::text(
+                    file_path.to_string_lossy().to_string(),
+                )],
+                vec!["id"],
+                vec![mariner_core::write_actor::SqlValue::text(
+                    item_a.to_string(),
+                )],
+            )
             .await
             .expect("update item path");
 

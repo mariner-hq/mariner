@@ -446,7 +446,6 @@ mod tests {
     use mariner_core::models::media_metadata::NewMediaMetadata;
     use mariner_core::test_support::{now_secs, test_db};
     use mariner_core::write_actor::WriteActorHandle;
-
     use tower::util::ServiceExt;
 
     async fn seed_library(handle: &WriteActorHandle, name: &str, type_: LibraryType) -> Library {

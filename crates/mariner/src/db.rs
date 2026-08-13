@@ -63,10 +63,10 @@ pub async fn init_pool(path: &Path) -> Result<SqlitePool, DbError> {
 
 /// Open (or create) the activity-feed / events SQLite database.
 ///
-/// This is a standalone database with no migrations — the activity_feed
-/// table is created by the first `INSERT` (or by `ActivityFeedService`).
-/// It lives in its own file (`events.db`) so the most frequent writer in
-/// the system does not contend with the main database.
+/// This is a standalone database with no migrations — `init_event_pool`
+/// creates its single `activity_feed` table idempotently. It lives in its
+/// own file (`events.db`) so the most frequent writer in the system does not
+/// contend with the main database.
 ///
 /// See `docs/plans/write-actor.md` §7 for rationale.
 pub async fn init_event_pool(path: &Path) -> Result<SqlitePool, DbError> {
@@ -88,6 +88,18 @@ pub async fn init_event_pool(path: &Path) -> Result<SqlitePool, DbError> {
                 .busy_timeout(std::time::Duration::from_secs(5)),
         )
         .await?;
+
+    sqlx::query(
+        "CREATE TABLE IF NOT EXISTS activity_feed (
+            id          TEXT PRIMARY KEY NOT NULL,
+            event_name  TEXT NOT NULL,
+            event_data  TEXT NOT NULL,
+            created_at  INTEGER NOT NULL
+        )",
+    )
+    .execute(&pool)
+    .await
+    .map_err(DbError::PoolError)?;
 
     Ok(pool)
 }
@@ -211,6 +223,24 @@ mod tests {
         pool2.close().await;
     }
 
+    #[tokio::test]
+    async fn init_event_pool_creates_activity_feed_table() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let events_path = dir.path().join("events.db");
+
+        let pool = init_event_pool(&events_path)
+            .await
+            .expect("init event pool");
+
+        // The activity_feed table exists and is queryable (ADR-014 via repo).
+        let count = mariner_core::models::activity_feed::count(&pool)
+            .await
+            .expect("activity_feed count");
+        assert_eq!(count, 0, "fresh events DB should have zero feed entries");
+
+        pool.close().await;
+    }
+
     // ── Cross-table integration test ──────────────────────────────────────────
     //
     // This test spans four tables (libraries, media_items, media_metadata,
@@ -303,13 +333,17 @@ mod tests {
             "/tv/test_show/s01e01.mkv",
         )
         .await;
-        sqlx::query("UPDATE media_items SET season_id = ?, episode_number = ? WHERE id = ?")
-            .bind(&s1.id)
-            .bind(1)
-            .bind(&ep1.id)
-            .execute(&pool)
-            .await
-            .expect("update ep1 season/episode");
+        mariner_core::test_support::link_item_to_season(
+            &handle,
+            &pool,
+            &mariner_core::models::LinkToSeasonParams {
+                id: ep1.id.clone(),
+                season_id: s1.id.clone(),
+                episode_number: 1,
+            },
+        )
+        .await
+        .expect("update ep1 season/episode");
 
         let ep2 = mariner_core::test_support::seed_media_item(
             &handle,
@@ -317,13 +351,17 @@ mod tests {
             "/tv/test_show/s02e01.mkv",
         )
         .await;
-        sqlx::query("UPDATE media_items SET season_id = ?, episode_number = ? WHERE id = ?")
-            .bind(&s2.id)
-            .bind(1)
-            .bind(&ep2.id)
-            .execute(&pool)
-            .await
-            .expect("update ep2 season/episode");
+        mariner_core::test_support::link_item_to_season(
+            &handle,
+            &pool,
+            &mariner_core::models::LinkToSeasonParams {
+                id: ep2.id.clone(),
+                season_id: s2.id.clone(),
+                episode_number: 1,
+            },
+        )
+        .await
+        .expect("update ep2 season/episode");
 
         // Step 5: query episodes by show (crosses seasons, ordered).
         let show_eps = models::media_item::find_by_show_id(&pool, show.id.clone())

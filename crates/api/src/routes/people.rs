@@ -144,7 +144,6 @@ mod tests {
     use mariner_core::test_support::now_secs;
     use mariner_core::write_actor::WriteActorHandle;
     use serde_json::Value;
-
     use tower::util::ServiceExt;
 
     async fn seed_library(handle: &WriteActorHandle) -> Library {

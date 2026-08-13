@@ -104,7 +104,7 @@ if [ "$has_rust" = "0" ] && [ "$has_web" = "0" ] && [ "$has_web_lite" = "0" ]; t
 fi
 
 total=0
-[ "$has_rust" = "1" ] && total=$((total + 4))
+[ "$has_rust" = "1" ] && total=$((total + 5))
 [ "$has_web" = "1" ] && total=$((total + 2))
 [ "$has_web_lite" = "1" ] && total=$((total + 1))
 n=0
@@ -125,6 +125,17 @@ if [ "$has_rust" = "1" ]; then
     n=$((n + 1)); echo "[$n/$total] cargo clippy..."
     cargo clippy --workspace --all-targets -- -D warnings
     echo "OK - clippy clean"
+
+    n=$((n + 1)); echo "[$n/$total] write-SQL invariant grep..."
+    write_sql=$(grep -rnE "\b(INSERT INTO|UPDATE |DELETE FROM|ON CONFLICT)\b" crates/ 2>/dev/null \
+      | grep -vE "crates/core/src/write_actor\\.rs|activity_feed" \
+      | grep -vE "://|//" || true)
+    if [ -n "$write_sql" ]; then
+      echo "ERROR: SQLite write SQL found outside write_actor.rs / activity_feed:" >&2
+      echo "$write_sql" >&2
+      exit 1
+    fi
+    echo "OK - write SQL lives only in write_actor.rs + activity_feed"
 
     n=$((n + 1)); echo "[$n/$total] cargo test..."
     cargo test --workspace
