@@ -236,6 +236,10 @@ impl EnrichmentWorkerPool {
     /// Stamps each [`EnrichmentTask::Item`] with the pool's current scan
     /// generation so workers discard stale item tasks when a new scan starts
     /// mid-processing. Show tasks are never generation-gated.
+    ///
+    /// Only [`EnrichmentTask::Item`] tasks feed the progress counters — show
+    /// tasks still run, but must not inflate the item-level
+    /// [`BulkEnrichmentProgress`] users see in the UI.
     pub fn enqueue(&self, tasks: Vec<EnrichmentTask>) {
         if tasks.is_empty() {
             return;
@@ -248,7 +252,11 @@ impl EnrichmentWorkerPool {
         let c = enrichment_counters_for(&self.counters, &lid);
         let gen = c.generation.load(Ordering::Relaxed);
         let count = tasks.len() as u64;
-        c.enqueued_total.fetch_add(count, Ordering::Relaxed);
+        let item_count = tasks
+            .iter()
+            .filter(|t| matches!(t, EnrichmentTask::Item { .. }))
+            .count() as u64;
+        c.enqueued_total.fetch_add(item_count, Ordering::Relaxed);
         for (i, task) in tasks.into_iter().enumerate() {
             let task = match task {
                 EnrichmentTask::Item {
@@ -473,55 +481,52 @@ impl EnrichmentService {
                                 }
                             }
                             EnrichmentTask::Show { show_id, .. } => {
-                                let c = enrichment_counters_for(&counters, &lid2);
-                                match svc.enrich_show(show_id.clone()).await {
-                                    Ok(()) => {
-                                        c.enriched.fetch_add(1, Ordering::Relaxed);
-                                    }
-                                    Err(e) => {
-                                        c.failed.fetch_add(1, Ordering::Relaxed);
-                                        tracing::warn!(
-                                            show_id = %show_id,
-                                            error = %e,
-                                            "show enrichment failed"
-                                        );
-                                    }
+                                if let Err(e) = svc.enrich_show(show_id.clone()).await {
+                                    tracing::warn!(
+                                        show_id = %show_id,
+                                        error = %e,
+                                        "show enrichment failed"
+                                    );
                                 }
                             }
                         }
 
-                        let c = enrichment_counters_for(&counters, &lid2);
-                        let prev = c.total_processed.fetch_add(1, Ordering::Relaxed);
-                        let tp = prev + 1;
-                        let total = c.enqueued_total.load(Ordering::Relaxed);
+                        // Only item tasks feed the progress counters. Show
+                        // tasks (show-level metadata) run in the background but
+                        // must not inflate the item-level progress the UI
+                        // reports — a library with 117 items + 3 shows reports
+                        // 117/117, not 120.
+                        if matches!(task, EnrichmentTask::Item { .. }) {
+                            let c = enrichment_counters_for(&counters, &lid2);
+                            let prev = c.total_processed.fetch_add(1, Ordering::Relaxed);
+                            let tp = prev + 1;
+                            let total = c.enqueued_total.load(Ordering::Relaxed);
 
-                        let interval = crate::util::progress_interval(tp);
-                        if tp.is_multiple_of(interval) || tp >= total {
-                            let paths = c
-                                .failed_paths
-                                .lock()
-                                .unwrap_or_else(|e| e.into_inner())
-                                .clone();
-                            events
-                                .publish(&BulkEnrichmentProgress {
-                                    library_id: lid2.clone(),
-                                    done: tp,
-                                    total,
-                                    enriched: c.enriched.load(Ordering::Relaxed),
-                                    skipped: 0,
-                                    failed: c.failed.load(Ordering::Relaxed),
-                                    failed_paths: paths,
-                                })
-                                .await;
+                            let interval = crate::util::progress_interval(tp);
+                            if tp.is_multiple_of(interval) || tp >= total {
+                                let paths = c
+                                    .failed_paths
+                                    .lock()
+                                    .unwrap_or_else(|e| e.into_inner())
+                                    .clone();
+                                events
+                                    .publish(&BulkEnrichmentProgress {
+                                        library_id: lid2.clone(),
+                                        done: tp,
+                                        total,
+                                        enriched: c.enriched.load(Ordering::Relaxed),
+                                        skipped: 0,
+                                        failed: c.failed.load(Ordering::Relaxed),
+                                        failed_paths: paths,
+                                    })
+                                    .await;
+                            }
                         }
                     })
                     .catch_unwind()
                     .await;
 
                     if let Err(panic) = outcome {
-                        let c = enrichment_counters_for(&counters, &lid);
-                        c.failed.fetch_add(1, Ordering::Relaxed);
-                        c.total_processed.fetch_add(1, Ordering::Relaxed);
                         let msg = panic
                             .downcast_ref::<&str>()
                             .map(|s| s.to_string())
@@ -529,6 +534,9 @@ impl EnrichmentService {
                             .unwrap_or_else(|| "unknown panic".to_owned());
                         match &task {
                             EnrichmentTask::Item { item_id, path, .. } => {
+                                let c = enrichment_counters_for(&counters, &lid);
+                                c.failed.fetch_add(1, Ordering::Relaxed);
+                                c.total_processed.fetch_add(1, Ordering::Relaxed);
                                 tracing::error!(
                                     item_id = %item_id,
                                     path = %path,
@@ -554,11 +562,14 @@ impl EnrichmentService {
 
     /// Enqueue a show for enrichment through the worker pool.
     ///
-    /// Looks up the show's library to stamp the correct enqueued-total
-    /// counter, then sends a [`EnrichmentTask::Show`] through the pool
-    /// channel. Returns immediately — the actual enrichment runs
-    /// asynchronously in a background worker. Used by the
-    /// `POST /shows/{id}/enrich` admin endpoint.
+    /// Looks up the show's library for the task payload, then sends a
+    /// [`EnrichmentTask::Show`] through the pool channel. Returns immediately —
+    /// the actual enrichment runs asynchronously in a background worker. Used
+    /// by the `POST /shows/{id}/enrich` admin endpoint.
+    ///
+    /// Show tasks are deliberately excluded from the progress counters — they
+    /// are show-level background work, not item enrichment, so they never
+    /// inflate the [`BulkEnrichmentProgress`] the UI reports.
     pub async fn enqueue_show(&self, show_id: ShowId) -> Result<(), EnrichmentError> {
         let tx = self
             .pool_tx
@@ -2516,6 +2527,147 @@ mod tests {
             assert_eq!(
                 t, expected_total,
                 "total at event {i} should be {expected_total}, got {t}"
+            );
+        }
+    }
+
+    /// Show tasks must still run but never inflate item-level progress: a
+    /// library with N items + M shows reports N/N, and the show enrichment
+    /// completes in the background.
+    #[tokio::test]
+    async fn show_tasks_do_not_inflate_item_progress() {
+        use std::time::Duration;
+
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
+        let dir = TempDir::new().unwrap();
+
+        // Movie library with 2 items whose filenames match StubProvider's
+        // canned records, so both enrich successfully.
+        let movie_lib =
+            test_support::seed_library(&handle, "progress-movies", LibraryType::Movie, "").await;
+        let mut item_ids = Vec::new();
+        for filename in ["Example Title (2010).mkv", "Example Title (1999).mkv"] {
+            let path = dir.path().join(filename);
+            std::fs::write(&path, b"data").unwrap();
+            let item = test_support::seed_media_item(&handle, &movie_lib.id, filename).await;
+            item_ids.push(item.id);
+        }
+
+        // TV library with a show + season needing enrichment.
+        let tv_lib = test_support::seed_library(&handle, "progress-tv", LibraryType::Tv, "").await;
+        let t = test_support::now_secs();
+        let show = test_support::insert_tv_show(
+            &handle,
+            &tv_show::NewTvShow {
+                library_id: tv_lib.id.clone(),
+                title: "Full Test Show".to_owned(),
+                provider_id: None,
+                provider: None,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert show");
+        test_support::insert_tv_season(
+            &handle,
+            &tv_season::NewTvSeason {
+                show_id: show.id.clone(),
+                season_number: 1,
+                provider_id: None,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert season");
+
+        // Capture progress events as (done, total) pairs.
+        let captured: Arc<Mutex<Vec<(u64, u64)>>> = Arc::new(Mutex::new(Vec::new()));
+        struct ProgressCapture {
+            events: Arc<Mutex<Vec<(u64, u64)>>>,
+        }
+        #[async_trait::async_trait]
+        impl EventSubscriber for ProgressCapture {
+            fn interested_in(&self, _event: &dyn DomainEvent) -> bool {
+                true
+            }
+            async fn handle(&self, event: &dyn DomainEvent) {
+                if let Some(e) = event
+                    .as_any()
+                    .downcast_ref::<crate::events::BulkEnrichmentProgress>()
+                {
+                    self.events.lock().unwrap().push((e.done, e.total));
+                }
+            }
+        }
+        let mut bus = EventBus::new();
+        bus.subscribe(ProgressCapture {
+            events: Arc::clone(&captured),
+        });
+
+        let gateway = Gateway::new()
+            .with_match_providers(LibraryType::Movie, vec![stub_provider()])
+            .with_match_providers(LibraryType::Tv, vec![stub_provider(), stub_provider()]);
+        let service = EnrichmentService::new_for_test(pool.clone(), gateway, bus, handle.clone())
+            .await
+            .with_max_concurrent(3);
+        let worker_pool = service.spawn_pool();
+
+        // Enqueue the item batch, then the show batch — the same shape the
+        // scan orchestrator produces for a TV library.
+        let tasks: Vec<EnrichmentTask> = item_ids
+            .iter()
+            .map(|id| EnrichmentTask::Item {
+                item_id: id.clone(),
+                library_id: movie_lib.id.clone(),
+                path: String::new(),
+                mtime: 0,
+                generation: 0,
+            })
+            .collect();
+        worker_pool.enqueue(tasks);
+        worker_pool.enqueue(vec![EnrichmentTask::Show {
+            show_id: show.id.clone(),
+            library_id: tv_lib.id.clone(),
+        }]);
+
+        // Wait for the items to finish AND the show enrichment to complete.
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let done = {
+                let events = captured.lock().unwrap();
+                events.iter().map(|(done, _)| *done).fold(0, u64::max)
+            };
+            let show_enriched = tv_show::find_by_id(&pool, show.id.clone())
+                .await
+                .map(|s| s.poster_url.is_some())
+                .unwrap_or(false);
+            if done >= 2 && show_enriched {
+                break;
+            }
+            if tokio::time::Instant::now() > deadline {
+                panic!(
+                    "progress never reached done=2 (got {done}) or show never enriched (poster={show_enriched})"
+                );
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+
+        // Every event must report the item-only total — never 3 — and done
+        // must never exceed the item count.
+        let events = captured.lock().unwrap();
+        assert!(!events.is_empty(), "expected at least one progress event");
+        for (done, total) in events.iter() {
+            assert_eq!(
+                *total, 2,
+                "progress total should be the item count (2), got {total}; events: {events:?}"
+            );
+            assert!(
+                *done <= 2,
+                "done should never exceed the item count, got {done}"
             );
         }
     }
