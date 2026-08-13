@@ -981,6 +981,7 @@ mod tests {
         std::fs::write(&file_path, vec![0u8; 1024]).expect("write file");
         _db.handle
             .update(
+                mariner_core::write_actor::WritePriority::Low,
                 mariner_core::write_actor::TableName::MediaItems,
                 vec!["path"],
                 vec![mariner_core::write_actor::SqlValue::text(

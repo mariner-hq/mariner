@@ -7,7 +7,7 @@ use crate::domain::{AlbumId, ArtistId, ItemId, LibraryId, SeasonId, ShowId};
 use crate::models::error::ModelError;
 use crate::models::media_metadata::{push_content_rating_filter, push_content_rating_join};
 use crate::parental::ContentRestriction;
-use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand};
+use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand, WritePriority};
 use sqlx::{QueryBuilder, Sqlite, SqlitePool};
 use tokio::sync::oneshot;
 
@@ -20,6 +20,7 @@ pub async fn insert(
 
     write_actor
         .insert(
+            WritePriority::Low,
             TableName::MediaItems,
             vec![
                 "id",
@@ -497,6 +498,7 @@ pub async fn update_size_mtime(
 
     let rows = write_actor
         .update(
+            WritePriority::Low,
             TableName::MediaItems,
             vec!["size", "mtime", "updated_at"],
             vec![
@@ -527,6 +529,7 @@ pub async fn mark_missing(
 ) -> Result<MediaItem, ModelError> {
     let rows = write_actor
         .update(
+            WritePriority::Low,
             TableName::MediaItems,
             vec!["missing_since", "updated_at"],
             vec![
@@ -560,6 +563,7 @@ pub async fn update(
 
     let rows = write_actor
         .update(
+            WritePriority::Low,
             TableName::MediaItems,
             vec!["size", "mtime", "updated_at"],
             vec![
@@ -585,6 +589,7 @@ pub async fn update(
 pub async fn delete(write_actor: &WriteActorHandle, id: ItemId) -> Result<(), ModelError> {
     write_actor
         .delete(
+            WritePriority::High,
             TableName::MediaItems,
             vec!["id"],
             vec![SqlValue::text(id.to_string())],

@@ -1,7 +1,7 @@
 use super::model::TvShow;
 use crate::domain::{LibraryId, ShowId};
 use crate::models::error::ModelError;
-use crate::write_actor::{SqlValue, TableName, WriteActorHandle};
+use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WritePriority};
 use sqlx::SqlitePool;
 
 /// Find all TV shows across every library, ordered by title.
@@ -161,6 +161,7 @@ pub async fn find_shows_needing_enrichment(
 pub async fn delete(write_actor: &WriteActorHandle, id: ShowId) -> Result<(), ModelError> {
     write_actor
         .delete(
+            WritePriority::High,
             TableName::TvShows,
             vec!["id"],
             vec![SqlValue::text(id.to_string())],

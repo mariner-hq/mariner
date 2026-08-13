@@ -7,7 +7,7 @@ use crate::models::{LibraryType, NewMediaItem, NewTvSeason, NewTvShow};
 use crate::parental::ContentRestriction;
 use crate::probe::ProbedTechnicalInfo;
 use crate::test_support;
-use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand};
+use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand, WritePriority};
 
 #[tokio::test]
 async fn insert_media_item_linked_to_library() {
@@ -88,6 +88,7 @@ async fn find_probe_needing_filters_by_freshness() {
     let rows = db
         .handle
         .update(
+            WritePriority::Low,
             TableName::MediaItems,
             vec!["mtime"],
             vec![SqlValue::integer(future_mtime)],

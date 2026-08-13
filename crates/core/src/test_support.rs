@@ -165,7 +165,7 @@ use crate::models::{
     UncreditCrewParams, UpdateMediaMetadata, UpsertPlaybackState, User, UserFavorite,
     WebhookConfig,
 };
-use crate::write_actor::{SqlValue, TableName};
+use crate::write_actor::{SqlValue, TableName, WritePriority};
 
 /// Seed a library with defaults for every non-essential field.
 ///
@@ -282,6 +282,7 @@ pub async fn seed_media_metadata(
     let id = MediaMetadataId::new();
     handle
         .upsert(
+            WritePriority::Low,
             TableName::MediaMetadata,
             vec![
                 "id",
@@ -388,6 +389,7 @@ pub async fn seed_person(handle: &crate::write_actor::WriteActorHandle, name: &s
     let id = PersonId::new();
     handle
         .insert(
+            WritePriority::Low,
             TableName::People,
             vec![
                 "id",
@@ -424,6 +426,7 @@ pub async fn seed_genre(handle: &crate::write_actor::WriteActorHandle, name: &st
     let id = GenreId::new();
     handle
         .insert(
+            WritePriority::Low,
             TableName::Genres,
             vec!["id", "name", "created_at", "updated_at"],
             vec![
@@ -476,6 +479,7 @@ pub async fn seed_tv_show(
     let id = ShowId::new();
     handle
         .insert(
+            WritePriority::Low,
             TableName::TvShows,
             vec![
                 "id",
@@ -533,6 +537,7 @@ pub async fn seed_tv_season(
     let id = SeasonId::new();
     handle
         .insert(
+            WritePriority::Low,
             TableName::TvSeasons,
             vec![
                 "id",
@@ -584,6 +589,7 @@ pub async fn seed_album(handle: &crate::write_actor::WriteActorHandle, name: &st
     let id = AlbumId::new();
     handle
         .insert(
+            WritePriority::Low,
             TableName::Albums,
             vec![
                 "id",
@@ -625,6 +631,7 @@ pub async fn seed_artist(handle: &crate::write_actor::WriteActorHandle, name: &s
     let id = ArtistId::new();
     handle
         .insert(
+            WritePriority::Low,
             TableName::Artists,
             vec![
                 "id",
@@ -979,6 +986,7 @@ pub async fn insert_media_metadata(
     };
     handle
         .insert(
+            WritePriority::Low,
             TableName::MediaMetadata,
             vec![
                 "id",
@@ -1051,6 +1059,7 @@ pub async fn update_media_metadata(
     };
     handle
         .update(
+            WritePriority::Low,
             TableName::MediaMetadata,
             vec![
                 "title",
@@ -1099,6 +1108,7 @@ pub async fn upsert_media_metadata(
     let id = MediaMetadataId::new();
     handle
         .upsert(
+            WritePriority::Low,
             TableName::MediaMetadata,
             vec![
                 "id",
@@ -1171,6 +1181,7 @@ pub async fn insert_tv_show(
     let id = ShowId::new();
     handle
         .insert(
+            WritePriority::Low,
             TableName::TvShows,
             vec![
                 "id",
@@ -1223,6 +1234,7 @@ pub async fn insert_tv_season(
     let id = SeasonId::new();
     handle
         .insert(
+            WritePriority::Low,
             TableName::TvSeasons,
             vec![
                 "id",
@@ -1269,6 +1281,7 @@ pub async fn insert_artist(
     let id = ArtistId::new();
     handle
         .insert(
+            WritePriority::Low,
             TableName::Artists,
             vec![
                 "id",
@@ -1306,6 +1319,7 @@ pub async fn insert_genre(
     let id = GenreId::new();
     handle
         .insert(
+            WritePriority::Low,
             TableName::Genres,
             vec!["id", "name", "created_at", "updated_at"],
             vec![
@@ -1343,6 +1357,7 @@ pub async fn insert_person(
     let id = PersonId::new();
     handle
         .insert(
+            WritePriority::Low,
             TableName::People,
             vec![
                 "id",
@@ -1391,6 +1406,7 @@ pub async fn insert_album(
     let id = AlbumId::new();
     handle
         .insert(
+            WritePriority::Low,
             TableName::Albums,
             vec![
                 "id",
@@ -1431,6 +1447,7 @@ pub async fn tag_genre(
     let id = MediaItemGenreId::new();
     handle
         .insert(
+            WritePriority::Low,
             TableName::GenreTags,
             vec!["id", "media_item_id", "genre_id", "created_at"],
             vec![
@@ -1467,6 +1484,7 @@ pub async fn untag_genre(
 ) -> Result<bool, ModelError> {
     handle
         .delete(
+            WritePriority::Low,
             TableName::GenreTags,
             vec!["media_item_id", "genre_id"],
             vec![
@@ -1493,6 +1511,7 @@ pub async fn credit_as_cast(
     let id = MediaItemCastId::new();
     handle
         .insert(
+            WritePriority::Low,
             TableName::MediaItemCast,
             vec![
                 "id",
@@ -1540,6 +1559,7 @@ pub async fn credit_as_crew(
     let id = MediaItemCrewId::new();
     handle
         .insert(
+            WritePriority::Low,
             TableName::MediaItemCrew,
             vec!["id", "media_item_id", "person_id", "job", "created_at"],
             vec![
@@ -1595,6 +1615,7 @@ pub async fn uncredit_cast(
 
     handle
         .delete(
+            WritePriority::Low,
             TableName::MediaItemCast,
             vec!["id"],
             vec![SqlValue::text(id.to_string())],
@@ -1610,6 +1631,7 @@ pub async fn uncredit_crew(
 ) -> Result<bool, ModelError> {
     handle
         .delete(
+            WritePriority::Low,
             TableName::MediaItemCrew,
             vec!["media_item_id", "person_id", "job"],
             vec![
@@ -1632,6 +1654,7 @@ pub async fn link_item_to_season(
     let now = now_secs();
     handle
         .update(
+            WritePriority::Low,
             TableName::MediaItems,
             vec!["season_id", "episode_number", "updated_at"],
             vec![
@@ -1656,6 +1679,7 @@ pub async fn link_item_to_album(
     let now = now_secs();
     handle
         .update(
+            WritePriority::Low,
             TableName::MediaItems,
             vec!["album_id", "track_number", "updated_at"],
             vec![

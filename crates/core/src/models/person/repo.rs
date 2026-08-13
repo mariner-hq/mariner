@@ -3,7 +3,7 @@ use crate::domain::{ItemId, PersonId};
 use crate::models::error::ModelError;
 use crate::models::media_metadata::{push_content_rating_filter, push_content_rating_join};
 use crate::parental::ContentRestriction;
-use crate::write_actor::{SqlValue, TableName, WriteActorHandle};
+use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WritePriority};
 use sqlx::{QueryBuilder, Sqlite, SqlitePool};
 
 /// Find a person by their id.
@@ -302,6 +302,7 @@ pub async fn count_items_by_person(
 pub async fn delete(write_actor: &WriteActorHandle, id: PersonId) -> Result<(), ModelError> {
     write_actor
         .delete(
+            WritePriority::High,
             TableName::People,
             vec!["id"],
             vec![SqlValue::text(id.to_string())],

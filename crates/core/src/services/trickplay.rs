@@ -802,6 +802,7 @@ mod tests {
         // Override the default (true) to false.
         handle
             .update(
+                crate::write_actor::WritePriority::Low,
                 crate::write_actor::TableName::Libraries,
                 vec!["trickplay_enabled"],
                 vec![crate::write_actor::SqlValue::integer(0)],

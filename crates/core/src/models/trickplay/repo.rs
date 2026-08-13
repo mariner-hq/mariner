@@ -1,7 +1,7 @@
 use super::model::{TrickplayData, TrickplaySpriteResult};
 use crate::domain::{ItemId, TrickplayId};
 use crate::models::error::ModelError;
-use crate::write_actor::{SqlValue, TableName, WriteActorHandle};
+use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WritePriority};
 use sqlx::SqlitePool;
 
 /// Store trickplay sprite data for a media item.
@@ -21,6 +21,7 @@ pub async fn store_trickplay_data(
 
     write_actor
         .upsert(
+            WritePriority::Low,
             TableName::TrickplayData,
             vec![
                 "id",

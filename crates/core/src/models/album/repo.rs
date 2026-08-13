@@ -1,7 +1,7 @@
 use super::model::Album;
 use crate::domain::{AlbumId, ArtistId};
 use crate::models::error::ModelError;
-use crate::write_actor::{SqlValue, TableName, WriteActorHandle};
+use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WritePriority};
 use sqlx::SqlitePool;
 
 /// Find an album by its id.
@@ -88,6 +88,7 @@ pub async fn find_by_artist_id_and_title(
 pub async fn delete(write_actor: &WriteActorHandle, id: AlbumId) -> Result<(), ModelError> {
     write_actor
         .delete(
+            WritePriority::High,
             TableName::Albums,
             vec!["id"],
             vec![SqlValue::text(id.to_string())],

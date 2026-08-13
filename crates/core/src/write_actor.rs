@@ -69,6 +69,18 @@ impl WriteError {
     }
 }
 
+/// Priority lane for a write command.
+///
+/// `High` is for user-initiated writes (a request the user is waiting on);
+/// `Low` is for background work (scan, enrichment, probe, trickplay, cleanup).
+/// The actor drains the high-priority channel before the low-priority one, so
+/// a user action never queues behind a library-wide scan.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WritePriority {
+    High,
+    Low,
+}
+
 // ---------------------------------------------------------------------------
 // WriteActorHandle
 // ---------------------------------------------------------------------------
@@ -99,23 +111,29 @@ impl WriteActorHandle {
     /// Send a GenericInsert and await the result. Returns the number of rows affected.
     pub async fn insert(
         &self,
+        priority: WritePriority,
         table: TableName,
         columns: Vec<&'static str>,
         values: Vec<SqlValue>,
     ) -> Result<u64, WriteError> {
         let (tx, rx) = oneshot::channel();
-        self.send_low(WriteCommand::GenericInsert {
+        let cmd = WriteCommand::GenericInsert {
             table,
             columns,
             values,
             reply: tx,
-        })?;
+        };
+        match priority {
+            WritePriority::High => self.send_high(cmd)?,
+            WritePriority::Low => self.send_low(cmd)?,
+        }
         rx.await.map_err(|_| WriteError::NotRunning)?
     }
 
     /// Send a GenericUpdate and await the result. Returns the number of rows affected.
     pub async fn update(
         &self,
+        priority: WritePriority,
         table: TableName,
         set_columns: Vec<&'static str>,
         set_values: Vec<SqlValue>,
@@ -123,37 +141,47 @@ impl WriteActorHandle {
         filter_values: Vec<SqlValue>,
     ) -> Result<u64, WriteError> {
         let (tx, rx) = oneshot::channel();
-        self.send_low(WriteCommand::GenericUpdate {
+        let cmd = WriteCommand::GenericUpdate {
             table,
             set_columns,
             set_values,
             filter_columns,
             filter_values,
             reply: tx,
-        })?;
+        };
+        match priority {
+            WritePriority::High => self.send_high(cmd)?,
+            WritePriority::Low => self.send_low(cmd)?,
+        }
         rx.await.map_err(|_| WriteError::NotRunning)?
     }
 
     /// Send a GenericDelete and await the result. Returns the number of rows affected.
     pub async fn delete(
         &self,
+        priority: WritePriority,
         table: TableName,
         filter_columns: Vec<&'static str>,
         filter_values: Vec<SqlValue>,
     ) -> Result<u64, WriteError> {
         let (tx, rx) = oneshot::channel();
-        self.send_low(WriteCommand::GenericDelete {
+        let cmd = WriteCommand::GenericDelete {
             table,
             filter_columns,
             filter_values,
             reply: tx,
-        })?;
+        };
+        match priority {
+            WritePriority::High => self.send_high(cmd)?,
+            WritePriority::Low => self.send_low(cmd)?,
+        }
         rx.await.map_err(|_| WriteError::NotRunning)?
     }
 
     /// Send a GenericUpsert and await the result. Returns the number of rows affected.
     pub async fn upsert(
         &self,
+        priority: WritePriority,
         table: TableName,
         columns: Vec<&'static str>,
         values: Vec<SqlValue>,
@@ -161,14 +189,18 @@ impl WriteActorHandle {
         update_columns: Vec<&'static str>,
     ) -> Result<u64, WriteError> {
         let (tx, rx) = oneshot::channel();
-        self.send_low(WriteCommand::GenericUpsert {
+        let cmd = WriteCommand::GenericUpsert {
             table,
             columns,
             values,
             conflict_columns,
             update_columns,
             reply: tx,
-        })?;
+        };
+        match priority {
+            WritePriority::High => self.send_high(cmd)?,
+            WritePriority::Low => self.send_low(cmd)?,
+        }
         rx.await.map_err(|_| WriteError::NotRunning)?
     }
 
@@ -479,8 +511,9 @@ impl WriteActor {
                 }
             }
 
-            if !batch.is_empty() {
-                self.execute_batch(batch).await;
+            if !batch.is_empty() && !self.execute_batch(batch).await {
+                tracing::error!("write actor connection failed — stopping");
+                break;
             }
         }
     }
@@ -508,7 +541,7 @@ impl WriteActor {
     /// in one command rolls back to its savepoint, replies `ActorPanicked` to
     /// that command's caller, and the loop continues. The outer `catch_unwind`
     /// covers only infrastructure failures (SAVEPOINT/COMMIT connection loss).
-    async fn execute_batch(&mut self, batch: Vec<WriteCommand>) {
+    async fn execute_batch(&mut self, batch: Vec<WriteCommand>) -> bool {
         // Outer catch_unwind: infrastructure-only (SAVEPOINT/COMMIT errors).
         let result = {
             let batch_ref = &batch;
@@ -583,9 +616,11 @@ impl WriteActor {
                         Err(e) => Self::reply_err(cmd, e),
                     }
                 }
+                true
             }
             Ok(Err(e)) => {
-                // Infrastructure failure — entire batch lost.
+                // Infrastructure failure (BEGIN/SAVEPOINT/COMMIT) — the
+                // connection is unrecoverable. Roll back and stop the actor.
                 let _ = sqlx::query("ROLLBACK").execute(&mut self.conn).await;
                 let msg = e.to_string();
                 for cmd in batch {
@@ -594,13 +629,15 @@ impl WriteActor {
                         WriteError::Repository(ModelError::DatabaseError(msg.clone())),
                     );
                 }
+                false
             }
             Err(_panic) => {
-                // Outer-loop panic — entire batch lost.
+                // Outer-loop panic — entire batch lost, but the actor continues (D5).
                 let _ = sqlx::query("ROLLBACK").execute(&mut self.conn).await;
                 for cmd in batch {
                     Self::reply_panicked(cmd);
                 }
+                true
             }
         }
     }

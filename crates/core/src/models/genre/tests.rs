@@ -828,6 +828,7 @@ async fn full_batch_write_cycle_clear_insert_tag() {
 
     db.handle
         .delete(
+            crate::write_actor::WritePriority::Low,
             crate::write_actor::TableName::GenreTags,
             vec!["media_item_id"],
             vec![crate::write_actor::SqlValue::text(item_id.to_string())],
