@@ -5,10 +5,6 @@ use sqlx::SqlitePool;
 use super::*;
 use crate::test_support;
 
-// -----------------------------------------------------------------------
-// Helper: create a test user and return the pool + user_id
-// -----------------------------------------------------------------------
-
 struct TestContext {
     #[allow(dead_code)]
     _db: test_support::TestDb,
@@ -96,7 +92,6 @@ async fn create_collection_round_trips() {
     assert_eq!(col.updated_at, ctx.t);
     assert!(!col.id.as_str().is_empty());
 
-    // Verify find_by_id round-trips.
     let found = find_by_id(&ctx.pool, col.id.clone())
         .await
         .expect("find_by_id");
@@ -241,7 +236,6 @@ async fn delete_collection_succeeds() {
         .await
         .expect("delete should succeed");
 
-    // Verify it's gone.
     let err = find_by_id(&ctx.pool, col.id)
         .await
         .expect_err("should be gone");
@@ -286,10 +280,6 @@ async fn count_collections_by_owner() {
         .expect("count");
     assert_eq!(cnt, 1);
 }
-
-// -----------------------------------------------------------------------
-// CollectionItem tests
-// -----------------------------------------------------------------------
 
 #[tokio::test]
 async fn add_item_to_collection() {
@@ -405,12 +395,10 @@ async fn remove_item_from_collection() {
     .await
     .expect("add item");
 
-    // Remove the item.
     remove_item(&ctx.handle, col.id.clone(), media_item_id.clone())
         .await
         .expect("remove item");
 
-    // Verify the collection is now empty.
     let items = find_items_by_collection_id(&ctx.pool, col.id)
         .await
         .expect("find items");
@@ -786,10 +774,6 @@ async fn collection_items_respect_content_restriction() {
     assert_eq!(unfiltered, 2);
 }
 
-// -----------------------------------------------------------------------
-// CASCADE / RESTRICT behavioural tests
-// -----------------------------------------------------------------------
-
 #[tokio::test]
 async fn deleting_media_item_cascades_from_collection_items() {
     let ctx = setup().await;
@@ -825,7 +809,6 @@ async fn deleting_media_item_cascades_from_collection_items() {
         .await
         .expect("delete media item");
 
-    // The collection should still exist.
     let found = find_by_id(&ctx.pool, col.id.clone())
         .await
         .expect("collection should survive");
@@ -900,7 +883,7 @@ async fn deleting_user_with_collections_rejected() {
     .await
     .expect("insert collection");
 
-    // Attempt to delete the user — should fail with FK constraint (RESTRICT).
+    // The delete should fail on the foreign-key constraint (RESTRICT).
     let err = crate::models::user::delete(&ctx.handle, ctx.user_id)
         .await
         .expect_err("delete user should fail");
@@ -911,16 +894,11 @@ async fn deleting_user_with_collections_rejected() {
         "expected foreign key constraint error, got: {err}"
     );
 
-    // The collection should still exist.
     let found = find_by_id(&ctx.pool, col.id)
         .await
         .expect("collection should survive");
     assert_eq!(found.name, "User Dep");
 }
-
-// ------------------------------------------------------------------
-// NewCollection::builder (ADR-026)
-// ------------------------------------------------------------------
 
 #[test]
 fn new_collection_builder_builds_valid_collection() {

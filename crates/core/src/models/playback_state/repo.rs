@@ -7,7 +7,7 @@ use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand};
 use sqlx::{QueryBuilder, Sqlite, SqlitePool};
 use tokio::sync::oneshot;
 
-/// Upsert a playback position for a (user, item) pair — MAR-025.
+/// Upsert a playback position for a (user, item) pair.
 ///
 /// Exactly one row per pair: a fresh insert when none exists, otherwise the
 /// position, duration, completion flag, and `updated_at` are replaced in
@@ -17,7 +17,7 @@ use tokio::sync::oneshot;
 ///
 /// Returns `DatabaseError` if the user or media item does not exist — a
 /// FOREIGN KEY constraint violation surfaces as a database error, matching
-/// `favorite::add` (MAR-022).
+/// `favorite::add`.
 pub async fn upsert(
     pool: &SqlitePool,
     write_actor: &WriteActorHandle,
@@ -78,8 +78,8 @@ pub async fn upsert(
 /// Find the resume state for a (user, item) pair, if any.
 ///
 /// The pair is unique (`UNIQUE(user_id, media_item_id)`), so this returns
-/// at most one row. Streaming tasks (MAR-027) use this to tell the player
-/// where to resume.
+/// at most one row. Streaming tasks use this to tell the player where to
+/// resume.
 pub async fn find_by_user_and_item(
     pool: &SqlitePool,
     user_id: UserId,
@@ -98,13 +98,13 @@ pub async fn find_by_user_and_item(
 }
 
 /// Continue-watching: in-progress rows (not completed) with a position at or
-/// above the ignore floor, most recently updated first — MAR-025.
+/// above the ignore floor, most recently updated first.
 ///
 /// The floor comparison is pushed into SQL so the filter is per-row:
 /// `position_seconds >= ignore_floor * duration_seconds`. `ignore_floor` is
 /// the business constant from the playback service (`IGNORE_FLOOR` = 0.05);
-/// the repository stays free of business decisions (ADR-022).
-/// `restriction` (MAR-034) excludes restricted items at the query layer.
+/// the repository stays free of business decisions.
+/// `restriction` excludes restricted items at the query layer.
 pub async fn find_continue_watching(
     pool: &SqlitePool,
     user_id: UserId,
@@ -124,7 +124,7 @@ pub async fn find_continue_watching(
     builder.push(" * ps.duration_seconds");
     push_content_rating_filter(&mut builder, restriction);
     // `ps.id DESC` relies on UUID v7 time-ordering to list newest-first
-    // within the same `updated_at` second (ADR-030 decision 6).
+    // within the same `updated_at` second.
     builder.push(" ORDER BY ps.updated_at DESC, ps.id DESC");
 
     builder

@@ -394,7 +394,6 @@ impl MatchProvider for MusicBrainzProvider {
     }
 
     async fn fetch_details(&self, provider_id: &str) -> Result<ProviderMetadata, ProviderError> {
-        // Parse the provider_id to extract the MusicBrainz UUID.
         let mbid = provider_id
             .strip_prefix(PROVIDER_ID_MUSIC_PREFIX)
             .ok_or_else(|| ProviderError::NotFound(provider_id.to_string()))?;

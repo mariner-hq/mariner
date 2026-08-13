@@ -8,10 +8,6 @@ use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand};
 use sqlx::SqlitePool;
 use tokio::sync::oneshot;
 
-// ---------------------------------------------------------------------------
-// MetadataOverride repository functions
-// ---------------------------------------------------------------------------
-
 /// Validate that `field_name` is one of the supported override fields.
 /// Returns `InvalidFieldName` if the field is not in the known set.
 fn validate_field_name(field_name: &str) -> Result<(), ModelError> {
@@ -73,7 +69,6 @@ fn build_effective(
             .build();
     }
 
-    // Build a lookup: field_name -> &override_value
     let mut override_map = std::collections::HashMap::new();
     for ov in overrides {
         override_map.insert(ov.field_name.as_str(), ov.override_value.as_str());

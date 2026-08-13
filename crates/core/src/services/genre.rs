@@ -1,4 +1,4 @@
-//! Genre service — genre list/detail with tagged-item counts (ADR-022).
+//! Genre service — genre list/detail with tagged-item counts.
 
 use crate::domain::GenreId;
 use crate::models::genre;

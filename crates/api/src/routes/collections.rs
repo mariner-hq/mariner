@@ -1,8 +1,8 @@
-//! Collection endpoints (MAR-016) — CRUD for user-owned collections plus
-//! item membership management.
+//! Collection endpoints — CRUD for user-owned collections plus item
+//! membership management.
 //!
-//! All collections attach to the single default owner (MAR-025) until
-//! MAR-033/034 introduce real accounts; the service resolves ownership.
+//! Collections attach to the single default owner; the service resolves
+//! ownership.
 
 use crate::error::ApiError;
 use crate::middleware::AuthUser;
@@ -51,10 +51,6 @@ pub struct ReorderRequest {
     pub order: Vec<ReorderEntry>,
 }
 
-// ---------------------------------------------------------------------------
-// Router (sub-router per resource — see routes/mod.rs)
-// ---------------------------------------------------------------------------
-
 /// Routes for the collections resource.
 pub fn router() -> Router<crate::AppState> {
     Router::new()
@@ -81,10 +77,6 @@ pub fn router() -> Router<crate::AppState> {
             delete(remove_collection_item),
         )
 }
-
-// ---------------------------------------------------------------------------
-// Endpoints
-// ---------------------------------------------------------------------------
 
 /// List the default owner's collections, each with its item count.
 #[utoipa::path(
@@ -341,10 +333,6 @@ pub async fn reorder_collection_items(
     Ok(StatusCode::NO_CONTENT)
 }
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -461,7 +449,6 @@ mod tests {
         let item_id = seed_item(&_db.handle, "inception").await;
         let app = router().with_state(state);
 
-        // Create a collection.
         let res = app
             .clone()
             .oneshot(
@@ -478,7 +465,6 @@ mod tests {
         let collection = body_json(res).await;
         let collection_id = collection["id"].as_str().unwrap().to_owned();
 
-        // Add the item.
         let res = app
             .clone()
             .oneshot(
@@ -494,7 +480,7 @@ mod tests {
             .unwrap();
         assert_eq!(res.status(), StatusCode::NO_CONTENT);
 
-        // Duplicate add is a no-op (200-range success, no error).
+        // Duplicate add is a no-op.
         let res = app
             .clone()
             .oneshot(
@@ -510,7 +496,6 @@ mod tests {
             .unwrap();
         assert_eq!(res.status(), StatusCode::NO_CONTENT);
 
-        // Listing shows one enriched item.
         let res = app
             .clone()
             .oneshot(
@@ -527,7 +512,6 @@ mod tests {
         assert_eq!(body["total"], 1);
         assert_eq!(body["items"][0]["path"], "/movies/inception.mkv");
 
-        // Rename.
         let res = app
             .clone()
             .oneshot(
@@ -545,7 +529,6 @@ mod tests {
         let body = body_json(res).await;
         assert_eq!(body["name"], "Renamed");
 
-        // Remove the item.
         let res = app
             .clone()
             .oneshot(
@@ -577,7 +560,6 @@ mod tests {
         let body = body_json(res).await;
         assert_eq!(body["total"], 0);
 
-        // Delete the collection.
         let res = app
             .oneshot(
                 Request::builder()
@@ -637,7 +619,6 @@ mod tests {
         let item_b = seed_item(&_db.handle, "second").await;
         let app = router().with_state(state);
 
-        // Create a collection.
         let res = app
             .clone()
             .oneshot(

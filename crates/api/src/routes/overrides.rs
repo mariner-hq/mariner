@@ -1,4 +1,4 @@
-//! Metadata override endpoints (MAR-012) — read, apply, and clear the manual
+//! Metadata override endpoints — read, apply, and clear the manual
 //! per-field overrides that layer on top of provider metadata.
 //!
 //! Field-name and value-shape validation happens in the repository
@@ -149,10 +149,6 @@ pub async fn clear_override(
     Ok(StatusCode::NO_CONTENT)
 }
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -230,7 +226,6 @@ mod tests {
         let (_, item_id) = seed_item_with_metadata(&_db.handle, &_db.pool).await;
         let app = router().with_state(state);
 
-        // Apply an override.
         let res = app
             .clone()
             .oneshot(
@@ -251,7 +246,6 @@ mod tests {
         assert_eq!(body["field_name"], "title");
         assert_eq!(body["override_value"], "Inception (Director's Cut)");
 
-        // GET returns provider row + the override row.
         let res = app
             .clone()
             .oneshot(
@@ -269,7 +263,6 @@ mod tests {
         assert_eq!(body["overrides"].as_array().unwrap().len(), 1);
         assert_eq!(body["overrides"][0]["field_name"], "title");
 
-        // Clear the override.
         let res = app
             .oneshot(
                 Request::builder()

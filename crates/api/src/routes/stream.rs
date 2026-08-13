@@ -1,13 +1,13 @@
-//! Direct-play and transcode streaming endpoints (MAR-027, MAR-028).
+//! Direct-play and transcode streaming endpoints.
 //!
 //! `GET /api/v1/items/:id/stream` serves media file bytes with full HTTP
 //! `Range` (RFC 7233) support for direct play, plus optional software
 //! transcoding when the client sends a target profile the source can't
 //! satisfy directly.
 //!
-//! # Query parameters (MAR-028)
+//! # Query parameters
 //!
-//! All optional. When absent, the handler direct-plays (MAR-027 behavior).
+//! All optional. When absent, the handler direct-plays.
 //! When present, they activate the capability-decision layer:
 //!
 //! - `container` — target container, e.g. "mp4"
@@ -45,7 +45,7 @@ pub fn router() -> Router<crate::AppState> {
     )
 }
 
-/// Optional transcode profile from query parameters (MAR-028).
+/// Optional transcode profile from query parameters.
 #[derive(Debug, Deserialize, Default)]
 pub struct TranscodeQuery {
     container: Option<String>,
@@ -71,7 +71,7 @@ impl TranscodeQuery {
 ///
 /// Supports HTTP `Range` (RFC 7233) for direct play. Optional query
 /// parameters (`container`, `video_codec`, `audio_codec`) trigger the
-/// capability-decision layer (MAR-028).
+/// capability-decision layer.
 #[utoipa::path(
     get,
     path = "/api/v1/items/{id}/stream",
@@ -112,12 +112,11 @@ pub async fn stream_item(
         auth.pin_override_active,
     );
 
-    // 1. Resolve item metadata + content-type (DB only, no FS I/O).
     let meta: StreamMetadata = stream
         .resolve_metadata(item_id.clone(), restriction.as_ref())
         .await?;
 
-    // 3. Create playback session + publish event (GET only — HEAD is a probe).
+    // Create the playback session and publish the stream event only for GET — HEAD is a probe.
     if method == Method::GET {
         let _session = playback
             .start_session(
@@ -151,14 +150,13 @@ pub async fn stream_item(
 
 /// Serve already-resolved media bytes with the full range/transcode decision
 /// layer — shared by the authenticated stream route and the guest share
-/// stream route (MAR-036).
+/// stream route.
 ///
 /// The caller is responsible for authorizing access to `item_id` *before*
 /// calling this: the authenticated route enforces parental restrictions via
 /// `resolve_metadata`'s restriction, the guest route scope-checks the share
 /// token first. No playback session or `StreamStarted` event is created here
-/// — the authenticated route owns those (guests never create playback state,
-/// MAR-036).
+/// — the authenticated route owns those (guests never create playback state).
 pub(crate) async fn serve_media(
     stream: &StreamService,
     transcode: &TranscodeService,
@@ -168,8 +166,6 @@ pub(crate) async fn serve_media(
     query: TranscodeQuery,
     method: Method,
 ) -> Result<Response, ApiError> {
-    // 2. Verify the file exists + get its size (for both direct-play and
-    //    transcode).
     let file_meta = match tokio::fs::metadata(&meta.file_path).await {
         Ok(m) => m,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -182,10 +178,8 @@ pub(crate) async fn serve_media(
     };
     let file_size = file_meta.len();
 
-    // 4. Parse optional transcode profile from query params.
     let profile = query.into_profile();
 
-    // 5. Decision layer: direct play or transcode?
     if let Some(ref profile) = profile {
         let tech_info: Option<mariner_core::models::technical_info::MediaTechnicalInfo> =
             match stream.technical_info(item_id.clone()).await {
@@ -197,7 +191,6 @@ pub(crate) async fn serve_media(
             };
 
         if !TranscodeService::can_direct_play(tech_info.as_ref(), profile) {
-            // Incompatible — route to transcoding.
             tracing::info!(
                 item_id = %item_id,
                 profile = ?profile,
@@ -207,7 +200,7 @@ pub(crate) async fn serve_media(
         }
     }
 
-    // 6. Direct play (compatible profile, no profile, or no probe data).
+    // Direct play: compatible profile, no profile requested, or no probe data.
     let file = match tokio::fs::File::open(&meta.file_path).await {
         Ok(f) => f,
         Err(e) => {
@@ -234,10 +227,6 @@ pub(crate) async fn serve_media(
         ParseRangeResult::Unsatisfiable => Ok(build_unsatisfiable_response(file_size)),
     }
 }
-
-// ---------------------------------------------------------------------------
-// Transcode response builder
-// ---------------------------------------------------------------------------
 
 /// Spawn ffmpeg and stream its stdout as the HTTP response body.
 ///
@@ -310,10 +299,6 @@ impl futures::Stream for TranscodeBodyStream {
         std::pin::Pin::new(&mut self.inner).poll_next(cx)
     }
 }
-
-// ---------------------------------------------------------------------------
-// Response builders (direct play)
-// ---------------------------------------------------------------------------
 
 async fn build_full_response(
     file: tokio::fs::File,
@@ -405,10 +390,6 @@ fn not_found_response(message: &str) -> Response {
         .expect("404 response builder should not fail")
 }
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -464,10 +445,6 @@ mod tests {
 
         (app, item.id, token, dir, db)
     }
-
-    // ----------------------------------------------------------------
-    // Direct play (MAR-027 — no profile, backward compatible)
-    // ----------------------------------------------------------------
 
     #[tokio::test]
     async fn full_file_200_with_content_length() {
@@ -605,10 +582,6 @@ mod tests {
             .unwrap();
         assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
     }
-
-    // ----------------------------------------------------------------
-    // Decision layer (MAR-028)
-    // ----------------------------------------------------------------
 
     #[tokio::test]
     async fn no_profile_direct_plays() {

@@ -1,9 +1,9 @@
-//! Playback service — where a user left off (MAR-025).
+//! Playback service — where a user left off.
 //!
-//! One business capability (ADR-027): record resume positions, surface
-//! continue-watching, and resolve TV "next up". Streaming tasks (MAR-027
-//! onward) call [`PlaybackService::update_position`] from the player, and
-//! read [`PlaybackService::get_state`] before starting a stream.
+//! One business capability: record resume positions, surface continue-watching,
+//! and resolve TV "next up". Streaming tasks call
+//! [`PlaybackService::update_position`] from the player, and read
+//! [`PlaybackService::get_state`] before starting a stream.
 
 use crate::domain::{ItemId, UserId};
 use crate::models::error::ModelError;
@@ -18,31 +18,30 @@ use crate::write_actor::WriteActorHandle;
 use sqlx::SqlitePool;
 
 /// A position update at or above this fraction of the item's duration marks
-/// it `completed` (MAR-025) — mirrors the industry-standard credits-skipping
-/// convention rather than requiring 100%.
+/// it `completed` — mirrors the industry-standard credits-skipping convention
+/// rather than requiring 100%.
 pub const COMPLETION_THRESHOLD: f64 = 0.95;
 
 /// A position update below this fraction of the item's duration creates no
-/// resume row at all (MAR-025) — prevents accidental brief opens from
-/// cluttering continue-watching.
+/// resume row at all — prevents accidental brief opens from cluttering
+/// continue-watching.
 pub const IGNORE_FLOOR: f64 = 0.05;
 
-/// Username of the single default owner account (MAR-025 design decision:
-/// `user_id` is populated with one owner account created at first run until
-/// MAR-033/034 introduce real accounts). The schema does not change when
-/// multi-user lands — only the number of distinct `user_id` values does.
+/// Username of the single default owner account: `user_id` is populated with
+/// one owner account created at first run until real accounts land. The schema
+/// does not change when multi-user lands — only the number of distinct
+/// `user_id` values does.
 pub const OWNER_USERNAME: &str = "owner";
 
 /// Placeholder Argon2id PHC-format hash for the owner account.
 ///
 /// The `users.password_hash` column is NOT NULL, but login does not exist
-/// yet (MAR-033). This string is well-formed PHC but is not a valid Argon2id
-/// digest — it can never authenticate. Real password hashing lands with
-/// MAR-033; MAR-025 only needs a stable user row to attach playback state
-/// to.
+/// yet. This string is well-formed PHC but is not a valid Argon2id digest —
+/// it can never authenticate. Real password hashing lands later; for now the
+/// owner only needs a stable user row to attach playback state to.
 const OWNER_PLACEHOLDER_HASH: &str = "$argon2id$v=19$m=65536,t=3,p=4$c29tZXNhbHQ$c29tZWhhc2g";
 
-/// Outcome of a position update (MAR-025).
+/// Outcome of a position update.
 #[derive(Debug, Clone, PartialEq)]
 pub enum PositionUpdate {
     /// The update was below the ignore floor — no row was created and any
@@ -53,7 +52,7 @@ pub enum PositionUpdate {
 }
 
 /// Playback resume capability: positions, continue-watching, and TV
-/// "next up" (ADR-027).
+/// "next up".
 #[derive(Clone)]
 pub struct PlaybackService {
     pool: SqlitePool,
@@ -80,11 +79,11 @@ impl PlaybackService {
     }
 
     /// Ensure the single default owner account exists, creating it on first
-    /// run (MAR-025). Idempotent — repeated calls return the same row.
+    /// run. Idempotent — repeated calls return the same row.
     ///
-    /// Lives here rather than on a user service because no user service
-    /// exists yet; the owner account exists today solely so playback state
-    /// has a stable `user_id` to attach to. MAR-033 replaces this.
+    /// Lives here rather than on a user service because no user service exists
+    /// yet; the owner account exists today solely so playback state has a
+    /// stable `user_id` to attach to. The user service later replaces this.
     pub async fn ensure_default_owner(&self) -> Result<User, ServiceError> {
         match user::find_by_username(&self.pool, OWNER_USERNAME).await {
             Ok(existing) => Ok(existing),
@@ -108,7 +107,7 @@ impl PlaybackService {
         }
     }
 
-    /// Record a playback position for a (user, item) pair (MAR-025).
+    /// Record a playback position for a (user, item) pair.
     ///
     /// Applies the ignore floor and completion threshold:
     /// - `position < 5%` of duration → [`PositionUpdate::BelowFloor`]; an
@@ -121,9 +120,9 @@ impl PlaybackService {
     /// append. Intended to be called periodically (e.g. every 10s) and on
     /// pause/stop, not on every frame.
     ///
-    /// Rejects a non-positive duration or a negative position (client
-    /// errors) before any write. A `restriction` (MAR-034) reports restricted
-    /// items as not found.
+    /// Rejects a non-positive duration or a negative position (client errors)
+    /// before any write. A `restriction` reports restricted items as not
+    /// found.
     pub async fn update_position(
         &self,
         user_id: UserId,
@@ -185,9 +184,8 @@ impl PlaybackService {
 
     /// Fetch the saved resume state for a (user, item) pair, if any.
     ///
-    /// Streaming tasks call this before playback to tell the player where
-    /// to resume (MAR-027). A `restriction` (MAR-034) reports restricted
-    /// items as not found.
+    /// Streaming tasks call this before playback to tell the player where to
+    /// resume. A `restriction` reports restricted items as not found.
     pub async fn get_state(
         &self,
         user_id: UserId,
@@ -198,7 +196,7 @@ impl PlaybackService {
         Ok(playback_state::find_by_user_and_item(&self.pool, user_id, media_item_id).await?)
     }
 
-    /// Create or reset a playback session when streaming starts (MAR-027).
+    /// Create or reset a playback session when streaming starts.
     ///
     /// Unlike [`update_position`](Self::update_position), this bypasses the
     /// [`IGNORE_FLOOR`] — the streaming endpoint must create a session row
@@ -207,7 +205,7 @@ impl PlaybackService {
     ///
     /// Repeated calls reset the position to 0 (upsert on the (user, item)
     /// pair; `created_at` is preserved from the first call). A `restriction`
-    /// (MAR-034) reports restricted items as not found.
+    /// reports restricted items as not found.
     pub async fn start_session(
         &self,
         user_id: UserId,
@@ -234,11 +232,11 @@ impl PlaybackService {
     }
 
     /// Continue-watching: in-progress rows with a position at or above the
-    /// 5% ignore floor, most recently updated first (MAR-025).
+    /// 5% ignore floor, most recently updated first.
     ///
     /// Completed rows are excluded — they live on the "next up" surface
-    /// instead, which is distinct. `restriction` (MAR-034) excludes
-    /// restricted items at the query layer.
+    /// instead, which is distinct. `restriction` excludes restricted items at
+    /// the query layer.
     pub async fn continue_watching(
         &self,
         user_id: UserId,
@@ -250,7 +248,7 @@ impl PlaybackService {
         )
     }
 
-    /// Resolve the "next up" episode after a completed episode (MAR-025).
+    /// Resolve the "next up" episode after a completed episode.
     ///
     /// TV only: the next episode in the same season, falling back to the
     /// first episode of the next season. Returns `None` for non-episodes
@@ -258,10 +256,10 @@ impl PlaybackService {
     ///
     /// Playback completion is the caller's trigger — this method resolves
     /// the episode sequence and does not itself read `playback_state` (the
-    /// completion check is a separate [`PlaybackService::get_state`] call
-    /// by the caller). A `restriction` (MAR-034) reports a restricted
-    /// starting item as not found and suppresses a restricted next episode
-    /// (returns `None`, as if the show had ended).
+    /// completion check is a separate [`PlaybackService::get_state`] call by
+    /// the caller). A `restriction` reports a restricted starting item as not
+    /// found and suppresses a restricted next episode (returns `None`, as if
+    /// the show had ended).
     pub async fn next_up(
         &self,
         media_item_id: ItemId,
@@ -511,7 +509,7 @@ mod tests {
         let owner = service.ensure_default_owner().await.expect("ensure owner");
 
         assert_eq!(owner.username, OWNER_USERNAME);
-        assert!(owner.is_admin, "the single owner is an admin until MAR-034");
+        assert!(owner.is_admin, "the single owner is an admin");
     }
 
     #[tokio::test]
@@ -526,7 +524,7 @@ mod tests {
     }
 
     // -------------------------------------------------------------------
-    // Position updates and thresholds (MAR-025)
+    // Position updates and thresholds
     // -------------------------------------------------------------------
 
     #[tokio::test]
@@ -790,7 +788,7 @@ mod tests {
     }
 
     // -------------------------------------------------------------------
-    // Next up (MAR-025) — TV only
+    // Next up — TV only
     // -------------------------------------------------------------------
 
     #[tokio::test]

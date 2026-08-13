@@ -1,9 +1,9 @@
-//! Streaming service — direct-play file serving metadata (MAR-027).
+//! Streaming service — direct-play file serving metadata.
 //!
-//! One business capability (ADR-027): resolve the metadata needed to serve
-//! a media file over HTTP — item lookup, missing-file guard, content-type
-//! resolution, and Range-header parsing. File I/O and HTTP response
-//! construction stay in the API handler.
+//! One business capability: resolve the metadata needed to serve a media file
+//! over HTTP — item lookup, missing-file guard, content-type resolution, and
+//! Range-header parsing. File I/O and HTTP response construction stay in the
+//! API handler.
 //!
 //! # Content-type resolution order
 //!
@@ -86,7 +86,7 @@ impl From<ModelError> for StreamError {
 // StreamService
 // ---------------------------------------------------------------------------
 
-/// Direct-play streaming capability (ADR-027).
+/// Direct-play streaming capability.
 ///
 /// Resolves item metadata from the database, maps container/extension to MIME
 /// types, and parses HTTP Range headers. File I/O stays in the API handler so
@@ -111,9 +111,9 @@ impl StreamService {
     /// Fetch the probed technical-info summary for an item, or `None` if the
     /// item has not been probed yet.
     ///
-    /// Exposed here so the API crate's transcode decision layer (MAR-028)
-    /// reaches the repository through a service, per ADR-023 — the repo
-    /// module is crate-internal in production builds.
+    /// Exposed here so the API crate's transcode decision layer reaches the
+    /// repository through a service — the repo module is crate-internal in
+    /// production builds.
     pub async fn technical_info(
         &self,
         item_id: ItemId,
@@ -126,7 +126,7 @@ impl StreamService {
     /// Returns an error if the item is not found, is marked missing, or if
     /// a database error occurs. The returned [`StreamMetadata`] is used by
     /// the handler to open the file and construct the HTTP response.
-    /// `restriction` (MAR-034) reports restricted items as not found.
+    /// `restriction` reports restricted items as not found.
     pub async fn resolve_metadata(
         &self,
         item_id: ItemId,
@@ -164,7 +164,7 @@ impl StreamService {
     /// not the stale DB value. For a zero-byte file, any range request is
     /// automatically unsatisfiable.
     ///
-    /// This is a pure function — no I/O, no allocations beyond string trimming.
+    /// This is a pure function — no I/O or database access.
     pub fn parse_range(header: Option<&str>, file_size: u64) -> ParseRangeResult {
         let header = match header {
             Some(h) => h.trim(),
@@ -712,7 +712,7 @@ mod tests {
     }
 
     // ------------------------------------------------------------------
-    // Parental controls (MAR-034)
+    // Parental controls
     // ------------------------------------------------------------------
 
     #[tokio::test]
@@ -749,8 +749,7 @@ mod tests {
     }
 
     // ------------------------------------------------------------------
-    // technical_info (MAR-040 — the ADR-023 accessor used by the API
-    // crate's transcode decision layer)
+    // technical_info (the API crate's transcode decision layer accessor)
     // ------------------------------------------------------------------
 
     #[tokio::test]

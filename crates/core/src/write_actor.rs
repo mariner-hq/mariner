@@ -1035,8 +1035,8 @@ impl WriteActor {
 
     /// Activate a session's PIN override: set `pin_override_expires_at` to the
     /// session's own `expires_at`, scoping the override to the remaining
-    /// session lifetime (MAR-034). Returns rows affected — `0` means the
-    /// session is missing or already expired.
+    /// session lifetime. Returns rows affected — `0` means the session is
+    /// missing or already expired.
     async fn execute_activate_pin_override(&mut self, token: &str) -> Result<u64, WriteError> {
         let r = sqlx::query(
             "UPDATE sessions \
@@ -1058,7 +1058,7 @@ impl WriteActor {
     }
 
     /// Delete a library and every database row that references it or its
-    /// media items, in FK order (MAR-101). Mirrors `library::delete_cascade`.
+    /// media items, in FK order. Mirrors `library::delete_cascade`.
     async fn execute_delete_library(&mut self, library_id: &LibraryId) -> Result<(), WriteError> {
         let statements = [
             "DELETE FROM share_tokens WHERE library_id = ?1 \

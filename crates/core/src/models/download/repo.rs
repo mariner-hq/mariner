@@ -1,4 +1,4 @@
-//! Repository functions for the `downloads` table (ADR-014).
+//! Repository functions for the `downloads` table.
 //!
 //! All typed async functions that touch this table live here — callers
 //! (services, handlers) never write SQL directly.
@@ -13,8 +13,8 @@ use tokio::sync::oneshot;
 /// Insert a new download record with an explicit caller-supplied id.
 ///
 /// The id is minted by the caller (`request_download`) and stored in the
-/// row's `id` column — the same UUID is used as the cache file name stem
-/// (ADR-030 decision 7) so the record id and cache file stay in sync.
+/// row's `id` column — the same UUID is used as the cache file name stem,
+/// so the record id and cache file stay in sync.
 pub async fn insert(
     write_actor: &WriteActorHandle,
     id: DownloadId,

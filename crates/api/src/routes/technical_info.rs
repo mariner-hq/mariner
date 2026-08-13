@@ -1,4 +1,4 @@
-//! Technical-info endpoint (MAR-021) — an item's probed container/codec data
+//! Technical-info endpoint — an item's probed container/codec data
 //! plus audio and subtitle tracks.
 //!
 //! Populated by the enrichment pipeline's probe phase; absent (not yet
@@ -64,10 +64,6 @@ pub async fn get_technical_info(
         })),
     }
 }
-
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
 
 #[cfg(test)]
 mod tests {

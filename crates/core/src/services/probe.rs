@@ -1,8 +1,8 @@
 //! Technical probing service — spawns ffprobe for media files in parallel.
 //!
-//! Extracted from `enrichment` per ADR-027 (one business capability per
-//! service). The enrichment orchestrator collects probe inputs during metadata
-//! processing, then hands them off as a batch for parallel execution. Each
+//! Extracted from `enrichment` (one business capability per service). The
+//! enrichment orchestrator collects probe inputs during metadata processing,
+//! then hands them off as a batch for parallel execution. Each
 //! task independently checks freshness (mtime ≤ stored `updated_at`), spawns
 //! ffprobe only when needed, and stores results. A semaphore gates concurrent
 //! spawns — the default of 8 balances throughput with resource usage on typical

@@ -5,12 +5,8 @@ use crate::parental::ContentRestriction;
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle};
 use sqlx::{QueryBuilder, Sqlite, SqlitePool};
 
-// ---------------------------------------------------------------------------
-// MediaMetadata repository functions
-// ---------------------------------------------------------------------------
-
 /// Conditionally push `LEFT JOIN media_metadata mm` — a no-op when the user
-/// is unrestricted (MAR-034). Must be called after the FROM clause and
+/// is unrestricted. Must be called after the FROM clause and
 /// before any WHERE conditions that reference `mm` columns.
 ///
 /// `join_column` is the right-hand side of the JOIN, e.g. `"mi.id"` for
@@ -18,7 +14,7 @@ use sqlx::{QueryBuilder, Sqlite, SqlitePool};
 ///
 /// Lives here (rather than in each listing repo) alongside
 /// [`push_content_rating_filter`] — the single source of truth for the
-/// enforcement predicate and its supporting JOIN (ADR-014).
+/// enforcement predicate and its supporting JOIN.
 pub fn push_content_rating_join(
     builder: &mut QueryBuilder<Sqlite>,
     restriction: Option<&ContentRestriction>,
@@ -30,9 +26,9 @@ pub fn push_content_rating_join(
     }
 }
 
-/// Append the MAR-034 parental-controls predicate to an item-listing query.
+/// Append the parental-controls predicate to an item-listing query.
 ///
-/// `media_metadata.content_rating` is free text (MAR-023); the restriction's
+/// `media_metadata.content_rating` is free text; the restriction's
 /// allow-list is derived from the curated severity table in
 /// [`crate::parental`]. Items with no rating pass (nothing to enforce);
 /// items whose rating is a known string at or below the max pass; unknown or
@@ -42,7 +38,7 @@ pub fn push_content_rating_join(
 /// `mm` (either via [`push_content_rating_join`] or a pre-existing JOIN for
 /// other purposes like search/smart-playlists). Lives here because it filters
 /// on this table's column — the single source of truth for the enforcement
-/// predicate (ADR-014).
+/// predicate.
 pub fn push_content_rating_filter(
     builder: &mut QueryBuilder<Sqlite>,
     restriction: Option<&ContentRestriction>,

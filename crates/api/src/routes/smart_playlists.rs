@@ -1,11 +1,11 @@
-//! Smart playlist endpoints (MAR-026) — CRUD for rule-based playlists plus
+//! Smart playlist endpoints — CRUD for rule-based playlists plus
 //! read-time evaluation.
 //!
 //! The request body carries `rules` as raw JSON (`[{field, operator, value},
 //! ...]`); the handler converts it to the typed rule list so unknown fields
 //! and operators are rejected here with a 422 before the service (or DB) ever
 //! sees them. Rule *semantics* (value normalization, positivity, library-type
-//! validity) are enforced by the service (ADR-022).
+//! validity) are enforced by the service.
 
 use crate::error::ApiError;
 use crate::middleware::AuthUser;
@@ -74,10 +74,6 @@ fn parse_sort(value: Option<String>) -> Result<Option<SmartPlaylistSort>, ApiErr
             }),
     }
 }
-
-// ---------------------------------------------------------------------------
-// Endpoints
-// ---------------------------------------------------------------------------
 
 /// Create a smart playlist for the default owner.
 #[utoipa::path(
@@ -240,10 +236,6 @@ pub async fn get_playlist_items(
         .await?;
     Ok(Json(PaginatedItemsResponse::from_result(result)))
 }
-
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
 
 #[cfg(test)]
 mod tests {

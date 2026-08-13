@@ -1,5 +1,5 @@
 //! Guest share token repository — typed database access for the share_tokens
-//! table (MAR-036).
+//! table.
 
 use super::model::{NewShareToken, ShareScope, ShareToken};
 use crate::domain::{ItemId, LibraryId, UserId};
@@ -108,8 +108,8 @@ pub async fn list_by_creator(
     .map(|rows| rows.into_iter().map(|r| r.into()).collect())
 }
 
-/// Revoke a share token: set `revoked_at` to now (MAR-036 — revocation is
-/// independent of natural expiry; an admin can kill a link immediately).
+/// Revoke a share token: set `revoked_at` to now. Revocation is independent
+/// of natural expiry; an admin can kill a link immediately.
 ///
 /// Idempotent for tokens that are already revoked (a second revoke succeeds).
 /// Returns `ShareTokenNotFound` when no such token exists at all.
@@ -146,10 +146,6 @@ pub async fn revoke(
         }
     }
 }
-
-// ---------------------------------------------------------------------------
-// Internal row type for sqlx::query_as.
-// ---------------------------------------------------------------------------
 
 #[derive(Debug, sqlx::FromRow)]
 struct ShareTokenRow {

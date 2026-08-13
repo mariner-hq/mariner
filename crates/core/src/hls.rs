@@ -1,6 +1,6 @@
-//! HLS adaptive-bitrate streaming — segment generation + manifest layer (MAR-031).
+//! HLS adaptive-bitrate streaming — segment generation + manifest layer.
 //!
-//! Builds on MAR-028/MAR-029's encoder mappings but replaces the stdout-pipe
+//! Builds on the transcoding encoder mappings but replaces the stdout-pipe
 //! ffmpeg invocation with a segmented HLS output that writes `.m3u8` and `.ts`
 //! files to disk, so clients can adapt quality to available bandwidth.
 //!
@@ -274,7 +274,7 @@ pub async fn start_hls_transcode(
     // Each variant playlist is written as {tier_name}/playlist.m3u8.
     cmd.arg("-master_pl_name").arg("master.m3u8");
 
-    // Segment filename pattern: {tier_name}/segment_%03d.ts
+    // Segment filename pattern: %v/segment_%03d.ts
     cmd.arg("-hls_segment_filename")
         .arg(format!("{}/%v/segment_%03d.ts", output_dir.display()));
 
@@ -530,7 +530,6 @@ mod tests {
         let output_dir = tmp.path().join("hls_output");
         tokio::fs::create_dir_all(&output_dir).await.unwrap();
 
-        // Generate a minimal test video.
         // Generate a minimal test video (640x480, 2 seconds).
         let gen_status = tokio::process::Command::new("ffmpeg")
             .args([

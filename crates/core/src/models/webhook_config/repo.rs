@@ -1,4 +1,4 @@
-//! Repository functions for the `webhook_configs` table (ADR-014).
+//! Repository functions for the `webhook_configs` table.
 //!
 //! All typed async functions that touch this table live here — callers
 //! (services, handlers) never write SQL directly.

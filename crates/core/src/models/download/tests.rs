@@ -52,7 +52,6 @@ async fn find_active_by_user_and_device_filters_expired() {
     let db = test_support::test_db().await;
     let (user_id, item_id) = setup(&db).await;
 
-    // Active download.
     test_support::seed_download(
         &db.handle,
         &user_id,
@@ -64,7 +63,6 @@ async fn find_active_by_user_and_device_filters_expired() {
     )
     .await;
 
-    // Expired download.
     test_support::seed_download(
         &db.handle,
         &user_id,
@@ -104,7 +102,6 @@ async fn find_active_by_user_returns_across_all_devices() {
     let db = test_support::test_db().await;
     let (user_id, item_id) = setup(&db).await;
 
-    // Two downloads on different devices.
     test_support::seed_download(
         &db.handle,
         &user_id,
@@ -205,7 +202,6 @@ async fn delete_by_id_removes_row() {
         .unwrap();
     assert!(!deleted_again);
 
-    // Should not be found.
     let err = super::repo::find_by_id(&db.pool, inserted.id)
         .await
         .unwrap_err();

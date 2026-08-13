@@ -1,4 +1,4 @@
-//! Show service — TV show/season browsing (MAR-017, ADR-022/027).
+//! Show service — TV show/season browsing.
 //!
 //! One business capability: the show-centric browse path (shows → seasons →
 //! episodes). Episodes are ordinary `media_items` with `season_id` set; this
@@ -37,7 +37,7 @@ pub struct ShowDetail {
     pub episode_count: i64,
 }
 
-/// Show capability: show/season listings and episode browsing (ADR-027).
+/// Show capability: show/season listings and episode browsing.
 #[derive(Clone)]
 pub struct ShowService {
     pool: SqlitePool,
@@ -117,8 +117,8 @@ impl ShowService {
     /// count.
     ///
     /// Returns `ModelError::TvShowNotFound` for a nonexistent show.
-    /// `restriction` (MAR-034) makes the episode count reflect the items the
-    /// user can actually see.
+    /// `restriction` makes the episode count reflect the items the user can
+    /// actually see.
     pub async fn get_show(
         &self,
         id: ShowId,
@@ -145,7 +145,7 @@ impl ShowService {
 
     /// List every episode of a show (across all seasons), paginated and fully
     /// enriched, ordered by season number then episode number. `restriction`
-    /// (MAR-034) excludes restricted items at the query layer.
+    /// excludes restricted items at the query layer.
     pub async fn list_show_items(
         &self,
         show_id: ShowId,
@@ -175,8 +175,8 @@ impl ShowService {
     }
 
     /// List a season's episodes, paginated and fully enriched, ordered by
-    /// episode number. `restriction` (MAR-034) excludes restricted items at
-    /// the query layer.
+    /// episode number. `restriction` excludes restricted items at the query
+    /// layer.
     pub async fn list_season_items(
         &self,
         season_id: SeasonId,

@@ -239,7 +239,7 @@ export interface paths {
         put?: never;
         /**
          * Verify the session PIN and lift the account's content restriction for
-         *     the remainder of this session (MAR-034).
+         *     the remainder of this session.
          * @description The PIN is a short numeric credential, separate from the account
          *     password, that a parent can enter on a restricted kid's session to let
          *     them watch one specific thing. It never changes the stored max rating —
@@ -263,7 +263,7 @@ export interface paths {
         put?: never;
         /**
          * First-run registration — creates the initial admin account. Only succeeds
-         *     when no users exist yet (MAR-032). After the first admin is created, this
+         *     when no users exist yet. After the first admin is created, this
          *     endpoint returns 403.
          */
         post: operations["register"];
@@ -450,7 +450,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Stream every domain event as a server-sent event (MAR-048).
+         * Stream every domain event as a server-sent event.
          * @description Each SSE message carries the event name in the `event:` field and the
          *     serialized event (including its `event` field) in `data:`. A client that
          *     falls behind the broadcast buffer receives one `error` event and the
@@ -774,7 +774,7 @@ export interface paths {
          * Serve a media file — direct play or transcode based on client profile.
          * @description Supports HTTP `Range` (RFC 7233) for direct play. Optional query
          *     parameters (`container`, `video_codec`, `audio_codec`) trigger the
-         *     capability-decision layer (MAR-028).
+         *     capability-decision layer.
          */
         get: operations["stream_item"];
         put?: never;
@@ -912,7 +912,7 @@ export interface paths {
          */
         get: operations["list_libraries"];
         put?: never;
-        /** Create a library (admin only, MAR-101). */
+        /** Create a library (admin only). */
         post: operations["create_library"];
         delete?: never;
         options?: never;
@@ -929,7 +929,7 @@ export interface paths {
         };
         /**
          * Probe common media folders on the server for the setup wizard / library
-         *     form "Detect folders" helper (admin only, MAR-101).
+         *     form "Detect folders" helper (admin only).
          */
         get: operations["detect_folders"];
         put?: never;
@@ -952,11 +952,11 @@ export interface paths {
          * @description Returns detailed information including the count of media items.
          */
         get: operations["get_library"];
-        /** Update a library's name, type and/or path (admin only, MAR-101). */
+        /** Update a library's name, type and/or path (admin only). */
         put: operations["update_library"];
         post?: never;
         /**
-         * Delete a library and all of its metadata pointers (admin only, MAR-101).
+         * Delete a library and all of its metadata pointers (admin only).
          * @description Media files on disk are never touched. Refused (409) while a scan is
          *     running for the library — cancel the scan first. See `LibraryService::delete`.
          */
@@ -1016,7 +1016,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Start a scan pipeline for a library (admin only, MAR-101).
+         * Start a scan pipeline for a library (admin only).
          * @description Returns 202 as soon as the pipeline is registered — progress is streamed
          *     over the SSE endpoint. A second start while one is running returns 409.
          */
@@ -1037,7 +1037,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Request cancellation of a running scan (admin only, MAR-101).
+         * Request cancellation of a running scan (admin only).
          * @description Cancellation is cooperative: the pipeline stops at the next phase boundary
          *     (or inside the enrichment loop). Already-scanned items persist.
          */
@@ -1226,7 +1226,7 @@ export interface paths {
         put?: never;
         /**
          * Issue a signed, time-limited share token scoped to one library or one
-         *     item (MAR-036). Admin only.
+         *     item. Admin only.
          * @description The returned token value is the share link secret — embed it in a link
          *     like `{base_url}/api/v1/share/{token}` and send it to the guest.
          */
@@ -1249,7 +1249,7 @@ export interface paths {
         post?: never;
         /**
          * Revoke a share token immediately — independent of its natural expiry
-         *     (MAR-036: the "oops, shared the wrong thing" case). Admin only.
+         *     (the "oops, shared the wrong thing" case). Admin only.
          *     Idempotent for already-revoked tokens; 401 when the token never existed.
          */
         delete: operations["revoke_share_token"];
@@ -1289,8 +1289,8 @@ export interface paths {
         };
         /**
          * List the items of the shared library, paginated. Library tokens only —
-         *     an item-scoped token cannot browse the containing library (403, MAR-036
-         *     acceptance criterion). No session required.
+         *     an item-scoped token cannot browse the containing library (403). No session
+         *     required.
          */
         get: operations["get_share_library_items"];
         put?: never;
@@ -1336,8 +1336,8 @@ export interface paths {
          *     The item must fall inside the token's scope.
          * @description Guests get the same file-serving path as authenticated users (the shared
          *     `serve_media` helper) but **no playback session and no `StreamStarted`
-         *     event** — guest access never creates per-user playback state (MAR-036
-         *     design decision).
+         *     event** — guest access never creates per-user playback state (a design
+         *     decision).
          */
         get: operations["guest_stream"];
         put?: never;
@@ -1510,7 +1510,7 @@ export interface paths {
         /** List all users. Admin only. */
         get: operations["list_users"];
         put?: never;
-        /** Create a new user account (admin-invite flow, MAR-033). Admin only. */
+        /** Create a new user account (admin-invite flow). Admin only. */
         post: operations["create_user"];
         delete?: never;
         options?: never;
@@ -1528,7 +1528,7 @@ export interface paths {
         /** Get a single user by id. Admin or self only. */
         get: operations["get_user"];
         /**
-         * Update a user's profile and parental-control settings (MAR-033/034).
+         * Update a user's profile and parental-control settings.
          *     Admin only. Full-replace semantics: every field is set to the provided
          *     value; `null` clears it. The PIN is stored as an Argon2id hash.
          */
@@ -1569,7 +1569,7 @@ export interface paths {
         /** List all webhook configs (admin only). */
         get: operations["list_webhooks"];
         put?: never;
-        /** Create a webhook config (admin only, MAR-034 role gate). */
+        /** Create a webhook config (admin only). */
         post: operations["create_webhook"];
         delete?: never;
         options?: never;
@@ -1722,7 +1722,7 @@ export interface components {
             /** Format: int64 */
             updated_at: number;
         };
-        /** @description Create a library (admin only, MAR-101). */
+        /** @description Create a library (admin only). */
         CreateLibraryRequest: {
             /** @description Human-facing name (unique). */
             name: string;
@@ -1764,7 +1764,7 @@ export interface components {
             name: string;
             person_id: string;
         };
-        /** @description A media folder found on the server filesystem during setup (MAR-101). */
+        /** @description A media folder found on the server filesystem during setup. */
         DetectedFolderResponse: {
             /**
              * Format: int64
@@ -1832,7 +1832,7 @@ export interface components {
             name: string;
         };
         /**
-         * @description The guest-side payload for a valid share token (MAR-036) — the landing
+         * @description The guest-side payload for a valid share token — the landing
          *     info a guest UI renders from a share link. Exactly one of `library` /
          *     `item` is present, matching `scope_type`.
          */
@@ -1865,11 +1865,11 @@ export interface components {
         };
         /** @description A media item with its effective metadata merged in. */
         ItemResponse: {
-            /** @description Album this track belongs to (MAR-018); NULL for movies/TV. */
+            /** @description Album this track belongs to; NULL for movies/TV. */
             album_id?: string | null;
             /** @description Cast (actors) credited on this item, ordered by billing_order. */
             cast: components["schemas"]["CastSummary"][];
-            /** @description Content rating (e.g. "PG-13", "TV-MA"); NULL when unknown (MAR-023). */
+            /** @description Content rating (e.g. "PG-13", "TV-MA"); NULL when unknown. */
             content_rating?: string | null;
             /** Format: int64 */
             created_at: number;
@@ -1877,10 +1877,10 @@ export interface components {
             crew: components["schemas"]["CrewSummary"][];
             /**
              * Format: int64
-             * @description Episode number within its season (MAR-017); NULL for movies/music.
+             * @description Episode number within its season; NULL for movies/music.
              */
             episode_number?: number | null;
-            /** @description Whether the default owner has favorited this item (MAR-022). */
+            /** @description Whether the default owner has favorited this item. */
             favorited: boolean;
             /** @description Genres tagged on this item (empty vec if none or not yet enriched). */
             genres: components["schemas"]["GenreSummary"][];
@@ -1899,14 +1899,14 @@ export interface components {
             release_date?: string | null;
             /** Format: int64 */
             runtime?: number | null;
-            /** @description TV season this episode belongs to (MAR-017); NULL for movies/music. */
+            /** @description TV season this episode belongs to; NULL for movies/music. */
             season_id?: string | null;
             /** Format: int64 */
             size: number;
             title: string | null;
             /**
              * Format: int64
-             * @description Track number within its album (MAR-018); NULL for movies/TV.
+             * @description Track number within its album; NULL for movies/TV.
              */
             track_number?: number | null;
             /** Format: int64 */
@@ -1991,7 +1991,7 @@ export interface components {
             updated_at: number;
         };
         PinOverrideRequest: {
-            /** @description The short numeric PIN set by the admin on this account (MAR-034). */
+            /** @description The short numeric PIN set by the admin on this account. */
             pin: string;
         };
         /** @description A playback resume state as exposed over the API. */
@@ -2059,7 +2059,7 @@ export interface components {
             /** @description New positions for every item being moved; applied in one transaction. */
             order: components["schemas"]["ReorderEntry"][];
         };
-        /** @description Response body for `POST /libraries/{id}/scan` (MAR-101). */
+        /** @description Response body for `POST /libraries/{id}/scan`. */
         ScanAcceptedResponse: {
             /** @description The library whose scan pipeline was started. */
             library_id: string;
@@ -2088,7 +2088,7 @@ export interface components {
             library_ids: string[];
         };
         /**
-         * @description A guest share token as exposed to admins (MAR-036).
+         * @description A guest share token as exposed to admins.
          *
          *     The full token value is included so the admin can build the share link.
          *     `expires_at` is `null` for never-expiring tokens; `revoked_at` is `null`
@@ -2162,7 +2162,7 @@ export interface components {
             sort_order?: string | null;
         };
         /**
-         * @description A smart playlist as exposed over the API (MAR-026).
+         * @description A smart playlist as exposed over the API.
          *
          *     `rules` is the stored JSON verbatim — the same `[{field, operator, value}]`
          *     shape sent in the request — so the API is a faithful pass-through of the
@@ -2180,7 +2180,7 @@ export interface components {
             updated_at: number;
         };
         /**
-         * @description One discoverable subtitle track as exposed over the API (MAR-030).
+         * @description One discoverable subtitle track as exposed over the API.
          *
          *     Server-side cache paths (`file_path` / `converted_path`) are deliberately
          *     not exposed — they leak the server's filesystem layout. Clients list
@@ -2220,7 +2220,7 @@ export interface components {
             track_index: number;
         };
         /**
-         * @description A media item's probed technical data (MAR-021): the summary row plus
+         * @description A media item's probed technical data: the summary row plus
          *     audio and subtitle tracks.
          *
          *     `summary` is `null` when the item has not been probed yet — absence is a
@@ -2232,7 +2232,7 @@ export interface components {
             summary?: null | components["schemas"]["TechnicalSummaryResponse"];
         };
         /**
-         * @description A media item's probed technical summary (MAR-021).
+         * @description A media item's probed technical summary.
          *
          *     All fields are nullable because a music file has no video stream, a video
          *     may have no audio stream, and ffprobe can omit fields.
@@ -2323,20 +2323,19 @@ export interface components {
              */
             total_processed: number;
         };
-        /** @description Update a library (admin only, MAR-101). Omitted fields keep their values. */
+        /** @description Update a library (admin only). Omitted fields keep their values. */
         UpdateLibraryRequest: {
             name?: string | null;
             /**
              * @description Changing a path is rejected (409) once the library has items and a
-             *     path — the path-lock rule (P11.2); moving a library is MAR-072.
+             *     path — the path-lock rule.
              */
             path?: string | null;
             type?: string | null;
         };
         /**
          * @description Full-replace body for `PUT /users/{id}`: every field is set to the
-         *     provided value; `null` clears it (MAR-033 profile + MAR-034 parental
-         *     controls).
+         *     provided value; `null` clears it.
          */
         UpdateUserRequest: {
             /** @description New display name (`null` clears it). */
@@ -2368,7 +2367,7 @@ export interface components {
             /** @description Whether this account has admin privileges. */
             is_admin: boolean;
             /**
-             * @description Admin-set maximum content rating this account may view (MAR-034);
+             * @description Admin-set maximum content rating this account may view;
              *     null = unrestricted.
              */
             max_content_rating?: string | null;
@@ -5001,7 +5000,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Path change rejected — path is locked once the library has items (MAR-072) */
+            /** @description Path change rejected — path is locked once the library has items */
             409: {
                 headers: {
                     [name: string]: unknown;

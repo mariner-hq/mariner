@@ -1,4 +1,4 @@
-//! Forwarded-headers middleware (MAR-035).
+//! Forwarded-headers middleware.
 //!
 //! Parses `X-Forwarded-For`, `X-Forwarded-Proto`, and `X-Forwarded-Host`
 //! headers — but **only** when the request arrives from a configured
@@ -24,10 +24,6 @@ use axum::extract::ConnectInfo;
 use axum::http::{HeaderMap, Request, Response};
 use tower::{Layer, Service};
 
-// ---------------------------------------------------------------------------
-// Extension types
-// ---------------------------------------------------------------------------
-
 /// The real client IP, resolved from `X-Forwarded-For` when the request
 /// arrived via a trusted proxy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,10 +44,6 @@ pub struct ClientScheme(pub String);
 /// request arrived via a trusted proxy.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClientHost(pub String);
-
-// ---------------------------------------------------------------------------
-// Layer
-// ---------------------------------------------------------------------------
 
 /// Tower [`Layer`] that installs [`ForwardedHeadersService`].
 ///
@@ -84,10 +76,6 @@ impl<S> Layer<S> for ForwardedHeadersLayer {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Service
-// ---------------------------------------------------------------------------
-
 /// Tower [`Service`] that parses `X-Forwarded-*` headers from trusted
 /// proxies and stores the resolved values in request extensions.
 #[derive(Debug, Clone)]
@@ -119,7 +107,6 @@ where
             .get::<ConnectInfo<SocketAddr>>()
             .map(|ci| ci.0.ip());
 
-        // Only trust forwarded headers if the peer is in the trusted list.
         if let Some(peer) = peer_ip {
             if self.trusted_proxies.contains(&peer) {
                 if let Some(forwarded) = parse_forwarded_headers(req.headers()) {
@@ -136,10 +123,6 @@ where
         Box::pin(async move { inner.call(req).await })
     }
 }
-
-// ---------------------------------------------------------------------------
-// Parsing helpers
-// ---------------------------------------------------------------------------
 
 struct ResolvedForwarded {
     client_ip: IpAddr,
@@ -176,14 +159,12 @@ fn parse_forwarded_headers(headers: &HeaderMap) -> Option<ResolvedForwarded> {
         .parse::<IpAddr>()
         .ok()?;
 
-    // X-Forwarded-Proto: https
     let scheme = headers
         .get("x-forwarded-proto")
         .and_then(|v| v.to_str().ok())
         .unwrap_or("http")
         .to_lowercase();
 
-    // X-Forwarded-Host: original.example.com
     let host = headers
         .get("x-forwarded-host")
         .and_then(|v| v.to_str().ok())
@@ -195,10 +176,6 @@ fn parse_forwarded_headers(headers: &HeaderMap) -> Option<ResolvedForwarded> {
         host,
     })
 }
-
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
 
 #[cfg(test)]
 mod tests {

@@ -1,4 +1,4 @@
-//! Guest share token model and repository (ADR-023 facade, MAR-036).
+//! Guest share token model and repository.
 
 mod model;
 mod repo;

@@ -5,8 +5,7 @@
 //! Technical probing is handled by the standalone [`super::probe::ProbeService`]
 //! and its [`ProbeWorkerPool`] — independent of enrichment.
 //!
-//! This is the central use case of MAR-024, wired as a distinct operation
-//! (not auto-chained to scanning per the task's design decision).
+//! This is wired as a distinct operation — not auto-chained to scanning.
 
 use crate::domain::{ItemId, LibraryId, ShowId};
 use crate::events::{BulkEnrichmentProgress, EventBus, ItemMetadataUpdated};
@@ -597,8 +596,8 @@ impl EnrichmentService {
     /// rate-limiting queue so concurrent callers don't hammer providers.
     /// All database writes happen inside a single transaction — a crash
     /// mid-enrichment rolls back, leaving no partial state. A `restriction`
-    /// (MAR-034) rejects restricted items (404) so a restricted user cannot
-    /// access the content via the enrichment trigger.
+    /// rejects restricted items (404) so a restricted user cannot access the
+    /// content via the enrichment trigger.
     pub async fn enrich_item(
         &self,
         item_id: ItemId,
@@ -890,7 +889,7 @@ impl EnrichmentService {
         self.search_and_fetch(parsed, library_type).await
     }
 
-    // ---- write helpers ----
+    // ---- read helpers ----
     /// Find items in a library that need enrichment (no metadata, or
     /// metadata flagged `needs_review`). Uses a LEFT JOIN in SQL to avoid
     /// loading every item into memory for filtering.
@@ -1793,7 +1792,7 @@ mod tests {
         assert_eq!(report.items_failed, 0, "cancellation is not a failure");
     }
 
-    // ---- Parental controls (MAR-034) ----
+    // ---- Parental controls ----
 
     #[tokio::test]
     async fn enrich_item_rejects_restricted_items() {

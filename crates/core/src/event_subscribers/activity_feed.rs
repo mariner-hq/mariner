@@ -1,8 +1,8 @@
-//! Activity-feed persistence subscriber (MAR-048).
+//! Activity-feed persistence subscriber.
 //!
 //! Persists every published event into the `activity_feed` table for later
 //! in-app display. Insert failures are logged and swallowed — a database
-//! hiccup must never break the scan that published the event (ADR-025).
+//! hiccup must never break the scan that published the event.
 //!
 //! Writes are offloaded to a background worker via an unbounded channel so
 //! that `publish()` returns immediately — a slow DB write (e.g. SQLite

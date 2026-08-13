@@ -1,4 +1,4 @@
-//! Software transcoding via external subprocess (MAR-028).
+//! Software transcoding via external subprocess.
 //!
 //! Spawns a transcoding tool as an external process, pipes its stdout back
 //! as a byte stream, and handles process lifecycle (kill on disconnect via
@@ -18,8 +18,8 @@
 //!
 //! # Runtime safety
 //!
-//! `tokio::process::Command` is async — ADR-016 compliant when called from
-//! async contexts (no blocking of executor threads).
+//! `tokio::process::Command` is async, so it never blocks executor threads
+//! when called from async contexts.
 
 use std::path::Path;
 
@@ -128,7 +128,7 @@ impl TranscodeRunner for FfmpegRunner {
     }
 }
 
-/// Hardware-accelerated transcoding via NVIDIA NVENC (MAR-029).
+/// Hardware-accelerated transcoding via NVIDIA NVENC.
 ///
 /// Structurally identical to [`FfmpegRunner`] — both spawn the same
 /// `ffmpeg` binary with the same command construction. The only

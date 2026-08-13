@@ -1,7 +1,7 @@
-//! Parental controls (MAR-034) — content-rating severity mapping and the
-//! per-user restriction used by query-layer enforcement.
+//! Parental controls — content-rating severity mapping and the per-user
+//! restriction used by query-layer enforcement.
 //!
-//! MAR-023 stores `content_rating` as free text ("PG-13", "TV-MA", …), so
+//! `content_rating` is stored as free text ("PG-13", "TV-MA", …), so
 //! enforcement needs an ordering. This module is the single source of truth
 //! for that ordering: the curated mapping below, plus the derived allow-list
 //! that repository queries bind into their SQL. SQL filters are always built
@@ -24,8 +24,8 @@
 /// variants) are treated as **exceeding any configured maximum**: a parent's
 /// restriction must err on the side of hiding content whose rating we cannot
 /// interpret. This conservative default is documented in
-/// `.agents/context.md` (MAR-034) and is the v1 answer to the "cross-provider
-/// normalization" deferral recorded in MAR-023.
+/// `.agents/context.md` and is the v1 answer to cross-provider rating
+/// normalization, which is deferred.
 ///
 /// This table is the single source of truth for the ordering — adding a new
 /// rating system (e.g. BBFC `U/PG/12A/12/15/18/R18`, FSK `0/6/12/16/18`)
@@ -55,7 +55,7 @@ pub const RATING_LEVELS: &[(&str, u8)] = &[
 /// Severity level of a known rating string (case-insensitive).
 ///
 /// `None` for strings outside [`RATING_LEVELS`] — callers decide how to treat
-/// unknown ratings (MAR-034: conservative, i.e. blocked).
+/// unknown ratings (conservatively, i.e. blocked).
 pub fn rating_level(rating: &str) -> Option<u8> {
     RATING_LEVELS
         .iter()
@@ -134,7 +134,7 @@ impl ContentRestriction {
         }
     }
 
-    /// Resolve the *effective* restriction for a request (MAR-034):
+    /// Resolve the *effective* restriction for a request:
     ///
     /// - Admins are never restricted (they manage content).
     /// - A user without a max rating is never restricted.

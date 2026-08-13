@@ -1,5 +1,5 @@
-//! MAR-034 acceptance tests — parental-controls enforcement across browse,
-//! search, and smart-playlist surfaces, plus the PIN-gated session override.
+//! Parental-controls acceptance tests — enforcement across browse, search,
+//! and smart-playlist surfaces, plus the PIN-gated session override.
 //!
 //! These run against the full router (auth + users + content routes) exactly
 //! as a client would: restricted content must be absent from a restricted
@@ -238,17 +238,12 @@ async fn browse_library(app: &axum::Router, token: &str, library_id: LibraryId) 
     item_ids(&body_json(res).await)
 }
 
-// ---------------------------------------------------------------------------
-// Query-layer enforcement across browse / search / smart-playlists
-// ---------------------------------------------------------------------------
-
 #[tokio::test]
 async fn restricted_item_absent_from_browse_search_and_playlist_results() {
     let (state, admin_token, kid_token, restricted_id, library_id, _db) =
         restricted_fixture().await;
     let app = app(state);
 
-    // --- Browse: library items ---
     let res = app
         .clone()
         .oneshot(request(
@@ -286,7 +281,6 @@ async fn restricted_item_absent_from_browse_search_and_playlist_results() {
         "admins are never restricted: {admin_ids:?}"
     );
 
-    // --- Search (MAR-015) ---
     let res = app
         .clone()
         .oneshot(request("GET", "/api/v1/search?q=r_rated", &kid_token))
@@ -311,7 +305,6 @@ async fn restricted_item_absent_from_browse_search_and_playlist_results() {
         "G-rated movie should be searchable: {g_ids:?}"
     );
 
-    // --- Smart playlist (MAR-026) ---
     // Empty rules = match-everything playlist.
     let res = app
         .clone()
@@ -365,10 +358,6 @@ async fn restricted_item_detail_returns_404_for_restricted_user() {
         "restricted users must not even learn the item exists (404, no info leak)"
     );
 }
-
-// ---------------------------------------------------------------------------
-// PIN-gated session override
-// ---------------------------------------------------------------------------
 
 #[tokio::test]
 async fn correct_pin_lifts_restriction_for_the_session() {
@@ -448,7 +437,7 @@ async fn restriction_returns_on_a_new_session_after_override() {
     assert!(ids.contains(&restricted_id), "override should be active");
 
     // Session 2 (fresh login): the restriction is back — the override is
-    // session-scoped and never outlives its session (MAR-034).
+    // session-scoped and never outlives its session.
     let token2 = login(&app, "kid", "kidpass1").await;
     let ids = browse_library(&app, &token2, library_id).await;
     assert!(
@@ -614,10 +603,6 @@ async fn admin_can_set_restriction_via_users_endpoint() {
         .unwrap();
     assert_eq!(res.status(), StatusCode::FORBIDDEN);
 }
-
-// ---------------------------------------------------------------------------
-// Consumption surfaces: streaming, subtitles, technical info, playback state
-// ---------------------------------------------------------------------------
 
 /// Fixture for the streaming test: a restricted kid, a real media file on
 /// disk, and an R-rated item pointing at it. The tempdir is leaked so the
@@ -804,10 +789,6 @@ async fn restricted_item_playback_state_is_blocked() {
         .unwrap();
     assert_eq!(res.status(), StatusCode::NOT_FOUND);
 }
-
-// ---------------------------------------------------------------------------
-// Remaining item-returning listings
-// ---------------------------------------------------------------------------
 
 /// The id of the fixture's non-restricted (G-rated) item.
 fn allowed_item_id(items: &[mariner_core::models::MediaItem], restricted_id: String) -> ItemId {

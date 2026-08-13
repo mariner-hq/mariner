@@ -1,9 +1,9 @@
-//! Trickplay thumbnail sprite service (MAR-044).
+//! Trickplay thumbnail sprite service.
 //!
 //! Generates sprite sheets from video files and serves them on demand for
 //! seek-bar thumbnail previews. Generation runs via a background worker pool
 //! that the scan pipeline enqueues tasks into — generation no longer blocks
-//! scan completion (Milestone 2).
+//! scan completion.
 
 use crate::domain::{ItemId, LibraryId};
 use crate::events::EventBus;
@@ -143,7 +143,7 @@ pub struct TrickplayPoolStatus {
 // Service
 // ---------------------------------------------------------------------------
 
-/// Trickplay sprite generation and serving capability (ADR-027).
+/// Trickplay sprite generation and serving capability.
 #[derive(Clone)]
 pub struct TrickplayService {
     pool: SqlitePool,
@@ -164,9 +164,9 @@ pub struct TrickplayService {
     /// over months of uptime.
     lock_insert_count: Arc<AtomicU64>,
     events: EventBus,
-    /// Optional background worker pool for on-demand generation (MAR-044 Milestone 4).
-    /// When set, `generate_on_demand` enqueues into the pool instead of spawning
-    /// a standalone task — this routes all ffmpeg concurrency through one place.
+    /// Optional background worker pool for on-demand generation. When set,
+    /// `generate_on_demand` enqueues into the pool instead of spawning a
+    /// standalone task — this routes all ffmpeg concurrency through one place.
     worker_pool: Option<TrickplayWorkerPool>,
 }
 
@@ -215,7 +215,7 @@ impl TrickplayService {
     }
 
     /// Inject the background worker pool so `generate_on_demand` enqueues
-    /// into it instead of spawning a standalone task (MAR-044 Milestone 4).
+    /// into it instead of spawning a standalone task.
     pub fn with_pool(mut self, pool: TrickplayWorkerPool) -> Self {
         self.worker_pool = Some(pool);
         self
@@ -396,9 +396,9 @@ impl TrickplayService {
             }
         }
 
-        // Route through the background worker pool when available (MAR-044
-        // Milestone 4) — keeps all ffmpeg concurrency in one place instead of
-        // spawning a separate semaphore-guarded task.
+        // Route through the background worker pool when available — keeps all
+        // ffmpeg concurrency in one place instead of spawning a separate
+        // semaphore-guarded task.
         if let Some(ref pool) = self.worker_pool {
             pool.enqueue(vec![TrickplayTask {
                 item_id: item_id.clone(),

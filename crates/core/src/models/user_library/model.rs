@@ -1,4 +1,4 @@
-//! Per-user library access link table (MAR-033: multi-user).
+//! Per-user library access link table.
 //!
 //! Admins see all libraries; standard users only see libraries listed here.
 //! Default-deny: new non-admin accounts have zero rows.

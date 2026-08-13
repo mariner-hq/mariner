@@ -1,10 +1,10 @@
-//! Activity-feed service (MAR-048) — persistence for the bounded, queryable
-//! log of recent domain events.
+//! Activity-feed service — persistence for the bounded, queryable log of
+//! recent domain events.
 //!
 //! Writes come from the [`ActivityFeedSubscriber`](crate::event_subscribers::ActivityFeedSubscriber);
 //! reads come from the API. Retention is enforced by `prune_expired`, driven
-//! by the background task in the binary crate (ADR-011: the window and cap are
-//! stated explicitly).
+//! by the background task in the binary crate; the retention window and row
+//! cap are stated explicitly as constants below.
 
 use crate::domain::ActivityFeedId;
 use crate::models::activity_feed::NewActivityFeedEntry;
@@ -28,7 +28,7 @@ pub enum ActivityFeedError {
     Repository(#[from] ModelError),
 }
 
-/// Persists and queries activity-feed entries (ADR-027).
+/// Persists and queries activity-feed entries.
 #[derive(Clone)]
 pub struct ActivityFeedService {
     pool: SqlitePool,

@@ -137,6 +137,12 @@ shorter versions of descriptions. Refrain from mentioning other brands
 (tools and services) unless 100% necessary -- even then, mention them in
 docs (`.md` files), not in-code comments, unless truly needed.
 
+Inline (`//`) comments are reserved for non-obvious intent, constraints,
+or tradeoffs; delete a comment that merely restates the code. Do not
+reference task or decision identifiers (`MAR-XXX`, `ADR-XXX`, issue
+numbers) in code comments -- those live in `.agents/decisions.md`,
+`.agents/tasks.md`, and `docs/`.
+
 Later on, all written comments will be used to generate our docs, so
 we must ensure that upon completing any task, we do a quick check that
 all documentation points are updated (rust files, and markdown files).

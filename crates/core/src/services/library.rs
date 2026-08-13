@@ -1,5 +1,5 @@
 //! Library service — library CRUD, list/detail with item counts, and media
-//! folder detection for onboarding (ADR-022, ADR-027).
+//! folder detection for onboarding.
 
 use crate::domain::LibraryId;
 use crate::models::library;
@@ -13,7 +13,7 @@ use sqlx::SqlitePool;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-/// A media folder discovered on the server filesystem during setup (MAR-101).
+/// A media folder discovered on the server filesystem during setup.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DetectedFolder {
     /// Absolute path of the folder.
@@ -43,8 +43,7 @@ struct DetectedFoldersCache {
 }
 
 /// Library capability: list, fetch, create, update and delete libraries,
-/// each with its item count, plus media-folder detection for onboarding
-/// (ADR-027).
+/// each with its item count, plus media-folder detection for onboarding.
 #[derive(Clone)]
 pub struct LibraryService {
     pool: SqlitePool,
@@ -137,10 +136,10 @@ impl LibraryService {
 
     /// Update a library's name, type and/or path.
     ///
-    /// Fields not provided keep their current values. The **path-lock rule**
-    /// (P11.2): a path may be set or changed only when the current path is
-    /// unset (pre-1.0 backfill) or the library has no items — otherwise 409,
-    /// pointing at the planned move/migrate feature (MAR-072).
+    /// Fields not provided keep their current values. The **path-lock rule**:
+    /// a path may be set or changed only when the current path is unset
+    /// (pre-1.0 backfill) or the library has no items — otherwise 409,
+    /// pointing at the planned move/migrate feature.
     pub async fn update(
         &self,
         id: LibraryId,
@@ -194,8 +193,8 @@ impl LibraryService {
     }
 
     /// Delete a library and all of its database rows (metadata pointers only —
-    /// media files on disk are never touched, per P11.1). See
-    /// `library::delete_cascade` for the FK-order transaction.
+    /// media files on disk are never touched). See `library::delete_cascade`
+    /// for the FK-order transaction.
     pub async fn delete(&self, id: LibraryId) -> Result<(), ServiceError> {
         // 404 before touching anything if the library does not exist.
         let _ = library::find_by_id(&self.pool, id.clone()).await?;
@@ -209,8 +208,7 @@ impl LibraryService {
         Ok(())
     }
 
-    /// Probe common media folders on the server for the setup/onboarding UI
-    /// (P11.2 "Detect folders").
+    /// Probe common media folders on the server for the setup/onboarding UI.
     ///
     /// The probe walks at most two directory levels per candidate and caps the
     /// file count, so it stays bounded even on large trees; results are cached
@@ -266,9 +264,9 @@ const PROBE_FILE_CAP: i64 = 10_000;
 /// Maximum directory depth walked per candidate folder (root counts as 0).
 const PROBE_MAX_DEPTH: usize = 2;
 
-/// Guess the library type from a folder name (P11.2 — the user can correct
-/// the guess in the form; it never drives metadata providers directly).
-/// Also used by the startup config import (MAR-101).
+/// Guess the library type from a folder name — the user can correct the guess
+/// in the form; it never drives metadata providers directly. Also used by the
+/// startup config import.
 pub fn guess_library_type(dir_name: &str) -> LibraryType {
     let lower = dir_name.to_lowercase();
     if lower.contains("movie") || lower.contains("film") {
@@ -349,7 +347,7 @@ async fn count_matching_files(dir: &Path, extensions: &[&str]) -> (i64, i64) {
     (count, size)
 }
 
-/// Probe the given roots for media folders (MAR-101).
+/// Probe the given roots for media folders.
 ///
 /// One level of subdirectories under each existing root is classified; folders
 /// are returned sorted by size, largest first. Tests pass temp dirs directly;
@@ -663,7 +661,7 @@ mod tests {
         assert!(media_file.exists(), "media files are never deleted");
     }
 
-    // ── Folder detection (MAR-101) ───────────────────────────────────────────
+    // ── Folder detection ────────────────────────────────────────────────────
 
     #[test]
     fn guess_library_type_from_folder_name() {

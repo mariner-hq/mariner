@@ -124,7 +124,7 @@ async fn delete_artist_with_albums_fails() {
     .await
     .expect("insert album");
 
-    // Attempt to delete the artist — should fail with FK constraint.
+    // The delete should fail on the foreign-key constraint.
     let err = delete(&db.handle, artist.id.clone())
         .await
         .expect_err("delete should fail");
@@ -135,7 +135,6 @@ async fn delete_artist_with_albums_fails() {
         "expected foreign key constraint error, got: {err}"
     );
 
-    // The artist should still exist.
     let found = find_by_id(&db.pool, artist.id)
         .await
         .expect("artist still exists");

@@ -1,4 +1,4 @@
-//! Artist & album endpoints (MAR-018) — the music browse path:
+//! Artist & album endpoints — the music browse path:
 //! artists → albums → tracks.
 //!
 //! Tracks are ordinary `media_items` with `album_id` set; listings are
@@ -210,10 +210,6 @@ pub async fn get_album_items(
     Ok(Json(PaginatedItemsResponse::from_result(result)))
 }
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -297,7 +293,6 @@ mod tests {
         let (artist_id, album_id, track_id) = seed_artist(&_db.handle, &_db.pool).await;
         let app = router().with_state(state);
 
-        // List artists.
         let res = app
             .clone()
             .oneshot(
@@ -315,7 +310,6 @@ mod tests {
         assert_eq!(body[0]["name"], "Beethoven");
         assert_eq!(body[0]["album_count"], 1);
 
-        // Artist detail with albums.
         let res = app
             .clone()
             .oneshot(
@@ -332,7 +326,6 @@ mod tests {
         assert_eq!(body["albums"].as_array().unwrap().len(), 1);
         assert_eq!(body["albums"][0]["title"], "Symphony No. 9");
 
-        // Artist albums listing.
         let res = app
             .clone()
             .oneshot(
@@ -347,7 +340,6 @@ mod tests {
         let body = body_json(res).await;
         assert_eq!(body.as_array().unwrap().len(), 1);
 
-        // Artist items (tracks).
         let res = app
             .clone()
             .oneshot(
@@ -363,7 +355,6 @@ mod tests {
         assert_eq!(body["total"], 1);
         assert_eq!(body["items"][0]["track_number"], 1);
 
-        // Album detail with artist.
         let res = app
             .clone()
             .oneshot(
@@ -380,7 +371,6 @@ mod tests {
         assert_eq!(body["album"]["year"], 1824);
         assert_eq!(body["artist"]["name"], "Beethoven");
 
-        // Album items (tracks).
         let res = app
             .oneshot(
                 Request::builder()

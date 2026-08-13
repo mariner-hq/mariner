@@ -173,7 +173,7 @@ impl std::fmt::Display for LogFormat {
 // Sub-config structs
 // ---------------------------------------------------------------------------
 
-/// Server binding and remote-access configuration (MAR-035).
+/// Server binding and remote-access configuration.
 ///
 /// Controls the address, port, TLS, and reverse-proxy behaviour of the
 /// HTTP server.  Fields related to remote access (TLS, trusted proxies,
@@ -194,7 +194,7 @@ pub struct ServerConfig {
     #[serde(default = "default_port")]
     pub port: u16,
 
-    // ── MAR-035: Remote access ─────────────────────────────────────────
+    // ── Remote access ─────────────────────────────────────────
     /// Path to a PEM-encoded TLS certificate file.
     ///
     /// When **both** `tls_cert_path` and `tls_key_path` are set the
@@ -326,7 +326,7 @@ impl Default for LoggingConfig {
     }
 }
 
-/// Offline download configuration (MAR-046).
+/// Offline download configuration.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct DownloadsConfig {
     /// Directory where transcoded download files are cached.
@@ -365,7 +365,7 @@ const fn default_downloads_ttl() -> u64 {
     86400
 }
 
-/// Subtitle configuration (MAR-030).
+/// Subtitle configuration.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct SubtitlesConfig {
     /// Directory where extracted/converted subtitle files are cached.
@@ -391,7 +391,7 @@ fn default_subtitles_cache_dir() -> PathBuf {
     PathBuf::from("./data/subtitles")
 }
 
-/// HLS adaptive-bitrate streaming configuration (MAR-031).
+/// HLS adaptive-bitrate streaming configuration.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct HlsConfig {
     /// Directory where HLS segments and playlists are cached per session.
@@ -431,7 +431,7 @@ const fn default_hls_segment_ttl() -> u64 {
     3600
 }
 
-/// Trickplay scrubbing thumbnails configuration (MAR-044).
+/// Trickplay scrubbing thumbnails configuration.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct TrickplayConfig {
     #[serde(default = "default_trickplay_cache_dir")]
@@ -455,11 +455,11 @@ pub struct TrickplayConfig {
     #[serde(default = "default_true")]
     pub enabled: bool,
     /// Hardware acceleration mode for trickplay sprite generation.
+    ///
     /// "none" = software decode (default). Other values map to ffmpeg's
     /// `-hwaccel` flag: "nvenc" (or "nvidia", "cuda") → cuda, "vaapi" → vaapi,
-    /// "videotoolbox", "qsv" → qsv, "vulkan".
-    /// "qsv" → qsv, "vulkan". Validation at startup ensures the selected
-    /// hwaccel is available on this machine.
+    /// "videotoolbox", "qsv" → qsv, "vulkan". Validation at startup ensures
+    /// the selected hwaccel is available on this machine.
     #[serde(default = "default_trickplay_hwaccel")]
     pub hwaccel: String,
     /// Device index for multi-GPU setups (default: 0). Only used when
@@ -618,19 +618,7 @@ fn default_metadata_language() -> String {
 // Top-level config
 // ---------------------------------------------------------------------------
 
-/// Mariner configuration, resolved from three layers in precedence order
-/// (later layers override earlier ones):
-///
-/// 1. **Built-in defaults** — hardcoded in [`Config::default()`].
-/// 2. **TOML config file** — optional. If no explicit path is given,
-///    `mariner.toml` in the current working directory is tried; if that
-///    file does not exist, config falls through without error. An explicit
-///    path to a nonexistent file **is** an error.
-/// 3. **Environment variables** — prefixed with `MARINER_`. Nested keys
-///    use a double underscore (`__`) separator. See the [module-level
-///    documentation](self) for the full table.
-///
-/// Authentication session configuration (MAR-032).
+/// Authentication session configuration.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct AuthConfig {
     /// Session lifetime in hours. Sessions expire this long after creation
@@ -653,7 +641,7 @@ const fn default_session_expiry_hours() -> u64 {
 }
 
 /// OIDC (OpenID Connect) configuration. When `issuer_url` is set, the OIDC
-/// login flow is enabled (MAR-037 follow-up).
+/// login flow is enabled.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct OidcConfig {
     /// The OIDC provider's issuer URL (e.g. "https://accounts.google.com").
@@ -722,8 +710,8 @@ pub struct Config {
 
     /// One or more library root paths on the filesystem.
     ///
-    /// May be empty — that is valid at startup; the scanner (MAR-004)
-    /// will validate that these paths exist on disk when it runs.
+    /// May be empty — that is valid at startup; the scanner will validate
+    /// that these paths exist on disk when it runs.
     #[serde(default)]
     pub libraries: Vec<PathBuf>,
 
@@ -739,23 +727,23 @@ pub struct Config {
     #[serde(default)]
     pub logging: LoggingConfig,
 
-    /// Offline download caching (MAR-046).
+    /// Offline download caching.
     #[serde(default)]
     pub downloads: DownloadsConfig,
 
-    /// Subtitle extraction/conversion caching (MAR-030).
+    /// Subtitle extraction/conversion caching.
     #[serde(default)]
     pub subtitles: SubtitlesConfig,
 
-    /// HLS adaptive-bitrate streaming configuration (MAR-031).
+    /// HLS adaptive-bitrate streaming configuration.
     #[serde(default)]
     pub hls: HlsConfig,
 
-    /// Trickplay scrubbing thumbnails configuration (MAR-044).
+    /// Trickplay scrubbing thumbnails configuration.
     #[serde(default)]
     pub trickplay: TrickplayConfig,
 
-    /// Authentication configuration (MAR-032): session policy.
+    /// Authentication configuration: session policy.
     #[serde(default)]
     pub auth: AuthConfig,
 
@@ -831,7 +819,7 @@ impl ProvidersConfig {
         }
     }
 
-    /// Hardcoded defaults (MAR-024 + iTunes + Wikipedia).
+    /// Hardcoded default provider pipelines.
     pub fn builtin_defaults(lt: crate::models::LibraryType) -> LibraryProviderConfig {
         use crate::models::LibraryType;
         let e = |name: &str| ProviderEntry {
@@ -1032,7 +1020,7 @@ impl Config {
             self.server.port = port;
         }
 
-        // ── MAR-035: server (remote access) ──
+        // ── server (remote access) ──
         if let Ok(val) = std::env::var("MARINER_SERVER__TLS_CERT_PATH") {
             self.server.tls_cert_path = Some(PathBuf::from(val));
         }
@@ -1092,7 +1080,7 @@ impl Config {
             self.logging.file = Some(PathBuf::from(val));
         }
 
-        // ── downloads (MAR-046) ──
+        // ── downloads ──
         if let Ok(val) = std::env::var("MARINER_DOWNLOADS__CACHE_DIR") {
             self.downloads.cache_dir = PathBuf::from(val);
         }
@@ -1125,7 +1113,7 @@ impl Config {
             self.hls.segment_ttl_seconds = ttl;
         }
 
-        // ── trickplay (MAR-044) ──
+        // ── trickplay ──
         if let Ok(val) = std::env::var("MARINER_TRICKPLAY__CACHE_DIR") {
             self.trickplay.cache_dir = PathBuf::from(val);
         }
@@ -1738,7 +1726,7 @@ port = 8080
         );
     }
 
-    // ── 6c2. Downloads env vars (MAR-046) ──
+    // ── Downloads env vars ──
 
     #[test]
     fn test_downloads_env_vars() {
@@ -2061,7 +2049,7 @@ field_enrichers = [{ name = "wikipedia" }]
             );
             assert_eq!(config.server.port, 7797);
 
-            // MAR-035: TLS + remote-access fields.
+            // TLS + remote-access fields.
             assert_eq!(
                 config.server.tls_cert_path.as_deref(),
                 Some(Path::new("/etc/ssl/certs/mariner.pem")),
@@ -2101,7 +2089,7 @@ field_enrichers = [{ name = "wikipedia" }]
                 "logging.file should come from the [logging] section"
             );
 
-            // [downloads] fields (MAR-046).
+            // [downloads] fields.
             assert_eq!(
                 config.downloads.cache_dir,
                 PathBuf::from("./data/downloads"),
@@ -2254,7 +2242,7 @@ field_enrichers = [{ name = "wikipedia" }]
         });
     }
 
-    // ── MAR-035: TLS validation ──
+    // ── TLS validation ──
 
     #[test]
     fn test_tls_cert_without_key_is_error() {

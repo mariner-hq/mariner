@@ -1,8 +1,7 @@
 //! Metadata provider interface and shared types.
 //!
-//! Per ADR-005, every metadata source implements one of the provider traits
-//! defined in [`traits`]: [`MatchProvider`], [`FieldEnricher`], or
-//! [`ArtworkFetcher`].
+//! Every metadata source implements one of the provider traits defined in
+//! [`traits`]: [`MatchProvider`], [`FieldEnricher`], or [`ArtworkFetcher`].
 //!
 //! Provider implementations:
 //!

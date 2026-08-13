@@ -1,7 +1,7 @@
-//! Authentication service — session lifecycle and credential verification (MAR-032).
+//! Authentication service — session lifecycle and credential verification.
 //!
-//! One business capability (ADR-027): login/logout/session management. Password
-//! hashing and verification is delegated to [`super::user::UserService`].
+//! One business capability: login/logout/session management. Password hashing
+//! and verification is delegated to [`super::user::UserService`].
 
 use crate::domain::UserId;
 use crate::models::error::ModelError;
@@ -22,8 +22,8 @@ pub const DEFAULT_SESSION_EXPIRY_SECONDS: i64 = 72 * 3600;
 pub struct ValidatedSession {
     /// The authenticated user.
     pub user: User,
-    /// True while the session-scoped PIN override (MAR-034) is active — the
-    /// user's content restriction is lifted for this session.
+    /// True while the session-scoped PIN override is active — the user's
+    /// content restriction is lifted for this session.
     pub pin_override_active: bool,
 }
 
@@ -110,7 +110,7 @@ impl AuthService {
     /// Only fetches the user columns needed by every handler. Excludes
     /// `password_hash` (never consumed from the middleware snapshot — login
     /// goes through `UserService::verify_credentials` directly) and PIN
-    /// state (the PIN override handler re-reads a fresh user row, MAR-034).
+    /// state (the PIN override handler re-reads a fresh user row).
     pub async fn validate_session(&self, token: &str) -> Result<ValidatedSession, ServiceError> {
         let row = sqlx::query_as::<_, ValidatedSessionRow>(
             "SELECT u.id, u.username, u.display_name, u.is_admin, \
@@ -131,10 +131,10 @@ impl AuthService {
         Ok(row.into())
     }
 
-    /// Activate the session-scoped PIN override (MAR-034): the user's
-    /// content restriction is lifted for the remainder of this session.
-    /// Returns the override expiry timestamp (the session's own `expires_at`).
-    /// Errors with `InvalidCredentials` if the session is missing/expired.
+    /// Activate the session-scoped PIN override: the user's content
+    /// restriction is lifted for the remainder of this session. Returns the
+    /// override expiry timestamp (the session's own `expires_at`). Errors with
+    /// `InvalidCredentials` if the session is missing/expired.
     pub async fn activate_pin_override(&self, token: &str) -> Result<i64, ServiceError> {
         Ok(session::activate_pin_override(&self.pool, self.wa(), token).await?)
     }
@@ -163,7 +163,7 @@ impl AuthService {
 /// Deliberately excludes `password_hash` (login goes through
 /// `UserService::verify_credentials` directly, not the middleware snapshot),
 /// `pin_hash`, `pin_failed_attempts`, and `pin_locked_until`
-/// (the PIN override handler re-reads a fresh user row — MAR-034).
+/// (the PIN override handler re-reads a fresh user row).
 #[derive(sqlx::FromRow)]
 struct ValidatedSessionRow {
     id: UserId,
@@ -310,8 +310,8 @@ mod tests {
         let after = auth.validate_session(&token).await.expect("validate");
         assert!(after.pin_override_active, "override should be active");
 
-        // A brand-new session does not inherit the override (MAR-034: the
-        // override is session-scoped; the restriction returns on a new session).
+        // A brand-new session does not inherit the override — the override
+        // is session-scoped and the restriction returns on a new session.
         let token2 = auth.create_session(user.id).await.expect("second session");
         let fresh = auth.validate_session(&token2).await.expect("validate");
         assert!(!fresh.pin_override_active);

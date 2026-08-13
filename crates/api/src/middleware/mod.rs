@@ -1,5 +1,6 @@
 //! Middleware — extractors and layers that sit between the HTTP layer and
-//! handlers (ADR-006: handlers never invent their own auth checks).
+//! handlers. Handlers rely on these extractors rather than inventing their
+//! own auth checks.
 
 pub mod auth;
 pub mod forwarded;
@@ -10,7 +11,7 @@ pub use forwarded::{ClientHost, ClientIp, ClientScheme, ForwardedHeadersLayer};
 use crate::error::ApiError;
 use mariner_core::models::ModelError;
 
-/// Require that `auth` is an admin, returning 403 if not (MAR-034 role gate).
+/// Require that `auth` is an admin, returning 403 if not.
 ///
 /// Shared by every admin-only route module (webhooks, libraries, users, …)
 /// instead of each module re-implementing the check.

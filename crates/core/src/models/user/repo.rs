@@ -5,14 +5,10 @@ use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand};
 use sqlx::SqlitePool;
 use tokio::sync::oneshot;
 
-// ---------------------------------------------------------------------------
-// User repository functions
-// ---------------------------------------------------------------------------
-
 /// Insert a new user and return the full row with its generated id.
 ///
-/// MAR-034: new accounts start unrestricted — the parental-control columns
-/// are not part of the insert and default to NULL.
+/// New accounts start unrestricted — the parental-control columns are not
+/// part of the insert and default to NULL.
 pub async fn insert(write_actor: &WriteActorHandle, new: &NewUser) -> Result<User, ModelError> {
     let is_admin_int: i64 = if new.is_admin { 1 } else { 0 };
     let id = UserId::new();
@@ -96,7 +92,7 @@ pub async fn find_by_id(pool: &SqlitePool, id: UserId) -> Result<User, ModelErro
 
 /// Fields for updating an existing user.
 ///
-/// MAR-034: `max_content_rating`/`pin_hash` follow the same full-replace
+/// `max_content_rating`/`pin_hash` follow the same full-replace
 /// convention as `display_name` — `Some(value)` sets the column, `None`
 /// clears it to NULL. The service hashes the plaintext PIN before building
 /// `pin_hash`; it never appears in cleartext here.
@@ -167,8 +163,8 @@ pub async fn update(
     find_by_id(pool, params.id.clone()).await
 }
 
-/// Count the total number of users. Used by the first-run registration check
-/// (MAR-032): when count is zero, the first admin can be created without auth.
+/// Count the total number of users. Used by the first-run registration check:
+/// when count is zero, the first admin can be created without auth.
 pub async fn count(pool: &SqlitePool) -> Result<i64, ModelError> {
     let row: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM users")
         .fetch_one(pool)
@@ -207,10 +203,6 @@ pub async fn delete(write_actor: &WriteActorHandle, id: UserId) -> Result<(), Mo
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
     Ok(())
 }
-
-// ---------------------------------------------------------------------------
-// OIDC identity linking
-// ---------------------------------------------------------------------------
 
 /// Find a user by their OIDC (issuer, subject) identity.
 pub async fn find_by_oidc(
@@ -255,10 +247,6 @@ pub async fn link_oidc(
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
     Ok(())
 }
-
-// ---------------------------------------------------------------------------
-// PIN override failure state (MAR-034 production hardening)
-// ---------------------------------------------------------------------------
 
 /// Increment the consecutive-failed-PIN-attempts counter and return the new
 /// count. The caller decides whether the new count crosses the lockout

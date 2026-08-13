@@ -43,10 +43,6 @@ impl GenreSummary {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Cast & crew summary types (MAR-020)
-// ---------------------------------------------------------------------------
-
 /// Lightweight cast reference for embedding in item responses.
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct CastSummary {
@@ -117,7 +113,6 @@ pub struct LibraryResponse {
 /// A media item with its effective metadata merged in.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct ItemResponse {
-    // Item fields
     pub id: String,
     pub library_id: String,
     pub path: String,
@@ -138,15 +133,15 @@ pub struct ItemResponse {
     pub release_date: Option<String>,
     pub vote_average: Option<f64>,
     pub vote_count: Option<i64>,
-    /// Content rating (e.g. "PG-13", "TV-MA"); NULL when unknown (MAR-023).
+    /// Content rating (e.g. "PG-13", "TV-MA"); NULL when unknown.
     pub content_rating: Option<String>,
-    /// TV season this episode belongs to (MAR-017); NULL for movies/music.
+    /// TV season this episode belongs to; NULL for movies/music.
     pub season_id: Option<String>,
-    /// Episode number within its season (MAR-017); NULL for movies/music.
+    /// Episode number within its season; NULL for movies/music.
     pub episode_number: Option<i64>,
-    /// Album this track belongs to (MAR-018); NULL for movies/TV.
+    /// Album this track belongs to; NULL for movies/TV.
     pub album_id: Option<String>,
-    /// Track number within its album (MAR-018); NULL for movies/TV.
+    /// Track number within its album; NULL for movies/TV.
     pub track_number: Option<i64>,
     pub has_overrides: bool,
     /// Genres tagged on this item (empty vec if none or not yet enriched).
@@ -158,7 +153,7 @@ pub struct ItemResponse {
     /// Crew (directors, writers, etc.) credited on this item, ordered by job.
     #[schema(required)]
     pub crew: Vec<CrewSummary>,
-    /// Whether the default owner has favorited this item (MAR-022).
+    /// Whether the default owner has favorited this item.
     pub favorited: bool,
 }
 
@@ -199,7 +194,7 @@ impl PaginatedShowsResponse {
     }
 }
 
-/// A smart playlist as exposed over the API (MAR-026).
+/// A smart playlist as exposed over the API.
 ///
 /// `rules` is the stored JSON verbatim — the same `[{field, operator, value}]`
 /// shape sent in the request — so the API is a faithful pass-through of the
@@ -256,10 +251,6 @@ impl HealthResponse {
     }
 }
 
-// ──────────────────────────────────────────────────────────────────────────
-// Auth / User DTOs (MAR-032/033)
-// ──────────────────────────────────────────────────────────────────────────
-
 /// A user account as exposed via the API. Password hashes and the PIN hash
 /// are never included.
 #[derive(Debug, Clone, Serialize, ToSchema)]
@@ -270,7 +261,7 @@ pub struct UserResponse {
     pub display_name: Option<String>,
     /// Whether this account has admin privileges.
     pub is_admin: bool,
-    /// Admin-set maximum content rating this account may view (MAR-034);
+    /// Admin-set maximum content rating this account may view;
     /// null = unrestricted.
     pub max_content_rating: Option<String>,
     pub created_at: i64,
@@ -292,11 +283,7 @@ impl UserResponse {
     }
 }
 
-// ──────────────────────────────────────────────────────────────────────────
-// Guest sharing (MAR-036)
-// ──────────────────────────────────────────────────────────────────────────
-
-/// A guest share token as exposed to admins (MAR-036).
+/// A guest share token as exposed to admins.
 ///
 /// The full token value is included so the admin can build the share link.
 /// `expires_at` is `null` for never-expiring tokens; `revoked_at` is `null`
@@ -338,7 +325,7 @@ impl ShareTokenResponse {
     }
 }
 
-/// The guest-side payload for a valid share token (MAR-036) — the landing
+/// The guest-side payload for a valid share token — the landing
 /// info a guest UI renders from a share link. Exactly one of `library` /
 /// `item` is present, matching `scope_type`.
 #[derive(Debug, Serialize, ToSchema)]
@@ -374,10 +361,6 @@ impl GuestShareResponse {
         }
     }
 }
-
-// ---------------------------------------------------------------------------
-// Constructors
-// ---------------------------------------------------------------------------
 
 impl SmartPlaylistResponse {
     /// Build a `SmartPlaylistResponse` from a domain smart playlist.
@@ -424,10 +407,6 @@ impl PersonResponse {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Constructors
-// ---------------------------------------------------------------------------
-
 impl LibraryResponse {
     /// Build a `LibraryResponse` from a domain library and its item count.
     ///
@@ -449,7 +428,7 @@ impl LibraryResponse {
     }
 }
 
-/// A media folder found on the server filesystem during setup (MAR-101).
+/// A media folder found on the server filesystem during setup.
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct DetectedFolderResponse {
     /// Absolute path of the folder.
@@ -474,7 +453,7 @@ impl DetectedFolderResponse {
     }
 }
 
-/// Response body for `POST /libraries/{id}/scan` (MAR-101).
+/// Response body for `POST /libraries/{id}/scan`.
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct ScanAcceptedResponse {
     /// The library whose scan pipeline was started.
@@ -594,10 +573,6 @@ impl PaginatedItemsResponse {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Collections (MAR-016)
-// ---------------------------------------------------------------------------
-
 /// A user-owned collection as exposed over the API — includes item count for
 /// UI badges.
 #[derive(Debug, Serialize, ToSchema)]
@@ -621,10 +596,6 @@ impl CollectionResponse {
         }
     }
 }
-
-// ---------------------------------------------------------------------------
-// TV shows & seasons (MAR-017)
-// ---------------------------------------------------------------------------
 
 /// A TV show as exposed over the API — includes episode count for UI badges.
 #[derive(Debug, Serialize, ToSchema)]
@@ -748,10 +719,6 @@ impl SeasonDetailResponse {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Artists & albums (MAR-018)
-// ---------------------------------------------------------------------------
-
 /// A music artist as exposed over the API — includes album count for UI badges.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct ArtistResponse {
@@ -851,10 +818,6 @@ impl AlbumDetailResponse {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Technical info (MAR-021)
-// ---------------------------------------------------------------------------
-
 /// One probed audio stream as exposed over the API.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct AudioTrackResponse {
@@ -872,7 +835,7 @@ pub struct SubtitleTrackResponse {
     pub language: Option<String>,
 }
 
-/// A media item's probed technical summary (MAR-021).
+/// A media item's probed technical summary.
 ///
 /// All fields are nullable because a music file has no video stream, a video
 /// may have no audio stream, and ffprobe can omit fields.
@@ -888,7 +851,7 @@ pub struct TechnicalSummaryResponse {
     pub updated_at: i64,
 }
 
-/// A media item's probed technical data (MAR-021): the summary row plus
+/// A media item's probed technical data: the summary row plus
 /// audio and subtitle tracks.
 ///
 /// `summary` is `null` when the item has not been probed yet — absence is a
@@ -954,11 +917,7 @@ impl SubtitleTrackResponse {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Subtitles (MAR-030)
-// ---------------------------------------------------------------------------
-
-/// One discoverable subtitle track as exposed over the API (MAR-030).
+/// One discoverable subtitle track as exposed over the API.
 ///
 /// Server-side cache paths (`file_path` / `converted_path`) are deliberately
 /// not exposed — they leak the server's filesystem layout. Clients list
@@ -1002,10 +961,6 @@ impl SubtitleResponse {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Playback state (MAR-025)
-// ---------------------------------------------------------------------------
-
 /// A playback resume state as exposed over the API.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct PlaybackStateResponse {
@@ -1028,10 +983,6 @@ impl PlaybackStateResponse {
         }
     }
 }
-
-// ---------------------------------------------------------------------------
-// Metadata overrides (MAR-012)
-// ---------------------------------------------------------------------------
 
 /// One manual metadata override as exposed over the API.
 #[derive(Debug, Serialize, ToSchema)]
@@ -1123,10 +1074,6 @@ impl MetadataDetailResponse {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Trickplay (MAR-044)
-// ---------------------------------------------------------------------------
-
 /// Trickplay manifest returned to the client.
 ///
 /// Contains the sprite sheet URL, grid dimensions, and per-frame
@@ -1208,10 +1155,6 @@ impl TrickplayStatusResponse {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Downloads (MAR-046)
-// ---------------------------------------------------------------------------
-
 /// A download record as exposed over the API.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct DownloadResponse {
@@ -1238,10 +1181,6 @@ impl DownloadResponse {
         }
     }
 }
-
-// ---------------------------------------------------------------------------
-// Events & webhooks (MAR-048)
-// ---------------------------------------------------------------------------
 
 /// One activity-feed entry as exposed over the API.
 #[derive(Debug, Serialize, ToSchema)]

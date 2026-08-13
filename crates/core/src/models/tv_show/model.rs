@@ -1,5 +1,5 @@
-//! Data types for TV shows (ADR-023: this module holds types only; the
-//! repository lives in the sibling [`repo`] module).
+//! Data types for TV shows; the repository lives in the sibling [`repo`]
+//! module.
 
 use crate::domain::{LibraryId, ShowId};
 

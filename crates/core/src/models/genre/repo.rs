@@ -6,10 +6,6 @@ use crate::parental::ContentRestriction;
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle};
 use sqlx::{QueryBuilder, Sqlite, SqlitePool};
 
-// ---------------------------------------------------------------------------
-// Genre repository functions
-// ---------------------------------------------------------------------------
-
 /// Find a genre by its id.
 pub async fn find_by_id(pool: &SqlitePool, id: GenreId) -> Result<Genre, ModelError> {
     sqlx::query_as::<_, Genre>(
@@ -82,10 +78,6 @@ pub async fn find_by_names(
         .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
-
-// ---------------------------------------------------------------------------
-// Join operations (media_item_genres)
-// ---------------------------------------------------------------------------
 
 /// Find all genres tagged to a given media item.
 pub async fn find_genres_for_item(
@@ -192,7 +184,7 @@ pub async fn find_item_ids_by_genre(
 
 /// Return the count of media items tagged with a given genre.
 ///
-/// `restriction` (MAR-034) optionally excludes items whose content rating
+/// `restriction` optionally excludes items whose content rating
 /// exceeds the user's maximum, mirroring the genre items listing.
 pub async fn count_items_by_genre(
     pool: &SqlitePool,

@@ -31,7 +31,7 @@ async fn find_by_user_and_item(
 /// Add a (user, media item) pair to the user's watchlist.
 ///
 /// Idempotent: if the pair is already favorited, the existing row is
-/// returned unchanged instead of erroring. MAR-022 chose the no-op over a
+/// returned unchanged instead of erroring. The no-op was chosen over a
 /// duplicate rejection because the watchlist button is a toggle — adding
 /// something twice is not an error — and the schema's
 /// `UNIQUE(user_id, media_item_id)` constraint still guarantees a single
@@ -153,7 +153,7 @@ pub async fn is_favorited(
 }
 
 /// Count the number of favorites a user has.
-/// `restriction` (MAR-034) optionally excludes restricted items.
+/// `restriction` optionally excludes restricted items.
 pub async fn count_by_user_id(
     pool: &SqlitePool,
     user_id: UserId,
@@ -175,7 +175,7 @@ pub async fn count_by_user_id(
 
 /// List a user's favorites, most recently added first, with offset/limit
 /// pagination — used when the watchlist may be large. `restriction`
-/// (MAR-034) optionally excludes restricted items at the query layer.
+/// optionally excludes restricted items at the query layer.
 pub async fn list_for_user_paginated(
     pool: &SqlitePool,
     user_id: UserId,

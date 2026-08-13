@@ -6,10 +6,6 @@ use crate::parental::ContentRestriction;
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle};
 use sqlx::{QueryBuilder, Sqlite, SqlitePool};
 
-// ---------------------------------------------------------------------------
-// Person repository functions
-// ---------------------------------------------------------------------------
-
 /// Find a person by their id.
 pub async fn find_by_id(pool: &SqlitePool, id: PersonId) -> Result<Person, ModelError> {
     sqlx::query_as::<_, Person>(
@@ -87,10 +83,6 @@ pub async fn find_by_names(
         .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-// ---------------------------------------------------------------------------
-// Cast join operations (media_item_cast)
-// ---------------------------------------------------------------------------
-
 /// Find all cast roles for a single media item, ordered by billing_order.
 pub async fn find_cast_for_item(
     pool: &SqlitePool,
@@ -110,10 +102,6 @@ pub async fn find_cast_for_item(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-// ---------------------------------------------------------------------------
-// Crew join operations (media_item_crew)
-// ---------------------------------------------------------------------------
-
 /// Find all crew roles for a single media item, ordered by job.
 pub async fn find_crew_for_item(
     pool: &SqlitePool,
@@ -132,10 +120,6 @@ pub async fn find_crew_for_item(
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
-
-// ---------------------------------------------------------------------------
-// Batch-fetch helpers (per-item queries for embedding in item responses)
-// ---------------------------------------------------------------------------
 
 /// Batch-fetch cast roles for multiple media items in a single JOIN query.
 ///
@@ -223,10 +207,6 @@ pub async fn find_crew_for_items_batch(
     Ok(map)
 }
 
-// ---------------------------------------------------------------------------
-// Credit counting (for person list/detail endpoints)
-// ---------------------------------------------------------------------------
-
 /// Count total credits (cast + crew) for a single person.
 pub async fn count_credits_by_person(
     pool: &SqlitePool,
@@ -300,7 +280,7 @@ pub async fn count_credits_by_people_batch(
 
 /// Count distinct media items a person is credited in (cast or crew).
 ///
-/// `restriction` (MAR-034) optionally excludes items whose content rating
+/// `restriction` optionally excludes items whose content rating
 /// exceeds the user's maximum, mirroring the person credits listing.
 pub async fn count_items_by_person(
     pool: &SqlitePool,

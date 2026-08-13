@@ -26,7 +26,6 @@ async fn insert_and_find_session_round_trips() {
     assert_eq!(session.user_id, user.id);
     assert_eq!(session.expires_at, expires);
 
-    // Verify find_by_token works.
     let found = find_by_token(&db.pool, &token)
         .await
         .expect("find_by_token")
@@ -183,7 +182,6 @@ async fn delete_expired_cleans_up() {
 
     let user = test_support::seed_user(&db.handle, "cleanupuser", false).await;
 
-    // Active session.
     let active = uuid::Uuid::new_v4().to_string();
     insert(
         &db.handle,
@@ -197,7 +195,6 @@ async fn delete_expired_cleans_up() {
     .await
     .expect("insert active");
 
-    // Expired session.
     let expired = uuid::Uuid::new_v4().to_string();
     insert(
         &db.handle,

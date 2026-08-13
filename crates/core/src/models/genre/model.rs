@@ -1,9 +1,8 @@
-//! Genre taxonomy and media-item-to-genre join operations (MAR-019).
+//! Genre taxonomy and media-item-to-genre join operations.
 //!
 //! Genres attach at the `media_item_id` level uniformly for both movies and
-//! TV — see MAR-019 design decision for the rejected alternative (show-level
-//! genres for TV). This means a TV show's genre is duplicated across every
-//! one of its episode rows, in exchange for a single uniform join path.
+//! TV. This means a TV show's genre is duplicated across every one of its
+//! episode rows, in exchange for a single uniform join path.
 
 use crate::domain::{GenreId, ItemId, MediaItemGenreId};
 

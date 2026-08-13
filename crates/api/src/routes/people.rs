@@ -1,4 +1,4 @@
-//! Person browsing endpoints — list, detail, and paginated credits (MAR-020).
+//! Person browsing endpoints — list, detail, and paginated credits.
 //!
 //! Every response uses DTOs distinct from internal domain structs so that
 //! future schema changes don't become API-breaking changes.
@@ -25,10 +25,6 @@ pub fn router() -> Router<crate::AppState> {
         .route("/api/v1/people/:id", get(get_person))
         .route("/api/v1/people/:id/credits", get(get_person_credits))
 }
-
-// ---------------------------------------------------------------------------
-// Endpoints
-// ---------------------------------------------------------------------------
 
 /// List all people.
 ///
@@ -126,10 +122,6 @@ pub async fn get_person_credits(
     Ok(Json(PaginatedItemsResponse::from_result(result)))
 }
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -201,10 +193,6 @@ mod tests {
         let bytes = response.into_body().collect().await.unwrap().to_bytes();
         serde_json::from_slice(&bytes).unwrap()
     }
-
-    // -----------------------------------------------------------------------
-    // List people
-    // -----------------------------------------------------------------------
 
     #[tokio::test]
     async fn list_people_returns_empty_array_when_none() {
@@ -288,10 +276,6 @@ mod tests {
         assert_eq!(people[1]["credit_count"], 1);
     }
 
-    // -----------------------------------------------------------------------
-    // Get a single person
-    // -----------------------------------------------------------------------
-
     #[tokio::test]
     async fn get_person_returns_person_by_id() {
         let (state, token, _db) = authenticated_test_state().await;
@@ -352,10 +336,6 @@ mod tests {
         let body = body_json(res).await;
         assert_eq!(body["code"], "not_found");
     }
-
-    // -----------------------------------------------------------------------
-    // Person credits (paginated)
-    // -----------------------------------------------------------------------
 
     #[tokio::test]
     async fn person_credits_returns_paginated_items_with_metadata() {

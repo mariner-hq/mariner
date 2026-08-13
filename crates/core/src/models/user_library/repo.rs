@@ -1,4 +1,4 @@
-//! User-library access repository (MAR-033).
+//! User-library access repository.
 
 use crate::domain::{LibraryId, UserId};
 use crate::models::error::ModelError;

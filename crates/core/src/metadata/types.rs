@@ -138,10 +138,10 @@ pub struct ProviderMetadata {
     /// Number of votes the rating is based on.
     pub vote_count: Option<i64>,
     /// Content rating (e.g. "PG-13", "TV-MA") — free text, stored verbatim.
-    /// No cross-provider/region normalization (MAR-023; filtering is MAR-034's job).
+    /// No cross-provider/region normalization; filtering is a separate concern.
     pub content_rating: Option<String>,
 
-    // ---- MAR-024: enrichment data ----
+    // ---- enrichment data ----
     /// Genre tags (empty vec when provider returns none).
     pub genres: Vec<ProviderGenre>,
     /// Cast credits (empty vec when provider returns none).
@@ -155,7 +155,7 @@ pub struct ProviderMetadata {
 }
 
 // ---------------------------------------------------------------------------
-// MAR-024: enrichment-specific result types
+// enrichment-specific result types
 // ---------------------------------------------------------------------------
 
 /// A genre tag returned by a provider (e.g. "Action", "Science Fiction").
@@ -230,7 +230,7 @@ pub struct ProviderArtistCredit {
 /// Result type for the [`ArtworkFetcher`] trait.
 ///
 /// This is a placeholder — the concrete shape will evolve once artwork
-/// fetching is implemented (MAR-03x).
+/// fetching is implemented.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ArtworkResult {
     /// URL of the fetched artwork image.
@@ -275,7 +275,7 @@ mod tests {
         assert_eq!(result, ProviderMediaType::Other("podcast".into()));
     }
 
-    // ---- MAR-024: new enrichment types ----
+    // ---- new enrichment types ----
 
     #[test]
     fn provider_genre_equality() {

@@ -1,4 +1,4 @@
-//! Repository functions for smart playlists (MAR-026).
+//! Repository functions for smart playlists.
 //!
 //! Evaluation is a single parameterized SQL query built with `QueryBuilder` —
 //! every value is a bound parameter, never string-interpolated (no injection
@@ -33,11 +33,11 @@ pub struct SmartPlaylistFilter<'a> {
     /// The playlist owner — watched-state rules are scoped to this user.
     pub owner_user_id: UserId,
     /// Reference "now" (unix seconds) for sliding added-within-days windows.
-    /// Caller-supplied so tests control time (same convention as MAR-025).
+    /// Caller-supplied so tests control time.
     pub now: i64,
 }
 
-/// Parameters for the paginated matching-items query (ADR-020).
+/// Parameters for the paginated matching-items query.
 #[derive(Debug, Clone)]
 pub struct EvaluateSmartPlaylistParams<'a> {
     pub filter: SmartPlaylistFilter<'a>,
@@ -45,10 +45,6 @@ pub struct EvaluateSmartPlaylistParams<'a> {
     pub offset: i64,
     pub limit: i64,
 }
-
-// ---------------------------------------------------------------------------
-// CRUD
-// ---------------------------------------------------------------------------
 
 /// Insert a new smart playlist and return the full row.
 pub async fn insert(
@@ -194,12 +190,8 @@ pub async fn delete(write_actor: &WriteActorHandle, id: SmartPlaylistId) -> Resu
     Ok(())
 }
 
-// ---------------------------------------------------------------------------
-// Evaluation — read-time, never materialized
-// ---------------------------------------------------------------------------
-
 /// Run the saved query: media items matching all rules, sorted and paginated.
-/// `restriction` (MAR-034) optionally filters by content rating.
+/// `restriction` optionally filters by content rating.
 pub async fn find_matching_items(
     pool: &SqlitePool,
     params: &EvaluateSmartPlaylistParams<'_>,
@@ -250,7 +242,7 @@ pub async fn count_matching_items(
 }
 
 /// Append `WHERE 1=1` plus one AND-combined clause per rule, then the
-/// MAR-034 content-rating predicate when a restriction is present.
+/// content-rating predicate when a restriction is present.
 fn push_where(
     builder: &mut QueryBuilder<Sqlite>,
     filter: &SmartPlaylistFilter<'_>,
@@ -300,7 +292,7 @@ fn push_where(
                 if !value {
                     builder.push("NOT ");
                 }
-                // Scoped to the playlist owner (MAR-025: completed = 1).
+                // Scoped to the playlist owner (completed = 1).
                 builder.push(
                     "EXISTS (SELECT 1 FROM playback_state ps \
                               WHERE ps.media_item_id = mi.id AND ps.user_id = ",
@@ -317,7 +309,7 @@ fn push_where(
                 builder.push_bind(value);
             }
             SmartPlaylistRule::Title { value } => {
-                // Same LIKE-substring convention as MAR-015's search.
+                // Same LIKE-substring convention as search.
                 builder.push(" AND mm.title LIKE '%' || ");
                 builder.push_bind(value);
                 builder.push(" || '%'");

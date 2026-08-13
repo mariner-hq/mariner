@@ -267,7 +267,6 @@ async fn delete_season_with_linked_media_items_fails() {
     .await
     .expect("insert season");
 
-    // Link a media item to the season.
     let lib_id = {
         let show = tv_show::find_by_id(&pool, show_id)
             .await
@@ -294,7 +293,7 @@ async fn delete_season_with_linked_media_items_fails() {
     .await
     .expect("insert media item");
 
-    // Attempt to delete the season — should fail with FK constraint.
+    // The delete should fail on the foreign-key constraint.
     let err = delete(&db.handle, season.id.clone())
         .await
         .expect_err("delete should fail");
@@ -305,7 +304,6 @@ async fn delete_season_with_linked_media_items_fails() {
         "expected foreign key constraint error, got: {err}"
     );
 
-    // The season should still exist.
     let found = find_by_id(&pool, season.id)
         .await
         .expect("season still exists");

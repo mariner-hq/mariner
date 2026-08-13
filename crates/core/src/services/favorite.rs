@@ -1,4 +1,4 @@
-//! Favorite service — the user's watchlist (MAR-022, ADR-022/027).
+//! Favorite service — the user's watchlist.
 //!
 //! One business capability: the set of media items a user has marked as a
 //! favorite. Add/remove are idempotent toggles; listing is paginated and
@@ -15,8 +15,8 @@ use crate::write_actor::WriteActorHandle;
 use sqlx::SqlitePool;
 use std::collections::HashMap;
 
-/// Watchlist capability: add/remove/list favorites for the default owner
-/// (ADR-027). Replaced by the authenticated user at MAR-033/034.
+/// Watchlist capability: add/remove/list favorites for the default owner.
+/// The authenticated-user model supersedes the single-owner lookup.
 #[derive(Clone)]
 pub struct FavoriteService {
     pool: SqlitePool,
@@ -49,7 +49,7 @@ impl FavoriteService {
     ///
     /// Pagination happens in SQL (`LIMIT/OFFSET` on the `list_for_user_paginated`
     /// query) rather than loading every favorite and slicing in memory.
-    /// `restriction` (MAR-034) excludes restricted items at the query layer.
+    /// `restriction` excludes restricted items at the query layer.
     pub async fn list(
         &self,
         offset: i64,
@@ -86,8 +86,8 @@ impl FavoriteService {
     /// returns the existing row unchanged (the toggle-button no-op).
     ///
     /// Returns `ModelError::MediaItemNotFound` for a nonexistent item. A
-    /// `restriction` (MAR-034) also reports restricted items as not found so
-    /// the toggle cannot be used to enumerate restricted items.
+    /// `restriction` also reports restricted items as not found so the toggle
+    /// cannot be used to enumerate restricted items.
     pub async fn add(
         &self,
         media_item_id: ItemId,

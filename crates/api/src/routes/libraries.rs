@@ -51,7 +51,7 @@ pub fn router() -> Router<crate::AppState> {
         .route("/api/v1/libraries/:id/shows", get(get_tv_library_shows))
 }
 
-/// Create a library (admin only, MAR-101).
+/// Create a library (admin only).
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct CreateLibraryRequest {
     /// Human-facing name (unique).
@@ -62,13 +62,13 @@ pub struct CreateLibraryRequest {
     path: String,
 }
 
-/// Update a library (admin only, MAR-101). Omitted fields keep their values.
+/// Update a library (admin only). Omitted fields keep their values.
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct UpdateLibraryRequest {
     name: Option<String>,
     r#type: Option<String>,
     /// Changing a path is rejected (409) once the library has items and a
-    /// path — the path-lock rule (P11.2); moving a library is MAR-072.
+    /// path — the path-lock rule.
     path: Option<String>,
 }
 
@@ -89,10 +89,6 @@ impl LibraryItemsParams {
         }
     }
 }
-
-// ---------------------------------------------------------------------------
-// Endpoints
-// ---------------------------------------------------------------------------
 
 /// List all configured libraries.
 ///
@@ -301,7 +297,7 @@ pub async fn get_tv_library_shows(
     )))
 }
 
-/// Create a library (admin only, MAR-101).
+/// Create a library (admin only).
 #[utoipa::path(
     post,
     path = "/api/v1/libraries",
@@ -330,7 +326,7 @@ pub async fn create_library(
     ))
 }
 
-/// Update a library's name, type and/or path (admin only, MAR-101).
+/// Update a library's name, type and/or path (admin only).
 #[utoipa::path(
     put,
     path = "/api/v1/libraries/{id}",
@@ -341,7 +337,7 @@ pub async fn create_library(
         (status = 401, description = "Unauthorized", body = ErrorBody),
         (status = 403, description = "Forbidden — admin role required", body = ErrorBody),
         (status = 404, description = "Library not found", body = ErrorBody),
-        (status = 409, description = "Path change rejected — path is locked once the library has items (MAR-072)", body = ErrorBody),
+        (status = 409, description = "Path change rejected — path is locked once the library has items", body = ErrorBody),
         (status = 422, description = "Invalid type or path", body = ErrorBody),
         (status = 500, description = "Internal server error", body = ErrorBody),
     )
@@ -367,7 +363,7 @@ pub async fn update_library(
     )))
 }
 
-/// Delete a library and all of its metadata pointers (admin only, MAR-101).
+/// Delete a library and all of its metadata pointers (admin only).
 ///
 /// Media files on disk are never touched. Refused (409) while a scan is
 /// running for the library — cancel the scan first. See `LibraryService::delete`.
@@ -402,7 +398,7 @@ pub async fn delete_library(
 }
 
 /// Probe common media folders on the server for the setup wizard / library
-/// form "Detect folders" helper (admin only, MAR-101).
+/// form "Detect folders" helper (admin only).
 #[utoipa::path(
     get,
     path = "/api/v1/libraries/detect-folders",
@@ -427,10 +423,6 @@ pub async fn detect_folders(
             .collect(),
     ))
 }
-
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
 
 #[cfg(test)]
 mod tests {
@@ -646,7 +638,6 @@ mod tests {
 
         let lib = seed_library(&db.handle, "Movies", LibraryType::Movie).await;
 
-        // Insert 3 items with metadata.
         for i in 0..3 {
             let item = seed_item(
                 &db.handle,
@@ -708,7 +699,6 @@ mod tests {
 
         let lib = seed_library(&db.handle, "Music", LibraryType::Music).await;
 
-        // Insert 5 items.
         for i in 0..5 {
             let item = seed_item(
                 &db.handle,
@@ -733,7 +723,6 @@ mod tests {
             .expect("create session");
         let app = router().with_state(state);
 
-        // Get page 2 (offset=3, limit=2).
         let res = app
             .oneshot(
                 Request::builder()
@@ -1039,8 +1028,6 @@ mod tests {
         assert_eq!(offset, 0);
         assert_eq!(limit, DEFAULT_PAGE_LIMIT);
     }
-
-    // ── Library CRUD + folder detection (MAR-101) ──────────────────────────────
 
     fn json_body(value: serde_json::Value) -> Body {
         Body::from(value.to_string())

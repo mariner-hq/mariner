@@ -1,4 +1,4 @@
-//! Server-sent events endpoint (MAR-048).
+//! Server-sent events endpoint.
 //!
 //! `GET /api/v1/events` streams every published domain event to connected
 //! clients via a shared `tokio::sync::broadcast` channel. The [`SseSubscriber`]
@@ -19,7 +19,7 @@ pub fn router() -> Router<crate::AppState> {
     Router::new().route("/api/v1/events", axum::routing::get(events))
 }
 
-/// Stream every domain event as a server-sent event (MAR-048).
+/// Stream every domain event as a server-sent event.
 ///
 /// Each SSE message carries the event name in the `event:` field and the
 /// serialized event (including its `event` field) in `data:`. A client that
@@ -79,8 +79,6 @@ fn event_name_from_json(json: &str) -> String {
         .and_then(|v| v.get("event").and_then(|e| e.as_str()).map(str::to_owned))
         .unwrap_or_else(|| "message".to_owned())
 }
-
-// ── Tests ──────────────────────────────────────────────────────────────────
 
 #[cfg(test)]
 mod tests {

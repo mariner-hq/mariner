@@ -1,4 +1,4 @@
-//! SSE fan-out subscriber (MAR-048).
+//! SSE fan-out subscriber.
 //!
 //! Receives every published event, serializes it, and pushes the JSON string
 //! onto a `tokio::sync::broadcast` channel. The `GET /api/v1/events` endpoint

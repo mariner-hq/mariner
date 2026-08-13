@@ -1,4 +1,4 @@
-//! Scan orchestration (MAR-101) — runs the full pipeline for one library.
+//! Scan orchestration — runs the full pipeline for one library.
 //!
 //! The [`ScannerService`] owns the single-library filesystem walk. After the
 //! walk, items are enqueued into independent background worker pools for
@@ -31,7 +31,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use thiserror::Error;
 
-/// Errors from scan orchestration (MAR-101).
+/// Errors from scan orchestration.
 #[derive(Error, Debug)]
 pub enum ScanOrchestratorError {
     /// A scan pipeline is already running for this library.
@@ -41,7 +41,7 @@ pub enum ScanOrchestratorError {
     #[error("no scan is running for this library")]
     NotScanning,
     /// The library has no root path set (pre-1.0 row without a path).
-    #[error("library path is not set — add a path before scanning (MAR-101)")]
+    #[error("library path is not set — add a path before scanning")]
     PathUnset,
     /// A repository/domain-model error.
     #[error(transparent)]
@@ -102,7 +102,7 @@ impl ScanRegistry {
     }
 }
 
-/// Summary of a config-path import (MAR-101).
+/// Summary of a config-path import.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ConfigImportReport {
     /// Libraries created at first boot (and scanned once).
@@ -111,7 +111,7 @@ pub struct ConfigImportReport {
     pub skipped: usize,
 }
 
-/// Scan pipeline orchestration (ADR-027: one capability).
+/// Scan pipeline orchestration.
 #[derive(Clone)]
 pub struct ScanOrchestratorService {
     pool: SqlitePool,
@@ -188,7 +188,7 @@ impl ScanOrchestratorService {
         tokio::spawn(async move {
             // catch_unwind: a panic in run_pipeline must still clean up the
             // registry entry, or the library would be stuck as "scanning"
-            // until the next server restart (ADR-016).
+            // until the next server restart.
             let outcome = std::panic::AssertUnwindSafe(this.run_pipeline(library_id, cancel))
                 .catch_unwind()
                 .await;
@@ -450,9 +450,8 @@ impl ScanOrchestratorService {
     }
 
     /// Register config-declared root paths as libraries at first boot and scan
-    /// each newly-created library once (MAR-101 — closes the `config.libraries`
-    /// hole). Existing rows (matched by path) are skipped, so a second boot
-    /// does not re-scan or duplicate anything.
+    /// each newly-created library once. Existing rows (matched by path) are
+    /// skipped, so a second boot does not re-scan or duplicate anything.
     pub async fn import_config_paths(
         &self,
         paths: &[std::path::PathBuf],

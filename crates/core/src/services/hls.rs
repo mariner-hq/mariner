@@ -1,11 +1,11 @@
-//! HLS service — adaptive bitrate session orchestration (MAR-031).
+//! HLS service — adaptive bitrate session orchestration.
 //!
-//! One business capability (ADR-027): orchestrate HLS transcoding sessions —
-//! create session directories, spawn per-session ffmpeg processes with the
-//! fixed rendition ladder, and manage session lifecycle (cleanup).
+//! One business capability: orchestrate HLS transcoding sessions — create
+//! session directories, spawn per-session ffmpeg processes with the fixed
+//! rendition ladder, and manage session lifecycle (cleanup).
 //!
-//! Reuses MAR-028/MAR-029's encoder mappings for video/audio codec selection
-//! and NVENC hardware-acceleration fallback.
+//! Reuses the shared encoder mappings for video/audio codec selection and
+//! NVENC hardware-acceleration fallback.
 
 use crate::domain::ItemId;
 use crate::hls::{self, HlsError, RenditionTier};
@@ -44,7 +44,7 @@ pub enum HlsServiceError {
     #[error(transparent)]
     Hls(#[from] HlsError),
 
-    /// The media item does not exist (or is restricted — MAR-034).
+    /// The media item does not exist (or is restricted).
     #[error("media item not found: {0}")]
     ItemNotFound(String),
 
@@ -73,7 +73,7 @@ pub enum HlsServiceError {
 /// `TranscodeService`).
 const MAX_CONCURRENT_HLS: usize = 1;
 
-/// HLS adaptive-bitrate streaming capability (ADR-027).
+/// HLS adaptive-bitrate streaming capability.
 ///
 /// Owns the cache directory, TTL policy, and NVENC availability flag.
 /// Session directories are created under `cache_dir` with UUID names.
@@ -121,9 +121,9 @@ impl HlsService {
     ///
     /// Returns [`HlsSessionInfo`] immediately — ffmpeg runs in the background.
     /// The caller should NOT await the handle; it is stored in-memory for
-    /// cleanup/lifecycle management. A `restriction` (MAR-034) rejects
-    /// restricted items (defense in depth — the streaming handler already
-    /// checks via `resolve_metadata`).
+    /// cleanup/lifecycle management. A `restriction` rejects restricted items
+    /// (defense in depth — the streaming handler already checks via
+    /// `resolve_metadata`).
     pub async fn start_session(
         &self,
         pool: &sqlx::SqlitePool,
@@ -138,7 +138,6 @@ impl HlsService {
                 other => HlsServiceError::Database(other.to_string()),
             })?;
 
-        // Fetch technical info for resolution and codec data.
         let tech_info = technical_info::find_optional_by_media_item_id(pool, item_id)
             .await
             .map_err(|e| HlsServiceError::Database(e.to_string()))?;
@@ -169,14 +168,12 @@ impl HlsService {
         let audio_enc = audio_encoder_for("aac")
             .ok_or_else(|| HlsServiceError::UnsupportedEncoder("aac".into()))?;
 
-        // Gate concurrency.
         let _permit = self
             .semaphore
             .acquire()
             .await
             .map_err(|_| HlsError::SpawnError("HLS semaphore closed".into()))?;
 
-        // Create session directory.
         let session_dir = hls::create_session_dir(&self.cache_dir).await?;
         let session_id = session_dir
             .file_name()
@@ -187,7 +184,6 @@ impl HlsService {
         // Clone for the background task before the string is consumed by the return value.
         let bg_session_id = session_id.clone();
 
-        // Spawn ffmpeg HLS transcode.
         let handle =
             hls::start_hls_transcode(file_path, &session_dir, &tiers, video_enc, audio_enc).await?;
 
@@ -201,7 +197,6 @@ impl HlsService {
             );
         }
 
-        // Spawn a background task to wait for ffmpeg to finish and log the result.
         tokio::spawn(async move {
             match handle.wait().await {
                 Ok(status) if status.success() => {

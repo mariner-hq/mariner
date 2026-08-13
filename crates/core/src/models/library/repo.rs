@@ -5,10 +5,6 @@ use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand};
 use sqlx::SqlitePool;
 use tokio::sync::oneshot;
 
-// ---------------------------------------------------------------------------
-// Library repository functions
-// ---------------------------------------------------------------------------
-
 /// Return the current Unix time in seconds, or a `DatabaseError` if the system
 /// clock is before the Unix epoch (practically impossible on modern hardware).
 fn now_or_err() -> Result<i64, ModelError> {
@@ -110,8 +106,8 @@ pub async fn find_by_name(pool: &SqlitePool, name: &str) -> Result<Library, Mode
 /// Find a library by its root path.
 ///
 /// Returns `Ok(None)` when no library has the given path — used by the
-/// startup config import (MAR-101) to avoid creating duplicate rows across
-/// boots, where absence is a normal case, not an error.
+/// startup config import to avoid creating duplicate rows across boots,
+/// where absence is a normal case, not an error.
 pub async fn find_by_path(pool: &SqlitePool, path: &str) -> Result<Option<Library>, ModelError> {
     sqlx::query_as::<_, Library>(
         "SELECT id, name, type, path, trickplay_enabled, last_scan_at, scan_status, created_at, updated_at \
@@ -198,10 +194,10 @@ pub async fn update(
     find_by_id(pool, params.id.clone()).await
 }
 
-/// Set the live scan status (`idle`/`scanning`) for a library (MAR-101).
+/// Set the live scan status (`idle`/`scanning`) for a library.
 ///
 /// Written by the scan orchestrator at pipeline start/end so the status
-/// survives SSE reconnects (the SSE stream is live-only, MAR-048).
+/// survives SSE reconnects (the SSE stream is live-only).
 pub async fn set_scan_status(
     write_actor: &WriteActorHandle,
     id: LibraryId,
@@ -244,7 +240,7 @@ pub async fn record_scan_completed(
 }
 
 /// Delete a library and every database row that references it or its media
-/// items, in FK order, inside one transaction (MAR-101).
+/// items, in FK order, inside one transaction.
 ///
 /// Order matters — most item-scoped FKs are `ON DELETE RESTRICT`, with the
 /// documented CASCADE exceptions handling the rest:

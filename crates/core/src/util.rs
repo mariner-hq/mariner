@@ -9,7 +9,7 @@ use crate::models::ModelError;
 ///
 /// Returns `ModelError::DatabaseError` if the system clock is before the Unix
 /// epoch. On any modern system this is effectively infallible, but we return a
-/// `Result` so callers in `core` don't need `.unwrap()` / `.expect()` (ADR-006).
+/// `Result` so callers in `core` don't need `.unwrap()` / `.expect()`.
 pub fn now_secs() -> Result<i64, ModelError> {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

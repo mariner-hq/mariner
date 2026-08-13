@@ -59,10 +59,6 @@ fn sample_result() -> TrickplaySpriteResult {
     }
 }
 
-// -------------------------------------------------------------------
-// Store / read
-// -------------------------------------------------------------------
-
 #[tokio::test]
 async fn store_and_find_trickplay_data() {
     let db = test_support::test_db().await;
@@ -171,10 +167,7 @@ async fn store_preserves_source_mtime() {
     assert_eq!(stored.source_mtime, mtime);
 }
 
-// -------------------------------------------------------------------
-// CASCADE (deliberate exception to ADR-011's RESTRICT-everywhere default)
-// -------------------------------------------------------------------
-
+// CASCADE: a deliberate exception to the RESTRICT-everywhere default.
 #[tokio::test]
 async fn deleting_media_item_cascades_trickplay_data() {
     let db = test_support::test_db().await;

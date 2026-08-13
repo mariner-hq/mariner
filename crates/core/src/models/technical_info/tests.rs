@@ -81,11 +81,6 @@ fn movie_probe() -> ProbedTechnicalInfo {
     }
 }
 
-/// A realistic probe result: video + two audio tracks + one subtitle track.
-// -------------------------------------------------------------------
-// Store / read
-// -------------------------------------------------------------------
-
 #[tokio::test]
 async fn store_probe_result_populates_all_three_tables() {
     let db = test_db().await;
@@ -97,7 +92,6 @@ async fn store_probe_result_populates_all_three_tables() {
         .await
         .expect("store probe result");
 
-    // Summary row.
     let stored = find_optional_by_media_item_id(&pool, item_id.clone())
         .await
         .expect("find summary")
@@ -126,7 +120,6 @@ async fn store_probe_result_populates_all_three_tables() {
     assert_eq!(audio[1].language.as_deref(), Some("fre"));
     assert_eq!(audio[1].channels, Some(6));
 
-    // Subtitle track stored.
     let subs = find_subtitle_tracks_by_media_item_id(&pool, item_id)
         .await
         .expect("find subtitle tracks");
@@ -302,10 +295,7 @@ async fn empty_probe_stores_summary_with_no_tracks() {
     );
 }
 
-// -------------------------------------------------------------------
-// CASCADE (deliberate exception to ADR-011's RESTRICT-everywhere default)
-// -------------------------------------------------------------------
-
+// CASCADE: a deliberate exception to the RESTRICT-everywhere default.
 #[tokio::test]
 async fn deleting_media_item_cascades_technical_info_and_tracks() {
     let db = test_db().await;
@@ -343,10 +333,6 @@ async fn deleting_media_item_cascades_technical_info_and_tracks() {
         "subtitle tracks must be cascade-deleted"
     );
 }
-
-// -------------------------------------------------------------------
-// End-to-end: probe (mocked ffprobe) → store → read back
-// -------------------------------------------------------------------
 
 #[tokio::test]
 async fn probe_and_store_end_to_end_with_mocked_ffprobe() {

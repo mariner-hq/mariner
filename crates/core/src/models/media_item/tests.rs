@@ -8,10 +8,6 @@ use crate::parental::ContentRestriction;
 use crate::test_support;
 use crate::write_actor::WriteActorHandle;
 
-// ------------------------------------------------------------------
-// insert
-// ------------------------------------------------------------------
-
 #[tokio::test]
 async fn insert_media_item_linked_to_library() {
     let db = test_support::test_db().await;
@@ -124,7 +120,6 @@ async fn same_path_different_libraries_dont_conflict() {
 
     let lib_b = test_support::seed_library(&db.handle, "4K Movies", LibraryType::Movie, "").await;
 
-    // Same file path in both libraries.
     let item_a = insert(
         &db.handle,
         &NewMediaItem::builder()
@@ -187,10 +182,6 @@ async fn same_path_different_libraries_dont_conflict() {
     assert_eq!(items_b[0].id, item_b.id);
 }
 
-// ------------------------------------------------------------------
-// find_by_id
-// ------------------------------------------------------------------
-
 #[tokio::test]
 async fn find_by_id_sad_not_found() {
     let pool = test_support::test_pool().await;
@@ -204,10 +195,6 @@ async fn find_by_id_sad_not_found() {
         "expected MediaItemNotFound, got: {err}"
     );
 }
-
-// ------------------------------------------------------------------
-// find_library_id (MAR-036 — single-column lookup for share scope checks)
-// ------------------------------------------------------------------
 
 #[tokio::test]
 async fn find_library_id_returns_items_library() {
@@ -249,10 +236,6 @@ async fn find_library_id_missing_item_is_not_found() {
         "expected MediaItemNotFound, got: {err}"
     );
 }
-
-// ------------------------------------------------------------------
-// find_by_path_and_library
-// ------------------------------------------------------------------
 
 #[tokio::test]
 async fn find_by_path_and_library_happy() {
@@ -303,10 +286,6 @@ async fn find_by_path_and_library_sad_not_found() {
     );
 }
 
-// ------------------------------------------------------------------
-// find_by_library_id
-// ------------------------------------------------------------------
-
 #[tokio::test]
 async fn find_by_library_id_happy() {
     let db = test_support::test_db().await;
@@ -314,7 +293,6 @@ async fn find_by_library_id_happy() {
 
     let lib = test_support::seed_library(&db.handle, "Music", LibraryType::Music, "").await;
 
-    // Insert two items.
     insert(
         &db.handle,
         &NewMediaItem::builder()
@@ -375,10 +353,6 @@ async fn find_by_library_id_sad_empty() {
 
     assert!(items.is_empty());
 }
-
-// ------------------------------------------------------------------
-// update
-// ------------------------------------------------------------------
 
 #[tokio::test]
 async fn update_happy() {
@@ -452,10 +426,6 @@ async fn update_sad_not_found() {
     );
 }
 
-// ------------------------------------------------------------------
-// delete
-// ------------------------------------------------------------------
-
 #[tokio::test]
 async fn delete_happy() {
     let db = test_support::test_db().await;
@@ -486,7 +456,6 @@ async fn delete_happy() {
         .await
         .expect("delete should succeed");
 
-    // Verify it's gone.
     let err = find_by_id(&db.pool, item.id)
         .await
         .expect_err("item should be gone");
@@ -506,10 +475,6 @@ async fn delete_sad_nonexistent() {
         .await
         .expect("delete of nonexistent id should return Ok");
 }
-
-// ------------------------------------------------------------------
-// search_by_title / count_search_by_title
-// ------------------------------------------------------------------
 
 #[tokio::test]
 async fn search_by_title_finds_substring_match() {
@@ -559,7 +524,6 @@ async fn search_by_title_finds_substring_match() {
     .await
     .expect("insert metadata");
 
-    // Substring match
     let results = search_by_title(
         &db.pool,
         &SearchByTitle {
@@ -575,7 +539,6 @@ async fn search_by_title_finds_substring_match() {
     assert_eq!(results.len(), 1);
     assert_eq!(results[0].id, item.id);
 
-    // No match
     let empty = search_by_title(
         &db.pool,
         &SearchByTitle {
@@ -596,11 +559,9 @@ async fn search_by_title_respects_type_filter() {
     let db = test_support::test_db().await;
     let t = test_support::now_secs();
 
-    // Movie library
     let movie_lib =
         test_support::seed_library(&db.handle, "Filter Movies", LibraryType::Movie, "").await;
 
-    // TV library
     let tv_lib = test_support::seed_library(&db.handle, "Filter TV", LibraryType::Tv, "").await;
 
     let movie_item = insert(
@@ -685,7 +646,6 @@ async fn search_by_title_respects_type_filter() {
     .await
     .expect("insert tv metadata");
 
-    // Without filter: both
     let all = search_by_title(
         &db.pool,
         &SearchByTitle {
@@ -700,7 +660,6 @@ async fn search_by_title_respects_type_filter() {
     .expect("search all");
     assert_eq!(all.len(), 2);
 
-    // With movie filter
     let movies = search_by_title(
         &db.pool,
         &SearchByTitle {
@@ -716,7 +675,6 @@ async fn search_by_title_respects_type_filter() {
     assert_eq!(movies.len(), 1);
     assert_eq!(movies[0].id, movie_item.id);
 
-    // With tv filter
     let tv = search_by_title(
         &db.pool,
         &SearchByTitle {
@@ -741,7 +699,6 @@ async fn search_by_title_respects_pagination() {
     let lib =
         test_support::seed_library(&db.handle, "Paginate Movies", LibraryType::Movie, "").await;
 
-    // Insert 3 items all with titles containing "Page"
     for (i, title) in ["Page One", "Page Two", "Page Three"].iter().enumerate() {
         let item = insert(
             &db.handle,
@@ -785,7 +742,6 @@ async fn search_by_title_respects_pagination() {
         .expect("insert metadata");
     }
 
-    // First page: limit=2
     let page1 = search_by_title(
         &db.pool,
         &SearchByTitle {
@@ -800,7 +756,6 @@ async fn search_by_title_respects_pagination() {
     .expect("search page1");
     assert_eq!(page1.len(), 2);
 
-    // Second page: offset=2, limit=2
     let page2 = search_by_title(
         &db.pool,
         &SearchByTitle {
@@ -823,7 +778,6 @@ async fn count_search_by_title_returns_correct_total() {
 
     let lib = test_support::seed_library(&db.handle, "Count Movies", LibraryType::Movie, "").await;
 
-    // Insert 2 items
     for (i, title) in ["Count One", "Count Two"].iter().enumerate() {
         let item = insert(
             &db.handle,
@@ -877,10 +831,6 @@ async fn count_search_by_title_returns_correct_total() {
         .expect("count no match");
     assert_eq!(count_no_match, 0);
 }
-
-// ------------------------------------------------------------------
-// Parental-controls filter (MAR-034)
-// ------------------------------------------------------------------
 
 /// Seed an item with the given content rating (None = no rating data) into
 /// the library, with metadata title equal to the path stem.
@@ -1223,10 +1173,6 @@ async fn restriction_filter_applies_to_show_and_season_items() {
     assert_eq!(season_items.len(), 1);
 }
 
-// ------------------------------------------------------------------
-// TV episode linking (MAR-017)
-// ------------------------------------------------------------------
-
 /// Pre-seeded TV hierarchy -- holds a library, show, and season ready for use.
 struct TvTestContext {
     library_id: LibraryId,
@@ -1303,7 +1249,6 @@ async fn link_to_season_sets_season_id_and_episode_number() {
     assert!(item.season_id.is_none());
     assert!(item.episode_number.is_none());
 
-    // Link to the season.
     let linked = test_support::link_item_to_season(
         &db.handle,
         &db.pool,
@@ -1352,7 +1297,6 @@ async fn duplicate_season_episode_is_rejected() {
     let db = test_support::test_db().await;
     let ctx = seed_tv_hierarchy(&db.pool, &db.handle).await;
 
-    // Insert two episode files.
     let episode_a = insert(
         &db.handle,
         &NewMediaItem::builder()
@@ -1451,14 +1395,12 @@ async fn movie_round_trips_with_null_season_id() {
         "movie should have no episode_number"
     );
 
-    // Round-trip through find_by_id.
     let found = find_by_id(&db.pool, item.id.clone())
         .await
         .expect("find_by_id");
     assert!(found.season_id.is_none());
     assert!(found.episode_number.is_none());
 
-    // Round-trip through find_with_library_by_id.
     let joined = find_with_library_by_id(&db.pool, item.id)
         .await
         .expect("find_with_library_by_id");
@@ -1525,7 +1467,6 @@ async fn find_by_show_id_returns_episodes_across_seasons() {
     let db = test_support::test_db().await;
     let ctx = seed_tv_hierarchy(&db.pool, &db.handle).await;
 
-    // Create a second season under the same show.
     let season2 = test_support::insert_tv_season(
         &db.handle,
         &NewTvSeason {
@@ -1539,7 +1480,6 @@ async fn find_by_show_id_returns_episodes_across_seasons() {
     .await
     .expect("insert season 2");
 
-    // Link episode 5 to season 1.
     let _e_s1e5 = insert(
         &db.handle,
         &NewMediaItem::builder()
@@ -1559,7 +1499,6 @@ async fn find_by_show_id_returns_episodes_across_seasons() {
     .await
     .expect("insert s01e05");
 
-    // Link episode 1 to season 2.
     let _e_s2e1 = insert(
         &db.handle,
         &NewMediaItem::builder()
@@ -1590,10 +1529,6 @@ async fn find_by_show_id_returns_episodes_across_seasons() {
     assert_eq!(episodes[1].season_id, Some(season2.id));
     assert_eq!(episodes[1].episode_number, Some(1));
 }
-
-// ------------------------------------------------------------------
-// find_next_after_episode — MAR-025 "next up"
-// ------------------------------------------------------------------
 
 /// Helper: insert an episode linked directly to a season (episode_number
 /// set at insert time, like the enrichment pipeline leaves them).
@@ -1635,7 +1570,6 @@ async fn find_next_after_episode_returns_next_episode_in_same_season() {
     let db = test_support::test_db().await;
     let ctx = seed_tv_hierarchy(&db.pool, &db.handle).await;
 
-    // s01e01 and s01e02 in season 1.
     insert_episode(
         &db.handle,
         ctx.library_id.clone(),
@@ -1676,7 +1610,6 @@ async fn find_next_after_episode_falls_back_to_next_season() {
     let db = test_support::test_db().await;
     let ctx = seed_tv_hierarchy(&db.pool, &db.handle).await;
 
-    // Season 2 under the same show.
     let season2 = test_support::insert_tv_season(
         &db.handle,
         &NewTvSeason {
@@ -1802,8 +1735,6 @@ async fn find_next_after_episode_ignores_other_shows() {
     assert!(next.is_none(), "other shows' episodes must not be returned");
 }
 
-// ── MAR-018: album / track_number ──────────────────────────────────
-
 #[tokio::test]
 async fn link_to_album_nonexistent_album_returns_album_not_found() {
     let db = test_support::test_db().await;
@@ -1833,7 +1764,6 @@ async fn insert_media_item_with_album_id_and_track_number_round_trips() {
     let db = test_support::test_db().await;
     let t = test_support::now_secs();
 
-    // Seed an artist and album.
     let artist = test_support::insert_artist(
         &db.handle,
         &crate::models::NewArtist::builder()
@@ -1863,7 +1793,6 @@ async fn insert_media_item_with_album_id_and_track_number_round_trips() {
     .await
     .expect("insert album");
 
-    // Seed a music library.
     let lib = test_support::seed_library(&db.handle, "Music", LibraryType::Music, "").await;
 
     let item = insert(
@@ -1888,7 +1817,6 @@ async fn insert_media_item_with_album_id_and_track_number_round_trips() {
     assert_eq!(item.album_id, Some(album.id.clone()));
     assert_eq!(item.track_number, Some(1));
 
-    // Round-trip through find_by_id.
     let found = find_by_id(&db.pool, item.id).await.expect("find_by_id");
     assert_eq!(found.album_id, Some(album.id));
     assert_eq!(found.track_number, Some(1));
@@ -1918,10 +1846,6 @@ async fn insert_media_item_with_album_id_and_track_number_round_trips() {
     assert_eq!(movie_item.album_id, None);
     assert_eq!(movie_item.track_number, None);
 }
-
-// ------------------------------------------------------------------
-// NewMediaItem::builder (ADR-026)
-// ------------------------------------------------------------------
 
 #[test]
 fn new_media_item_builder_builds_valid_item() {

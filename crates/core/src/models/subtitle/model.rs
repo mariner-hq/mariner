@@ -1,10 +1,10 @@
-//! Subtitle track data model (MAR-030).
+//! Subtitle track data model.
 //!
 //! One row per discoverable subtitle track for a media item: embedded
 //! streams (probed from the container via ffprobe) and co-located sidecar
 //! files (.srt/.ass/.vtt). Rows are written by the discovery step of
 //! `SubtitleService` on the first `GET /items/{id}/subtitles` request —
-//! never during scanning or enrichment (see the MAR-030 design decision).
+//! never during scanning or enrichment.
 
 use crate::domain::{ItemId, SubtitleId};
 use crate::models::error::ModelError;
@@ -27,7 +27,7 @@ impl<'r> sqlx::Decode<'r, sqlx::Sqlite> for SubtitleSource {
     }
 }
 
-/// Where a subtitle track comes from (MAR-030).
+/// Where a subtitle track comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SubtitleSource {
     /// A subtitle stream embedded in the media container.
@@ -58,7 +58,7 @@ impl FromStr for SubtitleSource {
     }
 }
 
-/// One discoverable subtitle track for a media item (MAR-030).
+/// One discoverable subtitle track for a media item.
 #[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
 pub struct Subtitle {
     pub id: SubtitleId,

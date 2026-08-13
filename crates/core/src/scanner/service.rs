@@ -1,15 +1,14 @@
 //! Filesystem scanner engine — walks library root paths and populates `media_items`.
 //!
-//! MAR-004: First-scan-only insert of new files.
-//! MAR-005: Incremental rescans — change detection, missing-file marking,
-//!          reappearance detection. All additive on top of MAR-004.
+//! First scan inserts new files; subsequent rescans add change detection,
+//! missing-file marking, and reappearance detection on top of that.
 //!
 //! # Async safety
 //!
 //! All filesystem I/O in the scanner uses `tokio::fs` (async) throughout —
 //! `tokio::fs::read_dir`, `tokio::fs::symlink_metadata`, `tokio::fs::canonicalize`.
-//! The scanner is ADR-016 compliant and safe to call from HTTP request handlers
-//! (trigger-scan, scheduled rescan).
+//! The scanner is safe to call from HTTP request handlers (trigger-scan,
+//! scheduled rescan).
 //!
 //! The `mariner-bench` binary also calls `scan_library` from a `tokio::main`
 //! context; the async I/O there is purely sequential (single bench thread) and
@@ -125,11 +124,11 @@ async fn preload_scan_data(
 // ---------------------------------------------------------------------------
 
 /// The scanner engine — owns the database pool and drives the two-phase
-/// filesystem scan. Represents exactly one business capability (ADR-027).
+/// filesystem scan. Represents exactly one business capability.
 ///
-/// Also owns an [`EventBus`] (ADR-025): a successful scan publishes
-/// [`LibraryScanned`] so unrelated concerns (search index, cache refresh,
-/// notifications) can react without the scanner knowing about them.
+/// Also owns an [`EventBus`]: a successful scan publishes [`LibraryScanned`]
+/// so unrelated concerns (search index, cache refresh, notifications) can
+/// react without the scanner knowing about them.
 #[derive(Clone)]
 pub struct ScannerService {
     pool: SqlitePool,
@@ -226,7 +225,7 @@ impl ScannerService {
     }
 
     /// Scan a library's root path, invoking `on_progress` periodically during
-    /// the filesystem walk with the cumulative file count (MAR-101).
+    /// the filesystem walk with the cumulative file count.
     ///
     /// The callback is invoked at most every 100 files and never for skipped
     /// files (non-matching extension, hidden, symlink loops), so the cost is
@@ -240,12 +239,12 @@ impl ScannerService {
     /// within a single transaction — eliminating the per-row fsync overhead
     /// that previously dominated first-scan time.
     ///
-    /// MAR-005 behaviour:
+    /// Incremental-rescan behaviour:
     /// - Files already known with unchanged size/mtime are skipped (counted).
     /// - Files whose size or mtime changed are updated in place (`files_updated`).
     ///   Their `media_metadata` rows are **not** touched.
     /// - Previously-known files not found on disk get `missing_since` set
-    ///   (`files_marked_missing`). They are **not** deleted (ADR-011).
+    ///   (`files_marked_missing`). They are **not** deleted.
     /// - Files previously marked missing that reappear have `missing_since`
     ///   cleared (`files_reappeared`).
     ///
@@ -295,7 +294,7 @@ impl ScannerService {
         let mut scanned_files: Vec<walker::ScannedFile> = Vec::with_capacity(estimated_capacity);
         let mut seen: HashSet<String> = HashSet::with_capacity(estimated_capacity);
 
-        // Walk progress (MAR-101): throttle to one callback per 100 files.
+        // Walk progress: throttle to one callback per 100 files.
         let mut files_found = 0u64;
         let progress_library_id = library.id.clone();
 
@@ -418,7 +417,7 @@ impl ScannerService {
             .map_err(|e| ScanError::DatabaseError(e.to_string()))?;
         report.files_marked_missing = missing_ids.len();
 
-        // Publish the completion fact (ADR-025) — the scan already happened.
+        // Publish the completion fact — the scan already happened.
         // Subscribers (search index, cache refresh, notifications) react
         // without the scanner knowing them.
         self.events
@@ -476,7 +475,7 @@ mod tests {
     }
 
     // ------------------------------------------------------------------
-    // Domain events (ADR-025)
+    // Domain events
     // ------------------------------------------------------------------
 
     /// Test subscriber that captures every `LibraryScanned` event it receives.
@@ -638,7 +637,7 @@ mod tests {
     }
 
     // ------------------------------------------------------------------
-    // Idempotent second scan — MAR-005 change detection
+    // Idempotent second scan — change detection
     // ------------------------------------------------------------------
 
     #[tokio::test]

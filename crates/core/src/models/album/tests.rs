@@ -165,7 +165,6 @@ async fn delete_album_with_linked_media_items_fails() {
     let t = now();
     let artist_id = seed_artist(&db.handle).await;
 
-    // Seed a library for the media item.
     let lib = test_support::seed_library(&db.handle, "Music", LibraryType::Music, "").await;
 
     let album = test_support::insert_album(
@@ -183,7 +182,6 @@ async fn delete_album_with_linked_media_items_fails() {
     .await
     .expect("insert album");
 
-    // Link a media item to the album.
     let _item = crate::models::media_item::insert(
         &db.handle,
         &crate::models::NewMediaItem::builder()
@@ -203,7 +201,7 @@ async fn delete_album_with_linked_media_items_fails() {
     .await
     .expect("insert media item");
 
-    // Attempt to delete the album — should fail with FK constraint.
+    // The delete should fail on the foreign-key constraint.
     let err = delete(&db.handle, album.id.clone())
         .await
         .expect_err("delete should fail");
@@ -214,7 +212,6 @@ async fn delete_album_with_linked_media_items_fails() {
         "expected foreign key constraint error, got: {err}"
     );
 
-    // The album should still exist.
     let found = find_by_id(&pool, album.id)
         .await
         .expect("album still exists");

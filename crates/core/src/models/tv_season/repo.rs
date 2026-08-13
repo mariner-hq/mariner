@@ -4,10 +4,6 @@ use crate::models::error::ModelError;
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle};
 use sqlx::SqlitePool;
 
-// ---------------------------------------------------------------------------
-// TvSeason repository functions
-// ---------------------------------------------------------------------------
-
 /// Find a TV season by its id.
 pub async fn find_by_id(
     executor: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,

@@ -1,4 +1,4 @@
-//! Session repository — typed database access for the sessions table (MAR-032).
+//! Session repository — typed database access for the sessions table.
 
 use super::model::{NewSession, Session};
 use crate::domain::UserId;
@@ -8,7 +8,7 @@ use sqlx::SqlitePool;
 use tokio::sync::oneshot;
 
 /// Insert a new session. The token must be unique (PRIMARY KEY in the table).
-/// New sessions never carry a PIN override (MAR-034) — the column defaults
+/// New sessions never carry a PIN override — the column defaults
 /// to NULL and is only set by [`activate_pin_override`].
 pub async fn insert(
     write_actor: &WriteActorHandle,
@@ -55,7 +55,7 @@ pub async fn find_by_token(pool: &SqlitePool, token: &str) -> Result<Option<Sess
     .map(|opt| opt.map(|r| r.into()))
 }
 
-/// Activate the session-scoped PIN override (MAR-034): `pin_override_expires_at`
+/// Activate the session-scoped PIN override: `pin_override_expires_at`
 /// is set to the session's own `expires_at`, so the override lasts for the
 /// remainder of the session and dies with it.
 ///
@@ -140,10 +140,6 @@ pub async fn delete_by_user(
         .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
         .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
-
-// ---------------------------------------------------------------------------
-// Internal row type for sqlx::query_as.
-// ---------------------------------------------------------------------------
 
 #[derive(Debug, sqlx::FromRow)]
 struct SessionRow {

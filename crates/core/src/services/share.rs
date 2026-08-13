@@ -1,10 +1,9 @@
-//! Guest sharing service — share token lifecycle and guest scope resolution
-//! (MAR-036).
+//! Guest sharing service — share token lifecycle and guest scope resolution.
 //!
-//! One business capability (ADR-027): issuing, listing, revoking, and
-//! validating time-limited share tokens scoped to exactly one library or one
-//! media item. Token issuance is admin-gated at the API layer; this service
-//! owns the token lifecycle and the scope rules:
+//! One business capability: issuing, listing, revoking, and validating
+//! time-limited share tokens scoped to exactly one library or one media item.
+//! Token issuance is admin-gated at the API layer; this service owns the token
+//! lifecycle and the scope rules:
 //!
 //! - **Scope is exactly one library or one item per token** — a library token
 //!   grants read/stream access to every item in that library; an item token
@@ -152,9 +151,9 @@ impl ShareService {
         Ok(share_token::list_by_creator(&self.pool, created_by).await?)
     }
 
-    /// Revoke a token immediately — independent of its natural expiry
-    /// (MAR-036 design decision). Idempotent for already-revoked tokens;
-    /// `ShareTokenNotFound` when the token does not exist.
+    /// Revoke a token immediately — independent of its natural expiry.
+    /// Idempotent for already-revoked tokens; `ShareTokenNotFound` when the
+    /// token does not exist.
     pub async fn revoke(&self, token: &str) -> Result<(), ServiceError> {
         Ok(share_token::revoke(&self.pool, self.wa(), token).await?)
     }
@@ -201,14 +200,12 @@ impl ShareService {
     /// whose library matches (resolved via a single-column lookup); an item
     /// token covers exactly its own item. Anything else is
     /// `ShareTokenScopeMismatch` (403) — in particular, an item token can
-    /// never be used to browse the containing library (MAR-036 acceptance
-    /// criterion).
+    /// never be used to browse the containing library.
     ///
     /// Callers that need the item row itself (detail, stream) fetch it after
-    /// this check passes — this method exists so those callers don't pay for
-    /// a bare `media_item::find_by_id` just to scope-check (round-2 review
-    /// finding: `get_share_item` was fetching the row twice). Item existence
-    /// is the caller's concern downstream: `browse_service.get_item` and
+    /// this check passes — this method exists so those callers don't pay for a
+    /// bare `media_item::find_by_id` just to scope-check. Item existence is
+    /// the caller's concern downstream: `browse_service.get_item` and
     /// `StreamService::resolve_metadata` both report missing items as 404.
     pub async fn validate_scope_for_item(
         &self,

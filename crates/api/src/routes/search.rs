@@ -2,7 +2,7 @@
 //!
 //! This is **local library search** — finding content already in Mariner's
 //! own scanned/cached data. It is **not** a live query against external
-//! metadata providers (TMDb/TVDb/MusicBrainz). See MAR-015.
+//! metadata providers (TMDb/TVDb/MusicBrainz).
 
 use crate::error::ApiError;
 use crate::middleware::AuthUser;
@@ -81,10 +81,6 @@ pub async fn global_search(
         .await?;
     Ok(Json(PaginatedItemsResponse::from_result(result)))
 }
-
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
 
 #[cfg(test)]
 mod tests {
@@ -341,7 +337,6 @@ mod tests {
     async fn search_filters_by_media_type() {
         let db = test_db().await;
 
-        // Movie
         let movie_lib = seed_movie_library(&db.handle).await;
         seed_item_in_library(
             &db.handle,
@@ -353,7 +348,6 @@ mod tests {
         )
         .await;
 
-        // Show (TV library)
         let t = now_secs();
         let tv_lib =
             mariner_core::test_support::seed_library(&db.handle, "TV Shows", LibraryType::Tv, "")
@@ -413,7 +407,6 @@ mod tests {
             .expect("create session");
         let app = router().with_state(state);
 
-        // Search with movie filter
         let res = app
             .clone()
             .oneshot(
@@ -431,7 +424,6 @@ mod tests {
         assert_eq!(body["total"], 1, "should find only movie results");
         assert_eq!(body["items"][0]["title"], "Inception");
 
-        // Search without type filter returns both
         let res = app
             .clone()
             .oneshot(
@@ -448,7 +440,6 @@ mod tests {
         let body = body_json(res).await;
         assert_eq!(body["total"], 2, "no type filter finds all matches");
 
-        // Search with tv filter
         let res = app
             .oneshot(
                 Request::builder()
@@ -494,7 +485,6 @@ mod tests {
             .expect("create session");
         let app = router().with_state(state);
 
-        // Search with a type that has no matching items
         let res = app
             .oneshot(
                 Request::builder()
@@ -559,7 +549,6 @@ mod tests {
             .expect("create session");
         let app = router().with_state(state);
 
-        // First page: limit=2
         let res = app
             .clone()
             .oneshot(
@@ -579,7 +568,6 @@ mod tests {
         assert_eq!(body["offset"], 0);
         assert_eq!(body["limit"], 2);
 
-        // Second page: offset=2, limit=2
         let res = app
             .oneshot(
                 Request::builder()
@@ -722,12 +710,10 @@ mod tests {
         assert_eq!(body["total"], 1);
         let result = &body["items"][0];
 
-        // Item fields
         assert_eq!(result["id"], item.id.to_string());
         assert_eq!(result["path"], "/movies/inception.mkv");
         assert_eq!(result["size"], 2_000_000_000);
 
-        // Metadata fields
         assert_eq!(result["title"], "Inception");
         assert_eq!(result["year"], 2010);
         assert_eq!(result["runtime"], 148);

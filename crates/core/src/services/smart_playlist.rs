@@ -1,5 +1,4 @@
-//! Smart playlist service — rule-based playlists evaluated at read time
-//! (MAR-026, ADR-022/027).
+//! Smart playlist service — rule-based playlists evaluated at read time.
 //!
 //! One business capability: saved, rule-based queries over the current
 //! library state. The service owns rule validation/normalization (create-time
@@ -23,7 +22,7 @@ use sqlx::types::Json;
 use sqlx::SqlitePool;
 use std::str::FromStr;
 
-/// Smart playlist capability (ADR-027).
+/// Smart playlist capability.
 #[derive(Clone)]
 pub struct SmartPlaylistService {
     pool: SqlitePool,
@@ -51,9 +50,9 @@ impl SmartPlaylistService {
             .expect("write_actor not set — call with_write_actor() before any write")
     }
 
-    /// The single default owner account (MAR-025). Playlists attach to this
-    /// user until MAR-033/034 introduce real accounts; reuses the idempotent
-    /// owner-ensuring helper rather than duplicating owner creation.
+    /// The single default owner account. Playlists attach to this user until
+    /// real accounts land; reuses the idempotent owner-ensuring helper rather
+    /// than duplicating owner creation.
     async fn owner(&self) -> Result<User, ServiceError> {
         PlaybackService::new(self.pool.clone())
             .with_write_actor(self.wa().clone())
@@ -143,7 +142,7 @@ impl SmartPlaylistService {
     /// current DB state, sorted and paginated, with the same batch enrichment
     /// as every other item-returning listing. Never materialized — every
     /// evaluation re-runs the query.
-    /// `restriction` (MAR-034) excludes restricted items at the query layer.
+    /// `restriction` excludes restricted items at the query layer.
     pub async fn evaluate(
         &self,
         id: SmartPlaylistId,
@@ -195,8 +194,8 @@ impl SmartPlaylistService {
 /// Validate rule semantics and normalize for canonical storage.
 ///
 /// Genre and library-type values are lowercased and trimmed (names are stored
-/// lowercase per MAR-024); title values are trimmed (but not lowercased — titles
-/// are stored as-is). Empty multi-values and impossible values are rejected
+/// lowercase); title values are trimmed (but not lowercased — titles are
+/// stored as-is). Empty multi-values and impossible values are rejected
 /// here — before any DB write — so read-time evaluation only ever sees rules
 /// this codebase can turn into SQL. `rules == []` (match-everything) is allowed.
 fn validate_and_normalize(
