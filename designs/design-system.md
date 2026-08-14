@@ -173,10 +173,10 @@ tokens). The system is a navy-neutral M3 scale with **one** accent:
 
 | Token | Value | Role |
 |---|---|---|
-| `bg/base` (`primary-container`) | `#0B1220` | app background / auth backdrop |
-| `bg/surface` | `#131314` | top bar, main background |
-| `bg/surface-container` | `#201F21` | cards, rail, menus |
-| `bg/surface-container-high` | `#2A2A2B` | inputs, raised controls |
+| `bg/base` (`primary-container`) | `#0B1220` | maritime navy — auth backdrop, empty states, guest pages |
+| `bg/surface` | `#131314` | app canvas (`html` background; `body` stays transparent so the ambient poster wash can float above it) |
+| `bg/surface-container` | `#201F21` | cards, inputs / recessed controls, menus |
+| `bg/surface-container-high` | `#2A2A2B` | shell chrome (top bar, rail), raised controls |
 | `accent` (`accent-sea-glass`) | `#14B8A6` | **the one accent** — primary actions, focus, active states, progress |
 | `text/primary` (foam) | `#F8FAFC` | headlines, body |
 | `text/secondary` (muted) | `#94A3B8` | metadata, captions |
@@ -228,9 +228,9 @@ Rules:
 
 ## 6. Surfaces & elevation
 
-- **Layers:** background → rail/topbar (same bg, hairline border) →
-  cards (surface, soft shadow) → modals/popovers (elevated + backdrop
-  blur/dim).
+- **Layers:** canvas → rail/topbar (`surface-container-high`, hairline
+  border) → cards (`surface-container`, soft shadow) → modals/popovers
+  (elevated + backdrop blur/dim).
 - **Cards:** rounded ~8–12px, subtle border + soft shadow; hover lifts
   ~2px and reveals quick actions (play, favorite, menu).
 - **Player overlays:** always translucent with a gradient scrim —
@@ -261,6 +261,11 @@ Rules:
 - **Skeletons, not spinners**, in grids (poster-shaped shimmer).
 - Hover reveals are fast (120–150ms ease-out); page/row transitions
   calm (200–250ms); nothing springs.
+- **Ambient poster wash:** hovering a poster card projects a blurred,
+  ~15%-opacity copy of the art onto the top of the background (300ms
+  opacity crossfade) — the backdrop echoes the artwork's colors instead
+  of competing with it. Decorative only (`aria-hidden`), non-interactive,
+  never on touch-first flows.
 - Player controls **auto-hide** (~2.5s idle) and crossfade — never
   snap.
 - Progress updates (downloads, scans, party sync) animate gently; live
@@ -329,8 +334,9 @@ active/selected → disabled** — plus the five content states:
 
 1. **Shell** — top bar (logo, search, bell, avatar) + left rail; admin
    group lower in the rail; bottom nav on mobile.
-2. **Home** — vertical stack of horizontal rows, continue-watching on
-   top.
+2. **Home** — featured hero grid (two wide cards from the newest
+   content) → wide 16:9 continue-watching row → portrait latest-additions
+   row.
 3. **Library/browse** — header + toolbar + responsive poster grid.
 4. **Detail** — hero backdrop + poster + meta + action bar + cast/rows.
 5. **Player** — full-bleed video, minimal chrome, overlays on demand.

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
+import { FeaturedCard } from "@/components/media/featured-card";
 import { MediaRow } from "@/components/media/media-row";
 import { PresenceStrip } from "@/components/shell/presence-strip";
 import { WelcomeTour } from "@/components/shell/welcome-tour";
@@ -7,10 +8,13 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { LoadingState } from "@/components/ui/loading-state";
 import { Button } from "@/components/ui/button";
 import { usePresence } from "@/hooks/use-activity";
-import { useContinueWatching, useFavorites, useLatestAdditions, useProgressMap } from "@/hooks/use-items";
+import { useContinueWatching, useLatestAdditions, useProgressMap } from "@/hooks/use-items";
 import { useCurrentUser } from "@/hooks/use-auth";
 import { useLibraries } from "@/hooks/use-libraries";
 import { strings } from "@/lib/strings";
+import type { components } from "@/types/api";
+
+type ItemResponse = components["schemas"]["ItemResponse"];
 
 /** Persisted "tour already seen" flag — the tour is first-visit only. */
 const TOUR_DONE_KEY = "mariner.tour.done";
@@ -33,7 +37,6 @@ export function HomePage() {
   const { data: latestAdditions = [], isLoading: additionsLoading, isError: additionsError } = useLatestAdditions();
   const { data: presence = [] } = usePresence();
   const { data: progress = {} } = useProgressMap();
-  const { data: favorites = [] } = useFavorites();
   const { data: libraries = [], isLoading: librariesLoading } = useLibraries();
   const navigate = useNavigate();
   const [showTour, setShowTour] = useState(() => !readTourDone());
@@ -41,6 +44,20 @@ export function HomePage() {
 
   function goToItem(id: string) {
     void navigate({ to: "/item/$id", params: { id } });
+  }
+
+  function goToPlayer(id: string) {
+    void navigate({ to: "/player/$id", params: { id } });
+  }
+
+  // Hero-card meta line — same composition as the item detail page.
+  function featuredMeta(item: ItemResponse) {
+    return [
+      strings.detail.yearAndRating(item.year, item.content_rating),
+      item.runtime ? strings.detail.runtime(item.runtime) : null,
+    ]
+      .filter(Boolean)
+      .join(" · ");
   }
 
   function dismissTour() {
@@ -99,20 +116,43 @@ export function HomePage() {
     <div className="space-y-10 py-4">
       {showTour && <WelcomeTour onDismiss={dismissTour} />}
       <div>
-        <h1 className="text-headline-lg font-headline-lg text-on-surface">{strings.home.greeting(name)}</h1>
+        <h1 className="text-headline-lg font-headline-lg text-on-surface">{strings.home.welcomeBack(name)}</h1>
         <p className="mt-1 text-body-md text-on-surface-variant">{strings.brand.tagline}</p>
       </div>
       <PresenceStrip entries={presence} />
-      <MediaRow
-        title={strings.home.continueWatching}
-        items={continueWatching}
-        progress={progress}
-        onSelect={goToItem}
-      />
-      <MediaRow title={strings.home.latestAdditions} items={latestAdditions} onSelect={goToItem} />
-      {favorites.length > 0 && (
-        <MediaRow title={strings.home.recommended} items={favorites} onSelect={goToItem} />
+
+      {/* Hero cards come from the newest content so the section always renders
+          when the library is populated — favorites/continue-watching may be
+          empty on a fresh server. */}
+      {latestAdditions.length > 0 && (
+        <section className="space-y-3">
+          <h2 className="text-headline-md font-headline-md text-on-surface">{strings.home.featured}</h2>
+          <div className="grid gap-6 lg:grid-cols-2">
+            {latestAdditions.slice(0, 2).map((item) => (
+              <FeaturedCard
+                key={item.id}
+                item={item}
+                eyebrow={item.genres[0]?.name}
+                meta={featuredMeta(item)}
+                onClick={() => goToItem(item.id)}
+                onPlay={() => goToPlayer(item.id)}
+              />
+            ))}
+          </div>
+        </section>
       )}
+
+      {continueWatching.length > 0 && (
+        <MediaRow
+          variant="wide"
+          title={strings.home.continueWatching}
+          items={continueWatching}
+          progress={progress}
+          onSelect={goToItem}
+          onPlay={goToPlayer}
+        />
+      )}
+      <MediaRow title={strings.home.latestAdditions} items={latestAdditions} onSelect={goToItem} />
     </div>
   );
 }

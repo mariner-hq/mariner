@@ -7,7 +7,7 @@ import { strings } from "@/lib/strings";
 /** Desktop left rail — brand block + PRIMARY_NAV + admin group (11). */
 export const ShellRail = memo(function ShellRail({ isAdmin }: { isAdmin: boolean }) {
   return (
-    <nav className="fixed bottom-0 left-0 top-16 z-40 hidden w-64 flex-col border-r border-outline-variant bg-surface-container py-margin-main lg:flex">
+    <nav className="fixed bottom-0 left-0 top-16 z-40 hidden w-64 flex-col border-r border-outline-variant bg-surface-container-high py-margin-main lg:flex">
       <div className="mb-8 px-gutter-desktop">
         <h1 className="flex items-center gap-2 text-headline-md font-headline-md text-accent-sea-glass">
           <MarinerLogo size={32} aria-hidden="true" />

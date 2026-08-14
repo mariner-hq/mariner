@@ -66,7 +66,7 @@ export const ShellTopBar = memo(function ShellTopBar({
   const unreadCount = activity.filter((entry) => entry.unread).length;
 
   return (
-    <header className="fixed left-0 top-0 z-50 flex h-16 w-full items-center justify-between border-b border-outline-variant bg-surface px-gutter-mobile transition-all duration-300 md:px-gutter-desktop lg:pl-64">
+    <header className="fixed left-0 top-0 z-50 flex h-16 w-full items-center justify-between border-b border-outline-variant bg-surface-container-high px-gutter-mobile transition-all duration-300 md:px-gutter-desktop lg:pl-64">
       <Link to="/" className="flex items-center gap-2 lg:hidden">
         <MarinerLogo size={28} aria-hidden="true" />
         <span className="text-headline-md font-headline-md font-bold text-accent-sea-glass">
@@ -90,7 +90,7 @@ export const ShellTopBar = memo(function ShellTopBar({
             onChange={(event) => setQuery(event.target.value)}
             placeholder={strings.shell.searchPlaceholder}
             aria-label={strings.shell.searchLabel}
-            className="w-full rounded-full border border-outline-variant bg-surface-container-high py-2 pl-10 pr-4 text-sm text-on-surface placeholder:text-on-surface-variant/60 transition-all focus:border-accent-sea-glass focus:outline-none focus:ring-1 focus:ring-accent-sea-glass"
+            className="w-full rounded-full border border-outline-variant bg-surface-container py-2 pl-10 pr-4 text-sm text-on-surface placeholder:text-on-surface-variant/60 transition-all focus:border-accent-sea-glass focus:outline-none focus:ring-1 focus:ring-accent-sea-glass"
           />
         </form>
 

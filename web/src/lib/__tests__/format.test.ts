@@ -1,5 +1,21 @@
 import { describe, expect, it } from "vitest";
-import { formatRelativeTime, formatTime } from "@/lib/format";
+import { formatRelativeTime, formatRemaining, formatTime } from "@/lib/format";
+
+describe("formatRemaining", () => {
+  it("formats minutes left", () => {
+    expect(formatRemaining(118, 0.9)).toBe("12m");
+    expect(formatRemaining(118, 0)).toBe("1h 58m");
+  });
+
+  it("formats hours and minutes", () => {
+    expect(formatRemaining(130, 0.5)).toBe("1h 5m");
+    expect(formatRemaining(120, 0.5)).toBe("1h");
+  });
+
+  it("never goes negative", () => {
+    expect(formatRemaining(90, 2)).toBe("0m");
+  });
+});
 
 describe("formatTime", () => {
   it("formats mm:ss and h:mm:ss", () => {
