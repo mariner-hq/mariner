@@ -3,6 +3,7 @@ import { useNavigate, useSearch } from "@tanstack/react-router";
 import { DownloadDialog } from "@/components/downloads/download-dialog";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { ItemActionMenu } from "@/components/media/item-action-menu";
 import type { components } from "@/types/api";
 import { type SortMode } from "@/lib/constants";
 import { useDownloadOptions } from "@/hooks/use-downloads";
@@ -11,8 +12,7 @@ import { useLibraries } from "@/hooks/use-libraries";
 import { strings } from "@/lib/strings";
 import { LibrarySwitcher } from "./components/library-switcher";
 import { LibraryToolbar } from "./components/library-toolbar";
-import { ShowGrid } from "./components/show-grid";
-import { ItemGrid } from "./components/item-grid";
+import { LibraryGrid } from "./components/library-grid";
 
 type ItemResponse = components["schemas"]["ItemResponse"];
 
@@ -32,8 +32,6 @@ export function LibraryPage() {
   const { data: downloadOptions } = useDownloadOptions();
 
   const isShows = contentView === "shows";
-  const shows = isShows ? entries : [];
-  const movies = !isShows ? entries : [];
 
   function navigateSort(next: SortMode) {
     void navigate({ to: "/library", search: { library, sort: next, view } });
@@ -63,7 +61,7 @@ export function LibraryPage() {
       <LibraryToolbar
         name={current.name}
         countLabel={
-          isShows ? strings.library.shows(total > 0 ? total : shows.length) : strings.library.items(total > 0 ? total : movies.length)
+          isShows ? strings.library.shows(total > 0 ? total : entries.length) : strings.library.items(total > 0 ? total : entries.length)
         }
         sort={sort}
         view={view}
@@ -80,19 +78,29 @@ export function LibraryPage() {
         </div>
       )}
 
-      {!isError && isShows && (
-        <ShowGrid shows={shows} isLoading={isLoading} view={view} onSelect={goToItem} />
-      )}
-
-      {!isError && !isShows && (
-        <ItemGrid
-          items={movies}
+      {!isError && (
+        <LibraryGrid
+          entries={entries}
           progressMap={progressMap}
           view={view}
           onSelect={goToItem}
-          onPlay={(id) => void navigate({ to: "/player/$id", params: { id } })}
-          onAddToPlaylist={() => void navigate({ to: "/collections/new" })}
-          onDownload={setDownloadItem}
+          onPlay={
+            isShows
+              ? undefined
+              : (item) => void navigate({ to: "/player/$id", params: { id: item.id } })
+          }
+          menuContent={
+            isShows
+              ? undefined
+              : (item) => (
+                  <ItemActionMenu
+                    item={item}
+                    onPlay={() => void navigate({ to: "/player/$id", params: { id: item.id } })}
+                    onAddToPlaylist={() => void navigate({ to: "/collections/new" })}
+                    onDownload={() => setDownloadItem(item)}
+                  />
+                )
+          }
         />
       )}
 

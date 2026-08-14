@@ -4,15 +4,28 @@ import { DropdownMenu } from "@/components/ui/dropdown-menu";
 import { ArtImage } from "@/components/ui/art-image";
 import { MissingArtwork } from "@/components/media/missing-artwork";
 import { Progress } from "@/components/ui/progress";
-import type { components } from "@/types/api";
 import { itemPosterAspect } from "@/lib/constants";
 import { strings } from "@/lib/strings";
 import { cn } from "@/lib/utils";
 
-type ItemResponse = components["schemas"]["ItemResponse"];
+/** The artwork-card surface — the subset of an entry the card renders. Both
+ *  `ItemResponse` (movies/music) and `ShowResponse` (TV) satisfy it
+ *  structurally, so the same card serves every library grid. */
+export interface PosterCardData {
+  id: string;
+  title: string | null;
+  poster_url?: string | null;
+  /** Release year — the default meta line when `meta` is not given. */
+  year?: number | null;
+  /** Corner favorite state (movies only). */
+  favorited?: boolean;
+  /** TV/music markers driving the poster aspect (episodes/albums). */
+  season_id?: string | null;
+  album_id?: string | null;
+}
 
 export interface PosterCardProps {
-  item: ItemResponse;
+  item: PosterCardData;
   /** Watched fraction 0–1; renders the progress bar under the art. */
   progress?: number;
   /** Custom meta line (defaults to the release year). */
