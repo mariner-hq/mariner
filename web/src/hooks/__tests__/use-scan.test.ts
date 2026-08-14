@@ -1,5 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, waitFor } from "@testing-library/react";
+import { useQuery } from "@tanstack/react-query";
 import { createClientMockShape, createClientMocks } from "@/test/mocks/client";
+import { FakeEventSource } from "@/test/mocks/event-source";
 import { FakeLocalStorage } from "@/test/mocks/local-storage";
 import { renderHookWithProvider } from "@/test/render-page";
 import {
@@ -9,8 +12,10 @@ import {
   loadScanProgress,
   saveScanProgress,
   scanReducer,
+  useScanProgress,
   useStartScan,
 } from "@/hooks/use-scan";
+import { libraryKeys } from "@/lib/query-keys";
 import { apiOk } from "@/test/api";
 
 const { clientRef } = vi.hoisted(() => ({
@@ -359,7 +364,91 @@ describe("useStartScan", () => {
   });
 });
 
-describe("localStorage persistence", () => {
+describe("useScanProgress (API-first ticker, Step 9)", () => {
+  beforeEach(() => {
+    FakeEventSource.instances = [];
+    vi.stubGlobal("EventSource", FakeEventSource);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("starts empty and never seeds from a stale localStorage snapshot", () => {
+    // A pre-fix localStorage entry ("13 done, 17 total, complete") must be
+    // inert: the card converges from the API, never from the ticker seed.
+    FakeLocalStorage.reset();
+    vi.stubGlobal("localStorage", FakeLocalStorage);
+    localStorage.setItem(
+      "mariner:scan:lib-1",
+      JSON.stringify({ phase: "complete", enrichDone: 13, enrichTotal: 17 }),
+    );
+
+    const { result } = renderHookWithProvider(() => useScanProgress("lib-1"));
+    expect(result.current).toBeUndefined();
+
+    act(() => {
+      FakeEventSource.instances[0].emit("scan.walk_progress", {
+        library_id: "lib-1",
+        files_found: 3,
+      });
+    });
+    expect(result.current?.phase).toBe("walk");
+    expect(result.current?.enrichDone).toBeUndefined();
+  });
+
+  it("invalidates the libraries query on a final enrichment event", async () => {
+    const listGetMock = mocks("libraries.list.get");
+    listGetMock.mockReset();
+    listGetMock.mockResolvedValue(apiOk([]));
+
+    const { result } = renderHookWithProvider(() => {
+      useQuery({ queryKey: libraryKeys.all, queryFn: () => listGetMock() });
+      return useScanProgress("lib-1");
+    });
+
+    await waitFor(() => expect(listGetMock).toHaveBeenCalledTimes(1));
+
+    // Final enrichment event (done >= total) → invalidate → refetch.
+    act(() => {
+      FakeEventSource.instances[0].emit("enrichment.progress", {
+        library_id: "lib-1",
+        done: 17,
+        total: 17,
+        failed: 4,
+      });
+    });
+    await waitFor(() => expect(listGetMock).toHaveBeenCalledTimes(2));
+    expect(result.current?.enrichDone).toBe(17);
+  });
+
+  it("does not invalidate on a partial enrichment event", async () => {
+    const listGetMock = mocks("libraries.list.get");
+    listGetMock.mockReset();
+    listGetMock.mockResolvedValue(apiOk([]));
+
+    renderHookWithProvider(() => {
+      useQuery({ queryKey: libraryKeys.all, queryFn: () => listGetMock() });
+      return useScanProgress("lib-1");
+    });
+
+    await waitFor(() => expect(listGetMock).toHaveBeenCalledTimes(1));
+
+    act(() => {
+      FakeEventSource.instances[0].emit("enrichment.progress", {
+        library_id: "lib-1",
+        done: 10,
+        total: 17,
+        failed: 0,
+      });
+    });
+    // Give a spurious invalidation a chance to fire.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(listGetMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("localStorage persistence (wizard + useStartScan)", () => {
   beforeEach(() => {
     FakeLocalStorage.reset();
     vi.stubGlobal("localStorage", FakeLocalStorage);

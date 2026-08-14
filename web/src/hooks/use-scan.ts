@@ -172,25 +172,34 @@ export function scanReducer(state: ScanProgressState, payload: SsePayload): Scan
   }
 }
 
-/** Live scan progress for one library; `undefined` until the first event. */
+/** Live scan progress for one library; `undefined` until the first event.
+ *
+ * Pure in-memory SSE ticker — the API is the source of truth for the admin
+ * cards (phase + terminal counters come from `library.enrichment_status` /
+ * `library.probe_status` on mount and on every refetch/invalidation).
+ * localStorage is gone from this path (Step 9): a stale snapshot can no
+ * longer freeze a card, and a missed final event is healed by the final-event
+ * invalidation below. The wizard keeps its own localStorage-backed hook
+ * ([`useScansProgress`]). */
 export function useScanProgress(libraryId: string): ScanProgressState | undefined {
   const queryClient = useQueryClient();
-  // Seed from localStorage so state survives page refreshes and navigation.
-  const [state, setState] = useState<ScanProgressState | undefined>(
-    () => loadScanProgress(libraryId),
-  );
+  const [state, setState] = useState<ScanProgressState | undefined>(undefined);
 
   useSseEvents(SCAN_EVENT_NAMES, (payload) => {
     if (payload.library_id !== libraryId) return;
-    setState((prev) => {
-      const next = scanReducer(prev ?? INITIAL_SCAN_STATE, payload);
-      saveScanProgress(libraryId, next);
-      if (next.phase === "complete" && !isBackgroundProcessing(next)) {
-        try { localStorage.removeItem(LS_KEY_PREFIX + libraryId); } catch { /* ignore */ }
-      }
-      return next;
-    });
-    if (payload.event === "scan.completed") {
+    setState((prev) => scanReducer(prev ?? INITIAL_SCAN_STATE, payload));
+
+    // Reconverge with the server: a final enrichment/probe event means the
+    // server has (or is about to write) status='done' with the terminal
+    // counters — the card must flip from the API, never from the ticker.
+    // scan.completed does the same for last_scan_at / walk completion.
+    const finalPoolEvent =
+      (payload.event === "enrichment.progress" ||
+        payload.event === "probe.batch_progress") &&
+      typeof payload.done === "number" &&
+      typeof payload.total === "number" &&
+      payload.done >= payload.total;
+    if (finalPoolEvent || payload.event === "scan.completed") {
       void queryClient.invalidateQueries({ queryKey: libraryKeys.all });
       void queryClient.invalidateQueries({ queryKey: libraryKeys.detail(libraryId) });
     }

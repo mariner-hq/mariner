@@ -4,7 +4,7 @@
 use crate::domain::LibraryId;
 use crate::models::library;
 use crate::models::media_item;
-use crate::models::{Library, LibraryType, NewLibrary};
+use crate::models::{Library, LibraryType, ModelError, NewLibrary};
 use crate::parental::ContentRestriction;
 use crate::scanner::matching_extensions;
 use crate::services::ServiceError;
@@ -67,6 +67,41 @@ impl LibraryService {
     pub fn with_write_actor(mut self, handle: WriteActorHandle) -> Self {
         self.write_actor = Some(handle);
         self
+    }
+
+    /// Startup reconciliation (scan-pipeline-status Step 2): a server restart
+    /// cannot have a live background run (pools are fresh, run_active=false),
+    /// so any persisted `enrichment_status`/`probe_status` of `'running'` is a
+    /// crash leftover. Reset both to `'idle'` so the next scan takes the
+    /// catch-up full enrichment pass, retrying whatever was left unenriched.
+    /// Called once at boot, immediately after the WriteActor is spawned.
+    pub async fn reset_crash_leftover_pipeline_statuses(&self) -> Result<(), ServiceError> {
+        use crate::write_actor::{SqlValue, TableName, WritePriority};
+        let wa = self
+            .write_actor
+            .as_ref()
+            .ok_or(ServiceError::WriteActorNotConfigured)?;
+        wa.update(
+            WritePriority::Low,
+            TableName::Libraries,
+            vec!["enrichment_status"],
+            vec![SqlValue::text("idle")],
+            vec!["enrichment_status"],
+            vec![SqlValue::text("running")],
+        )
+        .await
+        .map_err(|e| ServiceError::Repository(ModelError::DatabaseError(e.to_string())))?;
+        wa.update(
+            WritePriority::Low,
+            TableName::Libraries,
+            vec!["probe_status"],
+            vec![SqlValue::text("idle")],
+            vec!["probe_status"],
+            vec![SqlValue::text("running")],
+        )
+        .await
+        .map_err(|e| ServiceError::Repository(ModelError::DatabaseError(e.to_string())))?;
+        Ok(())
     }
 
     /// Return all libraries ordered by name, each with its item count.

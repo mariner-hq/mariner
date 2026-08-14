@@ -695,6 +695,24 @@ impl TrickplayWorkerPool {
         }
     }
 
+    /// True while tasks for this library are still in flight — counter-derived
+    /// (`enqueued > processed`), since trickplay has no orchestrator hook: it
+    /// is fed per-probe by the probe worker (`probe.rs`), so there is no
+    /// `note_run_started` setter. Completion equalizes the counters; a restart
+    /// empties the pool, so the signal can never go stale.
+    ///
+    /// No `max_concurrent` guard: [`TrickplayService::new`] asserts
+    /// `max_concurrent > 0`, so the pool always has workers when it exists.
+    pub fn active(&self, library_id: &LibraryId) -> bool {
+        self.counters
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(library_id)
+            .is_some_and(|c| {
+                c.enqueued_total.load(Ordering::Relaxed) > c.total_processed.load(Ordering::Relaxed)
+            })
+    }
+
     /// Reset per-library counters and bump the scan generation.
     pub fn reset_counters(&self, library_id: &LibraryId) {
         trickplay_counters_for(&self.counters, library_id).reset();
@@ -1089,5 +1107,94 @@ mod tests {
             "expected TrickplayNotFound, got {:?}",
             err
         );
+    }
+
+    #[tokio::test]
+    async fn active_is_counter_derived_and_equalizes_after_drain() {
+        // The busy gate for trickplay is counter-derived (enqueued > processed),
+        // not run_active-derived — trickplay has no orchestrator hook (the
+        // probe worker feeds it). While a task is in flight the pool reports
+        // active; once it drains the counters equalize and active() is false.
+        let db = test_db().await;
+        let pool = db.pool.clone();
+        let lib = insert_test_library(&db.handle).await;
+        let item = insert_test_item(&db.handle, lib.clone()).await;
+        insert_tech_info(&db.handle, &pool, item.clone(), 125.0).await;
+
+        // A runner that blocks until we release it, keeping the task in flight.
+        let gate = Arc::new(tokio::sync::Semaphore::new(0));
+        struct GatedRunner {
+            gate: Arc<tokio::sync::Semaphore>,
+        }
+        #[async_trait]
+        impl TrickplayRunner for GatedRunner {
+            async fn generate_sprite(
+                &self,
+                _input: &Path,
+                _output: &Path,
+                _tile_rows: u32,
+            ) -> Result<bool, crate::trickplay::TrickplayError> {
+                let _permit =
+                    self.gate.acquire().await.map_err(|_| {
+                        crate::trickplay::TrickplayError::SpawnError("closed".into())
+                    })?;
+                Ok(false)
+            }
+            fn uses_hwaccel(&self) -> bool {
+                false
+            }
+        }
+
+        let cache = TempDir::new().expect("tempdir");
+        let svc = TrickplayService::new(
+            pool.clone(),
+            Arc::new(GatedRunner { gate: gate.clone() }),
+            cache.path().to_path_buf(),
+            10,
+            320,
+            180,
+            10,
+            1,
+            EventBus::new(),
+        )
+        .with_write_actor(db.handle.clone());
+        let tp_pool = svc.spawn_pool();
+
+        assert!(!tp_pool.active(&lib), "fresh pool is not active");
+
+        tp_pool.enqueue(vec![TrickplayTask {
+            item_id: item,
+            library_id: lib.clone(),
+            path: PathBuf::from("/v/test.mkv"),
+            mtime: 100,
+            generation: 0,
+        }]);
+
+        // Wait until the worker has picked the task up (blocked on the gate).
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            if tp_pool.active(&lib) {
+                break;
+            }
+            if tokio::time::Instant::now() > deadline {
+                panic!("task never became in-flight");
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert!(tp_pool.active(&lib), "in-flight task must report active");
+
+        // Release — the task completes and the counters equalize.
+        gate.add_permits(1);
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            if !tp_pool.active(&lib) {
+                break;
+            }
+            if tokio::time::Instant::now() > deadline {
+                panic!("pool never drained");
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert!(!tp_pool.active(&lib), "drained pool must not report active");
     }
 }

@@ -97,6 +97,51 @@ impl ScanStatus {
     }
 }
 
+/// Bridge `PipelineStatus` to/from SQLite TEXT via its string representation.
+impl sqlx::Type<sqlx::Sqlite> for PipelineStatus {
+    fn type_info() -> <sqlx::Sqlite as sqlx::Database>::TypeInfo {
+        <String as sqlx::Type<sqlx::Sqlite>>::type_info()
+    }
+}
+
+impl<'r> sqlx::Decode<'r, sqlx::Sqlite> for PipelineStatus {
+    fn decode(
+        value: <sqlx::Sqlite as sqlx::Database>::ValueRef<'r>,
+    ) -> Result<Self, Box<dyn std::error::Error + 'static + Send + Sync>> {
+        let s = <String as sqlx::Decode<'r, sqlx::Sqlite>>::decode(value)?;
+        match s.as_str() {
+            "idle" => Ok(PipelineStatus::Idle),
+            "running" => Ok(PipelineStatus::Running),
+            "done" => Ok(PipelineStatus::Done),
+            other => Err(format!("invalid pipeline_status value: {other}").into()),
+        }
+    }
+}
+
+/// Background-pipeline lifecycle for one pool (enrichment / probe).
+///
+/// `idle` — no run started (never run, or reset after a crash).
+/// `running` — a run is in flight; the pool owns completion.
+/// `done` — the last run completed; `enrichment_*`/`probe_*` counters hold
+/// its final values (mirrors `last_scan_at` semantics).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PipelineStatus {
+    Idle,
+    Running,
+    Done,
+}
+
+impl PipelineStatus {
+    /// Return the SQL-compatible string representation.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            PipelineStatus::Idle => "idle",
+            PipelineStatus::Running => "running",
+            PipelineStatus::Done => "done",
+        }
+    }
+}
+
 /// A named media root (e.g. "Movies", "TV Shows", "Music").
 /// One row per configured folder.
 /// Names are unique — they serve as the human-facing identifier in the UI.
@@ -115,6 +160,22 @@ pub struct Library {
     /// Unix seconds of the last completed scan, or `None` if never scanned.
     pub last_scan_at: Option<i64>,
     pub scan_status: ScanStatus,
+    /// Background enrichment lifecycle: `idle` | `running` | `done`.
+    /// Persisted so the admin cards converge without SSE (Step 5 of
+    /// docs/plans/scan-pipeline-status.md).
+    pub enrichment_status: PipelineStatus,
+    /// Final counters of the last completed enrichment run (item-only —
+    /// show tasks gate completion via the in-pool `pending_shows` counter,
+    /// never these fields).
+    pub enrichment_done: i64,
+    pub enrichment_total: i64,
+    pub enrichment_failed: i64,
+    /// Background probe lifecycle: `idle` | `running` | `done`.
+    pub probe_status: PipelineStatus,
+    /// Final counters of the last completed probe run.
+    pub probe_done: i64,
+    pub probe_total: i64,
+    pub probe_failed: i64,
     pub created_at: i64,
     pub updated_at: i64,
 }

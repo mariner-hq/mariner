@@ -4,6 +4,7 @@ import { MediaRow } from "@/components/media/media-row";
 import { PresenceStrip } from "@/components/shell/presence-strip";
 import { WelcomeTour } from "@/components/shell/welcome-tour";
 import { EmptyState } from "@/components/ui/empty-state";
+import { LoadingState } from "@/components/ui/loading-state";
 import { Button } from "@/components/ui/button";
 import { usePresence } from "@/hooks/use-activity";
 import { useContinueWatching, useFavorites, useLatestAdditions, useProgressMap } from "@/hooks/use-items";
@@ -58,7 +59,11 @@ export function HomePage() {
   const queriesLoading = additionsLoading || librariesLoading;
   const queriesFailed = additionsError;
 
-  if (!queriesLoading && !queriesFailed && latestAdditions.length === 0) {
+  if (queriesLoading) {
+    return <LoadingState label={strings.common.loading} />;
+  }
+
+  if (!queriesFailed && latestAdditions.length === 0) {
     // P3.2: role-aware empty state. Two distinct cases:
     //   (a) No libraries at all → admin can create the first.
     //   (b) Libraries exist but have no items yet → scan them (or wait).

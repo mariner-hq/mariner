@@ -136,9 +136,9 @@ fn map_enrichment_error(inner: EnrichmentError) -> ApiError {
 impl From<ScanOrchestratorError> for ApiError {
     fn from(e: ScanOrchestratorError) -> Self {
         match e {
-            ScanOrchestratorError::AlreadyScanning | ScanOrchestratorError::NotScanning => {
-                ApiError::Conflict(e.to_string())
-            }
+            ScanOrchestratorError::AlreadyScanning
+            | ScanOrchestratorError::NotScanning
+            | ScanOrchestratorError::Busy => ApiError::Conflict(e.to_string()),
             ScanOrchestratorError::PathUnset => ApiError::UnprocessableEntity(e.to_string()),
             ScanOrchestratorError::Model(inner) => ApiError::Model(inner),
             ScanOrchestratorError::Scan(inner) => ApiError::Scan(inner),
@@ -579,6 +579,23 @@ mod tests {
         let err = ApiError::Provider(ProviderError::AmbiguousMatch("two results".into()));
         let (status, _body) = response_for(err).await;
         assert_eq!(status, StatusCode::CONFLICT);
+    }
+
+    #[tokio::test]
+    async fn scan_orchestrator_busy_returns_409() {
+        // A background pool (enrichment/probe/trickplay) still active rejects
+        // a re-scan with 409 — the server-side busy gate (Step 6).
+        let err = ApiError::from(ScanOrchestratorError::Busy);
+        let (status, body) = response_for(err).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(body["code"], "conflict");
+        assert!(
+            body["message"]
+                .as_str()
+                .unwrap()
+                .contains("still in progress"),
+            "409 must expose the busy reason"
+        );
     }
 
     #[tokio::test]

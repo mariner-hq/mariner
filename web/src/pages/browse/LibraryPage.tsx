@@ -2,7 +2,7 @@ import { useCallback, useState } from "react";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { DownloadDialog } from "@/components/downloads/download-dialog";
 import { Button } from "@/components/ui/button";
-import { Skeleton } from "@/components/ui/skeleton";
+import { LoadingState } from "@/components/ui/loading-state";
 import { ItemActionMenu } from "@/components/media/item-action-menu";
 import type { components } from "@/types/api";
 import { type SortMode } from "@/lib/constants";
@@ -46,13 +46,7 @@ export function LibraryPage() {
   }
 
   if (!current || (isLoading && entries.length === 0)) {
-    return (
-      <div className="grid grid-cols-2 gap-x-4 gap-y-8 py-4 sm:grid-cols-3 sm:gap-x-6 sm:gap-y-10 md:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6">
-        {Array.from({ length: 10 }, (_, i) => (
-          <Skeleton key={i} className="aspect-[2/3] w-full" />
-        ))}
-      </div>
-    );
+    return <LoadingState label={strings.common.loading} />;
   }
 
   return (

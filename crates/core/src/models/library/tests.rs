@@ -1,6 +1,6 @@
 use crate::domain::LibraryId;
 use crate::models::error::ModelError;
-use crate::models::{NewMediaItem, ScanStatus};
+use crate::models::{NewMediaItem, PipelineStatus, ScanStatus};
 
 use super::*;
 use crate::test_support;
@@ -246,6 +246,120 @@ async fn scan_status_functions_round_trip() {
     let done = find_by_id(&db.pool, lib.id).await.expect("find");
     assert_eq!(done.scan_status, ScanStatus::Idle);
     assert_eq!(done.last_scan_at, Some(completed_at));
+}
+
+#[tokio::test]
+async fn insert_returns_idle_pipeline_status() {
+    // Fresh rows (and the hand-built insert literal) must read back the new
+    // columns as idle/0 — the default a new library starts from.
+    let db = test_support::test_db().await;
+
+    let lib =
+        test_support::seed_library(&db.handle, "Movies", LibraryType::Movie, "/media/movies").await;
+
+    assert_eq!(lib.enrichment_status, PipelineStatus::Idle);
+    assert_eq!(lib.enrichment_done, 0);
+    assert_eq!(lib.enrichment_total, 0);
+    assert_eq!(lib.enrichment_failed, 0);
+    assert_eq!(lib.probe_status, PipelineStatus::Idle);
+    assert_eq!(lib.probe_done, 0);
+    assert_eq!(lib.probe_total, 0);
+    assert_eq!(lib.probe_failed, 0);
+
+    let found = find_by_id(&db.pool, lib.id.clone()).await.expect("find");
+    assert_eq!(found.enrichment_status, PipelineStatus::Idle);
+    assert_eq!(found.probe_status, PipelineStatus::Idle);
+}
+
+#[tokio::test]
+async fn pipeline_status_round_trips_via_generic_update() {
+    // Writes a 'running'/'done' status + counters through the WriteActor and
+    // reads them back through the model's sqlx Type/Decode glue.
+    let db = test_support::test_db().await;
+    let lib =
+        test_support::seed_library(&db.handle, "Movies", LibraryType::Movie, "/media/movies").await;
+
+    let wa = &db.handle;
+    wa.update(
+        crate::write_actor::WritePriority::Low,
+        crate::write_actor::TableName::Libraries,
+        vec![
+            "enrichment_status",
+            "enrichment_done",
+            "enrichment_total",
+            "enrichment_failed",
+        ],
+        vec![
+            crate::write_actor::SqlValue::text("running"),
+            crate::write_actor::SqlValue::integer(0),
+            crate::write_actor::SqlValue::integer(17),
+            crate::write_actor::SqlValue::integer(0),
+        ],
+        vec!["id"],
+        vec![crate::write_actor::SqlValue::text(lib.id.as_str())],
+    )
+    .await
+    .expect("write running");
+
+    let running = find_by_id(&db.pool, lib.id.clone()).await.expect("find");
+    assert_eq!(running.enrichment_status, PipelineStatus::Running);
+    assert_eq!(running.enrichment_total, 17);
+
+    wa.update(
+        crate::write_actor::WritePriority::Low,
+        crate::write_actor::TableName::Libraries,
+        vec![
+            "enrichment_status",
+            "enrichment_done",
+            "enrichment_total",
+            "enrichment_failed",
+        ],
+        vec![
+            crate::write_actor::SqlValue::text("done"),
+            crate::write_actor::SqlValue::integer(17),
+            crate::write_actor::SqlValue::integer(17),
+            crate::write_actor::SqlValue::integer(4),
+        ],
+        vec!["id"],
+        vec![crate::write_actor::SqlValue::text(lib.id.as_str())],
+    )
+    .await
+    .expect("write done");
+
+    let done = find_by_id(&db.pool, lib.id).await.expect("find");
+    assert_eq!(done.enrichment_status, PipelineStatus::Done);
+    assert_eq!(done.enrichment_done, 17);
+    assert_eq!(done.enrichment_total, 17);
+    assert_eq!(done.enrichment_failed, 4);
+}
+
+#[tokio::test]
+async fn pipeline_status_decode_errors_on_unknown_value() {
+    // Corrupt status values must fail loudly (like ScanStatus), never decode
+    // to a silent Idle.
+    let db = test_support::test_db().await;
+    let lib =
+        test_support::seed_library(&db.handle, "Movies", LibraryType::Movie, "/media/movies").await;
+
+    db.handle
+        .update(
+            crate::write_actor::WritePriority::Low,
+            crate::write_actor::TableName::Libraries,
+            vec!["probe_status"],
+            vec![crate::write_actor::SqlValue::text("bogus")],
+            vec!["id"],
+            vec![crate::write_actor::SqlValue::text(lib.id.as_str())],
+        )
+        .await
+        .expect("write corrupt status");
+
+    let err = find_by_id(&db.pool, lib.id)
+        .await
+        .expect_err("corrupt status must not decode");
+    assert!(
+        matches!(&err, ModelError::DatabaseError(msg) if msg.contains("invalid pipeline_status value")),
+        "expected invalid pipeline_status value error, got: {err}"
+    );
 }
 
 #[tokio::test]

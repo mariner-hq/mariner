@@ -1922,6 +1922,20 @@ export interface components {
         LibraryResponse: {
             /** Format: int64 */
             created_at: number;
+            /**
+             * Format: int64
+             * @description Final counters of the last completed enrichment run (item-only).
+             */
+            enrichment_done: number;
+            /** Format: int64 */
+            enrichment_failed: number;
+            /**
+             * @description `"idle" | "running" | "done"` — background enrichment lifecycle,
+             *     persisted so the admin cards converge without SSE (server authority).
+             */
+            enrichment_status: string;
+            /** Format: int64 */
+            enrichment_total: number;
             id: string;
             /** Format: int64 */
             item_count: number;
@@ -1933,6 +1947,17 @@ export interface components {
             name: string;
             /** @description Root folder on the server filesystem; `""` means unset (pre-1.0 rows). */
             path: string;
+            /**
+             * Format: int64
+             * @description Final counters of the last completed probe run.
+             */
+            probe_done: number;
+            /** Format: int64 */
+            probe_failed: number;
+            /** @description `"idle" | "running" | "done"` — background probe lifecycle. */
+            probe_status: string;
+            /** Format: int64 */
+            probe_total: number;
             /** @description `"idle"` or `"scanning"` — persisted so it survives SSE reconnects. */
             scan_status: string;
             /** @description Whether background trickplay sprite generation is enabled for this library. */
@@ -5255,7 +5280,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description A scan is already running for this library */
+            /** @description A scan or background enrichment/probing/trickplay is already running for this library */
             409: {
                 headers: {
                     [name: string]: unknown;

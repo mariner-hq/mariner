@@ -18,8 +18,9 @@ use crate::models::{LibraryType, NewLibrary};
 
 // Re-imported for tests below.
 #[allow(unused_imports)]
-use crate::models::ScanStatus;
+use crate::models::{PipelineStatus, ScanStatus};
 use crate::scanner::{ScanError, ScannerService};
+use crate::services::trickplay::TrickplayWorkerPool;
 use crate::services::{EnrichmentTask, EnrichmentWorkerPool};
 use crate::services::{ProbeTask, ProbeWorkerPool};
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand};
@@ -37,6 +38,10 @@ pub enum ScanOrchestratorError {
     /// A scan pipeline is already running for this library.
     #[error("a scan is already running for this library")]
     AlreadyScanning,
+    /// A background pool (enrichment/probe/trickplay) is still active for this
+    /// library — the pipeline must not be re-triggered until it drains.
+    #[error("a scan is already running for this library — enrichment/probing/trickplay still in progress")]
+    Busy,
     /// No scan pipeline is running for this library.
     #[error("no scan is running for this library")]
     NotScanning,
@@ -118,6 +123,7 @@ pub struct ScanOrchestratorService {
     scanner: ScannerService,
     enrichment_pool: Option<EnrichmentWorkerPool>,
     probe_pool: Option<ProbeWorkerPool>,
+    trickplay_pool: Option<TrickplayWorkerPool>,
     events: EventBus,
     registry: ScanRegistry,
     write_actor: Option<WriteActorHandle>,
@@ -138,6 +144,7 @@ impl ScanOrchestratorService {
             scanner,
             enrichment_pool: None,
             probe_pool: None,
+            trickplay_pool: None,
             events,
             registry: ScanRegistry::default(),
             write_actor,
@@ -153,6 +160,13 @@ impl ScanOrchestratorService {
     /// Attach a probe worker pool (ffprobe).
     pub fn with_probe_pool(mut self, pool: ProbeWorkerPool) -> Self {
         self.probe_pool = Some(pool);
+        self
+    }
+
+    /// Attach a trickplay worker pool — used only for the re-scan busy gate
+    /// (Step 6); the orchestrator never enqueues trickplay (probe feeds it).
+    pub fn with_trickplay_pool(mut self, pool: TrickplayWorkerPool) -> Self {
+        self.trickplay_pool = Some(pool);
         self
     }
 
@@ -180,6 +194,25 @@ impl ScanOrchestratorService {
         }
         if self.registry.is_running(&library_id) {
             return Err(ScanOrchestratorError::AlreadyScanning);
+        }
+        // Background pools (enrichment/probe/trickplay) still active → the
+        // pipeline must not be re-triggered (Step 6). The walk registry covers
+        // only the walk, which finishes in ms — without this gate a re-scan
+        // would re-enqueue mid-run.
+        if self
+            .enrichment_pool
+            .as_ref()
+            .is_some_and(|p| p.active(&library_id))
+            || self
+                .probe_pool
+                .as_ref()
+                .is_some_and(|p| p.active(&library_id))
+            || self
+                .trickplay_pool
+                .as_ref()
+                .is_some_and(|p| p.active(&library_id))
+        {
+            return Err(ScanOrchestratorError::Busy);
         }
 
         let cancel = self.registry.insert(library_id.clone());
@@ -300,6 +333,87 @@ impl ScanOrchestratorService {
         }
     }
 
+    /// Set a background-pipeline status column (enrichment_*/probe_*) plus the
+    /// enqueue-snapshot counters on a library via the WriteActor. Fire-and-
+    /// forget: logs errors but does not propagate them. Mirrors
+    /// [`write_scan_status`](Self::write_scan_status).
+    async fn write_pipeline_status(
+        &self,
+        library_id: &LibraryId,
+        pool: &str,
+        status: &str,
+        done: i64,
+        total: i64,
+        failed: i64,
+    ) {
+        let wa = match &self.write_actor {
+            Some(wa) => wa,
+            None => {
+                tracing::warn!(
+                    library_id = %library_id,
+                    "no WriteActor — pipeline status write skipped"
+                );
+                return;
+            }
+        };
+        let (set_columns, set_values): (Vec<&'static str>, Vec<SqlValue>) = match pool {
+            "enrichment" => (
+                vec![
+                    "enrichment_status",
+                    "enrichment_done",
+                    "enrichment_total",
+                    "enrichment_failed",
+                ],
+                vec![
+                    SqlValue::text(status),
+                    SqlValue::integer(done),
+                    SqlValue::integer(total),
+                    SqlValue::integer(failed),
+                ],
+            ),
+            "probe" => (
+                vec!["probe_status", "probe_done", "probe_total", "probe_failed"],
+                vec![
+                    SqlValue::text(status),
+                    SqlValue::integer(done),
+                    SqlValue::integer(total),
+                    SqlValue::integer(failed),
+                ],
+            ),
+            other => {
+                tracing::error!(pool = other, "write_pipeline_status: unknown pool");
+                return;
+            }
+        };
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        if wa
+            .send_low(WriteCommand::GenericUpdate {
+                table: TableName::Libraries,
+                set_columns,
+                set_values,
+                filter_columns: vec!["id"],
+                filter_values: vec![SqlValue::text(library_id.as_str())],
+                reply: tx,
+            })
+            .is_err()
+        {
+            tracing::error!(
+                library_id = %library_id,
+                "write_actor not running — pipeline status not updated"
+            );
+            return;
+        }
+        if let Ok(Err(e)) = rx.await {
+            tracing::error!(
+                library_id = %library_id,
+                pool = %pool,
+                status = %status,
+                error = %e,
+                "pipeline status update failed"
+            );
+        }
+    }
+
     /// Run the full pipeline synchronously — used by tests and internally by
     /// [`start`](Self::start). Publishes `ScanStarted` / `ScanWalkProgress` /
     /// `ScanCompleted`, persists `scan_status` and `last_scan_at`.
@@ -356,83 +470,137 @@ impl ScanOrchestratorService {
         };
 
         // Post-walk: enqueue items into configured background worker pools.
-        // The scan completes immediately after enqueuing. Counters are reset
-        // before enqueuing so each scan starts from zero.
+        // The scan completes immediately after enqueuing. Each pool's run is
+        // stamped 'running' (with its enqueue-snapshot counters) BEFORE tasks
+        // are enqueued — both go through the serial WriteActor, so the
+        // 'running' write is guaranteed to land before any worker completion
+        // write. A 0-work pool leaves the previous run's summary untouched
+        // (it is the last completed run's final counters, like last_scan_at).
         // Note: trickplay is NOT enqueued here — it's fed by the probe pool
         // (each successfully probed item is automatically enqueued for
         // sprite generation, eliminating the timing race).
         if !cancel.load(Ordering::Relaxed) {
-            // Enrichment pool: only items that need metadata.
+            // Enrichment pool: only items that need metadata — and, after the
+            // first completed run, only items/shows new or changed this scan
+            // (Step 7: permanent failures are no longer replayed on unchanged
+            // re-scans). A never-completed status (idle, or a crash reset)
+            // takes the full catch-up pass.
             if let Some(ref pool) = self.enrichment_pool {
-                pool.reset_counters(&library_id);
-                let items =
-                    media_item::find_enrichable_by_library_id(&self.pool, library_id.clone())
-                        .await?;
-                let tasks: Vec<EnrichmentTask> = items
-                    .iter()
+                let item_tasks: Vec<EnrichmentTask> =
+                    if library.enrichment_status == PipelineStatus::Done {
+                        media_item::find_enrichable_by_library_id_since(
+                            &self.pool,
+                            library_id.clone(),
+                            started,
+                        )
+                        .await?
+                    } else {
+                        media_item::find_enrichable_by_library_id(&self.pool, library_id.clone())
+                            .await?
+                    }
+                    .into_iter()
                     .map(|item| EnrichmentTask::Item {
-                        item_id: item.id.clone(),
+                        item_id: item.id,
                         library_id: library_id.clone(),
-                        path: item.path.clone(),
+                        path: item.path,
                         mtime: item.mtime,
                         generation: 0,
                     })
                     .collect();
-                pool.enqueue(tasks);
 
-                // TV libraries: enqueue shows that need enrichment
-                // (missing poster or seasons with NULL name from re-scan).
+                // TV libraries: enqueue shows that need enrichment (missing
+                // poster or seasons with NULL name from re-scan), with the
+                // same change-aware split bound.
+                let mut show_tasks: Vec<EnrichmentTask> = Vec::new();
                 if library.r#type == LibraryType::Tv {
-                    let shows =
+                    let shows = if library.enrichment_status == PipelineStatus::Done {
+                        tv_show::find_shows_needing_enrichment_since(
+                            &self.pool,
+                            library_id.clone(),
+                            started,
+                        )
+                        .await?
+                    } else {
                         tv_show::find_shows_needing_enrichment(&self.pool, library_id.clone())
-                            .await?;
-                    if !shows.is_empty() {
-                        let show_tasks: Vec<EnrichmentTask> = shows
-                            .into_iter()
-                            .map(|show| EnrichmentTask::Show {
-                                show_id: show.id,
-                                library_id: library_id.clone(),
-                            })
-                            .collect();
-                        let show_count = show_tasks.len();
-                        pool.enqueue(show_tasks);
-                        tracing::info!(
-                            %library_id,
-                            shows = show_count,
-                            "scan: enqueued show enrichment tasks"
-                        );
-                    }
+                            .await?
+                    };
+                    show_tasks = shows
+                        .into_iter()
+                        .map(|show| EnrichmentTask::Show {
+                            show_id: show.id,
+                            library_id: library_id.clone(),
+                        })
+                        .collect();
                 }
+
+                let item_count = item_tasks.len();
+                let show_count = show_tasks.len();
+                if item_count + show_count > 0 && pool.has_workers() {
+                    pool.note_run_started(&library_id);
+                    // Write BEFORE enqueue: both go through the serial
+                    // WriteActor, so the 'running' stamp is guaranteed to
+                    // land before any worker completion write. The persisted
+                    // enrichment_total is the ITEM count (progress-event-
+                    // consistent); shows ride on pending_shows in-memory so
+                    // completion is gated on them without polluting the item
+                    // counters.
+                    self.write_pipeline_status(
+                        &library_id,
+                        "enrichment",
+                        "running",
+                        0,
+                        item_count as i64,
+                        0,
+                    )
+                    .await;
+                    let _ = pool.enqueue(item_tasks);
+                    let _ = pool.enqueue(show_tasks);
+                    tracing::info!(
+                        %library_id,
+                        items = item_count,
+                        shows = show_count,
+                        "scan: {} items + {} shows enqueued for enrichment",
+                        item_count,
+                        show_count
+                    );
+                }
+                // work == 0 → no status change; the previous run's summary
+                // stays (it is the last completed run's final counters).
             }
 
             // Probe pool: only items that need probing (no technical_info row,
-            // or their mtime changed since the last probe).
+            // or their mtime changed since the last probe) — already
+            // freshness-aware, so an unchanged re-scan naturally enqueues 0.
             if let Some(ref pool) = self.probe_pool {
-                pool.reset_counters(&library_id);
                 let items_to_probe =
                     media_item::find_probe_needing_by_library_id(&self.pool, library_id.clone())
                         .await?;
-                let count = items_to_probe.len() as u64;
-                let tasks: Vec<ProbeTask> = items_to_probe
-                    .iter()
-                    .map(|item| ProbeTask {
-                        library_id: library_id.clone(),
-                        item_id: item.id.clone(),
-                        path: item.path.clone(),
-                        mtime: item.mtime,
-                        generation: 0,
-                    })
-                    .collect();
-                pool.enqueue(tasks);
+                let count = items_to_probe.len();
+                if count > 0 && pool.has_workers() {
+                    pool.note_run_started(&library_id);
+                    self.write_pipeline_status(&library_id, "probe", "running", 0, count as i64, 0)
+                        .await;
+                    let tasks: Vec<ProbeTask> = items_to_probe
+                        .iter()
+                        .map(|item| ProbeTask {
+                            library_id: library_id.clone(),
+                            item_id: item.id.clone(),
+                            path: item.path.clone(),
+                            mtime: item.mtime,
+                            generation: 0,
+                        })
+                        .collect();
+                    pool.enqueue(tasks);
 
-                tracing::info!(
-                    %library_id,
-                    items = count,
-                    enrichment = self.enrichment_pool.is_some(),
-                    probe = true,
-                    "scan: {} items enqueued into background worker pools",
-                    count
-                );
+                    tracing::info!(
+                        %library_id,
+                        items = count as u64,
+                        enrichment = self.enrichment_pool.is_some(),
+                        probe = true,
+                        "scan: {} items enqueued into background worker pools",
+                        count
+                    );
+                }
             }
         }
 
@@ -939,5 +1107,418 @@ mod tests {
         let stored = library::find_by_id(&pool, lib.id).await.expect("find");
         assert_eq!(stored.scan_status, ScanStatus::Idle);
         assert!(stored.last_scan_at.is_some());
+    }
+
+    /// The post-walk enqueue writes 'running' + the item total BEFORE tasks are
+    /// enqueued (Step 3), and the pool finalizes 'done' with the final counters
+    /// once workers drain (Step 4).
+    #[tokio::test]
+    async fn pipeline_stamps_running_then_done_with_final_counters() {
+        use crate::metadata::gateway::Gateway;
+        use crate::metadata::{
+            MatchProvider, ProviderError, ProviderMediaType, ProviderMetadata, ProviderSearchResult,
+        };
+        use crate::services::EnrichmentService;
+        use std::time::Duration;
+
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
+        let (lib, _dir) = library_with_file(&pool, handle.clone()).await;
+
+        // A provider that blocks in search until we release it, keeping the
+        // single task in flight so 'running' is observable after run_pipeline.
+        let gate = Arc::new(tokio::sync::Semaphore::new(0));
+        struct GatedProvider {
+            gate: Arc<tokio::sync::Semaphore>,
+        }
+        #[async_trait]
+        impl MatchProvider for GatedProvider {
+            fn name(&self) -> &'static str {
+                "gated"
+            }
+            async fn search(
+                &self,
+                _query: &str,
+                _media_type: &LibraryType,
+            ) -> Result<Vec<ProviderSearchResult>, ProviderError> {
+                let _permit = self
+                    .gate
+                    .acquire()
+                    .await
+                    .map_err(|_| ProviderError::ProviderFailure("gate closed".into()))?;
+                Ok(vec![ProviderSearchResult {
+                    provider_id: "gated-1".into(),
+                    title: "Gated Movie".into(),
+                    year: Some(2020),
+                    media_type: ProviderMediaType::Movie,
+                }])
+            }
+            async fn fetch_details(
+                &self,
+                _provider_id: &str,
+            ) -> Result<ProviderMetadata, ProviderError> {
+                Ok(ProviderMetadata {
+                    provider_id: "gated-1".into(),
+                    title: "Gated Movie".into(),
+                    year: Some(2020),
+                    media_type: ProviderMediaType::Movie,
+                    runtime: None,
+                    overview: None,
+                    poster_url: None,
+                    provider: "gated".into(),
+                    release_date: None,
+                    vote_average: None,
+                    vote_count: None,
+                    content_rating: None,
+                    genres: vec![],
+                    cast: vec![],
+                    crew: vec![],
+                    seasons: vec![],
+                    artist_credits: vec![],
+                })
+            }
+        }
+
+        let gateway = Gateway::new().with_match_providers(
+            LibraryType::Movie,
+            vec![Arc::new(GatedProvider { gate: gate.clone() })],
+        );
+        let service =
+            EnrichmentService::new_for_test(pool.clone(), gateway, EventBus::new(), handle.clone())
+                .await
+                .with_max_concurrent(1);
+        let enrichment_pool = service.spawn_pool();
+
+        let bus = EventBus::new();
+        let orchestrator = ScanOrchestratorService::new(
+            pool.clone(),
+            ScannerService::with_event_bus(pool.clone(), bus.clone())
+                .with_write_actor(handle.clone()),
+            bus,
+            Some(handle),
+        )
+        .with_enrichment_pool(enrichment_pool);
+
+        orchestrator
+            .run_pipeline(lib.id.clone(), Arc::new(AtomicBool::new(false)))
+            .await
+            .expect("pipeline should succeed");
+
+        // run_pipeline returns immediately after enqueuing — the 'running'
+        // stamp must already be visible (workers are blocked on the gate).
+        let running = library::find_by_id(&pool, lib.id.clone())
+            .await
+            .expect("find");
+        assert_eq!(
+            running.enrichment_status,
+            PipelineStatus::Running,
+            "running must be written before enqueue"
+        );
+        assert_eq!(running.enrichment_total, 1, "item total written at enqueue");
+
+        // Release — workers drain and the run finalizes.
+        gate.add_permits(10);
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let stored = library::find_by_id(&pool, lib.id.clone())
+                .await
+                .expect("find");
+            if stored.enrichment_status == PipelineStatus::Done {
+                assert_eq!(stored.enrichment_done, 1);
+                assert_eq!(stored.enrichment_total, 1);
+                assert_eq!(stored.enrichment_failed, 0);
+                break;
+            }
+            if tokio::time::Instant::now() > deadline {
+                panic!("enrichment never finalized to done");
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
+    /// Step 6: start() rejects with Busy while any background pool is active —
+    /// enrichment (run_active), probe (run_active), and trickplay
+    /// (counter-derived). The walk registry still yields AlreadyScanning.
+    #[tokio::test]
+    async fn start_rejects_busy_background_pools() {
+        use crate::metadata::gateway::Gateway;
+        use crate::services::{EnrichmentService, ProbeService, TrickplayService};
+        use crate::trickplay::TrickplayRunner;
+
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
+        let (lib, _dir) = library_with_file(&pool, handle.clone()).await;
+
+        // --- enrichment pool active (run_active, no tasks needed) ---
+        let gateway = Gateway::new().with_match_providers(
+            LibraryType::Movie,
+            vec![Arc::new(crate::metadata::StubProvider::new())
+                as Arc<dyn crate::metadata::MatchProvider>],
+        );
+        let svc =
+            EnrichmentService::new_for_test(pool.clone(), gateway, EventBus::new(), handle.clone())
+                .await
+                .with_max_concurrent(1);
+        let enrichment_pool = svc.spawn_pool();
+        enrichment_pool.note_run_started(&lib.id);
+
+        let orch = orchestrator(&pool, handle.clone(), EventBus::new())
+            .await
+            .with_enrichment_pool(enrichment_pool);
+        let err = orch
+            .start(lib.id.clone())
+            .await
+            .expect_err("enrichment active must reject");
+        assert!(
+            matches!(err, ScanOrchestratorError::Busy),
+            "expected Busy for active enrichment, got {err:?}"
+        );
+
+        // --- probe pool active ---
+        let probe_svc = ProbeService::new_for_test(pool.clone(), 1, handle.clone()).await;
+        let probe_pool = probe_svc.spawn_pool();
+        probe_pool.note_run_started(&lib.id);
+        let orch = orchestrator(&pool, handle.clone(), EventBus::new())
+            .await
+            .with_probe_pool(probe_pool);
+        let err = orch
+            .start(lib.id.clone())
+            .await
+            .expect_err("probe active must reject");
+        assert!(
+            matches!(err, ScanOrchestratorError::Busy),
+            "expected Busy for active probe, got {err:?}"
+        );
+
+        // --- trickplay pool active (counter-derived: an in-flight task) ---
+        let gate = Arc::new(tokio::sync::Semaphore::new(0));
+        struct GatedRunner {
+            gate: Arc<tokio::sync::Semaphore>,
+        }
+        #[async_trait]
+        impl TrickplayRunner for GatedRunner {
+            async fn generate_sprite(
+                &self,
+                _input: &std::path::Path,
+                _output: &std::path::Path,
+                _tile_rows: u32,
+            ) -> Result<bool, crate::trickplay::TrickplayError> {
+                let _permit =
+                    self.gate.acquire().await.map_err(|_| {
+                        crate::trickplay::TrickplayError::SpawnError("closed".into())
+                    })?;
+                Ok(false)
+            }
+            fn uses_hwaccel(&self) -> bool {
+                false
+            }
+        }
+        let cache = tempfile::TempDir::new().expect("temp dir");
+        let trickplay_svc = TrickplayService::new(
+            pool.clone(),
+            Arc::new(GatedRunner { gate: gate.clone() }),
+            cache.path().to_path_buf(),
+            10,
+            320,
+            180,
+            10,
+            1,
+            EventBus::new(),
+        );
+        let trickplay_pool = trickplay_svc.spawn_pool();
+        // A task that stays in flight (gated) → enqueued > processed. Seed
+        // technical_info (duration) first so generate_if_needed reaches the
+        // gated runner instead of failing fast with NoDuration.
+        let item = crate::test_support::seed_media_item(&handle, &lib.id, "/v/trick.mkv").await;
+        let probed = crate::probe::ProbedTechnicalInfo {
+            container: Some("matroska,webm".into()),
+            video_codec: Some("h264".into()),
+            audio_codec: Some("aac".into()),
+            resolution_width: Some(1920),
+            resolution_height: Some(1080),
+            duration_seconds: Some(125.0),
+            audio_tracks: vec![],
+            subtitle_tracks: vec![],
+        };
+        crate::models::technical_info::store_probe_result(&pool, &handle, item.id.clone(), &probed)
+            .await
+            .expect("store probe result");
+        trickplay_pool.enqueue(vec![crate::services::TrickplayTask {
+            item_id: item.id,
+            library_id: lib.id.clone(),
+            path: std::path::PathBuf::from(&item.path),
+            mtime: item.mtime,
+            generation: 0,
+        }]);
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            if trickplay_pool.active(&lib.id) {
+                break;
+            }
+            if tokio::time::Instant::now() > deadline {
+                panic!("trickplay task never became in-flight");
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+
+        let orch = orchestrator(&pool, handle, EventBus::new())
+            .await
+            .with_trickplay_pool(trickplay_pool);
+        let err = orch
+            .start(lib.id.clone())
+            .await
+            .expect_err("trickplay active must reject");
+        assert!(
+            matches!(err, ScanOrchestratorError::Busy),
+            "expected Busy for active trickplay, got {err:?}"
+        );
+
+        // --- walk registry still wins with AlreadyScanning ---
+        let orch = orchestrator(&pool, db.handle.clone(), EventBus::new()).await;
+        orch.registry.insert(lib.id.clone());
+        let err = orch.start(lib.id).await.expect_err("registry busy");
+        assert!(matches!(err, ScanOrchestratorError::AlreadyScanning));
+    }
+
+    /// Step 7: change-aware enrichment enqueue — a completed run's permanent
+    /// failures are NOT replayed on an unchanged re-scan, but an mtime change
+    /// re-enqueues the item. First scan (never done) takes the full pass.
+    #[tokio::test]
+    async fn change_aware_rescan_does_not_replay_failures() {
+        use crate::metadata::gateway::Gateway;
+        use crate::metadata::{
+            MatchProvider, ProviderError, ProviderMetadata, ProviderSearchResult,
+        };
+        use crate::models::PipelineStatus;
+        use crate::services::EnrichmentService;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::time::Duration;
+
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
+        let (lib, dir) = library_with_file(&pool, handle.clone()).await;
+
+        // A provider that always fails (permanent TMDb no-match) and counts
+        // how many times it was asked — the replay signal.
+        struct CountingFailingProvider {
+            calls: Arc<AtomicUsize>,
+        }
+        #[async_trait]
+        impl MatchProvider for CountingFailingProvider {
+            fn name(&self) -> &'static str {
+                "counting-fail"
+            }
+            async fn search(
+                &self,
+                query: &str,
+                _media_type: &LibraryType,
+            ) -> Result<Vec<ProviderSearchResult>, ProviderError> {
+                self.calls.fetch_add(1, Ordering::SeqCst);
+                Err(ProviderError::NotFound(query.to_string()))
+            }
+            async fn fetch_details(
+                &self,
+                _provider_id: &str,
+            ) -> Result<ProviderMetadata, ProviderError> {
+                unreachable!()
+            }
+        }
+        let calls = Arc::new(AtomicUsize::new(0));
+        let gateway = Gateway::new().with_match_providers(
+            LibraryType::Movie,
+            vec![Arc::new(CountingFailingProvider {
+                calls: calls.clone(),
+            })],
+        );
+        let service =
+            EnrichmentService::new_for_test(pool.clone(), gateway, EventBus::new(), handle.clone())
+                .await
+                .with_max_concurrent(1);
+        let enrichment_pool = service.spawn_pool();
+
+        let bus = EventBus::new();
+        let orchestrator = ScanOrchestratorService::new(
+            pool.clone(),
+            ScannerService::with_event_bus(pool.clone(), bus.clone())
+                .with_write_actor(handle.clone()),
+            bus,
+            Some(handle),
+        )
+        .with_enrichment_pool(enrichment_pool);
+
+        async fn await_done(pool: &SqlitePool, lib_id: &LibraryId) {
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+            loop {
+                let stored = library::find_by_id(pool, lib_id.clone())
+                    .await
+                    .expect("find");
+                if stored.enrichment_status == PipelineStatus::Done {
+                    return;
+                }
+                if tokio::time::Instant::now() > deadline {
+                    panic!("enrichment never reached done");
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        }
+
+        // Run 1 — status idle → full catch-up pass; the item is enqueued and
+        // fails permanently.
+        orchestrator
+            .run_pipeline(lib.id.clone(), Arc::new(AtomicBool::new(false)))
+            .await
+            .expect("run 1");
+        await_done(&pool, &lib.id).await;
+        let stored = library::find_by_id(&pool, lib.id.clone())
+            .await
+            .expect("find");
+        assert_eq!(stored.enrichment_failed, 1, "run 1 failed the item");
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            1,
+            "run 1 asked the provider once"
+        );
+
+        // Run 2 — unchanged re-scan after a completed run → since-bound finds
+        // nothing new → 0 work, no status write, no provider call (no replay).
+        // Sleep so `started` (seconds granularity) is strictly after run 1's
+        // walk-stamped updated_at.
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        orchestrator
+            .run_pipeline(lib.id.clone(), Arc::new(AtomicBool::new(false)))
+            .await
+            .expect("run 2");
+        let stored = library::find_by_id(&pool, lib.id.clone())
+            .await
+            .expect("find");
+        assert_eq!(
+            stored.enrichment_status,
+            PipelineStatus::Done,
+            "prior summary stays"
+        );
+        assert_eq!(stored.enrichment_failed, 1, "no fresh failure batch");
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            1,
+            "unchanged re-scan must not replay"
+        );
+
+        // Run 3 — the file changes (mtime) → the scanner stamps updated_at=now
+        // → the since-bound re-enqueues exactly that item.
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        std::fs::write(dir.path().join("movie.mkv"), b"changed content").expect("touch");
+        orchestrator
+            .run_pipeline(lib.id.clone(), Arc::new(AtomicBool::new(false)))
+            .await
+            .expect("run 3");
+        await_done(&pool, &lib.id).await;
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            2,
+            "changed file must be re-enqueued and retried"
+        );
     }
 }

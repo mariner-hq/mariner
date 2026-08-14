@@ -25,6 +25,7 @@ import {
 import { LibraryPage } from "@/pages/browse/LibraryPage";
 import { renderWithProvider } from "@/test/render-page";
 import { apiOk } from "@/test/api";
+import { strings } from "@/lib/strings";
 
 const mocks = createClientMocks(clientRef.current!);
 
@@ -72,17 +73,17 @@ function renderLibraryPage(initialPath = "/library") {
 }
 
 describe("LibraryPage", () => {
-  it("shows skeleton during initial load before items resolve", async () => {
+  it("shows the loading state during initial load before items resolve", async () => {
     getByIdMock.mockResolvedValue(apiOk(LIBRARIES[0]));
     // Items never resolve — query stays in loading state.
     itemsGetMock.mockReturnValue(new Promise(() => {}));
 
     renderLibraryPage();
 
-    // Skeleton should appear while items are loading.
+    // The unified logo loading state should appear while items are loading.
     await vi.waitFor(() => {
-      const skeletons = document.querySelectorAll(".aspect-\\[2\\/3\\]");
-      expect(skeletons.length).toBeGreaterThan(0);
+      expect(screen.getByRole("status")).toBeInTheDocument();
+      expect(screen.getByText(strings.common.loading)).toBeInTheDocument();
     });
   });
 
