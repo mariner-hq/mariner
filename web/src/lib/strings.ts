@@ -16,6 +16,7 @@ export const strings = {
     closeDialog: "Close dialog",
     back: "Back",
     close: "Close",
+    loading: "Loading…",
     skipToContent: "Skip to content",
     unknownError: "Something went wrong",
   },
@@ -646,6 +647,15 @@ export const strings = {
       if (done >= total) return `Seek previews · ${done} processed · ✓ Complete`;
       return `Seek previews · ${done} processed · Generating…`;
     },
+    /** Generic "enrichment is running" line for show-only runs, where the
+     *  item counter string ("0 processed · Fetching posters…") would be
+     *  misleading because `enrichment_total` is 0 (show tasks ride on the
+     *  in-pool pending_shows counter, never the item counters). */
+    enriching: "Enriching metadata…",
+    /** Generic "probe is running" line shown until the first live codec-info
+     *  tick arrives — the persisted probe snapshot is the enqueue snapshot
+     *  (done=0), so "0 processed" would be misleading on a fresh mount. */
+    probing: "Reading codec info…",
     backgroundTooltip: "Metadata, codec info, and seek previews will keep loading in the background.",
     /** Shown when a re-scan processes fewer items than the library contains —
      *  the rest already have metadata from a previous scan. */

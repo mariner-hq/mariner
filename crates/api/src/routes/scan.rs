@@ -36,7 +36,7 @@ use crate::error::ErrorBody;
         (status = 401, description = "Unauthorized", body = ErrorBody),
         (status = 403, description = "Forbidden — admin role required", body = ErrorBody),
         (status = 404, description = "Library not found", body = ErrorBody),
-        (status = 409, description = "A scan is already running for this library", body = ErrorBody),
+        (status = 409, description = "A scan or background enrichment/probing/trickplay is already running for this library", body = ErrorBody),
         (status = 422, description = "Library path is not set", body = ErrorBody),
         (status = 500, description = "Internal server error", body = ErrorBody),
     )

@@ -220,6 +220,59 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn init_pool_resets_crash_leftover_running_pipeline_status() {
+        // A restart cannot have a live background run (pools are fresh), so any
+        // persisted 'running' is a crash leftover and must reset to 'idle' —
+        // otherwise the next scan would take the since-bound path instead of
+        // the catch-up full pass (scan-pipeline-status Step 2, routed through
+        // the WriteActor's generic update so no raw write SQL lives outside
+        // the actor).
+        let dir = tempfile::tempdir().expect("temp dir");
+        let db_path = dir.path().join("test.db");
+
+        let pool = init_pool(&db_path).await.expect("init_pool");
+        let (actor, handle) = mariner_core::write_actor::WriteActor::new(&db_path)
+            .await
+            .expect("write actor");
+        actor.spawn();
+        let lib = mariner_core::test_support::seed_library(
+            &handle,
+            "Movies",
+            models::LibraryType::Movie,
+            "",
+        )
+        .await;
+        // Simulate a crash mid-run: both pools left stamped 'running'.
+        handle
+            .update(
+                mariner_core::write_actor::WritePriority::Low,
+                mariner_core::write_actor::TableName::Libraries,
+                vec!["enrichment_status", "probe_status"],
+                vec![
+                    mariner_core::write_actor::SqlValue::text("running"),
+                    mariner_core::write_actor::SqlValue::text("running"),
+                ],
+                vec!["id"],
+                vec![mariner_core::write_actor::SqlValue::text(lib.id.as_str())],
+            )
+            .await
+            .expect("stamp running");
+
+        let svc =
+            mariner_core::services::LibraryService::new(pool.clone()).with_write_actor(handle);
+        svc.reset_crash_leftover_pipeline_statuses()
+            .await
+            .expect("reconciliation");
+
+        let stored = models::library::find_by_id(&pool, lib.id)
+            .await
+            .expect("find library");
+        assert_eq!(stored.enrichment_status, models::PipelineStatus::Idle);
+        assert_eq!(stored.probe_status, models::PipelineStatus::Idle);
+        pool.close().await;
+    }
+
+    #[tokio::test]
     async fn init_event_pool_creates_activity_feed_table() {
         let dir = tempfile::tempdir().expect("temp dir");
         let events_path = dir.path().join("events.db");

@@ -1,5 +1,6 @@
 import { Outlet, useLocation, useNavigate } from "@tanstack/react-router";
 import { useEffect } from "react";
+import { LoadingState } from "@/components/ui/loading-state";
 import { useCurrentUser } from "@/hooks/use-auth";
 import { strings } from "@/lib/strings";
 
@@ -33,11 +34,7 @@ export function AuthGuard() {
   // While loading OR redirecting (error settles → effect navigates), keep
   // showing the loading state instead of a blank frame.
   if (isLoading || error || !user) {
-    return (
-      <div className="flex min-h-screen items-center justify-center text-muted-foreground">
-        {strings.auth.loading}
-      </div>
-    );
+    return <LoadingState label={strings.common.loading} className="min-h-screen" />;
   }
 
   return <Outlet />;

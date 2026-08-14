@@ -432,6 +432,37 @@ pub async fn find_enrichable_by_library_id(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
+/// Find items that need enrichment **and were new or changed since `since`**
+/// (a scan start time). The scanner stamps `created_at` on insert and
+/// `updated_at` on size/mtime updates, so `since = scan start` selects exactly
+/// the items touched by this scan. Used by the orchestrator's change-aware
+/// enqueue: after a completed enrichment run, an unchanged re-scan enqueues
+/// nothing — permanent failures are no longer replayed on every scan.
+///
+/// See docs/plans/scan-pipeline-status.md Step 7.
+pub async fn find_enrichable_by_library_id_since(
+    pool: &SqlitePool,
+    library_id: LibraryId,
+    since: i64,
+) -> Result<Vec<MediaItem>, ModelError> {
+    sqlx::query_as::<_, MediaItem>(
+        "SELECT mi.id, mi.library_id, mi.path, mi.size, mi.mtime, \
+                    mi.missing_since, mi.season_id, mi.episode_number, \
+                    mi.album_id, mi.track_number, mi.created_at, mi.updated_at \
+             FROM media_items mi \
+             LEFT JOIN media_metadata mm ON mm.media_item_id = mi.id \
+             WHERE mi.library_id = ?1 \
+               AND mi.missing_since IS NULL \
+               AND mm.media_item_id IS NULL \
+               AND (mi.created_at >= ?2 OR mi.updated_at >= ?2)",
+    )
+    .bind(library_id)
+    .bind(since)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
 /// Find media items in a library that need technical probing — items with no
 /// `media_technical_info` row, or whose file mtime changed since they were last
 /// probed. Mirrors `find_enrichable_by_library_id` for the probe pool: the

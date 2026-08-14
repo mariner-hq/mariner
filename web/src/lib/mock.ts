@@ -37,9 +37,9 @@ function item(
 }
 
 export const mockLibraries: LibraryResponse[] = [
-  { id: "lib-movies", name: "Movies", type: "movie", path: "/mnt/media/movies", last_scan_at: now - 7_200, scan_status: "idle", item_count: 248, trickplay_enabled: true, created_at: now, updated_at: now },
-  { id: "lib-tv", name: "TV Shows", type: "tv", path: "/mnt/media/tv", last_scan_at: now - 86_400, scan_status: "idle", item_count: 86, trickplay_enabled: true, created_at: now, updated_at: now },
-  { id: "lib-music", name: "Music", type: "music", path: "/mnt/media/music", last_scan_at: null, scan_status: "idle", item_count: 132, trickplay_enabled: true, created_at: now, updated_at: now },
+  { id: "lib-movies", name: "Movies", type: "movie", path: "/mnt/media/movies", last_scan_at: now - 7_200, scan_status: "idle", enrichment_status: "idle", enrichment_done: 0, enrichment_total: 0, enrichment_failed: 0, probe_status: "idle", probe_done: 0, probe_total: 0, probe_failed: 0, item_count: 248, trickplay_enabled: true, created_at: now, updated_at: now },
+  { id: "lib-tv", name: "TV Shows", type: "tv", path: "/mnt/media/tv", last_scan_at: now - 86_400, scan_status: "idle", enrichment_status: "idle", enrichment_done: 0, enrichment_total: 0, enrichment_failed: 0, probe_status: "idle", probe_done: 0, probe_total: 0, probe_failed: 0, item_count: 86, trickplay_enabled: true, created_at: now, updated_at: now },
+  { id: "lib-music", name: "Music", type: "music", path: "/mnt/media/music", last_scan_at: null, scan_status: "idle", enrichment_status: "idle", enrichment_done: 0, enrichment_total: 0, enrichment_failed: 0, probe_status: "idle", probe_done: 0, probe_total: 0, probe_failed: 0, item_count: 132, trickplay_enabled: true, created_at: now, updated_at: now },
 ];
 
 export const mockItems: ItemResponse[] = [

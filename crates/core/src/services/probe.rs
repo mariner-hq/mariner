@@ -17,12 +17,12 @@ use crate::events::{EventBus, ProbeBatchProgress};
 use crate::models;
 use crate::probe::{FfprobeRunner, ProbeRunner};
 use crate::services::trickplay::{TrickplayTask, TrickplayWorkerPool};
-use crate::write_actor::{WriteActorHandle, WriteCommand};
+use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand};
 use futures_util::FutureExt;
 use sqlx::SqlitePool;
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::mpsc;
@@ -36,6 +36,9 @@ struct ProbeCounters {
     already_fresh: AtomicU64,
     failed: AtomicU64,
     generation: AtomicU64,
+    /// Whether the current run has been stamped 'running' (via
+    /// [`ProbeWorkerPool::note_run_started`]) and awaits finalization.
+    run_active: AtomicBool,
 }
 
 impl Default for ProbeCounters {
@@ -47,6 +50,7 @@ impl Default for ProbeCounters {
             already_fresh: AtomicU64::new(0),
             failed: AtomicU64::new(0),
             generation: AtomicU64::new(0),
+            run_active: AtomicBool::new(false),
         }
     }
 }
@@ -58,6 +62,7 @@ impl ProbeCounters {
         self.probed.store(0, Ordering::Relaxed);
         self.already_fresh.store(0, Ordering::Relaxed);
         self.failed.store(0, Ordering::Relaxed);
+        self.run_active.store(false, Ordering::Relaxed);
         self.generation.fetch_add(1, Ordering::Relaxed);
     }
 }
@@ -125,6 +130,58 @@ pub struct ProbeTask {
     pub generation: u64,
 }
 
+/// Shared completion write for probe runs — the probe analog of enrichment's
+/// `maybe_finalize`. Called after every task (success path) and in the panic
+/// handler so a run can never get stuck at 'running'.
+///
+/// Single-winner via `compare_exchange` on `run_active`; the `WHERE` guard
+/// (`status='running' AND probe_total=<run total>`) keeps the write
+/// idempotent. Probe has no show analog — `total_processed >= enqueued_total`
+/// is the only gate.
+async fn probe_maybe_finalize(
+    counters: &Arc<Mutex<HashMap<LibraryId, Arc<ProbeCounters>>>>,
+    lid: &LibraryId,
+    write_actor: &WriteActorHandle,
+) {
+    let c = probe_counters_for(counters, lid);
+    if !c.run_active.load(Ordering::Relaxed) {
+        return;
+    }
+    let done =
+        c.total_processed.load(Ordering::Relaxed) >= c.enqueued_total.load(Ordering::Relaxed);
+    if !done {
+        return;
+    }
+    if c.run_active
+        .compare_exchange(true, false, Ordering::Relaxed, Ordering::Relaxed)
+        .is_err()
+    {
+        return;
+    }
+
+    let (tx, rx) = oneshot::channel();
+    let _ = write_actor.send_low(WriteCommand::GenericUpdate {
+        table: TableName::Libraries,
+        set_columns: vec!["probe_status", "probe_done", "probe_total", "probe_failed"],
+        set_values: vec![
+            SqlValue::text("done"),
+            SqlValue::integer(c.total_processed.load(Ordering::Relaxed) as i64),
+            SqlValue::integer(c.enqueued_total.load(Ordering::Relaxed) as i64),
+            SqlValue::integer(c.failed.load(Ordering::Relaxed) as i64),
+        ],
+        filter_columns: vec!["id", "probe_status", "probe_total"],
+        filter_values: vec![
+            SqlValue::text(lid.as_str()),
+            SqlValue::text("running"),
+            SqlValue::integer(c.enqueued_total.load(Ordering::Relaxed) as i64),
+        ],
+        reply: tx,
+    });
+    if let Ok(Err(e)) = rx.await {
+        tracing::error!(library_id = %lid, error = %e, "probe completion status write failed");
+    }
+}
+
 /// Background worker pool for technical probing.
 ///
 /// Accepts tasks via [`enqueue`](ProbeWorkerPool::enqueue) and processes
@@ -133,7 +190,8 @@ pub struct ProbeTask {
 #[derive(Clone)]
 pub struct ProbeWorkerPool {
     tx: mpsc::UnboundedSender<ProbeTask>,
-    #[allow(dead_code)]
+    /// Worker count recorded at spawn — `0` means "no workers, never busy".
+    max_concurrent: usize,
     counters: Arc<Mutex<HashMap<LibraryId, Arc<ProbeCounters>>>>,
 }
 
@@ -160,6 +218,34 @@ impl ProbeWorkerPool {
                 break;
             }
         }
+    }
+
+    /// Begin a tracked run: reset the per-library counters and mark the run
+    /// active. **Owns the reset** — callers must not also call
+    /// [`reset_counters`](Self::reset_counters). Called by the orchestrator
+    /// when it writes `probe_status = 'running'`.
+    pub fn note_run_started(&self, library_id: &LibraryId) {
+        let c = probe_counters_for(&self.counters, library_id);
+        c.reset();
+        c.run_active.store(true, Ordering::Relaxed);
+    }
+
+    /// True while a tracked run is active and workers exist to drain it. The
+    /// busy gate for re-scan rejection (Step 6).
+    pub fn active(&self, library_id: &LibraryId) -> bool {
+        if self.max_concurrent == 0 {
+            return false; // no workers — never "busy"
+        }
+        self.counters
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(library_id)
+            .is_some_and(|c| c.run_active.load(Ordering::Relaxed))
+    }
+
+    /// Whether the pool has at least one worker.
+    pub fn has_workers(&self) -> bool {
+        self.max_concurrent > 0
     }
 
     pub fn reset_counters(&self, library_id: &LibraryId) {
@@ -300,6 +386,9 @@ impl ProbeService {
             let counters = Arc::clone(&counters);
             let events = events.clone();
             let sem = Arc::clone(&sem);
+            // Cloned for the panic path — a panicked final task must still be
+            // able to write the completion status (Step 4).
+            let write_actor = self.write_actor.clone();
 
             tokio::spawn(async move {
                 loop {
@@ -327,6 +416,7 @@ impl ProbeService {
                     let events = events.clone();
                     let counters = Arc::clone(&counters);
                     let lid = task.library_id.clone();
+                    let write_actor = write_actor.clone();
 
                     let outcome = std::panic::AssertUnwindSafe(async {
                         let result = svc
@@ -379,6 +469,8 @@ impl ProbeService {
                                 .await;
                             }
                         }
+
+                        probe_maybe_finalize(&counters, &lid, &write_actor).await;
                     })
                     .catch_unwind()
                     .await;
@@ -398,12 +490,17 @@ impl ProbeService {
                             panic = %msg,
                             "probe pool worker: task panicked — continuing"
                         );
+                        probe_maybe_finalize(&counters, &lid, &write_actor).await;
                     }
                 }
             });
         }
 
-        ProbeWorkerPool { tx, counters }
+        ProbeWorkerPool {
+            tx,
+            max_concurrent,
+            counters,
+        }
     }
 
     /// Probe a batch of items in parallel, skipping those whose stored probe
@@ -633,6 +730,7 @@ mod tests {
 
     use crate::models::media_item;
     use crate::models::LibraryType;
+    use crate::models::{library, PipelineStatus};
     use crate::probe::{ProbeError, ProbedTechnicalInfo};
     use crate::test_support;
     use std::sync::atomic::AtomicUsize;
@@ -1074,5 +1172,72 @@ mod tests {
             parallel_dur,
             serial_dur
         );
+    }
+
+    /// A tracked pool run completes: the libraries row lands on 'done' with
+    /// the final probe counters (success path).
+    #[tokio::test]
+    async fn pool_stamps_probe_done_after_run() {
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
+        let dir = TempDir::new().expect("temp dir");
+        let (lib_id, item) = setup_item(&handle, &dir, "movie.mkv").await;
+
+        let svc = ProbeService::new_for_test(pool.clone(), 1, handle.clone())
+            .await
+            .with_runner(Arc::new(OkProbeRunner {
+                calls: AtomicUsize::new(0),
+            }));
+        let worker_pool = svc.spawn_pool();
+
+        // The orchestrator's exact sequence: note_run_started → 'running'
+        // write (with the enqueue-snapshot item total) → enqueue.
+        worker_pool.note_run_started(&lib_id);
+        handle
+            .update(
+                crate::write_actor::WritePriority::Low,
+                crate::write_actor::TableName::Libraries,
+                vec!["probe_status", "probe_total"],
+                vec![
+                    crate::write_actor::SqlValue::text("running"),
+                    crate::write_actor::SqlValue::integer(1),
+                ],
+                vec!["id"],
+                vec![crate::write_actor::SqlValue::text(lib_id.as_str())],
+            )
+            .await
+            .expect("stamp running");
+        worker_pool.enqueue(vec![ProbeTask {
+            library_id: lib_id.clone(),
+            item_id: item.id.clone(),
+            path: item.path.clone(),
+            mtime: item.mtime,
+            generation: 0,
+        }]);
+
+        // Poll until the run finalizes.
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let stored = library::find_by_id(&pool, lib_id.clone())
+                .await
+                .expect("find library");
+            if stored.probe_status == PipelineStatus::Done {
+                break;
+            }
+            if tokio::time::Instant::now() > deadline {
+                panic!("probe_status never reached done");
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+
+        let stored = library::find_by_id(&pool, lib_id.clone())
+            .await
+            .expect("find");
+        assert_eq!(stored.probe_status, PipelineStatus::Done);
+        assert_eq!(stored.probe_done, 1);
+        assert_eq!(stored.probe_total, 1);
+        assert_eq!(stored.probe_failed, 0);
+        assert!(!worker_pool.active(&lib_id), "run finalized → not busy");
     }
 }

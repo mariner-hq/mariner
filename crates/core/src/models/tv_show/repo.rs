@@ -154,6 +154,51 @@ pub async fn find_shows_needing_enrichment(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
+/// Show-level counterpart of `find_enrichable_by_library_id_since`: shows that
+/// need enrichment **and** have genuinely new work since `since` (a scan start
+/// time).
+///
+/// The bound is deliberately **split**, not a single `s.updated_at` check:
+/// adding a new season to an existing show inserts a `tv_seasons` row with
+/// `updated_at = now` and does **not** touch `tv_shows.updated_at` (verified
+/// against `execute_scaffold_tv_hierarchy`). A single show-level bound would
+/// skip exactly the case this query exists for — "new seasons added via
+/// re-scan that haven't been enriched yet" (the fn's own doc comment above).
+///
+/// - `s.poster_url IS NULL AND s.updated_at >= since` — a new show, or a
+///   previously-failed show retried because it changed.
+/// - `EXISTS (… ts.name IS NULL AND ts.updated_at >= since)` — a new season
+///   added this scan.
+///
+/// Permanent poster failures are therefore not replayed on unchanged re-scans;
+/// new seasons on existing shows are. See docs/plans/scan-pipeline-status.md
+/// Step 7.
+pub async fn find_shows_needing_enrichment_since(
+    pool: &SqlitePool,
+    library_id: LibraryId,
+    since: i64,
+) -> Result<Vec<TvShow>, ModelError> {
+    sqlx::query_as::<_, TvShow>(
+        "SELECT DISTINCT s.id, s.library_id, s.title, s.provider_id, s.provider, \
+             s.poster_url, s.overview, s.year, s.content_rating, \
+             s.created_at, s.updated_at \
+             FROM tv_shows s \
+             WHERE s.library_id = ?1 \
+               AND (\
+                    (s.poster_url IS NULL AND s.updated_at >= ?2) \
+                    OR EXISTS (SELECT 1 FROM tv_seasons ts \
+                               WHERE ts.show_id = s.id \
+                                 AND ts.name IS NULL \
+                                 AND ts.updated_at >= ?2)\
+               )",
+    )
+    .bind(library_id)
+    .bind(since)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
 /// Delete a TV show by its id.
 ///
 /// Returns `DatabaseError` if a foreign key constraint is triggered

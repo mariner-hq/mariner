@@ -103,6 +103,19 @@ pub struct LibraryResponse {
     pub last_scan_at: Option<i64>,
     /// `"idle"` or `"scanning"` — persisted so it survives SSE reconnects.
     pub scan_status: String,
+    /// `"idle" | "running" | "done"` — background enrichment lifecycle,
+    /// persisted so the admin cards converge without SSE (server authority).
+    pub enrichment_status: String,
+    /// Final counters of the last completed enrichment run (item-only).
+    pub enrichment_done: i64,
+    pub enrichment_total: i64,
+    pub enrichment_failed: i64,
+    /// `"idle" | "running" | "done"` — background probe lifecycle.
+    pub probe_status: String,
+    /// Final counters of the last completed probe run.
+    pub probe_done: i64,
+    pub probe_total: i64,
+    pub probe_failed: i64,
     pub item_count: i64,
     /// Whether background trickplay sprite generation is enabled for this library.
     pub trickplay_enabled: bool,
@@ -420,6 +433,14 @@ impl LibraryResponse {
             path: lib.path.clone(),
             last_scan_at: lib.last_scan_at,
             scan_status: lib.scan_status.as_str().to_owned(),
+            enrichment_status: lib.enrichment_status.as_str().to_owned(),
+            enrichment_done: lib.enrichment_done,
+            enrichment_total: lib.enrichment_total,
+            enrichment_failed: lib.enrichment_failed,
+            probe_status: lib.probe_status.as_str().to_owned(),
+            probe_done: lib.probe_done,
+            probe_total: lib.probe_total,
+            probe_failed: lib.probe_failed,
             item_count,
             trickplay_enabled: lib.trickplay_enabled,
             created_at: lib.created_at,

@@ -98,6 +98,19 @@ async fn main() {
     write_actor.spawn();
     tracing::info!("write actor started");
 
+    // Startup reconciliation (scan-pipeline-status Step 2): a restart cannot
+    // have a live background run, so any persisted 'running' is a crash
+    // leftover. Reset both pipeline statuses so the next scan takes the
+    // catch-up full enrichment pass. Routed through the WriteActor (generic
+    // update) so no raw write SQL lives outside the actor.
+    if let Err(e) = mariner_core::services::LibraryService::new(pool.clone())
+        .with_write_actor(write_actor_handle.clone())
+        .reset_crash_leftover_pipeline_statuses()
+        .await
+    {
+        tracing::warn!(error = %e, "pipeline-status startup reconciliation failed");
+    }
+
     // Build the event bus and register every subscriber. The bus must be fully
     // populated BEFORE the enrichment service is constructed — enrichment
     // clones the bus, and clones taken earlier would miss subscribers
@@ -254,6 +267,13 @@ async fn main() {
         state.events.clone(),
         Some(write_actor_handle.clone()),
     );
+
+    // The trickplay pool feeds the re-scan busy gate (enrichment/probe/trickplay
+    // must all drain before the pipeline can re-trigger). It is never enqueued
+    // by the orchestrator — the probe pool feeds it.
+    if let Some(ref tp) = trickplay_pool {
+        orch = orch.with_trickplay_pool(tp.clone());
+    }
 
     // Enrichment pool: metadata (provider search + fetch + DB write).
     if let Some(ref svc) = state.enrichment_service {

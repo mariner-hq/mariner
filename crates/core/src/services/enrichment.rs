@@ -24,7 +24,7 @@ use crate::models::{tv_season, tv_show, LibraryType, ModelError};
 use crate::models;
 use crate::parental::ContentRestriction;
 use crate::services::parental::assert_item_viewable;
-use crate::write_actor::{WriteActorHandle, WriteCommand};
+use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand};
 use futures_util::FutureExt;
 use sqlx::SqlitePool;
 use std::collections::HashMap;
@@ -46,6 +46,13 @@ struct EnrichmentCounters {
     enriched: AtomicU64,
     failed: AtomicU64,
     generation: AtomicU64,
+    /// Show tasks still in flight for this library — the status must not flip
+    /// to 'done' while shows are running (show tasks are deliberately excluded
+    /// from the item-only progress counters).
+    pending_shows: AtomicU64,
+    /// Whether the current run has been stamped 'running' (via
+    /// [`EnrichmentWorkerPool::note_run_started`]) and awaits finalization.
+    run_active: AtomicBool,
     /// std::sync::Mutex — held for microseconds. `unwrap_or_else`
     /// recovers the guard even if poisoned (panics in critical sections
     /// don't happen and wouldn't corrupt the data if they did).
@@ -60,6 +67,8 @@ impl Default for EnrichmentCounters {
             enriched: AtomicU64::new(0),
             failed: AtomicU64::new(0),
             generation: AtomicU64::new(0),
+            pending_shows: AtomicU64::new(0),
+            run_active: AtomicBool::new(false),
             failed_paths: Mutex::new(Vec::new()),
         }
     }
@@ -71,6 +80,8 @@ impl EnrichmentCounters {
         self.enqueued_total.store(0, Ordering::Relaxed);
         self.enriched.store(0, Ordering::Relaxed);
         self.failed.store(0, Ordering::Relaxed);
+        self.pending_shows.store(0, Ordering::Relaxed);
+        self.run_active.store(false, Ordering::Relaxed);
         self.generation.fetch_add(1, Ordering::Relaxed);
         self.failed_paths
             .lock()
@@ -227,8 +238,88 @@ pub enum EnrichmentTask {
 #[derive(Clone)]
 pub struct EnrichmentWorkerPool {
     tx: mpsc::UnboundedSender<EnrichmentTask>,
-    #[allow(dead_code)]
+    /// Worker count recorded at spawn — `0` means "no workers, never busy"
+    /// (the service can be configured with `max_concurrent = 0`).
+    max_concurrent: usize,
     counters: Arc<Mutex<HashMap<LibraryId, Arc<EnrichmentCounters>>>>,
+}
+
+/// Shared completion write for enrichment runs. Called after every item task,
+/// every show task, and in both panic arms so a run can never get stuck at
+/// 'running' with no workers left to finalize it.
+///
+/// Single-winner: only the worker that flips `run_active` true→false proceeds
+/// (two workers finishing simultaneously both pass the item/show checks, but
+/// the `compare_exchange` dedupes them to one write). The `WHERE` guard
+/// (`status='running' AND enrichment_total=<run total>`) keeps the write
+/// idempotent against any residual race.
+async fn maybe_finalize(
+    counters: &Arc<Mutex<HashMap<LibraryId, Arc<EnrichmentCounters>>>>,
+    lid: &LibraryId,
+    write_actor: &WriteActorHandle,
+) {
+    let c = enrichment_counters_for(counters, lid);
+    if !c.run_active.load(Ordering::Relaxed) {
+        return;
+    }
+    let items_done =
+        c.total_processed.load(Ordering::Relaxed) >= c.enqueued_total.load(Ordering::Relaxed);
+    // u64 — can never go negative; `== 0` means "no show tasks in flight".
+    let shows_done = c.pending_shows.load(Ordering::Relaxed) == 0;
+    if !(items_done && shows_done) {
+        return;
+    }
+    if c.run_active
+        .compare_exchange(true, false, Ordering::Relaxed, Ordering::Relaxed)
+        .is_err()
+    {
+        return;
+    }
+
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let _ = write_actor.send_low(WriteCommand::GenericUpdate {
+        table: TableName::Libraries,
+        set_columns: vec![
+            "enrichment_status",
+            "enrichment_done",
+            "enrichment_total",
+            "enrichment_failed",
+        ],
+        set_values: vec![
+            SqlValue::text("done"),
+            SqlValue::integer(c.total_processed.load(Ordering::Relaxed) as i64),
+            SqlValue::integer(c.enqueued_total.load(Ordering::Relaxed) as i64),
+            SqlValue::integer(c.failed.load(Ordering::Relaxed) as i64),
+        ],
+        // Defense-in-depth: only finalize the run whose total this row still
+        // records (a newer scan's `running` write would carry a new total).
+        filter_columns: vec!["id", "enrichment_status", "enrichment_total"],
+        filter_values: vec![
+            SqlValue::text(lid.as_str()),
+            SqlValue::text("running"),
+            SqlValue::integer(c.enqueued_total.load(Ordering::Relaxed) as i64),
+        ],
+        reply: tx,
+    });
+    if let Ok(Err(e)) = rx.await {
+        tracing::error!(library_id = %lid, error = %e, "enrichment completion status write failed");
+    }
+}
+
+/// Decrement the in-flight show counter (floored at 0). Called by the worker
+/// loop after every show task completes — success, failure, or panic. The
+/// increment lives in [`EnrichmentWorkerPool::enqueue`] (before the send
+/// loop), so a worker can never decrement before its own increment lands.
+fn note_show_finished_for(
+    counters: &Arc<Mutex<HashMap<LibraryId, Arc<EnrichmentCounters>>>>,
+    lid: &LibraryId,
+) {
+    let c = enrichment_counters_for(counters, lid);
+    c.pending_shows
+        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |v| {
+            Some(v.saturating_sub(1))
+        })
+        .ok();
 }
 
 impl EnrichmentWorkerPool {
@@ -237,12 +328,19 @@ impl EnrichmentWorkerPool {
     /// generation so workers discard stale item tasks when a new scan starts
     /// mid-processing. Show tasks are never generation-gated.
     ///
-    /// Only [`EnrichmentTask::Item`] tasks feed the progress counters — show
-    /// tasks still run, but must not inflate the item-level
-    /// [`BulkEnrichmentProgress`] users see in the UI.
-    pub fn enqueue(&self, tasks: Vec<EnrichmentTask>) {
+    /// Only [`EnrichmentTask::Item`] tasks feed the item progress counters —
+    /// show tasks still run, but must not inflate the item-level
+    /// [`BulkEnrichmentProgress`] users see in the UI. Show tasks are
+    /// accounted separately via `pending_shows`, incremented **before** the
+    /// send loop so a worker can never decrement it before the increment
+    /// lands (mirrors the existing `enqueued_total` pattern below).
+    ///
+    /// Returns `Err` when the channel is closed (all workers exited) so
+    /// callers like `enqueue_show` can surface it; the orchestrator ignores
+    /// the result with `let _ =`.
+    pub fn enqueue(&self, tasks: Vec<EnrichmentTask>) -> Result<(), EnrichmentError> {
         if tasks.is_empty() {
-            return;
+            return Ok(());
         }
         let lid = match &tasks[0] {
             EnrichmentTask::Item { library_id, .. } | EnrichmentTask::Show { library_id, .. } => {
@@ -256,7 +354,12 @@ impl EnrichmentWorkerPool {
             .iter()
             .filter(|t| matches!(t, EnrichmentTask::Item { .. }))
             .count() as u64;
+        let show_count = tasks
+            .iter()
+            .filter(|t| matches!(t, EnrichmentTask::Show { .. }))
+            .count() as u64;
         c.enqueued_total.fetch_add(item_count, Ordering::Relaxed);
+        c.pending_shows.fetch_add(show_count, Ordering::Relaxed);
         for (i, task) in tasks.into_iter().enumerate() {
             let task = match task {
                 EnrichmentTask::Item {
@@ -280,13 +383,55 @@ impl EnrichmentWorkerPool {
                     i,
                     count
                 );
-                break;
+                return Err(EnrichmentError::Provider(ProviderError::ProviderFailure(
+                    "enrichment pool channel closed".into(),
+                )));
             }
         }
+        Ok(())
+    }
+
+    /// Begin a tracked run: reset the per-library counters and mark the run
+    /// active. **Owns the reset** — callers must not also call
+    /// [`reset_counters`](Self::reset_counters) (that would double-bump the
+    /// generation and discard freshly-stamped tasks). Called by the
+    /// orchestrator when it writes `enrichment_status = 'running'`.
+    pub fn note_run_started(&self, library_id: &LibraryId) {
+        let c = enrichment_counters_for(&self.counters, library_id);
+        c.reset();
+        c.run_active.store(true, Ordering::Relaxed);
+    }
+
+    /// A show task finished (success, failure, or panic) — decrement
+    /// `pending_shows` (floored at 0) and finalize if the run is done.
+    pub fn note_show_finished(&self, library_id: &LibraryId) {
+        note_show_finished_for(&self.counters, library_id);
+    }
+
+    /// True while a tracked run is active and workers exist to drain it. The
+    /// busy gate for re-scan rejection (Step 6).
+    pub fn active(&self, library_id: &LibraryId) -> bool {
+        if self.max_concurrent == 0 {
+            return false; // no workers — never "busy"
+        }
+        self.counters
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(library_id)
+            .is_some_and(|c| c.run_active.load(Ordering::Relaxed))
+    }
+
+    /// Whether the pool has at least one worker. `max_concurrent = 0` pools
+    /// spawn no workers, so tasks never process — the orchestrator must not
+    /// stamp 'running' for them.
+    pub fn has_workers(&self) -> bool {
+        self.max_concurrent > 0
     }
 
     /// Reset per-library counters and bump the scan generation. Called by
-    /// the orchestrator before enqueuing items for a new scan.
+    /// the orchestrator before enqueuing items for a new scan. Prefer
+    /// [`note_run_started`](Self::note_run_started) for scan-triggered runs —
+    /// it also marks the run active so completion is written.
     pub fn reset_counters(&self, library_id: &LibraryId) {
         enrichment_counters_for(&self.counters, library_id).reset();
     }
@@ -314,10 +459,12 @@ pub struct EnrichmentService {
     per_item_timeout: Duration,
     /// Maximum concurrent enrichment operations for the worker pool.
     pub max_concurrent: usize,
-    /// Sender into the enrichment pool — populated by [`spawn_pool`].
-    /// API handlers use this to enqueue on-demand show enrichment
-    /// through the same worker pool as batch scans.
-    pool_tx: Arc<Mutex<Option<mpsc::UnboundedSender<EnrichmentTask>>>>,
+    /// The spawned worker pool — populated by [`spawn_pool`]. API handlers use
+    /// this to enqueue on-demand show enrichment **through the same route as
+    /// everything else** (`enqueue`), so `pending_shows` accounting stays
+    /// symmetric regardless of task origin (invariant: every task submission
+    /// goes through `EnrichmentWorkerPool::enqueue`).
+    worker_pool: Arc<Mutex<Option<EnrichmentWorkerPool>>>,
     /// WriteActor handle — all enrichment writes go through the actor.
     write_actor: WriteActorHandle,
 }
@@ -336,7 +483,7 @@ impl EnrichmentService {
             events,
             per_item_timeout: Duration::from_secs(120),
             max_concurrent: 1,
-            pool_tx: Arc::new(Mutex::new(None)),
+            worker_pool: Arc::new(Mutex::new(None)),
             write_actor,
         }
     }
@@ -374,13 +521,14 @@ impl EnrichmentService {
     /// Spawn background workers that process tasks from the pool's internal
     /// channel. Returns a handle the orchestrator uses to enqueue batches.
     ///
-    /// Stores a clone of the sender on `self` so API handlers can enqueue
-    /// on-demand show enrichment through the same pool.
+    /// Stores a clone of the pool on `self` so API handlers can enqueue
+    /// on-demand show enrichment through the same `enqueue` route as scans
+    /// (accounting invariant — no direct channel sends).
     pub fn spawn_pool(&self) -> EnrichmentWorkerPool {
         {
-            let tx_guard = self.pool_tx.lock().unwrap_or_else(|e| e.into_inner());
+            let pool_guard = self.worker_pool.lock().unwrap_or_else(|e| e.into_inner());
             assert!(
-                tx_guard.is_none(),
+                pool_guard.is_none(),
                 "spawn_pool called twice on the same EnrichmentService — \
                  each service clone produces exactly one pool; \
                  clone the service first if you need a second pool"
@@ -389,10 +537,6 @@ impl EnrichmentService {
 
         let (tx, rx) = mpsc::unbounded_channel::<EnrichmentTask>();
         let rx = Arc::new(tokio::sync::Mutex::new(rx));
-
-        // Store a clone so `enqueue_show` (and the admin endpoint) can send
-        // show tasks through the same channel.
-        *self.pool_tx.lock().unwrap_or_else(|e| e.into_inner()) = Some(tx.clone());
 
         let counters: Arc<Mutex<HashMap<LibraryId, Arc<EnrichmentCounters>>>> =
             Arc::new(Mutex::new(HashMap::new()));
@@ -407,12 +551,25 @@ impl EnrichmentService {
             );
         }
 
+        // Build the handle before spawning so `enqueue_show` can route through
+        // it immediately, and so `max_concurrent` (needed by `active()`/the
+        // busy gate) is recorded on the pool.
+        let pool = EnrichmentWorkerPool {
+            tx: tx.clone(),
+            max_concurrent,
+            counters: Arc::clone(&counters),
+        };
+        *self.worker_pool.lock().unwrap_or_else(|e| e.into_inner()) = Some(pool.clone());
+
         for _ in 0..max_concurrent {
             let svc = self.clone();
             let rx = Arc::clone(&rx);
             let counters = Arc::clone(&counters);
             let events = events.clone();
             let sem = Arc::clone(&sem);
+            // Cloned for the panic paths — a panicked final task must still be
+            // able to write the completion status (Step 4).
+            let write_actor = self.write_actor.clone();
 
             tokio::spawn(async move {
                 loop {
@@ -455,6 +612,7 @@ impl EnrichmentService {
                     let events = events.clone();
                     let counters = Arc::clone(&counters);
                     let lid2 = lid.clone();
+                    let write_actor = write_actor.clone();
 
                     let outcome = std::panic::AssertUnwindSafe(async {
                         match &task {
@@ -522,6 +680,17 @@ impl EnrichmentService {
                                     .await;
                             }
                         }
+
+                        // Completion check — every task-completion path funnels
+                        // through here (item arm, show arm, and both panic arms
+                        // below), so a run can never be left at 'running'.
+                        match &task {
+                            EnrichmentTask::Show { .. } => {
+                                note_show_finished_for(&counters, &lid2);
+                            }
+                            EnrichmentTask::Item { .. } => {}
+                        }
+                        maybe_finalize(&counters, &lid2, &write_actor).await;
                     })
                     .catch_unwind()
                     .await;
@@ -543,6 +712,7 @@ impl EnrichmentService {
                                     panic = %msg,
                                     "enrichment pool worker: task panicked — continuing"
                                 );
+                                maybe_finalize(&counters, &lid, &write_actor).await;
                             }
                             EnrichmentTask::Show { show_id, .. } => {
                                 tracing::error!(
@@ -550,6 +720,12 @@ impl EnrichmentService {
                                     panic = %msg,
                                     "enrichment pool worker: show task panicked — continuing"
                                 );
+                                // A panicked show task still counts as finished:
+                                // without this, `pending_shows` stays positive,
+                                // `shows_done` never becomes true, and the run
+                                // sticks at 'running' until a restart.
+                                note_show_finished_for(&counters, &lid);
+                                maybe_finalize(&counters, &lid, &write_actor).await;
                             }
                         }
                     }
@@ -557,22 +733,25 @@ impl EnrichmentService {
             });
         }
 
-        EnrichmentWorkerPool { tx, counters }
+        pool
     }
 
     /// Enqueue a show for enrichment through the worker pool.
     ///
-    /// Looks up the show's library for the task payload, then sends a
-    /// [`EnrichmentTask::Show`] through the pool channel. Returns immediately —
-    /// the actual enrichment runs asynchronously in a background worker. Used
-    /// by the `POST /shows/{id}/enrich` admin endpoint.
+    /// Looks up the show's library for the task payload, then routes a
+    /// [`EnrichmentTask::Show`] through the same [`enqueue`]
+    /// (EnrichmentWorkerPool::enqueue) route as scan batches — never a direct
+    /// channel send — so `pending_shows` accounting stays symmetric regardless
+    /// of task origin. Returns immediately; the actual enrichment runs
+    /// asynchronously in a background worker. Used by the `POST /shows/{id}/enrich`
+    /// admin endpoint.
     ///
     /// Show tasks are deliberately excluded from the progress counters — they
     /// are show-level background work, not item enrichment, so they never
     /// inflate the [`BulkEnrichmentProgress`] the UI reports.
     pub async fn enqueue_show(&self, show_id: ShowId) -> Result<(), EnrichmentError> {
-        let tx = self
-            .pool_tx
+        let pool = self
+            .worker_pool
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone()
@@ -590,13 +769,7 @@ impl EnrichmentService {
             library_id,
         };
 
-        tx.send(task).map_err(|_| {
-            EnrichmentError::Provider(ProviderError::ProviderFailure(
-                "enrichment pool channel closed".into(),
-            ))
-        })?;
-
-        Ok(())
+        pool.enqueue(vec![task])
     }
 
     /// Enrich a single media item by its ID.
@@ -953,6 +1126,7 @@ mod tests {
         ProviderSearchResult, RateLimit, StubProvider,
     };
     use crate::models::media_item;
+    use crate::models::{library, PipelineStatus};
     use crate::test_support;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Mutex;
@@ -2234,7 +2408,7 @@ mod tests {
                 generation: 0,
             })
             .collect();
-        worker_pool.enqueue(tasks);
+        worker_pool.enqueue(tasks).expect("enqueue item tasks");
 
         // Poll until all items are enriched (with timeout).
         let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
@@ -2357,7 +2531,7 @@ mod tests {
                 generation: 0,
             })
             .collect();
-        worker_pool.enqueue(old_tasks);
+        worker_pool.enqueue(old_tasks).expect("enqueue old tasks");
 
         // The single worker picks up the first old task and blocks in search().
         tokio::time::sleep(Duration::from_millis(100)).await;
@@ -2376,7 +2550,7 @@ mod tests {
                 generation: 0,
             })
             .collect();
-        worker_pool.enqueue(new_tasks);
+        worker_pool.enqueue(new_tasks).expect("enqueue new tasks");
 
         // Release the gate — the in-flight task completes (gen was valid
         // when it was picked), then the worker discards the second old task
@@ -2499,7 +2673,7 @@ mod tests {
             })
             .collect();
         let expected_total = tasks.len() as u64;
-        worker_pool.enqueue(tasks);
+        worker_pool.enqueue(tasks).expect("enqueue tasks");
 
         // Wait for processing to finish.
         let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
@@ -2628,11 +2802,13 @@ mod tests {
                 generation: 0,
             })
             .collect();
-        worker_pool.enqueue(tasks);
-        worker_pool.enqueue(vec![EnrichmentTask::Show {
-            show_id: show.id.clone(),
-            library_id: tv_lib.id.clone(),
-        }]);
+        worker_pool.enqueue(tasks).expect("enqueue item tasks");
+        worker_pool
+            .enqueue(vec![EnrichmentTask::Show {
+                show_id: show.id.clone(),
+                library_id: tv_lib.id.clone(),
+            }])
+            .expect("enqueue show task");
 
         // Wait for the items to finish AND the show enrichment to complete.
         let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
@@ -2754,7 +2930,7 @@ mod tests {
                 generation: 0,
             })
             .collect();
-        worker_pool.enqueue(tasks_a);
+        worker_pool.enqueue(tasks_a).expect("enqueue lib A tasks");
 
         // Enqueue lib B items.
         worker_pool.reset_counters(&lib_b.id);
@@ -2768,7 +2944,7 @@ mod tests {
                 generation: 0,
             })
             .collect();
-        worker_pool.enqueue(tasks_b);
+        worker_pool.enqueue(tasks_b).expect("enqueue lib B tasks");
 
         // Wait for all 5 items to be processed.
         let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
@@ -2886,5 +3062,467 @@ mod tests {
             seasons.iter().any(|s| s.name.is_some()),
             "at least one season should have a name"
         );
+    }
+
+    // ------------------------------------------------------------------
+    // Scan-pipeline status: run accounting + completion writes (Step 3/4)
+    // ------------------------------------------------------------------
+
+    /// Poll `library.enrichment_status` until it equals `expected` (or panic).
+    async fn await_enrichment_status(pool: &SqlitePool, lib: &models::Library, expected: &str) {
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let stored = library::find_by_id(pool, lib.id.clone())
+                .await
+                .expect("find library");
+            if stored.enrichment_status.as_str() == expected {
+                return;
+            }
+            if tokio::time::Instant::now() > deadline {
+                panic!(
+                    "enrichment_status never reached {expected:?}, last: {:?}",
+                    stored.enrichment_status.as_str()
+                );
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    }
+
+    /// A provider whose `search` blocks until a gate is released.
+    struct GatedProvider {
+        gate: Arc<tokio::sync::Semaphore>,
+    }
+    #[async_trait::async_trait]
+    impl MatchProvider for GatedProvider {
+        fn name(&self) -> &'static str {
+            "gated"
+        }
+        async fn search(
+            &self,
+            _query: &str,
+            _media_type: &LibraryType,
+        ) -> Result<Vec<ProviderSearchResult>, ProviderError> {
+            let _permit = self
+                .gate
+                .acquire()
+                .await
+                .map_err(|_| ProviderError::ProviderFailure("gate closed".into()))?;
+            Ok(vec![ProviderSearchResult {
+                provider_id: "gated-1".into(),
+                title: "Gated".into(),
+                year: Some(2020),
+                media_type: ProviderMediaType::Tv,
+            }])
+        }
+        async fn fetch_details(
+            &self,
+            _provider_id: &str,
+        ) -> Result<ProviderMetadata, ProviderError> {
+            Ok(stub_meta("gated"))
+        }
+    }
+
+    /// A provider that panics in `search` — exercises the show panic arm.
+    struct PanicProvider;
+    #[async_trait::async_trait]
+    impl MatchProvider for PanicProvider {
+        fn name(&self) -> &'static str {
+            "panic"
+        }
+        async fn search(
+            &self,
+            _query: &str,
+            _media_type: &LibraryType,
+        ) -> Result<Vec<ProviderSearchResult>, ProviderError> {
+            panic!("show enrichment search panicked")
+        }
+        async fn fetch_details(
+            &self,
+            _provider_id: &str,
+        ) -> Result<ProviderMetadata, ProviderError> {
+            unreachable!()
+        }
+    }
+
+    /// Item run completes: the libraries row lands on 'done' with the final
+    /// item-only counters.
+    #[tokio::test]
+    async fn pool_stamps_done_with_final_counters_after_item_run() {
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
+        let dir = TempDir::new().unwrap();
+        let lib =
+            test_support::seed_library(&handle, "done-counters", LibraryType::Movie, "").await;
+
+        let mut item_ids = Vec::new();
+        for filename in ["Example Title (2010).mkv", "Example Title (1999).mkv"] {
+            let path = dir.path().join(filename);
+            std::fs::write(&path, b"data").unwrap();
+            let item = test_support::seed_media_item(&handle, &lib.id, filename).await;
+            item_ids.push(item.id);
+        }
+
+        let gateway = Gateway::new().with_match_providers(
+            LibraryType::Movie,
+            vec![Arc::new(StubProvider::new()) as Arc<dyn MatchProvider>],
+        );
+        let service =
+            EnrichmentService::new_for_test(pool.clone(), gateway, EventBus::new(), handle.clone())
+                .await
+                .with_max_concurrent(2);
+        let worker_pool = service.spawn_pool();
+
+        // The orchestrator's exact sequence: note_run_started → 'running'
+        // write (with the enqueue-snapshot item total) → enqueue.
+        worker_pool.note_run_started(&lib.id);
+        handle
+            .update(
+                crate::write_actor::WritePriority::Low,
+                crate::write_actor::TableName::Libraries,
+                vec!["enrichment_status", "enrichment_total"],
+                vec![
+                    crate::write_actor::SqlValue::text("running"),
+                    crate::write_actor::SqlValue::integer(2),
+                ],
+                vec!["id"],
+                vec![crate::write_actor::SqlValue::text(lib.id.as_str())],
+            )
+            .await
+            .expect("stamp running");
+        let tasks: Vec<EnrichmentTask> = item_ids
+            .iter()
+            .map(|id| EnrichmentTask::Item {
+                item_id: id.clone(),
+                library_id: lib.id.clone(),
+                path: String::new(),
+                mtime: 0,
+                generation: 0,
+            })
+            .collect();
+        worker_pool.enqueue(tasks).expect("enqueue");
+
+        await_enrichment_status(&pool, &lib, "done").await;
+
+        let stored = library::find_by_id(&pool, lib.id.clone())
+            .await
+            .expect("find");
+        assert_eq!(stored.enrichment_status, PipelineStatus::Done);
+        assert_eq!(stored.enrichment_done, 2);
+        assert_eq!(stored.enrichment_total, 2);
+        assert_eq!(stored.enrichment_failed, 0);
+        assert!(!worker_pool.active(&lib.id), "run finalized → not busy");
+    }
+
+    /// Show-only run: `enrichment_total` stays 0, the status must remain
+    /// 'running' until the (single) show finishes — `pending_shows` gates
+    /// completion without polluting the item counters — then writes done(0,0,0).
+    #[tokio::test]
+    async fn show_only_run_stays_running_until_show_finishes() {
+        use std::time::Duration;
+
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
+        let lib = test_support::seed_library(&handle, "show-only", LibraryType::Tv, "").await;
+        let t = test_support::now_secs();
+        let show = test_support::insert_tv_show(
+            &handle,
+            &tv_show::NewTvShow {
+                library_id: lib.id.clone(),
+                title: "Gated Show".to_owned(),
+                provider_id: None,
+                provider: None,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert show");
+        test_support::insert_tv_season(
+            &handle,
+            &tv_season::NewTvSeason {
+                show_id: show.id.clone(),
+                season_number: 1,
+                provider_id: None,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert season");
+
+        let gate = Arc::new(tokio::sync::Semaphore::new(0));
+        let gateway = Gateway::new().with_match_providers(
+            LibraryType::Tv,
+            vec![Arc::new(GatedProvider { gate: gate.clone() }) as Arc<dyn MatchProvider>],
+        );
+        let service =
+            EnrichmentService::new_for_test(pool.clone(), gateway, EventBus::new(), handle.clone())
+                .await
+                .with_max_concurrent(1);
+        let worker_pool = service.spawn_pool();
+
+        worker_pool.note_run_started(&lib.id);
+        handle
+            .update(
+                crate::write_actor::WritePriority::Low,
+                crate::write_actor::TableName::Libraries,
+                vec!["enrichment_status", "enrichment_total"],
+                vec![
+                    crate::write_actor::SqlValue::text("running"),
+                    crate::write_actor::SqlValue::integer(0),
+                ],
+                vec!["id"],
+                vec![crate::write_actor::SqlValue::text(lib.id.as_str())],
+            )
+            .await
+            .expect("stamp running");
+        worker_pool
+            .enqueue(vec![EnrichmentTask::Show {
+                show_id: show.id.clone(),
+                library_id: lib.id.clone(),
+            }])
+            .expect("enqueue show");
+
+        // The worker picks the show up and blocks in search — with 0 items,
+        // items_done is trivially true, so this proves shows_done is what gates.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let mid = library::find_by_id(&pool, lib.id.clone())
+            .await
+            .expect("find");
+        assert_eq!(
+            mid.enrichment_status,
+            PipelineStatus::Running,
+            "status must stay running while the show is in flight"
+        );
+        assert_eq!(
+            mid.enrichment_total, 0,
+            "show-only run keeps item total at 0"
+        );
+        assert!(worker_pool.active(&lib.id));
+
+        gate.add_permits(1);
+        await_enrichment_status(&pool, &lib, "done").await;
+
+        let stored = library::find_by_id(&pool, lib.id.clone())
+            .await
+            .expect("find");
+        assert_eq!(stored.enrichment_status, PipelineStatus::Done);
+        assert_eq!(stored.enrichment_done, 0);
+        assert_eq!(stored.enrichment_total, 0);
+        assert_eq!(stored.enrichment_failed, 0);
+        assert!(!worker_pool.active(&lib.id));
+    }
+
+    /// A panicked **final item** task must still finalize the run: the Item
+    /// panic arm bumps `failed`/`total_processed` and then calls
+    /// `maybe_finalize` — without it the status sticks at 'running'.
+    #[tokio::test]
+    async fn panicked_final_item_task_still_finalizes_run() {
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
+        let dir = TempDir::new().unwrap();
+        let lib = test_support::seed_library(&handle, "panic-item", LibraryType::Movie, "").await;
+
+        let path = dir.path().join("Panic Item (2020).mkv");
+        std::fs::write(&path, b"data").unwrap();
+        let item = test_support::seed_media_item(&handle, &lib.id, "Panic Item (2020).mkv").await;
+
+        // The movie provider panics in search — the single item task panics.
+        let gateway = Gateway::new().with_match_providers(
+            LibraryType::Movie,
+            vec![Arc::new(PanicProvider) as Arc<dyn MatchProvider>],
+        );
+        let service =
+            EnrichmentService::new_for_test(pool.clone(), gateway, EventBus::new(), handle.clone())
+                .await
+                .with_max_concurrent(1);
+        let worker_pool = service.spawn_pool();
+
+        worker_pool.note_run_started(&lib.id);
+        handle
+            .update(
+                crate::write_actor::WritePriority::Low,
+                crate::write_actor::TableName::Libraries,
+                vec!["enrichment_status", "enrichment_total"],
+                vec![
+                    crate::write_actor::SqlValue::text("running"),
+                    crate::write_actor::SqlValue::integer(1),
+                ],
+                vec!["id"],
+                vec![crate::write_actor::SqlValue::text(lib.id.as_str())],
+            )
+            .await
+            .expect("stamp running");
+        worker_pool
+            .enqueue(vec![EnrichmentTask::Item {
+                item_id: item.id,
+                library_id: lib.id.clone(),
+                path: String::new(),
+                mtime: 0,
+                generation: 0,
+            }])
+            .expect("enqueue item");
+
+        await_enrichment_status(&pool, &lib, "done").await;
+        let stored = library::find_by_id(&pool, lib.id.clone())
+            .await
+            .expect("find");
+        assert_eq!(stored.enrichment_status, PipelineStatus::Done);
+        assert_eq!(
+            stored.enrichment_done, 1,
+            "the panicked item counted as processed"
+        );
+        assert_eq!(
+            stored.enrichment_failed, 1,
+            "the panicked item counted as failed"
+        );
+        assert!(!worker_pool.active(&lib.id));
+    }
+
+    /// A panicked show task must decrement `pending_shows` (Show panic arm)
+    /// and let the run finalize — without it the status sticks at 'running'
+    /// and re-scans 409 until a restart.
+    #[tokio::test]
+    async fn panicked_show_task_still_finalizes_run() {
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
+        let lib = test_support::seed_library(&handle, "panic-show", LibraryType::Tv, "").await;
+        let t = test_support::now_secs();
+        let show = test_support::insert_tv_show(
+            &handle,
+            &tv_show::NewTvShow {
+                library_id: lib.id.clone(),
+                title: "Panic Show".to_owned(),
+                provider_id: None,
+                provider: None,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert show");
+        test_support::insert_tv_season(
+            &handle,
+            &tv_season::NewTvSeason {
+                show_id: show.id.clone(),
+                season_number: 1,
+                provider_id: None,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert season");
+
+        let gateway = Gateway::new().with_match_providers(
+            LibraryType::Tv,
+            vec![Arc::new(PanicProvider) as Arc<dyn MatchProvider>],
+        );
+        let service =
+            EnrichmentService::new_for_test(pool.clone(), gateway, EventBus::new(), handle.clone())
+                .await
+                .with_max_concurrent(1);
+        let worker_pool = service.spawn_pool();
+
+        worker_pool.note_run_started(&lib.id);
+        handle
+            .update(
+                crate::write_actor::WritePriority::Low,
+                crate::write_actor::TableName::Libraries,
+                vec!["enrichment_status", "enrichment_total"],
+                vec![
+                    crate::write_actor::SqlValue::text("running"),
+                    crate::write_actor::SqlValue::integer(0),
+                ],
+                vec!["id"],
+                vec![crate::write_actor::SqlValue::text(lib.id.as_str())],
+            )
+            .await
+            .expect("stamp running");
+        worker_pool
+            .enqueue(vec![EnrichmentTask::Show {
+                show_id: show.id.clone(),
+                library_id: lib.id.clone(),
+            }])
+            .expect("enqueue show");
+
+        await_enrichment_status(&pool, &lib, "done").await;
+        let stored = library::find_by_id(&pool, lib.id.clone())
+            .await
+            .expect("find");
+        assert_eq!(stored.enrichment_status, PipelineStatus::Done);
+        assert!(!worker_pool.active(&lib.id));
+    }
+
+    /// On-demand `enqueue_show` routes through `pool.enqueue` (accounting
+    /// invariant), so `pending_shows` increments and a lone on-demand show
+    /// both starts and finalizes a run.
+    #[tokio::test]
+    async fn on_demand_show_enqueue_routes_through_pool_and_finalizes() {
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
+        let lib = test_support::seed_library(&handle, "on-demand", LibraryType::Tv, "").await;
+        let t = test_support::now_secs();
+        let show = test_support::insert_tv_show(
+            &handle,
+            &tv_show::NewTvShow {
+                library_id: lib.id.clone(),
+                title: "Test Show".to_owned(),
+                provider_id: None,
+                provider: None,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert show");
+        test_support::insert_tv_season(
+            &handle,
+            &tv_season::NewTvSeason {
+                show_id: show.id.clone(),
+                season_number: 1,
+                provider_id: None,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert season");
+
+        let service = enrichment_service(pool.clone(), handle.clone()).await;
+        let worker_pool = service.spawn_pool();
+
+        // Simulate the scan having stamped 'running' (the run the on-demand
+        // show now counts against).
+        worker_pool.note_run_started(&lib.id);
+        handle
+            .update(
+                crate::write_actor::WritePriority::Low,
+                crate::write_actor::TableName::Libraries,
+                vec!["enrichment_status", "enrichment_total"],
+                vec![
+                    crate::write_actor::SqlValue::text("running"),
+                    crate::write_actor::SqlValue::integer(0),
+                ],
+                vec!["id"],
+                vec![crate::write_actor::SqlValue::text(lib.id.as_str())],
+            )
+            .await
+            .expect("stamp running");
+        service
+            .enqueue_show(show.id.clone())
+            .await
+            .expect("enqueue show");
+
+        await_enrichment_status(&pool, &lib, "done").await;
+        let stored = library::find_by_id(&pool, lib.id.clone())
+            .await
+            .expect("find");
+        assert_eq!(stored.enrichment_status, PipelineStatus::Done);
     }
 }

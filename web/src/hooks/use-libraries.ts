@@ -10,11 +10,24 @@ type LibraryResponse = components["schemas"]["LibraryResponse"];
 type CreateLibraryRequest = components["schemas"]["CreateLibraryRequest"];
 type UpdateLibraryRequest = components["schemas"]["UpdateLibraryRequest"];
 
-/** Library list (switcher, admin pages). */
-export function useLibraries() {
+/** Shape of the `refetchInterval` callback's query argument — the admin pages
+ *  only need the resolved data to decide whether to keep polling. */
+type RefetchIntervalFn = (query: {
+  state: { data?: LibraryResponse[] | undefined };
+}) => number | false;
+
+/** Library list (switcher, admin pages).
+ *
+ * `options.refetchInterval` is passed through to `useQuery` — the admin
+ * pages use it to poll while a scan/background run is active (server
+ * authority, scan-pipeline-status Step 9). */
+export function useLibraries(options?: {
+  refetchInterval?: number | false | RefetchIntervalFn;
+}) {
   return useQuery({
     queryKey: libraryKeys.all,
     queryFn: async () => assertOk(await client.libraries.list.get()),
+    ...options,
   });
 }
 

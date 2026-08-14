@@ -1,6 +1,7 @@
 import { useNavigate } from "@tanstack/react-router";
 import { PosterCard } from "@/components/media/poster-card";
 import { EmptyState } from "@/components/ui/empty-state";
+import { LoadingState } from "@/components/ui/loading-state";
 import { Button } from "@/components/ui/button";
 import { useFavorites } from "@/hooks/use-items";
 import { strings } from "@/lib/strings";
@@ -8,7 +9,11 @@ import { strings } from "@/lib/strings";
 /** Favorites/watchlist — favorited items, newest first (08). */
 export function FavoritesPage() {
   const navigate = useNavigate();
-  const { data: favorites = [] } = useFavorites();
+  const { data: favorites = [], isPending } = useFavorites();
+
+  if (isPending) {
+    return <LoadingState label={strings.common.loading} />;
+  }
 
   if (favorites.length === 0) {
     return (

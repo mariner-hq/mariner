@@ -110,6 +110,170 @@ describe("AdminLibrariesPage", () => {
     expect(screen.getByText(strings.admin.libraries.scanning)).toBeInTheDocument();
   });
 
+  it("converges to the last-scan summary when enrichment is done (server authority, no SSE)", async () => {
+    // Server authority (Step 9): with no SSE at all, the card must converge
+    // from the libraries response. A completed run shows the relative-time
+    // summary, not a permanently stuck ✓ Complete label.
+    listGetMock.mockResolvedValue(
+      apiOk([
+        makeLibrary({
+          enrichment_status: "done",
+          enrichment_done: 17,
+          enrichment_total: 17,
+          enrichment_failed: 4,
+          last_scan_at: Math.floor(Date.now() / 1000) - 120,
+        }),
+      ]),
+    );
+
+    renderAdminLibraries();
+
+    expect(await screen.findByText(/Last scan/)).toBeInTheDocument();
+    expect(screen.queryByText(strings.scan.bgMetadata(17, 17, 4))).not.toBeInTheDocument();
+
+    // The Scan item is enabled (no pool active).
+    fireEvent.click(screen.getByRole("button", { name: strings.admin.libraries.cardMenu("Movies") }));
+    expect(screen.getByRole("menuitem", { name: strings.admin.scan.runNow })).not.toBeDisabled();
+  });
+
+  it("renders a generic enriching line while enrichment is running (no live tick yet) and disables the Scan item", async () => {
+    // The persisted snapshot is done=0 during a run — the card must not show
+    // "0 processed"; it shows a generic label until the first SSE tick.
+    listGetMock.mockResolvedValue(
+      apiOk([
+        makeLibrary({
+          enrichment_status: "running",
+          enrichment_done: 0,
+          enrichment_total: 17,
+          enrichment_failed: 0,
+        }),
+      ]),
+    );
+
+    renderAdminLibraries();
+
+    expect(await screen.findByText(strings.scan.enriching)).toBeInTheDocument();
+    expect(screen.queryByText(strings.scan.bgMetadata(0, 17, 0))).not.toBeInTheDocument();
+    // The processing line replaces the last-scan summary — never both at once.
+    expect(screen.queryByText(strings.admin.libraries.neverScanned)).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: strings.admin.libraries.cardMenu("Movies") }));
+    expect(screen.getByRole("menuitem", { name: strings.admin.scan.scanning })).toBeDisabled();
+  });
+
+  it("shows live enrichment counters once the SSE ticker reports progress", async () => {
+    listGetMock.mockResolvedValue(
+      apiOk([
+        makeLibrary({
+          enrichment_status: "running",
+          enrichment_done: 0,
+          enrichment_total: 17,
+          enrichment_failed: 0,
+        }),
+      ]),
+    );
+
+    renderAdminLibraries();
+
+    // Initially no live tick → generic label.
+    expect(await screen.findByText(strings.scan.enriching)).toBeInTheDocument();
+
+    // A live progress tick refines the counters.
+    emitScan("enrichment.progress", {
+      library_id: "lib-1",
+      done: 5,
+      total: 17,
+      failed: 1,
+    });
+    expect(await screen.findByText(strings.scan.bgMetadata(5, 17, 1))).toBeInTheDocument();
+  });
+
+  it("renders the generic enriching line for a show-only run (total=0)", async () => {
+    // A show-only enrichment run has enrichment_total=0 — the item counter
+    // string ("0 processed · Fetching posters…") would be misleading.
+    listGetMock.mockResolvedValue(
+      apiOk([
+        makeLibrary({
+          enrichment_status: "running",
+          enrichment_done: 0,
+          enrichment_total: 0,
+          enrichment_failed: 0,
+        }),
+      ]),
+    );
+
+    renderAdminLibraries();
+
+    expect(await screen.findByText(strings.scan.enriching)).toBeInTheDocument();
+    expect(screen.queryByText(strings.scan.bgMetadata(0, 0, 0))).not.toBeInTheDocument();
+  });
+
+  it("renders enrichment and probe lines additively when both pools run", async () => {
+    listGetMock.mockResolvedValue(
+      apiOk([
+        makeLibrary({
+          enrichment_status: "running",
+          enrichment_done: 0,
+          enrichment_total: 17,
+          enrichment_failed: 0,
+          probe_status: "running",
+          probe_done: 0,
+          probe_total: 15,
+        }),
+      ]),
+    );
+
+    renderAdminLibraries();
+
+    expect(await screen.findByText(strings.scan.enriching)).toBeInTheDocument();
+    expect(screen.getByText(strings.scan.probing)).toBeInTheDocument();
+  });
+
+  it("shows only the still-running probe line once enrichment finishes", async () => {
+    listGetMock.mockResolvedValue(
+      apiOk([
+        makeLibrary({
+          enrichment_status: "done",
+          enrichment_done: 17,
+          enrichment_total: 17,
+          enrichment_failed: 4,
+          probe_status: "running",
+          probe_done: 0,
+          probe_total: 15,
+          last_scan_at: Math.floor(Date.now() / 1000) - 60,
+        }),
+      ]),
+    );
+
+    renderAdminLibraries();
+
+    // Probe is still running, so the card shows the processing line and must
+    // NOT show the "Last scan" summary at the same time.
+    expect(await screen.findByText(strings.scan.probing)).toBeInTheDocument();
+    expect(screen.queryByText(strings.scan.bgMetadata(17, 17, 4))).not.toBeInTheDocument();
+    expect(screen.queryByText(/Last scan/)).not.toBeInTheDocument();
+  });
+
+  it("falls through to the last-scan summary when a done(0,0,0) run finished", async () => {
+    // A show-only run completes as done(0,0,0) — the card must show the
+    // last-scan summary, not an empty pool section.
+    listGetMock.mockResolvedValue(
+      apiOk([
+        makeLibrary({
+          enrichment_status: "done",
+          enrichment_done: 0,
+          enrichment_total: 0,
+          enrichment_failed: 0,
+          last_scan_at: Math.floor(Date.now() / 1000) - 120,
+        }),
+      ]),
+    );
+
+    renderAdminLibraries();
+
+    expect(await screen.findByText(/Last scan/)).toBeInTheDocument();
+  });
+
   it("confirms deletion before removing a library", async () => {
     listGetMock.mockResolvedValue(apiOk([makeLibrary({ item_count: 3 })]));
     deleteMock.mockResolvedValue(apiOk(undefined));
