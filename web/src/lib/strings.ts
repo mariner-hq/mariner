@@ -82,10 +82,11 @@ export const strings = {
     atUsername: (username: string) => `@${username}`,
   },
   home: {
-    greeting: (name: string) => `Welcome, ${name}`,
+    welcomeBack: (name: string) => `Welcome back, ${name}`,
     continueWatching: "Continue watching",
     latestAdditions: "Latest additions",
-    recommended: "Recommended for you",
+    featured: "Featured",
+    minutesLeft: (time: string) => `${time} left`,
     // P3.2: role-aware empty state — admin sets up the first library, a
     // standard user asks the server owner.
     emptyTitle: "Your library is waiting",

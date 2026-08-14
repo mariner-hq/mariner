@@ -36,10 +36,10 @@ export function RailLink({ to, label, icon: Icon }: { to: string; label: string;
       to={to}
       aria-current={active ? "page" : undefined}
       className={cn(
-        "flex items-center gap-3 rounded-lg px-4 py-3 transition-all active:scale-95",
+        "flex items-center gap-3 rounded-lg border px-4 py-3 transition-all active:scale-95",
         active
-          ? "bg-secondary-container text-on-secondary-container"
-          : "text-on-surface-variant hover:bg-surface-variant",
+          ? "border-accent-sea-glass/30 bg-accent-sea-glass/15 text-accent-sea-glass"
+          : "border-transparent text-on-surface-variant hover:bg-surface-variant",
       )}
     >
       <Icon className="h-5 w-5" />

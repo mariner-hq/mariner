@@ -41,3 +41,13 @@ export function formatRelativeTime(unixSeconds: number, locale = "en", now = Dat
   if (elapsed < 604800) return rtf.format(-Math.round(elapsed / 86400), "day");
   return rtf.format(-Math.round(elapsed / 604800), "week");
 }
+
+/** Remaining watch time from runtime in minutes and watched fraction (0–1),
+ *  e.g. "1h 12m" — the continue-watching card meta line (P3.3). */
+export function formatRemaining(runtimeMinutes: number, progress: number): string {
+  const total = Math.max(0, Math.round(runtimeMinutes * (1 - progress)));
+  const hours = Math.floor(total / 60);
+  const minutes = total % 60;
+  if (hours > 0) return minutes > 0 ? `${hours}h ${minutes}m` : `${hours}h`;
+  return `${minutes}m`;
+}

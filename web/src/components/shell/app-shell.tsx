@@ -3,6 +3,7 @@ import { Outlet, useNavigate } from "@tanstack/react-router";
 import { ShellBottomNav } from "@/components/shell/shell-bottom-nav";
 import { ShellRail } from "@/components/shell/shell-rail";
 import { ShellTopBar } from "@/components/shell/shell-top-bar";
+import { PosterHoverProvider } from "@/components/media/poster-hover";
 import { useActivityEntries } from "@/hooks/use-activity";
 import { useCurrentUser, useLogout } from "@/hooks/use-auth";
 import { strings } from "@/lib/strings";
@@ -52,30 +53,32 @@ export function AppShell() {
   const activity = useMemo(() => feed.slice(0, 3), [feed]);
 
   return (
-    <div className="min-h-screen bg-background">
-      <a
-        href="#main-content"
-        className="sr-only z-50 rounded-md bg-surface-container-high px-4 py-2 text-sm text-on-surface focus:not-sr-only focus:fixed focus:left-4 focus:top-4"
-      >
-        {strings.common.skipToContent}
-      </a>
-      <ShellTopBar
-        onSearch={onSearch}
-        activity={activity}
-        onMarkAllRead={onMarkAllRead}
-        onSignOut={onSignOut}
-        displayName={displayName}
-        username={user?.username ?? ""}
-        easyReading={easyReading}
-        onToggleEasyReading={onToggleEasyReading}
-      />
-      <ShellRail isAdmin={isAdmin} />
-      <main id="main-content" className="pb-24 pt-24 lg:pl-72">
-        <div className="content-main px-gutter-mobile md:px-gutter-desktop">
-          <Outlet />
-        </div>
-      </main>
-      <ShellBottomNav isAdmin={isAdmin} />
-    </div>
+    <PosterHoverProvider>
+      <div className="min-h-screen">
+        <a
+          href="#main-content"
+          className="sr-only z-50 rounded-md bg-surface-container-high px-4 py-2 text-sm text-on-surface focus:not-sr-only focus:fixed focus:left-4 focus:top-4"
+        >
+          {strings.common.skipToContent}
+        </a>
+        <ShellTopBar
+          onSearch={onSearch}
+          activity={activity}
+          onMarkAllRead={onMarkAllRead}
+          onSignOut={onSignOut}
+          displayName={displayName}
+          username={user?.username ?? ""}
+          easyReading={easyReading}
+          onToggleEasyReading={onToggleEasyReading}
+        />
+        <ShellRail isAdmin={isAdmin} />
+        <main id="main-content" className="pb-24 pt-24 lg:pl-72">
+          <div className="content-main px-gutter-mobile md:px-gutter-desktop">
+            <Outlet />
+          </div>
+        </main>
+        <ShellBottomNav isAdmin={isAdmin} />
+      </div>
+    </PosterHoverProvider>
   );
 }

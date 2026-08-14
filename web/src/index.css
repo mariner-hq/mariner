@@ -190,7 +190,10 @@
     @apply bg-background;
   }
   body {
-    @apply bg-background text-foreground antialiased;
+    /* No bg here: the ambient poster wash (PosterHoverProvider) is a
+       negative-z fixed layer and an opaque body background would paint over
+       it (stacking order). html keeps bg-background as the flat canvas. */
+    @apply text-foreground antialiased;
     font-family: var(--font-sans);
   }
   ::selection {

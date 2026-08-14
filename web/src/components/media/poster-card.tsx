@@ -4,6 +4,7 @@ import { DropdownMenu } from "@/components/ui/dropdown-menu";
 import { ArtImage } from "@/components/ui/art-image";
 import { MissingArtwork } from "@/components/media/missing-artwork";
 import { Progress } from "@/components/ui/progress";
+import { useSetPosterHover } from "@/components/media/poster-hover";
 import { itemPosterAspect } from "@/lib/constants";
 import { strings } from "@/lib/strings";
 import { cn } from "@/lib/utils";
@@ -51,6 +52,7 @@ export function PosterCard({
   menuContent,
   className,
 }: PosterCardProps) {
+  const setHoveredSrc = useSetPosterHover();
   // Derived from the item's TV/music markers (no library lookup — survives
   // the API swap when fixture library ids become real ones).
   const aspect = itemPosterAspect(item);
@@ -65,7 +67,14 @@ export function PosterCard({
   );
 
   return (
-    <div className={cn("group w-full cursor-pointer", className)}>
+    <div
+      className={cn("group w-full cursor-pointer", className)}
+      // The shell's ambient backdrop echoes the art under the cursor.
+      onMouseEnter={() => {
+        if (item.poster_url) setHoveredSrc(item.poster_url);
+      }}
+      onMouseLeave={() => setHoveredSrc(null)}
+    >
       <div
         className={cn(
           "relative mb-2 overflow-hidden rounded-lg border border-outline-variant/20 bg-surface-container shadow-sm transition-transform duration-200 group-hover:-translate-y-0.5",

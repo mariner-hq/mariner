@@ -30,7 +30,6 @@ const mocks = createClientMocks(clientRef.current!);
 const listGetMock = mocks("libraries.list.get");
 const itemsGetMock = mocks("libraries.items.get");
 const continueWatchingMock = mocks("playback.continue_watching.get");
-const favoritesMock = mocks("favorites.list.get");
 
 import { useCurrentUser } from "@/hooks/use-auth";
 
@@ -57,7 +56,6 @@ beforeEach(() => {
   listGetMock.mockReset();
   itemsGetMock.mockReset();
   continueWatchingMock.mockReset();
-  favoritesMock.mockReset();
   // Default admin session for every test; the standard-user test overrides it.
   // mockReturnValue (not Once): the page can re-render while its rows load, so
   // the override must survive more than one useCurrentUser call.
@@ -72,7 +70,6 @@ describe("HomePage", () => {
     listGetMock.mockResolvedValue(apiOk([LIBRARY]));
     itemsGetMock.mockResolvedValue(apiOk({ items: [title], total: 1, offset: 0, limit: 8 }));
     continueWatchingMock.mockResolvedValue(apiOk([title]));
-    favoritesMock.mockResolvedValue(apiOk({ items: [title], total: 1, offset: 0, limit: 20 }));
   }
 
   it("greets the signed-in user by display name", async () => {
@@ -80,15 +77,18 @@ describe("HomePage", () => {
 
     renderHomePage();
 
-    expect(await screen.findByText("Welcome, Alice")).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: /Welcome back, Alice/ })).toBeInTheDocument();
   });
 
-  it("renders the continue-watching and latest-additions rows", async () => {
+  it("renders the featured hero and the continue-watching and latest-additions rows", async () => {
     seedContent();
 
     renderHomePage();
 
-    expect(await screen.findByText("Continue watching")).toBeInTheDocument();
+    // The hero comes from the newest content, so it renders whenever the
+    // library is populated — no dependence on favorites/watch history.
+    expect(await screen.findByText("Featured")).toBeInTheDocument();
+    expect(screen.getByText("Continue watching")).toBeInTheDocument();
     expect(screen.getByText("Latest additions")).toBeInTheDocument();
     expect((await screen.findAllByText("Example Title")).length).toBeGreaterThan(0);
   });
@@ -96,7 +96,6 @@ describe("HomePage", () => {
   it("shows the admin empty state when there are no libraries", async () => {
     listGetMock.mockResolvedValue(apiOk([]));
     continueWatchingMock.mockResolvedValue(apiOk([]));
-    favoritesMock.mockResolvedValue(apiOk({ items: [], total: 0, offset: 0, limit: 20 }));
 
     renderHomePage();
 
@@ -115,7 +114,6 @@ describe("HomePage", () => {
     );
     listGetMock.mockResolvedValue(apiOk([]));
     continueWatchingMock.mockResolvedValue(apiOk([]));
-    favoritesMock.mockResolvedValue(apiOk({ items: [], total: 0, offset: 0, limit: 20 }));
 
     renderHomePage();
 
@@ -128,7 +126,6 @@ describe("HomePage", () => {
     // not flash the setup CTA on a server that may already have content.
     listGetMock.mockReturnValue(new Promise(() => {}));
     continueWatchingMock.mockResolvedValue(apiOk([]));
-    favoritesMock.mockResolvedValue(apiOk({ items: [], total: 0, offset: 0, limit: 20 }));
 
     renderHomePage();
 
@@ -139,11 +136,10 @@ describe("HomePage", () => {
   it("does not show the empty-state CTA when the rows fail to load", async () => {
     listGetMock.mockRejectedValue({ code: "network", message: "offline" });
     continueWatchingMock.mockResolvedValue(apiOk([]));
-    favoritesMock.mockResolvedValue(apiOk({ items: [], total: 0, offset: 0, limit: 20 }));
 
     renderHomePage();
 
-    expect(await screen.findByText("Welcome, Alice")).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: /Welcome back, Alice/ })).toBeInTheDocument();
     expect(screen.queryByText(strings.home.emptyTitle)).not.toBeInTheDocument();
     expect(screen.queryByText(strings.home.emptyAction)).not.toBeInTheDocument();
   });

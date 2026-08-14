@@ -108,7 +108,7 @@ describe("AuthGuard", () => {
 
     renderApp();
 
-    expect(await screen.findByText("Welcome, Alice")).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: /Welcome back, Alice/ })).toBeInTheDocument();
   });
 
   it("redirects to /login when the session is missing (401)", async () => {
