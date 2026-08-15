@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Check, Languages } from "lucide-react";
-import { ErrorBrand, ErrorLayout } from "@/components/errors/error-layout";
+import { ErrorBrand, ErrorLayout } from "@/components/errors/ErrorLayout";
 import { cn } from "@/lib/utils";
 import { strings } from "@/lib/strings";
 

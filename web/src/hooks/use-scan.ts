@@ -261,8 +261,8 @@ export function aggregateScanProgress(states: readonly ScanProgressState[]): Agg
 
 /**
  * Scan progress across several libraries at once (wizard step 3).
- * Reads from localStorage — each library's state is persisted by
- * [`useScanProgress`].
+ * Seeds from localStorage on mount and persists every SSE update itself,
+ * so the wizard survives a refresh mid-scan.
  */
 export function useScansProgress(
   libraryIds: readonly string[],

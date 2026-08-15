@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import { ChevronRight, X } from "lucide-react";
-import { PosterCard } from "@/components/media/poster-card";
-import { EmptyState } from "@/components/ui/empty-state";
-import { Switch } from "@/components/ui/switch";
+import { PosterCard } from "@/components/media/PosterCard";
+import { EmptyState } from "@/components/ui/EmptyState";
+import { Switch } from "@/components/ui/Switch";
 import { useCollection, useCollectionItems } from "@/hooks/use-collections";
 import { cn } from "@/lib/utils";
 import { strings } from "@/lib/strings";

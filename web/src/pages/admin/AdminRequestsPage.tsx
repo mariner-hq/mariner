@@ -1,11 +1,11 @@
 import { useEffect, useState } from "react";
 import { CheckCircle2, Send } from "lucide-react";
 import { useNavigate, useSearch } from "@tanstack/react-router";
-import { AdminPageLayout } from "@/components/admin/admin-page-layout";
+import { AdminPageLayout } from "@/components/admin/AdminPageLayout";
 import { FIELD_INPUT_CLASSES as adminInputClasses } from "@/lib/constants";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Tabs } from "@/components/ui/tabs";
+import { Badge } from "@/components/ui/Badge";
+import { Button } from "@/components/ui/Button";
+import { Tabs } from "@/components/ui/Tabs";
 import { type RequestFilter } from "@/lib/constants";
 import { useRequests } from "@/hooks/use-admin-settings";
 import type { MockRequest } from "@/hooks/use-admin-settings";

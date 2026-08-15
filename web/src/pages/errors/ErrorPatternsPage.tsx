@@ -1,5 +1,5 @@
-import { ErrorState } from "@/components/ui/error-state";
-import { ErrorBrand } from "@/components/errors/error-layout";
+import { ErrorState } from "@/components/ui/ErrorState";
+import { ErrorBrand } from "@/components/errors/ErrorLayout";
 import { strings } from "@/lib/strings";
 
 // Pattern bodies carry the full plain-language sentence; there is no separate

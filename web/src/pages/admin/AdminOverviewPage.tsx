@@ -1,6 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { Archive, CopyX, HardDrive, Import, Library, ScanSearch, Users } from "lucide-react";
-import { AdminPageLayout } from "@/components/admin/admin-page-layout";
+import { AdminPageLayout } from "@/components/admin/AdminPageLayout";
 import { strings } from "@/lib/strings";
 
 const TILES = [

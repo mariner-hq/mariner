@@ -1,5 +1,16 @@
-import { describe, expect, it } from "vitest";
-import { screen } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, screen } from "@testing-library/react";
+import { createClientMockShape, createClientMocks } from "@/test/mocks/client";
+
+const { clientRef } = vi.hoisted(() => ({
+  clientRef: { current: null as ReturnType<typeof createClientMockShape> | null },
+}));
+vi.mock("@/lib/client", () => {
+  const shape = createClientMockShape();
+  clientRef.current = shape;
+  return { client: shape };
+});
+
 import {
   createMemoryHistory,
   createRootRoute,
@@ -10,27 +21,437 @@ import {
 } from "@tanstack/react-router";
 import { ItemDetailPage } from "../ItemDetailPage";
 import { renderWithProvider } from "@/test/render-page";
+import { apiOk } from "@/test/api";
+import { makeItem } from "@/test/factories";
 import { strings } from "@/lib/strings";
+
+const resolve = createClientMocks(clientRef.current!);
+const itemGetMock = resolve("items.getById.get");
+const favoritePutMock = resolve("favorites.update.put");
+const favoriteDeleteMock = resolve("favorites.deleteById.delete");
+const technicalInfoMock = resolve("items.technical_info.get");
+const genreItemsMock = resolve("genres.items.get");
+
+/** Silences the harness's "no notFoundComponent" warning when a test
+ *  navigates to a route that isn't in the mini route tree. */
+const NotFoundStub = () => null;
+
+beforeEach(() => {
+  itemGetMock.mockReset();
+  favoritePutMock.mockReset();
+  favoriteDeleteMock.mockReset();
+  technicalInfoMock.mockReset();
+  genreItemsMock.mockReset();
+  // Defaults: unprobed item (no technical block) and no related items.
+  technicalInfoMock.mockResolvedValue(apiOk({ summary: null, audio_tracks: [], subtitle_tracks: [] }));
+  genreItemsMock.mockResolvedValue(apiOk({ items: [], total: 0, offset: 0, limit: 12 }));
+});
 
 // Mirrors the app's route nesting (router.ts): auth-guard → shell → item/$id,
 // so the page's `useParams({ from: "/auth-guard/shell/item/$id" })` resolves.
-function renderItemDetailPage() {
+function renderItemDetailPage(id = "item-1") {
   const rootRoute = createRootRoute({ component: Outlet });
   const authGuardRoute = createRoute({ getParentRoute: () => rootRoute, id: "auth-guard", component: Outlet });
   const shellRoute = createRoute({ getParentRoute: () => authGuardRoute, id: "shell", component: Outlet });
   const itemRoute = createRoute({ getParentRoute: () => shellRoute, path: "/item/$id", component: ItemDetailPage });
   const router = createRouter({
     routeTree: rootRoute.addChildren([authGuardRoute.addChildren([shellRoute.addChildren([itemRoute])])]),
-    history: createMemoryHistory({ initialEntries: ["/item/item-silent-void"] }),
+    history: createMemoryHistory({ initialEntries: [`/item/${id}`] }),
+    defaultNotFoundComponent: NotFoundStub,
   });
-  return renderWithProvider(<RouterProvider router={router} />);
+  return { ...renderWithProvider(<RouterProvider router={router} />), router };
 }
 
 describe("ItemDetailPage", () => {
-  it("renders the item title and overview section", async () => {
+  it("shows a loading skeleton while the item fetch is in flight", async () => {
+    itemGetMock.mockReturnValue(new Promise(() => {}));
+
     renderItemDetailPage();
 
-    expect(await screen.findByRole("heading", { name: "The Silent Void" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: strings.detail.overview })).toBeInTheDocument();
+    await vi.waitFor(() => {
+      expect(document.querySelectorAll(".animate-pulse").length).toBeGreaterThan(0);
+    });
+  });
+
+  it("shows the not-found state when the item is missing", async () => {
+    itemGetMock.mockRejectedValue({ code: "not_found", message: "Not found" });
+
+    renderItemDetailPage("missing-item");
+
+    expect(await screen.findByText(strings.detail.notFound)).toBeInTheDocument();
+  });
+
+  it("renders item data from the hook", async () => {
+    const item = makeItem({
+      id: "item-1",
+      title: "Test Movie",
+      year: 2024,
+      runtime: 120,
+      content_rating: "PG-13",
+      overview: "A test overview.",
+      genres: [
+        { id: "g-1", name: "Action" },
+        { id: "g-2", name: "Drama" },
+      ],
+      cast: [
+        { id: "c-1", person_id: "p-1", name: "Actor One", character_name: "Hero", billing_order: 1, headshot_url: null },
+      ],
+      crew: [
+        { id: "cr-1", person_id: "p-2", name: "Director One", job: "Director", headshot_url: null },
+      ],
+    });
+    itemGetMock.mockResolvedValue(apiOk(item));
+
+    renderItemDetailPage();
+
+    expect(await screen.findByRole("heading", { name: "Test Movie" })).toBeInTheDocument();
+    expect(screen.getByText("A test overview.")).toBeInTheDocument();
+    expect(screen.getByText("Action")).toBeInTheDocument();
+    expect(screen.getByText("Drama")).toBeInTheDocument();
+    expect(screen.getByText("Actor One")).toBeInTheDocument();
+    expect(screen.getByText("Hero")).toBeInTheDocument();
+    expect(screen.getByText("Director One")).toBeInTheDocument();
+  });
+
+  it("renders overview, cast, crew, and metadata sidebar sections", async () => {
+    const item = makeItem({
+      id: "item-1",
+      overview: "Overview text.",
+      cast: [{ id: "c-1", person_id: "p-1", name: "Actor One", character_name: "Role", billing_order: 1, headshot_url: null }],
+      crew: [{ id: "cr-1", person_id: "p-2", name: "Crew One", job: "Writer", headshot_url: null }],
+      year: 2023,
+      runtime: 90,
+    });
+    itemGetMock.mockResolvedValue(apiOk(item));
+    technicalInfoMock.mockResolvedValue(
+      apiOk({
+        summary: {
+          container: "mkv",
+          video_codec: "h264",
+          audio_codec: "aac",
+          resolution_width: 1920,
+          resolution_height: 1080,
+          duration_seconds: 5400,
+          created_at: 1,
+          updated_at: 1,
+        },
+        audio_tracks: [],
+        subtitle_tracks: [],
+      }),
+    );
+
+    renderItemDetailPage();
+
+    expect(await screen.findByRole("heading", { name: strings.detail.overview })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: strings.detail.cast })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: strings.detail.crew })).toBeInTheDocument();
+    expect(screen.getByText(strings.detail.year)).toBeInTheDocument();
+    expect(screen.getByText(strings.detail.runtimeLabel)).toBeInTheDocument();
+    // Runtime comes from the probe (5400s = 90m), not the metadata value.
+    expect(screen.getByText("90m")).toBeInTheDocument();
+  });
+
+  it("handles missing overview, cast, and crew gracefully", async () => {
+    const item = makeItem({
+      id: "item-1",
+      title: "Minimal Item",
+      overview: null,
+      cast: [],
+      crew: [],
+      genres: [],
+    });
+    itemGetMock.mockResolvedValue(apiOk(item));
+
+    renderItemDetailPage();
+
+    expect(await screen.findByRole("heading", { name: "Minimal Item" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: strings.detail.overview })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: strings.detail.cast })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: strings.detail.crew })).not.toBeInTheDocument();
+  });
+
+  it("FavoriteButton shows a filled heart when favorited", async () => {
+    const item = makeItem({ id: "item-1", favorited: true });
+    itemGetMock.mockResolvedValue(apiOk(item));
+
+    renderItemDetailPage();
+
+    const button = await screen.findByRole("button", { name: strings.detail.unfavorite });
+    expect(button).toHaveAttribute("aria-pressed", "true");
+    const heart = button.querySelector("svg");
+    expect(heart?.classList.contains("fill-current")).toBe(true);
+  });
+
+  it("FavoriteButton shows an outlined heart when not favorited", async () => {
+    const item = makeItem({ id: "item-1", favorited: false });
+    itemGetMock.mockResolvedValue(apiOk(item));
+
+    renderItemDetailPage();
+
+    const button = await screen.findByRole("button", { name: strings.detail.favorite });
+    expect(button).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("toggles against the optimistic value while the detail refetch is in flight", async () => {
+    const item = makeItem({ id: "item-1", title: "Test Movie", favorited: false });
+    // First fetch: not favorited. The post-mutation refetch stays in flight
+    // so the second click lands in the settle→refetch window.
+    itemGetMock.mockResolvedValueOnce(apiOk(item)).mockReturnValue(new Promise(() => {}));
+    favoritePutMock.mockResolvedValue(apiOk(undefined));
+    favoriteDeleteMock.mockResolvedValue(apiOk(undefined));
+
+    renderItemDetailPage();
+
+    const favoriteButton = await screen.findByRole("button", { name: strings.detail.favorite });
+    fireEvent.click(favoriteButton); // favorite → PUT
+
+    await vi.waitFor(() => expect(favoritePutMock).toHaveBeenCalledWith("item-1"));
+    // Mutation settled → the button re-enables while the refetch is pending.
+    await vi.waitFor(() => expect(favoriteButton).toBeEnabled());
+
+    // The button now reads the optimistic cache (favorited=true), so this
+    // click must unfavorite via DELETE — not re-send the stale PUT direction.
+    fireEvent.click(favoriteButton);
+    await vi.waitFor(() => expect(favoriteDeleteMock).toHaveBeenCalledWith("item-1"));
+  });
+
+  it("shows an error note and reverts the heart when the favorite mutation fails", async () => {
+    const item = makeItem({ id: "item-1", title: "Test Movie", favorited: false });
+    itemGetMock.mockResolvedValue(apiOk(item));
+    favoritePutMock.mockRejectedValue(new Error("Network error"));
+
+    renderItemDetailPage();
+
+    fireEvent.click(await screen.findByRole("button", { name: strings.detail.favorite }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(strings.detail.favoriteFailed);
+    // Rolled back: the button reads the server state again (outlined heart).
+    expect(screen.getByRole("button", { name: strings.detail.favorite })).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("links cast members to their person page by person_id", async () => {
+    const item = makeItem({
+      id: "item-1",
+      title: "Cast Link",
+      cast: [
+        { id: "credit-1", person_id: "person-42", name: "Actor One", character_name: "Hero", billing_order: 1, headshot_url: null },
+      ],
+    });
+    itemGetMock.mockResolvedValue(apiOk(item));
+
+    const { router } = renderItemDetailPage();
+
+    fireEvent.click(await screen.findByRole("button", { name: strings.detail.openPerson("Actor One") }));
+
+    // The credit row id ("credit-1") must not leak into the URL — the people
+    // endpoint expects the people-table id.
+    await vi.waitFor(() => {
+      expect(router.state.location.pathname).toBe("/person/person-42");
+    });
+  });
+
+  it("collapses long casts behind a Show more toggle", async () => {
+    const cast = Array.from({ length: 10 }, (_, i) => ({
+      id: `c-${i + 1}`,
+      person_id: `p-${i + 1}`,
+      name: `Actor ${i + 1}`,
+      character_name: null,
+      billing_order: i + 1,
+      headshot_url: null,
+    }));
+    itemGetMock.mockResolvedValue(apiOk(makeItem({ id: "item-1", title: "Big Cast", cast })));
+
+    renderItemDetailPage();
+
+    expect(await screen.findByText("Actor 1")).toBeInTheDocument();
+    expect(screen.queryByText("Actor 9")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: strings.detail.showMore }));
+
+    expect(screen.getByText("Actor 9")).toBeInTheDocument();
+    expect(screen.getByText("Actor 10")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: strings.detail.showLess })).toBeInTheDocument();
+  });
+
+  it("renders genre chips title-cased and links to the genre page", async () => {
+    const item = makeItem({ id: "item-1", title: "Genred", genres: [{ id: "g-1", name: "science fiction" }] });
+    itemGetMock.mockResolvedValue(apiOk(item));
+
+    renderItemDetailPage();
+
+    expect(await screen.findByText("Science Fiction")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: strings.detail.openGenre("science fiction") })).toBeInTheDocument();
+  });
+
+  it("renders a technical details block when probe data exists", async () => {
+    itemGetMock.mockResolvedValue(
+      apiOk(makeItem({ id: "item-1", title: "Probed", runtime: 90, provider: "tmdb" })),
+    );
+    technicalInfoMock.mockResolvedValue(
+      apiOk({
+        summary: {
+          container: "matroska,webm",
+          video_codec: "h264",
+          audio_codec: "aac",
+          resolution_width: 1920,
+          resolution_height: 1080,
+          duration_seconds: 7500,
+          created_at: 1,
+          updated_at: 1,
+        },
+        audio_tracks: [],
+        subtitle_tracks: [],
+      }),
+    );
+
+    renderItemDetailPage();
+
+    // Probe-derived runtime wins over the metadata value (7500s = 125m, not 90m).
+    expect((await screen.findAllByText("125m")).length).toBeGreaterThan(0);
+    expect(screen.queryByText("90m")).not.toBeInTheDocument();
+    expect(screen.getByText("1920×1080")).toBeInTheDocument();
+    // Container shows the file extension; codecs and provider are human-readable.
+    expect(screen.getByText("MKV")).toBeInTheDocument();
+    expect(screen.getByText("H.264")).toBeInTheDocument();
+    expect(screen.getByText("AAC")).toBeInTheDocument();
+    expect(screen.getByText(strings.detail.metadataProvider)).toBeInTheDocument();
+    expect(screen.getByText("TMDb")).toBeInTheDocument();
+  });
+
+  it("extracts the year from release_date when the metadata year is missing", async () => {
+    const item = makeItem({ id: "item-1", title: "Dated", year: null, release_date: "2015-06-01" });
+    itemGetMock.mockResolvedValue(apiOk(item));
+
+    renderItemDetailPage();
+
+    // Rendered in the hero meta line and the sidebar year row.
+    expect((await screen.findAllByText("2015")).length).toBeGreaterThan(0);
+  });
+
+  it("hides probe rows for an unprobed item", async () => {
+    itemGetMock.mockResolvedValue(apiOk(makeItem({ id: "item-1", title: "Unprobed" })));
+
+    renderItemDetailPage();
+
+    expect(await screen.findByRole("heading", { name: "Unprobed" })).toBeInTheDocument();
+    expect(screen.queryByText("1920×1080")).not.toBeInTheDocument();
+  });
+
+  it("renders a More like this row from the first genre, excluding the item itself and other kinds", async () => {
+    const item = makeItem({ id: "item-1", title: "Starred", genres: [{ id: "g-1", name: "action" }] });
+    itemGetMock.mockResolvedValue(apiOk(item));
+    genreItemsMock.mockResolvedValue(
+      apiOk({
+        items: [
+          makeItem({ id: "item-2", title: "Related Film" }),
+          makeItem({ id: "ep-1", title: "An Episode", season_id: "season-1" }),
+          makeItem({ id: "tr-1", title: "A Track", album_id: "album-1" }),
+          makeItem({ id: "item-1", title: "Starred" }),
+        ],
+        total: 4,
+        offset: 0,
+        limit: 12,
+      }),
+    );
+
+    renderItemDetailPage();
+
+    expect(await screen.findByRole("heading", { name: strings.detail.related })).toBeInTheDocument();
+    expect(screen.getByText("Related Film")).toBeInTheDocument();
+    // Never episodes or music in a movie's row, never the item itself.
+    expect(screen.queryByText("An Episode")).not.toBeInTheDocument();
+    expect(screen.queryByText("A Track")).not.toBeInTheDocument();
+  });
+
+  it("recommends shows for an episode instead of episodes", async () => {
+    const showsListMock = resolve("shows.list.get");
+    const seasonGetMock = resolve("shows.seasons.getById.get");
+    const item = makeItem({ id: "ep-1", title: "Pilot", season_id: "season-1", library_id: "lib-tv" });
+    itemGetMock.mockResolvedValue(apiOk(item));
+    // The episode's own show is resolved through its season so it can be excluded.
+    seasonGetMock.mockResolvedValue(
+      apiOk({ season: { id: "season-1", show_id: "show-1", season_number: 1, created_at: 1, updated_at: 1 }, show: { id: "show-1", title: "This Show" } }),
+    );
+    showsListMock.mockResolvedValue(
+      apiOk([
+        { id: "show-2", library_id: "lib-tv", title: "Other Show", episode_count: 6, created_at: 1, updated_at: 1 },
+        { id: "show-1", library_id: "lib-tv", title: "This Show", episode_count: 4, created_at: 1, updated_at: 1 },
+      ]),
+    );
+
+    const { router } = renderItemDetailPage();
+
+    expect(await screen.findByRole("heading", { name: strings.detail.related })).toBeInTheDocument();
+    expect(screen.getByText("Other Show")).toBeInTheDocument();
+    // The current show is excluded.
+    expect(screen.queryByText("This Show")).not.toBeInTheDocument();
+    expect(showsListMock).toHaveBeenCalledWith({ library_id: "lib-tv" });
+
+    // Selecting a related show navigates to the show page.
+    fireEvent.click(screen.getByRole("button", { name: strings.itemActions.openDetails("Other Show") }));
+    await vi.waitFor(() => {
+      expect(router.state.location.pathname).toBe("/show/show-2");
+    });
+  });
+
+  it("links an episode back to its season", async () => {
+    const seasonGetMock = resolve("shows.seasons.getById.get");
+    const item = makeItem({ id: "ep-1", title: "Pilot", season_id: "season-1" });
+    itemGetMock.mockResolvedValue(apiOk(item));
+    seasonGetMock.mockResolvedValue(
+      apiOk({ season: { id: "season-1", show_id: "show-1", season_number: 2, created_at: 1, updated_at: 1 }, show: { id: "show-1", title: "The Expanse" } }),
+    );
+
+    const { router } = renderItemDetailPage();
+
+    fireEvent.click(await screen.findByRole("button", { name: strings.detail.backToSeason(2) }));
+    await vi.waitFor(() => {
+      expect(router.state.location.pathname).toBe("/season/season-1");
+    });
+  });
+
+  it("renders crew under cast with their jobs as roles, linking to the person page", async () => {
+    const item = makeItem({
+      id: "item-1",
+      title: "Crewed",
+      cast: [
+        { id: "c-1", person_id: "p-1", name: "RZA", character_name: "Bobby Digital", billing_order: 1, headshot_url: null },
+      ],
+      crew: [
+        { id: "cr-1", person_id: "p-2", name: "Quentin Tarantino", job: "Director", headshot_url: null },
+      ],
+    });
+    itemGetMock.mockResolvedValue(apiOk(item));
+
+    const { router } = renderItemDetailPage();
+
+    // Provider names are already properly cased — render them as stored
+    // (title-casing would mangle proper nouns like "RZA" → "Rza").
+    expect(await screen.findByText("RZA")).toBeInTheDocument();
+    expect(screen.getByText("Bobby Digital")).toBeInTheDocument();
+    expect(screen.getByText("Quentin Tarantino")).toBeInTheDocument();
+    expect(screen.getByText("Director")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: strings.detail.openPerson("Quentin Tarantino") }));
+    await vi.waitFor(() => {
+      expect(router.state.location.pathname).toBe("/person/p-2");
+    });
+  });
+
+  it("does not show a Show more toggle when the cast fits the collapsed limit", async () => {
+    const cast = Array.from({ length: 8 }, (_, i) => ({
+      id: `c-${i + 1}`,
+      person_id: `p-${i + 1}`,
+      name: `Actor ${i + 1}`,
+      character_name: null,
+      billing_order: i + 1,
+      headshot_url: null,
+    }));
+    itemGetMock.mockResolvedValue(apiOk(makeItem({ id: "item-1", title: "Fit Cast", cast })));
+
+    renderItemDetailPage();
+
+    expect(await screen.findByText("Actor 8")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: strings.detail.showMore })).not.toBeInTheDocument();
   });
 });

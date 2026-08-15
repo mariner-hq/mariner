@@ -1,5 +1,5 @@
 import { Compass } from "lucide-react";
-import { BackHomeLink, ErrorBrand, ErrorLayout } from "@/components/errors/error-layout";
+import { BackHomeLink, ErrorBrand, ErrorLayout } from "@/components/errors/ErrorLayout";
 import { strings } from "@/lib/strings";
 
 /** 404 — "This page drifted offshore" (16). */

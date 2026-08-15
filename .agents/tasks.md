@@ -264,8 +264,12 @@ Router.
       `/auth/login` → `/auth/me` → protected routes; verified via curl)
 - [x] Home screen renders the authenticated shell with an empty-state
       placeholder (library grid deferred — the endpoints exist)
-- [x] Item detail page renders metadata, cast, genres (dummy data; API
-      swap pending — mock fixtures are the generated `ItemResponse` type)
+- [x] Item detail page renders metadata, cast, genres from the real API
+      (M2, 2026-08-14 — loading skeleton, gradient backdrop, optimistic
+      favorite toggle; was dummy data). Review round (2026-08-15): TV
+      show detail flow (`/show/$id` seasons → episodes), genre browse
+      (`/genre/$id`), person pages (`/person/$id`), related-content row,
+      probe-info + overrides display, clickable/title-cased genre chips.
 - [x] Search works from a search bar → `/search?q=...` (dummy data)
 - [ ] Video playback: real direct-play/HLS/WebVTT streaming — player
       chrome is done (`/player/$id`), media is still simulated
@@ -293,10 +297,12 @@ Router.
 ### Deferred follow-ups
 
 - **API swap** (the real integration): wire `hooks/use-*.ts` to the
-  generated client — library/search/detail from real endpoints, the player's
-  direct-play/HLS/WebVTT/trickplay, SSE `/events` cache-patching, and
-  mutations (favorites, collections, playback state). Mock fixtures are
-  already typed against the generated OpenAPI types, so this is mechanical.
+  generated client — library/search from real endpoints (detail, the
+  favorites mutation, show detail, genre + person browse shipped M2 /
+  review round 2026-08-14/15), the player's direct-play/HLS/WebVTT/
+  trickplay, SSE `/events` cache-patching, and the remaining mutations
+  (collections, playback state). Mock fixtures are already typed against
+  the generated OpenAPI types, so this is mechanical.
 - Playwright e2e suite (login → browse → play) — **swap-gated**: cannot
   run until the session flow has a real backend to log into.
 

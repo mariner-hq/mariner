@@ -1,8 +1,8 @@
 import { AlertCircle, HardDrive, Play } from "lucide-react";
 import { useState } from "react";
-import { AdminPageLayout } from "@/components/admin/admin-page-layout";
-import { Button } from "@/components/ui/button";
-import { LoadingState } from "@/components/ui/loading-state";
+import { AdminPageLayout } from "@/components/admin/AdminPageLayout";
+import { Button } from "@/components/ui/Button";
+import { LoadingState } from "@/components/ui/LoadingState";
 import { useLibraries } from "@/hooks/use-libraries";
 import { isBackgroundProcessing, useScanProgress, useStartScan } from "@/hooks/use-scan";
 import { isApiError } from "@/lib/api";

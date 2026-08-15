@@ -35,13 +35,38 @@ export function createClientMockShape() {
         cancel: { post: vi.fn() },
       },
     },
-    favorites: { list: { get: vi.fn() } },
+    items: {
+      getById: { get: vi.fn() },
+      technical_info: { get: vi.fn() },
+    },
+    shows: {
+      list: { get: vi.fn() },
+      getById: { get: vi.fn() },
+      seasons: {
+        getById: { get: vi.fn() },
+        items: { get: vi.fn() },
+      },
+    },
+    people: {
+      getById: { get: vi.fn() },
+      credits: { get: vi.fn() },
+    },
+    genres: {
+      getById: { get: vi.fn() },
+      items: { get: vi.fn() },
+    },
+    favorites: {
+      list: { get: vi.fn() },
+      update: { put: vi.fn() },
+      deleteById: { delete: vi.fn() },
+    },
     playback: { continue_watching: { get: vi.fn() } },
   };
 }
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-type ClientShape = any;
+/** The mock tree's type — mirrors the shape of `createClientMockShape()` so
+ *  path lookups stay typed at the leaf. */
+type ClientShape = ReturnType<typeof createClientMockShape>;
 
 const pathCache = new Map<string, ReturnType<typeof vi.fn>>();
 
@@ -51,11 +76,10 @@ export function createClientMocks(shape: ClientShape) {
     const cached = pathCache.get(path);
     if (cached) return cached;
 
-    const parts = path.split(".");
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    let current: any = shape;
-    for (const part of parts) {
-      current = current?.[part];
+    let current: unknown = shape;
+    for (const part of path.split(".")) {
+      const node = current as Record<string, unknown> | null | undefined;
+      current = node?.[part];
     }
     const mock = vi.mocked(current as ReturnType<typeof vi.fn>);
     pathCache.set(path, mock);

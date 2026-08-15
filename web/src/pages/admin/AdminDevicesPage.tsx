@@ -1,9 +1,9 @@
 import { useState } from "react";
 import { Monitor, Smartphone, Tablet, Tv, X } from "lucide-react";
-import { AdminPageLayout } from "@/components/admin/admin-page-layout";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { AdminPageLayout } from "@/components/admin/AdminPageLayout";
+import { Badge } from "@/components/ui/Badge";
+import { Button } from "@/components/ui/Button";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/Table";
 import { useDevices } from "@/hooks/use-admin-settings";
 import type { MockDevice } from "@/hooks/use-admin-settings";
 import { formatRelativeTime } from "@/lib/format";

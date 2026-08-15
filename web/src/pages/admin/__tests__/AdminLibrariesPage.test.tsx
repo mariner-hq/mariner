@@ -282,12 +282,12 @@ describe("AdminLibrariesPage", () => {
     await screen.findByRole("heading", { name: "Movies" });
 
     fireEvent.click(screen.getByRole("button", { name: strings.admin.libraries.cardMenu("Movies") }));
-    fireEvent.click(screen.getByRole("menuitem", { name: strings.admin.users.delete }));
+    fireEvent.click(screen.getByRole("menuitem", { name: strings.admin.libraries.delete }));
 
     expect(screen.getByRole("dialog", { name: strings.admin.libraries.deleteTitle })).toBeInTheDocument();
     expect(screen.getByText(strings.admin.libraries.deleteBody)).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: strings.admin.users.delete }));
+    fireEvent.click(screen.getByRole("button", { name: strings.admin.libraries.delete }));
     await waitFor(() => expect(deleteMock).toHaveBeenCalledWith("lib-1"));
   });
 

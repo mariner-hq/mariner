@@ -7,15 +7,19 @@
 
 export const authKeys = {
   me: ["auth", "me"] as const,
-  /** First-run probe (MAR-032): true while no account exists yet. */
+  /** First-run probe: true while no account exists yet. */
   registrationOpen: ["auth", "registration-open"] as const,
 };
 
 export const libraryKeys = {
   all: ["libraries"] as const,
   detail: (id: string) => ["libraries", id] as const,
-  /** Items of one library, keyed by sort mode (becomes a server query at swap). */
+  /** Items of one library, keyed by sort mode. */
   items: (id: string, sort: string) => ["libraries", id, "items", sort] as const,
+  /** Shows of a TV library, keyed by sort mode — the library page's TV grid.
+   *  Kept under the `libraries` prefix so scan-completion invalidations
+   *  (`libraryKeys.all` / `libraryKeys.detail`) reach it. */
+  shows: (id: string, sort: string) => ["libraries", id, "shows", sort] as const,
   /** Media folders detected for first-run/import flows. */
   detectedFolders: ["libraries", "detected-folders"] as const,
 };
@@ -27,6 +31,28 @@ export const itemKeys = {
   continueWatching: ["playback", "continue-watching"] as const,
   /** Watched-progress fraction per item (grid progress bars). */
   progress: ["playback", "progress"] as const,
+  /** Probed technical data (resolution, codecs, duration) — probe info. */
+  technicalInfo: (id: string) => ["items", id, "technical-info"] as const,
+};
+
+export const showKeys = {
+  detail: (id: string) => ["shows", id] as const,
+  /** A season with its parent show (season detail page). */
+  seasonDetail: (id: string) => ["seasons", id] as const,
+  /** Episodes of one season (paginated endpoint). */
+  seasonItems: (seasonId: string) => ["seasons", seasonId, "items"] as const,
+  /** Other shows in one library — the show/episode "More like this" row. */
+  related: (libraryId: string) => ["shows", "related", libraryId] as const,
+};
+
+export const personKeys = {
+  detail: (id: string) => ["people", id] as const,
+  credits: (id: string) => ["people", id, "credits"] as const,
+};
+
+export const genreKeys = {
+  detail: (id: string) => ["genres", id] as const,
+  items: (id: string, limit: number) => ["genres", id, "items", limit] as const,
 };
 
 /** Home-screen row queries — kept off `itemKeys.detail` so the fixture rows

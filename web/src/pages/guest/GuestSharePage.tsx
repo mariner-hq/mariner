@@ -1,11 +1,11 @@
 import { useState } from "react";
 import { useParams } from "@tanstack/react-router";
 import { ArrowLeft, Play } from "lucide-react";
-import { PosterCard } from "@/components/media/poster-card";
-import { EmptyState } from "@/components/ui/empty-state";
-import { Button } from "@/components/ui/button";
-import { MarinerLogo } from "@/components/mariner-logo/logo";
-import { WavePattern } from "@/components/wave-pattern";
+import { PosterCard } from "@/components/media/PosterCard";
+import { EmptyState } from "@/components/ui/EmptyState";
+import { Button } from "@/components/ui/Button";
+import { MarinerLogo } from "@/components/mariner-logo/MarinerLogo";
+import { WavePattern } from "@/components/WavePattern";
 import { useGuestLibraryItems } from "@/hooks/use-guest";
 import { strings } from "@/lib/strings";
 

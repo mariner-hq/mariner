@@ -11,8 +11,7 @@ export function formatTime(totalSeconds: number): string {
   return hours > 0 ? `${hours}:${mm}:${ss}` : `${mm}:${ss}`;
 }
 
-/** Human-readable byte size ("1.2 GB"). Moved from lib/mock.ts — formatting
- *  utilities live here (ADR-033 §7), mock data lives in lib/mock.ts. */
+/** Human-readable byte size ("1.2 GB"). */
 export function formatBytes(bytes: number): string {
   const units = ["B", "KB", "MB", "GB", "TB"];
   let value = bytes;
@@ -43,11 +42,76 @@ export function formatRelativeTime(unixSeconds: number, locale = "en", now = Dat
 }
 
 /** Remaining watch time from runtime in minutes and watched fraction (0–1),
- *  e.g. "1h 12m" — the continue-watching card meta line (P3.3). */
+ *  e.g. "1h 12m". */
 export function formatRemaining(runtimeMinutes: number, progress: number): string {
   const total = Math.max(0, Math.round(runtimeMinutes * (1 - progress)));
   const hours = Math.floor(total / 60);
   const minutes = total % 60;
   if (hours > 0) return minutes > 0 ? `${hours}h ${minutes}m` : `${hours}h`;
   return `${minutes}m`;
+}
+
+/** Title-case a string for display ("action" → "Action", "science fiction" →
+ *  "Science Fiction"). Genre names are stored lowercase server-side (enrichment
+ *  normalizes them for dedup + smart-playlist matching), so presentation
+ *  title-cases them. Known all-caps acronyms stay capitalized. */
+export function titleCase(value: string): string {
+  return value
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((word) => (word.toLowerCase() === "tv" ? "TV" : word.charAt(0).toUpperCase() + word.slice(1).toLowerCase()))
+    .join(" ");
+}
+
+/** Year from a release date ("2015-06-01" → 2015); null when unparsable. */
+export function extractYear(releaseDate: string | null | undefined): number | null {
+  if (!releaseDate) return null;
+  const match = /^(\d{4})/.exec(releaseDate.trim());
+  return match ? Number(match[1]) : null;
+}
+
+/** Human-readable codec label ("h264" → "H.264", "aac" → "AAC"). */
+const CODEC_LABELS: Record<string, string> = {
+  h264: "H.264",
+  avc1: "H.264",
+  hevc: "H.265",
+  h265: "H.265",
+  mpeg4: "MPEG-4",
+  vp9: "VP9",
+  av1: "AV1",
+  aac: "AAC",
+  mp3: "MP3",
+  ac3: "AC-3",
+  eac3: "E-AC-3",
+  dts: "DTS",
+  flac: "FLAC",
+  vorbis: "Vorbis",
+  opus: "Opus",
+  pcm: "PCM",
+};
+export function formatCodec(codec: string | null | undefined): string | null {
+  if (!codec) return null;
+  return CODEC_LABELS[codec.toLowerCase()] ?? codec.toUpperCase();
+}
+
+/** Human-readable metadata-provider label ("tmdb" → "TMDb"). */
+const PROVIDER_LABELS: Record<string, string> = {
+  tmdb: "TMDb",
+  itunes: "iTunes",
+  tvmaze: "TVmaze",
+  tvdb: "TVDB",
+  musicbrainz: "MusicBrainz",
+};
+export function formatProvider(provider: string | null | undefined): string | null {
+  if (!provider) return null;
+  return PROVIDER_LABELS[provider.toLowerCase()] ?? titleCase(provider);
+}
+
+/** File extension of a media path ("/media/movies/foo.mkv" → "MKV"). */
+export function fileExtension(path: string | null | undefined): string | null {
+  if (!path) return null;
+  const last = path.split("/").pop();
+  const dot = last?.lastIndexOf(".");
+  if (!last || !dot || dot <= 0) return null;
+  return last.slice(dot + 1).toUpperCase();
 }

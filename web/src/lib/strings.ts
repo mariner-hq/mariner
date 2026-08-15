@@ -1,7 +1,7 @@
 /**
- * All user-facing copy in one module (ADR-033 / MAR-074): components never
- * contain string literals. English-only today; this is the single swap point
- * when MAR-088 (i18n) lands. Parameterized copy is a small function.
+ * All user-facing copy in one module (ADR-033): components never contain
+ * string literals. English-only today; this is the single swap point when
+ * i18n lands. Parameterized copy is a small function.
  */
 export const strings = {
   brand: {
@@ -20,7 +20,7 @@ export const strings = {
     skipToContent: "Skip to content",
     unknownError: "Something went wrong",
   },
-  /** Library-type chip labels (P11.2) — shared by the setup wizard and admin. */
+  /** Library-type chip labels — shared by the setup wizard and admin. */
   libraryTypes: {
     movie: "Movies",
     tv: "TV",
@@ -87,13 +87,14 @@ export const strings = {
     latestAdditions: "Latest additions",
     featured: "Featured",
     minutesLeft: (time: string) => `${time} left`,
-    // P3.2: role-aware empty state — admin sets up the first library, a
+    // Role-aware empty state — admin sets up the first library, a
     // standard user asks the server owner.
     emptyTitle: "Your library is waiting",
     emptyBody: "Point us at your media folders and we'll scan them in.",
     emptyAction: "Add your first library",
     emptyAskOwner: "When the server owner adds a library, your media will show up here.",
     emptyNoItems: "Libraries are set up — run a scan to see your media here.",
+    emptyNoItemsTitle: "Nothing here yet",
     emptyGoToLibraries: "Manage libraries",
   },
   library: {
@@ -128,6 +129,46 @@ export const strings = {
     season: (n: number) => `Season ${n}`,
     notFound: "This item drifted offshore",
     notFoundBody: "It may have been removed or the link is stale.",
+    showMore: "Show more",
+    showLess: "Show less",
+    rating: "Rating",
+    metadataProvider: "Metadata provider",
+    customized: "Customized",
+    resolution: "Resolution",
+    container: "Container",
+    videoCodec: "Video codec",
+    audioCodec: "Audio codec",
+    related: "More like this",
+    ratingValue: (rating: number) => `${rating.toFixed(1)} / 10`,
+    episodeNumber: (season: number, episode: number) => `S${season}E${episode}`,
+    openPerson: (name: string) => `View ${name}`,
+    openGenre: (name: string) => `Browse ${name}`,
+    backToSeason: (seasonNumber: number) => `Back to Season ${seasonNumber}`,
+    favoriteFailed: "Couldn't update favorites",
+  },
+  show: {
+    seasonsLabel: "Seasons",
+    notFound: "This show drifted offshore",
+    notFoundBody: "It may have been removed or the link is stale.",
+    seasonMeta: (seasonNumber: number) => `Season ${seasonNumber}`,
+    backToShow: (title: string) => `Back to ${title}`,
+    seasonsCount: (n: number) => `${n} Seasons`,
+    episodesCount: (n: number) => `${n} Episodes`,
+  },
+  season: {
+    notFound: "This season drifted offshore",
+    notFoundBody: "It may have been removed or the link is stale.",
+  },
+  person: {
+    notFound: "This person drifted offshore",
+    notFoundBody: "They may have been removed or the link is stale.",
+    credits: (n: number) => `${n} credits`,
+  },
+  genre: {
+    notFound: "This genre drifted offshore",
+    notFoundBody: "It may have been removed or the link is stale.",
+    items: (n: number) => `${n} titles`,
+    loading: "Loading genre…",
   },
   search: {
     placeholder: "Search your library…",
@@ -359,15 +400,15 @@ export const strings = {
       saving: "Saving…",
       emptyTitle: "No libraries configured",
       emptyBody: "Add a media folder to get started.",
-      // P11.1 — library cards.
       cardMenu: (name: string) => `Actions for ${name}`,
       deleteTitle: "Delete library?",
       deleteBody: "This removes the library entry and its metadata only — media files are never deleted.",
+      delete: "Delete library",
       deleting: "Deleting…",
       neverScanned: "Never scanned",
       lastScan: (relative: string) => `Last scan ${relative}`,
       scanning: "Scanning…",
-      // P11.2 — add/edit form.
+      // Add/edit form.
       pathNote: "Mariner scans this folder and its subfolders — files are never moved or modified.",
       detectFolders: "Detect folders",
       detectedFolders: "Detected folders",
@@ -608,14 +649,14 @@ export const strings = {
     folderPlaceholder: "/mnt/media",
     itemsCount: (n: number) => `${n} items`,
     folderMeta: (type: string, bytes: string, items: string) => `${type} · ${bytes} · ${items}`,
-    // Step 2 — per-folder create status (MAR-101).
+    // Per-folder create status.
     typeFor: (path: string) => `Type for ${path}`,
     typeForNew: "Type for the new folder",
     removeFolder: "Remove",
     creatingLibrary: "Adding…",
     addFailed: (message: string) => `Couldn't add this folder: ${message}`,
-    // Step 3 — guided scan phase lines (P11.3/P15.3). Walk is the only
-    // blocking phase; background pools report progress independently.
+    // Walk is the only blocking phase; background pools report progress
+    // independently.
     phasePreparing: "Preparing your library…",
     phaseFinding: (found: number) => `Finding files… · ${found} found`,
     phaseComplete: "Scan complete",

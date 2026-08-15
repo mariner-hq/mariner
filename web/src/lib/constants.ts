@@ -10,11 +10,11 @@ export const MEDIA_TYPES = ["movie", "tv", "music"] as const;
 export type MediaType = (typeof MEDIA_TYPES)[number];
 
 /** Library types (backend `LibraryType`: movie/tv/music/other) — the chip-row
- *  vocabulary shared by the setup wizard and the admin library form (P11.2). */
+ *  vocabulary shared by the setup wizard and the admin library form. */
 export const LIBRARY_TYPES = ["movie", "tv", "music", "other"] as const;
 export type LibraryType = (typeof LIBRARY_TYPES)[number];
 
-/** Friendly chip labels per library type (i18n-ready per MAR-074). */
+/** Friendly chip labels per library type (i18n-ready). */
 export const LIBRARY_TYPE_LABELS: Record<LibraryType, string> = {
   movie: strings.libraryTypes.movie,
   tv: strings.libraryTypes.tv,
@@ -76,7 +76,7 @@ export const CONTENT_RATINGS = [
   "TV-MA",
 ] as const;
 
-/** Dummy-art seed prefix — deterministic picsum URLs for the scaffolding run. */
+/** Dummy-art seed prefix — deterministic picsum URLs. */
 export const ART_BASE_URL = "https://picsum.photos/seed";
 
 /** Sentinel device id for local (browser) playback — never a real device row.
@@ -94,7 +94,7 @@ export function isRequestFilter(value: unknown): value is RequestFilter {
   return typeof value === "string" && REQUEST_FILTERS.some((filter) => filter === value);
 }
 
-/** Shared input/select/textarea styling — one definition for every form in
+/** Shared input/Select/textarea styling — one definition for every form in
  *  the app (ADR-033: token utilities + cn() only). */
 export const FIELD_INPUT_CLASSES =
   "w-full rounded-md border border-outline-variant bg-surface-container px-3 py-2.5 text-sm text-on-surface placeholder:text-on-surface-variant/60 focus:border-accent-sea-glass focus:outline-none";

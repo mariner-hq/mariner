@@ -1,14 +1,14 @@
 import { useEffect, useState } from "react";
 import { Check } from "lucide-react";
-import { AdminPageLayout } from "@/components/admin/admin-page-layout";
-import { Button } from "@/components/ui/button";
-import { Tabs, type TabItem } from "@/components/ui/tabs";
+import { AdminPageLayout } from "@/components/admin/AdminPageLayout";
+import { Button } from "@/components/ui/Button";
+import { Tabs, type TabItem } from "@/components/ui/Tabs";
 import { strings } from "@/lib/strings";
-import { BandwidthTab } from "@/pages/admin/settings/bandwidth-tab";
-import { DownloadsTab } from "@/pages/admin/settings/downloads-tab";
-import { GeneralTab } from "@/pages/admin/settings/general-tab";
-import { PlaybackTab } from "@/pages/admin/settings/playback-tab";
-import { PowerTab } from "@/pages/admin/settings/power-tab";
+import { BandwidthTab } from "@/pages/admin/settings/BandwidthTab";
+import { DownloadsTab } from "@/pages/admin/settings/DownloadsTab";
+import { GeneralTab } from "@/pages/admin/settings/GeneralTab";
+import { PlaybackTab } from "@/pages/admin/settings/PlaybackTab";
+import { PowerTab } from "@/pages/admin/settings/PowerTab";
 
 type TabId = "general" | "playback" | "downloads" | "bandwidth" | "power";
 

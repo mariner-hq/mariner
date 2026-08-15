@@ -1,5 +1,5 @@
-import { ActivityList } from "@/components/activity/activity-list";
-import { EmptyState } from "@/components/ui/empty-state";
+import { ActivityList } from "@/components/activity/ActivityList";
+import { EmptyState } from "@/components/ui/EmptyState";
 import { useActivityEntries } from "@/hooks/use-activity";
 import { strings } from "@/lib/strings";
 

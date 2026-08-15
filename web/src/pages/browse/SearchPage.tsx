@@ -1,9 +1,9 @@
 import { type FormEvent } from "react";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { Search } from "lucide-react";
-import { PosterCard } from "@/components/media/poster-card";
-import { EmptyState } from "@/components/ui/empty-state";
-import { Tabs, type TabItem } from "@/components/ui/tabs";
+import { PosterCard } from "@/components/media/PosterCard";
+import { EmptyState } from "@/components/ui/EmptyState";
+import { Tabs, type TabItem } from "@/components/ui/Tabs";
 import { type MediaFilter } from "@/lib/constants";
 import { useSearchResults } from "@/hooks/use-items";
 import { strings } from "@/lib/strings";

@@ -1,6 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { ArrowLeft, Code, Coffee, Globe } from "lucide-react";
-import { WavePattern } from "@/components/wave-pattern";
+import { WavePattern } from "@/components/WavePattern";
 import { strings } from "@/lib/strings";
 
 const PROVIDERS = [

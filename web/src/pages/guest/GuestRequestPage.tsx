@@ -1,9 +1,9 @@
 import { useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { Barcode, Plus, X } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { MarinerLogo } from "@/components/mariner-logo/logo";
-import { WavePattern } from "@/components/wave-pattern";
+import { Button } from "@/components/ui/Button";
+import { MarinerLogo } from "@/components/mariner-logo/MarinerLogo";
+import { WavePattern } from "@/components/WavePattern";
 import { useGuestRequestItem } from "@/hooks/use-guest";
 import { strings } from "@/lib/strings";
 

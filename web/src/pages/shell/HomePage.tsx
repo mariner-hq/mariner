@@ -1,12 +1,13 @@
 import { useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
-import { FeaturedCard } from "@/components/media/featured-card";
-import { MediaRow } from "@/components/media/media-row";
-import { PresenceStrip } from "@/components/shell/presence-strip";
-import { WelcomeTour } from "@/components/shell/welcome-tour";
-import { EmptyState } from "@/components/ui/empty-state";
-import { LoadingState } from "@/components/ui/loading-state";
-import { Button } from "@/components/ui/button";
+import { FeaturedCard } from "@/components/media/FeaturedCard";
+import { MediaRow } from "@/components/media/MediaRow";
+import { PresenceStrip } from "@/components/shell/PresenceStrip";
+import { WelcomeTour } from "@/components/shell/WelcomeTour";
+import { EmptyState } from "@/components/ui/EmptyState";
+import { ErrorState } from "@/components/ui/ErrorState";
+import { LoadingState } from "@/components/ui/LoadingState";
+import { Button } from "@/components/ui/Button";
 import { usePresence } from "@/hooks/use-activity";
 import { useContinueWatching, useLatestAdditions, useProgressMap } from "@/hooks/use-items";
 import { useCurrentUser } from "@/hooks/use-auth";
@@ -34,10 +35,20 @@ export function HomePage() {
   // `?? []` guards: mock hooks always provide initialData today; these defaults
   // are the swap insurance (ADR-047) so no row crashes on undefined data.
   const { data: continueWatching = [] } = useContinueWatching();
-  const { data: latestAdditions = [], isLoading: additionsLoading, isError: additionsError } = useLatestAdditions();
+  const {
+    data: latestAdditions = [],
+    isLoading: additionsLoading,
+    isError: additionsError,
+    refetch: refetchAdditions,
+  } = useLatestAdditions();
   const { data: presence = [] } = usePresence();
   const { data: progress = {} } = useProgressMap();
-  const { data: libraries = [], isLoading: librariesLoading } = useLibraries();
+  const {
+    data: libraries = [],
+    isLoading: librariesLoading,
+    isError: librariesError,
+    refetch: refetchLibraries,
+  } = useLibraries();
   const navigate = useNavigate();
   const [showTour, setShowTour] = useState(() => !readTourDone());
   const name = user?.display_name ?? user?.username ?? strings.shell.fallbackName;
@@ -74,7 +85,11 @@ export function HomePage() {
   // otherwise see the "Add your first library" CTA on a server that already
   // has content (or a flaky network), potentially starting a duplicate setup.
   const queriesLoading = additionsLoading || librariesLoading;
-  const queriesFailed = additionsError;
+  const queriesFailed = additionsError || librariesError;
+  const retryQueries = () => {
+    void refetchAdditions();
+    void refetchLibraries();
+  };
 
   if (queriesLoading) {
     return <LoadingState label={strings.common.loading} />;
@@ -89,7 +104,7 @@ export function HomePage() {
 
     return (
       <EmptyState
-        title={hasLibraries ? strings.home.emptyTitle : strings.home.emptyTitle}
+        title={hasLibraries ? strings.home.emptyNoItemsTitle : strings.home.emptyTitle}
         body={
           hasLibraries
             ? strings.home.emptyNoItems
@@ -115,6 +130,17 @@ export function HomePage() {
   return (
     <div className="space-y-10 py-4">
       {showTour && <WelcomeTour onDismiss={dismissTour} />}
+      {queriesFailed && (
+        <ErrorState
+          role="status"
+          title={strings.error.generic}
+          action={
+            <Button variant="outline" size="sm" onClick={retryQueries}>
+              {strings.error.retry}
+            </Button>
+          }
+        />
+      )}
       <div>
         <h1 className="text-headline-lg font-headline-lg text-on-surface">{strings.home.welcomeBack(name)}</h1>
         <p className="mt-1 text-body-md text-on-surface-variant">{strings.brand.tagline}</p>

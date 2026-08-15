@@ -1,9 +1,9 @@
 import { Suspense } from "react";
 import { createRootRoute, createRoute, Outlet } from "@tanstack/react-router";
-import { RouteFallback } from "@/components/ui/route-fallback";
+import { RouteFallback } from "@/components/ui/RouteFallback";
 import { AuthGuard } from "@/pages/auth/AuthGuard";
 import { ServerErrorPage } from "@/pages/errors/ServerErrorPage";
-import { AppShell } from "@/components/shell/app-shell";
+import { AppShell } from "@/components/shell/AppShell";
 
 // Structural parents for every user-flow route module (routes/*.routes.ts):
 // root → auth-guard → shell. Kept in their own module so flow files can

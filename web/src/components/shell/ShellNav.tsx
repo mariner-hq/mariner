@@ -1,0 +1,49 @@
+/* eslint-disable react-refresh/only-export-components -- isActive is a plain
+   function export consumed by the rail + bottom nav (shadcn-style precedent). */
+import { Link, useLocation } from "@tanstack/react-router";
+import { Activity, Download, Film, Heart, Home, Library } from "lucide-react";
+import { strings } from "@/lib/strings";
+import { cn } from "@/lib/utils";
+
+/** Primary desktop rail navigation (11). */
+export const PRIMARY_NAV = [
+  { to: "/", label: strings.shell.nav.home, icon: Home },
+  { to: "/library", label: strings.shell.nav.libraries, icon: Film },
+  { to: "/favorites", label: strings.shell.nav.favorites, icon: Heart },
+  { to: "/collections", label: strings.shell.nav.collections, icon: Library },
+  { to: "/activity", label: strings.shell.nav.activity, icon: Activity },
+  { to: "/downloads", label: strings.downloads.title, icon: Download },
+] as const;
+
+/** Bottom-nav subset — Home + Libraries + Favorites, drawn from PRIMARY_NAV
+ *  so icons/Labels never drift from the rail. Admin is appended when the
+ *  user is an admin (same condition as the rail). */
+export const BOTTOM_NAV = PRIMARY_NAV.filter(
+  (item) => item.to === "/" || item.to === "/library" || item.to === "/favorites",
+);
+
+/** True when `to` matches the current route (`/` matches exactly, others by prefix). */
+export function isActive(pathname: string, to: string): boolean {
+  return to === "/" ? pathname === "/" : pathname === to || pathname.startsWith(`${to}/`);
+}
+
+/** Rail link — highlights when its route is active. */
+export function RailLink({ to, label, icon: Icon }: { to: string; label: string; icon: typeof Home }) {
+  const { pathname } = useLocation();
+  const active = isActive(pathname, to);
+  return (
+    <Link
+      to={to}
+      aria-current={active ? "page" : undefined}
+      className={cn(
+        "flex items-center gap-3 rounded-lg border px-4 py-3 transition-all active:scale-95",
+        active
+          ? "border-accent-sea-glass/30 bg-accent-sea-glass/15 text-accent-sea-glass"
+          : "border-transparent text-on-surface-variant hover:bg-surface-variant",
+      )}
+    >
+      <Icon className="h-5 w-5" />
+      <span>{label}</span>
+    </Link>
+  );
+}
