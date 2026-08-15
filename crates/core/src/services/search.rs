@@ -1,14 +1,13 @@
 //! Search service — local title/person-name search.
 
-use crate::domain::{ItemId, PersonId, ShowId, UserId};
+use crate::domain::UserId;
 use crate::models::{media_item, person, tv_show, ModelError};
 use crate::parental::ContentRestriction;
-use crate::services::browse::{enrich_items, EnrichedItem, PaginatedItemsResult};
+use crate::services::browse::{hydrate_matches, PaginatedItemsResult};
 use crate::services::person::PersonWithCount;
 use crate::services::show::ShowWithCount;
 use crate::services::ServiceError;
 use sqlx::SqlitePool;
-use std::collections::HashMap;
 
 /// People-search cap — the search page shows a fixed-size people section.
 const PEOPLE_SEARCH_CAP: i64 = 20;
@@ -80,21 +79,21 @@ impl SearchService {
                 }
             },
             async {
-                let people =
-                    person::search_by_name_like(&self.pool, query, PEOPLE_SEARCH_CAP).await?;
-                let ids: Vec<PersonId> = people.iter().map(|p| p.id.clone()).collect();
-                // Credit counts are deliberately unrestricted: they match
-                // `GET /people` and `GET /people/{id}`, which also report
+                // `search_by_name_like` counts credits (cast + crew) in the same
+                // query and orders by count DESC, name ASC — no separate batch
+                // round-trip. Credit counts are deliberately unrestricted: they
+                // match `GET /people` and `GET /people/{id}`, which also report
                 // total credits for every user. Only the credits *listing*
                 // (`/people/{id}/credits`) enforces the restriction — a count
                 // is metadata, not content.
-                let counts = person::count_credits_by_people_batch(&self.pool, &ids).await?;
+                let people =
+                    person::search_by_name_like(&self.pool, query, PEOPLE_SEARCH_CAP).await?;
                 Ok::<_, ModelError>(
                     people
                         .into_iter()
-                        .map(|person| PersonWithCount {
-                            credit_count: counts.get(&person.id).copied().unwrap_or(0),
+                        .map(|(person, credit_count)| PersonWithCount {
                             person,
+                            credit_count,
                         })
                         .collect(),
                 )
@@ -105,70 +104,16 @@ impl SearchService {
         let matches =
             media_item::search_matches(&self.pool, query, media_type, restriction, offset, limit)
                 .await?;
-        let mut item_ids: Vec<ItemId> = Vec::new();
-        let mut show_ids: Vec<ShowId> = Vec::new();
-        for m in &matches {
-            match m.result_kind.as_str() {
-                "item" => item_ids.push(ItemId::parse_str(&m.result_id)?),
-                "show" => show_ids.push(ShowId::parse_str(&m.result_id)?),
-                other => {
-                    return Err(ServiceError::Repository(ModelError::DatabaseError(
-                        format!("search returned unknown result kind: {other}"),
-                    )));
-                }
-            }
-        }
-
-        let (items, shows, show_counts) = tokio::try_join!(
-            async {
-                let raw = media_item::find_by_ids(&self.pool, &item_ids).await?;
-                enrich_items(&self.pool, raw, viewer).await
-            },
-            async { Ok::<_, ServiceError>(tv_show::find_by_ids(&self.pool, &show_ids).await?) },
-            async {
-                Ok::<_, ServiceError>(media_item::counts_by_show_ids(&self.pool, &show_ids).await?)
-            },
-        )?;
-
-        // Rebuild both lists in the union's order.
-        let mut item_map: HashMap<String, EnrichedItem> = items
-            .into_iter()
-            .map(|item| (item.item.id.to_string(), item))
-            .collect();
-        let mut show_map: HashMap<String, tv_show::TvShow> = shows
-            .into_iter()
-            .map(|show| (show.id.to_string(), show))
-            .collect();
-
-        let mut ordered_items = Vec::with_capacity(item_ids.len());
-        let mut ordered_shows = Vec::with_capacity(show_ids.len());
-        for m in &matches {
-            match m.result_kind.as_str() {
-                "item" => {
-                    if let Some(item) = item_map.remove(m.result_id.as_str()) {
-                        ordered_items.push(item);
-                    }
-                }
-                "show" => {
-                    if let Some(show) = show_map.remove(m.result_id.as_str()) {
-                        ordered_shows.push(ShowWithCount {
-                            episode_count: show_counts.get(&show.id).copied().unwrap_or(0),
-                            show,
-                        });
-                    }
-                }
-                _ => {}
-            }
-        }
+        let (items, shows) = hydrate_matches(&self.pool, matches, viewer).await?;
 
         Ok(SearchResult {
             items: PaginatedItemsResult {
-                items: ordered_items,
+                items,
                 total: item_total,
                 offset,
                 limit,
             },
-            shows: ordered_shows,
+            shows,
             shows_total: show_total,
             people,
         })

@@ -3,7 +3,7 @@ use super::model::{
     FindBySeasonIdPaginated, FindByShowIdPaginated, FindPaginated, MediaItem, MediaItemWithLibrary,
     NewMediaItem, NextEpisodeParams, ScanPreload, SearchByTitle, UpdateMediaItem, UpdateSizeMtime,
 };
-use crate::domain::{AlbumId, ArtistId, ItemId, LibraryId, SeasonId, ShowId};
+use crate::domain::{AlbumId, ArtistId, GenreId, ItemId, LibraryId, PersonId, SeasonId, ShowId};
 use crate::models::error::ModelError;
 use crate::models::media_metadata::{
     push_content_rating_filter, push_content_rating_filter_on, push_content_rating_join,
@@ -542,6 +542,252 @@ pub async fn search_matches(
         .fetch_all(pool)
         .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
+/// One page of genre matches across non-episode media items and TV shows,
+/// ordered by title — the genre-items list.
+///
+/// Episodes are never returned directly: a TV hit surfaces as its show (the
+/// show matches when any of its episodes carries the genre tag). The items
+/// branch covers movies/music tagged with the genre; the shows branch covers
+/// shows with a genre-tagged episode. `restriction` filters each branch on its
+/// own rating column (`mm.content_rating` for items, `ts.content_rating` for
+/// shows).
+///
+/// The items branch's WHERE must stay identical to [`count_genre_matches`]
+/// and the shows branch's to [`count_genre_shows`] — the totals they return
+/// drive this list's pagination.
+pub async fn genre_matches(
+    pool: &SqlitePool,
+    genre_id: GenreId,
+    restriction: Option<&ContentRestriction>,
+    offset: i64,
+    limit: i64,
+) -> Result<Vec<SearchMatch>, ModelError> {
+    let mut builder = QueryBuilder::<Sqlite>::new(
+        "SELECT 'item' AS result_kind, mi.id AS result_id, mm.title AS sort_title \
+         FROM media_items mi \
+         JOIN media_item_genres mig ON mig.media_item_id = mi.id \
+         JOIN media_metadata mm ON mm.media_item_id = mi.id \
+         WHERE mig.genre_id = ",
+    );
+    builder.push_bind(genre_id.clone());
+    builder.push(" AND mi.season_id IS NULL");
+    push_content_rating_filter(&mut builder, restriction);
+    builder.push(
+        " UNION ALL \
+         SELECT 'show' AS result_kind, ts.id AS result_id, ts.title AS sort_title \
+         FROM tv_shows ts \
+         WHERE EXISTS (SELECT 1 FROM tv_seasons tvs \
+              JOIN media_items mi ON mi.season_id = tvs.id \
+              JOIN media_item_genres mig ON mig.media_item_id = mi.id \
+              WHERE tvs.show_id = ts.id AND mig.genre_id = ",
+    );
+    builder.push_bind(genre_id);
+    builder.push(")");
+    push_content_rating_filter_on(&mut builder, restriction, "ts.content_rating");
+    builder.push(" ORDER BY sort_title, result_kind, result_id LIMIT ");
+    builder.push_bind(limit);
+    builder.push(" OFFSET ");
+    builder.push_bind(offset);
+
+    builder
+        .build_query_as::<SearchMatch>()
+        .fetch_all(pool)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
+/// Count non-episode media items tagged with a genre — the items-branch total
+/// for [`genre_matches`].
+///
+/// The WHERE clause must stay identical to the items branch of
+/// `genre_matches` — this count drives its pagination.
+pub async fn count_genre_matches(
+    pool: &SqlitePool,
+    genre_id: GenreId,
+    restriction: Option<&ContentRestriction>,
+) -> Result<i64, ModelError> {
+    let mut builder = QueryBuilder::<Sqlite>::new(
+        "SELECT COUNT(*) FROM media_items mi \
+         JOIN media_item_genres mig ON mig.media_item_id = mi.id \
+         JOIN media_metadata mm ON mm.media_item_id = mi.id \
+         WHERE mig.genre_id = ",
+    );
+    builder.push_bind(genre_id);
+    builder.push(" AND mi.season_id IS NULL");
+    push_content_rating_filter(&mut builder, restriction);
+
+    let row: (i64,) = builder
+        .build_query_as()
+        .fetch_one(pool)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    Ok(row.0)
+}
+
+/// Count TV shows with at least one genre-tagged episode — the shows-branch
+/// total for [`genre_matches`].
+///
+/// The WHERE clause must stay identical to the shows branch of
+/// `genre_matches` — this count drives its pagination.
+pub async fn count_genre_shows(
+    pool: &SqlitePool,
+    genre_id: GenreId,
+    restriction: Option<&ContentRestriction>,
+) -> Result<i64, ModelError> {
+    let mut builder = QueryBuilder::<Sqlite>::new(
+        "SELECT COUNT(*) FROM tv_shows ts \
+         WHERE EXISTS (SELECT 1 FROM tv_seasons tvs \
+              JOIN media_items mi ON mi.season_id = tvs.id \
+              JOIN media_item_genres mig ON mig.media_item_id = mi.id \
+              WHERE tvs.show_id = ts.id AND mig.genre_id = ",
+    );
+    builder.push_bind(genre_id);
+    builder.push(")");
+    push_content_rating_filter_on(&mut builder, restriction, "ts.content_rating");
+
+    let row: (i64,) = builder
+        .build_query_as()
+        .fetch_one(pool)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    Ok(row.0)
+}
+
+/// One page of person-credit matches across non-episode media items and TV
+/// shows, ordered by title — the person-credits list.
+///
+/// Episodes are never returned directly: a TV hit surfaces as its show (the
+/// show matches when the person is credited — cast or crew — on any of its
+/// episodes). The items branch covers movies/music the person is credited on
+/// directly; the shows branch covers shows whose episodes carry the credit.
+/// `restriction` filters each branch on its own rating column
+/// (`mm.content_rating` for items, `ts.content_rating` for shows).
+///
+/// The items branch's WHERE must stay identical to [`count_person_matches`]
+/// and the shows branch's to [`count_person_shows`] — the totals they return
+/// drive this list's pagination.
+pub async fn person_matches(
+    pool: &SqlitePool,
+    person_id: PersonId,
+    restriction: Option<&ContentRestriction>,
+    offset: i64,
+    limit: i64,
+) -> Result<Vec<SearchMatch>, ModelError> {
+    let mut builder = QueryBuilder::<Sqlite>::new(
+        "SELECT 'item' AS result_kind, mi.id AS result_id, mm.title AS sort_title \
+         FROM media_items mi \
+         JOIN media_metadata mm ON mm.media_item_id = mi.id \
+         WHERE mi.season_id IS NULL AND mi.id IN ( \
+             SELECT media_item_id FROM media_item_cast WHERE person_id = ",
+    );
+    builder.push_bind(person_id.clone());
+    builder.push(
+        " UNION \
+             SELECT media_item_id FROM media_item_crew WHERE person_id = ",
+    );
+    builder.push_bind(person_id.clone());
+    builder.push(")");
+    push_content_rating_filter(&mut builder, restriction);
+    builder.push(
+        " UNION ALL \
+         SELECT 'show' AS result_kind, ts.id AS result_id, ts.title AS sort_title \
+         FROM tv_shows ts \
+         WHERE (EXISTS (SELECT 1 FROM tv_seasons tvs \
+              JOIN media_items mi ON mi.season_id = tvs.id \
+              JOIN media_item_cast mic ON mic.media_item_id = mi.id \
+              WHERE tvs.show_id = ts.id AND mic.person_id = ",
+    );
+    builder.push_bind(person_id.clone());
+    builder.push(
+        ") OR EXISTS (SELECT 1 FROM tv_seasons tvs \
+              JOIN media_items mi ON mi.season_id = tvs.id \
+              JOIN media_item_crew micr ON micr.media_item_id = mi.id \
+              WHERE tvs.show_id = ts.id AND micr.person_id = ",
+    );
+    builder.push_bind(person_id);
+    builder.push("))");
+    push_content_rating_filter_on(&mut builder, restriction, "ts.content_rating");
+    builder.push(" ORDER BY sort_title, result_kind, result_id LIMIT ");
+    builder.push_bind(limit);
+    builder.push(" OFFSET ");
+    builder.push_bind(offset);
+
+    builder
+        .build_query_as::<SearchMatch>()
+        .fetch_all(pool)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
+/// Count non-episode media items a person is credited in (cast or crew) — the
+/// items-branch total for [`person_matches`].
+///
+/// The WHERE clause must stay identical to the items branch of
+/// `person_matches` — this count drives its pagination.
+pub async fn count_person_matches(
+    pool: &SqlitePool,
+    person_id: PersonId,
+    restriction: Option<&ContentRestriction>,
+) -> Result<i64, ModelError> {
+    let mut builder = QueryBuilder::<Sqlite>::new(
+        "SELECT COUNT(*) FROM media_items mi \
+         JOIN media_metadata mm ON mm.media_item_id = mi.id \
+         WHERE mi.season_id IS NULL AND mi.id IN ( \
+             SELECT media_item_id FROM media_item_cast WHERE person_id = ",
+    );
+    builder.push_bind(person_id.clone());
+    builder.push(
+        " UNION \
+             SELECT media_item_id FROM media_item_crew WHERE person_id = ",
+    );
+    builder.push_bind(person_id);
+    builder.push(")");
+    push_content_rating_filter(&mut builder, restriction);
+
+    let row: (i64,) = builder
+        .build_query_as()
+        .fetch_one(pool)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    Ok(row.0)
+}
+
+/// Count TV shows the person is credited on (cast or crew, via episodes) — the
+/// shows-branch total for [`person_matches`].
+///
+/// The WHERE clause must stay identical to the shows branch of
+/// `person_matches` — this count drives its pagination.
+pub async fn count_person_shows(
+    pool: &SqlitePool,
+    person_id: PersonId,
+    restriction: Option<&ContentRestriction>,
+) -> Result<i64, ModelError> {
+    let mut builder = QueryBuilder::<Sqlite>::new(
+        "SELECT COUNT(*) FROM tv_shows ts \
+         WHERE (EXISTS (SELECT 1 FROM tv_seasons tvs \
+              JOIN media_items mi ON mi.season_id = tvs.id \
+              JOIN media_item_cast mic ON mic.media_item_id = mi.id \
+              WHERE tvs.show_id = ts.id AND mic.person_id = ",
+    );
+    builder.push_bind(person_id.clone());
+    builder.push(
+        ") OR EXISTS (SELECT 1 FROM tv_seasons tvs \
+              JOIN media_items mi ON mi.season_id = tvs.id \
+              JOIN media_item_crew micr ON micr.media_item_id = mi.id \
+              WHERE tvs.show_id = ts.id AND micr.person_id = ",
+    );
+    builder.push_bind(person_id);
+    builder.push("))");
+    push_content_rating_filter_on(&mut builder, restriction, "ts.content_rating");
+
+    let row: (i64,) = builder
+        .build_query_as()
+        .fetch_one(pool)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    Ok(row.0)
 }
 
 /// Find items in a library that need enrichment (no metadata, or metadata

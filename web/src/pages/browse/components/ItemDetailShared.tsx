@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { Button } from "@/components/ui/Button";
 import { useToggleFavorite } from "@/hooks/use-items";
 import { useQueryCacheData } from "@/hooks/use-query-cache";
+import { capitalizeName } from "@/lib/format";
 import { itemKeys } from "@/lib/query-keys";
 import { cn } from "@/lib/utils";
 import { strings } from "@/lib/strings";
@@ -65,8 +66,8 @@ export function PersonLink({
   return (
     <button
       type="button"
-      // Provider names arrive properly cased — don't title-case proper nouns.
-      aria-label={strings.detail.openPerson(person.name)}
+      // Visible name is capitalizeName'd (see CreditRow) — the label must match.
+      aria-label={strings.detail.openPerson(capitalizeName(person.name))}
       // `person_id` is the people-table id (`id` is the credit-row id).
       onClick={() => void navigate({ to: "/person/$id", params: { id: person.person_id } })}
       className={cn("text-left transition-colors hover:text-accent-sea-glass", className)}

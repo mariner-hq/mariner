@@ -2,7 +2,8 @@ import { useCallback, useState } from "react";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { DownloadDialog } from "@/components/downloads/DownloadDialog";
 import { Button } from "@/components/ui/Button";
-import { LoadingState } from "@/components/ui/LoadingState";
+import { PosterGridSkeleton } from "@/components/media/PosterGridSkeleton";
+import { usePosterDefault } from "@/components/media/PosterHoverProvider";
 import { ItemActionMenu } from "@/components/media/ItemActionMenu";
 import type { components } from "@/types/api";
 import { type SortMode } from "@/lib/constants";
@@ -37,6 +38,9 @@ export function LibraryPage() {
 
   const isShows = contentView === "shows";
 
+  // The ambient backdrop echoes the first entry with art.
+  usePosterDefault(entries.find((entry) => entry.poster_url)?.poster_url ?? null);
+
   function navigateSort(next: SortMode) {
     void navigate({ to: "/library", search: { library, sort: next, view } });
   }
@@ -57,7 +61,13 @@ export function LibraryPage() {
   }
 
   if (!current || (isLoading && entries.length === 0)) {
-    return <LoadingState label={strings.common.loading} />;
+    return (
+      <div className="py-4">
+        <div className="h-9 w-64 animate-pulse rounded bg-surface-container-high" />
+        <div className="mt-4 h-8 w-80 animate-pulse rounded bg-surface-container-high" />
+        <PosterGridSkeleton count={10} className="mt-8" />
+      </div>
+    );
   }
 
   return (

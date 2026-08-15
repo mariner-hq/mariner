@@ -923,6 +923,133 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn search_orders_people_by_credit_count_then_name_and_caps_at_twenty() {
+        let db = test_db().await;
+        let t = now_secs();
+
+        let lib = seed_movie_library(&db.handle).await;
+        // Four items to hang credits on.
+        let mut items = Vec::new();
+        for i in 0..4 {
+            let item = seed_item_in_library(
+                &db.handle,
+                &db.pool,
+                lib.id.clone(),
+                &format!("Alpha Movie {i}"),
+                Some(2020),
+                &format!("/movies/alpha_{i}.mkv"),
+            )
+            .await;
+            items.push(item);
+        }
+
+        // Three credits (2 cast + 1 crew) — must sort first.
+        let top = seed_person(&db.handle, "Alpha Top").await;
+        credit_as_cast(
+            &db.handle,
+            &NewMediaItemCast {
+                media_item_id: items[0].id.clone(),
+                person_id: top.id.clone(),
+                character_name: None,
+                billing_order: None,
+                created_at: t,
+            },
+        )
+        .await
+        .expect("credit top cast 1");
+        credit_as_cast(
+            &db.handle,
+            &NewMediaItemCast {
+                media_item_id: items[1].id.clone(),
+                person_id: top.id.clone(),
+                character_name: None,
+                billing_order: None,
+                created_at: t,
+            },
+        )
+        .await
+        .expect("credit top cast 2");
+        credit_as_crew(
+            &db.handle,
+            &NewMediaItemCrew {
+                media_item_id: items[2].id.clone(),
+                person_id: top.id.clone(),
+                job: "Producer".to_owned(),
+                created_at: t,
+            },
+        )
+        .await
+        .expect("credit top crew");
+
+        // Two people tied at one credit each — the tie breaks by name ASC.
+        let tie_one = seed_person(&db.handle, "Alpha Tie One").await;
+        credit_as_cast(
+            &db.handle,
+            &NewMediaItemCast {
+                media_item_id: items[3].id.clone(),
+                person_id: tie_one.id.clone(),
+                character_name: None,
+                billing_order: None,
+                created_at: t,
+            },
+        )
+        .await
+        .expect("credit tie one");
+        let tie_two = seed_person(&db.handle, "Alpha Tie Two").await;
+        credit_as_crew(
+            &db.handle,
+            &NewMediaItemCrew {
+                media_item_id: items[3].id.clone(),
+                person_id: tie_two.id.clone(),
+                job: "Editor".to_owned(),
+                created_at: t,
+            },
+        )
+        .await
+        .expect("credit tie two");
+
+        // Fill past the 20-person cap so the ordering test also exercises it.
+        for i in 0..25 {
+            seed_person(&db.handle, &format!("Alpha Filler {i}")).await;
+        }
+
+        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
+        let user = state
+            .user_service
+            .register_first_admin("admin", "password", None)
+            .await
+            .expect("register admin");
+        let token = state
+            .auth_service
+            .create_session(user.id)
+            .await
+            .expect("create session");
+        let app = router().with_state(state);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/search?q=alpha")
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        let people = body["people"].as_array().unwrap();
+        assert_eq!(people.len(), 20, "people list is capped at 20");
+        assert_eq!(people[0]["name"], "Alpha Top");
+        assert_eq!(people[0]["credit_count"], 3);
+        assert_eq!(people[1]["name"], "Alpha Tie One");
+        assert_eq!(people[1]["credit_count"], 1);
+        assert_eq!(people[2]["name"], "Alpha Tie Two");
+        assert_eq!(people[2]["credit_count"], 1);
+    }
+
+    #[tokio::test]
     async fn search_collapses_episodes_into_their_show() {
         let db = test_db().await;
         let t = now_secs();

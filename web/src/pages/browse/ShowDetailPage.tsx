@@ -8,6 +8,7 @@ import { useShow, useRelatedShows } from "@/hooks/use-items";
 import { DetailHero, FirstEpisodePlayButton } from "./components/DetailHero";
 import { DetailHeroSkeleton } from "./components/DetailHeroSkeleton";
 import { RelatedItems } from "./components/RelatedItems";
+import { capitalizeName } from "@/lib/format";
 import { strings } from "@/lib/strings";
 import type { components } from "@/types/api";
 
@@ -91,7 +92,7 @@ function SeasonCard({ season, posterFallback }: { season: SeasonResponse; poster
         />
       </div>
       <h3 className="mt-2 truncate text-body-md font-medium text-on-surface">
-        {season.name ? season.name : strings.show.seasonMeta(season.season_number)}
+        {season.name ? capitalizeName(season.name) : strings.show.seasonMeta(season.season_number)}
       </h3>
       {season.overview && (
         <p className="mt-0.5 line-clamp-2 text-label-md text-on-surface-variant">{season.overview}</p>

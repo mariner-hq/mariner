@@ -357,7 +357,8 @@ describe("ItemDetailPage", () => {
     renderItemDetailPage();
 
     expect(await screen.findByRole("heading", { name: strings.detail.related })).toBeInTheDocument();
-    expect(screen.getByText("Related Film")).toBeInTheDocument();
+    // The title renders both in the hover overlay and under the art.
+    expect(screen.getAllByText("Related Film").length).toBeGreaterThan(0);
     // Never episodes or music in a movie's row, never the item itself.
     expect(screen.queryByText("An Episode")).not.toBeInTheDocument();
     expect(screen.queryByText("A Track")).not.toBeInTheDocument();
@@ -382,7 +383,7 @@ describe("ItemDetailPage", () => {
     const { router } = renderItemDetailPage();
 
     expect(await screen.findByRole("heading", { name: strings.detail.related })).toBeInTheDocument();
-    expect(screen.getByText("Other Show")).toBeInTheDocument();
+    expect(screen.getAllByText("Other Show").length).toBeGreaterThan(0);
     // The current show is excluded.
     expect(screen.queryByText("This Show")).not.toBeInTheDocument();
     expect(showsListMock).toHaveBeenCalledWith({ library_id: "lib-tv" });

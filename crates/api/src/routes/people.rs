@@ -5,7 +5,7 @@
 
 use crate::error::ApiError;
 use crate::middleware::AuthUser;
-use crate::routes::dto::{PaginatedItemsResponse, PersonResponse};
+use crate::routes::dto::{PaginatedMixedItemsResponse, PersonResponse};
 use crate::routes::pagination::{clamp_pagination, PaginationParams};
 use axum::extract::{Path, Query, State};
 use axum::routing::get;
@@ -78,10 +78,12 @@ pub async fn get_person(
     Ok(Json(PersonResponse::from_person(&p.person, p.credit_count)))
 }
 
-/// Get paginated media items a person is credited in (cast or crew).
+/// Get paginated media items and shows a person is credited in (cast or crew).
 ///
-/// Each item includes effective metadata, genres, cast, and crew.
-/// Items are ordered by path.
+/// Each entry is a movie/track with effective metadata, genres, cast, and crew
+/// or a TV show — episodes never surface directly, they roll up into their
+/// show (same semantic as search). Entries are ordered by title across the
+/// combined items+shows union.
 #[utoipa::path(
     get,
     path = "/api/v1/people/{id}/credits",
@@ -91,7 +93,7 @@ pub async fn get_person(
         ("limit" = Option<i64>, Query, description = "Maximum items to return (default: 20, max: 100)"),
     ),
     responses(
-        (status = 200, description = "Paginated items with effective metadata", body = PaginatedItemsResponse),
+        (status = 200, description = "Paginated items and shows", body = PaginatedMixedItemsResponse),
         (status = 404, description = "Person not found", body = ErrorBody),
         (status = 422, description = "Invalid id", body = ErrorBody),
         (status = 500, description = "Internal server error", body = ErrorBody),
@@ -103,7 +105,7 @@ pub async fn get_person_credits(
     auth: AuthUser,
     Path(person_id): Path<String>,
     Query(params): Query<PaginationParams>,
-) -> Result<Json<PaginatedItemsResponse>, ApiError> {
+) -> Result<Json<PaginatedMixedItemsResponse>, ApiError> {
     let (offset, limit) = clamp_pagination(params);
     let restriction = ContentRestriction::for_session(
         auth.is_admin(),
@@ -120,7 +122,7 @@ pub async fn get_person_credits(
         )
         .await?;
 
-    Ok(Json(PaginatedItemsResponse::from_result(result)))
+    Ok(Json(PaginatedMixedItemsResponse::from_result(result)))
 }
 
 #[cfg(test)]
@@ -130,8 +132,9 @@ mod tests {
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
     use http_body_util::BodyExt;
-    use mariner_core::domain::{ItemId, LibraryId};
+    use mariner_core::domain::{ItemId, LibraryId, SeasonId};
     use mariner_core::models::library::{Library, LibraryType};
+    use mariner_core::models::media_item::NewMediaItem;
     use mariner_core::models::media_metadata::NewMediaMetadata;
     use mariner_core::models::person::{NewMediaItemCast, NewMediaItemCrew};
     use mariner_core::test_support::now_secs;
@@ -161,6 +164,12 @@ mod tests {
         item.id
     }
 
+    async fn seed_item_at(handle: &WriteActorHandle, library_id: LibraryId, path: &str) -> ItemId {
+        mariner_core::test_support::seed_media_item(handle, &library_id, path)
+            .await
+            .id
+    }
+
     async fn seed_metadata(handle: &WriteActorHandle, media_item_id: ItemId, title: &str) {
         let t = now_secs();
         mariner_core::test_support::insert_media_metadata(
@@ -188,6 +197,67 @@ mod tests {
 
     async fn seed_person(handle: &WriteActorHandle, name: &str) -> mariner_core::models::Person {
         mariner_core::test_support::seed_person(handle, name).await
+    }
+
+    async fn seed_tv_library(handle: &WriteActorHandle) -> Library {
+        let t = now_secs();
+        mariner_core::test_support::seed_library(
+            handle,
+            &format!("test_lib_person_tv_{t}"),
+            LibraryType::Tv,
+            "",
+        )
+        .await
+    }
+
+    async fn seed_episode(
+        handle: &WriteActorHandle,
+        library_id: LibraryId,
+        season_id: SeasonId,
+        title: &str,
+        path: &str,
+    ) -> ItemId {
+        let t = now_secs();
+        let ep = mariner_core::models::media_item::insert(
+            handle,
+            &NewMediaItem::builder()
+                .library_id(library_id)
+                .path(path.to_owned())
+                .size(1_000)
+                .mtime(t)
+                .season_id(Some(season_id))
+                .episode_number(Some(1))
+                .album_id(None)
+                .track_number(None)
+                .created_at(t)
+                .updated_at(t)
+                .build()
+                .expect("valid episode"),
+        )
+        .await
+        .expect("seed episode");
+        mariner_core::test_support::insert_media_metadata(
+            handle,
+            &NewMediaMetadata::builder()
+                .media_item_id(ep.id.clone())
+                .title(title.to_owned())
+                .year(Some(2024))
+                .runtime(Some(45))
+                .overview(None)
+                .poster_url(None)
+                .provider_id(None)
+                .provider(None)
+                .release_date(None)
+                .vote_average(None)
+                .vote_count(None)
+                .created_at(t)
+                .updated_at(t)
+                .build()
+                .expect("valid metadata"),
+        )
+        .await
+        .expect("seed episode metadata");
+        ep.id
     }
 
     async fn body_json(response: axum::response::Response) -> Value {
@@ -535,5 +605,256 @@ mod tests {
         let crew = items[0]["crew"].as_array().unwrap();
         assert_eq!(crew.len(), 1);
         assert_eq!(crew[0]["job"], "Producer");
+    }
+
+    #[tokio::test]
+    async fn person_credits_roll_episodes_up_into_their_show() {
+        let (state, token, _db) = authenticated_test_state().await;
+        let tv_lib = seed_tv_library(&_db.handle).await;
+        let show =
+            mariner_core::test_support::seed_tv_show(&_db.handle, &tv_lib.id, "Example Title", None)
+                .await;
+        let season = mariner_core::test_support::seed_tv_season(&_db.handle, &show.id, 1).await;
+        let ep = seed_episode(
+            &_db.handle,
+            tv_lib.id,
+            season.id,
+            "Pilot",
+            "/tv/example_title/s01e01.mkv",
+        )
+        .await;
+
+        let actor = seed_person(&_db.handle, "Keanu Reeves").await;
+        let t = now_secs();
+        mariner_core::test_support::credit_as_cast(
+            &_db.handle,
+            &NewMediaItemCast {
+                media_item_id: ep,
+                person_id: actor.id.clone(),
+                character_name: Some("Neo".to_owned()),
+                billing_order: Some(1),
+                created_at: t,
+            },
+        )
+        .await
+        .expect("credit");
+        let app = router().with_state(state);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/v1/people/{}/credits", actor.id))
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        assert_eq!(body["total"], 1, "the show counts once, not per episode");
+        let items = body["items"].as_array().unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0]["title"], "Example Title");
+        assert_eq!(items[0]["episode_count"], 1);
+        assert!(
+            items[0].get("season_id").is_none(),
+            "episodes must never surface as items"
+        );
+    }
+
+    #[tokio::test]
+    async fn person_credits_hides_restricted_shows_from_restricted_kids() {
+        let (state, admin_token, _db) = authenticated_test_state().await;
+        let tv_lib = seed_tv_library(&_db.handle).await;
+        let show = mariner_core::test_support::seed_tv_show(
+            &_db.handle,
+            &tv_lib.id,
+            "R-rated Person Show",
+            Some("R"),
+        )
+        .await;
+        let season = mariner_core::test_support::seed_tv_season(&_db.handle, &show.id, 1).await;
+        let ep = seed_episode(
+            &_db.handle,
+            tv_lib.id,
+            season.id,
+            "Pilot",
+            "/tv/rrated_person/s01e01.mkv",
+        )
+        .await;
+
+        let actor = seed_person(&_db.handle, "Keanu Reeves").await;
+        let t = now_secs();
+        mariner_core::test_support::credit_as_cast(
+            &_db.handle,
+            &NewMediaItemCast {
+                media_item_id: ep,
+                person_id: actor.id.clone(),
+                character_name: Some("Neo".to_owned()),
+                billing_order: Some(1),
+                created_at: t,
+            },
+        )
+        .await
+        .expect("credit");
+
+        let kid = state
+            .user_service
+            .create_user("kid", "kidpass1", None, false)
+            .await
+            .expect("create kid");
+        state
+            .user_service
+            .update_user(kid.id.clone(), None, false, Some("PG-13"), None)
+            .await
+            .expect("set restriction");
+        let kid_token = state
+            .auth_service
+            .create_session(kid.id)
+            .await
+            .expect("kid session");
+        let app = router().with_state(state);
+
+        // A PG-13 kid must not see the R-rated show — neither in the list nor
+        // the union total.
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/v1/people/{}/credits", actor.id))
+                    .header("cookie", format!("mariner_session={kid_token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        assert_eq!(body["total"], 0, "restricted show must not count");
+        assert_eq!(body["items"].as_array().unwrap().len(), 0);
+
+        // Admins are never restricted — the same person's credits surface the show.
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/v1/people/{}/credits", actor.id))
+                    .header("cookie", format!("mariner_session={admin_token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        assert_eq!(body["total"], 1);
+        let items = body["items"].as_array().unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0]["title"], "R-rated Person Show");
+    }
+
+    #[tokio::test]
+    async fn person_credits_paginates_combined_items_and_shows_in_title_order() {
+        let (state, token, _db) = authenticated_test_state().await;
+        let actor = seed_person(&_db.handle, "Keanu Reeves").await;
+
+        // Two movies the actor is credited on directly.
+        let movie_lib = seed_library(&_db.handle).await;
+        let m1 = seed_item_at(
+            &_db.handle,
+            movie_lib.id.clone(),
+            "/movies/delta_person.mkv",
+        )
+        .await;
+        seed_metadata(&_db.handle, m1.clone(), "Delta Movie").await;
+        let m2 = seed_item_at(&_db.handle, movie_lib.id, "/movies/gamma_person.mkv").await;
+        seed_metadata(&_db.handle, m2.clone(), "Gamma Movie").await;
+
+        // Two shows whose episodes the actor is credited on.
+        let tv_lib = seed_tv_library(&_db.handle).await;
+        let s1 =
+            mariner_core::test_support::seed_tv_show(&_db.handle, &tv_lib.id, "Alpha Show", None)
+                .await;
+        let season1 = mariner_core::test_support::seed_tv_season(&_db.handle, &s1.id, 1).await;
+        let e1 = seed_episode(
+            &_db.handle,
+            tv_lib.id.clone(),
+            season1.id,
+            "Pilot",
+            "/tv/alpha/s01e01.mkv",
+        )
+        .await;
+        let s2 =
+            mariner_core::test_support::seed_tv_show(&_db.handle, &tv_lib.id, "Beta Show", None)
+                .await;
+        let season2 = mariner_core::test_support::seed_tv_season(&_db.handle, &s2.id, 1).await;
+        let e2 = seed_episode(
+            &_db.handle,
+            tv_lib.id,
+            season2.id,
+            "Pilot",
+            "/tv/beta/s01e01.mkv",
+        )
+        .await;
+
+        let t = now_secs();
+        for item in [m1, m2, e1, e2] {
+            mariner_core::test_support::credit_as_cast(
+                &_db.handle,
+                &NewMediaItemCast {
+                    media_item_id: item,
+                    person_id: actor.id.clone(),
+                    character_name: Some("Neo".to_owned()),
+                    billing_order: Some(1),
+                    created_at: t,
+                },
+            )
+            .await
+            .expect("credit");
+        }
+        let app = router().with_state(state);
+
+        // Page 1: the shows — their titles sort ahead of the movies'.
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/v1/people/{}/credits?limit=2", actor.id))
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        assert_eq!(body["total"], 4, "union total counts items + shows");
+        let items = body["items"].as_array().unwrap();
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0]["title"], "Alpha Show");
+        assert_eq!(items[1]["title"], "Beta Show");
+
+        // Page 2: the movies, in the same combined title order.
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri(format!(
+                        "/api/v1/people/{}/credits?limit=2&offset=2",
+                        actor.id
+                    ))
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        assert_eq!(body["total"], 4);
+        let items = body["items"].as_array().unwrap();
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0]["title"], "Delta Movie");
+        assert_eq!(items[1]["title"], "Gamma Movie");
     }
 }

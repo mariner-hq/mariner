@@ -552,9 +552,11 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Get paginated media items tagged with a genre.
-         * @description Each item includes effective metadata (provider values with any manual
-         *     overrides layered on top). Items are ordered by path.
+         * Get paginated media items and shows tagged with a genre.
+         * @description Each entry is a movie/track with effective metadata (provider values with
+         *     any manual overrides layered on top) or a TV show — episodes never surface
+         *     directly, they roll up into their show (same semantic as search). Entries
+         *     are ordered by title across the combined items+shows union.
          */
         get: operations["get_genre_items"];
         put?: never;
@@ -1137,9 +1139,11 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Get paginated media items a person is credited in (cast or crew).
-         * @description Each item includes effective metadata, genres, cast, and crew.
-         *     Items are ordered by path.
+         * Get paginated media items and shows a person is credited in (cast or crew).
+         * @description Each entry is a movie/track with effective metadata, genres, cast, and crew
+         *     or a TV show — episodes never surface directly, they roll up into their
+         *     show (same semantic as search). Entries are ordered by title across the
+         *     combined items+shows union.
          */
         get: operations["get_person_credits"];
         put?: never;
@@ -2004,6 +2008,30 @@ export interface components {
             /** Format: int64 */
             offset: number;
             /** Format: int64 */
+            total: number;
+        };
+        /**
+         * @description Paginated wrapper for mixed item + show lists (genre items, person
+         *     credits) — episodes collapse into their show, so a page mixes movies/tracks
+         *     and shows in one title-ordered list.
+         */
+        PaginatedMixedItemsResponse: {
+            /** @description Items (movies/music) and shows on this page — episodes never appear. */
+            items: components["schemas"]["SearchResultItem"][];
+            /**
+             * Format: int64
+             * @description Maximum items on this page.
+             */
+            limit: number;
+            /**
+             * Format: int64
+             * @description Number of items skipped.
+             */
+            offset: number;
+            /**
+             * Format: int64
+             * @description Total number of matching items + shows (for pagination).
+             */
             total: number;
         };
         /** @description Paginated wrapper for show lists. */
@@ -3858,13 +3886,13 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Paginated items with effective metadata */
+            /** @description Paginated items and shows */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["PaginatedItemsResponse"];
+                    "application/json": components["schemas"]["PaginatedMixedItemsResponse"];
                 };
             };
             /** @description Genre not found */
@@ -5600,13 +5628,13 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Paginated items with effective metadata */
+            /** @description Paginated items and shows */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["PaginatedItemsResponse"];
+                    "application/json": components["schemas"]["PaginatedMixedItemsResponse"];
                 };
             };
             /** @description Person not found */

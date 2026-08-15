@@ -74,7 +74,7 @@ describe("SeasonPage", () => {
 
     expect(await screen.findByRole("heading", { name: "Season One" })).toBeInTheDocument();
     expect(screen.getByText(SEASON.overview)).toBeInTheDocument();
-    expect(await screen.findByText("Pilot")).toBeInTheDocument();
+    expect((await screen.findAllByText("Pilot")).length).toBeGreaterThan(0);
     expect(screen.getByText(new RegExp(strings.detail.episodeNumber(1, 1)))).toBeInTheDocument();
     expect(screen.getByText(strings.show.episodesCount(1))).toBeInTheDocument();
     // Play resolves to the season's first episode (like the show page).
@@ -158,6 +158,6 @@ describe("SeasonPage", () => {
     renderSeasonPage();
 
     expect(await screen.findByRole("heading", { name: strings.detail.related })).toBeInTheDocument();
-    expect(screen.getByText("Another Show")).toBeInTheDocument();
+    expect(screen.getAllByText("Another Show").length).toBeGreaterThan(0);
   });
 });

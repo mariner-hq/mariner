@@ -15,6 +15,8 @@ import { cn } from "@/lib/utils";
 export interface PosterCardData {
   id: string;
   title: string | null;
+  /** Short synopsis — shown in the hover overlay when present. */
+  overview?: string | null;
   poster_url?: string | null;
   /** Release year — the default meta line when `meta` is not given. */
   year?: number | null;
@@ -87,12 +89,16 @@ export function PosterCard({
           art
         )}
 
-        {/* Hover overlay — the play affordance. visibility (not just opacity)
-            gates it so hidden controls never trap tab focus or catch clicks;
-            on touch the card's tap navigates to detail (design-system.md §13).
-            transition-fade-hide (index.css) is the deliberate "fade, then
-            hide" pattern — stock utilities can't express it. */}
-        <div className="pointer-events-none invisible absolute inset-0 flex items-center justify-center gap-3 bg-overlay-scrim opacity-0 backdrop-blur-sm transition-fade-hide duration-150 group-hover:visible group-hover:opacity-100 group-focus-within:visible group-focus-within:opacity-100">
+        {/* Hover overlay — the play affordance plus a title/overview summary.
+            visibility (not just opacity) gates it so hidden controls never
+            trap tab focus or catch clicks; on touch the card's tap navigates
+            to detail (design-system.md §13). Deliberately hover-only: a
+            focus-within reveal kept the overlay stuck after the corner "⋯"
+            menu closed (focus stayed inside the card), so the center overlay
+            no longer listens to focus. transition-fade-hide (index.css) is
+            the deliberate "fade, then hide" pattern — stock utilities can't
+            express it. */}
+        <div className="pointer-events-none invisible absolute inset-0 flex flex-col items-center justify-center gap-2 bg-overlay-scrim opacity-0 backdrop-blur-sm transition-fade-hide duration-150 group-hover:visible group-hover:opacity-100">
           {onPlay && (
             <button
               type="button"
@@ -105,6 +111,12 @@ export function PosterCard({
             >
               <Play className="h-6 w-6 fill-current" />
             </button>
+          )}
+          {item.title && (
+            <p className="line-clamp-1 px-4 text-center text-sm font-medium text-on-surface">{item.title}</p>
+          )}
+          {item.overview && (
+            <p className="line-clamp-2 px-4 text-center text-label-md text-on-surface-variant">{item.overview}</p>
           )}
         </div>
 

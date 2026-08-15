@@ -1,8 +1,9 @@
 import { useNavigate } from "@tanstack/react-router";
 import { PosterCard } from "@/components/media/PosterCard";
+import { PosterGridSkeleton } from "@/components/media/PosterGridSkeleton";
+import { usePosterDefault } from "@/components/media/PosterHoverProvider";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { ErrorState } from "@/components/ui/ErrorState";
-import { LoadingState } from "@/components/ui/LoadingState";
 import { Button } from "@/components/ui/Button";
 import { useFavorites } from "@/hooks/use-items";
 import { strings } from "@/lib/strings";
@@ -12,8 +13,19 @@ export function FavoritesPage() {
   const navigate = useNavigate();
   const { data: favorites = [], isPending, isError, refetch } = useFavorites();
 
+  // The ambient backdrop echoes the first favorited item with art.
+  usePosterDefault(favorites.find((item) => item.poster_url)?.poster_url ?? null);
+
   if (isPending) {
-    return <LoadingState label={strings.common.loading} />;
+    return (
+      <div className="py-4">
+        <div className="mb-8 border-b border-outline-variant/30 pb-4">
+          <div className="h-10 w-48 animate-pulse rounded bg-surface-container-high" />
+          <div className="mt-2 h-5 w-24 animate-pulse rounded bg-surface-container-high" />
+        </div>
+        <PosterGridSkeleton count={10} className="mt-0" />
+      </div>
+    );
   }
 
   if (isError) {

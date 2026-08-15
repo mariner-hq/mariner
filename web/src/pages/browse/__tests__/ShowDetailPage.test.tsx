@@ -136,7 +136,8 @@ describe("ShowDetailPage", () => {
     renderShowDetailPage();
 
     expect(await screen.findByRole("heading", { name: strings.detail.related })).toBeInTheDocument();
-    expect(screen.getByText("Another Show")).toBeInTheDocument();
+    // The title renders both in the hover overlay and under the art.
+    expect(screen.getAllByText("Another Show").length).toBeGreaterThan(0);
     // The current show appears only once — in the hero, not in the row.
     expect(screen.getAllByText("Example Title").length).toBe(1);
   });

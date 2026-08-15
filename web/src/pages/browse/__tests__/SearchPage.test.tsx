@@ -85,7 +85,7 @@ describe("SearchPage", () => {
 
     // The API query is debounced 300ms — nothing fires synchronously.
     expect(searchMock).not.toHaveBeenCalled();
-    await waitFor(() => expect(screen.getByText("Example Title")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getAllByText("Example Title").length).toBeGreaterThan(0));
     expect(searchMock).toHaveBeenCalledWith({ q: "matrix", limit: 20, offset: 0 });
   });
 
@@ -96,7 +96,7 @@ describe("SearchPage", () => {
 
     renderSearchPage("/search?q=matrix");
 
-    expect(await screen.findByText("Example Title")).toBeInTheDocument();
+    expect((await screen.findAllByText("Example Title")).length).toBeGreaterThan(0);
   });
 
   it("shows the empty state when nothing matches", async () => {
@@ -145,24 +145,24 @@ describe("SearchPage", () => {
     );
 
     renderSearchPage("/search?q=dab");
-    await screen.findByText("Example Title");
+    await screen.findAllByText("Example Title");
     expect(searchMock).toHaveBeenCalledTimes(1);
 
     // Movies: only the movie stays, the show and the track disappear.
     fireEvent.click(screen.getByRole("tab", { name: strings.search.filterMovies }));
-    await waitFor(() => expect(screen.queryByText("Dab Show")).not.toBeInTheDocument());
-    expect(screen.getByText("Example Title")).toBeInTheDocument();
-    expect(screen.queryByText("Dab Track")).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.queryAllByText("Dab Show").length).toBe(0));
+    expect(screen.getAllByText("Example Title").length).toBeGreaterThan(0);
+    expect(screen.queryAllByText("Dab Track").length).toBe(0);
 
     // TV: only the show.
     fireEvent.click(screen.getByRole("tab", { name: strings.search.filterTv }));
-    await waitFor(() => expect(screen.getByText("Dab Show")).toBeInTheDocument());
-    expect(screen.queryByText("Example Title")).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getAllByText("Dab Show").length).toBeGreaterThan(0));
+    expect(screen.queryAllByText("Example Title").length).toBe(0);
 
     // Music: only the track.
     fireEvent.click(screen.getByRole("tab", { name: strings.search.filterMusic }));
-    await waitFor(() => expect(screen.getByText("Dab Track")).toBeInTheDocument());
-    expect(screen.queryByText("Dab Show")).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getAllByText("Dab Track").length).toBeGreaterThan(0));
+    expect(screen.queryAllByText("Dab Show").length).toBe(0);
 
     // One request served every tab — switching never refetched.
     expect(searchMock).toHaveBeenCalledTimes(1);
@@ -180,7 +180,7 @@ describe("SearchPage", () => {
     );
 
     renderSearchPage("/search?q=ahmed");
-    await screen.findByText("Example Title");
+    await screen.findAllByText("Example Title");
 
     fireEvent.click(screen.getByRole("tab", { name: strings.search.filterPeople }));
 
@@ -237,7 +237,7 @@ describe("SearchPage", () => {
 
     // The CTA returns to All — served by the same cached query, no refetch.
     fireEvent.click(screen.getByRole("button", { name: strings.search.showAllResults }));
-    await waitFor(() => expect(screen.getByText("Movie 0")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getAllByText("Movie 0").length).toBeGreaterThan(0));
     expect(searchMock).toHaveBeenCalledTimes(2);
   });
 

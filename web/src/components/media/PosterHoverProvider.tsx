@@ -1,7 +1,15 @@
 /* eslint-disable react-refresh/only-export-components -- the hooks and the
    provider share one context; splitting them would split the unit (same
    precedent as popover.tsx / shell-nav.tsx). */
-import { createContext, useCallback, useContext, useRef, useState, type ReactNode } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { cn } from "@/lib/utils";
 
 /** Stable setter consumed by the cards — it never changes identity, so a
@@ -11,6 +19,10 @@ const PosterHoverSetterContext = createContext<(src: string | null) => void>(() 
 /** Pins the ambient layer to one poster (detail pages own their backdrop).
  *  No-op outside the provider. */
 const PosterPinContext = createContext<(src: string | null) => void>(() => {});
+
+/** Registers the page's default poster (the first item with valid art).
+ *  `undefined` outside the provider so usePosterDefault can skip the work. */
+const PosterDefaultSetterContext = createContext<((src: string | null) => void) | undefined>(undefined);
 
 /** Report the art under the cursor. No-op outside the provider so cards
  *  render standalone (tests, previews). */
@@ -22,6 +34,18 @@ export function useSetPosterHover(): (src: string | null) => void {
  *  pinned, card hovers are ignored — the detail page's own art always wins. */
 export function usePosterPin(): (src: string | null) => void {
   return useContext(PosterPinContext);
+}
+
+/** Register the page's default poster — the ambient layer falls back to it
+ *  when nothing is pinned or hovered (grids stay alive until every item
+ *  lacks art). No-op outside the provider: with no ambient layer there is
+ *  nothing to project onto. */
+export function usePosterDefault(src: string | null): void {
+  const setDefault = useContext(PosterDefaultSetterContext);
+  useEffect(() => {
+    if (!setDefault) return;
+    setDefault(src);
+  }, [src, setDefault]);
 }
 
 /** 1×1 transparent GIF — the "no art" src so the layer can stay mounted and
@@ -61,6 +85,7 @@ function PosterAmbient({ src }: { src: string | null }) {
 export function PosterHoverProvider({ children }: { children: ReactNode }) {
   const [hoveredSrc, setHoveredSrc] = useState<string | null>(null);
   const [pinnedSrc, setPinnedSrc] = useState<string | null>(null);
+  const [defaultSrc, setDefaultSrc] = useState<string | null>(null);
   // A ref keeps the hover setter stable (the pin must be readable without
   // re-creating the context value on every pin change).
   const pinnedRef = useRef<string | null>(null);
@@ -74,11 +99,19 @@ export function PosterHoverProvider({ children }: { children: ReactNode }) {
     if (pinnedRef.current) return;
     setHoveredSrc(src);
   }, []);
+  // Stable so usePosterDefault's effect only re-runs when its src argument
+  // actually changes.
+  const setDefault = useCallback((src: string | null) => {
+    setDefaultSrc(src);
+  }, []);
   return (
     <PosterPinContext.Provider value={pin}>
       <PosterHoverSetterContext.Provider value={setter}>
-        {children}
-        <PosterAmbient src={pinnedSrc ?? hoveredSrc} />
+        <PosterDefaultSetterContext.Provider value={setDefault}>
+          {children}
+          {/* Pin wins over hover; hover wins over the page default. */}
+          <PosterAmbient src={pinnedSrc ?? hoveredSrc ?? defaultSrc} />
+        </PosterDefaultSetterContext.Provider>
       </PosterHoverSetterContext.Provider>
     </PosterPinContext.Provider>
   );

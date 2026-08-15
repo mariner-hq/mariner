@@ -7,8 +7,9 @@ describe("MediaRow", () => {
   it("renders the row title and its items", () => {
     render(<MediaRow title="Continue watching" items={mockItems.slice(0, 2)} onSelect={vi.fn()} />);
     expect(screen.getByText("Continue watching")).toBeInTheDocument();
-    expect(screen.getByText("Example Title")).toBeInTheDocument();
-    expect(screen.getByText("Example Title")).toBeInTheDocument();
+    // Each title appears twice: the hover overlay and the meta line below.
+    expect(screen.getAllByText("Example Title")).toHaveLength(2);
+    expect(screen.getAllByText("Example Title")).toHaveLength(2);
   });
 
   it("renders wide continue-watching cards with progress in the wide variant", () => {

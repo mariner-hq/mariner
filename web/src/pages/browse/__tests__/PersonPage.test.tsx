@@ -77,7 +77,8 @@ describe("PersonPage", () => {
 
     expect(await screen.findByRole("heading", { name: "Actor One" })).toBeInTheDocument();
     expect(screen.getByText(strings.person.credits(1))).toBeInTheDocument();
-    expect(screen.getByText("Example Title")).toBeInTheDocument();
+    // The title renders both in the hover overlay and under the art.
+    expect(screen.getAllByText("Example Title").length).toBeGreaterThan(0);
     expect(screen.getByText("Hero")).toBeInTheDocument();
   });
 

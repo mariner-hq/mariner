@@ -21,7 +21,8 @@ use mariner_core::models::MediaItem;
 use mariner_core::models::Person;
 use mariner_core::models::SmartPlaylist;
 use mariner_core::services::{
-    DetectedFolder, EnrichedItem, PaginatedItemsResult, SearchResult, TechnicalInfoDetail,
+    DetectedFolder, EnrichedItem, MixedItemsResult, PaginatedItemsResult, SearchResult,
+    TechnicalInfoDetail,
 };
 use serde::Serialize;
 use utoipa::ToSchema;
@@ -606,6 +607,49 @@ impl PaginatedItemsResponse {
             total: result.total,
             offset: result.offset,
             limit: result.limit,
+        }
+    }
+}
+
+/// Paginated wrapper for mixed item + show lists (genre items, person
+/// credits) — episodes collapse into their show, so a page mixes movies/tracks
+/// and shows in one title-ordered list.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct PaginatedMixedItemsResponse {
+    /// Items (movies/music) and shows on this page — episodes never appear.
+    #[schema(required)]
+    pub items: Vec<SearchResultItem>,
+    /// Total number of matching items + shows (for pagination).
+    #[schema(required)]
+    pub total: i64,
+    /// Number of items skipped.
+    #[schema(required)]
+    pub offset: i64,
+    /// Maximum items on this page.
+    #[schema(required)]
+    pub limit: i64,
+}
+
+impl PaginatedMixedItemsResponse {
+    /// Build a mixed paginated response from service-level results.
+    pub fn from_result(result: MixedItemsResult) -> Self {
+        let mut items: Vec<SearchResultItem> = result
+            .items
+            .items
+            .iter()
+            .map(|item| SearchResultItem::Item(Box::new(ItemResponse::from_enriched(item))))
+            .collect();
+        items.extend(result.shows.iter().map(|show| {
+            SearchResultItem::Show(Box::new(ShowResponse::from_show(
+                &show.show,
+                show.episode_count,
+            )))
+        }));
+        PaginatedMixedItemsResponse {
+            items,
+            total: result.items.total + result.shows_total,
+            offset: result.items.offset,
+            limit: result.items.limit,
         }
     }
 }

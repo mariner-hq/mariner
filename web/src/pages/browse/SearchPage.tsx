@@ -2,7 +2,9 @@ import { useEffect, useState, type FormEvent } from "react";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { Search } from "lucide-react";
 import { PosterCard } from "@/components/media/PosterCard";
+import { PosterGridSkeleton } from "@/components/media/PosterGridSkeleton";
 import { PersonCard } from "@/components/media/PersonCard";
+import { usePosterDefault } from "@/components/media/PosterHoverProvider";
 import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { Tabs, type TabItem } from "@/components/ui/Tabs";
@@ -60,6 +62,9 @@ export function SearchPage() {
     return true;
   });
 
+  // The ambient backdrop echoes the first result with art.
+  usePosterDefault(items.find((item) => item.poster_url)?.poster_url ?? null);
+
   function onQueryChange(value: string) {
     // replace, not push: as-you-type URL sync must not pile up history entries.
     void navigate({ to: "/search", search: { q: value, filter }, replace: true });
@@ -113,14 +118,7 @@ export function SearchPage() {
       ) : isError ? (
         <EmptyState title={strings.error.generic} body={strings.search.errorBody} />
       ) : isLoading || !page ? (
-        <div className="mt-8">
-          <div className="h-8 w-48 animate-pulse rounded bg-surface-container-high" />
-          <div className="mt-6 grid grid-cols-2 gap-x-4 gap-y-8 sm:grid-cols-3 sm:gap-x-6 sm:gap-y-10 md:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6">
-            {Array.from({ length: 8 }).map((_, index) => (
-              <div key={index} className="aspect-2/3 animate-pulse rounded-xl bg-surface-container-high" />
-            ))}
-          </div>
-        </div>
+        <PosterGridSkeleton heading count={8} />
       ) : filter === "people" ? (
         people.length === 0 ? (
           items.length === 0 ? (
