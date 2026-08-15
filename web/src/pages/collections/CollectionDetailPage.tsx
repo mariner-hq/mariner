@@ -1,33 +1,51 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
-import { ChevronRight, X } from "lucide-react";
+import { ChevronRight, Trash2, X } from "lucide-react";
+import { Button } from "@/components/ui/Button";
 import { PosterCard } from "@/components/media/PosterCard";
+import { PosterGridSkeleton } from "@/components/media/PosterGridSkeleton";
+import { Dialog } from "@/components/ui/Dialog";
 import { EmptyState } from "@/components/ui/EmptyState";
-import { Switch } from "@/components/ui/Switch";
-import { useCollection, useCollectionItems } from "@/hooks/use-collections";
-import { cn } from "@/lib/utils";
+import { ErrorState } from "@/components/ui/ErrorState";
+import {
+  useCollection,
+  useCollectionItems,
+  useDeleteCollection,
+  useRemoveFromCollection,
+} from "@/hooks/use-collections";
 import { strings } from "@/lib/strings";
 
-/** Collection detail — item grid with an edit-mode toggle (08). */
+/** Collection detail — item/show grid with per-card remove and a delete
+ *  action (08, P8.2). Episodes never appear: they collapse into their show. */
 export function CollectionDetailPage() {
   const { id } = useParams({ from: "/auth-guard/shell/collections/$id" });
   const navigate = useNavigate();
-  const [editMode, setEditMode] = useState(false);
-  const [removedIds, setRemovedIds] = useState<string[]>([]);
+  const { data: collection, isPending } = useCollection(id);
+  const { items, hasMore, loadMore, isLoading, isError: itemsError, refetch: refetchItems } = useCollectionItems(id);
+  const removeFromCollection = useRemoveFromCollection();
+  const deleteCollection = useDeleteCollection();
+  const [deleteOpen, setDeleteOpen] = useState(false);
 
-  // The route is reused across collections (/collections/A → /collections/B):
-  // reset the local edits so removals never leak into the next collection.
-  useEffect(() => {
-    setEditMode(false);
-    setRemovedIds([]);
-  }, [id]);
-
-  const { data: collection } = useCollection(id);
-  const { data: collectionItems } = useCollectionItems(id);
-  const items = collectionItems.filter((item) => !removedIds.includes(item.id));
+  if (isPending || isLoading) {
+    return (
+      <div className="py-4">
+        <div className="mb-8 h-10 w-48 animate-pulse rounded bg-surface-container-high" />
+        <PosterGridSkeleton count={10} className="mt-0" />
+      </div>
+    );
+  }
 
   if (!collection) {
     return <EmptyState title={strings.detail.notFound} body={strings.detail.notFoundBody} />;
+  }
+
+  async function confirmDelete() {
+    try {
+      await deleteCollection.mutateAsync(id);
+      void navigate({ to: "/collections" });
+    } catch {
+      // deleteCollection.isPending re-enables the confirm button on failure.
+    }
   }
 
   return (
@@ -40,39 +58,96 @@ export function CollectionDetailPage() {
         <span className="text-on-surface">{collection.name}</span>
       </nav>
 
-      <div className="mb-8 mt-4 flex flex-col justify-between gap-4 border-b border-outline-variant/30 pb-4 sm:flex-row sm:items-end">
+      <div className="mb-8 mt-4 flex items-end justify-between gap-4 border-b border-outline-variant/30 pb-4">
         <div>
           <h1 className="text-display-hero font-display-hero tracking-tight text-on-surface">{collection.name}</h1>
-          <p className="mt-2 text-numeral-data text-on-surface-variant">{strings.library.items(items.length)}</p>
+          <p className="mt-2 text-numeral-data text-on-surface-variant">{strings.library.items(collection.item_count)}</p>
         </div>
-        <div className="flex items-center gap-3 self-start sm:self-end">
-          {/* aria-hidden: the Switch's label already carries the name. */}
-          <span aria-hidden="true" className="text-sm text-on-surface">{strings.collections.editMode}</span>
-          <Switch checked={editMode} onCheckedChange={setEditMode} label={strings.collections.editMode} />
-        </div>
+        <Button
+          variant="outline"
+          size="sm"
+          className="shrink-0 gap-2"
+          onClick={() => setDeleteOpen(true)}
+        >
+          <Trash2 className="h-4 w-4" aria-hidden="true" />
+          {strings.collections.deleteCollection}
+        </Button>
       </div>
 
-      <div className="grid grid-cols-2 gap-x-4 gap-y-8 sm:grid-cols-3 sm:gap-x-6 sm:gap-y-10 md:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6">
-        {items.map((item) => (
-          <div key={item.id} className="relative">
-            {editMode && (
-              <button
-                type="button"
-                aria-label={strings.collections.removeItem(item.title ?? item.id)}
-                onClick={() => setRemovedIds((value) => [...value, item.id])}
-                className="absolute -right-2 -top-2 z-20 flex h-7 w-7 items-center justify-center rounded-full border border-outline-variant bg-surface-container-high text-on-surface shadow-lg transition-colors hover:bg-error hover:text-on-error"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            )}
-            <PosterCard
-              item={item}
-              className={cn(editMode && "opacity-80")}
-              onClick={() => void navigate({ to: "/item/$id", params: { id: item.id } })}
-            />
-          </div>
-        ))}
-      </div>
+      {itemsError && (
+        <ErrorState
+          className="mt-6"
+          title={strings.error.generic}
+          action={
+            <Button variant="outline" size="sm" onClick={() => void refetchItems()}>
+              {strings.error.retry}
+            </Button>
+          }
+        />
+      )}
+
+      {!itemsError && items.length === 0 && (
+        <EmptyState className="min-h-0" title={strings.collections.noItemsTitle} body={strings.collections.noItemsBody} />
+      )}
+
+      {!itemsError && items.length > 0 && (
+        <div className="grid grid-cols-2 gap-x-4 gap-y-8 sm:grid-cols-3 sm:gap-x-6 sm:gap-y-10 md:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6">
+          {items.map((entry) => {
+            const isShow = "episode_count" in entry;
+            return (
+              <div key={entry.id} className="relative">
+                <button
+                  type="button"
+                  aria-label={strings.collections.removeItem(entry.title ?? entry.id)}
+                  onClick={() =>
+                    removeFromCollection.mutate({
+                      collectionId: id,
+                      ...(isShow ? { show_id: entry.id } : { media_item_id: entry.id }),
+                    })
+                  }
+                  disabled={removeFromCollection.isPending}
+                  className="absolute -right-2 -top-2 z-20 flex h-7 w-7 items-center justify-center rounded-full border border-outline-variant bg-surface-container-high text-on-surface shadow-lg transition-colors hover:bg-error hover:text-on-error disabled:pointer-events-none disabled:opacity-50"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+                <PosterCard
+                  item={entry}
+                  onClick={() =>
+                    void navigate({
+                      to: isShow ? "/show/$id" : "/item/$id",
+                      params: { id: entry.id },
+                    })
+                  }
+                />
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {hasMore && (
+        <div className="mt-8 flex justify-center">
+          <Button variant="outline" onClick={loadMore}>
+            {strings.library.loadMore}
+          </Button>
+        </div>
+      )}
+
+      <Dialog
+        open={deleteOpen}
+        onOpenChange={setDeleteOpen}
+        title={strings.collections.deleteCollectionTitle}
+        description={strings.collections.deleteCollectionBody}
+      >
+        <div className="flex justify-end gap-3">
+          <Button variant="ghost" onClick={() => setDeleteOpen(false)}>
+            {strings.common.cancel}
+          </Button>
+          <Button variant="destructive" onClick={() => void confirmDelete()} disabled={deleteCollection.isPending}>
+            {deleteCollection.isPending ? strings.collections.deleting : strings.collections.deleteCollection}
+          </Button>
+        </div>
+      </Dialog>
     </div>
   );
 }

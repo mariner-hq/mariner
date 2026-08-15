@@ -42,7 +42,7 @@ export function AdminDuplicatesPage() {
   return (
     <AdminPageLayout title={strings.admin.duplicates.title} body={strings.admin.overview.duplicatesBody}>
       {groups.length === 0 ? (
-        <EmptyState title={strings.admin.duplicates.empty} body={strings.admin.duplicates.emptyBody} />
+        <EmptyState className="min-h-0" title={strings.admin.duplicates.empty} body={strings.admin.duplicates.emptyBody} />
       ) : (
         <div className="space-y-4">
           {groups.map((group) => (

@@ -6,14 +6,15 @@
 
 use crate::error::ApiError;
 use crate::middleware::AuthUser;
-use crate::routes::dto::{CollectionResponse, PaginatedItemsResponse};
+use crate::routes::dto::{CollectionResponse, PaginatedMixedItemsResponse};
 use crate::routes::pagination::{clamp_pagination, PaginationParams};
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::routing::{delete, get, put};
 use axum::{Json, Router};
-use mariner_core::domain::{CollectionId, ItemId};
+use mariner_core::domain::{CollectionId, ItemId, ShowId};
 use mariner_core::parental::ContentRestriction;
+use mariner_core::services::collection::CollectionMembershipTarget;
 use mariner_core::services::CollectionService;
 use serde::Deserialize;
 
@@ -28,11 +29,13 @@ pub struct CollectionRequest {
     pub name: String,
 }
 
-/// Request body for adding an item to a collection (POST .../items).
+/// Request body for adding an item or TV show to a collection (POST .../items).
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 pub struct AddCollectionItemRequest {
-    /// Media item to add.
-    pub media_item_id: String,
+    /// Media item to add — exactly one of `media_item_id` / `show_id`.
+    pub media_item_id: Option<String>,
+    /// TV show to add — exactly one of `media_item_id` / `show_id`.
+    pub show_id: Option<String>,
     /// Optional explicit position; defaults to appending at the end.
     pub position: Option<i64>,
 }
@@ -78,10 +81,26 @@ pub fn router() -> Router<crate::AppState> {
         )
 }
 
-/// List the default owner's collections, each with its item count.
+/// Query params for the collections list — an optional membership probe used
+/// by the add-to-collection picker.
+#[derive(Debug, Deserialize)]
+pub struct ListCollectionsParams {
+    /// When given, each response reports whether this media item is a member.
+    pub contains_item_id: Option<String>,
+    /// When given, each response reports whether this TV show is a member.
+    pub contains_show_id: Option<String>,
+}
+
+/// List the default owner's collections, each with its member count. The
+/// `contains_*` params turn the response into a membership probe for the
+/// add-to-collection picker (exactly one may be given).
 #[utoipa::path(
     get,
     path = "/api/v1/collections",
+    params(
+        ("contains_item_id" = Option<String>, Query, description = "Report whether each collection contains this media item"),
+        ("contains_show_id" = Option<String>, Query, description = "Report whether each collection contains this TV show"),
+    ),
     responses(
         (status = 200, description = "List of collections with item counts", body = Vec<CollectionResponse>),
         (status = 500, description = "Internal server error", body = ErrorBody),
@@ -91,11 +110,26 @@ pub fn router() -> Router<crate::AppState> {
 pub async fn list_collections(
     State(service): State<CollectionService>,
     auth: AuthUser,
+    Query(params): Query<ListCollectionsParams>,
 ) -> Result<Json<Vec<CollectionResponse>>, ApiError> {
-    let collections = service.list(auth.id()).await?;
+    let contains = match (params.contains_item_id, params.contains_show_id) {
+        (Some(item_id), None) => Some(CollectionMembershipTarget::Item(ItemId::parse_str(
+            &item_id,
+        )?)),
+        (None, Some(show_id)) => Some(CollectionMembershipTarget::Show(ShowId::parse_str(
+            &show_id,
+        )?)),
+        (Some(_), Some(_)) => {
+            return Err(ApiError::UnprocessableEntity(
+                "only one of contains_item_id or contains_show_id may be given".into(),
+            ))
+        }
+        (None, None) => None,
+    };
+    let collections = service.list(auth.id(), contains).await?;
     let result = collections
         .iter()
-        .map(|c| CollectionResponse::from_collection(&c.collection, c.item_count))
+        .map(CollectionResponse::from_collection_with_count)
         .collect();
     Ok(Json(result))
 }
@@ -200,7 +234,9 @@ pub async fn delete_collection(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// List a collection's items, paginated and fully enriched, in position order.
+/// List a collection's members as a mixed items+shows union, paginated and
+/// fully enriched, in membership-position order — episodes never surface
+/// (they collapse into their show), matching search/genre/person.
 #[utoipa::path(
     get,
     path = "/api/v1/collections/{id}/items",
@@ -210,7 +246,7 @@ pub async fn delete_collection(
         ("limit" = Option<i64>, Query, description = "Maximum items to return (default: 20, max: 100)"),
     ),
     responses(
-        (status = 200, description = "Paginated items in the collection", body = PaginatedItemsResponse),
+        (status = 200, description = "Paginated items and shows in the collection", body = PaginatedMixedItemsResponse),
         (status = 404, description = "Collection not found", body = ErrorBody),
         (status = 422, description = "Invalid id", body = ErrorBody),
         (status = 500, description = "Internal server error", body = ErrorBody),
@@ -222,7 +258,7 @@ pub async fn get_collection_items(
     auth: AuthUser,
     Path(id): Path<String>,
     Query(params): Query<PaginationParams>,
-) -> Result<Json<PaginatedItemsResponse>, ApiError> {
+) -> Result<Json<PaginatedMixedItemsResponse>, ApiError> {
     let (offset, limit) = clamp_pagination(params);
     let restriction = ContentRestriction::for_session(
         auth.is_admin(),
@@ -238,19 +274,20 @@ pub async fn get_collection_items(
             Some(auth.id()),
         )
         .await?;
-    Ok(Json(PaginatedItemsResponse::from_result(result)))
+    Ok(Json(PaginatedMixedItemsResponse::from_result(result)))
 }
 
-/// Add a media item to a collection. Duplicate adds are a no-op success.
+/// Add a media item or TV show to a collection. Duplicate adds are a no-op
+/// success; exactly one of `media_item_id` / `show_id` is required.
 #[utoipa::path(
     post,
     path = "/api/v1/collections/{id}/items",
     params(("id" = String, Path, description = "Collection id")),
     request_body = AddCollectionItemRequest,
     responses(
-        (status = 204, description = "Item added (or already present)"),
-        (status = 404, description = "Collection or media item not found", body = ErrorBody),
-        (status = 422, description = "Negative position", body = ErrorBody),
+        (status = 204, description = "Item or show added (or already present)"),
+        (status = 404, description = "Collection, media item, or show not found", body = ErrorBody),
+        (status = 422, description = "Negative position, or neither/none target id", body = ErrorBody),
         (status = 500, description = "Internal server error", body = ErrorBody),
     ),
     tag = "collections"
@@ -261,6 +298,17 @@ pub async fn add_collection_item(
     Path(id): Path<String>,
     Json(body): Json<AddCollectionItemRequest>,
 ) -> Result<StatusCode, ApiError> {
+    let media_item_id = body
+        .media_item_id
+        .as_deref()
+        .map(ItemId::parse_str)
+        .transpose()?;
+    let show_id = body.show_id.as_deref().map(ShowId::parse_str).transpose()?;
+    if media_item_id.is_none() && show_id.is_none() {
+        return Err(ApiError::UnprocessableEntity(
+            "exactly one of media_item_id or show_id is required".into(),
+        ));
+    }
     let restriction = ContentRestriction::for_session(
         auth.is_admin(),
         auth.user.max_content_rating.as_deref(),
@@ -269,7 +317,8 @@ pub async fn add_collection_item(
     service
         .add_item(
             CollectionId::parse_str(&id)?,
-            ItemId::parse_str(&body.media_item_id)?,
+            media_item_id,
+            show_id,
             body.position,
             restriction.as_ref(),
         )
@@ -277,16 +326,16 @@ pub async fn add_collection_item(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Remove a media item from a collection. Idempotent.
+/// Remove a media item or TV show from a collection. Idempotent.
 #[utoipa::path(
     delete,
     path = "/api/v1/collections/{id}/items/{itemId}",
     params(
         ("id" = String, Path, description = "Collection id"),
-        ("itemId" = String, Path, description = "Media item id"),
+        ("itemId" = String, Path, description = "Media item or TV show id"),
     ),
     responses(
-        (status = 204, description = "Item removed"),
+        (status = 204, description = "Member removed"),
         (status = 404, description = "Collection not found", body = ErrorBody),
         (status = 422, description = "Invalid id", body = ErrorBody),
         (status = 500, description = "Internal server error", body = ErrorBody),
@@ -298,8 +347,14 @@ pub async fn remove_collection_item(
     _auth: AuthUser,
     Path((id, item_id)): Path<(String, String)>,
 ) -> Result<StatusCode, ApiError> {
+    // The `{itemId}` path slot serves both membership kinds (both are UUIDs) —
+    // the service tries the item membership first, then the show membership.
     service
-        .remove_item(CollectionId::parse_str(&id)?, ItemId::parse_str(&item_id)?)
+        .remove_membership(
+            CollectionId::parse_str(&id)?,
+            Some(ItemId::parse_str(&item_id)?),
+            Some(ShowId::parse_str(&item_id)?),
+        )
         .await?;
     Ok(StatusCode::NO_CONTENT)
 }

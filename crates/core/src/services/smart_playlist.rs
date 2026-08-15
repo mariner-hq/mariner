@@ -12,7 +12,7 @@ use crate::models::smart_playlist::{
     self, NewSmartPlaylist, SmartPlaylist, SmartPlaylistRule, SmartPlaylistSort,
 };
 use crate::parental::ContentRestriction;
-use crate::services::browse::{enrich_items, PaginatedItemsResult};
+use crate::services::browse::{hydrate_matches, MixedItemsResult, PaginatedItemsResult};
 use crate::services::ServiceError;
 use crate::util;
 use crate::write_actor::WriteActorHandle;
@@ -126,10 +126,11 @@ impl SmartPlaylistService {
     }
 
     /// Evaluate a playlist at read time: run its saved rules against the
-    /// current DB state, sorted and paginated, with the same batch enrichment
-    /// as every other item-returning listing. Never materialized — every
-    /// evaluation re-runs the query.
-    /// `restriction` excludes restricted items at the query layer.
+    /// current DB state as a mixed items+shows union (episodes collapse into
+    /// their show — same semantic as search/genre/person), sorted and
+    /// paginated, with the same batch enrichment as every other listing.
+    /// Never materialized — every evaluation re-runs the query.
+    /// `restriction` excludes restricted rows at the query layer.
     pub async fn evaluate(
         &self,
         id: SmartPlaylistId,
@@ -137,7 +138,7 @@ impl SmartPlaylistService {
         limit: i64,
         restriction: Option<&ContentRestriction>,
         viewer: Option<UserId>,
-    ) -> Result<PaginatedItemsResult, ServiceError> {
+    ) -> Result<MixedItemsResult, ServiceError> {
         let playlist = smart_playlist::find_by_id(&self.pool, id).await?;
 
         // Re-parse the stored JSON into typed rules. Corruption is
@@ -164,17 +165,22 @@ impl SmartPlaylistService {
             limit,
         };
 
-        let (total, items) = tokio::try_join!(
-            smart_playlist::count_matching_items(&self.pool, &params.filter, restriction),
-            smart_playlist::find_matching_items(&self.pool, &params, restriction),
+        let (items_total, shows_total, matches) = tokio::try_join!(
+            smart_playlist::count_matching_item_results(&self.pool, &params.filter, restriction),
+            smart_playlist::count_matching_shows(&self.pool, &params.filter, restriction),
+            smart_playlist::find_matching_mixed(&self.pool, &params, restriction),
         )?;
-        let items = enrich_items(&self.pool, items, viewer).await?;
+        let (items, shows) = hydrate_matches(&self.pool, matches, viewer).await?;
 
-        Ok(PaginatedItemsResult {
-            items,
-            total,
-            offset,
-            limit,
+        Ok(MixedItemsResult {
+            items: PaginatedItemsResult {
+                items,
+                total: items_total,
+                offset,
+                limit,
+            },
+            shows,
+            shows_total,
         })
     }
 }

@@ -60,8 +60,8 @@ export const client = {
       },
     },
     list: {
-      get: () =>
-        api.GET("/api/v1/collections", {}),
+      get: (query: paths["/api/v1/collections"]["get"]["parameters"]["query"]) =>
+        api.GET("/api/v1/collections", { params: { query } }),
       post: (body: components["schemas"]["CollectionRequest"]) =>
         api.POST("/api/v1/collections", { body }),
     },

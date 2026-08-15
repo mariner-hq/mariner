@@ -1,54 +1,96 @@
-import { describe, expect, it } from "vitest";
-import { screen } from "@testing-library/react";
-import {
-  createMemoryHistory,
-  createRootRoute,
-  createRoute,
-  createRouter,
-  Outlet,
-  RouterProvider,
-} from "@tanstack/react-router";
-import { CollectionsPage } from "@/pages/collections/CollectionsPage";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { createClientMockShape, createClientMocks } from "@/test/mocks/client";
+import { createNavigateMock } from "@/test/mocks/router";
 import { renderWithProvider } from "@/test/render-page";
+import { apiOk } from "@/test/api";
+import { strings } from "@/lib/strings";
 
-function renderCollectionsPage() {
-  const rootRoute = createRootRoute({ component: Outlet });
-  const authGuardRoute = createRoute({ getParentRoute: () => rootRoute, id: "auth-guard", component: Outlet });
-  const shellRoute = createRoute({ getParentRoute: () => authGuardRoute, id: "shell", component: Outlet });
-  const collectionsRoute = createRoute({
-    getParentRoute: () => shellRoute,
-    path: "/collections",
-    component: CollectionsPage,
-  });
-  const router = createRouter({
-    routeTree: rootRoute.addChildren([authGuardRoute.addChildren([shellRoute.addChildren([collectionsRoute])])]),
-    history: createMemoryHistory({ initialEntries: ["/collections"] }),
-  });
-  return renderWithProvider(<RouterProvider router={router} />);
-}
+const navigate = createNavigateMock();
 
-describe("CollectionsPage", () => {
-  it("renders the collection cards with counts", async () => {
-    renderCollectionsPage();
+// CollectionsPage only uses useNavigate — no route tree needed in the harness.
+import type * as TanStackRouter from "@tanstack/react-router";
 
-    expect(await screen.findByText("Sci-Fi Favorites")).toBeInTheDocument();
-    expect(screen.getByText("5 items")).toBeInTheDocument();
-    expect(screen.getByText("Neo-noir Nights")).toBeInTheDocument();
-    expect(screen.getByText("Smart")).toBeInTheDocument();
-    expect(screen.getAllByText("Manual").length).toBeGreaterThan(0);
-  });
-
-  it("offers a new-smart-playlist entry point", async () => {
-    renderCollectionsPage();
-
-    expect(await screen.findByRole("button", { name: "New smart playlist" })).toBeInTheDocument();
-  });
+vi.mock("@tanstack/react-router", async (importOriginal) => {
+  const actual = await importOriginal<typeof TanStackRouter>();
+  return { ...actual, useNavigate: () => navigate };
 });
 
-describe("CollectionsPage error handling", () => {
-  it("does not crash when the collection grid is empty", async () => {
-    // Not applicable with seeded mock data — guards the rendering path.
-    renderCollectionsPage();
-    expect(await screen.findByText("Collections")).toBeInTheDocument();
+const { clientRef } = vi.hoisted(() => ({
+  clientRef: { current: null as ReturnType<typeof createClientMockShape> | null },
+}));
+vi.mock("@/lib/client", () => {
+  const shape = createClientMockShape();
+  clientRef.current = shape;
+  return { client: shape };
+});
+
+import { CollectionsPage } from "@/pages/collections/CollectionsPage";
+
+const mocks = createClientMocks(clientRef.current!);
+const listGetMock = mocks("collections.list.get");
+const listPostMock = mocks("collections.list.post");
+const smartListGetMock = mocks("smart_playlists.list.get");
+
+const COLLECTIONS = [
+  { id: "col-1", name: "Sci-Fi Favorites", item_count: 5, created_at: 1, updated_at: 1 },
+  { id: "col-2", name: "Neo-noir Nights", item_count: 2, created_at: 2, updated_at: 2 },
+];
+const PLAYLISTS = [{ id: "pl-1", name: "Weekend Sci-Fi", rules: [], sort_order: null, created_at: 1, updated_at: 1 }];
+
+beforeEach(() => {
+  navigate.mockReset();
+  listGetMock.mockReset();
+  listPostMock.mockReset();
+  smartListGetMock.mockReset();
+  listGetMock.mockResolvedValue(apiOk(COLLECTIONS));
+  smartListGetMock.mockResolvedValue(apiOk(PLAYLISTS));
+});
+
+describe("CollectionsPage", () => {
+  it("renders the collection cards with real counts", async () => {
+    renderWithProvider(<CollectionsPage />);
+
+    expect(await screen.findByText("Sci-Fi Favorites")).toBeInTheDocument();
+    expect(screen.getByText(strings.collections.items(5))).toBeInTheDocument();
+    expect(screen.getByText("Neo-noir Nights")).toBeInTheDocument();
+    expect(screen.getByText(strings.collections.items(2))).toBeInTheDocument();
+  });
+
+  it("renders smart playlists with the smart badge", async () => {
+    renderWithProvider(<CollectionsPage />);
+
+    expect(await screen.findByText("Weekend Sci-Fi")).toBeInTheDocument();
+    expect(screen.getByText(strings.collections.smart)).toBeInTheDocument();
+  });
+
+  it("offers new-collection and new-smart-playlist entry points", async () => {
+    renderWithProvider(<CollectionsPage />);
+
+    expect(await screen.findByRole("button", { name: strings.collections.createCollection })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: strings.collections.newPlaylist }));
+
+    expect(navigate).toHaveBeenCalledWith({ to: "/collections/new" });
+  });
+
+  it("shows the empty state when there are no collections or playlists", async () => {
+    listGetMock.mockResolvedValue(apiOk([]));
+    smartListGetMock.mockResolvedValue(apiOk([]));
+
+    renderWithProvider(<CollectionsPage />);
+
+    expect(await screen.findByText(strings.collections.emptyTitle)).toBeInTheDocument();
+  });
+
+  it("creates a collection from the dialog and navigates to it", async () => {
+    listPostMock.mockResolvedValue(apiOk({ id: "col-new", name: "Weekend Sci-Fi", item_count: 0, created_at: 1, updated_at: 1 }));
+    renderWithProvider(<CollectionsPage />);
+
+    fireEvent.click(await screen.findByRole("button", { name: strings.collections.createCollection }));
+    fireEvent.change(await screen.findByLabelText(strings.collections.nameLabel), { target: { value: "Weekend Sci-Fi" } });
+    fireEvent.click(screen.getByRole("button", { name: strings.collections.createCollectionAction }));
+
+    await waitFor(() => expect(listPostMock).toHaveBeenCalledWith({ name: "Weekend Sci-Fi" }));
+    expect(navigate).toHaveBeenCalledWith({ to: "/collections/$id", params: { id: "col-new" } });
   });
 });

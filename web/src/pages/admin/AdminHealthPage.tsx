@@ -27,9 +27,9 @@ export function AdminHealthPage() {
       }
     >
       {!checked ? (
-        <EmptyState title={strings.settings.healthTitle} body={strings.settings.healthBody} />
+        <EmptyState className="min-h-0" title={strings.settings.healthTitle} body={strings.settings.healthBody} />
       ) : issues.length === 0 ? (
-        <EmptyState title={strings.settings.healthy} body={strings.settings.healthBody} />
+        <EmptyState className="min-h-0" title={strings.settings.healthy} body={strings.settings.healthBody} />
       ) : (
         <div className="max-w-2xl space-y-4">
           <p className="flex items-center gap-2 text-sm text-on-surface-variant">

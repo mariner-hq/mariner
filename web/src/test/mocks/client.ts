@@ -60,6 +60,25 @@ export function createClientMockShape() {
       update: { put: vi.fn() },
       deleteById: { delete: vi.fn() },
     },
+    collections: {
+      list: { get: vi.fn(), post: vi.fn() },
+      getById: { get: vi.fn() },
+      update: { put: vi.fn() },
+      deleteById: { delete: vi.fn() },
+      items: {
+        get: vi.fn(),
+        post: vi.fn(),
+        deleteById: { delete: vi.fn() },
+        order: { put: vi.fn() },
+      },
+    },
+    smart_playlists: {
+      list: { get: vi.fn(), post: vi.fn() },
+      getById: { get: vi.fn() },
+      update: { put: vi.fn() },
+      deleteById: { delete: vi.fn() },
+      items: { get: vi.fn() },
+    },
     playback: { continue_watching: { get: vi.fn() } },
     search: { list: { get: vi.fn() } },
   };

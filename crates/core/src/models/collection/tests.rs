@@ -303,7 +303,8 @@ async fn add_item_to_collection() {
         &ctx.handle,
         &NewCollectionItem {
             collection_id: col.id.clone(),
-            media_item_id: media_item_id.clone(),
+            media_item_id: Some(media_item_id.clone()),
+            show_id: None,
             position: 0,
             created_at: ctx.t,
         },
@@ -312,7 +313,7 @@ async fn add_item_to_collection() {
     .expect("add item to collection");
 
     assert_eq!(item.collection_id, col.id);
-    assert_eq!(item.media_item_id, media_item_id);
+    assert_eq!(item.media_item_id, Some(media_item_id));
     assert_eq!(item.position, 0);
     assert!(!item.id.as_str().is_empty());
 }
@@ -339,7 +340,8 @@ async fn add_duplicate_item_to_collection_rejected() {
         &ctx.handle,
         &NewCollectionItem {
             collection_id: col.id.clone(),
-            media_item_id: media_item_id.clone(),
+            media_item_id: Some(media_item_id.clone()),
+            show_id: None,
             position: 0,
             created_at: ctx.t,
         },
@@ -351,7 +353,8 @@ async fn add_duplicate_item_to_collection_rejected() {
         &ctx.handle,
         &NewCollectionItem {
             collection_id: col.id,
-            media_item_id,
+            media_item_id: Some(media_item_id),
+            show_id: None,
             position: 1,
             created_at: ctx.t,
         },
@@ -363,6 +366,109 @@ async fn add_duplicate_item_to_collection_rejected() {
         matches!(&err, ModelError::DatabaseError(msg) if msg.contains("UNIQUE")),
         "expected DatabaseError with UNIQUE constraint, got: {err:?}"
     );
+}
+
+#[tokio::test]
+async fn show_membership_round_trips_and_collapses_episodes() {
+    let ctx = setup().await;
+    let tv_lib =
+        test_support::seed_library(&ctx.handle, "TV", crate::models::LibraryType::Tv, "").await;
+    let show = test_support::seed_tv_show(&ctx.handle, &tv_lib.id, "Example Title", None).await;
+    let season = test_support::seed_tv_season(&ctx.handle, &show.id, 1).await;
+    let episode = crate::models::media_item::insert(
+        &ctx.handle,
+        &crate::models::NewMediaItem::builder()
+            .library_id(tv_lib.id)
+            .path("/test/tv/ep1.mkv")
+            .size(1_000_000_000)
+            .mtime(ctx.t)
+            .season_id(Some(season.id))
+            .episode_number(Some(1))
+            .album_id(None)
+            .track_number(None)
+            .created_at(ctx.t)
+            .updated_at(ctx.t)
+            .build()
+            .expect("valid episode"),
+    )
+    .await
+    .expect("insert episode");
+
+    let col = insert(
+        &ctx.handle,
+        &NewCollection::builder()
+            .name("Show Test".to_owned())
+            .owner_user_id(ctx.user_id)
+            .created_at(ctx.t)
+            .updated_at(ctx.t)
+            .build()
+            .expect("valid NewCollection"),
+    )
+    .await
+    .expect("insert collection");
+
+    add_item(
+        &ctx.handle,
+        &NewCollectionItem {
+            collection_id: col.id.clone(),
+            media_item_id: None,
+            show_id: Some(show.id.clone()),
+            position: 0,
+            created_at: ctx.t,
+        },
+    )
+    .await
+    .expect("add show");
+
+    assert!(
+        is_show_in_collection(&ctx.pool, col.id.clone(), show.id.clone())
+            .await
+            .expect("is show member")
+    );
+    assert!(
+        !is_item_in_collection(&ctx.pool, col.id.clone(), episode.id.clone())
+            .await
+            .expect("episode is not a direct member")
+    );
+
+    // The mixed list surfaces the show, never the episode.
+    let matches = find_mixed_by_collection_id_paginated(&ctx.pool, col.id.clone(), 0, 20, None)
+        .await
+        .expect("mixed members");
+    assert_eq!(matches.len(), 1);
+    assert_eq!(matches[0].result_kind, "show");
+    assert_eq!(matches[0].result_id, show.id.to_string());
+
+    // An episode membership collapses into its show — the count stays 1.
+    add_item(
+        &ctx.handle,
+        &NewCollectionItem {
+            collection_id: col.id.clone(),
+            media_item_id: Some(episode.id.clone()),
+            show_id: None,
+            position: 1,
+            created_at: ctx.t,
+        },
+    )
+    .await
+    .expect("add episode");
+    let count = count_items_by_collection_id(&ctx.pool, col.id.clone(), None)
+        .await
+        .expect("count");
+    assert_eq!(count, 1, "episode membership collapses into its show");
+
+    // The picker probe finds the collection for the show.
+    let containing = find_collection_ids_containing(&ctx.pool, None, Some(&show.id))
+        .await
+        .expect("contains probe");
+    assert!(containing.contains(&col.id));
+
+    remove_show(&ctx.handle, col.id.clone(), show.id.clone())
+        .await
+        .expect("remove show");
+    assert!(!is_show_in_collection(&ctx.pool, col.id, show.id)
+        .await
+        .expect("show no longer a direct member"));
 }
 
 #[tokio::test]
@@ -387,7 +493,8 @@ async fn remove_item_from_collection() {
         &ctx.handle,
         &NewCollectionItem {
             collection_id: col.id.clone(),
-            media_item_id: media_item_id.clone(),
+            media_item_id: Some(media_item_id.clone()),
+            show_id: None,
             position: 0,
             created_at: ctx.t,
         },
@@ -486,7 +593,8 @@ async fn update_item_position_works() {
         &ctx.handle,
         &NewCollectionItem {
             collection_id: col.id.clone(),
-            media_item_id: item_a.clone(),
+            media_item_id: Some(item_a.clone()),
+            show_id: None,
             position: 0,
             created_at: ctx.t,
         },
@@ -498,7 +606,8 @@ async fn update_item_position_works() {
         &ctx.handle,
         &NewCollectionItem {
             collection_id: col.id.clone(),
-            media_item_id: item_b.clone(),
+            media_item_id: Some(item_b.clone()),
+            show_id: None,
             position: 1,
             created_at: ctx.t,
         },
@@ -534,9 +643,9 @@ async fn update_item_position_works() {
 
     assert_eq!(items.len(), 2);
     // Now B should be first (position 0), A second (position 1).
-    assert_eq!(items[0].media_item_id, item_b);
+    assert_eq!(items[0].media_item_id, Some(item_b));
     assert_eq!(items[0].position, 0);
-    assert_eq!(items[1].media_item_id, item_a);
+    assert_eq!(items[1].media_item_id, Some(item_a));
     assert_eq!(items[1].position, 1);
 }
 
@@ -564,7 +673,8 @@ async fn reorder_items_in_transaction() {
         &ctx.handle,
         &NewCollectionItem {
             collection_id: col.id.clone(),
-            media_item_id: item_a.clone(),
+            media_item_id: Some(item_a.clone()),
+            show_id: None,
             position: 0,
             created_at: ctx.t,
         },
@@ -576,7 +686,8 @@ async fn reorder_items_in_transaction() {
         &ctx.handle,
         &NewCollectionItem {
             collection_id: col.id.clone(),
-            media_item_id: item_b.clone(),
+            media_item_id: Some(item_b.clone()),
+            show_id: None,
             position: 1,
             created_at: ctx.t,
         },
@@ -588,7 +699,8 @@ async fn reorder_items_in_transaction() {
         &ctx.handle,
         &NewCollectionItem {
             collection_id: col.id.clone(),
-            media_item_id: item_c.clone(),
+            media_item_id: Some(item_c.clone()),
+            show_id: None,
             position: 2,
             created_at: ctx.t,
         },
@@ -614,11 +726,11 @@ async fn reorder_items_in_transaction() {
         .expect("find items");
 
     assert_eq!(items.len(), 3);
-    assert_eq!(items[0].media_item_id, item_c);
+    assert_eq!(items[0].media_item_id, Some(item_c));
     assert_eq!(items[0].position, 0);
-    assert_eq!(items[1].media_item_id, item_b);
+    assert_eq!(items[1].media_item_id, Some(item_b));
     assert_eq!(items[1].position, 1);
-    assert_eq!(items[2].media_item_id, item_a);
+    assert_eq!(items[2].media_item_id, Some(item_a));
     assert_eq!(items[2].position, 2);
 }
 
@@ -675,7 +787,8 @@ async fn count_items_by_collection_id_works() {
         &ctx.handle,
         &NewCollectionItem {
             collection_id: col.id.clone(),
-            media_item_id: item_a.clone(),
+            media_item_id: Some(item_a.clone()),
+            show_id: None,
             position: 0,
             created_at: ctx.t,
         },
@@ -687,7 +800,8 @@ async fn count_items_by_collection_id_works() {
         &ctx.handle,
         &NewCollectionItem {
             collection_id: col.id.clone(),
-            media_item_id: item_b.clone(),
+            media_item_id: Some(item_b.clone()),
+            show_id: None,
             position: 1,
             created_at: ctx.t,
         },
@@ -730,7 +844,8 @@ async fn collection_items_respect_content_restriction() {
             &ctx.handle,
             &NewCollectionItem {
                 collection_id: col.id.clone(),
-                media_item_id: item_id,
+                media_item_id: Some(item_id),
+                show_id: None,
                 position: index as i64,
                 created_at: ctx.t,
             },
@@ -757,11 +872,12 @@ async fn collection_items_respect_content_restriction() {
     let restriction = crate::parental::ContentRestriction::from_max_rating("PG-13");
 
     let rows =
-        find_items_by_collection_id_paginated(&ctx.pool, col.id.clone(), 0, 20, Some(&restriction))
+        find_mixed_by_collection_id_paginated(&ctx.pool, col.id.clone(), 0, 20, Some(&restriction))
             .await
-            .expect("paginated items");
+            .expect("paginated members");
     assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].media_item_id, allowed);
+    assert_eq!(rows[0].result_kind, "item");
+    assert_eq!(rows[0].result_id, allowed.to_string());
 
     let count = count_items_by_collection_id(&ctx.pool, col.id.clone(), Some(&restriction))
         .await
@@ -796,7 +912,8 @@ async fn deleting_media_item_cascades_from_collection_items() {
         &ctx.handle,
         &NewCollectionItem {
             collection_id: col.id.clone(),
-            media_item_id: media_item_id.clone(),
+            media_item_id: Some(media_item_id.clone()),
+            show_id: None,
             position: 0,
             created_at: ctx.t,
         },
@@ -846,7 +963,8 @@ async fn deleting_collection_cascades_its_items() {
         &ctx.handle,
         &NewCollectionItem {
             collection_id: col.id.clone(),
-            media_item_id: media_item_id.clone(),
+            media_item_id: Some(media_item_id.clone()),
+            show_id: None,
             position: 0,
             created_at: ctx.t,
         },

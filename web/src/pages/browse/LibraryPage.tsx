@@ -1,5 +1,6 @@
 import { useCallback, useState } from "react";
 import { useNavigate, useSearch } from "@tanstack/react-router";
+import { CollectionPickerDialog } from "@/components/collections/CollectionPickerDialog";
 import { DownloadDialog } from "@/components/downloads/DownloadDialog";
 import { Button } from "@/components/ui/Button";
 import { PosterGridSkeleton } from "@/components/media/PosterGridSkeleton";
@@ -25,6 +26,7 @@ export function LibraryPage() {
   const { library, sort, view } = search;
   const [downloadItem, setDownloadItem] = useState<ItemResponse | null>(null);
   const closeDownloadDialog = useCallback(() => setDownloadItem(null), []);
+  const [pickerTarget, setPickerTarget] = useState<{ kind: "item" | "show"; id: string } | null>(null);
 
   const { data: libraries = [] } = useLibraries();
   const current = libraries.find((l) => l.id === library) ?? (libraries.length > 0 ? libraries[0] : undefined);
@@ -115,20 +117,32 @@ export function LibraryPage() {
               ? undefined
               : (item) => void navigate({ to: "/player/$id", params: { id: item.id } })
           }
-          menuContent={
-            isShows
-              ? undefined
-              : (item) => (
-                  <ItemActionMenu
-                    item={item}
-                    onPlay={() => void navigate({ to: "/player/$id", params: { id: item.id } })}
-                    onAddToPlaylist={() => void navigate({ to: "/collections/new" })}
-                    onDownload={() => setDownloadItem(item)}
-                  />
-                )
-          }
+          menuContent={(entry) => {
+            const isShow = "episode_count" in entry;
+            return (
+              <ItemActionMenu
+                item={entry}
+                onPlay={
+                  isShow ? undefined : () => void navigate({ to: "/player/$id", params: { id: entry.id } })
+                }
+                onAddToCollection={() =>
+                  setPickerTarget({ kind: isShow ? "show" : "item", id: entry.id })
+                }
+                onDownload={isShow ? undefined : () => setDownloadItem(entry)}
+              />
+            );
+          }}
         />
       )}
+
+      <CollectionPickerDialog
+        open={pickerTarget !== null}
+        onOpenChange={(open) => {
+          if (!open) setPickerTarget(null);
+        }}
+        targetKind={pickerTarget?.kind ?? "item"}
+        targetId={pickerTarget?.id ?? ""}
+      />
 
       {hasMore && (
         <div className="mt-8 flex justify-center">

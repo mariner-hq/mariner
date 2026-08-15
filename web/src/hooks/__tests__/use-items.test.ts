@@ -618,13 +618,35 @@ describe("useItemsForLibrary (API-backed, M1)", () => {
 });
 
 describe("use-item hooks (API-backed home rows)", () => {
-  it("useFavorites returns the favorited items from the API", async () => {
+  it("useFavorites fetches the first page of favorites", async () => {
     const favorites = [makeItem({ id: "i1", title: "Fav", updated_at: 2 })];
-    favoritesMock.mockResolvedValue(apiOk({ items: favorites, total: 1, offset: 0, limit: 20 }));
+    favoritesMock.mockResolvedValue(apiOk({ items: favorites, total: 1, offset: 0, limit: ITEMS_PER_PAGE }));
 
     const { result } = renderHookWithProvider(() => useFavorites());
     await vi.waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(result.current.data).toEqual(favorites);
+    expect(result.current.items).toEqual(favorites);
+    expect(result.current.total).toBe(1);
+    expect(result.current.hasMore).toBe(false);
+    expect(favoritesMock).toHaveBeenCalledWith({ limit: ITEMS_PER_PAGE, offset: 0 });
+  });
+
+  it("useFavorites loadMore appends the next page", async () => {
+    const page1 = Array.from({ length: ITEMS_PER_PAGE }, (_, i) => makeItem({ id: `p1-${i}`, updated_at: i }));
+    const page2 = [makeItem({ id: "p2-0", updated_at: 99 })];
+    favoritesMock
+      .mockResolvedValueOnce(apiOk({ items: page1, total: ITEMS_PER_PAGE + 1, offset: 0, limit: ITEMS_PER_PAGE }))
+      .mockResolvedValueOnce(apiOk({ items: page2, total: ITEMS_PER_PAGE + 1, offset: ITEMS_PER_PAGE, limit: ITEMS_PER_PAGE }));
+
+    const { result } = renderHookWithProvider(() => useFavorites());
+    await vi.waitFor(() => expect(result.current.items).toHaveLength(ITEMS_PER_PAGE));
+    expect(result.current.hasMore).toBe(true);
+
+    act(() => result.current.loadMore());
+
+    await vi.waitFor(() => expect(result.current.items).toHaveLength(ITEMS_PER_PAGE + 1));
+    expect(result.current.items[ITEMS_PER_PAGE].id).toBe("p2-0");
+    expect(result.current.hasMore).toBe(false);
+    expect(favoritesMock).toHaveBeenLastCalledWith({ limit: ITEMS_PER_PAGE, offset: ITEMS_PER_PAGE });
   });
 
   it("useContinueWatching returns the API's in-progress items", async () => {

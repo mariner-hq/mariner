@@ -11,10 +11,10 @@ import { strings } from "@/lib/strings";
 /** Favorites/watchlist — the user's marked items, newest first. */
 export function FavoritesPage() {
   const navigate = useNavigate();
-  const { data: favorites = [], isPending, isError, refetch } = useFavorites();
+  const { items, total, hasMore, loadMore, isPending, isError, refetch } = useFavorites();
 
   // The ambient backdrop echoes the first favorited item with art.
-  usePosterDefault(favorites.find((item) => item.poster_url)?.poster_url ?? null);
+  usePosterDefault(items.find((item) => item.poster_url)?.poster_url ?? null);
 
   if (isPending) {
     return (
@@ -41,7 +41,7 @@ export function FavoritesPage() {
     );
   }
 
-  if (favorites.length === 0) {
+  if (items.length === 0) {
     return (
       <EmptyState
         title={strings.favorites.emptyTitle}
@@ -59,10 +59,10 @@ export function FavoritesPage() {
     <div className="py-4">
       <div className="mb-8 border-b border-outline-variant/30 pb-4">
         <h1 className="text-display-hero font-display-hero tracking-tight text-on-surface">{strings.favorites.title}</h1>
-        <p className="mt-2 text-numeral-data text-on-surface-variant">{strings.library.items(favorites.length)}</p>
+        <p className="mt-2 text-numeral-data text-on-surface-variant">{strings.library.items(total)}</p>
       </div>
       <div className="grid grid-cols-2 gap-x-4 gap-y-8 sm:grid-cols-3 sm:gap-x-6 sm:gap-y-10 md:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6">
-        {favorites.map((item) => (
+        {items.map((item) => (
           <PosterCard
             key={item.id}
             item={item}
@@ -70,6 +70,13 @@ export function FavoritesPage() {
           />
         ))}
       </div>
+      {hasMore && (
+        <div className="mt-8 flex justify-center">
+          <Button variant="outline" onClick={loadMore}>
+            {strings.library.loadMore}
+          </Button>
+        </div>
+      )}
     </div>
   );
 }

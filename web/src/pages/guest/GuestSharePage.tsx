@@ -21,7 +21,7 @@ export function GuestSharePage() {
     return (
       <div className="maritime-gradient vignette relative flex min-h-screen flex-col items-center justify-center overflow-hidden p-6 text-center">
         <WavePattern className="h-16 w-32 text-accent-sea-glass" />
-        <EmptyState title={strings.guest.expired} body={strings.guest.revoked} className="py-8" />
+        <EmptyState title={strings.guest.expired} body={strings.guest.revoked} className="py-8 min-h-0" />
       </div>
     );
   }

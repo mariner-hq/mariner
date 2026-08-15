@@ -19,7 +19,9 @@ export interface LibraryGridProps {
   /** Hover play affordance — shows open their detail page instead. */
   onPlay?: (item: ItemResponse) => void;
   onFavorite?: (item: ItemResponse) => void;
-  menuContent?: (item: ItemResponse) => ReactNode;
+  /** Overflow-menu content — movies and shows both get one (e.g. add to
+   *  collection); the caller decides what the entry kind may do. */
+  menuContent?: (entry: LibraryEntry) => ReactNode;
   /** Empty-state CTA — the page owns what it does (e.g. start a scan). */
   emptyAction?: ReactNode;
 }
@@ -41,6 +43,7 @@ export function LibraryGrid({
   if (entries.length === 0) {
     return (
       <EmptyState
+        className="min-h-0"
         title={strings.library.emptyTitle}
         body={strings.library.emptyBody}
         action={emptyAction}
@@ -99,7 +102,7 @@ export function LibraryGrid({
             onClick={() => onSelect(entry.id)}
             onPlay={show || !onPlay ? undefined : () => onPlay(entry)}
             onFavorite={show || !onFavorite ? undefined : () => onFavorite(entry)}
-            menuContent={show || !menuContent ? undefined : menuContent(entry)}
+            menuContent={!menuContent ? undefined : menuContent(entry)}
           />
         );
       })}

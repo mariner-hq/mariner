@@ -280,7 +280,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List the default owner's collections, each with its item count. */
+        /**
+         * List the default owner's collections, each with its member count. The
+         *     `contains_*` params turn the response into a membership probe for the
+         *     add-to-collection picker (exactly one may be given).
+         */
         get: operations["list_collections"];
         put?: never;
         /** Create a collection for the default owner. */
@@ -317,10 +321,17 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List a collection's items, paginated and fully enriched, in position order. */
+        /**
+         * List a collection's members as a mixed items+shows union, paginated and
+         *     fully enriched, in membership-position order — episodes never surface
+         *     (they collapse into their show), matching search/genre/person.
+         */
         get: operations["get_collection_items"];
         put?: never;
-        /** Add a media item to a collection. Duplicate adds are a no-op success. */
+        /**
+         * Add a media item or TV show to a collection. Duplicate adds are a no-op
+         *     success; exactly one of `media_item_id` / `show_id` is required.
+         */
         post: operations["add_collection_item"];
         delete?: never;
         options?: never;
@@ -355,7 +366,7 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Remove a media item from a collection. Idempotent. */
+        /** Remove a media item or TV show from a collection. Idempotent. */
         delete: operations["remove_collection_item"];
         options?: never;
         head?: never;
@@ -1623,15 +1634,17 @@ export interface components {
              */
             total: number;
         };
-        /** @description Request body for adding an item to a collection (POST .../items). */
+        /** @description Request body for adding an item or TV show to a collection (POST .../items). */
         AddCollectionItemRequest: {
-            /** @description Media item to add. */
-            media_item_id: string;
+            /** @description Media item to add — exactly one of `media_item_id` / `show_id`. */
+            media_item_id?: string | null;
             /**
              * Format: int64
              * @description Optional explicit position; defaults to appending at the end.
              */
             position?: number | null;
+            /** @description TV show to add — exactly one of `media_item_id` / `show_id`. */
+            show_id?: string | null;
         };
         /** @description An album with its artist attached — the album-detail response. */
         AlbumDetailResponse: {
@@ -1719,6 +1732,11 @@ export interface components {
          *     UI badges.
          */
         CollectionResponse: {
+            /**
+             * @description Whether the list request's `contains_item_id`/`contains_show_id` target
+             *     is a member of this collection — `None` when no membership probe ran.
+             */
+            contains_target?: boolean | null;
             /** Format: int64 */
             created_at: number;
             id: string;
@@ -3094,7 +3112,12 @@ export interface operations {
     };
     list_collections: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Report whether each collection contains this media item */
+                contains_item_id?: string;
+                /** @description Report whether each collection contains this TV show */
+                contains_show_id?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -3323,13 +3346,13 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Paginated items in the collection */
+            /** @description Paginated items and shows in the collection */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["PaginatedItemsResponse"];
+                    "application/json": components["schemas"]["PaginatedMixedItemsResponse"];
                 };
             };
             /** @description Collection not found */
@@ -3377,14 +3400,14 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Item added (or already present) */
+            /** @description Item or show added (or already present) */
             204: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
             };
-            /** @description Collection or media item not found */
+            /** @description Collection, media item, or show not found */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -3393,7 +3416,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Negative position */
+            /** @description Negative position, or neither/none target id */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -3472,14 +3495,14 @@ export interface operations {
             path: {
                 /** @description Collection id */
                 id: string;
-                /** @description Media item id */
+                /** @description Media item or TV show id */
                 itemId: string;
             };
             cookie?: never;
         };
         requestBody?: never;
         responses: {
-            /** @description Item removed */
+            /** @description Member removed */
             204: {
                 headers: {
                     [name: string]: unknown;
@@ -6646,13 +6669,13 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Paginated items matching the playlist's rules */
+            /** @description Paginated items and shows matching the playlist's rules — episodes collapse into their show */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["PaginatedItemsResponse"];
+                    "application/json": components["schemas"]["PaginatedMixedItemsResponse"];
                 };
             };
             /** @description Playlist not found */

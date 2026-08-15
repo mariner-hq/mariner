@@ -11,11 +11,36 @@
 //! Functions return [`ModelError`] (not [`ServiceError`]) so each caller
 //! converts through its own error type's `From<ModelError>` impl.
 
-use crate::domain::ItemId;
+use crate::domain::{ItemId, ShowId};
 use crate::models::error::ModelError;
 use crate::models::media_metadata;
+use crate::models::tv_show;
 use crate::parental::ContentRestriction;
 use sqlx::SqlitePool;
+
+/// Reject access to a show whose rating exceeds the restriction with
+/// `ModelError::TvShowNotFound` (404) — same no-existence-leak rule as
+/// [`assert_item_viewable`]. Unrestricted requests always pass; the caller's
+/// own `tv_show::find_by_id` reports a genuinely missing show.
+pub async fn assert_show_viewable(
+    pool: &SqlitePool,
+    restriction: Option<&ContentRestriction>,
+    show_id: ShowId,
+) -> Result<(), ModelError> {
+    let Some(restriction) = restriction else {
+        return Ok(());
+    };
+    let show = tv_show::find_by_id(pool, show_id.clone()).await?;
+    if !restriction.allows(show.content_rating.as_deref()) {
+        tracing::debug!(
+            show_id = %show_id,
+            max_rating = %restriction.max_rating,
+            "show content rating exceeds the session restriction — reported as not found"
+        );
+        return Err(ModelError::TvShowNotFound(show_id.to_string()));
+    }
+    Ok(())
+}
 
 /// Whether the item's stored content rating is viewable under `restriction`.
 ///

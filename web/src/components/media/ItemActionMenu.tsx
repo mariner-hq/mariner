@@ -1,21 +1,24 @@
-import { Download, Heart, Play, PlusCircle, Share2 } from "lucide-react";
+import { Download, FolderPlus, Heart, Play, Share2 } from "lucide-react";
 import { DropdownMenuItem } from "@/components/ui/DropdownMenu";
 import type { components } from "@/types/api";
 import { strings } from "@/lib/strings";
 import { cn } from "@/lib/utils";
 
-type ItemResponse = components["schemas"]["ItemResponse"];
+type SearchResultItem = components["schemas"]["SearchResultItem"];
 
 export interface ItemActionMenuProps {
-  item: ItemResponse;
+  /** A media item (movie/music) or a whole TV show — episodes never carry a
+   *  menu (they surface as their show on every grid). */
+  item: SearchResultItem;
   onPlay?: () => void;
   onToggleFavorite?: () => void;
-  onAddToPlaylist?: () => void;
+  onAddToCollection?: () => void;
   onDownload?: () => void;
   onShare?: () => void;
 }
 
-export function ItemActionMenu({ item, onPlay, onToggleFavorite, onAddToPlaylist, onDownload, onShare }: ItemActionMenuProps) {
+export function ItemActionMenu({ item, onPlay, onToggleFavorite, onAddToCollection, onDownload, onShare }: ItemActionMenuProps) {
+  const favorited = "favorited" in item && item.favorited;
   return (
     <>
       {onPlay && (
@@ -26,14 +29,14 @@ export function ItemActionMenu({ item, onPlay, onToggleFavorite, onAddToPlaylist
       )}
       {onToggleFavorite && (
         <DropdownMenuItem onSelect={onToggleFavorite}>
-          <Heart className={cn("h-4 w-4", item.favorited && "fill-current text-accent-sea-glass")} aria-hidden="true" />
-          {item.favorited ? strings.itemActions.removeFavorite : strings.itemActions.addFavorite}
+          <Heart className={cn("h-4 w-4", favorited && "fill-current text-accent-sea-glass")} aria-hidden="true" />
+          {favorited ? strings.itemActions.removeFavorite : strings.itemActions.addFavorite}
         </DropdownMenuItem>
       )}
-      {onAddToPlaylist && (
-        <DropdownMenuItem onSelect={onAddToPlaylist}>
-          <PlusCircle className="h-4 w-4" aria-hidden="true" />
-          {strings.itemActions.addToPlaylist}
+      {onAddToCollection && (
+        <DropdownMenuItem onSelect={onAddToCollection}>
+          <FolderPlus className="h-4 w-4" aria-hidden="true" />
+          {strings.collections.addToCollection}
         </DropdownMenuItem>
       )}
       {onDownload && (
