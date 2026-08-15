@@ -1,16 +1,14 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
-import {
-  getItem,
-  mockItems,
-  mockLibraries,
-  mockProgress,
-} from "@/lib/mock";
+import { useMemo } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { mockItems, mockLibraries, mockProgress } from "@/lib/mock";
 import { assertOk } from "@/lib/api";
 import { client } from "@/lib/client";
-import { homeKeys, itemKeys, libraryKeys } from "@/lib/query-keys";
+import { homeKeys, itemKeys, libraryKeys, showKeys, genreKeys } from "@/lib/query-keys";
+import { usePaginatedQuery } from "@/hooks/use-paginated-query";
 import type { components } from "@/types/api";
 import type { MediaFilter, MediaType, SortMode } from "@/lib/constants";
+
+type ItemResponse = components["schemas"]["ItemResponse"];
 
 /** Map frontend SortMode → API sort query param. */
 const API_SORT = {
@@ -22,11 +20,128 @@ const API_SORT = {
 /** Page size for library grid pagination. */
 const ITEMS_PER_PAGE = 20;
 
+/** "More like this" row size. The genre fetch is larger than the cap so
+ *  same-kind filtering (movies exclude episodes/tracks) still fills the row. */
+const RELATED_MAX = 20;
+const RELATED_GENRE_FETCH = 24;
+
 export function useItem(id: string) {
   return useQuery({
     queryKey: itemKeys.detail(id),
-    queryFn: async () => getItem(id),
-    initialData: getItem(id),
+    queryFn: async () => assertOk(await client.items.getById.get(id)),
+    enabled: id.length > 0,
+  });
+}
+
+/** A show with its seasons. */
+export function useShow(id: string) {
+  return useQuery({
+    queryKey: showKeys.detail(id),
+    queryFn: async () => assertOk(await client.shows.getById.get(id)),
+    enabled: id.length > 0,
+  });
+}
+
+/** A season with its parent show. */
+export function useSeason(id: string) {
+  return useQuery({
+    queryKey: showKeys.seasonDetail(id),
+    queryFn: async () => assertOk(await client.shows.seasons.getById.get(id)),
+    enabled: id.length > 0,
+  });
+}
+
+/** Episodes of one season — the season page's episode grid. */
+export function useSeasonItems(seasonId: string, limit = 100) {
+  return useQuery({
+    queryKey: showKeys.seasonItems(seasonId),
+    queryFn: async () => assertOk(await client.shows.seasons.items.get(seasonId, { limit })),
+    enabled: seasonId.length > 0,
+  });
+}
+
+/** Probed technical data (container, codecs, resolution, duration) — the
+ *  detail page's "Technical details" block. `summary` is null until the server
+ *  has probed the file, so the block hides until data exists. */
+export function useTechnicalInfo(id: string) {
+  return useQuery({
+    queryKey: itemKeys.technicalInfo(id),
+    queryFn: async () => assertOk(await client.items.technical_info.get(id)),
+    enabled: id.length > 0,
+    // Probing runs server-side on first request; don't refetch aggressively.
+    staleTime: 5 * 60 * 1000,
+  });
+}
+
+/** "More like this" for shows/episodes — episodes recommend shows, never
+ *  episodes. */
+export function useRelatedShows(libraryId: string, excludeId: string) {
+  const query = useQuery({
+    queryKey: showKeys.related(libraryId),
+    queryFn: async () => assertOk(await client.shows.list.get({ library_id: libraryId })),
+    enabled: libraryId.length > 0,
+  });
+  const related = (query.data ?? []).filter((entry) => entry.id !== excludeId).slice(0, RELATED_MAX);
+  return { ...query, related };
+}
+
+/** "More like this" for media items — type-aware and never mixed: episodes
+ *  recommend shows (see `useRelatedShows`), movies recommend movies, music
+ *  recommends music. Returns an empty list when the item has no genres (the
+ *  row simply doesn't render). */
+export function useRelatedItems(item: ItemResponse | undefined) {
+  const isEpisode = item?.season_id != null;
+  const isMusic = item?.album_id != null;
+  const genreId = item?.genres[0]?.id ?? "";
+  const query = useQuery({
+    queryKey: genreKeys.items(genreId, RELATED_GENRE_FETCH),
+    queryFn: async () => assertOk(await client.genres.items.get(genreId, { limit: RELATED_GENRE_FETCH })),
+    enabled: genreId.length > 0 && !isEpisode,
+  });
+  const sameKind = isMusic
+    ? (entry: ItemResponse) => entry.album_id != null
+    : (entry: ItemResponse) => entry.season_id == null && entry.album_id == null;
+  const related = (query.data?.items ?? [])
+    .filter((entry) => entry.id !== item?.id && sameKind(entry))
+    .slice(0, RELATED_MAX);
+  return { ...query, related };
+}
+
+export function useToggleFavorite(itemId: string) {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: async ({ favorited }: { favorited: boolean }) => {
+      if (favorited) {
+        await client.favorites.deleteById.delete(itemId);
+      } else {
+        await client.favorites.update.put(itemId);
+      }
+    },
+    onMutate: async ({ favorited }) => {
+      // Cancel an in-flight detail query so it can't overwrite the optimistic value.
+      await queryClient.cancelQueries({ queryKey: itemKeys.detail(itemId) });
+
+      // Snapshot the previous value for rollback on failure.
+      const previous = queryClient.getQueryData<ItemResponse>(itemKeys.detail(itemId));
+
+      queryClient.setQueryData<ItemResponse>(itemKeys.detail(itemId), (old) => {
+        if (!old) return old;
+        return { ...old, favorited: !favorited };
+      });
+
+      return { previous };
+    },
+    onError: (_err, _vars, context) => {
+      if (context?.previous) {
+        queryClient.setQueryData(itemKeys.detail(itemId), context.previous);
+      }
+    },
+    onSettled: () => {
+      // Refetch ground truth; also refreshes the favorites list if it is open.
+      void queryClient.invalidateQueries({ queryKey: itemKeys.detail(itemId) });
+      void queryClient.invalidateQueries({ queryKey: itemKeys.favorites });
+    },
   });
 }
 
@@ -35,12 +150,11 @@ export function useItem(id: string) {
  *  Accumulates pages in local state so "Load more" appends rather than
  *  replacing. Resets on library-id or sort changes. */
 export function useItemsForLibrary(libraryId: string, sort: SortMode = "recent") {
-  const [offset, setOffset] = useState(0);
-  const [allItems, setAllItems] = useState<components["schemas"]["ItemResponse"][]>([]);
-
-  const query = useQuery({
-    queryKey: [...libraryKeys.items(libraryId, sort), offset] as const,
-    queryFn: async () => {
+  return usePaginatedQuery<components["schemas"]["ItemResponse"]>({
+    queryKey: libraryKeys.items(libraryId, sort),
+    enabled: libraryId.length > 0,
+    pageSize: ITEMS_PER_PAGE,
+    queryFn: async (offset) => {
       const page = assertOk(
         await client.libraries.items.get(libraryId, {
           sort: API_SORT[sort],
@@ -48,46 +162,9 @@ export function useItemsForLibrary(libraryId: string, sort: SortMode = "recent")
           offset,
         }),
       );
-      return page;
+      return { items: page.items, total: page.total, offset: page.offset };
     },
-    enabled: libraryId.length > 0,
   });
-
-  // Reset item accumulator + offset when library or sort changes.
-  const prevKey = useRef<string>("");
-  const pageKey = `${libraryId}-${sort}`;
-  useEffect(() => {
-    if (pageKey !== prevKey.current) {
-      setAllItems([]);
-      setOffset(0);
-      prevKey.current = pageKey;
-    }
-  }, [pageKey]);
-
-  // Append new page items when the response offset matches the request.
-  // The guard prevents double-appending when offset changes but the query
-  // still holds the previous page's data (placeholderData).
-  useEffect(() => {
-    if (query.data && query.data.offset === offset) {
-      const page = query.data;
-      setAllItems((prev) => (offset === 0 ? page.items : [...prev, ...page.items]));
-    }
-  }, [query.data, offset]);
-
-  const hasMore = query.data ? query.data.offset + query.data.items.length < query.data.total : false;
-  const total = query.data?.total ?? 0;
-
-  return {
-    ...query,
-    items: allItems,
-    hasMore,
-    total,
-    loadMore: () => {
-      if (!query.isFetching && hasMore) {
-        setOffset((prev) => prev + ITEMS_PER_PAGE);
-      }
-    },
-  };
 }
 
 function libraryIdForType(type: MediaType): string | undefined {
@@ -130,10 +207,8 @@ export function useContinueWatching() {
 }
 
 /**
- * Home "Recently added" row (MAR-101): real items from the first three
- * libraries via `?sort=added`, merged by recency. There is no global
- * "recently added" endpoint; per-library pages are the honest v1 source
- * (smart home-row ordering is MAR-054).
+ * Home "Recently added" row: there is no global "recently added" endpoint —
+ * per-library pages are the honest v1 source.
  */
 export function useLatestAdditions() {
   return useQuery({
@@ -168,50 +243,27 @@ export function useProgressMap() {
 /** Shows for a TV library — paginated, server-sorted.
  *  Uses `GET /libraries/{id}/shows?sort=&limit=&offset=`. */
 export function useShowsForLibrary(libraryId: string, sort: SortMode = "recent") {
-  const [offset, setOffset] = useState(0);
-  const [allItems, setAllItems] = useState<components["schemas"]["ShowResponse"][]>([]);
-
-  const query = useQuery({
-    queryKey: [...libraryKeys.items(libraryId, "shows-paginated"), sort, offset] as const,
-    queryFn: async () => {
-      const result = await client.libraries.shows.get(libraryId, {
-        sort: API_SORT[sort], limit: ITEMS_PER_PAGE, offset,
-      });
-      return assertOk(result);
-    },
+  const query = usePaginatedQuery<components["schemas"]["ShowResponse"]>({
+    queryKey: libraryKeys.shows(libraryId, sort),
     enabled: libraryId.length > 0,
+    pageSize: ITEMS_PER_PAGE,
+    queryFn: async (offset) => {
+      const page = assertOk(
+        await client.libraries.shows.get(libraryId, {
+          sort: API_SORT[sort],
+          limit: ITEMS_PER_PAGE,
+          offset,
+        }),
+      );
+      return { items: page.shows, total: page.total, offset: page.offset };
+    },
   });
 
-  // Reset on sort/library change.
-  const prevKey = useRef<string>("");
-  const pageKey = `${libraryId}-${sort}`;
-  useEffect(() => {
-    if (pageKey !== prevKey.current) {
-      setAllItems([]);
-      setOffset(0);
-      prevKey.current = pageKey;
-    }
-  }, [pageKey]);
-
-  // Accumulate pages.
-  useEffect(() => {
-    if (query.data && query.data.offset === offset) {
-      const page = query.data.shows;
-      setAllItems((prev) => (offset === 0 ? page : [...prev, ...page]));
-    }
-  }, [query.data, offset]);
-
-  const hasMore = query.data ? query.data.offset + query.data.shows.length < query.data.total : false;
-
   return {
-    entries: allItems,
-    total: query.data?.total ?? 0,
-    hasMore,
-    loadMore: () => {
-      if (!query.isFetching && hasMore) {
-        setOffset((prev) => prev + ITEMS_PER_PAGE);
-      }
-    },
+    entries: query.items,
+    total: query.total,
+    hasMore: query.hasMore,
+    loadMore: query.loadMore,
     isLoading: query.isLoading || query.isPlaceholderData,
     isError: query.isError,
     refetch: query.refetch,

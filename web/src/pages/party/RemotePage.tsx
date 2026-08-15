@@ -1,11 +1,11 @@
 import { useState } from "react";
 import { Cast, Hand, MoreHorizontal, Pause, Play, QrCode } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { Dialog } from "@/components/ui/dialog";
-import { DropdownMenu, DropdownMenuItem } from "@/components/ui/dropdown-menu";
-import { MockQr } from "@/components/party/mock-qr";
-import { WavePattern } from "@/components/wave-pattern";
-import { ArtImage } from "@/components/ui/art-image";
+import { Button } from "@/components/ui/Button";
+import { Dialog } from "@/components/ui/Dialog";
+import { DropdownMenu, DropdownMenuItem } from "@/components/ui/DropdownMenu";
+import { MockQr } from "@/components/party/MockQr";
+import { WavePattern } from "@/components/WavePattern";
+import { ArtImage } from "@/components/ui/ArtImage";
 import { ART_BASE_URL } from "@/lib/constants";
 import { strings } from "@/lib/strings";
 import { useRemoteNowPlaying } from "@/hooks/use-party";

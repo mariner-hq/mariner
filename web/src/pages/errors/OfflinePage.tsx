@@ -1,5 +1,5 @@
 import { WifiOff } from "lucide-react";
-import { ErrorBrand, ErrorLayout } from "@/components/errors/error-layout";
+import { ErrorBrand, ErrorLayout } from "@/components/errors/ErrorLayout";
 import { strings } from "@/lib/strings";
 
 /** Full-page offline state (16 connection lost). */

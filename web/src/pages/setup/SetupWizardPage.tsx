@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
-import { Button } from "@/components/ui/button";
-import { MarinerLogo } from "@/components/mariner-logo/logo";
-import { WavePattern } from "@/components/wave-pattern";
+import { Button } from "@/components/ui/Button";
+import { MarinerLogo } from "@/components/mariner-logo/MarinerLogo";
+import { WavePattern } from "@/components/WavePattern";
 import { useCurrentUser } from "@/hooks/use-auth";
 import { useCreateLibrary, useDetectedFolders, useLibraries } from "@/hooks/use-libraries";
 import {
@@ -23,9 +23,9 @@ import {
   type FolderDraft,
   type LibraryType,
 } from "./library-types";
-import { FoldersStep } from "./components/folders-step";
-import { ProfilesStep } from "./components/profiles-step";
-import { ScanStep } from "./scan-step";
+import { FoldersStep } from "./components/FoldersStep";
+import { ProfilesStep } from "./components/ProfilesStep";
+import { ScanStep } from "./ScanStep";
 
 const TOTAL_STEPS = 4;
 

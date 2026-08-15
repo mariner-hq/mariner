@@ -1,17 +1,17 @@
 import { useEffect, useState } from "react";
 import { useParams } from "@tanstack/react-router";
 import { Check } from "lucide-react";
-import { AdminNav } from "@/components/admin/admin-nav";
-import { Avatar } from "@/components/ui/avatar";
-import { Button } from "@/components/ui/button";
-import { Tabs, type TabItem } from "@/components/ui/tabs";
+import { AdminNav } from "@/components/admin/AdminNav";
+import { Avatar } from "@/components/ui/Avatar";
+import { Button } from "@/components/ui/Button";
+import { Tabs, type TabItem } from "@/components/ui/Tabs";
 import { useAdminUser, useUserSettings } from "@/hooks/use-admin-users";
 import { useAdminLibraries } from "@/hooks/use-admin-libraries";
 import { strings } from "@/lib/strings";
-import { AccessTab } from "@/pages/admin/user-detail/access-tab";
-import { ParentalTab } from "@/pages/admin/user-detail/parental-tab";
-import { ScreenTimeTab } from "@/pages/admin/user-detail/screen-time-tab";
-import { StatsTab } from "@/pages/admin/user-detail/stats-tab";
+import { AccessTab } from "@/pages/admin/user-detail/AccessTab";
+import { ParentalTab } from "@/pages/admin/user-detail/ParentalTab";
+import { ScreenTimeTab } from "@/pages/admin/user-detail/ScreenTimeTab";
+import { StatsTab } from "@/pages/admin/user-detail/StatsTab";
 
 type TabId = "parental" | "access" | "screen-time" | "stats";
 

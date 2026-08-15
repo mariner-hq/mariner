@@ -1,0 +1,120 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, screen } from "@testing-library/react";
+import { createClientMockShape, createClientMocks } from "@/test/mocks/client";
+
+const { clientRef } = vi.hoisted(() => ({
+  clientRef: { current: null as ReturnType<typeof createClientMockShape> | null },
+}));
+vi.mock("@/lib/client", () => {
+  const shape = createClientMockShape();
+  clientRef.current = shape;
+  return { client: shape };
+});
+
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  Outlet,
+  RouterProvider,
+} from "@tanstack/react-router";
+import { GenrePage } from "../GenrePage";
+import { renderWithProvider } from "@/test/render-page";
+import { apiOk } from "@/test/api";
+import { makeItem } from "@/test/factories";
+import { strings } from "@/lib/strings";
+
+const mocks = createClientMocks(clientRef.current!);
+const genreGetMock = mocks("genres.getById.get");
+const genreItemsMock = mocks("genres.items.get");
+
+const GENRE = { id: "g-1", name: "science fiction", item_count: 2, created_at: 1, updated_at: 1 };
+const PAGE_SIZE = 24;
+
+beforeEach(() => {
+  genreGetMock.mockReset();
+  genreItemsMock.mockReset();
+});
+
+function renderGenrePage(id = "g-1") {
+  const rootRoute = createRootRoute({ component: Outlet });
+  const authGuardRoute = createRoute({ getParentRoute: () => rootRoute, id: "auth-guard", component: Outlet });
+  const shellRoute = createRoute({ getParentRoute: () => authGuardRoute, id: "shell", component: Outlet });
+  const genreRoute = createRoute({ getParentRoute: () => shellRoute, path: "/genre/$id", component: GenrePage });
+  const router = createRouter({
+    routeTree: rootRoute.addChildren([authGuardRoute.addChildren([shellRoute.addChildren([genreRoute])])]),
+    history: createMemoryHistory({ initialEntries: [`/genre/${id}`] }),
+  });
+  return renderWithProvider(<RouterProvider router={router} />);
+}
+
+describe("GenrePage", () => {
+  it("renders the title-cased genre name, count, and its items", async () => {
+    genreGetMock.mockResolvedValue(apiOk(GENRE));
+    genreItemsMock.mockResolvedValue(
+      apiOk({ items: [makeItem({ id: "item-1", title: "Example Title" })], total: 1, offset: 0, limit: PAGE_SIZE }),
+    );
+
+    renderGenrePage();
+
+    expect(await screen.findByRole("heading", { name: "Science Fiction" })).toBeInTheDocument();
+    expect(screen.getByText(strings.genre.items(2))).toBeInTheDocument();
+    expect(screen.getByText("Example Title")).toBeInTheDocument();
+  });
+
+  it("loads the next page of items", async () => {
+    genreGetMock.mockResolvedValue(apiOk(GENRE));
+    genreItemsMock
+      .mockResolvedValueOnce(
+        apiOk({ items: Array.from({ length: PAGE_SIZE }, (_, i) => makeItem({ id: `p1-${i}`, title: `Page One ${i}` })), total: PAGE_SIZE + 1, offset: 0, limit: PAGE_SIZE }),
+      )
+      .mockResolvedValueOnce(
+        apiOk({ items: [makeItem({ id: "p2-0", title: "Second Page Item" })], total: PAGE_SIZE + 1, offset: PAGE_SIZE, limit: PAGE_SIZE }),
+      );
+
+    renderGenrePage();
+
+    const loadMore = await screen.findByRole("button", { name: strings.library.loadMore });
+    fireEvent.click(loadMore);
+
+    await vi.waitFor(() => {
+      expect(genreItemsMock).toHaveBeenCalledTimes(2);
+    });
+    expect(genreItemsMock).toHaveBeenLastCalledWith("g-1", { limit: PAGE_SIZE, offset: PAGE_SIZE });
+    expect(await screen.findByText("Second Page Item")).toBeInTheDocument();
+  });
+
+  it("shows the not-found state when the genre is missing", async () => {
+    genreGetMock.mockRejectedValue({ code: "not_found", message: "Not found" });
+
+    renderGenrePage("missing-genre");
+
+    expect(await screen.findByText(strings.genre.notFound)).toBeInTheDocument();
+  });
+
+  it("shows an error state with retry when the items fetch fails", async () => {
+    genreGetMock.mockResolvedValue(apiOk(GENRE));
+    genreItemsMock.mockRejectedValue({ code: "internal", message: "database unavailable" });
+
+    renderGenrePage();
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(strings.error.generic);
+    expect(screen.getByRole("button", { name: strings.error.retry })).toBeInTheDocument();
+  });
+
+  it("recovers from an items fetch error via retry", async () => {
+    genreGetMock.mockResolvedValue(apiOk(GENRE));
+    genreItemsMock.mockRejectedValueOnce({ code: "internal", message: "database unavailable" });
+
+    renderGenrePage();
+
+    await screen.findByRole("alert");
+    genreItemsMock.mockResolvedValueOnce(
+      apiOk({ items: [makeItem({ id: "item-1", title: "Recovered" })], total: 1, offset: 0, limit: PAGE_SIZE }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: strings.error.retry }));
+
+    expect(await screen.findByText("Recovered")).toBeInTheDocument();
+  });
+});

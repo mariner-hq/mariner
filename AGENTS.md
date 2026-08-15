@@ -126,6 +126,10 @@ Every metadata provider (TMDb, TVDb, MusicBrainz, ...) implements one
   any screen.
 - Styling: Tailwind v4 utilities via `cn()`. No CSS modules, no inline
   style objects for layout.
+- File naming: every page and component file is `PascalCase.tsx` matching
+  its primary export (`LibrarySwitcher.tsx`, never `library-switcher.tsx`);
+  test files mirror the file under test (`LibrarySwitcher.test.tsx`).
+  Hooks stay `use-kebab-case.ts`; lib and routes files stay kebab-case.
 - User-facing strings live in a single module (i18n-ready per MAR-074)
   even while the UI is English-only.
 

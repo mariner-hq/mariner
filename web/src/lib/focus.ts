@@ -15,7 +15,7 @@ export function focusablesIn(root: Element | null): HTMLElement[] {
 }
 
 /** The first tab-focusable element that comes after `root` in the document —
- *  used when closing a menu/popover with Tab (the browser's default Tab would
+ *  used when closing a menu/Popover with Tab (the browser's default Tab would
  *  otherwise jump to the first element in the document). Descendants are
  *  excluded: `compareDocumentPosition` sets FOLLOWING for children too. */
 export function nextFocusableAfter(root: Element | null): HTMLElement | null {

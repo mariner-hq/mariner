@@ -1,12 +1,12 @@
 import { useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { ArrowLeft, Check, Pause, Play, X } from "lucide-react";
-import { MockQr } from "@/components/party/mock-qr";
-import { Avatar } from "@/components/ui/avatar";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Progress } from "@/components/ui/progress";
-import { ArtImage } from "@/components/ui/art-image";
+import { MockQr } from "@/components/party/MockQr";
+import { Avatar } from "@/components/ui/Avatar";
+import { Badge } from "@/components/ui/Badge";
+import { Button } from "@/components/ui/Button";
+import { Progress } from "@/components/ui/Progress";
+import { ArtImage } from "@/components/ui/ArtImage";
 import { ART_BASE_URL } from "@/lib/constants";
 import { formatTime } from "@/lib/format";
 import { strings } from "@/lib/strings";

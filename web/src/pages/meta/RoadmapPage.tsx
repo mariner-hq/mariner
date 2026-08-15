@@ -1,4 +1,4 @@
-import { Badge } from "@/components/ui/badge";
+import { Badge } from "@/components/ui/Badge";
 import { useRoadmapReleases } from "@/hooks/use-meta";
 import { strings } from "@/lib/strings";
 

@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { act } from "@testing-library/react";
+import { act, renderHook } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { createElement, type ReactNode } from "react";
 import { createClientMockShape, createClientMocks } from "@/test/mocks/client";
 import { makeLibrary, makeItem } from "@/test/factories";
 import { renderHookWithProvider } from "@/test/render-page";
@@ -10,9 +12,19 @@ import {
   useItemsForLibrary,
   useLatestAdditions,
   useProgressMap,
+  useRelatedItems,
+  useRelatedShows,
   useSearchResults,
+  useSeason,
+  useSeasonItems,
+  useShow,
+  useShowsForLibrary,
+  useTechnicalInfo,
+  useToggleFavorite,
 } from "@/hooks/use-items";
 import { apiOk } from "@/test/api";
+import { itemKeys, libraryKeys } from "@/lib/query-keys";
+import type { components } from "@/types/api";
 import type { SortMode } from "@/lib/constants";
 
 const { clientRef } = vi.hoisted(() => ({
@@ -29,6 +41,28 @@ const listGetMock = mocks("libraries.list.get");
 const itemsGetMock = mocks("libraries.items.get");
 const favoritesMock = mocks("favorites.list.get");
 const continueWatchingMock = mocks("playback.continue_watching.get");
+const itemGetMock = mocks("items.getById.get");
+const favoritePutMock = mocks("favorites.update.put");
+const favoriteDeleteMock = mocks("favorites.deleteById.delete");
+const showGetMock = mocks("shows.getById.get");
+const seasonGetMock = mocks("shows.seasons.getById.get");
+const seasonItemsMock = mocks("shows.seasons.items.get");
+const showsListMock = mocks("shows.list.get");
+const technicalInfoMock = mocks("items.technical_info.get");
+const genreItemsMock = mocks("genres.items.get");
+const showsForLibraryMock = mocks("libraries.shows.get");
+
+type ItemResponse = components["schemas"]["ItemResponse"];
+
+/** A QueryClient shared across hooks and inspected directly — the useQuery
+ *  observer doesn't re-render on setQueryData in this stack, so optimistic
+ *  writes are asserted against the cache itself. */
+function sharedClient() {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const wrapper = ({ children }: { children: ReactNode }) =>
+    createElement(QueryClientProvider, { client: queryClient }, children);
+  return { queryClient, wrapper };
+}
 
 const LIBRARY = makeLibrary({ item_count: 2 });
 const ITEMS_PER_PAGE = 20;
@@ -38,14 +72,272 @@ beforeEach(() => {
   itemsGetMock.mockReset();
   favoritesMock.mockReset();
   continueWatchingMock.mockReset();
+  itemGetMock.mockReset();
+  favoritePutMock.mockReset();
+  favoriteDeleteMock.mockReset();
+  showGetMock.mockReset();
+  seasonGetMock.mockReset();
+  seasonItemsMock.mockReset();
+  showsListMock.mockReset();
+  technicalInfoMock.mockReset();
+  genreItemsMock.mockReset();
+  showsForLibraryMock.mockReset();
+});
+
+describe("useItem (API-backed, M2)", () => {
+  it("fetches item by id from the API", async () => {
+    const item = makeItem({ id: "item-1", title: "Test Item" });
+    itemGetMock.mockResolvedValue(apiOk(item));
+
+    const { result } = renderHookWithProvider(() => useItem("item-1"));
+
+    await vi.waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(result.current.data).toEqual(item);
+    expect(itemGetMock).toHaveBeenCalledWith("item-1");
+  });
+
+  it("returns loading state while the fetch is in flight", () => {
+    itemGetMock.mockReturnValue(new Promise(() => {}));
+
+    const { result } = renderHookWithProvider(() => useItem("item-1"));
+
+    expect(result.current.isLoading).toBe(true);
+    expect(result.current.data).toBeUndefined();
+  });
+
+  it("surfaces a 404 as an error with no data", async () => {
+    itemGetMock.mockRejectedValue({ code: "not_found", message: "Not found" });
+
+    const { result } = renderHookWithProvider(() => useItem("item-1"));
+
+    await vi.waitFor(() => expect(result.current.isError).toBe(true));
+    expect(result.current.data).toBeUndefined();
+  });
+
+  it("is disabled when id is empty string", () => {
+    const { result } = renderHookWithProvider(() => useItem(""));
+
+    expect(result.current.fetchStatus).toBe("idle");
+    expect(itemGetMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("useShow / useSeasonItems / useTechnicalInfo / useRelatedItems (TV + probe, M2)", () => {
+  const SHOW = {
+    id: "show-1",
+    library_id: "lib-tv",
+    title: "Example Title",
+    episode_count: 6,
+    year: 2015,
+    created_at: 1,
+    updated_at: 1,
+  };
+  const SEASONS = [
+    { id: "season-1", show_id: "show-1", season_number: 1, created_at: 1, updated_at: 1 },
+    { id: "season-2", show_id: "show-1", season_number: 2, created_at: 1, updated_at: 1 },
+  ];
+
+  it("useShow fetches a show with its seasons", async () => {
+    showGetMock.mockResolvedValue(apiOk({ show: SHOW, seasons: SEASONS }));
+
+    const { result } = renderHookWithProvider(() => useShow("show-1"));
+
+    await vi.waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(result.current.data?.show.title).toBe("Example Title");
+    expect(result.current.data?.seasons).toHaveLength(2);
+    expect(showGetMock).toHaveBeenCalledWith("show-1");
+  });
+
+  it("useSeason fetches a season with its parent show", async () => {
+    seasonGetMock.mockResolvedValue(
+      apiOk({ season: SEASONS[0], show: { id: "show-1", title: "Example Title" } }),
+    );
+
+    const { result } = renderHookWithProvider(() => useSeason("season-1"));
+
+    await vi.waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(result.current.data?.season.season_number).toBe(1);
+    expect(result.current.data?.show.title).toBe("Example Title");
+    expect(seasonGetMock).toHaveBeenCalledWith("season-1");
+  });
+
+  it("useSeasonItems fetches the episodes of a season", async () => {
+    const episodes = [makeItem({ id: "ep-1", title: "Pilot", episode_number: 1 })];
+    seasonItemsMock.mockResolvedValue(apiOk({ items: episodes, total: 1, offset: 0, limit: 100 }));
+
+    const { result } = renderHookWithProvider(() => useSeasonItems("season-1"));
+
+    await vi.waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(result.current.data?.items[0].title).toBe("Pilot");
+    expect(seasonItemsMock).toHaveBeenCalledWith("season-1", { limit: 100 });
+  });
+
+  it("useTechnicalInfo surfaces the probed summary", async () => {
+    technicalInfoMock.mockResolvedValue(
+      apiOk({
+        summary: { container: "mkv", video_codec: "h264", audio_codec: "aac", resolution_width: 1920, resolution_height: 1080, duration_seconds: 7500, created_at: 1, updated_at: 1 },
+        audio_tracks: [],
+        subtitle_tracks: [],
+      }),
+    );
+
+    const { result } = renderHookWithProvider(() => useTechnicalInfo("item-1"));
+
+    await vi.waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(result.current.data?.summary?.container).toBe("mkv");
+  });
+
+  it("useTechnicalInfo resolves a null summary for an unprobed item", async () => {
+    technicalInfoMock.mockResolvedValue(apiOk({ summary: null, audio_tracks: [], subtitle_tracks: [] }));
+
+    const { result } = renderHookWithProvider(() => useTechnicalInfo("item-1"));
+
+    await vi.waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(result.current.data?.summary).toBeNull();
+  });
+
+  it("useRelatedItems returns same-genre items excluding the item itself", async () => {
+    const item = makeItem({ id: "item-1", genres: [{ id: "g-1", name: "action" }] });
+    const others = [makeItem({ id: "item-2", title: "Related" }), makeItem({ id: "item-1", title: "Self" })];
+    genreItemsMock.mockResolvedValue(apiOk({ items: others, total: 2, offset: 0, limit: 24 }));
+
+    const { result } = renderHookWithProvider(() => useRelatedItems(item));
+
+    await vi.waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(result.current.related.map((entry) => entry.id)).toEqual(["item-2"]);
+    expect(genreItemsMock).toHaveBeenCalledWith("g-1", { limit: 24 });
+  });
+
+  it("useRelatedItems is disabled for an item without genres", () => {
+    const item = makeItem({ id: "item-1", genres: [] });
+
+    const { result } = renderHookWithProvider(() => useRelatedItems(item));
+
+    expect(result.current.related).toEqual([]);
+    expect(genreItemsMock).not.toHaveBeenCalled();
+  });
+
+  it("useRelatedItems returns nothing for an episode — the page recommends shows", () => {
+    const item = makeItem({ id: "ep-1", season_id: "season-1" });
+
+    const { result } = renderHookWithProvider(() => useRelatedItems(item));
+
+    expect(result.current.related).toEqual([]);
+    expect(genreItemsMock).not.toHaveBeenCalled();
+  });
+
+  it("useRelatedShows returns other shows in the library, excluding the current one", async () => {
+    showsListMock.mockResolvedValue(
+      apiOk([
+        { id: "show-2", library_id: "lib-tv", title: "Other", episode_count: 6, created_at: 1, updated_at: 1 },
+        { id: "show-1", library_id: "lib-tv", title: "Self", episode_count: 4, created_at: 1, updated_at: 1 },
+      ]),
+    );
+
+    const { result } = renderHookWithProvider(() => useRelatedShows("lib-tv", "show-1"));
+
+    await vi.waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(result.current.related.map((entry) => entry.id)).toEqual(["show-2"]);
+    expect(showsListMock).toHaveBeenCalledWith({ library_id: "lib-tv" });
+  });
+});
+
+describe("useToggleFavorite", () => {
+  it("calls PUT /favorites/{itemId} when toggling to favorited", async () => {
+    favoritePutMock.mockResolvedValue(apiOk(undefined));
+
+    const { result } = renderHookWithProvider(() => useToggleFavorite("item-1"));
+
+    await act(async () => {
+      result.current.mutate({ favorited: false });
+    });
+
+    expect(favoritePutMock).toHaveBeenCalledWith("item-1");
+    expect(favoriteDeleteMock).not.toHaveBeenCalled();
+  });
+
+  it("calls DELETE /favorites/{itemId} when toggling to unfavorited", async () => {
+    favoriteDeleteMock.mockResolvedValue(apiOk(undefined));
+
+    const { result } = renderHookWithProvider(() => useToggleFavorite("item-1"));
+
+    await act(async () => {
+      result.current.mutate({ favorited: true });
+    });
+
+    expect(favoriteDeleteMock).toHaveBeenCalledWith("item-1");
+    expect(favoritePutMock).not.toHaveBeenCalled();
+  });
+
+  it("optimistically flips favorited in the detail cache", async () => {
+    const item = makeItem({ id: "item-1", favorited: false });
+    itemGetMock.mockResolvedValue(apiOk(item));
+    // Keep the mutation pending — only the optimistic cache state is asserted.
+    favoritePutMock.mockReturnValue(new Promise(() => {}));
+
+    const { queryClient, wrapper } = sharedClient();
+    const { result: itemResult } = renderHook(() => useItem("item-1"), { wrapper });
+    await vi.waitFor(() => expect(itemResult.current.isSuccess).toBe(true));
+
+    const { result } = renderHook(() => useToggleFavorite("item-1"), { wrapper });
+
+    await act(async () => {
+      result.current.mutate({ favorited: false });
+    });
+
+    await vi.waitFor(() => {
+      expect(queryClient.getQueryData<ItemResponse>(itemKeys.detail("item-1"))?.favorited).toBe(true);
+    });
+  });
+
+  it("reverts the optimistic update when the mutation fails", async () => {
+    const item = makeItem({ id: "item-1", favorited: false });
+    itemGetMock.mockResolvedValue(apiOk(item));
+    favoritePutMock.mockRejectedValue(new Error("Network error"));
+
+    const { queryClient, wrapper } = sharedClient();
+    const { result: itemResult } = renderHook(() => useItem("item-1"), { wrapper });
+    await vi.waitFor(() => expect(itemResult.current.isSuccess).toBe(true));
+
+    const { result } = renderHook(() => useToggleFavorite("item-1"), { wrapper });
+
+    await act(async () => {
+      result.current.mutate({ favorited: false });
+    });
+
+    // The mutation rejects → onError rolls the cache back to the snapshot.
+    await vi.waitFor(() => expect(result.current.isError).toBe(true));
+    expect(queryClient.getQueryData<ItemResponse>(itemKeys.detail("item-1"))?.favorited).toBe(false);
+  });
+});
+
+describe("useShowsForLibrary", () => {
+  it("refetches when library keys are invalidated (scan-completion contract)", async () => {
+    const shows = [
+      { id: "show-1", library_id: "lib-tv", title: "Example Title", episode_count: 4, created_at: 1, updated_at: 1 },
+    ];
+    showsForLibraryMock.mockResolvedValue(apiOk({ shows, total: 1, offset: 0, limit: ITEMS_PER_PAGE }));
+
+    const { queryClient, wrapper } = sharedClient();
+    const { result } = renderHook(() => useShowsForLibrary("lib-tv", "recent"), { wrapper });
+    await vi.waitFor(() => expect(result.current.entries).toHaveLength(1));
+    const callsAfterFirstFetch = showsForLibraryMock.mock.calls.length;
+
+    // What scan completion does (use-scan invalidates libraryKeys.all). The
+    // shows grid must live under the `libraries` prefix so it refetches — a
+    // key on a different root silently goes stale after a scan.
+    await act(async () => {
+      await queryClient.invalidateQueries({ queryKey: libraryKeys.all });
+    });
+
+    await vi.waitFor(() => {
+      expect(showsForLibraryMock.mock.calls.length).toBeGreaterThan(callsAfterFirstFetch);
+    });
+    expect(showsForLibraryMock).toHaveBeenCalledWith("lib-tv", { sort: "added", limit: ITEMS_PER_PAGE, offset: 0 });
+  });
 });
 
 describe("use-item hooks (mock-backed browse paths)", () => {
-  it("useItem resolves the fixture for an id", () => {
-    const { result } = renderHookWithProvider(() => useItem("item-example_title"));
-    expect(result.current.data?.id).toBe("item-example_title");
-  });
-
   it("useSearchResults filters by query and media type", () => {
     const { result } = renderHookWithProvider(() => useSearchResults("silent", "movie"));
     const items = result.current.data ?? [];

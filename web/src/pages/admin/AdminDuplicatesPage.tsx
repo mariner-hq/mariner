@@ -1,12 +1,12 @@
 import { useState } from "react";
 import { Check, CopyX, TriangleAlert } from "lucide-react";
-import { AdminPageLayout } from "@/components/admin/admin-page-layout";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { EmptyState } from "@/components/ui/empty-state";
+import { AdminPageLayout } from "@/components/admin/AdminPageLayout";
+import { Badge } from "@/components/ui/Badge";
+import { Button } from "@/components/ui/Button";
+import { EmptyState } from "@/components/ui/EmptyState";
 import { useDuplicates } from "@/hooks/use-admin-libraries";
 import { useItem } from "@/hooks/use-items";
-import { ArtImage } from "@/components/ui/art-image";
+import { ArtImage } from "@/components/ui/ArtImage";
 import type { DuplicateGroup } from "@/hooks/use-admin-libraries";
 import { strings } from "@/lib/strings";
 

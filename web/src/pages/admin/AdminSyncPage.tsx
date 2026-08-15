@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
 import { Check, Loader2, RefreshCw } from "lucide-react";
-import { AdminPageLayout } from "@/components/admin/admin-page-layout";
+import { AdminPageLayout } from "@/components/admin/AdminPageLayout";
 import { FIELD_INPUT_CLASSES as adminInputClasses } from "@/lib/constants";
-import { Button } from "@/components/ui/button";
-import { Select } from "@/components/ui/select";
+import { Button } from "@/components/ui/Button";
+import { Select } from "@/components/ui/Select";
 import { cn } from "@/lib/utils";
 import { strings } from "@/lib/strings";
 

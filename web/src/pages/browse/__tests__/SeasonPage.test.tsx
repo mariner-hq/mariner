@@ -1,0 +1,163 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, screen } from "@testing-library/react";
+import { createClientMockShape, createClientMocks } from "@/test/mocks/client";
+
+const { clientRef } = vi.hoisted(() => ({
+  clientRef: { current: null as ReturnType<typeof createClientMockShape> | null },
+}));
+vi.mock("@/lib/client", () => {
+  const shape = createClientMockShape();
+  clientRef.current = shape;
+  return { client: shape };
+});
+
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  Outlet,
+  RouterProvider,
+} from "@tanstack/react-router";
+import { SeasonPage } from "../SeasonPage";
+import { renderWithProvider } from "@/test/render-page";
+import { apiOk } from "@/test/api";
+import { makeItem } from "@/test/factories";
+import { strings } from "@/lib/strings";
+
+const mocks = createClientMocks(clientRef.current!);
+const seasonGetMock = mocks("shows.seasons.getById.get");
+const seasonItemsMock = mocks("shows.seasons.items.get");
+const showGetMock = mocks("shows.getById.get");
+const showsListMock = mocks("shows.list.get");
+
+const SEASON = {
+  id: "season-1",
+  show_id: "show-1",
+  season_number: 1,
+  name: "Season One",
+  overview: "The crew survives the ring.",
+  poster_url: null,
+  created_at: 1,
+  updated_at: 1,
+};
+const SHOW_SUMMARY = { id: "show-1", title: "Example Title" };
+
+beforeEach(() => {
+  seasonGetMock.mockReset();
+  seasonItemsMock.mockReset();
+  showGetMock.mockReset();
+  showsListMock.mockReset();
+});
+
+function renderSeasonPage(id = "season-1") {
+  const rootRoute = createRootRoute({ component: Outlet });
+  const authGuardRoute = createRoute({ getParentRoute: () => rootRoute, id: "auth-guard", component: Outlet });
+  const shellRoute = createRoute({ getParentRoute: () => authGuardRoute, id: "shell", component: Outlet });
+  const seasonRoute = createRoute({ getParentRoute: () => shellRoute, path: "/season/$id", component: SeasonPage });
+  const router = createRouter({
+    routeTree: rootRoute.addChildren([authGuardRoute.addChildren([shellRoute.addChildren([seasonRoute])])]),
+    history: createMemoryHistory({ initialEntries: [`/season/${id}`] }),
+    defaultNotFoundComponent: () => null,
+  });
+  return { ...renderWithProvider(<RouterProvider router={router} />), router };
+}
+
+describe("SeasonPage", () => {
+  it("renders the season's info and its episodes", async () => {
+    seasonGetMock.mockResolvedValue(apiOk({ season: SEASON, show: SHOW_SUMMARY }));
+    seasonItemsMock.mockResolvedValue(
+      apiOk({ items: [makeItem({ id: "ep-1", title: "Pilot", episode_number: 1, runtime: 45 })], total: 1, offset: 0, limit: 100 }),
+    );
+
+    renderSeasonPage();
+
+    expect(await screen.findByRole("heading", { name: "Season One" })).toBeInTheDocument();
+    expect(screen.getByText(SEASON.overview)).toBeInTheDocument();
+    expect(await screen.findByText("Pilot")).toBeInTheDocument();
+    expect(screen.getByText(new RegExp(strings.detail.episodeNumber(1, 1)))).toBeInTheDocument();
+    expect(screen.getByText(strings.show.episodesCount(1))).toBeInTheDocument();
+    // Play resolves to the season's first episode (like the show page).
+    expect(screen.getByRole("button", { name: strings.detail.play })).toBeInTheDocument();
+  });
+
+  it("links back to the show", async () => {
+    seasonGetMock.mockResolvedValue(apiOk({ season: SEASON, show: SHOW_SUMMARY }));
+    seasonItemsMock.mockResolvedValue(apiOk({ items: [], total: 0, offset: 0, limit: 100 }));
+
+    const { router } = renderSeasonPage();
+
+    fireEvent.click(await screen.findByRole("button", { name: strings.show.backToShow("Example Title") }));
+
+    await vi.waitFor(() => {
+      expect(router.state.location.pathname).toBe("/show/show-1");
+    });
+  });
+
+  it("shows the not-found state when the season is missing", async () => {
+    seasonGetMock.mockRejectedValue({ code: "not_found", message: "Not found" });
+
+    renderSeasonPage("missing-season");
+
+    expect(await screen.findByText(strings.season.notFound)).toBeInTheDocument();
+  });
+
+  it("falls back to the show's poster for episodes without art", async () => {
+    seasonGetMock.mockResolvedValue(apiOk({ season: SEASON, show: SHOW_SUMMARY }));
+    seasonItemsMock.mockResolvedValue(
+      apiOk({ items: [makeItem({ id: "ep-1", title: "Pilot", episode_number: 1 })], total: 1, offset: 0, limit: 100 }),
+    );
+    showGetMock.mockResolvedValue(
+      apiOk({
+        show: {
+          id: "show-1",
+          library_id: "lib-1",
+          title: "Example Title",
+          episode_count: 1,
+          poster_url: "https://show-poster.example.jpg",
+          created_at: 1,
+          updated_at: 1,
+        },
+        seasons: [],
+      }),
+    );
+
+    renderSeasonPage();
+
+    // The episode card's art (img alt = episode title) uses the show's poster.
+    expect(await screen.findByRole("img", { name: "Pilot" })).toHaveAttribute(
+      "src",
+      "https://show-poster.example.jpg",
+    );
+  });
+
+  it("renders a More like this row of other shows in the same library", async () => {
+    seasonGetMock.mockResolvedValue(apiOk({ season: SEASON, show: SHOW_SUMMARY }));
+    seasonItemsMock.mockResolvedValue(apiOk({ items: [], total: 0, offset: 0, limit: 100 }));
+    showGetMock.mockResolvedValue(
+      apiOk({
+        show: {
+          id: "show-1",
+          library_id: "lib-tv",
+          title: "Example Title",
+          episode_count: 4,
+          poster_url: null,
+          created_at: 1,
+          updated_at: 1,
+        },
+        seasons: [],
+      }),
+    );
+    showsListMock.mockResolvedValue(
+      apiOk([
+        { id: "show-9", library_id: "lib-tv", title: "Another Show", episode_count: 8, created_at: 1, updated_at: 1 },
+        { id: "show-1", library_id: "lib-tv", title: "Example Title", episode_count: 4, created_at: 1, updated_at: 1 },
+      ]),
+    );
+
+    renderSeasonPage();
+
+    expect(await screen.findByRole("heading", { name: strings.detail.related })).toBeInTheDocument();
+    expect(screen.getByText("Another Show")).toBeInTheDocument();
+  });
+});

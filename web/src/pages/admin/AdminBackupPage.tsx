@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import { Archive, DatabaseBackup, Loader2, RotateCcw } from "lucide-react";
-import { AdminPageLayout } from "@/components/admin/admin-page-layout";
-import { Button } from "@/components/ui/button";
-import { Switch } from "@/components/ui/switch";
+import { AdminPageLayout } from "@/components/admin/AdminPageLayout";
+import { Button } from "@/components/ui/Button";
+import { Switch } from "@/components/ui/Switch";
 import { formatRelativeTime } from "@/lib/format";
 import { useBackupState } from "@/hooks/use-admin-libraries";
 import { strings } from "@/lib/strings";

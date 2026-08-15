@@ -1,8 +1,8 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { FolderOpen, HardDrive, X } from "lucide-react";
-import { AdminNav } from "@/components/admin/admin-nav";
-import { Button } from "@/components/ui/button";
+import { AdminNav } from "@/components/admin/AdminNav";
+import { Button } from "@/components/ui/Button";
 import { useCreateLibrary, useDetectedFolders, useLibrary, useUpdateLibrary } from "@/hooks/use-libraries";
 import { isApiError } from "@/lib/api";
 import { FIELD_INPUT_CLASSES as adminInputClasses } from "@/lib/constants";

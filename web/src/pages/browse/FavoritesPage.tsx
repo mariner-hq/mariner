@@ -1,18 +1,32 @@
 import { useNavigate } from "@tanstack/react-router";
-import { PosterCard } from "@/components/media/poster-card";
-import { EmptyState } from "@/components/ui/empty-state";
-import { LoadingState } from "@/components/ui/loading-state";
-import { Button } from "@/components/ui/button";
+import { PosterCard } from "@/components/media/PosterCard";
+import { EmptyState } from "@/components/ui/EmptyState";
+import { ErrorState } from "@/components/ui/ErrorState";
+import { LoadingState } from "@/components/ui/LoadingState";
+import { Button } from "@/components/ui/Button";
 import { useFavorites } from "@/hooks/use-items";
 import { strings } from "@/lib/strings";
 
-/** Favorites/watchlist — favorited items, newest first (08). */
+/** Favorites/watchlist — the user's marked items, newest first. */
 export function FavoritesPage() {
   const navigate = useNavigate();
-  const { data: favorites = [], isPending } = useFavorites();
+  const { data: favorites = [], isPending, isError, refetch } = useFavorites();
 
   if (isPending) {
     return <LoadingState label={strings.common.loading} />;
+  }
+
+  if (isError) {
+    return (
+      <ErrorState
+        title={strings.error.generic}
+        action={
+          <Button variant="outline" onClick={() => void refetch()}>
+            {strings.error.retry}
+          </Button>
+        }
+      />
+    );
   }
 
   if (favorites.length === 0) {

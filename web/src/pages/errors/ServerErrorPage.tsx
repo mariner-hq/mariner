@@ -1,5 +1,5 @@
 import { TriangleAlert } from "lucide-react";
-import { BackHomeLink, ErrorBrand, ErrorLayout } from "@/components/errors/error-layout";
+import { BackHomeLink, ErrorBrand, ErrorLayout } from "@/components/errors/ErrorLayout";
 import { strings } from "@/lib/strings";
 
 /** 500 — server error (16); also the route errorComponent. */

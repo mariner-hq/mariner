@@ -1,18 +1,20 @@
 import { useCallback, useState } from "react";
 import { useNavigate, useSearch } from "@tanstack/react-router";
-import { DownloadDialog } from "@/components/downloads/download-dialog";
-import { Button } from "@/components/ui/button";
-import { LoadingState } from "@/components/ui/loading-state";
-import { ItemActionMenu } from "@/components/media/item-action-menu";
+import { DownloadDialog } from "@/components/downloads/DownloadDialog";
+import { Button } from "@/components/ui/Button";
+import { LoadingState } from "@/components/ui/LoadingState";
+import { ItemActionMenu } from "@/components/media/ItemActionMenu";
 import type { components } from "@/types/api";
 import { type SortMode } from "@/lib/constants";
 import { useDownloadOptions } from "@/hooks/use-downloads";
 import { useLibraryContent, useProgressMap } from "@/hooks/use-items";
 import { useLibraries } from "@/hooks/use-libraries";
+import { useStartScan } from "@/hooks/use-scan";
+import { isApiError } from "@/lib/api";
 import { strings } from "@/lib/strings";
-import { LibrarySwitcher } from "./components/library-switcher";
-import { LibraryToolbar } from "./components/library-toolbar";
-import { LibraryGrid } from "./components/library-grid";
+import { LibrarySwitcher } from "./components/LibrarySwitcher";
+import { LibraryToolbar } from "./components/LibraryToolbar";
+import { LibraryGrid } from "./components/LibraryGrid";
 
 type ItemResponse = components["schemas"]["ItemResponse"];
 
@@ -30,6 +32,8 @@ export function LibraryPage() {
     useLibraryContent(libraryId, sort);
   const { data: progressMap } = useProgressMap();
   const { data: downloadOptions } = useDownloadOptions();
+  const startScan = useStartScan();
+  const [scanError, setScanError] = useState<string | null>(null);
 
   const isShows = contentView === "shows";
 
@@ -42,7 +46,14 @@ export function LibraryPage() {
   }
 
   function goToItem(id: string) {
-    void navigate({ to: "/item/$id", params: { id } });
+    void navigate({ to: isShows ? "/show/$id" : "/item/$id", params: { id } });
+  }
+
+  function runScan() {
+    setScanError(null);
+    startScan.mutate(libraryId, {
+      onError: (error) => setScanError(isApiError(error) ? error.message : strings.common.unknownError),
+    });
   }
 
   if (!current || (isLoading && entries.length === 0)) {
@@ -72,12 +83,23 @@ export function LibraryPage() {
         </div>
       )}
 
+      {scanError && (
+        <div className="rounded-md border border-error/40 bg-error/10 p-4 text-center">
+          <p className="text-sm text-error">{scanError}</p>
+        </div>
+      )}
+
       {!isError && (
         <LibraryGrid
           entries={entries}
           progressMap={progressMap}
           view={view}
           onSelect={goToItem}
+          emptyAction={
+            <Button variant="accent" disabled={startScan.isPending} onClick={runScan}>
+              {strings.library.emptyAction}
+            </Button>
+          }
           onPlay={
             isShows
               ? undefined

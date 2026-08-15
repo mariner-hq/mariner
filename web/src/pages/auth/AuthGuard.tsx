@@ -1,6 +1,6 @@
 import { Outlet, useLocation, useNavigate } from "@tanstack/react-router";
 import { useEffect } from "react";
-import { LoadingState } from "@/components/ui/loading-state";
+import { LoadingState } from "@/components/ui/LoadingState";
 import { useCurrentUser } from "@/hooks/use-auth";
 import { strings } from "@/lib/strings";
 

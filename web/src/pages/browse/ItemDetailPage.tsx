@@ -1,41 +1,76 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "@tanstack/react-router";
-import { Heart, Play } from "lucide-react";
-import { Avatar } from "@/components/ui/avatar";
-import { ArtImage } from "@/components/ui/art-image";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { EmptyState } from "@/components/ui/empty-state";
-import { mockBackdrop } from "@/lib/art";
-import { useItem, useProgressMap } from "@/hooks/use-items";
-import { cn } from "@/lib/utils";
+import { ArrowLeft, Play } from "lucide-react";
+import { Avatar } from "@/components/ui/Avatar";
+import { Badge } from "@/components/ui/Badge";
+import { Button } from "@/components/ui/Button";
+import { EmptyState } from "@/components/ui/EmptyState";
+import { usePosterPin } from "@/components/media/PosterHoverProvider";
+import { useItem, useProgressMap, useRelatedItems, useRelatedShows, useSeason, useTechnicalInfo } from "@/hooks/use-items";
+import { DetailHero } from "./components/DetailHero";
+import { DetailHeroSkeleton } from "./components/DetailHeroSkeleton";
+import { ItemDetailSidebar } from "./components/ItemDetailSidebar";
+import { CAST_COLLAPSED, CREW_COLLAPSED, ExpandToggle, FavoriteButton, PersonLink } from "./components/ItemDetailShared";
+import { RelatedItems } from "./components/RelatedItems";
+import { extractYear, titleCase } from "@/lib/format";
 import { strings } from "@/lib/strings";
 import type { components } from "@/types/api";
 
-type ItemResponse = components["schemas"]["ItemResponse"];
+type CastSummary = components["schemas"]["CastSummary"];
+type CrewSummary = components["schemas"]["CrewSummary"];
 
-/** Favorite toggle. Keyed by item id at the call site so the local state
- *  resets when navigation reuses this route for a different item. */
-function FavoriteButton({ item }: { item: ItemResponse }) {
-  const [favorited, setFavorited] = useState(item.favorited);
+function CreditRow({ person, role }: { person: CastSummary | CrewSummary; role: string | null | undefined }) {
   return (
-    <Button
-      variant="outline"
-      className="gap-2"
-      onClick={() => setFavorited((value) => !value)}
-      aria-pressed={favorited}
-    >
-      <Heart className={cn("h-4 w-4", favorited && "fill-current text-accent-sea-glass")} aria-hidden="true" />
-      {favorited ? strings.detail.unfavorite : strings.detail.favorite}
-    </Button>
+    <li>
+      <PersonLink person={person} className="group flex w-full items-center gap-4">
+        <Avatar
+          name={person.name}
+          src={person.headshot_url}
+          size="xl"
+          className="transition-transform duration-200 group-hover:scale-105"
+        />
+        <div className="min-w-0">
+          <p className="truncate text-body-lg font-medium text-on-surface transition-colors group-hover:text-accent-sea-glass">
+            {person.name}
+          </p>
+          {role && (
+            <p className="truncate text-body-md text-on-surface-variant transition-colors group-hover:text-accent-sea-glass">
+              {role}
+            </p>
+          )}
+        </div>
+      </PersonLink>
+    </li>
   );
 }
 
 export function ItemDetailPage() {
   const { id } = useParams({ from: "/auth-guard/shell/item/$id" });
   const navigate = useNavigate();
-  const { data: item } = useItem(id);
+  const { data: item, isLoading } = useItem(id);
   const { data: progressMap } = useProgressMap();
+  const { data: technical } = useTechnicalInfo(id);
+  const { related: relatedItems } = useRelatedItems(item);
+  // Episodes recommend shows; the containing show is excluded by resolving it
+  // through the season (the item itself only knows its season_id).
+  const { data: seasonData } = useSeason(item?.season_id ?? "");
+  const { related: relatedShows } = useRelatedShows(
+    item?.season_id ? item.library_id : "",
+    seasonData?.show.id ?? "",
+  );
+  const [castExpanded, setCastExpanded] = useState(false);
+  const [crewExpanded, setCrewExpanded] = useState(false);
+  const pinPoster = usePosterPin();
+
+  // The item's own art is always the ambient backdrop here — card hovers in
+  // the related row must not repaint it.
+  useEffect(() => {
+    pinPoster(item?.poster_url ?? null);
+  }, [pinPoster, item?.poster_url]);
+
+  if (isLoading) {
+    return <DetailHeroSkeleton chips actions={2} body />;
+  }
 
   if (!item) {
     return (
@@ -43,55 +78,75 @@ export function ItemDetailPage() {
     );
   }
 
+  // The file is the source of truth for runtime: probe duration when the item
+  // has been probed, falling back to nothing (not the metadata value).
+  const runtimeMinutes =
+    technical?.summary?.duration_seconds != null ? Math.round(technical.summary.duration_seconds / 60) : null;
+  const effectiveYear = item.year ?? extractYear(item.release_date);
   const progress = progressMap[item.id];
-  const metaLine = [
-    strings.detail.yearAndRating(item.year, item.content_rating),
-    item.runtime ? strings.detail.runtime(item.runtime) : null,
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  const visibleCast = castExpanded ? item.cast : item.cast.slice(0, CAST_COLLAPSED);
+  const visibleCrew = crewExpanded ? item.crew : item.crew.slice(0, CREW_COLLAPSED);
+  const isEpisode = item.season_id != null;
+  const related = isEpisode ? relatedShows : relatedItems;
+  const seasonId = item.season_id;
+  const backLink =
+    seasonId && seasonData ? (
+      <button
+        type="button"
+        aria-label={strings.detail.backToSeason(seasonData.season.season_number)}
+        onClick={() => void navigate({ to: "/season/$id", params: { id: seasonId } })}
+        className="inline-flex items-center gap-1.5 text-label-md text-on-surface-variant transition-colors hover:text-accent-sea-glass"
+      >
+        <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+        {strings.detail.backToSeason(seasonData.season.season_number)}
+      </button>
+    ) : null;
 
   return (
     <div className="pb-8">
-      {/* Hero backdrop */}
-      <div className="relative -mx-gutter-mobile h-72 overflow-hidden md:-mx-gutter-desktop md:h-96">
-        <ArtImage src={mockBackdrop(item.id)} alt="" loading="eager" className="h-full w-full object-cover" />
-        <div className="absolute inset-0 bg-gradient-to-t from-background via-background/40 to-transparent" />
-      </div>
-
-      {/* Poster + identity */}
-      <div className="relative z-10 -mt-24 flex flex-col gap-6 md:-mt-28 md:flex-row md:items-end">
-        <ArtImage
-          src={item.poster_url}
-          alt={item.title ?? item.id}
-          loading="eager"
-          className="h-56 w-40 shrink-0 self-start rounded-xl border border-outline-variant/40 bg-surface-container object-cover shadow-2xl md:h-64 md:w-44"
-        />
-        <div className="min-w-0 flex-1">
-          <h1 className="text-display-hero font-display-hero tracking-tight text-on-surface">
-            {item.title}
-          </h1>
-          <p className="mt-2 text-numeral-data text-on-surface-variant">{metaLine}</p>
-          {item.genres.length > 0 && (
-            <div className="mt-3 flex flex-wrap gap-2">
-              {item.genres.map((genre) => (
-                <Badge key={genre.id} variant="muted">
-                  {genre.name}
+      <DetailHero
+        posterUrl={item.poster_url}
+        title={item.title ?? item.id}
+        meta={[
+          strings.detail.yearAndRating(effectiveYear, item.content_rating),
+          runtimeMinutes ? strings.detail.runtime(runtimeMinutes) : null,
+        ]
+          .filter(Boolean)
+          .join(" · ")}
+        badge={item.has_overrides ? <Badge variant="outline">{strings.detail.customized}</Badge> : undefined}
+        chips={
+          item.genres.length > 0 ? (
+            item.genres.map((genre) => (
+              <button
+                key={genre.id}
+                type="button"
+                aria-label={strings.detail.openGenre(genre.name)}
+                onClick={() => void navigate({ to: "/genre/$id", params: { id: genre.id } })}
+                className="transition-opacity hover:opacity-80"
+              >
+                <Badge variant="muted" className="pointer-events-none">
+                  {titleCase(genre.name)}
                 </Badge>
-              ))}
-            </div>
-          )}
-          <div className="mt-5 flex flex-wrap items-center gap-3">
-            <Button variant="accent" className="gap-2" onClick={() => void navigate({ to: "/player/$id", params: { id } })}>
+              </button>
+            ))
+          ) : undefined
+        }
+        actions={
+          <>
+            <Button
+              variant="accent"
+              className="gap-2"
+              onClick={() => void navigate({ to: "/player/$id", params: { id: item.id } })}
+            >
               <Play className="h-4 w-4 fill-current" aria-hidden="true" />
               {typeof progress === "number" && progress > 0 ? strings.detail.resume : strings.detail.play}
             </Button>
-            <FavoriteButton key={item.id} item={item} />
-          </div>
-        </div>
-      </div>
+            <FavoriteButton item={item} />
+          </>
+        }
+        backLink={backLink}
+      />
 
-      {/* Details */}
       <div className="mt-10 grid gap-10 md:grid-cols-3">
         <div className="space-y-8 md:col-span-2">
           {item.overview && (
@@ -105,49 +160,47 @@ export function ItemDetailPage() {
           {item.cast.length > 0 && (
             <section>
               <h2 className="text-headline-md font-headline-md text-on-surface">{strings.detail.cast}</h2>
-              <ul className="mt-4 grid grid-cols-2 gap-4 sm:grid-cols-3">
-                {item.cast.map((person) => (
-                  <li key={person.id} className="flex items-center gap-3">
-                    <Avatar name={person.name} src={person.headshot_url} size="lg" />
-                    <div className="min-w-0">
-                      <p className="truncate text-body-md font-medium text-on-surface">{person.name}</p>
-                      {person.character_name && (
-                        <p className="truncate text-label-md text-on-surface-variant">{person.character_name}</p>
-                      )}
-                    </div>
-                  </li>
+              <ul className="mt-4 grid grid-cols-2 gap-x-4 gap-y-5 sm:grid-cols-3">
+                {visibleCast.map((person) => (
+                  <CreditRow key={person.id} person={person} role={person.character_name} />
                 ))}
               </ul>
+              <ExpandToggle
+                expanded={castExpanded}
+                count={item.cast.length}
+                limit={CAST_COLLAPSED}
+                onToggle={() => setCastExpanded((value) => !value)}
+              />
             </section>
           )}
           {item.crew.length > 0 && (
             <section>
               <h2 className="text-headline-md font-headline-md text-on-surface">{strings.detail.crew}</h2>
-              <ul className="mt-3 space-y-1.5">
-                {item.crew.map((person) => (
-                  <li key={person.id} className="text-body-md text-on-surface-variant">
-                    <span className="text-on-surface">{person.name}</span> — {person.job}
-                  </li>
+              <ul className="mt-4 grid grid-cols-2 gap-x-4 gap-y-5 sm:grid-cols-3">
+                {visibleCrew.map((person) => (
+                  <CreditRow key={person.id} person={person} role={person.job} />
                 ))}
               </ul>
+              <ExpandToggle
+                expanded={crewExpanded}
+                count={item.crew.length}
+                limit={CREW_COLLAPSED}
+                onToggle={() => setCrewExpanded((value) => !value)}
+              />
             </section>
           )}
         </div>
 
-        <aside className="space-y-4">
-          {[
-            { label: strings.detail.year, value: item.year ? String(item.year) : null },
-            { label: strings.detail.runtimeLabel, value: item.runtime ? strings.detail.runtime(item.runtime) : null },
-          ]
-            .filter((entry) => entry.value)
-            .map((entry) => (
-              <div key={entry.label} className="flex items-center justify-between border-b border-outline-variant/20 pb-3">
-                <span className="text-label-md uppercase tracking-wider text-on-surface-variant">{entry.label}</span>
-                <span className="text-body-md text-on-surface">{entry.value}</span>
-              </div>
-            ))}
-        </aside>
+        <ItemDetailSidebar item={item} technical={technical?.summary ?? null} year={effectiveYear} runtimeMinutes={runtimeMinutes} />
       </div>
+
+      <RelatedItems
+        title={strings.detail.related}
+        items={related}
+        onSelect={(relatedId) =>
+          void navigate({ to: isEpisode ? "/show/$id" : "/item/$id", params: { id: relatedId } })
+        }
+      />
     </div>
   );
 }

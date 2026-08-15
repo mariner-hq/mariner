@@ -3,6 +3,10 @@ import { FavoritesPage } from "@/pages/browse/FavoritesPage";
 import { ItemDetailPage } from "@/pages/browse/ItemDetailPage";
 import { LibraryPage } from "@/pages/browse/LibraryPage";
 import { SearchPage } from "@/pages/browse/SearchPage";
+import { ShowDetailPage } from "@/pages/browse/ShowDetailPage";
+import { SeasonPage } from "@/pages/browse/SeasonPage";
+import { PersonPage } from "@/pages/browse/PersonPage";
+import { GenrePage } from "@/pages/browse/GenrePage";
 import { HomePage } from "@/pages/shell/HomePage";
 import { shellRoute } from "./layout.routes";
 import { isMediaFilter, type MediaFilter, type SortMode } from "@/lib/constants";
@@ -32,6 +36,30 @@ export const itemRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: "/item/$id",
   component: ItemDetailPage,
+});
+
+export const showRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: "/show/$id",
+  component: ShowDetailPage,
+});
+
+export const seasonRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: "/season/$id",
+  component: SeasonPage,
+});
+
+export const personRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: "/person/$id",
+  component: PersonPage,
+});
+
+export const genreRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: "/genre/$id",
+  component: GenrePage,
 });
 
 export const searchRoute = createRoute({

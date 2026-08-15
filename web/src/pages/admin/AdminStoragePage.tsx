@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
 import { ArrowLeft, Check, FolderSync, HardDrive, HeartPulse, Loader2 } from "lucide-react";
-import { AdminPageLayout } from "@/components/admin/admin-page-layout";
+import { AdminPageLayout } from "@/components/admin/AdminPageLayout";
 import { FIELD_INPUT_CLASSES as adminInputClasses } from "@/lib/constants";
-import { Button } from "@/components/ui/button";
-import { Progress } from "@/components/ui/progress";
+import { Button } from "@/components/ui/Button";
+import { Progress } from "@/components/ui/Progress";
 import { formatBytes, formatRelativeTime } from "@/lib/format";
 import { useAdminLibraries, useStorageHealth } from "@/hooks/use-admin-libraries";
 import { strings } from "@/lib/strings";

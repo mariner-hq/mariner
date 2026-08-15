@@ -1,9 +1,9 @@
 import { useState } from "react";
 import { Check, CircleCheck, HeartPulse, TriangleAlert } from "lucide-react";
-import { AdminPageLayout } from "@/components/admin/admin-page-layout";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { EmptyState } from "@/components/ui/empty-state";
+import { AdminPageLayout } from "@/components/admin/AdminPageLayout";
+import { Badge } from "@/components/ui/Badge";
+import { Button } from "@/components/ui/Button";
+import { EmptyState } from "@/components/ui/EmptyState";
 import { useHealthReport } from "@/hooks/use-admin-settings";
 import type { HealthIssue } from "@/hooks/use-admin-settings";
 import { strings } from "@/lib/strings";

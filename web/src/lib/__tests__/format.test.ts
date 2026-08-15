@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { formatRelativeTime, formatRemaining, formatTime } from "@/lib/format";
+import {
+  extractYear,
+  fileExtension,
+  formatCodec,
+  formatProvider,
+  formatRelativeTime,
+  formatRemaining,
+  formatTime,
+  titleCase,
+} from "@/lib/format";
 
 describe("formatRemaining", () => {
   it("formats minutes left", () => {
@@ -27,6 +36,74 @@ describe("formatTime", () => {
 
   it("never goes negative", () => {
     expect(formatTime(-5)).toBe("00:00");
+  });
+});
+
+describe("extractYear", () => {
+  it("extracts the year from a full release date", () => {
+    expect(extractYear("2015-06-01")).toBe(2015);
+    expect(extractYear("1999-12-31")).toBe(1999);
+  });
+
+  it("returns null for empty or unparsable values", () => {
+    expect(extractYear(null)).toBeNull();
+    expect(extractYear("")).toBeNull();
+    expect(extractYear("not-a-date")).toBeNull();
+  });
+});
+
+describe("formatCodec", () => {
+  it("maps known codecs to human-readable labels", () => {
+    expect(formatCodec("h264")).toBe("H.264");
+    expect(formatCodec("hevc")).toBe("H.265");
+    expect(formatCodec("aac")).toBe("AAC");
+  });
+
+  it("uppercases unknown codecs", () => {
+    expect(formatCodec("vp8")).toBe("VP8");
+    expect(formatCodec(null)).toBeNull();
+  });
+});
+
+describe("formatProvider", () => {
+  it("maps provider keys to brand labels", () => {
+    expect(formatProvider("tmdb")).toBe("TMDb");
+    expect(formatProvider("itunes")).toBe("iTunes");
+    expect(formatProvider("musicbrainz")).toBe("MusicBrainz");
+  });
+
+  it("falls back to title-casing unknown providers", () => {
+    expect(formatProvider("custom source")).toBe("Custom Source");
+    expect(formatProvider(null)).toBeNull();
+  });
+});
+
+describe("fileExtension", () => {
+  it("extracts the uppercased extension from a media path", () => {
+    expect(fileExtension("/media/movies/foo.mkv")).toBe("MKV");
+    expect(fileExtension("movie.mp4")).toBe("MP4");
+  });
+
+  it("returns null without a dotted extension", () => {
+    expect(fileExtension("/media/movies/noext")).toBeNull();
+    expect(fileExtension(null)).toBeNull();
+  });
+});
+
+describe("titleCase", () => {
+  it("capitalizes each word of a lowercase string", () => {
+    expect(titleCase("action")).toBe("Action");
+    expect(titleCase("science fiction")).toBe("Science Fiction");
+    expect(titleCase("documentary")).toBe("Documentary");
+  });
+
+  it("keeps the TV acronym uppercase", () => {
+    expect(titleCase("tv movie")).toBe("TV Movie");
+  });
+
+  it("handles empty and whitespace-only input", () => {
+    expect(titleCase("")).toBe("");
+    expect(titleCase("   ")).toBe("");
   });
 });
 

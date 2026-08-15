@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import { CheckCircle2, Pause, Play, Trash2 } from "lucide-react";
-import { Progress } from "@/components/ui/progress";
-import { Badge } from "@/components/ui/badge";
-import { EmptyState } from "@/components/ui/empty-state";
+import { Progress } from "@/components/ui/Progress";
+import { Badge } from "@/components/ui/Badge";
+import { EmptyState } from "@/components/ui/EmptyState";
 import { useDownloads } from "@/hooks/use-downloads";
 import type { MockDownload } from "@/hooks/use-downloads";
 import { formatBytes, formatDate } from "@/lib/format";

@@ -1,10 +1,10 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { KeyRound, LogIn, User } from "lucide-react";
-import { AuthCard, AuthField, AuthLayout } from "@/components/auth/auth-layout";
-import { Banner } from "@/components/ui/banner";
-import { Button } from "@/components/ui/button";
-import { MarinerLogo } from "@/components/mariner-logo/logo";
+import { AuthCard, AuthField, AuthLayout } from "@/components/auth/AuthLayout";
+import { Banner } from "@/components/ui/Banner";
+import { Button } from "@/components/ui/Button";
+import { MarinerLogo } from "@/components/mariner-logo/MarinerLogo";
 import { useCurrentUser, useLogin, useRegistrationOpen } from "@/hooks/use-auth";
 import { isApiError, isSafeRedirectPath } from "@/lib/api";
 import { strings } from "@/lib/strings";

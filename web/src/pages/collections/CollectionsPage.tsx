@@ -1,7 +1,7 @@
 import { useNavigate } from "@tanstack/react-router";
 import { Plus } from "lucide-react";
-import { CollectionCard } from "@/components/collections/collection-card";
-import { EmptyState } from "@/components/ui/empty-state";
+import { CollectionCard } from "@/components/collections/CollectionCard";
+import { EmptyState } from "@/components/ui/EmptyState";
 import { useCollections } from "@/hooks/use-collections";
 import { strings } from "@/lib/strings";
 

@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import { Check, Loader2, RefreshCw, Server } from "lucide-react";
-import { AdminNav } from "@/components/admin/admin-nav";
+import { AdminNav } from "@/components/admin/AdminNav";
 import { FIELD_INPUT_CLASSES as adminInputClasses } from "@/lib/constants";
-import { Button } from "@/components/ui/button";
+import { Button } from "@/components/ui/Button";
 import { cn } from "@/lib/utils";
 import { strings } from "@/lib/strings";
 
