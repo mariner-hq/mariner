@@ -5,7 +5,9 @@ use super::model::{
 };
 use crate::domain::{AlbumId, ArtistId, ItemId, LibraryId, SeasonId, ShowId};
 use crate::models::error::ModelError;
-use crate::models::media_metadata::{push_content_rating_filter, push_content_rating_join};
+use crate::models::media_metadata::{
+    push_content_rating_filter, push_content_rating_filter_on, push_content_rating_join,
+};
 use crate::parental::ContentRestriction;
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand, WritePriority};
 use sqlx::{QueryBuilder, Sqlite, SqlitePool};
@@ -339,12 +341,18 @@ pub async fn counts_by_library_ids(
     Ok(rows.into_iter().collect())
 }
 
-/// Search media items by title substring, optionally filtered by library type.
+/// Search non-episode media items by title or person-name substring,
+/// optionally filtered by library type.
 ///
-/// Joins through `media_metadata` and `libraries` to match against the
-/// effective metadata title (not the raw filename). Uses simple
+/// Matches the effective metadata title (not the raw filename) **or** any
+/// cast/crew member whose name contains the query. Episodes are excluded —
+/// TV search results surface as shows (see [`search_matches`]). Uses simple
 /// `LIKE '%query%'` matching — not FTS5 (deferred to a future task).
 /// `restriction` optionally filters by content rating.
+///
+/// Items-only legacy path: production search runs the union in
+/// [`search_matches`] (items + shows); this fn is kept as the items-branch
+/// spec mirror, covered by its unit tests only.
 pub async fn search_by_title(
     pool: &SqlitePool,
     params: &SearchByTitle<'_>,
@@ -358,10 +366,22 @@ pub async fn search_by_title(
              FROM media_items mi \
              JOIN media_metadata mm ON mm.media_item_id = mi.id \
              JOIN libraries l ON l.id = mi.library_id \
-             WHERE mm.title LIKE '%' || ",
+             WHERE mi.season_id IS NULL AND (mm.title LIKE '%' || ",
     );
     builder.push_bind(params.query);
-    builder.push(" || '%' AND (");
+    builder.push(
+        " || '%' OR EXISTS (SELECT 1 FROM media_item_cast mic \
+              JOIN people p ON p.id = mic.person_id \
+              WHERE mic.media_item_id = mi.id AND p.name LIKE '%' || ",
+    );
+    builder.push_bind(params.query);
+    builder.push(
+        " || '%') OR EXISTS (SELECT 1 FROM media_item_crew micr \
+              JOIN people p ON p.id = micr.person_id \
+              WHERE micr.media_item_id = mi.id AND p.name LIKE '%' || ",
+    );
+    builder.push_bind(params.query);
+    builder.push(" || '%')) AND (");
     builder.push_bind(params.media_type);
     builder.push(" IS NULL OR l.type = ");
     builder.push_bind(params.media_type);
@@ -379,7 +399,8 @@ pub async fn search_by_title(
         .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Count media items matching a title search, optionally filtered by library type.
+/// Count non-episode media items matching a title or person-name search,
+/// optionally filtered by library type.
 pub async fn count_search_by_title(
     pool: &SqlitePool,
     query: &str,
@@ -391,10 +412,22 @@ pub async fn count_search_by_title(
              FROM media_items mi \
              JOIN media_metadata mm ON mm.media_item_id = mi.id \
              JOIN libraries l ON l.id = mi.library_id \
-             WHERE mm.title LIKE '%' || ",
+             WHERE mi.season_id IS NULL AND (mm.title LIKE '%' || ",
     );
     builder.push_bind(query);
-    builder.push(" || '%' AND (");
+    builder.push(
+        " || '%' OR EXISTS (SELECT 1 FROM media_item_cast mic \
+              JOIN people p ON p.id = mic.person_id \
+              WHERE mic.media_item_id = mi.id AND p.name LIKE '%' || ",
+    );
+    builder.push_bind(query);
+    builder.push(
+        " || '%') OR EXISTS (SELECT 1 FROM media_item_crew micr \
+              JOIN people p ON p.id = micr.person_id \
+              WHERE micr.media_item_id = mi.id AND p.name LIKE '%' || ",
+    );
+    builder.push_bind(query);
+    builder.push(" || '%')) AND (");
     builder.push_bind(media_type);
     builder.push(" IS NULL OR l.type = ");
     builder.push_bind(media_type);
@@ -407,6 +440,108 @@ pub async fn count_search_by_title(
         .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
     Ok(row.0)
+}
+
+/// One unified search hit: which table the row came from and its id.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct SearchMatch {
+    pub result_kind: String,
+    pub result_id: String,
+}
+
+/// One page of search matches across non-episode media items and TV shows,
+/// ordered by title — the unified search results list.
+///
+/// Episodes are never returned directly: a TV hit surfaces as its show (the
+/// show matches when its own title, or any episode's title/cast/crew, matches
+/// the query). The `type` filter applies to each branch (`movie`/`music` →
+/// items, `tv` → shows, omitted → both). `restriction` filters each branch on
+/// its own rating column (`mm.content_rating` for items, `ts.content_rating`
+/// for shows).
+///
+/// The items branch's WHERE must stay identical to [`count_search_by_title`]
+/// and the shows branch's to `tv_show::count_search_shows` — the totals they
+/// return drive this list's pagination.
+pub async fn search_matches(
+    pool: &SqlitePool,
+    query: &str,
+    media_type: Option<&str>,
+    restriction: Option<&ContentRestriction>,
+    offset: i64,
+    limit: i64,
+) -> Result<Vec<SearchMatch>, ModelError> {
+    let mut builder = QueryBuilder::<Sqlite>::new(
+        "SELECT 'item' AS result_kind, mi.id AS result_id, mm.title AS sort_title \
+         FROM media_items mi \
+         JOIN media_metadata mm ON mm.media_item_id = mi.id \
+         JOIN libraries l ON l.id = mi.library_id \
+         WHERE mi.season_id IS NULL AND (mm.title LIKE '%' || ",
+    );
+    builder.push_bind(query);
+    builder.push(
+        " || '%' OR EXISTS (SELECT 1 FROM media_item_cast mic \
+              JOIN people p ON p.id = mic.person_id \
+              WHERE mic.media_item_id = mi.id AND p.name LIKE '%' || ",
+    );
+    builder.push_bind(query);
+    builder.push(
+        " || '%') OR EXISTS (SELECT 1 FROM media_item_crew micr \
+              JOIN people p ON p.id = micr.person_id \
+              WHERE micr.media_item_id = mi.id AND p.name LIKE '%' || ",
+    );
+    builder.push_bind(query);
+    builder.push(" || '%')) AND (");
+    builder.push_bind(media_type);
+    builder.push(" IS NULL OR l.type = ");
+    builder.push_bind(media_type);
+    builder.push(")");
+    push_content_rating_filter(&mut builder, restriction);
+    builder.push(
+        " UNION ALL \
+         SELECT 'show' AS result_kind, ts.id AS result_id, ts.title AS sort_title \
+         FROM tv_shows ts \
+         WHERE (ts.title LIKE '%' || ",
+    );
+    builder.push_bind(query);
+    builder.push(
+        " || '%' OR EXISTS (SELECT 1 FROM tv_seasons tvs \
+              JOIN media_items mi ON mi.season_id = tvs.id \
+              JOIN media_metadata mm ON mm.media_item_id = mi.id \
+              WHERE tvs.show_id = ts.id AND mm.title LIKE '%' || ",
+    );
+    builder.push_bind(query);
+    builder.push(
+        " || '%') OR EXISTS (SELECT 1 FROM tv_seasons tvs \
+              JOIN media_items mi ON mi.season_id = tvs.id \
+              JOIN media_item_cast mic ON mic.media_item_id = mi.id \
+              JOIN people p ON p.id = mic.person_id \
+              WHERE tvs.show_id = ts.id AND p.name LIKE '%' || ",
+    );
+    builder.push_bind(query);
+    builder.push(
+        " || '%') OR EXISTS (SELECT 1 FROM tv_seasons tvs \
+              JOIN media_items mi ON mi.season_id = tvs.id \
+              JOIN media_item_crew micr ON micr.media_item_id = mi.id \
+              JOIN people p ON p.id = micr.person_id \
+              WHERE tvs.show_id = ts.id AND p.name LIKE '%' || ",
+    );
+    builder.push_bind(query);
+    builder.push(" || '%')) AND (");
+    builder.push_bind(media_type);
+    builder.push(" IS NULL OR ");
+    builder.push_bind(media_type);
+    builder.push(" = 'tv')");
+    push_content_rating_filter_on(&mut builder, restriction, "ts.content_rating");
+    builder.push(" ORDER BY sort_title, result_kind, result_id LIMIT ");
+    builder.push_bind(limit);
+    builder.push(" OFFSET ");
+    builder.push_bind(offset);
+
+    builder
+        .build_query_as::<SearchMatch>()
+        .fetch_all(pool)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
 /// Find items in a library that need enrichment (no metadata, or metadata

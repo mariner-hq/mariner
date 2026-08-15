@@ -42,7 +42,7 @@ export function HomePage() {
     refetch: refetchAdditions,
   } = useLatestAdditions();
   const { data: presence = [] } = usePresence();
-  const { data: progress = {} } = useProgressMap();
+  const progress = useProgressMap();
   const {
     data: libraries = [],
     isLoading: librariesLoading,

@@ -62,7 +62,7 @@ pub use probe::{
     ProbeBatchReport, ProbeFailure, ProbeInput, ProbeOutcome, ProbeService, ProbeTask,
     ProbeWorkerPool,
 };
-pub use search::SearchService;
+pub use search::{SearchResult, SearchService};
 pub use share::ShareService;
 pub use show::{ShowDetail, ShowService, ShowWithCount};
 pub use smart_playlist::SmartPlaylistService;

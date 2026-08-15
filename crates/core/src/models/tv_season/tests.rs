@@ -14,7 +14,7 @@ fn now() -> i64 {
 
 async fn seed_show(handle: &WriteActorHandle, _pool: &SqlitePool) -> ShowId {
     let lib = test_support::seed_library(handle, "TV Shows", LibraryType::Tv, "").await;
-    test_support::seed_tv_show(handle, &lib.id, "Example Title")
+    test_support::seed_tv_show(handle, &lib.id, "Example Title", None)
         .await
         .id
 }

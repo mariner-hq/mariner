@@ -102,6 +102,18 @@ const PROVIDER_LABELS: Record<string, string> = {
   tvdb: "TVDB",
   musicbrainz: "MusicBrainz",
 };
+/** Capitalise a person's name without mangling acronyms or mixed case — only
+ *  all-lowercase words get a leading capital, so "ahmed hassan" → "Ahmed
+ *  Hassan" while "RZA" and "DiCaprio" stay as stored (the naive titleCase
+ *  was dropped in M2 for exactly this reason). */
+export function capitalizeName(value: string): string {
+  return value
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((word) => (word === word.toLowerCase() ? word.charAt(0).toUpperCase() + word.slice(1) : word))
+    .join(" ");
+}
+
 export function formatProvider(provider: string | null | undefined): string | null {
   if (!provider) return null;
   return PROVIDER_LABELS[provider.toLowerCase()] ?? titleCase(provider);

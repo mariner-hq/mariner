@@ -30,7 +30,7 @@ export function LibraryPage() {
   const libraryId = current?.id ?? "";
   const { entries, total, hasMore, loadMore, isLoading, isError, refetch, view: contentView } =
     useLibraryContent(libraryId, sort);
-  const { data: progressMap } = useProgressMap();
+  const progressMap = useProgressMap();
   const { data: downloadOptions } = useDownloadOptions();
   const startScan = useStartScan();
   const [scanError, setScanError] = useState<string | null>(null);

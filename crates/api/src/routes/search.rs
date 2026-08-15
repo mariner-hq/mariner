@@ -6,7 +6,7 @@
 
 use crate::error::ApiError;
 use crate::middleware::AuthUser;
-use crate::routes::dto::PaginatedItemsResponse;
+use crate::routes::dto::SearchResponse;
 use crate::routes::pagination::{clamp_pagination, PaginationParams};
 use axum::extract::{Query, State};
 use axum::routing::get;
@@ -38,24 +38,26 @@ pub struct SearchParams {
     pub limit: Option<i64>,
 }
 
-/// Search media items by title substring.
+/// Search media items by title or person-name substring.
 ///
 /// Searches across all libraries, matching against effective metadata titles
-/// (not raw filenames). Optionally filtered by media type.
+/// (not raw filenames) or any cast/crew member whose name contains the query.
+/// Optionally filtered by media type.
 ///
-/// Returns paginated results ordered by title. An empty search query returns
-/// an empty result list — it is not an error.
+/// Returns paginated items ordered by title, plus a capped list of people
+/// whose names match (never character/role names). An empty search query
+/// returns an empty result — it is not an error.
 #[utoipa::path(
     get,
     path = "/api/v1/search",
     params(
-        ("q" = String, Query, description = "Search query — substring match against effective metadata title"),
+        ("q" = String, Query, description = "Search query — substring match against effective metadata title or cast/crew name"),
         ("type" = Option<String>, Query, description = "Optional media type filter (e.g. 'movie', 'tv', 'music')"),
         ("offset" = Option<i64>, Query, description = "Number of items to skip (default: 0)"),
         ("limit" = Option<i64>, Query, description = "Maximum items to return (default: 20, max: 100)"),
     ),
     responses(
-        (status = 200, description = "Paginated search results with effective metadata", body = PaginatedItemsResponse),
+        (status = 200, description = "Paginated search results with effective metadata, plus name-matched people", body = SearchResponse),
         (status = 500, description = "Internal server error", body = ErrorBody),
     ),
     tag = "search"
@@ -64,7 +66,7 @@ pub async fn global_search(
     State(service): State<SearchService>,
     auth: AuthUser,
     Query(params): Query<SearchParams>,
-) -> Result<Json<PaginatedItemsResponse>, ApiError> {
+) -> Result<Json<SearchResponse>, ApiError> {
     let (offset, limit) = clamp_pagination(PaginationParams {
         offset: params.offset,
         limit: params.limit,
@@ -86,7 +88,7 @@ pub async fn global_search(
             Some(auth.id()),
         )
         .await?;
-    Ok(Json(PaginatedItemsResponse::from_result(result)))
+    Ok(Json(SearchResponse::from_result(result)))
 }
 
 #[cfg(test)]
@@ -99,7 +101,10 @@ mod tests {
     use mariner_core::models::library::LibraryType;
     use mariner_core::models::media_item::{self, NewMediaItem};
     use mariner_core::models::media_metadata::NewMediaMetadata;
-    use mariner_core::test_support::{now_secs, test_db};
+    use mariner_core::models::person::{NewMediaItemCast, NewMediaItemCrew};
+    use mariner_core::test_support::{
+        credit_as_cast, credit_as_crew, now_secs, seed_person, test_db,
+    };
     use mariner_core::write_actor::WriteActorHandle;
     use sqlx::SqlitePool;
     use tower::util::ServiceExt;
@@ -737,5 +742,568 @@ mod tests {
         assert!(result["genres"].is_array());
         assert!(result["cast"].is_array());
         assert!(result["crew"].is_array());
+    }
+
+    #[tokio::test]
+    async fn search_returns_people_and_items_with_cast_matching_the_query() {
+        let db = test_db().await;
+
+        let lib = seed_movie_library(&db.handle).await;
+        // The title does NOT contain the query — the match must come from cast.
+        let item = seed_item_in_library(
+            &db.handle,
+            &db.pool,
+            lib.id,
+            "Example Title",
+            Some(2021),
+            "/movies/example_title.mkv",
+        )
+        .await;
+
+        let ahmed = seed_person(&db.handle, "Ahmed Hassan").await;
+        let t = now_secs();
+        credit_as_cast(
+            &db.handle,
+            &NewMediaItemCast {
+                media_item_id: item.id,
+                person_id: ahmed.id.clone(),
+                character_name: Some("Ali".to_owned()),
+                billing_order: Some(1),
+                created_at: t,
+            },
+        )
+        .await
+        .expect("credit ahmed");
+
+        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
+        let user = state
+            .user_service
+            .register_first_admin("admin", "password", None)
+            .await
+            .expect("register admin");
+        let token = state
+            .auth_service
+            .create_session(user.id)
+            .await
+            .expect("create session");
+        let app = router().with_state(state);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/search?q=ahmed")
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        assert_eq!(body["total"], 1, "item matched via cast name");
+        assert_eq!(body["items"][0]["title"], "Example Title");
+        let people = body["people"].as_array().unwrap();
+        assert_eq!(people.len(), 1);
+        assert_eq!(people[0]["name"], "Ahmed Hassan");
+        assert_eq!(people[0]["credit_count"], 1);
+    }
+
+    #[tokio::test]
+    async fn search_ignores_character_and_role_names() {
+        let db = test_db().await;
+
+        let lib = seed_movie_library(&db.handle).await;
+        let item = seed_item_in_library(
+            &db.handle,
+            &db.pool,
+            lib.id,
+            "Example Title",
+            Some(2022),
+            "/movies/example_title.mkv",
+        )
+        .await;
+
+        let t = now_secs();
+        // Character name matches the query — the person's name does not.
+        let actor = seed_person(&db.handle, "Bob Smith").await;
+        credit_as_cast(
+            &db.handle,
+            &NewMediaItemCast {
+                media_item_id: item.id.clone(),
+                person_id: actor.id,
+                character_name: Some("Ahmed".to_owned()),
+                billing_order: Some(1),
+                created_at: t,
+            },
+        )
+        .await
+        .expect("credit cast");
+
+        // Crew job matches the query — again, the person's name does not.
+        let director = seed_person(&db.handle, "Jane Doe").await;
+        credit_as_crew(
+            &db.handle,
+            &NewMediaItemCrew {
+                media_item_id: item.id,
+                person_id: director.id,
+                job: "Ahmed unit".to_owned(),
+                created_at: t,
+            },
+        )
+        .await
+        .expect("credit crew");
+
+        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
+        let user = state
+            .user_service
+            .register_first_admin("admin", "password", None)
+            .await
+            .expect("register admin");
+        let token = state
+            .auth_service
+            .create_session(user.id)
+            .await
+            .expect("create session");
+        let app = router().with_state(state);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/search?q=ahmed")
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        assert_eq!(body["total"], 0, "role/character names never match");
+        assert!(body["people"].as_array().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn search_caps_people_results_at_twenty() {
+        let db = test_db().await;
+
+        for i in 0..25 {
+            seed_person(&db.handle, &format!("Ahmed {}", i)).await;
+        }
+
+        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
+        let user = state
+            .user_service
+            .register_first_admin("admin", "password", None)
+            .await
+            .expect("register admin");
+        let token = state
+            .auth_service
+            .create_session(user.id)
+            .await
+            .expect("create session");
+        let app = router().with_state(state);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/search?q=ahmed")
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        assert_eq!(body["people"].as_array().unwrap().len(), 20);
+        assert_eq!(body["total"], 0);
+    }
+
+    #[tokio::test]
+    async fn search_collapses_episodes_into_their_show() {
+        let db = test_db().await;
+        let t = now_secs();
+
+        let tv_lib =
+            mariner_core::test_support::seed_library(&db.handle, "Search TV", LibraryType::Tv, "")
+                .await;
+        let show =
+            mariner_core::test_support::seed_tv_show(&db.handle, &tv_lib.id, "Example Title", None)
+                .await;
+        let season = mariner_core::test_support::seed_tv_season(&db.handle, &show.id, 1).await;
+
+        // Episode title does NOT contain the query — the match comes from cast.
+        let ep = media_item::insert(
+            &db.handle,
+            &NewMediaItem::builder()
+                .library_id(tv_lib.id)
+                .path("/tv/example_title/s01e01.mkv".to_owned())
+                .size(1_000)
+                .mtime(t)
+                .season_id(Some(season.id))
+                .episode_number(Some(1))
+                .album_id(None)
+                .track_number(None)
+                .created_at(t)
+                .updated_at(t)
+                .build()
+                .expect("valid episode"),
+        )
+        .await
+        .expect("seed episode");
+        mariner_core::test_support::insert_media_metadata(
+            &db.handle,
+            &NewMediaMetadata::builder()
+                .media_item_id(ep.id.clone())
+                .title("Pilot".to_owned())
+                .year(Some(2024))
+                .runtime(Some(45))
+                .overview(None)
+                .poster_url(None)
+                .provider_id(None)
+                .provider(None)
+                .release_date(None)
+                .vote_average(None)
+                .vote_count(None)
+                .created_at(t)
+                .updated_at(t)
+                .build()
+                .expect("valid metadata"),
+        )
+        .await
+        .expect("seed episode metadata");
+
+        let ahmed = seed_person(&db.handle, "Ahmed Hassan").await;
+        credit_as_cast(
+            &db.handle,
+            &NewMediaItemCast {
+                media_item_id: ep.id,
+                person_id: ahmed.id,
+                character_name: Some("Ali".to_owned()),
+                billing_order: Some(1),
+                created_at: t,
+            },
+        )
+        .await
+        .expect("credit ahmed");
+
+        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
+        let user = state
+            .user_service
+            .register_first_admin("admin", "password", None)
+            .await
+            .expect("register admin");
+        let token = state
+            .auth_service
+            .create_session(user.id)
+            .await
+            .expect("create session");
+        let app = router().with_state(state);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/search?q=ahmed")
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        assert_eq!(body["total"], 1, "the episode counts once, as its show");
+        let items = body["items"].as_array().unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0]["title"], "Example Title");
+        assert_eq!(items[0]["episode_count"], 1);
+        assert!(
+            items[0].get("season_id").is_none(),
+            "episodes must never surface as items"
+        );
+        assert_eq!(body["people"][0]["name"], "Ahmed Hassan");
+    }
+
+    #[tokio::test]
+    async fn search_type_tv_returns_shows_not_episodes_or_movies() {
+        let db = test_db().await;
+        let t = now_secs();
+
+        // A movie whose title matches the query — must NOT appear for type=tv.
+        let movie_lib = seed_movie_library(&db.handle).await;
+        seed_item_in_library(
+            &db.handle,
+            &db.pool,
+            movie_lib.id,
+            "Example Title",
+            Some(2020),
+            "/movies/odyssey.mkv",
+        )
+        .await;
+
+        let tv_lib =
+            mariner_core::test_support::seed_library(&db.handle, "Search TV", LibraryType::Tv, "")
+                .await;
+        let show = mariner_core::test_support::seed_tv_show(
+            &db.handle,
+            &tv_lib.id,
+            "Example Title",
+            None,
+        )
+        .await;
+        let season = mariner_core::test_support::seed_tv_season(&db.handle, &show.id, 1).await;
+        let ep = media_item::insert(
+            &db.handle,
+            &NewMediaItem::builder()
+                .library_id(tv_lib.id)
+                .path("/tv/series/s01e01.mkv".to_owned())
+                .size(1_000)
+                .mtime(t)
+                .season_id(Some(season.id))
+                .episode_number(Some(1))
+                .album_id(None)
+                .track_number(None)
+                .created_at(t)
+                .updated_at(t)
+                .build()
+                .expect("valid episode"),
+        )
+        .await
+        .expect("seed episode");
+        mariner_core::test_support::insert_media_metadata(
+            &db.handle,
+            &NewMediaMetadata::builder()
+                .media_item_id(ep.id)
+                .title("Pilot".to_owned())
+                .year(Some(2024))
+                .runtime(Some(45))
+                .overview(None)
+                .poster_url(None)
+                .provider_id(None)
+                .provider(None)
+                .release_date(None)
+                .vote_average(None)
+                .vote_count(None)
+                .created_at(t)
+                .updated_at(t)
+                .build()
+                .expect("valid metadata"),
+        )
+        .await
+        .expect("seed episode metadata");
+
+        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
+        let user = state
+            .user_service
+            .register_first_admin("admin", "password", None)
+            .await
+            .expect("register admin");
+        let token = state
+            .auth_service
+            .create_session(user.id)
+            .await
+            .expect("create session");
+        let app = router().with_state(state);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/search?q=ahmed&type=tv")
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        assert_eq!(body["total"], 1);
+        let items = body["items"].as_array().unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0]["title"], "Example Title");
+        assert_eq!(items[0]["episode_count"], 1);
+    }
+
+    #[tokio::test]
+    async fn search_paginates_combined_items_and_shows_in_title_order() {
+        let db = test_db().await;
+
+        // Two movies + two shows, all matching "the" — the union must slice
+        // the combined title-ordered list, not each kind separately.
+        let movie_lib = seed_movie_library(&db.handle).await;
+        seed_item_in_library(
+            &db.handle,
+            &db.pool,
+            movie_lib.id.clone(),
+            "The Delta Movie",
+            Some(2000),
+            "/movies/delta.mkv",
+        )
+        .await;
+        seed_item_in_library(
+            &db.handle,
+            &db.pool,
+            movie_lib.id,
+            "The Gamma Movie",
+            Some(2001),
+            "/movies/gamma.mkv",
+        )
+        .await;
+
+        let tv_lib =
+            mariner_core::test_support::seed_library(&db.handle, "Search TV", LibraryType::Tv, "")
+                .await;
+        mariner_core::test_support::seed_tv_show(&db.handle, &tv_lib.id, "The Alpha Show", None)
+            .await;
+        mariner_core::test_support::seed_tv_show(&db.handle, &tv_lib.id, "The Beta Show", None)
+            .await;
+
+        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
+        let user = state
+            .user_service
+            .register_first_admin("admin", "password", None)
+            .await
+            .expect("register admin");
+        let token = state
+            .auth_service
+            .create_session(user.id)
+            .await
+            .expect("create session");
+        let app = router().with_state(state);
+
+        // Page 1: both shows — their titles sort ahead of the movies'.
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/search?q=the&limit=2")
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        assert_eq!(body["total"], 4, "union total counts items + shows");
+        let items = body["items"].as_array().unwrap();
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0]["title"], "The Alpha Show");
+        assert_eq!(items[0]["episode_count"], 0);
+        assert_eq!(items[1]["title"], "The Beta Show");
+
+        // Page 2: the movies, in the same combined title order.
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/search?q=the&limit=2&offset=2")
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        assert_eq!(body["total"], 4);
+        let items = body["items"].as_array().unwrap();
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0]["title"], "The Delta Movie");
+        assert!(
+            items[0].get("episode_count").is_none(),
+            "movies carry no episode_count"
+        );
+        assert_eq!(items[1]["title"], "The Gamma Movie");
+    }
+
+    #[tokio::test]
+    async fn search_hides_restricted_shows_from_restricted_kids() {
+        let db = test_db().await;
+
+        let tv_lib =
+            mariner_core::test_support::seed_library(&db.handle, "Search TV", LibraryType::Tv, "")
+                .await;
+        mariner_core::test_support::seed_tv_show(
+            &db.handle,
+            &tv_lib.id,
+            "Ahmed's R-rated Show",
+            Some("R"),
+        )
+        .await;
+
+        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
+        let admin = state
+            .user_service
+            .register_first_admin("admin", "password", None)
+            .await
+            .expect("register admin");
+        let admin_token = state
+            .auth_service
+            .create_session(admin.id)
+            .await
+            .expect("admin session");
+
+        let kid = state
+            .user_service
+            .create_user("kid", "kidpass1", None, false)
+            .await
+            .expect("create kid");
+        state
+            .user_service
+            .update_user(kid.id.clone(), None, false, Some("PG-13"), None)
+            .await
+            .expect("set restriction");
+        let kid_token = state
+            .auth_service
+            .create_session(kid.id)
+            .await
+            .expect("kid session");
+
+        let app = router().with_state(state);
+
+        // The show title matches the query, but a PG-13 kid must not see an
+        // R-rated show — the shows branch carries the same restriction as
+        // the items branch, and the union total reflects it.
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/search?q=ahmed")
+                    .header("cookie", format!("mariner_session={kid_token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        assert_eq!(
+            body["total"], 0,
+            "restricted show must not count in the union total"
+        );
+        assert_eq!(body["items"].as_array().unwrap().len(), 0);
+
+        // Admins are never restricted — the same query surfaces the show.
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/search?q=ahmed")
+                    .header("cookie", format!("mariner_session={admin_token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        assert_eq!(body["total"], 1);
+        let items = body["items"].as_array().unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0]["title"], "Ahmed's R-rated Show");
     }
 }

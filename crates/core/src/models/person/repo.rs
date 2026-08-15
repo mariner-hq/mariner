@@ -30,6 +30,25 @@ pub async fn find_all(pool: &SqlitePool) -> Result<Vec<Person>, ModelError> {
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
+/// Find people whose name contains the query, ordered by name, capped — the
+/// search page's people section. SQLite LIKE is case-insensitive for ASCII.
+pub async fn search_by_name_like(
+    pool: &SqlitePool,
+    query: &str,
+    cap: i64,
+) -> Result<Vec<Person>, ModelError> {
+    sqlx::query_as::<_, Person>(
+        "SELECT id, name, provider_id, headshot_url, created_at, updated_at \
+             FROM people WHERE name LIKE '%' || ?1 || '%' \
+             ORDER BY name LIMIT ?2",
+    )
+    .bind(query)
+    .bind(cap)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
 /// Find a person by name (case-sensitive exact match).
 pub async fn find_by_name(pool: &SqlitePool, name: &str) -> Result<Option<Person>, ModelError> {
     sqlx::query_as::<_, Person>(

@@ -469,11 +469,14 @@ pub async fn seed_collection(
 
 /// Seed a TV show linked to a library with sensible defaults.
 ///
-/// `provider_id` and `provider` default to `None`.
+/// `provider_id` and `provider` default to `None`; `content_rating` is
+/// `None` unless given (used by parental-control tests to seed a restricted
+/// show).
 pub async fn seed_tv_show(
     handle: &crate::write_actor::WriteActorHandle,
     library_id: &LibraryId,
     title: &str,
+    content_rating: Option<&str>,
 ) -> TvShow {
     let now = now_secs();
     let id = ShowId::new();
@@ -503,7 +506,9 @@ pub async fn seed_tv_show(
                 SqlValue::null(),
                 SqlValue::null(),
                 SqlValue::null(),
-                SqlValue::null(),
+                content_rating
+                    .map(SqlValue::text)
+                    .unwrap_or(SqlValue::null()),
                 SqlValue::integer(now),
                 SqlValue::integer(now),
             ],
@@ -519,7 +524,7 @@ pub async fn seed_tv_show(
         poster_url: None,
         overview: None,
         year: None,
-        content_rating: None,
+        content_rating: content_rating.map(str::to_owned),
         created_at: now,
         updated_at: now,
     }

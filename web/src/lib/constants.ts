@@ -28,15 +28,17 @@ export function asLibraryType(value: string): LibraryType {
   return LIBRARY_TYPES.includes(value as LibraryType) ? (value as LibraryType) : "movie";
 }
 
-/** Media filter vocabulary (search etc.): "all" plus the media types. One
- *  definition so the URL validator, the hooks, and the page toolbar can never
- *  drift (mirrors the SORT_MODES pattern). */
-export type MediaFilter = "all" | MediaType;
+/** Media filter vocabulary (search tabs): "all", the media types, and the
+ *  people tab. One definition so the URL validator, the hooks, and the page
+ *  toolbar can never drift (mirrors the SORT_MODES pattern). The people tab
+ *  is a client-side view of the same request as "all" — it never reaches
+ *  the API as a `type` value. */
+export type MediaFilter = "all" | MediaType | "people";
 
 /** Narrow an unknown URL-search value to a media filter (ADR-057: search
  *  params are validated at the boundary, not trusted). */
 export function isMediaFilter(value: unknown): value is MediaFilter {
-  return value === "all" || MEDIA_TYPES.some((type) => type === value);
+  return value === "all" || value === "people" || MEDIA_TYPES.some((type) => type === value);
 }
 
 /** Library sort modes — the URL-validated vocabulary shared by the route's

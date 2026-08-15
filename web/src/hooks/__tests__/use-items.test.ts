@@ -1,9 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { act, renderHook } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createElement, type ReactNode } from "react";
 import { createClientMockShape, createClientMocks } from "@/test/mocks/client";
-import { makeLibrary, makeItem } from "@/test/factories";
+import { makeLibrary, makeItem, makePerson, makeShow } from "@/test/factories";
 import { renderHookWithProvider } from "@/test/render-page";
 import {
   useContinueWatching,
@@ -51,6 +51,7 @@ const showsListMock = mocks("shows.list.get");
 const technicalInfoMock = mocks("items.technical_info.get");
 const genreItemsMock = mocks("genres.items.get");
 const showsForLibraryMock = mocks("libraries.shows.get");
+const searchGetMock = mocks("search.list.get");
 
 type ItemResponse = components["schemas"]["ItemResponse"];
 
@@ -82,6 +83,7 @@ beforeEach(() => {
   technicalInfoMock.mockReset();
   genreItemsMock.mockReset();
   showsForLibraryMock.mockReset();
+  searchGetMock.mockReset();
 });
 
 describe("useItem (API-backed, M2)", () => {
@@ -337,16 +339,160 @@ describe("useShowsForLibrary", () => {
   });
 });
 
-describe("use-item hooks (mock-backed browse paths)", () => {
-  it("useSearchResults filters by query and media type", () => {
-    const { result } = renderHookWithProvider(() => useSearchResults("silent", "movie"));
-    const items = result.current.data ?? [];
-    expect(items.some((entry) => entry.title?.toLowerCase().includes("silent"))).toBe(true);
+describe("useSearchResults (API-backed, M3+M4)", () => {
+  it("fetches search results from the API without a type filter", async () => {
+    const items = [
+      makeItem({ id: "item-1", title: "Example Title" }),
+      makeItem({ id: "item-2", title: "Matrix Reloaded" }),
+    ];
+    searchGetMock.mockResolvedValue(apiOk({ items, total: 2, offset: 0, limit: 20, people: [] }));
+
+    const { wrapper } = sharedClient();
+    const { result } = renderHook(() => useSearchResults("matrix"), { wrapper });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+
+    expect(result.current.items).toEqual(items);
+    expect(result.current.total).toBe(2);
+    // One request per query — tabs filter client-side, so no `type` is sent.
+    expect(searchGetMock).toHaveBeenCalledWith({ q: "matrix", limit: 20, offset: 0 });
   });
 
-  it("useProgressMap returns fixture progress (real per-item fetch lands with the player swap)", () => {
-    const { result } = renderHookWithProvider(() => useProgressMap());
-    expect(Object.keys(result.current.data ?? {}).length).toBeGreaterThan(0);
+  it("is disabled (does not fetch) when the query is empty", () => {
+    const { wrapper } = sharedClient();
+    const { result } = renderHook(() => useSearchResults(""), { wrapper });
+
+    expect(result.current.isLoading).toBe(false);
+    expect(result.current.data).toBeUndefined();
+    expect(searchGetMock).not.toHaveBeenCalled();
+  });
+
+  it("refetches when the query changes", async () => {
+    searchGetMock
+      .mockResolvedValueOnce(apiOk({ items: [makeItem({ id: "a" })], total: 1, offset: 0, limit: 20, people: [] }))
+      .mockResolvedValueOnce(apiOk({ items: [makeItem({ id: "b" })], total: 1, offset: 0, limit: 20, people: [] }));
+
+    const { wrapper } = sharedClient();
+    const { result, rerender } = renderHook(
+      ({ query }: { query: string }) => useSearchResults(query),
+      { wrapper, initialProps: { query: "first" } },
+    );
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(result.current.items[0]?.id).toBe("a");
+
+    rerender({ query: "second" });
+    await waitFor(() => expect(result.current.items[0]?.id).toBe("b"));
+  });
+
+  it("exposes the capped people list from the response", async () => {
+    const people = [makePerson({ id: "p1", name: "Ahmed Hassan", credit_count: 3 })];
+    searchGetMock.mockResolvedValue(apiOk({ items: [], total: 0, offset: 0, limit: 20, people }));
+
+    const { wrapper } = sharedClient();
+    const { result } = renderHook(() => useSearchResults("ahmed"), { wrapper });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+
+    expect(result.current.people).toEqual(people);
+  });
+
+  it("surfaces shows in the items list alongside items", async () => {
+    const show = makeShow({ id: "show-1", title: "Example Title", episode_count: 8 });
+    const movie = makeItem({ id: "item-1", title: "Example Title" });
+    searchGetMock.mockResolvedValue(apiOk({ items: [show, movie], total: 2, offset: 0, limit: 20, people: [] }));
+
+    const { wrapper } = sharedClient();
+    const { result } = renderHook(() => useSearchResults("ahmed"), { wrapper });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+
+    expect(result.current.items).toEqual([show, movie]);
+  });
+
+  it("loadMore appends the next page and keeps the people list", async () => {
+    const page1 = Array.from({ length: ITEMS_PER_PAGE }, (_, i) => makeItem({ id: `p1-${i}` }));
+    const page2 = [makeItem({ id: "p2-0" })];
+    const people = [makePerson({ id: "p1", name: "Ahmed Hassan" })];
+
+    searchGetMock
+      .mockResolvedValueOnce(
+        apiOk({ items: page1, total: ITEMS_PER_PAGE + 1, offset: 0, limit: ITEMS_PER_PAGE, people }),
+      )
+      .mockResolvedValueOnce(
+        apiOk({ items: page2, total: ITEMS_PER_PAGE + 1, offset: ITEMS_PER_PAGE, limit: ITEMS_PER_PAGE, people }),
+      );
+
+    const { wrapper } = sharedClient();
+    const { result } = renderHook(() => useSearchResults("matrix"), { wrapper });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(result.current.items).toHaveLength(ITEMS_PER_PAGE);
+    expect(result.current.hasMore).toBe(true);
+
+    act(() => result.current.loadMore());
+
+    await waitFor(() => expect(result.current.items).toHaveLength(ITEMS_PER_PAGE + 1));
+    expect(searchGetMock).toHaveBeenLastCalledWith({
+      q: "matrix",
+      limit: ITEMS_PER_PAGE,
+      offset: ITEMS_PER_PAGE,
+    });
+    expect(result.current.people).toEqual(people);
+  });
+});
+
+describe("useProgressMap (derived from continue-watching cache, M3)", () => {
+  it("derives progress fractions from cached continue-watching data", () => {
+    const { queryClient, wrapper } = sharedClient();
+    queryClient.setQueryData(itemKeys.continueWatching, [
+      makeItem({ id: "item-1", position_seconds: 45, duration_seconds: 100 }),
+      makeItem({ id: "item-2", position_seconds: 60, duration_seconds: 120 }),
+    ]);
+
+    const { result } = renderHook(() => useProgressMap(), { wrapper });
+    expect(result.current).toEqual({ "item-1": 0.45, "item-2": 0.5 });
+  });
+
+  it("returns an empty map when continue-watching is not cached", () => {
+    const { wrapper } = sharedClient();
+    const { result } = renderHook(() => useProgressMap(), { wrapper });
+    expect(result.current).toEqual({});
+  });
+
+  it("skips items without valid position/duration fields", () => {
+    const { queryClient, wrapper } = sharedClient();
+    queryClient.setQueryData(itemKeys.continueWatching, [
+      makeItem({ id: "item-1", position_seconds: 45, duration_seconds: 100 }),
+      // Missing position_seconds.
+      makeItem({ id: "item-2", duration_seconds: 120 }),
+      // duration_seconds = 0 (division by zero).
+      makeItem({ id: "item-3", position_seconds: 10, duration_seconds: 0 }),
+      // No playback fields at all.
+      makeItem({ id: "item-4" }),
+    ]);
+
+    const { result } = renderHook(() => useProgressMap(), { wrapper });
+    expect(result.current).toEqual({ "item-1": 0.45 });
+  });
+
+  it("caps the progress fraction at 1.0 when position exceeds duration", () => {
+    const { queryClient, wrapper } = sharedClient();
+    queryClient.setQueryData(itemKeys.continueWatching, [
+      makeItem({ id: "item-1", position_seconds: 150, duration_seconds: 100 }),
+    ]);
+
+    const { result } = renderHook(() => useProgressMap(), { wrapper });
+    expect(result.current).toEqual({ "item-1": 1 });
+  });
+
+  it("re-renders when the continue-watching cache updates", () => {
+    const { queryClient, wrapper } = sharedClient();
+    const { result } = renderHook(() => useProgressMap(), { wrapper });
+    expect(result.current).toEqual({});
+
+    act(() => {
+      queryClient.setQueryData(itemKeys.continueWatching, [
+        makeItem({ id: "item-1", position_seconds: 45, duration_seconds: 100 }),
+      ]);
+    });
+
+    expect(result.current).toEqual({ "item-1": 0.45 });
   });
 });
 

@@ -929,7 +929,7 @@ async fn next_up_suppresses_restricted_episode() {
         "",
     )
     .await;
-    let show = mariner_core::test_support::seed_tv_show(&db.handle, &lib.id, "Show").await;
+    let show = mariner_core::test_support::seed_tv_show(&db.handle, &lib.id, "Show", None).await;
     let season = mariner_core::test_support::seed_tv_season(&db.handle, &show.id, 1).await;
 
     // s01e01 (PG — allowed) then s01e02 (R — restricted next-up).

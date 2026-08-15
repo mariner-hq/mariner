@@ -1,12 +1,12 @@
 import { useMemo } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { mockItems, mockLibraries, mockProgress } from "@/lib/mock";
 import { assertOk } from "@/lib/api";
 import { client } from "@/lib/client";
 import { homeKeys, itemKeys, libraryKeys, showKeys, genreKeys } from "@/lib/query-keys";
 import { usePaginatedQuery } from "@/hooks/use-paginated-query";
+import { useQueryCacheData } from "@/hooks/use-query-cache";
 import type { components } from "@/types/api";
-import type { MediaFilter, MediaType, SortMode } from "@/lib/constants";
+import type { SortMode } from "@/lib/constants";
 
 type ItemResponse = components["schemas"]["ItemResponse"];
 
@@ -167,29 +167,30 @@ export function useItemsForLibrary(libraryId: string, sort: SortMode = "recent")
   });
 }
 
-function libraryIdForType(type: MediaType): string | undefined {
-  return mockLibraries.find((lib) => lib.type === type)?.id;
-}
+/** One search page response — items (paginated) plus the capped people list. */
+type SearchPage = components["schemas"]["SearchResponse"];
+type SearchResultItem = components["schemas"]["SearchResultItem"];
 
-export function useSearchResults(query: string, filter: MediaFilter) {
-  // One computation shared by queryFn and initialData (and memoized so typing
-  // in the search box doesn't re-filter on every keystroke render).
-  const results = useMemo(() => searchItems(query, filter), [query, filter]);
-  return useQuery({
-    queryKey: itemKeys.search(query, filter),
-    queryFn: async () => results,
-    initialData: results,
-  });
-}
+/** Search the library — real API, debounced by the page, disabled while the
+ *  query is empty. One request per query: the response carries every media
+ *  type plus people, and the page's tabs filter that list client-side, so
+ *  switching tabs never refetches. TV results are shows, never episodes. */
+export function useSearchResults(query: string) {
+  const trimmed = query.trim();
 
-function searchItems(query: string, filter: MediaFilter) {
-  const trimmed = query.trim().toLowerCase();
-  const libraryId = filter === "all" ? undefined : libraryIdForType(filter);
-  return mockItems.filter((item) => {
-    const matchesQuery = trimmed === "" || (item.title ?? "").toLowerCase().includes(trimmed);
-    const matchesFilter = libraryId === undefined || item.library_id === libraryId;
-    return matchesQuery && matchesFilter;
+  const result = usePaginatedQuery<SearchResultItem, SearchPage>({
+    queryKey: itemKeys.search(trimmed),
+    enabled: trimmed.length > 0,
+    pageSize: ITEMS_PER_PAGE,
+    queryFn: async (offset) => {
+      const data = assertOk(
+        await client.search.list.get({ q: trimmed, limit: ITEMS_PER_PAGE, offset }),
+      );
+      return data;
+    },
   });
+
+  return { ...result, people: result.page?.people ?? [] };
 }
 
 export function useFavorites() {
@@ -231,13 +232,27 @@ export function useLatestAdditions() {
   });
 }
 
-/** Watched-progress fraction per item id (grid progress bars). */
-export function useProgressMap() {
-  return useQuery({
-    queryKey: itemKeys.progress,
-    queryFn: async () => mockProgress,
-    initialData: mockProgress,
-  });
+/** Watched-progress fraction per item id, derived from the cached
+ *  continue-watching response (its items carry `position_seconds` /
+ *  `duration_seconds`). Reads through `useQueryCacheData` because useQuery
+ *  observers don't re-render on other keys' cache updates in this stack. */
+export function useProgressMap(): Record<string, number> {
+  const continueWatching = useQueryCacheData<components["schemas"]["ItemResponse"][]>(
+    itemKeys.continueWatching,
+  );
+  // Memoized on the cached array reference: the map is a derived value, and
+  // a fresh object every render would churn HomePage → MediaRow props.
+  return useMemo(() => {
+    const map: Record<string, number> = {};
+    for (const item of continueWatching ?? []) {
+      const pos = item.position_seconds;
+      const dur = item.duration_seconds;
+      if (typeof pos === "number" && typeof dur === "number" && dur > 0) {
+        map[item.id] = Math.min(pos / dur, 1);
+      }
+    }
+    return map;
+  }, [continueWatching]);
 }
 
 /** Shows for a TV library — paginated, server-sorted.

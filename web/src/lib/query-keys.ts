@@ -26,11 +26,9 @@ export const libraryKeys = {
 
 export const itemKeys = {
   detail: (id: string) => ["items", id] as const,
-  search: (query: string, filter: string) => ["search", query, filter] as const,
+  search: (query: string) => ["search", query] as const,
   favorites: ["favorites"] as const,
   continueWatching: ["playback", "continue-watching"] as const,
-  /** Watched-progress fraction per item (grid progress bars). */
-  progress: ["playback", "progress"] as const,
   /** Probed technical data (resolution, codecs, duration) — probe info. */
   technicalInfo: (id: string) => ["items", id, "technical-info"] as const,
 };
