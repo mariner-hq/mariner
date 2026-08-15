@@ -185,6 +185,9 @@ pub struct FfmpegTrickplayRunner {
     filter_threads: u32,
     hwaccel: HwAccel,
     hwaccel_device: u32,
+    /// Runtime config store — when present, the hot `trickplay.jpeg_quality`
+    /// override is read for every generation job.
+    config_store: Option<std::sync::Arc<crate::config_store::ConfigStore>>,
 }
 
 impl FfmpegTrickplayRunner {
@@ -212,7 +215,31 @@ impl FfmpegTrickplayRunner {
             filter_threads,
             hwaccel,
             hwaccel_device,
+            config_store: None,
         }
+    }
+
+    /// Attach the runtime config store — enables the hot jpeg-quality
+    /// override. Called from the binary crate.
+    pub fn with_config_store(
+        mut self,
+        store: std::sync::Arc<crate::config_store::ConfigStore>,
+    ) -> Self {
+        self.config_store = Some(store);
+        self
+    }
+
+    /// The effective jpeg quality at this moment: the hot DB override when
+    /// present, otherwise the construction-time value.
+    pub fn effective_jpeg_quality(&self) -> u32 {
+        if let Some(store) = &self.config_store {
+            if let Some(def) = crate::config::find_setting_def("trickplay.jpeg_quality") {
+                if let Some(q) = store.get(def).as_u64() {
+                    return q as u32;
+                }
+            }
+        }
+        self.jpeg_quality
     }
 
     /// Create a runner using a specific executable (for tests with stubs).
@@ -240,6 +267,7 @@ impl FfmpegTrickplayRunner {
             filter_threads,
             hwaccel,
             hwaccel_device,
+            config_store: None,
         }
     }
 }
@@ -330,7 +358,7 @@ async fn generate_sprite_with_ffmpeg(
         .arg("-vf")
         .arg(&vf)
         .arg("-q:v")
-        .arg(runner.jpeg_quality.to_string())
+        .arg(runner.effective_jpeg_quality().to_string())
         .arg("-an")
         .arg("-vsync")
         .arg("vfr");

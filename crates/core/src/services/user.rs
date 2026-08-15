@@ -5,6 +5,7 @@
 //! delegated to [`super::auth::AuthService`].
 
 use crate::domain::{LibraryId, UserId};
+use crate::models::download;
 use crate::models::error::ModelError;
 use crate::models::user::{self, NewUser, UpdateUser, User};
 use crate::models::user_library;
@@ -293,16 +294,55 @@ impl UserService {
         Ok(user::find_all(&self.pool).await?)
     }
 
+    /// Aggregate watch stats for one user — the admin user-detail Stats tab.
+    pub async fn watch_stats(
+        &self,
+        user_id: UserId,
+    ) -> Result<crate::models::UserWatchStats, ServiceError> {
+        Ok(crate::models::playback_state::stats_for_user(&self.pool, user_id).await?)
+    }
+
     /// Delete a user account and all associated data (sessions, library
     /// grants). The caller must be an admin.
+    ///
+    /// Refuses to delete the last remaining admin — same lockout rationale as
+    /// [`Self::update_user`]. The handler additionally refuses self-deletion.
     pub async fn delete_user(&self, id: UserId) -> Result<(), ServiceError> {
         // Verify the user exists before deleting (UserNotFound is a better
         // error than a FK constraint failure).
-        user::find_by_id(&self.pool, id.clone()).await?;
+        let user = user::find_by_id(&self.pool, id.clone()).await?;
+        if user.is_admin && self.admin_count().await? <= 1 {
+            return Err(ServiceError::Repository(ModelError::LastAdminLocked(
+                "cannot delete the last admin account".into(),
+            )));
+        }
+
+        // Delete the user's download cache files before the CASCADE removes
+        // the rows — rows are cleaned by the FK, but the cached files on disk
+        // are not, and they would otherwise leak permanently.
+        let downloads = download::find_by_user_id(&self.pool, id.clone()).await?;
+        for d in &downloads {
+            let path = std::path::PathBuf::from(&d.file_path);
+            tokio::task::spawn_blocking(move || {
+                let _ = std::fs::remove_file(&path);
+            })
+            .await
+            .map_err(|e| {
+                ServiceError::Repository(ModelError::DatabaseError(format!(
+                    "download cleanup task failed: {e}"
+                )))
+            })?;
+        }
+
         user::delete(self.wa()?, id.clone()).await?;
 
         tracing::info!(user_id = %id, "user account deleted");
         Ok(())
+    }
+
+    /// Number of admin accounts — the last-admin guard.
+    async fn admin_count(&self) -> Result<i64, ServiceError> {
+        Ok(user::count_admins(&self.pool).await?)
     }
 
     // ------------------------------------------------------------------
@@ -329,7 +369,16 @@ impl UserService {
     ) -> Result<User, ServiceError> {
         // Verify the user exists before writing (UserNotFound is a better
         // error than an UPDATE affecting zero rows).
-        user::find_by_id(&self.pool, id.clone()).await?;
+        let existing = user::find_by_id(&self.pool, id.clone()).await?;
+
+        // Never demote the last remaining admin — that bricks the server with
+        // no recovery path (first-run registration is closed once any user
+        // exists). Enforced here so every caller is covered, not just HTTP.
+        if existing.is_admin && !is_admin && self.admin_count().await? <= 1 {
+            return Err(ServiceError::Repository(ModelError::LastAdminLocked(
+                "cannot demote the last admin account".into(),
+            )));
+        }
 
         let max_content_rating = match max_content_rating {
             Some(raw) => {
@@ -755,6 +804,93 @@ mod tests {
             err,
             ServiceError::Repository(ModelError::UserNotFound(_))
         ));
+    }
+
+    #[tokio::test]
+    async fn delete_last_admin_is_refused() {
+        let db = test_support::test_db().await;
+        let svc = UserService::new(db.pool.clone()).with_write_actor(db.handle.clone());
+
+        let admin = svc
+            .register_first_admin("admin", "password", None)
+            .await
+            .expect("first admin");
+
+        let err = svc
+            .delete_user(admin.id)
+            .await
+            .expect_err("last admin must not be deletable");
+        assert!(
+            matches!(
+                err,
+                ServiceError::Repository(ModelError::LastAdminLocked(_))
+            ),
+            "expected LastAdminLocked, got {err:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn demote_last_admin_is_refused() {
+        let db = test_support::test_db().await;
+        let svc = UserService::new(db.pool.clone()).with_write_actor(db.handle.clone());
+
+        let admin = svc
+            .register_first_admin("admin", "password", None)
+            .await
+            .expect("first admin");
+
+        let err = svc
+            .update_user(admin.id, None, false, None, None)
+            .await
+            .expect_err("last admin must not be demoted");
+        assert!(
+            matches!(
+                err,
+                ServiceError::Repository(ModelError::LastAdminLocked(_))
+            ),
+            "expected LastAdminLocked, got {err:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn deleting_an_admin_works_when_another_admin_exists() {
+        let db = test_support::test_db().await;
+        let svc = UserService::new(db.pool.clone()).with_write_actor(db.handle.clone());
+
+        let admin = svc
+            .register_first_admin("admin", "password", None)
+            .await
+            .expect("first admin");
+        let second = svc
+            .create_user("second", "password", None, true)
+            .await
+            .expect("second admin");
+
+        svc.delete_user(admin.id.clone())
+            .await
+            .expect("delete one admin");
+        assert!(svc.find_by_id(admin.id).await.is_err());
+        assert!(svc.find_by_id(second.id).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn demoting_an_admin_works_when_another_admin_exists() {
+        let db = test_support::test_db().await;
+        let svc = UserService::new(db.pool.clone()).with_write_actor(db.handle.clone());
+
+        let admin = svc
+            .register_first_admin("admin", "password", None)
+            .await
+            .expect("first admin");
+        svc.create_user("second", "password", None, true)
+            .await
+            .expect("second admin");
+
+        let demoted = svc
+            .update_user(admin.id, None, false, None, None)
+            .await
+            .expect("demote is allowed with a second admin");
+        assert!(!demoted.is_admin);
     }
 
     // ------------------------------------------------------------------

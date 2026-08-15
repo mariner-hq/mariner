@@ -1,13 +1,13 @@
 //! Session repository — typed database access for the sessions table.
 
-use super::model::{NewSession, Session};
-use crate::domain::UserId;
+use super::model::{NewSession, Session, SessionWithUser};
+use crate::domain::{SessionId, UserId};
 use crate::models::error::ModelError;
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand};
 use sqlx::SqlitePool;
 use tokio::sync::oneshot;
 
-/// Insert a new session. The token must be unique (PRIMARY KEY in the table).
+/// Insert a new session. The token must be unique (UNIQUE in the table).
 /// New sessions never carry a PIN override — the column defaults
 /// to NULL and is only set by [`activate_pin_override`].
 pub async fn insert(
@@ -18,8 +18,9 @@ pub async fn insert(
     write_actor
         .send_high(WriteCommand::GenericInsert {
             table: TableName::Sessions,
-            columns: vec!["token", "user_id", "created_at", "expires_at"],
+            columns: vec!["id", "token", "user_id", "created_at", "expires_at"],
             values: vec![
+                SqlValue::text(new.id.to_string()),
                 SqlValue::text(&new.token),
                 SqlValue::text(new.user_id.to_string()),
                 SqlValue::integer(new.created_at),
@@ -33,6 +34,7 @@ pub async fn insert(
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
 
     Ok(Session {
+        id: new.id.clone(),
         token: new.token.clone(),
         user_id: new.user_id.clone(),
         created_at: new.created_at,
@@ -45,7 +47,7 @@ pub async fn insert(
 /// exist or has expired — callers should treat both cases the same way.
 pub async fn find_by_token(pool: &SqlitePool, token: &str) -> Result<Option<Session>, ModelError> {
     sqlx::query_as::<_, SessionRow>(
-        "SELECT token, user_id, created_at, expires_at, pin_override_expires_at \
+        "SELECT id, token, user_id, created_at, expires_at, pin_override_expires_at \
          FROM sessions WHERE token = ?1 AND expires_at > unixepoch()",
     )
     .bind(token)
@@ -53,6 +55,64 @@ pub async fn find_by_token(pool: &SqlitePool, token: &str) -> Result<Option<Sess
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
     .map(|opt| opt.map(|r| r.into()))
+}
+
+/// Every session row with its owning user's name, newest first.
+///
+/// Admin device list: expired rows are included so the UI can badge them
+/// (revoking an expired row is an idempotent no-op). The raw token is
+/// selected for the `is_current` cookie comparison but never serialized.
+pub async fn list_all(pool: &SqlitePool) -> Result<Vec<SessionWithUser>, ModelError> {
+    sqlx::query_as::<_, SessionWithUser>(
+        "SELECT s.id, s.token, s.user_id, u.username, u.display_name, \
+                s.created_at, s.expires_at \
+         FROM sessions s JOIN users u ON u.id = s.user_id \
+         ORDER BY s.created_at DESC",
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
+/// Find a session by its opaque id (the admin revoke path).
+pub async fn find_by_id(pool: &SqlitePool, id: SessionId) -> Result<Option<Session>, ModelError> {
+    sqlx::query_as::<_, SessionRow>(
+        "SELECT id, token, user_id, created_at, expires_at, pin_override_expires_at \
+         FROM sessions WHERE id = ?1",
+    )
+    .bind(id)
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+    .map(|opt| opt.map(Into::into))
+}
+
+/// Delete a session by its opaque id. Idempotent — returns `Ok(())` even if
+/// the session did not exist.
+pub async fn delete_by_id(write_actor: &WriteActorHandle, id: SessionId) -> Result<(), ModelError> {
+    let (tx, rx) = oneshot::channel();
+    write_actor
+        .send_high(WriteCommand::GenericDelete {
+            table: TableName::Sessions,
+            filter_columns: vec!["id"],
+            filter_values: vec![SqlValue::text(id.to_string())],
+            reply: tx,
+        })
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    rx.await
+        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    Ok(())
+}
+
+/// Count non-expired sessions (across all users).
+pub async fn count_active(pool: &SqlitePool) -> Result<i64, ModelError> {
+    let row: (i64,) =
+        sqlx::query_as("SELECT COUNT(*) FROM sessions WHERE expires_at > unixepoch()")
+            .fetch_one(pool)
+            .await
+            .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    Ok(row.0)
 }
 
 /// Activate the session-scoped PIN override: `pin_override_expires_at`
@@ -143,6 +203,7 @@ pub async fn delete_by_user(
 
 #[derive(Debug, sqlx::FromRow)]
 struct SessionRow {
+    id: SessionId,
     token: String,
     user_id: UserId,
     created_at: i64,
@@ -153,6 +214,7 @@ struct SessionRow {
 impl From<SessionRow> for Session {
     fn from(r: SessionRow) -> Self {
         Session {
+            id: r.id,
             token: r.token,
             user_id: r.user_id,
             created_at: r.created_at,

@@ -34,10 +34,23 @@ export function createClientMockShape() {
         post: vi.fn(),
         cancel: { post: vi.fn() },
       },
+      scan_schedules: { get: vi.fn() },
+      schedule: {
+        get: vi.fn(),
+        put: vi.fn(),
+        delete: vi.fn(),
+      },
+      trickplay_status: { get: vi.fn() },
     },
     items: {
       getById: { get: vi.fn() },
       technical_info: { get: vi.fn() },
+      deleteById: { delete: vi.fn() },
+    },
+    enrichment: {
+      items: {
+        enrich: { post: vi.fn() },
+      },
     },
     shows: {
       list: { get: vi.fn() },
@@ -81,6 +94,58 @@ export function createClientMockShape() {
     },
     playback: { continue_watching: { get: vi.fn() } },
     search: { list: { get: vi.fn() } },
+    system: {
+      info: { get: vi.fn() },
+      storage: { get: vi.fn() },
+    },
+    sessions: {
+      list: { get: vi.fn() },
+      deleteById: { delete: vi.fn() },
+    },
+    settings: {
+      list: { get: vi.fn() },
+      update: { put: vi.fn() },
+      deleteById: { delete: vi.fn() },
+    },
+    backups: {
+      list: { get: vi.fn(), post: vi.fn() },
+      getById: { get: vi.fn() },
+      deleteById: { delete: vi.fn() },
+      restore: { post: vi.fn() },
+    },
+    admin: {
+      duplicates: { get: vi.fn() },
+      health: { get: vi.fn() },
+    },
+    downloads: {
+      admin: {
+        list: { get: vi.fn() },
+        deleteById: { delete: vi.fn() },
+      },
+    },
+    users: {
+      list: { get: vi.fn(), post: vi.fn() },
+      getById: { get: vi.fn() },
+      update: { put: vi.fn() },
+      deleteById: { delete: vi.fn() },
+      libraries: {
+        get: vi.fn(),
+        put: vi.fn(),
+      },
+      stats: { get: vi.fn() },
+    },
+    share_tokens: {
+      list: { get: vi.fn(), post: vi.fn() },
+      deleteById: { delete: vi.fn() },
+    },
+    webhooks: {
+      list: { get: vi.fn(), post: vi.fn() },
+      deleteById: { delete: vi.fn() },
+      test: { post: vi.fn() },
+    },
+    events: {
+      activity_feed: { get: vi.fn() },
+    },
   };
 }
 
@@ -105,4 +170,17 @@ export function createClientMocks(shape: ClientShape) {
     pathCache.set(path, mock);
     return mock;
   };
+}
+
+/** Resolve the mock tree from the hoisted `clientRef` used by the standard
+ *  `vi.mock("@/lib/client")` block — fails loudly when the mock wasn't
+ *  installed, so callers never need a non-null assertion. */
+export function createClientMocksFromRef(clientRef: { current: ClientShape | null }) {
+  const shape = clientRef.current;
+  if (!shape) {
+    throw new Error(
+      "client mock not initialized — call createClientMockShape() inside vi.mock('@/lib/client') first",
+    );
+  }
+  return createClientMocks(shape);
 }

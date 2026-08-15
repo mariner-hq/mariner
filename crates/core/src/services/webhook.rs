@@ -55,10 +55,29 @@ impl WebhookService {
         Self {
             pool,
             write_actor: None,
-            client: reqwest::Client::new(),
+            client: Self::build_client(),
             max_retries: WEBHOOK_MAX_RETRIES,
             base_delay_secs: WEBHOOK_RETRY_BASE_DELAY_SECS,
         }
+    }
+
+    /// The delivery client with SSRF hardening: redirects are never followed
+    /// (a 3xx is a delivery failure — and redirects are the classic way an
+    /// `https` webhook URL bounces into an internal address) and every
+    /// attempt is bounded by an explicit timeout so a hung endpoint can't
+    /// pin a delivery task.
+    fn build_client() -> reqwest::Client {
+        reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(std::time::Duration::from_secs(10))
+            .build()
+            .unwrap_or_else(|e| {
+                tracing::error!(
+                    error = %e,
+                    "webhook client build failed — falling back to default policy"
+                );
+                reqwest::Client::new()
+            })
     }
 
     /// Attach a WriteActor handle — all writes route through the actor.
@@ -138,6 +157,33 @@ impl WebhookService {
         event_name: &str,
     ) -> Result<Vec<WebhookConfig>, WebhookError> {
         Ok(crate::models::webhook_config::find_enabled_for_event(&self.pool, event_name).await?)
+    }
+
+    /// Deliver a canned `webhook.test` payload to one config — the admin
+    /// Test button. Same delivery path, but no bus publish, no retries: a
+    /// single POST; the caller sees delivered/failed.
+    pub async fn send_test(&self, config_id: WebhookConfigId) -> Result<bool, WebhookError> {
+        let config =
+            crate::models::webhook_config::find_by_id(&self.pool, config_id.clone()).await?;
+        let payload = serde_json::json!({
+            "event": "webhook.test",
+            "data": {
+                "sent_at": crate::util::now_secs().unwrap_or(0),
+            },
+        })
+        .to_string();
+        match self.post(&config, &payload).await {
+            Ok(()) => Ok(true),
+            Err(e) => {
+                tracing::warn!(
+                    event = "webhook.test_failed",
+                    url = %config.url,
+                    error = %e,
+                    "webhook test delivery failed"
+                );
+                Ok(false)
+            }
+        }
     }
 
     /// Deliver `payload_json` (already serialized and self-describing — includes

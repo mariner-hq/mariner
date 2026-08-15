@@ -1004,6 +1004,141 @@ async fn restriction_filter_excludes_rated_items_from_library_listing_and_count(
     assert_eq!(all.len(), 3);
 }
 
+/// Seed a probed item with a fixed size + duration.
+async fn seed_probed_item(
+    db: &test_support::TestDb,
+    lib: &crate::models::Library,
+    path: &str,
+    size: i64,
+    duration: f64,
+) -> ItemId {
+    let item = insert(
+        &db.handle,
+        &NewMediaItem::builder()
+            .library_id(lib.id.clone())
+            .path(path.to_owned())
+            .size(size)
+            .mtime(test_support::now_secs())
+            .season_id(None)
+            .episode_number(None)
+            .album_id(None)
+            .track_number(None)
+            .created_at(test_support::now_secs())
+            .updated_at(test_support::now_secs())
+            .build()
+            .expect("valid item"),
+    )
+    .await
+    .expect("insert item");
+    crate::models::technical_info::store_probe_result(
+        &db.pool,
+        &db.handle,
+        item.id.clone(),
+        &ProbedTechnicalInfo {
+            container: Some("matroska".to_owned()),
+            video_codec: Some("h264".to_owned()),
+            audio_codec: Some("aac".to_owned()),
+            resolution_width: Some(1920),
+            resolution_height: Some(1080),
+            duration_seconds: Some(duration),
+            audio_tracks: vec![],
+            subtitle_tracks: vec![],
+        },
+    )
+    .await
+    .expect("store probe");
+    item.id
+}
+
+#[tokio::test]
+async fn find_duplicate_groups_groups_same_size_and_duration() {
+    let db = test_support::test_db().await;
+    let lib = test_support::seed_library(&db.handle, "Movies", LibraryType::Movie, "").await;
+
+    let a = seed_probed_item(&db, &lib, "/movies/a.mkv", 1_000_000, 120.0).await;
+    let b = seed_probed_item(&db, &lib, "/movies/b.mkv", 1_000_000, 120.0).await;
+    let c = seed_probed_item(&db, &lib, "/movies/c.mkv", 1_000_000, 120.0).await;
+    let d = seed_probed_item(&db, &lib, "/movies/d.mkv", 2_000_000, 90.0).await;
+    let _e = seed_probed_item(&db, &lib, "/movies/e.mkv", 3_000_000, 60.0).await;
+
+    let groups = find_duplicate_groups(&db.pool, 100, 20)
+        .await
+        .expect("query");
+    assert_eq!(groups.len(), 1, "only one duplicate group");
+    let (group, items) = &groups[0];
+    assert_eq!(group.item_count, 3);
+    assert_eq!(group.size, 1_000_000);
+    assert_eq!(group.duration_seconds, 120.0);
+    let ids: Vec<ItemId> = items.iter().map(|i| i.id.clone()).collect();
+    assert!(ids.contains(&a));
+    assert!(ids.contains(&b));
+    assert!(ids.contains(&c));
+    assert!(!ids.contains(&d));
+}
+
+#[tokio::test]
+async fn find_duplicate_groups_caps_groups_and_items() {
+    let db = test_support::test_db().await;
+    let lib = test_support::seed_library(&db.handle, "Movies", LibraryType::Movie, "").await;
+
+    // 2 groups (2 items each) with distinct (size, duration).
+    seed_probed_item(&db, &lib, "/movies/g1a.mkv", 1_000_000, 100.0).await;
+    seed_probed_item(&db, &lib, "/movies/g1b.mkv", 1_000_000, 100.0).await;
+    seed_probed_item(&db, &lib, "/movies/g2a.mkv", 2_000_000, 200.0).await;
+    seed_probed_item(&db, &lib, "/movies/g2b.mkv", 2_000_000, 200.0).await;
+
+    let groups = find_duplicate_groups(&db.pool, 1, 20)
+        .await
+        .expect("capped");
+    assert_eq!(groups.len(), 1, "group cap applies");
+
+    let groups = find_duplicate_groups(&db.pool, 100, 1)
+        .await
+        .expect("capped");
+    for (_, items) in &groups {
+        assert!(items.len() <= 1, "item cap applies");
+    }
+}
+
+#[tokio::test]
+async fn find_missing_and_needs_review_feed_the_health_check() {
+    let db = test_support::test_db().await;
+    let lib = test_support::seed_library(&db.handle, "Movies", LibraryType::Movie, "").await;
+
+    let present = seed_probed_item(&db, &lib, "/movies/present.mkv", 1, 1.0).await;
+    let missing = seed_probed_item(&db, &lib, "/movies/gone.mkv", 1, 1.0).await;
+    mark_missing(
+        &db.pool,
+        &db.handle,
+        missing.clone(),
+        test_support::now_secs(),
+    )
+    .await
+    .expect("mark missing");
+
+    // needs_review via a flagged metadata row.
+    test_support::seed_media_metadata(&db.handle, &present, "Needs Review").await;
+    db.handle
+        .update(
+            WritePriority::Low,
+            TableName::MediaMetadata,
+            vec!["needs_review"],
+            vec![SqlValue::integer(1)],
+            vec!["media_item_id"],
+            vec![SqlValue::text(present.to_string())],
+        )
+        .await
+        .expect("flag needs_review");
+
+    let missing_rows = find_missing(&db.pool, 50).await.expect("missing");
+    assert_eq!(missing_rows.len(), 1);
+    assert_eq!(missing_rows[0].id, missing);
+
+    let review_rows = find_needs_review(&db.pool, 50).await.expect("review");
+    assert_eq!(review_rows.len(), 1);
+    assert_eq!(review_rows[0].id, present);
+}
+
 #[tokio::test]
 async fn unknown_rating_is_treated_as_exceeding_the_max() {
     let db = test_support::test_db().await;

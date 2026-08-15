@@ -139,6 +139,16 @@ pub async fn find_by_media_item_ids(
         .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
+/// Count metadata rows flagged `needs_review` — the admin health check's
+/// needs-review bucket.
+pub async fn count_needs_review(pool: &SqlitePool) -> Result<i64, ModelError> {
+    let row: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM media_metadata WHERE needs_review = 1")
+        .fetch_one(pool)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    Ok(row.0)
+}
+
 /// Delete media metadata by media item id. Idempotent — returns `Ok(())`
 /// even if no row exists.
 pub async fn delete(

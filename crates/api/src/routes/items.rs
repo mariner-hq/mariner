@@ -1,22 +1,24 @@
 //! Item detail endpoint — single media item with merged effective metadata.
 
 use crate::error::ApiError;
-use crate::middleware::AuthUser;
+use crate::error::ErrorBody;
+use crate::middleware::{require_admin, AuthUser};
 use crate::routes::dto::ItemResponse;
 use axum::extract::{Path, State};
+use axum::http::StatusCode;
 use axum::routing::get;
 use axum::{Json, Router};
 use mariner_core::domain::ItemId;
 use mariner_core::parental::ContentRestriction;
-use mariner_core::services::BrowseService;
+use mariner_core::services::{BrowseService, ItemService};
 
 // Used in #[utoipa::path] — not referenced in non-macro Rust code.
 #[allow(unused_imports)]
-use crate::error::ErrorBody;
+use crate::error::ErrorBody as _;
 
 /// Routes for the items resource.
 pub fn router() -> Router<crate::AppState> {
-    Router::new().route("/api/v1/items/:id", get(get_item))
+    Router::new().route("/api/v1/items/:id", get(get_item).delete(delete_item))
 }
 
 /// Get a single media item with its effective metadata.
@@ -54,6 +56,44 @@ pub async fn get_item(
     Ok(Json(ItemResponse::from_enriched(&enriched)))
 }
 
+/// Delete a media item — DB rows and server-owned caches only; the media
+/// file on disk is never touched (a rescan re-imports it). Admin only.
+#[utoipa::path(
+    delete,
+    path = "/api/v1/items/{id}",
+    params(
+        ("id" = String, Path, description = "Media item ID"),
+    ),
+    responses(
+        (status = 204, description = "Item deleted"),
+        (status = 404, description = "Item not found", body = ErrorBody),
+        (status = 422, description = "Invalid id", body = ErrorBody),
+        (status = 403, description = "Admin only", body = ErrorBody),
+    ),
+    tag = "items"
+)]
+pub async fn delete_item(
+    State(service): State<ItemService>,
+    auth: AuthUser,
+    Path(id): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    require_admin(&auth)?;
+    let result = service.delete(ItemId::parse_str(&id)?).await?;
+    // Server-owned caches only — download files, the per-item subtitle dir,
+    // the per-item trickplay dir. Media files are never touched. The DB
+    // commit already happened; a cache-cleanup failure is logged, never a
+    // 500 for a completed deletion (a rescan re-creates the caches).
+    tokio::task::spawn_blocking(move || {
+        for path in &result.cache_paths {
+            let _ = std::fs::remove_dir_all(path);
+            let _ = std::fs::remove_file(path);
+        }
+    })
+    .await
+    .unwrap_or_else(|e| tracing::warn!(error = %e, "item cache cleanup task failed"));
+    Ok(StatusCode::NO_CONTENT)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -61,11 +101,229 @@ mod tests {
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
     use http_body_util::BodyExt;
+    use mariner_core::models::collection::{self, NewCollectionItem};
+    use mariner_core::models::download::{self, NewDownload};
+    use mariner_core::models::favorite;
     use mariner_core::models::library::LibraryType;
     use mariner_core::models::media_item::{self, NewMediaItem};
     use mariner_core::models::media_metadata::NewMediaMetadata;
-    use mariner_core::test_support::now_secs;
+    use mariner_core::models::share_token::{self, NewShareToken, ShareScope};
+    use mariner_core::services::ItemService;
+    use mariner_core::test_support::{
+        now_secs, seed_collection, seed_library, seed_media_item, seed_media_metadata,
+        seed_metadata_override, seed_playback_state, test_db,
+    };
     use tower::util::ServiceExt;
+
+    async fn count(pool: &sqlx::SqlitePool, sql: &'static str) -> i64 {
+        sqlx::query_scalar::<_, i64>(sql)
+            .fetch_one(pool)
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn delete_item_requires_admin() {
+        let (state, _token, _db) = authenticated_test_state().await;
+        let standard = mariner_core::test_support::seed_user(&_db.handle, "standard", false).await;
+        let standard_token = state
+            .auth_service
+            .create_session(standard.id)
+            .await
+            .unwrap();
+        let app = router().with_state(state);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("DELETE")
+                    .uri("/api/v1/items/00000000-0000-4000-8000-000000000000")
+                    .header("cookie", format!("mariner_session={standard_token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn delete_item_removes_every_dependent_row_and_caches() {
+        let db = test_db().await;
+        let media_dir = tempfile::tempdir().expect("media tempdir");
+        let media_file = media_dir.path().join("inception.mkv");
+        std::fs::write(&media_file, b"real media bytes").expect("write media file");
+
+        let subtitle_dir = tempfile::tempdir().expect("subtitle tempdir");
+        let trickplay_dir = tempfile::tempdir().expect("trickplay tempdir");
+        let download_dir = tempfile::tempdir().expect("download tempdir");
+
+        let mut state =
+            crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
+        state = state.with_item_service(
+            ItemService::new(
+                db.pool.clone(),
+                subtitle_dir.path().to_path_buf(),
+                trickplay_dir.path().to_path_buf(),
+            )
+            .with_write_actor(db.handle.clone()),
+        );
+        let admin = state
+            .user_service
+            .register_first_admin("admin", "password", None)
+            .await
+            .expect("register admin");
+        let token = state
+            .auth_service
+            .create_session(admin.id.clone())
+            .await
+            .expect("create session");
+
+        let lib = seed_library(&db.handle, "Movies", LibraryType::Movie, "").await;
+        let item = seed_media_item(&db.handle, &lib.id, &media_file.to_string_lossy()).await;
+        seed_media_metadata(&db.handle, &item.id, "Inception").await;
+        seed_metadata_override(&db.handle, &item.id, "title", "Inception (2010)").await;
+        favorite::add(&db.pool, &db.handle, admin.id.clone(), item.id.clone())
+            .await
+            .expect("add favorite");
+        seed_playback_state(&db.handle, &db.pool, &admin.id, &item.id, 10.0, 100.0).await;
+        let collection = seed_collection(&db.handle, &admin.id, "Faves").await;
+        collection::add_item(
+            &db.handle,
+            &NewCollectionItem {
+                collection_id: collection.id,
+                media_item_id: Some(item.id.clone()),
+                show_id: None,
+                position: 0,
+                created_at: now_secs(),
+            },
+        )
+        .await
+        .expect("add collection item");
+        share_token::insert(
+            &db.handle,
+            &NewShareToken {
+                token: mariner_core::DownloadId::new().to_string(),
+                scope: ShareScope::Item,
+                library_id: None,
+                item_id: Some(item.id.clone()),
+                created_by: admin.id.clone(),
+                created_at: now_secs(),
+                expires_at: None,
+            },
+        )
+        .await
+        .expect("insert share token");
+
+        // A download row with a real cached file.
+        let t = now_secs();
+        let dl_path = download_dir.path().join("cached.mp4");
+        std::fs::write(&dl_path, b"cached bytes").expect("write cached file");
+        let dl = download::insert(
+            &db.handle,
+            mariner_core::DownloadId::new(),
+            &NewDownload {
+                user_id: admin.id.clone(),
+                media_item_id: item.id.clone(),
+                device_id: "phone-a".to_owned(),
+                file_path: dl_path.to_string_lossy().to_string(),
+                file_size: 12,
+                created_at: t,
+                expires_at: t + 86400,
+            },
+        )
+        .await
+        .expect("insert download");
+        let _ = dl;
+
+        // Server-owned caches that must be cleaned up.
+        let subtitle_file = subtitle_dir.path().join(item.id.to_string()).join("1.vtt");
+        std::fs::create_dir_all(subtitle_file.parent().unwrap()).unwrap();
+        std::fs::write(&subtitle_file, b"WEBVTT").unwrap();
+        let trickplay_file = trickplay_dir
+            .path()
+            .join(item.id.to_string())
+            .join("sprite.jpg");
+        std::fs::create_dir_all(trickplay_file.parent().unwrap()).unwrap();
+        std::fs::write(&trickplay_file, b"jpg").unwrap();
+
+        let app = router().with_state(state);
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("DELETE")
+                    .uri(format!("/api/v1/items/{}", item.id))
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::NO_CONTENT);
+
+        // Every dependent row is gone.
+        assert_eq!(count(&db.pool, "SELECT COUNT(*) FROM media_items").await, 0);
+        assert_eq!(
+            count(&db.pool, "SELECT COUNT(*) FROM media_metadata").await,
+            0
+        );
+        assert_eq!(
+            count(&db.pool, "SELECT COUNT(*) FROM metadata_overrides").await,
+            0
+        );
+        assert_eq!(
+            count(&db.pool, "SELECT COUNT(*) FROM share_tokens").await,
+            0
+        );
+        assert_eq!(
+            count(&db.pool, "SELECT COUNT(*) FROM user_favorites").await,
+            0
+        );
+        assert_eq!(
+            count(&db.pool, "SELECT COUNT(*) FROM playback_state").await,
+            0
+        );
+        assert_eq!(
+            count(&db.pool, "SELECT COUNT(*) FROM collection_items").await,
+            0
+        );
+        assert_eq!(count(&db.pool, "SELECT COUNT(*) FROM downloads").await, 0);
+
+        // Server-owned caches are gone; the media file is untouched.
+        assert!(!dl_path.exists(), "download cache removed");
+        assert!(!subtitle_file.exists(), "subtitle cache removed");
+        assert!(!trickplay_file.exists(), "trickplay cache removed");
+        assert!(media_file.exists(), "media file never touched");
+        assert!(
+            count(&db.pool, "SELECT COUNT(*) FROM collections").await == 1,
+            "collection survives"
+        );
+        assert!(
+            mariner_core::models::media_item::find_by_id(&db.pool, item.id.clone())
+                .await
+                .is_err(),
+            "item row gone"
+        );
+    }
+
+    #[tokio::test]
+    async fn delete_item_missing_returns_404() {
+        let (state, token, _db) = authenticated_test_state().await;
+        let app = router().with_state(state);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("DELETE")
+                    .uri("/api/v1/items/00000000-0000-4000-8000-000000000000")
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::NOT_FOUND);
+    }
 
     async fn body_json(response: axum::response::Response) -> serde_json::Value {
         let bytes = response.into_body().collect().await.unwrap().to_bytes();

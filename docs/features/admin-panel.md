@@ -1,0 +1,106 @@
+# Admin Panel
+
+The admin dashboard (`/admin/*`) turns every admin destination into a real,
+server-backed screen. It was built in six phases (foundation, config
+management, feature backends, wire-up, new pages, cleanup) — plan at
+`docs/plans/archive/admin-panel.md`.
+
+## What the admin gets
+
+| Page | Data source | Controls |
+|---|---|---|
+| Overview | `GET /system/info`, `GET /system/storage`, `GET /activity-feed` | counts, version, uptime, storage bar, recent activity |
+| Users + user detail | `GET /users`, `GET /users/{id}/stats` | create/edit/delete users, library access, watch stats |
+| Libraries | `GET /libraries` | add/edit/delete, detect-folders, per-library schedule |
+| Scan | `GET /libraries/{id}/trickplay-status`, scan-schedules | scan start/cancel, schedule editor, trickplay status |
+| Storage | `GET /system/storage`, `GET /admin/downloads` | per-library bytes, caches, data-dir gauge, per-row download delete |
+| Backups | `/backups` CRUD | create, download, delete, restore (applied on next restart) |
+| Duplicates | `GET /admin/duplicates` | remove an item (file stays on disk), keep (local dismissal) |
+| Devices | `GET /sessions` | per-session revoke; revoking your own session signs you out |
+| Health | `GET /admin/health` | missing files, needs-review items, per-library pipeline status |
+| Webhooks | `/webhooks` CRUD | create/delete, per-webhook test delivery |
+| Settings | `GET/PUT/DELETE /settings/{key}` | editable registry with value source + restart badges |
+| Import / Requests / Sync / Bandwidth / Power | — | honest `ComingSoonPanel` (MAR-061 / MAR-079 / MAR-047), no fake flows |
+
+## Settings subsystem (config management)
+
+A registry (`crates/core/src/config.rs`, `EDITABLE_SETTINGS`) defines every
+admin-editable setting: key, `SettingKind` (String/Bool/U64/U32/U8/Usize/
+LogLevel/LogFormat), its env var, whether it is **hot** (applies instantly via
+an injection point) or restart-required, and its settings tab. `validate_setting`
+is the single validation site (type + range, e.g. `trickplay.jpeg_quality` 2–31,
+`activity_feed.retention_days` 1–365).
+
+`ConfigStore` (`crates/core/src/config_store.rs`) layers values: default →
+file → env → **DB** (the `app_settings` table is the top layer, so the admin UI
+shows and controls the effective value — provenance is always visible).
+`SettingsService` applies hot values at their injection points (`main.rs`:
+log-level tracing reload, session expiry, downloads TTL, activity-feed
+retention, trickplay `jpeg_quality`/`enabled`, `server.name`).
+
+Registry (current):
+
+| Key | Kind | Hot | Section |
+|---|---|---|---|
+| `server.name` | String | yes | General |
+| `auth.session_expiry_hours` | U64 | yes | Session |
+| `log_level` | LogLevel | yes | Logging |
+| `logging.format` | LogFormat | no | Logging |
+| `activity_feed.retention_days` | U32 | yes | Events |
+| `activity_feed.max_rows` | U32 | yes | Events |
+| `downloads.ttl_seconds` | U64 | yes | Downloads |
+| `trickplay.enabled` | Bool | yes | Playback |
+| `trickplay.jpeg_quality` | U8 | yes | Playback |
+| `trickplay.max_concurrent` | Usize | no | Playback |
+| `enrichment.metadata_language` | String | no | Playback |
+| `enrichment.probe_enabled` | Bool | no | Playback |
+
+API: `GET /settings` lists every entry with `source`
+(`default`/`file`/`env`/`db`) and `restart_required`; `PUT /settings/{key}`
+with `{value: any}` returns `SettingAppliedResponse {key, value, source,
+restart_required, applied}`; `DELETE /settings/{key}` resets to the default
+(idempotent). Unknown key or invalid value → 422.
+
+## New backend features
+
+- **Backups (`crates/core/src/services/backup.rs` + `models/backup.rs`).**
+  SQLite online backup via the rusqlite backup API (no `VACUUM INTO`).
+  `database.backups_dir` (default `./data/backups`, auto-created).
+  Restore writes a `restore.pending` marker; `apply_pending_restore` swaps
+  the DB on the next boot — failure keeps the existing DB and logs loudly.
+  Backup download is a ranged file serve (`routes/serve.rs`).
+- **Duplicates (`routes/admin.rs`).** Groups on `(size, duration_seconds)`
+  from probed items; unprobed items (no duration) are excluded; capped at
+  100 groups / 20 items. `DELETE /items/{id}` (admin-only) removes DB rows
+  and caches — the media file stays on disk and a rescan re-imports it.
+- **Media health.** Missing files + `needs_review` items (each capped at
+  50) plus per-library pipeline status; `summary` is `ok` when both buckets
+  are empty.
+- **Scan schedules (`models/scan_schedule.rs` + `services/schedule.rs`).**
+  One row per library (`UNIQUE(library_id)`, cascade with the library);
+  interval ≥ 15 minutes (422 otherwise); a boot `tokio` tick fires due
+  schedules, skipping busy libraries silently (409 → no `next_run_at`
+  move). `GET /scan-schedules` + `GET/PUT/DELETE /libraries/{id}/schedule`.
+- **Watch stats.** `GET /users/{id}/stats`: totals from `completed = 1`
+  playback rows only; monthly buckets for the last 6 months, zero-padded.
+- **Webhook test.** `POST /webhooks/{id}/test` performs a live delivery;
+  success → 200 `{delivered: true}`, failure → 502 with the reason.
+  No retries, no bus publish.
+- **Trickplay toggle.** `PUT /libraries/{id}` gained the optional
+  `trickplay_enabled` field (existing update bodies still parse).
+
+## New events
+
+`settings.updated`, `session.revoked`, `backup.created`,
+`backup.restored`, `scan_schedule.updated` (see `crates/core/src/events.rs`
+for the exact `EVENT_NAME` constants) — published on the same EventBus as
+the existing scan/enrichment/stream events.
+
+## Frontend conventions
+
+Admin pages consume `hooks/use-*.ts` against the generated openapi-fetch
+`client` (TanStack Query, keys in `lib/query-keys.ts`); no `lib/mock`
+`initialData` remains anywhere under `pages/admin/**` or the admin hooks.
+Every page has skeleton → data → empty → error states (ADR-047) and
+`ComingSoonPanel` on the placeholder tabs. Tests mock the client via
+`test/mocks/client.ts` (`createClientMockShape` + `apiOk`).

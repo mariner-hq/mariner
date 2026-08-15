@@ -341,6 +341,67 @@ pub async fn counts_by_library_ids(
     Ok(rows.into_iter().collect())
 }
 
+/// Count media items currently present on disk (`missing_since IS NULL`).
+///
+/// Global admin/system count — no content-rating filter (the admin sees
+/// everything).
+pub async fn count_present(pool: &SqlitePool) -> Result<i64, ModelError> {
+    let row: (i64,) =
+        sqlx::query_as("SELECT COUNT(*) FROM media_items WHERE missing_since IS NULL")
+            .fetch_one(pool)
+            .await
+            .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    Ok(row.0)
+}
+
+/// Count media items currently missing from disk (`missing_since IS NOT NULL`).
+pub async fn count_missing(pool: &SqlitePool) -> Result<i64, ModelError> {
+    let row: (i64,) =
+        sqlx::query_as("SELECT COUNT(*) FROM media_items WHERE missing_since IS NOT NULL")
+            .fetch_one(pool)
+            .await
+            .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    Ok(row.0)
+}
+
+/// Sum of `size` across present media items (bytes).
+///
+/// `NULL`-safe: an empty table sums to 0, not NULL.
+pub async fn sum_present_size(pool: &SqlitePool) -> Result<i64, ModelError> {
+    let row: (i64,) = sqlx::query_as(
+        "SELECT COALESCE(SUM(size), 0) FROM media_items WHERE missing_since IS NULL",
+    )
+    .fetch_one(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    Ok(row.0)
+}
+
+/// Per-library present-item count, present bytes, and missing count.
+///
+/// Returns a map library_id → (present_count, present_bytes, missing_count).
+/// Libraries with no items at all are omitted. Drives the admin Storage page.
+pub async fn size_by_library(
+    pool: &SqlitePool,
+) -> Result<std::collections::HashMap<LibraryId, (i64, i64, i64)>, ModelError> {
+    let rows: Vec<(LibraryId, i64, i64, i64)> = sqlx::query_as(
+        "SELECT library_id,\n\
+                SUM(CASE WHEN missing_since IS NULL THEN 1 ELSE 0 END) AS present_count,\n\
+                COALESCE(SUM(CASE WHEN missing_since IS NULL THEN size ELSE 0 END), 0) AS present_bytes,\n\
+                SUM(CASE WHEN missing_since IS NOT NULL THEN 1 ELSE 0 END) AS missing_count\n\
+         FROM media_items GROUP BY library_id",
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    Ok(rows
+        .into_iter()
+        .map(|(id, present_count, present_bytes, missing_count)| {
+            (id, (present_count, present_bytes, missing_count))
+        })
+        .collect())
+}
+
 /// Search non-episode media items by title or person-name substring,
 /// optionally filtered by library type.
 ///
@@ -1010,6 +1071,188 @@ pub async fn delete(write_actor: &WriteActorHandle, id: ItemId) -> Result<(), Mo
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
 
     Ok(())
+}
+
+/// A group of duplicate media items: same probed duration and same file size.
+#[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
+pub struct DuplicateGroup {
+    pub size: i64,
+    pub duration_seconds: f64,
+    pub item_count: i64,
+}
+
+/// One member of a duplicate group.
+#[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
+pub struct DuplicateItem {
+    pub id: ItemId,
+    pub title: Option<String>,
+    pub path: String,
+    pub library_name: String,
+    pub size: i64,
+}
+
+/// Probable duplicate detection (v1): present, probed items grouped by
+/// `(size, duration_seconds)` with more than one member. Unprobed items have
+/// no duration and are excluded — the UI copy says so honestly. Capped at
+/// `max_groups` groups / `max_items_per_group` members.
+pub async fn find_duplicate_groups(
+    pool: &SqlitePool,
+    max_groups: i64,
+    max_items_per_group: i64,
+) -> Result<Vec<(DuplicateGroup, Vec<DuplicateItem>)>, ModelError> {
+    let groups: Vec<DuplicateGroup> = sqlx::query_as::<_, DuplicateGroup>(
+        "SELECT mi.size AS size, ti.duration_seconds AS duration_seconds, \
+                COUNT(*) AS item_count \
+         FROM media_items mi \
+         JOIN media_technical_info ti ON ti.media_item_id = mi.id \
+         WHERE mi.missing_since IS NULL AND ti.duration_seconds IS NOT NULL \
+         GROUP BY mi.size, ti.duration_seconds \
+         HAVING COUNT(*) > 1 \
+         ORDER BY item_count DESC, size DESC \
+         LIMIT ?1",
+    )
+    .bind(max_groups)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+
+    if groups.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    // Every group's members in ONE query (no per-group round trips): the
+    // window function caps each group at `max_items_per_group` in SQL so the
+    // fetch stays bounded even when a group has hundreds of members. Group
+    // order matches the groups query (item_count DESC, size DESC); members
+    // are ordered by library then path inside each group.
+    #[derive(Debug, sqlx::FromRow)]
+    struct RankedDuplicateItem {
+        id: ItemId,
+        title: Option<String>,
+        path: String,
+        library_name: String,
+        size: i64,
+        duration_seconds: f64,
+        item_count: i64,
+    }
+    let rows: Vec<RankedDuplicateItem> = sqlx::query_as::<_, RankedDuplicateItem>(
+        "WITH dups(size, duration_seconds, item_count) AS (\
+            SELECT mi.size, ti.duration_seconds, COUNT(*) \
+            FROM media_items mi \
+            JOIN media_technical_info ti ON ti.media_item_id = mi.id \
+            WHERE mi.missing_since IS NULL AND ti.duration_seconds IS NOT NULL \
+            GROUP BY mi.size, ti.duration_seconds \
+            HAVING COUNT(*) > 1 \
+            ORDER BY COUNT(*) DESC, mi.size DESC \
+            LIMIT ?1 \
+         ), ranked AS (\
+            SELECT mi.id AS id, mm.title AS title, mi.path AS path, \
+                   l.name AS library_name, mi.size AS size, \
+                   ti.duration_seconds AS duration_seconds, d.item_count, \
+                   ROW_NUMBER() OVER (\
+                     PARTITION BY mi.size, ti.duration_seconds \
+                     ORDER BY l.name, mi.path \
+                   ) AS rn \
+            FROM media_items mi \
+            JOIN media_technical_info ti ON ti.media_item_id = mi.id \
+            LEFT JOIN media_metadata mm ON mm.media_item_id = mi.id \
+            JOIN libraries l ON l.id = mi.library_id \
+            JOIN dups d ON d.size = mi.size AND d.duration_seconds = ti.duration_seconds \
+            WHERE mi.missing_since IS NULL \
+         ) \
+         SELECT id, title, path, library_name, size, duration_seconds, item_count \
+         FROM ranked WHERE rn <= ?2 \
+         ORDER BY item_count DESC, size DESC, duration_seconds DESC, library_name, path",
+    )
+    .bind(max_groups)
+    .bind(max_items_per_group)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+
+    // Re-group the flat rows by (size, duration) — the ORDER BY keeps each
+    // group contiguous. `item_count` on the first row of each group is the
+    // group's true size (from the group query), not the capped fetch.
+    let mut result: Vec<(DuplicateGroup, Vec<DuplicateItem>)> = Vec::with_capacity(groups.len());
+    let mut current_key: Option<(i64, f64)> = None;
+    let mut current_count = 0i64;
+    let mut current_items: Vec<DuplicateItem> = Vec::new();
+    for row in rows {
+        let key = (row.size, row.duration_seconds);
+        if current_key != Some(key) {
+            if let Some((size, duration_seconds)) = current_key {
+                result.push((
+                    DuplicateGroup {
+                        size,
+                        duration_seconds,
+                        item_count: current_count,
+                    },
+                    std::mem::take(&mut current_items),
+                ));
+            }
+            current_key = Some(key);
+            current_count = row.item_count;
+        }
+        current_items.push(DuplicateItem {
+            id: row.id,
+            title: row.title,
+            path: row.path,
+            library_name: row.library_name,
+            size: row.size,
+        });
+    }
+    if let Some((size, duration_seconds)) = current_key {
+        result.push((
+            DuplicateGroup {
+                size,
+                duration_seconds,
+                item_count: current_count,
+            },
+            current_items,
+        ));
+    }
+    Ok(result)
+}
+
+/// A health-check row: an item needing attention.
+#[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
+pub struct HealthItem {
+    pub id: ItemId,
+    pub title: Option<String>,
+    pub path: String,
+}
+
+/// Present items whose file disappeared from disk (`missing_since` set).
+pub async fn find_missing(pool: &SqlitePool, limit: i64) -> Result<Vec<HealthItem>, ModelError> {
+    sqlx::query_as::<_, HealthItem>(
+        "SELECT mi.id AS id, mm.title AS title, mi.path AS path \
+         FROM media_items mi \
+         LEFT JOIN media_metadata mm ON mm.media_item_id = mi.id \
+         WHERE mi.missing_since IS NOT NULL \
+         ORDER BY mi.updated_at DESC LIMIT ?1",
+    )
+    .bind(limit)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
+/// Items whose provider metadata was flagged `needs_review`.
+pub async fn find_needs_review(
+    pool: &SqlitePool,
+    limit: i64,
+) -> Result<Vec<HealthItem>, ModelError> {
+    sqlx::query_as::<_, HealthItem>(
+        "SELECT mi.id AS id, mm.title AS title, mi.path AS path \
+         FROM media_metadata mm \
+         JOIN media_items mi ON mi.id = mm.media_item_id \
+         WHERE mm.needs_review = 1 \
+         ORDER BY mm.updated_at DESC LIMIT ?1",
+    )
+    .bind(limit)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
 /// Find all media items (episodes) belonging to a season, ordered by episode number.

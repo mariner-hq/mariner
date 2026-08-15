@@ -1,36 +1,32 @@
-import { describe, expect, it, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
+import { screen } from "@testing-library/react";
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  Outlet,
+  RouterProvider,
+} from "@tanstack/react-router";
 import { ScreenTimeTab } from "../ScreenTimeTab";
+import { renderWithProvider } from "@/test/render-page";
 import { strings } from "@/lib/strings";
 
-function renderTab(dailyLimit: number) {
-  return render(
-    <ScreenTimeTab
-      screenEnabled
-      setScreenEnabled={vi.fn()}
-      dailyLimit={dailyLimit}
-      setDailyLimit={vi.fn()}
-      windowStart="06:00"
-      setWindowStart={vi.fn()}
-      windowEnd="22:00"
-      setWindowEnd={vi.fn()}
-    />,
-  );
+function renderTab() {
+  const rootRoute = createRootRoute({ component: Outlet });
+  const panelRoute = createRoute({ getParentRoute: () => rootRoute, path: "/screen-time", component: ScreenTimeTab });
+  const router = createRouter({
+    routeTree: rootRoute.addChildren([panelRoute]),
+    history: createMemoryHistory({ initialEntries: ["/screen-time"] }),
+  });
+  return renderWithProvider(<RouterProvider router={router} />);
 }
 
 describe("ScreenTimeTab", () => {
-  it("renders the seeded daily limit as the selected option", () => {
-    renderTab(120);
-    const select = screen.getByRole<HTMLSelectElement>("combobox");
-    expect(select.value).toBe("120");
-  });
+  it("renders the MAR-066 coming-soon panel instead of a simulated form", async () => {
+    renderTab();
 
-  it("handles a 0 limit — \"No limit\" is an option, never a blank select", () => {
-    // Regression (round-3): u-admin seeds dailyLimitMinutes 0; a controlled
-    // select whose value is missing from the options renders blank.
-    renderTab(0);
-    const select = screen.getByRole<HTMLSelectElement>("combobox");
-    expect(select.value).toBe("0");
-    expect(screen.getByRole("option", { name: strings.admin.users.noLimit })).toBeInTheDocument();
+    expect(await screen.findByText(strings.admin.comingSoon.title)).toBeInTheDocument();
+    expect(screen.getByText(`${strings.admin.comingSoon.body} (MAR-066)`)).toBeInTheDocument();
   });
 });

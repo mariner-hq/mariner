@@ -414,6 +414,34 @@ erDiagram
     USERS ||--o{ SHARE_TOKENS : "ON DELETE CASCADE, created_by"
     LIBRARIES ||--o{ SHARE_TOKENS : "ON DELETE RESTRICT, library_id"
     MEDIA_ITEMS ||--o{ SHARE_TOKENS : "ON DELETE RESTRICT, item_id"
+
+    APP_SETTINGS {
+        TEXT key PK "dotted registry path, e.g. server.name"
+        TEXT value "JSON-encoded typed value"
+        INTEGER updated_at
+    }
+
+    BACKUPS {
+        TEXT id PK "UUID v7"
+        TEXT file_path "absolute path under [database].backups_dir"
+        INTEGER size_bytes
+        TEXT created_by FK "SET NULL on user delete"
+        INTEGER created_at
+    }
+
+    SCAN_SCHEDULES {
+        TEXT id PK "UUID v7"
+        TEXT library_id FK "UNIQUE — one schedule per library"
+        INTEGER enabled "default 1"
+        INTEGER interval_minutes "CHECK >= 15"
+        INTEGER next_run_at "NULL = needs first computation"
+        INTEGER last_run_at
+        INTEGER created_at
+        INTEGER updated_at
+    }
+
+    USERS ||--o{ BACKUPS : "ON DELETE SET NULL, created_by"
+    LIBRARIES ||--o| SCAN_SCHEDULES : "ON DELETE CASCADE"
 ```
 
 **Key schema decisions:**
@@ -445,6 +473,8 @@ erDiagram
 - **Trickplay thumbnails (MAR-044):** `trickplay_data` holds one row per media item (1:1) -- the sprite sheet JPEG path (relative to the configured `[trickplay] cache_dir`) and an inline JSON manifest mapping frame timestamp to grid position. CASCADE on the FK -- sprite data is derived from the file and meaningless without it. **Generation runs during enrichment, not on-demand** -- a deliberate divergence from the MAR-021/030 on-demand pattern (rationale: near-100% eventual use; first-seek stall is worse UX than a slightly longer enrichment pass). The freshness guard compares `source_mtime` against the source file's mtime, same pattern as probing. Generation reads `duration_seconds` from `media_technical_info` (must be probed first), computes frame count and grid layout, then spawns ffmpeg with the `fps` + `scale` + `tile` filter. The manifest is built mathematically from the generation parameters -- no separate manifest file. Configurable via `[trickplay]`: `cache_dir`, `interval_seconds` (default 10), `thumb_width`/`thumb_height` (320×180), `tile_columns` (10). Served via `GET /items/:id/trickplay` (manifest JSON) and `GET /items/:id/trickplay/sprite.jpg` (JPEG sprite with 24h cache). 404 when not generated, 503 when the service is not configured.
 - **Activity feed (MAR-048):** `activity_feed` is an append-only log of domain events -- `event_name` (stable name), `event_data` (the JSON-serialized event, self-describing via its `event` field), and `created_at`. No FKs (events reference items/users that may be soft-deleted) and no updates, ever. Retention is enforced by the background prune task, not by the write path: entries older than 30 days OR beyond the newest 10 000 rows are deleted hourly (ADR-011 -- window and cap stated explicitly).
 - **Webhook configs (MAR-048):** `webhook_configs` holds one row per admin-defined webhook destination -- `url`, `event_types` (JSON array of event-name strings; the catalog grows over time so unknown names are stored, not rejected), `created_by` (FK to `users`, `ON DELETE CASCADE` -- configs die with the admin who created them), and an `enabled` flag. The event-type filter runs in Rust after fetching enabled rows (admin-sized table, a SQL `json_each` join would be premature). `created_by` CASCADE is the same exception pattern as sessions/share tokens (an admin's configs are meaningless without them).
+- **Admin tables (admin panel, 2026-08-15):** three additive tables. `app_settings` is the DB layer of the config stack -- `key` IS the primary key (ADR-030 §8 allows key-as-PK for token-like tables), values are JSON-encoded so every `SettingKind` round-trips through `serde_json::Value`. `backups` holds one row per backup file under `[database].backups_dir`; `created_by` is `ON DELETE SET NULL` -- a deliberate ADR-011 exception (a backup row must never block deleting a user; the filename is server-constructed, never user input). `scan_schedules` keeps one row per library (`UNIQUE(library_id)`, upsert-conflict target) with `interval_minutes CHECK (>= 15)`; the FK CASCADEs with the library -- a schedule is meaningless without it (join-row exception, same pattern as MAR-016/019/020).
+- **Review hardening (2026-08-15):** `sessions` gained an opaque `id` (TEXT PK, UUID) so the admin device list revokes by id -- the raw bearer token stays the UNIQUE token column, never serialized. `media_metadata` gained `idx_media_metadata_needs_review(needs_review, updated_at)` for the health page (the column alone was a full scan).
 
 ---
 
@@ -854,6 +884,10 @@ Nested keys use double-underscore (`__`) as separator. Semicolon (`;`) is the li
 | `hwaccel` | `String` | `"none"` | `none` \| `nvenc` \| `vaapi` \| `videotoolbox` \| `qsv` \| `vulkan`; env `MARINER_TRICKPLAY__HWACCEL` |
 | `hwaccel_device` | `u32` | `0` | Device index for multi-GPU; env `MARINER_TRICKPLAY__HWACCEL_DEVICE` |
 
+**Admin-panel additions (2026-08-15):** `server.name` (default `"Mariner"`, shown in the admin header/settings), `database.backups_dir` (default `./data/backups`, auto-created on first backup), and the `[activity_feed]` section (`retention_days` default 30, `max_rows` default 10 000 -- same values the prune task always used, now configurable).
+
+**Fourth layer: runtime settings (admin panel, 2026-08-15).** On top of the three static layers sits the DB `app_settings` table, edited via `PUT /settings/{key}`. Precedence is default → file → env → **DB** -- the admin UI controls the *effective* value. Provenance is per-setting (`source: default|file|env|db` from `GET /settings`); settings marked hot in the `EDITABLE_SETTINGS` registry are applied at their injection points immediately, the rest show a restart badge. See `docs/features/admin-panel.md`.
+
 ---
 
 ## 9. Error Architecture
@@ -920,6 +954,12 @@ graph TD
 | `LibraryPathLocked` (MAR-101 -- path change on a library with content) | 409 | `conflict` |
 | `ScanOrchestratorError::AlreadyScanning` / `NotScanning` (MAR-101) | 409 | `conflict` |
 | `ScanOrchestratorError::PathUnset` (MAR-101) | 422 | `unprocessable_entity` |
+| `SettingsError::InvalidSettingKey` / `SettingsError::InvalidValue` (admin panel) | 422 | `unprocessable_entity` |
+| `ScheduleError::InvalidInterval` (admin panel -- interval < 15 min) | 422 | `unprocessable_entity` |
+| `ModelError::ScanScheduleNotFound` (admin panel) | 404 | `not_found` |
+| `DownloadServiceError::DownloadNotFound` / `FileMissing` (admin panel -- admin downloads list/delete) | 404 | `not_found` |
+| `BackupError::RestoreFailed` (admin panel -- restore on next boot) | 500 | `internal_server_error` |
+| webhook test delivery failure (admin panel -- route-level `ApiError::BadGateway`, `POST /webhooks/{id}/test`) | 502 | `bad_gateway` |
 
 **Startup dependency check (MAR-040):** before the server starts, the
 binary verifies `ffmpeg` and `ffprobe` resolve on `PATH`
@@ -949,7 +989,7 @@ crates/core/src/models/<name>/
 
 ```mermaid
 graph LR
-    subgraph "crates/core/src/models/ -- 24 entity modules"
+    subgraph "crates/core/src/models/ -- 27 entity modules"
         L[library/<br/>model.rs + repo.rs]
         MI[media_item/<br/>model.rs + repo.rs]
         MM[media_metadata/<br/>model.rs + repo.rs]
@@ -974,6 +1014,9 @@ graph LR
         DL[download/<br/>model.rs + repo.rs]
         AF[activity_feed/<br/>model.rs + repo.rs]
         WC[webhook_config/<br/>model.rs + repo.rs]
+        AS[app_setting/<br/>model.rs + repo.rs]
+        BK[backup/<br/>model.rs + repo.rs]
+        SS[scan_schedule/<br/>model.rs + repo.rs]
     end
 
     SCANNER[Scanner] --> MI
@@ -1003,6 +1046,9 @@ graph LR
     style DL fill:#1565c0,color:#fff
     style AF fill:#1565c0,color:#fff
     style WC fill:#1565c0,color:#fff
+    style AS fill:#1565c0,color:#fff
+    style BK fill:#1565c0,color:#fff
+    style SS fill:#1565c0,color:#fff
 ```
 
 **Visibility rules (ADR-023):**
@@ -1031,6 +1077,17 @@ write SQL themselves and never reach into another table's module.
   `delete_beyond_newest` (row cap)
 - `webhook_config/` -- `insert`, `find_by_id`, `find_all`, `find_enabled_for_event`
   (enabled rows filtered in Rust), `delete_by_id`
+
+**Admin-panel additions (2026-08-15):** three new flat modules (model + repo
+in one file, no `repo.rs` split — small entities, one table each):
+- `app_setting.rs` -- `AppSetting` (key/value/updated_at); `find_all`,
+  `find_by_key`, `upsert` (conflicts on `key`, via the WriteActor), `delete`
+- `backup.rs` -- `Backup` (id/file_path/size_bytes/created_by/created_at);
+  `find_all`, `find_by_id`, `insert`, `delete` (via the WriteActor); the file
+  itself lives under `[database].backups_dir`
+- `scan_schedule.rs` -- `ScanSchedule` + `UpsertScanSchedule`; `upsert`
+  (conflicts on `UNIQUE(library_id)`), `find_by_library_id`, `find_all`,
+  `list_due`, `mark_next_run`, `delete_by_library` (cascades with the library)
 
 ---
 

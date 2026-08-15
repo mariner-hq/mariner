@@ -41,8 +41,15 @@ pub mod auth;
 pub mod users;
 
 pub mod activity_feed;
+pub mod admin;
+pub mod backups;
 pub mod events;
 pub mod webhooks;
+
+pub mod serve;
+pub mod sessions;
+pub mod settings;
+pub mod system;
 
 #[cfg(test)]
 mod parental_tests;
@@ -77,7 +84,12 @@ pub fn router() -> Router<crate::AppState> {
         .merge(downloads::router())
         .merge(auth::router())
         .merge(users::router())
+        .merge(sessions::router())
+        .merge(settings::router())
+        .merge(system::router())
         .merge(activity_feed::router())
         .merge(events::router())
         .merge(webhooks::router())
+        .merge(admin::router())
+        .merge(backups::router())
 }

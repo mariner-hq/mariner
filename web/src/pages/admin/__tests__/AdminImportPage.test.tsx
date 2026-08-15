@@ -25,10 +25,12 @@ function renderAdminImport() {
 }
 
 describe("AdminImportPage", () => {
-  it("renders the import wizard on its first step", async () => {
+  it("shows the deferral panel instead of a fake wizard", async () => {
     renderAdminImport();
 
     expect(await screen.findByRole("heading", { name: strings.admin.import.title })).toBeInTheDocument();
-    expect(screen.getByText(strings.admin.import.plex)).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: strings.admin.comingSoon.title })).toBeInTheDocument();
+    expect(screen.getByText(`${strings.admin.comingSoon.body} (MAR-061)`)).toBeInTheDocument();
+    expect(screen.queryByText(strings.admin.import.plex)).not.toBeInTheDocument();
   });
 });

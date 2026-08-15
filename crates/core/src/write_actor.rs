@@ -204,6 +204,14 @@ impl WriteActorHandle {
         rx.await.map_err(|_| WriteError::NotRunning)?
     }
 
+    /// Send a `DeleteItem` command and await the result.
+    pub async fn delete_item(&self, item_id: ItemId) -> Result<(), WriteError> {
+        let (tx, rx) = oneshot::channel();
+        self.send_high(WriteCommand::DeleteItem { item_id, reply: tx })?;
+        rx.await.map_err(|_| WriteError::NotRunning)??;
+        Ok(())
+    }
+
     /// Send a `ScaffoldTvHierarchy` command and await the `(title, season) →
     /// SeasonId` map. Background write (scan pipeline), so it uses `send_low`.
     pub async fn scaffold_tv_hierarchy(
@@ -274,6 +282,10 @@ pub enum WriteCommand {
     },
     DeleteLibrary {
         library_id: LibraryId,
+        reply: oneshot::Sender<Result<u64, WriteError>>,
+    },
+    DeleteItem {
+        item_id: ItemId,
         reply: oneshot::Sender<Result<u64, WriteError>>,
     },
     ScaffoldTvHierarchy {
@@ -353,6 +365,9 @@ pub enum TableName {
     Albums,
     TvShows,
     TvSeasons,
+    AppSettings,
+    Backups,
+    ScanSchedules,
 }
 
 impl TableName {
@@ -384,6 +399,9 @@ impl TableName {
             TableName::Albums => "albums",
             TableName::TvShows => "tv_shows",
             TableName::TvSeasons => "tv_seasons",
+            TableName::AppSettings => "app_settings",
+            TableName::Backups => "backups",
+            TableName::ScanSchedules => "scan_schedules",
         }
     }
 }
@@ -707,6 +725,10 @@ impl WriteActor {
                 .map(CommandOutcome::Rows),
             WriteCommand::DeleteLibrary { library_id, .. } => self
                 .execute_delete_library(library_id)
+                .await
+                .map(|()| CommandOutcome::Rows(1)),
+            WriteCommand::DeleteItem { item_id, .. } => self
+                .execute_delete_item(item_id)
                 .await
                 .map(|()| CommandOutcome::Rows(1)),
             WriteCommand::ScaffoldTvHierarchy {
@@ -1149,6 +1171,34 @@ impl WriteActor {
         for statement in statements {
             sqlx::query(statement)
                 .bind(library_id.clone())
+                .execute(&mut self.conn)
+                .await?;
+        }
+        Ok(())
+    }
+
+    /// Delete a single media item and every database row that references it,
+    /// in FK order, inside one transaction.
+    ///
+    /// Most item-scoped FKs are `ON DELETE RESTRICT` (initial schema +
+    /// MAR-036), so the RESTRICT rows must go first, in dependency order:
+    /// `share_tokens` (item scope), `metadata_overrides`, `media_metadata`,
+    /// then the `media_items` row itself — its CASCADE children
+    /// (favorites, playback_state, collection_items, genres, cast/crew,
+    /// technical info + tracks, subtitles, trickplay, downloads) clear
+    /// themselves. Media files on disk are never touched here — the caller
+    /// removes server-owned caches.
+    async fn execute_delete_item(&mut self, item_id: &ItemId) -> Result<(), WriteError> {
+        let statements = [
+            "DELETE FROM share_tokens WHERE item_id = ?1",
+            "DELETE FROM metadata_overrides WHERE media_item_id = ?1",
+            "DELETE FROM media_metadata WHERE media_item_id = ?1",
+            "DELETE FROM media_items WHERE id = ?1",
+        ];
+
+        for statement in statements {
+            sqlx::query(statement)
+                .bind(item_id.clone())
                 .execute(&mut self.conn)
                 .await?;
         }
@@ -2004,6 +2054,7 @@ impl WriteActor {
             | WriteCommand::ActivatePinOverride { reply, .. }
             | WriteCommand::DeleteExpiredSessions { reply, .. }
             | WriteCommand::DeleteLibrary { reply, .. }
+            | WriteCommand::DeleteItem { reply, .. }
             | WriteCommand::GenericInsert { reply, .. }
             | WriteCommand::GenericUpdate { reply, .. }
             | WriteCommand::GenericDelete { reply, .. }

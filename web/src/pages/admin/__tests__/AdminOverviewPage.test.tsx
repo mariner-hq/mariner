@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { screen } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
 import {
   createMemoryHistory,
   createRootRoute,
@@ -8,8 +8,70 @@ import {
   Outlet,
   RouterProvider,
 } from "@tanstack/react-router";
-import { AdminOverviewPage } from "@/pages/admin/AdminOverviewPage";
+import { createClientMockShape, createClientMocks } from "@/test/mocks/client";
 import { renderWithProvider } from "@/test/render-page";
+import { apiOk } from "@/test/api";
+import { AdminOverviewPage } from "@/pages/admin/AdminOverviewPage";
+import { formatBytes } from "@/lib/format";
+import { strings } from "@/lib/strings";
+import type { components } from "@/types/api";
+
+type SystemInfoResponse = components["schemas"]["SystemInfoResponse"];
+type StorageResponse = components["schemas"]["StorageResponse"];
+type ActivityFeedResponse = components["schemas"]["ActivityFeedResponse"];
+
+const { clientRef } = vi.hoisted(() => ({
+  clientRef: { current: null as ReturnType<typeof createClientMockShape> | null },
+}));
+vi.mock("@/lib/client", () => {
+  const shape = createClientMockShape();
+  clientRef.current = shape;
+  return { client: shape };
+});
+const mocks = createClientMocks(clientRef.current!);
+
+const infoMock = mocks("system.info.get");
+const storageMock = mocks("system.storage.get");
+const activityMock = mocks("events.activity_feed.get");
+
+const INFO: SystemInfoResponse = {
+  version: "0.1.0",
+  server_name: "Mariner",
+  os: "Linux",
+  arch: "x86_64",
+  hostname: "server-1",
+  uptime_seconds: 3_600,
+  oidc: null,
+  counts: {
+    libraries: 4,
+    items: 42,
+    missing_items: 7,
+    shows: 17,
+    users: 8,
+    active_sessions: 3,
+    active_downloads: 5,
+    total_media_bytes: 0,
+    needs_review: 0,
+  },
+};
+
+const STORAGE: StorageResponse = {
+  libraries: [
+    { library_id: "lib-1", name: "Movies", item_count: 10, present_bytes: 1_000, missing_count: 0 },
+  ],
+  caches: [{ name: "downloads", path: "/var/lib/mariner/downloads", bytes: 500 }],
+  data_dir: { path: "/var/lib/mariner", total_bytes: 100_000, free_bytes: 40_000, used_bytes: 60_000 },
+  total_present_bytes: 1_000,
+  total_missing_items: 0,
+};
+
+const ACTIVITY: ActivityFeedResponse = {
+  items: [
+    { id: "ev-1", event_name: "library.scanned", event_data: {}, created_at: 1_700_000_000 },
+    { id: "ev-2", event_name: "stream.started", event_data: {}, created_at: 1_700_000_000 },
+  ],
+  total: 2,
+};
 
 function renderAdminOverview() {
   const rootRoute = createRootRoute({ component: Outlet });
@@ -23,15 +85,90 @@ function renderAdminOverview() {
   return renderWithProvider(<RouterProvider router={router} />);
 }
 
+beforeEach(() => {
+  infoMock.mockReset();
+  storageMock.mockReset();
+  activityMock.mockReset();
+});
+
 describe("AdminOverviewPage", () => {
   it("renders the management tiles", async () => {
     renderAdminOverview();
 
-    expect(await screen.findByText("Storage & health")).toBeInTheDocument();
-    expect(screen.getAllByText("Backups").length).toBeGreaterThan(0);
-    expect(screen.getAllByText("Import").length).toBeGreaterThan(0);
-    // "Users"/"Libraries" appear in both the tile grid and the sub-nav pills.
-    expect(screen.getAllByText("Users").length).toBeGreaterThan(0);
-    expect(screen.getAllByText("Libraries").length).toBeGreaterThan(0);
+    // The quick links always render, even while the dashboard queries pend.
+    expect(await screen.findByText(strings.admin.overviewReal.quickLinks)).toBeInTheDocument();
+    expect(screen.getAllByText(strings.admin.overview.users).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(strings.admin.overview.libraries).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(strings.admin.overview.backups).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(strings.admin.overview.import).length).toBeGreaterThan(0);
+  });
+
+  it("shows the skeleton while the dashboard queries are pending", async () => {
+    infoMock.mockImplementation(() => new Promise(() => {}));
+    storageMock.mockImplementation(() => new Promise(() => {}));
+    activityMock.mockImplementation(() => new Promise(() => {}));
+
+    renderAdminOverview();
+
+    // Page chrome is up, but no error and no dashboard content yet.
+    await screen.findByText(strings.admin.overviewReal.quickLinks);
+    expect(screen.getByRole("heading", { name: strings.admin.title })).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.queryByText(strings.admin.overviewReal.system)).not.toBeInTheDocument();
+    expect(screen.queryByText(strings.admin.overviewReal.recentActivity)).not.toBeInTheDocument();
+  });
+
+  it("renders the live dashboard: system card, stat tiles, storage bar, and recent activity", async () => {
+    infoMock.mockResolvedValue(apiOk(INFO));
+    storageMock.mockResolvedValue(apiOk(STORAGE));
+    activityMock.mockResolvedValue(apiOk(ACTIVITY));
+    renderAdminOverview();
+
+    // System card rows from the API.
+    expect(await screen.findByText("Mariner")).toBeInTheDocument();
+    expect(screen.getByText(strings.admin.overviewReal.serverName)).toBeInTheDocument();
+    expect(screen.getByText(strings.admin.overviewReal.version)).toBeInTheDocument();
+    expect(screen.getByText("0.1.0")).toBeInTheDocument();
+    expect(screen.getByText(strings.admin.overviewReal.uptime)).toBeInTheDocument();
+
+    // Stat tiles show the real counts next to their labels.
+    expect(screen.getAllByText(strings.admin.overview.libraries).length).toBeGreaterThan(0);
+    expect(screen.getByText("4")).toBeInTheDocument();
+    expect(screen.getByText(strings.admin.overviewReal.statItems)).toBeInTheDocument();
+    expect(screen.getByText("42")).toBeInTheDocument();
+    expect(screen.getAllByText(strings.admin.overview.users).length).toBeGreaterThan(0);
+    expect(screen.getByText("8")).toBeInTheDocument();
+    expect(screen.getByText(strings.admin.overviewReal.statMissing)).toBeInTheDocument();
+    expect(screen.getByText("7")).toBeInTheDocument();
+
+    // Storage bar: heading, used/free captions, and the disk progress bar.
+    expect(screen.getByRole("heading", { name: strings.admin.overviewReal.storage })).toBeInTheDocument();
+    expect(screen.getByText(strings.admin.storageReal.usedLabel(formatBytes(60_000)))).toBeInTheDocument();
+    expect(screen.getByText(strings.admin.storageReal.freeLabel(formatBytes(40_000)))).toBeInTheDocument();
+    expect(screen.getByRole("progressbar")).toBeInTheDocument();
+
+    // Recent activity lists the event names straight from the API.
+    expect(screen.getByText(strings.admin.overviewReal.recentActivity)).toBeInTheDocument();
+    expect(screen.getByText("library.scanned")).toBeInTheDocument();
+    expect(screen.getByText("stream.started")).toBeInTheDocument();
+  });
+
+  it("shows the error state with a retry action when system info fails", async () => {
+    infoMock.mockResolvedValue({
+      data: undefined,
+      error: { code: "internal", message: "database unavailable" },
+      response: new Response(),
+    });
+    storageMock.mockResolvedValue(apiOk(STORAGE));
+    activityMock.mockResolvedValue(apiOk(ACTIVITY));
+
+    renderAdminOverview();
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(strings.error.generic);
+    expect(screen.getByRole("button", { name: strings.error.retry })).toBeInTheDocument();
+
+    // Retry re-runs the failed query.
+    fireEvent.click(screen.getByRole("button", { name: strings.error.retry }));
+    await waitFor(() => expect(infoMock).toHaveBeenCalledTimes(2));
   });
 });

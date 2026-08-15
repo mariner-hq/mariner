@@ -32,10 +32,12 @@ function renderAdminRequests() {
 }
 
 describe("AdminRequestsPage", () => {
-  it("renders the request inbox with its title", async () => {
+  it("shows the deferral panel instead of a fake inbox", async () => {
     renderAdminRequests();
 
     expect(await screen.findByRole("heading", { name: strings.guest.inbox })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: strings.guest.sendRequest })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: strings.admin.comingSoon.title })).toBeInTheDocument();
+    expect(screen.getByText(`${strings.admin.comingSoon.body} (MAR-079)`)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: strings.guest.sendRequest })).not.toBeInTheDocument();
   });
 });

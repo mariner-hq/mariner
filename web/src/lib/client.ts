@@ -4,6 +4,16 @@ import { api } from "./api";
 import type { components, paths } from "@/types/api";
 
 export const client = {
+  admin: {
+    duplicates: {
+      get: () =>
+        api.GET("/api/v1/admin/duplicates", {}),
+    },
+    health: {
+      get: () =>
+        api.GET("/api/v1/admin/health", {}),
+    },
+  },
   auth: {
     login: {
       post: (body: components["schemas"]["LoginRequest"]) =>
@@ -34,6 +44,26 @@ export const client = {
     register: {
       post: (body: components["schemas"]["RegisterRequest"]) =>
         api.POST("/api/v1/auth/register", { body }),
+    },
+  },
+  backups: {
+    deleteById: {
+      delete: (id: string) =>
+        api.DELETE("/api/v1/backups/{id}", { params: { path: { id } } }),
+    },
+    getById: {
+      get: (id: string) =>
+        api.GET("/api/v1/backups/{id}", { params: { path: { id } } }),
+    },
+    list: {
+      get: () =>
+        api.GET("/api/v1/backups", {}),
+      post: () =>
+        api.POST("/api/v1/backups", {}),
+    },
+    restore: {
+      post: (id: string) =>
+        api.POST("/api/v1/backups/{id}/restore", { params: { path: { id } } }),
     },
   },
   collections: {
@@ -71,6 +101,16 @@ export const client = {
     },
   },
   downloads: {
+    admin: {
+      deleteById: {
+        delete: (id: string) =>
+          api.DELETE("/api/v1/admin/downloads/{id}", { params: { path: { id } } }),
+      },
+      list: {
+        get: () =>
+          api.GET("/api/v1/admin/downloads", {}),
+      },
+    },
     deleteById: {
       delete: (id: string) =>
         api.DELETE("/api/v1/downloads/{id}", { params: { path: { id } } }),
@@ -137,6 +177,10 @@ export const client = {
     },
   },
   items: {
+    deleteById: {
+      delete: (id: string) =>
+        api.DELETE("/api/v1/items/{id}", { params: { path: { id } } }),
+    },
     getById: {
       get: (id: string) =>
         api.GET("/api/v1/items/{id}", { params: { path: { id } } }),
@@ -188,6 +232,18 @@ export const client = {
         post: (id: string) =>
           api.POST("/api/v1/libraries/{id}/scan/cancel", { params: { path: { id } } }),
       },
+    },
+    scan_schedules: {
+      get: () =>
+        api.GET("/api/v1/scan-schedules", {}),
+    },
+    schedule: {
+      get: (id: string) =>
+        api.GET("/api/v1/libraries/{id}/schedule", { params: { path: { id } } }),
+      put: (id: string, body: components["schemas"]["ScheduleRequest"]) =>
+        api.PUT("/api/v1/libraries/{id}/schedule", { params: { path: { id } }, body }),
+      delete: (id: string) =>
+        api.DELETE("/api/v1/libraries/{id}/schedule", { params: { path: { id } } }),
     },
     shows: {
       get: (id: string, query: paths["/api/v1/libraries/{id}/shows"]["get"]["parameters"]["query"]) =>
@@ -278,6 +334,30 @@ export const client = {
     list: {
       get: (query: paths["/api/v1/search"]["get"]["parameters"]["query"]) =>
         api.GET("/api/v1/search", { params: { query } }),
+    },
+  },
+  sessions: {
+    deleteById: {
+      delete: (id: string) =>
+        api.DELETE("/api/v1/sessions/{id}", { params: { path: { id } } }),
+    },
+    list: {
+      get: () =>
+        api.GET("/api/v1/sessions", {}),
+    },
+  },
+  settings: {
+    deleteById: {
+      delete: (key: string) =>
+        api.DELETE("/api/v1/settings/{key}", { params: { path: { key } } }),
+    },
+    list: {
+      get: () =>
+        api.GET("/api/v1/settings", {}),
+    },
+    update: {
+      put: (key: string, body: components["schemas"]["UpdateSettingRequest"]) =>
+        api.PUT("/api/v1/settings/{key}", { params: { path: { key } }, body }),
     },
   },
   share: {
@@ -399,6 +479,14 @@ export const client = {
       get: () =>
         api.GET("/api/v1/health", {}),
     },
+    info: {
+      get: () =>
+        api.GET("/api/v1/system/info", {}),
+    },
+    storage: {
+      get: () =>
+        api.GET("/api/v1/system/storage", {}),
+    },
   },
   users: {
     deleteById: {
@@ -421,6 +509,10 @@ export const client = {
       post: (body: components["schemas"]["CreateUserRequest"]) =>
         api.POST("/api/v1/users", { body }),
     },
+    stats: {
+      get: (id: string) =>
+        api.GET("/api/v1/users/{id}/stats", { params: { path: { id } } }),
+    },
     update: {
       put: (id: string, body: components["schemas"]["UpdateUserRequest"]) =>
         api.PUT("/api/v1/users/{id}", { params: { path: { id } }, body }),
@@ -436,6 +528,10 @@ export const client = {
         api.GET("/api/v1/webhooks", {}),
       post: (body: components["schemas"]["CreateWebhookRequest"]) =>
         api.POST("/api/v1/webhooks", { body }),
+    },
+    test: {
+      post: (id: string) =>
+        api.POST("/api/v1/webhooks/{id}/test", { params: { path: { id } } }),
     },
   }
 };

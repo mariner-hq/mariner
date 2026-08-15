@@ -1,85 +1,187 @@
-import { useEffect, useState } from "react";
-import { Archive, DatabaseBackup, Loader2, RotateCcw } from "lucide-react";
+import { useState } from "react";
+import { Archive, Download, RotateCcw, Trash2, X } from "lucide-react";
 import { AdminPageLayout } from "@/components/admin/AdminPageLayout";
+import { Banner } from "@/components/ui/Banner";
 import { Button } from "@/components/ui/Button";
-import { Switch } from "@/components/ui/Switch";
-import { formatRelativeTime } from "@/lib/format";
-import { useBackupState } from "@/hooks/use-admin-libraries";
+import { Dialog } from "@/components/ui/Dialog";
+import { EmptyState } from "@/components/ui/EmptyState";
+import { ErrorState } from "@/components/ui/ErrorState";
+import { LoadingState } from "@/components/ui/LoadingState";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/Table";
+import { useBackups, useCreateBackup, useDeleteBackup, useRestoreBackup } from "@/hooks/use-backups";
+import { isApiError } from "@/lib/api";
+import { formatBytes, formatDate } from "@/lib/format";
 import { strings } from "@/lib/strings";
+import type { components } from "@/types/api";
 
-/** Backup & restore wizard (11 backup restore). */
+type BackupResponse = components["schemas"]["BackupResponse"];
+type RestoreAcceptedResponse = components["schemas"]["RestoreAcceptedResponse"];
+
+/** Backup & restore — create, download, delete, and restore snapshots. */
 export function AdminBackupPage() {
-  const { data: backup } = useBackupState();
-  const [lastBackupAt, setLastBackupAt] = useState<number | null>(backup.lastBackupAt);
-  const [scheduleEnabled, setScheduleEnabled] = useState(backup.scheduleEnabled);
-  const [backingUp, setBackingUp] = useState(false);
-  const [restoring, setRestoring] = useState(false);
+  const { data: backups = [], isPending, isError, refetch } = useBackups();
+  const createBackup = useCreateBackup();
+  const deleteBackup = useDeleteBackup();
+  const restoreBackup = useRestoreBackup();
+  const [deleteTarget, setDeleteTarget] = useState<BackupResponse | null>(null);
+  const [restoreTarget, setRestoreTarget] = useState<BackupResponse | null>(null);
+  const [restoreAccepted, setRestoreAccepted] = useState<RestoreAcceptedResponse | null>(null);
+  const [mutationError, setMutationError] = useState<string | null>(null);
 
-  // Effect-owned timers: cleared on unmount; a repeated click can't stack two
-  // competing timers (the flag flips back before the effect can re-arm).
-  useEffect(() => {
-    if (!backingUp) return;
-    const timeout = window.setTimeout(() => {
-      setBackingUp(false);
-      setLastBackupAt(Math.floor(Date.now() / 1000));
-    }, 1_600);
-    return () => window.clearTimeout(timeout);
-  }, [backingUp]);
+  function confirmRestore() {
+    if (!restoreTarget) return;
+    setMutationError(null);
+    restoreBackup.mutate(restoreTarget.id, {
+      onSuccess: (accepted) => {
+        setRestoreTarget(null);
+        setRestoreAccepted(accepted);
+      },
+      onError: (err) => setMutationError(isApiError(err) ? err.message : strings.common.unknownError),
+    });
+  }
 
-  useEffect(() => {
-    if (!restoring) return;
-    const timeout = window.setTimeout(() => setRestoring(false), 1_800);
-    return () => window.clearTimeout(timeout);
-  }, [restoring]);
+  function confirmDelete() {
+    if (!deleteTarget) return;
+    setMutationError(null);
+    deleteBackup.mutate(deleteTarget.id, {
+      onSuccess: () => setDeleteTarget(null),
+      onError: (err) => setMutationError(isApiError(err) ? err.message : strings.common.unknownError),
+    });
+  }
+
+  const backupMutating = deleteBackup.isPending || restoreBackup.isPending;
 
   return (
-    <AdminPageLayout title={strings.admin.backups.title} body={strings.admin.overview.backupsBody}>
-      <div className="grid gap-6 lg:grid-cols-2">
-        <section className="rounded-xl border border-outline-variant/30 bg-surface-container p-5">
-          <h2 className="flex items-center gap-2 text-headline-md font-headline-md text-on-surface">
-            <Archive className="h-5 w-5 text-accent-sea-glass" aria-hidden="true" />
-            {strings.admin.backups.createBackup}
-          </h2>
-          <p className="mt-2 text-sm text-on-surface-variant">
-            {strings.admin.backups.lastBackup}: {lastBackupAt ? formatRelativeTime(lastBackupAt) : strings.admin.backups.never}
-          </p>
-          <Button variant="accent" className="mt-4 gap-2" onClick={() => setBackingUp(true)} disabled={backingUp}>
-            {backingUp ? (
-              <>
-                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                {strings.admin.backups.creating}
-              </>
-            ) : (
-              strings.admin.backups.createBackup
-            )}
-          </Button>
-          <div className="mt-5 flex items-center justify-between border-t border-outline-variant/20 pt-4">
-            <span className="text-sm font-medium text-on-surface">{strings.admin.backups.schedule}</span>
-            <Switch checked={scheduleEnabled} onCheckedChange={setScheduleEnabled} label={strings.admin.backups.schedule} />
-          </div>
-        </section>
+    <AdminPageLayout
+      title={strings.admin.backups.title}
+      body={strings.admin.overview.backupsBody}
+      actions={
+        <Button
+          variant="accent"
+          className="gap-2"
+          onClick={() =>
+            createBackup.mutate(undefined, {
+              onError: (err) => setMutationError(isApiError(err) ? err.message : strings.common.unknownError),
+            })
+          }
+          disabled={createBackup.isPending}
+        >
+          <Archive className="h-4 w-4" aria-hidden="true" />
+          {createBackup.isPending ? strings.admin.backupsReal.creating : strings.admin.backupsReal.create}
+        </Button>
+      }
+    >
+      {restoreAccepted !== null && restoreAccepted.restart_required && (
+        <Banner variant="info" className="justify-between">
+          <span>{restoreAccepted.message || strings.admin.backupsReal.restoreAccepted}</span>
+          <button
+            type="button"
+            onClick={() => setRestoreAccepted(null)}
+            className="rounded-sm p-1 text-on-secondary-container transition-colors hover:bg-secondary-container/70"
+            aria-label={strings.common.closeDialog}
+          >
+            <X className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </Banner>
+      )}
+      {mutationError && (
+        <p role="alert" className="text-sm text-error">
+          {mutationError}
+        </p>
+      )}
 
-        <section className="rounded-xl border border-outline-variant/30 bg-surface-container p-5">
-          <h2 className="flex items-center gap-2 text-headline-md font-headline-md text-on-surface">
-            <DatabaseBackup className="h-5 w-5 text-accent-sea-glass" aria-hidden="true" />
-            {strings.admin.backups.restore}
-          </h2>
-          <p className="mt-2 text-sm text-on-surface-variant">{strings.admin.backups.restoreHint}</p>
-          <Button variant="outline" className="mt-4 gap-2" onClick={() => setRestoring(true)} disabled={restoring}>
-            {restoring ? (
-              <>
-                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                {strings.admin.backups.restoreDone}
-              </>
-            ) : (
-              <>
-                <RotateCcw className="h-4 w-4" aria-hidden="true" />
-                {strings.admin.backups.restoreAction}
-              </>
-            )}
+      {isPending ? (
+        <LoadingState label={strings.common.loading} />
+      ) : isError ? (
+        <ErrorState
+          title={strings.error.generic}
+          action={
+            <Button variant="outline" onClick={() => void refetch()}>
+              {strings.error.retry}
+            </Button>
+          }
+        />
+      ) : backups.length === 0 ? (
+        <EmptyState title={strings.admin.backupsReal.empty} body={strings.admin.backupsReal.emptyBody} />
+      ) : (
+        <Table className="mt-4">
+          <TableHeader>
+            <TableRow>
+              <TableHead>{strings.admin.backupsReal.size}</TableHead>
+              <TableHead>{strings.admin.backupsReal.createdBy}</TableHead>
+              <TableHead>{strings.admin.backupsReal.date}</TableHead>
+              <TableHead>
+                <span className="sr-only">{strings.admin.backupsReal.restore}</span>
+              </TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {backups.map((backup) => (
+              <TableRow key={backup.id}>
+                <TableCell>
+                  <span className="block text-on-surface">{backup.file_name}</span>
+                  <span className="block text-xs text-on-surface-variant">{formatBytes(backup.size_bytes)}</span>
+                </TableCell>
+                <TableCell>{backup.created_by ?? ""}</TableCell>
+                <TableCell>{formatDate(backup.created_at)}</TableCell>
+                <TableCell className="text-right">
+                  <div className="flex items-center justify-end gap-2">
+                    <Button variant="outline" size="sm" asChild>
+                      <a href={`/api/v1/backups/${backup.id}`}>
+                        <Download className="h-4 w-4" aria-hidden="true" />
+                        {strings.admin.backupsReal.download}
+                      </a>
+                    </Button>
+                    <Button variant="outline" size="sm" className="gap-1" onClick={() => setRestoreTarget(backup)} disabled={backupMutating}>
+                      <RotateCcw className="h-4 w-4" aria-hidden="true" />
+                      {strings.admin.backupsReal.restore}
+                    </Button>
+                    <Button variant="outline" size="sm" className="gap-1" onClick={() => setDeleteTarget(backup)} disabled={backupMutating}>
+                      <Trash2 className="h-4 w-4" aria-hidden="true" />
+                      {strings.admin.backupsReal.delete}
+                    </Button>
+                  </div>
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      )}
+
+      <Dialog
+        open={restoreTarget !== null}
+        onOpenChange={(open) => {
+          if (!open) setRestoreTarget(null);
+        }}
+        title={strings.admin.backupsReal.restoreTitle}
+        description={strings.admin.backupsReal.restoreBody}
+      >
+        <div className="flex justify-end gap-3">
+          <Button variant="ghost" onClick={() => setRestoreTarget(null)}>
+            {strings.common.cancel}
           </Button>
-        </section>
-      </div>
+          <Button variant="destructive" onClick={confirmRestore} disabled={restoreBackup.isPending}>
+            {strings.admin.backupsReal.restore}
+          </Button>
+        </div>
+      </Dialog>
+
+      <Dialog
+        open={deleteTarget !== null}
+        onOpenChange={(open) => {
+          if (!open) setDeleteTarget(null);
+        }}
+        title={strings.admin.backupsReal.deleteTitle(deleteTarget?.file_name ?? "")}
+      >
+        <div className="flex justify-end gap-3">
+          <Button variant="ghost" onClick={() => setDeleteTarget(null)}>
+            {strings.common.cancel}
+          </Button>
+          <Button variant="destructive" onClick={confirmDelete} disabled={deleteBackup.isPending}>
+            {deleteBackup.isPending ? strings.admin.libraries.deleting : strings.admin.backupsReal.delete}
+          </Button>
+        </div>
+      </Dialog>
     </AdminPageLayout>
   );
 }

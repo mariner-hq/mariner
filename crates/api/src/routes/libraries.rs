@@ -4,9 +4,11 @@
 //! future schema changes don't become API-breaking changes.
 
 use crate::error::ApiError;
+use crate::error::ErrorBody;
 use crate::middleware::{require_admin, AuthUser};
 use crate::routes::dto::{
     DetectedFolderResponse, LibraryResponse, PaginatedItemsResponse, PaginatedShowsResponse,
+    ScanScheduleResponse,
 };
 use crate::routes::pagination::clamp_pagination;
 use axum::extract::{Path, Query, State};
@@ -17,14 +19,10 @@ use mariner_core::domain::LibraryId;
 use mariner_core::models::LibraryType;
 use mariner_core::parental::ContentRestriction;
 use mariner_core::scanner::ScanOrchestratorService;
-use mariner_core::services::{BrowseService, LibraryService};
+use mariner_core::services::{BrowseService, LibraryService, ScheduleService};
 use serde::Deserialize;
 use std::str::FromStr;
 use utoipa::ToSchema;
-
-// Used in #[utoipa::path] — not referenced in non-macro Rust code.
-#[allow(unused_imports)]
-use crate::error::ErrorBody;
 
 // Re-exported for modules that imported pagination from here before the
 // shared `pagination` module existed (e.g. smart_playlists). New consumers
@@ -49,6 +47,13 @@ pub fn router() -> Router<crate::AppState> {
         .route("/api/v1/libraries/:id/items", get(get_library_items))
         .route("/api/v1/libraries/:id/movies", get(get_movie_library_items))
         .route("/api/v1/libraries/:id/shows", get(get_tv_library_shows))
+        .route("/api/v1/scan-schedules", get(list_scan_schedules))
+        .route(
+            "/api/v1/libraries/:id/schedule",
+            get(get_scan_schedule)
+                .put(put_scan_schedule)
+                .delete(delete_scan_schedule),
+        )
 }
 
 /// Create a library (admin only).
@@ -70,6 +75,9 @@ pub struct UpdateLibraryRequest {
     /// Changing a path is rejected (409) once the library has items and a
     /// path — the path-lock rule.
     path: Option<String>,
+    /// Per-library trickplay toggle (enables thumbnails without a rescan).
+    #[serde(default)]
+    trickplay_enabled: Option<bool>,
 }
 
 /// Query parameters for `GET /libraries/{id}/items` — pagination plus the
@@ -356,7 +364,13 @@ pub async fn update_library(
         .map(LibraryType::from_str)
         .transpose()?;
     let lib = service
-        .update(LibraryId::parse_str(&id)?, req.name, r#type, req.path)
+        .update(mariner_core::services::UpdateLibraryParams {
+            id: LibraryId::parse_str(&id)?,
+            name: req.name,
+            r#type,
+            path: req.path,
+            trickplay_enabled: req.trickplay_enabled,
+        })
         .await?;
     Ok(Json(LibraryResponse::from_library(
         &lib.library,
@@ -423,6 +437,125 @@ pub async fn detect_folders(
             .map(DetectedFolderResponse::from_detected)
             .collect(),
     ))
+}
+
+// ── Scan schedules ──────────────────────────────────────────────────────────
+
+/// Body for `PUT /api/v1/libraries/{id}/schedule` — full replace.
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct ScheduleRequest {
+    /// Minutes between scheduled scans (min 15).
+    pub interval_minutes: i64,
+    pub enabled: bool,
+}
+
+/// Every scan schedule. Admin only.
+#[utoipa::path(
+    get,
+    path = "/api/v1/scan-schedules",
+    tag = "libraries",
+    responses(
+        (status = 200, description = "All scan schedules", body = Vec<ScanScheduleResponse>),
+        (status = 401, description = "Unauthorized", body = ErrorBody),
+        (status = 403, description = "Forbidden — admin role required", body = ErrorBody),
+    )
+)]
+async fn list_scan_schedules(
+    State(service): State<ScheduleService>,
+    auth: AuthUser,
+) -> Result<Json<Vec<ScanScheduleResponse>>, ApiError> {
+    require_admin(&auth)?;
+    let schedules = service.list().await?;
+    Ok(Json(
+        schedules
+            .iter()
+            .map(ScanScheduleResponse::from_schedule)
+            .collect(),
+    ))
+}
+
+/// The schedule for one library. Admin only.
+#[utoipa::path(
+    get,
+    path = "/api/v1/libraries/{id}/schedule",
+    tag = "libraries",
+    params(
+        ("id" = String, Path, description = "Library ID"),
+    ),
+    responses(
+        (status = 200, description = "Scan schedule", body = ScanScheduleResponse),
+        (status = 404, description = "No schedule or library not found", body = ErrorBody),
+        (status = 422, description = "Invalid id", body = ErrorBody),
+        (status = 401, description = "Unauthorized", body = ErrorBody),
+        (status = 403, description = "Forbidden — admin role required", body = ErrorBody),
+    )
+)]
+async fn get_scan_schedule(
+    State(service): State<ScheduleService>,
+    auth: AuthUser,
+    Path(id): Path<String>,
+) -> Result<Json<ScanScheduleResponse>, ApiError> {
+    require_admin(&auth)?;
+    let schedule = service.get(LibraryId::parse_str(&id)?).await?;
+    Ok(Json(ScanScheduleResponse::from_schedule(&schedule)))
+}
+
+/// Create or replace a library's schedule. Admin only.
+#[utoipa::path(
+    put,
+    path = "/api/v1/libraries/{id}/schedule",
+    tag = "libraries",
+    params(
+        ("id" = String, Path, description = "Library ID"),
+    ),
+    request_body = ScheduleRequest,
+    responses(
+        (status = 200, description = "Schedule saved", body = ScanScheduleResponse),
+        (status = 422, description = "Invalid id or interval below 15 minutes", body = ErrorBody),
+        (status = 401, description = "Unauthorized", body = ErrorBody),
+        (status = 403, description = "Forbidden — admin role required", body = ErrorBody),
+    )
+)]
+async fn put_scan_schedule(
+    State(service): State<ScheduleService>,
+    auth: AuthUser,
+    Path(id): Path<String>,
+    Json(req): Json<ScheduleRequest>,
+) -> Result<Json<ScanScheduleResponse>, ApiError> {
+    require_admin(&auth)?;
+    let schedule = service
+        .upsert(
+            LibraryId::parse_str(&id)?,
+            req.interval_minutes,
+            req.enabled,
+        )
+        .await?;
+    Ok(Json(ScanScheduleResponse::from_schedule(&schedule)))
+}
+
+/// Delete a library's schedule. Admin only. Idempotent.
+#[utoipa::path(
+    delete,
+    path = "/api/v1/libraries/{id}/schedule",
+    tag = "libraries",
+    params(
+        ("id" = String, Path, description = "Library ID"),
+    ),
+    responses(
+        (status = 204, description = "Schedule deleted"),
+        (status = 422, description = "Invalid id", body = ErrorBody),
+        (status = 401, description = "Unauthorized", body = ErrorBody),
+        (status = 403, description = "Forbidden — admin role required", body = ErrorBody),
+    )
+)]
+async fn delete_scan_schedule(
+    State(service): State<ScheduleService>,
+    auth: AuthUser,
+    Path(id): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    require_admin(&auth)?;
+    service.delete(LibraryId::parse_str(&id)?).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[cfg(test)]
@@ -1359,5 +1492,175 @@ mod tests {
             .unwrap();
 
         assert_eq!(res.status(), StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn update_library_trickplay_toggle_flips_the_row() {
+        let db = test_db().await;
+        let created = seed_library(&db.handle, "TrickplayLib", LibraryType::Movie).await;
+        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
+        let token = state
+            .auth_service
+            .create_session(
+                state
+                    .user_service
+                    .register_first_admin("admin", "password", None)
+                    .await
+                    .unwrap()
+                    .id,
+            )
+            .await
+            .unwrap();
+        let app = router().with_state(state);
+
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("PUT")
+                    .uri(format!("/api/v1/libraries/{}", created.id))
+                    .header("content-type", "application/json")
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::from(r#"{"trickplay_enabled":false}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        assert_eq!(body["trickplay_enabled"], false);
+
+        // Without the field the value is untouched.
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("PUT")
+                    .uri(format!("/api/v1/libraries/{}", created.id))
+                    .header("content-type", "application/json")
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::from(r#"{"name":"Renamed"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let body = body_json(res).await;
+        assert_eq!(body["trickplay_enabled"], false, "toggle preserved");
+        assert_eq!(body["name"], "Renamed");
+    }
+
+    #[tokio::test]
+    async fn scan_schedule_round_trip_and_validation() {
+        let db = test_db().await;
+        let created = seed_library(&db.handle, "ScheduledLib", LibraryType::Movie).await;
+        let mut state =
+            crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
+        let admin = state
+            .user_service
+            .register_first_admin("admin", "password", None)
+            .await
+            .unwrap();
+        let token = state.auth_service.create_session(admin.id).await.unwrap();
+        // Wire a schedule service with the write actor.
+        let events = mariner_core::events::EventBus::new();
+        let orch = mariner_core::scanner::ScanOrchestratorService::new(
+            db.pool.clone(),
+            mariner_core::scanner::ScannerService::with_event_bus(db.pool.clone(), events.clone()),
+            events.clone(),
+            Some(db.handle.clone()),
+        );
+        state = state.with_schedule_service(
+            mariner_core::services::ScheduleService::new(db.pool.clone(), orch)
+                .with_write_actor(db.handle.clone()),
+        );
+        let app = router().with_state(state);
+        let lib_id = created.id.to_string();
+
+        // Invalid interval → 422.
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("PUT")
+                    .uri(format!("/api/v1/libraries/{lib_id}/schedule"))
+                    .header("content-type", "application/json")
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::from(r#"{"interval_minutes":5,"enabled":true}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+        // Valid upsert → 200.
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("PUT")
+                    .uri(format!("/api/v1/libraries/{lib_id}/schedule"))
+                    .header("content-type", "application/json")
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::from(r#"{"interval_minutes":60,"enabled":true}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        assert_eq!(body["interval_minutes"], 60);
+        assert_eq!(body["library_id"], lib_id);
+
+        // GET per-library + list.
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/v1/libraries/{lib_id}/schedule"))
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/scan-schedules")
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(body_json(res).await.as_array().unwrap().len(), 1);
+
+        // DELETE → 204, then GET → 404.
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("DELETE")
+                    .uri(format!("/api/v1/libraries/{lib_id}/schedule"))
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::NO_CONTENT);
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/v1/libraries/{lib_id}/schedule"))
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::NOT_FOUND);
     }
 }

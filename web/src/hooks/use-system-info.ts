@@ -1,0 +1,12 @@
+import { useQuery } from "@tanstack/react-query";
+import { assertOk } from "@/lib/api";
+import { client } from "@/lib/client";
+import { systemKeys } from "@/lib/query-keys";
+
+/** Server identity + counters (admin overview system card and stat tiles). */
+export function useSystemInfo() {
+  return useQuery({
+    queryKey: systemKeys.info,
+    queryFn: async () => assertOk(await client.system.info.get()),
+  });
+}

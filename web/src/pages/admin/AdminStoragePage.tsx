@@ -1,126 +1,189 @@
-import { useEffect, useState } from "react";
-import { ArrowLeft, Check, FolderSync, HardDrive, HeartPulse, Loader2 } from "lucide-react";
 import { AdminPageLayout } from "@/components/admin/AdminPageLayout";
-import { FIELD_INPUT_CLASSES as adminInputClasses } from "@/lib/constants";
+import { Banner } from "@/components/ui/Banner";
+import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
+import { EmptyState } from "@/components/ui/EmptyState";
+import { ErrorState } from "@/components/ui/ErrorState";
+import { LoadingState } from "@/components/ui/LoadingState";
 import { Progress } from "@/components/ui/Progress";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/Table";
+import { useState } from "react";
+import { useAdminDownloads, useDeleteAdminDownload } from "@/hooks/use-admin-downloads";
+import { useSystemStorage } from "@/hooks/use-system-storage";
+import { isApiError } from "@/lib/api";
 import { formatBytes, formatRelativeTime } from "@/lib/format";
-import { useAdminLibraries, useStorageHealth } from "@/hooks/use-admin-libraries";
 import { strings } from "@/lib/strings";
+import type { components } from "@/types/api";
 
-/** Storage & health dashboard + migration helper (11 storage health/migration). */
+type AdminDownloadResponse = components["schemas"]["AdminDownloadResponse"];
+
+/** Storage dashboard — per-library bytes, cache usage, disk gauge, and the
+ *  admin download list (real data, no migration simulator). */
 export function AdminStoragePage() {
-  const { data: libraries = [] } = useAdminLibraries();
-  const { data: storageHealth } = useStorageHealth();
-  const usedPct = (storageHealth.usedBytes / storageHealth.totalBytes) * 100;
-  const [newPath, setNewPath] = useState<string>(strings.admin.storage.pathPlaceholder);
-  const [migrating, setMigrating] = useState(false);
-  const [migrationPercent, setMigrationPercent] = useState(0);
-  const [migrated, setMigrated] = useState(false);
-  const [healthChecked, setHealthChecked] = useState(false);
+  const { data: storage, isPending, isError, refetch } = useSystemStorage();
+  const {
+    data: downloads = [],
+    isError: downloadsError,
+    refetch: refetchDownloads,
+  } = useAdminDownloads();
+  const deleteDownload = useDeleteAdminDownload();
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
-  // Simulated migration: ticker owned by an effect (stops on unmount), then
-  // flips to the done state at 100%.
-  useEffect(() => {
-    if (!migrating) return;
-    const interval = window.setInterval(() => {
-      setMigrationPercent((value) => Math.min(100, value + 7));
-    }, 240);
-    return () => window.clearInterval(interval);
-  }, [migrating]);
-
-  useEffect(() => {
-    if (migrationPercent >= 100) {
-      setMigrating(false);
-      setMigrated(true);
-    }
-  }, [migrationPercent]);
-
-  function startMigration() {
-    setMigrated(false);
-    setMigrationPercent(0);
-    setMigrating(true);
+  if (isPending) {
+    return (
+      <AdminPageLayout title={strings.admin.storage.title} body={strings.admin.overview.storageBody}>
+        <LoadingState label={strings.common.loading} />
+      </AdminPageLayout>
+    );
   }
+
+  if (isError) {
+    return (
+      <AdminPageLayout title={strings.admin.storage.title} body={strings.admin.overview.storageBody}>
+        <ErrorState
+          title={strings.error.generic}
+          action={
+            <Button variant="outline" onClick={() => void refetch()}>
+              {strings.error.retry}
+            </Button>
+          }
+        />
+      </AdminPageLayout>
+    );
+  }
+
+  const totalBytes = storage.total_present_bytes;
+  const dataDir = storage.data_dir;
+  const dataDirUsedPct = dataDir && dataDir.total_bytes > 0 ? (dataDir.used_bytes / dataDir.total_bytes) * 100 : 0;
 
   return (
     <AdminPageLayout title={strings.admin.storage.title} body={strings.admin.overview.storageBody}>
-      <div className="grid gap-6 lg:grid-cols-2">
+      <Banner variant="neutral">{strings.admin.storageReal.migrationNote}</Banner>
+
+      <div className="mt-4 grid gap-6 lg:grid-cols-2">
         <section className="rounded-xl border border-outline-variant/30 bg-surface-container p-5">
-          <h2 className="flex items-center gap-2 text-headline-md font-headline-md text-on-surface">
-            <HardDrive className="h-5 w-5 text-accent-sea-glass" aria-hidden="true" />
-            {strings.admin.storage.used}
-          </h2>
-          <div className="mt-4 flex items-baseline justify-between">
-            <p className="text-headline-lg font-headline-lg text-on-surface">{formatBytes(storageHealth.usedBytes)}</p>
-            <p className="text-label-md text-on-surface-variant">
-              {strings.admin.storage.free}: {formatBytes(storageHealth.totalBytes - storageHealth.usedBytes)}
-            </p>
-          </div>
-          <Progress value={usedPct} className="mt-3 h-2.5" variant={usedPct > 90 ? "destructive" : "accent"} />
-          <ul className="mt-5 space-y-3">
-            {storageHealth.perLibrary.map((entry) => {
-              const library = libraries.find((lib) => lib.id === entry.libraryId);
+          <h2 className="text-headline-md font-headline-md text-on-surface">{strings.admin.storageReal.perLibrary}</h2>
+          <ul className="mt-4 space-y-4">
+            {storage.libraries.map((library) => {
+              const pct = totalBytes > 0 ? (library.present_bytes / totalBytes) * 100 : 0;
               return (
-                <li key={entry.libraryId} className="flex items-center justify-between text-sm">
-                  <span className="text-on-surface">{library?.name}</span>
-                  <span className="text-numeral-data text-on-surface-variant">{formatBytes(entry.bytes)}</span>
+                <li key={library.library_id}>
+                  <div className="flex items-baseline justify-between text-sm">
+                    <span className="text-on-surface">{library.name}</span>
+                    <span className="text-numeral-data text-on-surface-variant">{formatBytes(library.present_bytes)}</span>
+                  </div>
+                  <Progress value={pct} className="mt-2" variant={pct > 90 ? "destructive" : "accent"} />
+                  <p className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs text-on-surface-variant">
+                    <span>{strings.admin.storageReal.presentBytesLabel(formatBytes(library.present_bytes))}</span>
+                    <span>{strings.admin.storageReal.missingLabel(library.missing_count)}</span>
+                  </p>
                 </li>
               );
             })}
           </ul>
-          <div className="mt-5 border-t border-outline-variant/20 pt-4">
-            <div className="flex items-center justify-between">
-              <span className="flex items-center gap-2 text-sm text-on-surface-variant">
-                <HeartPulse className="h-4 w-4 text-accent-sea-glass" aria-hidden="true" />
-                {strings.admin.storage.health}
-              </span>
-              <Button variant="outline" size="sm" onClick={() => setHealthChecked(true)}>
-                {strings.admin.storage.runCheck}
-              </Button>
-            </div>
-            <p className="mt-2 text-xs text-on-surface-variant">
-              {strings.admin.storage.lastCheck}: {formatRelativeTime(storageHealth.lastCheck)}
-              {healthChecked && <span className="ml-2 flex items-center gap-1 text-accent-sea-glass"><Check className="h-3 w-3" aria-hidden="true" />{strings.admin.storage.allHealthy}</span>}
-            </p>
-          </div>
         </section>
 
-        <section className="rounded-xl border border-outline-variant/30 bg-surface-container p-5">
-          <h2 className="flex items-center gap-2 text-headline-md font-headline-md text-on-surface">
-            <FolderSync className="h-5 w-5 text-accent-sea-glass" aria-hidden="true" />
-            {strings.admin.storage.migration}
-          </h2>
-          <p className="mt-2 text-sm text-on-surface-variant">{strings.admin.storage.migrationBody}</p>
-          <label htmlFor="migration-path" className="mt-4 block text-label-md uppercase tracking-wider text-on-surface-variant">
-            {strings.admin.storage.newPath}
-          </label>
-          <div className="mt-2 flex items-center gap-2">
-            <ArrowLeft className="h-4 w-4 shrink-0 text-on-surface-variant" aria-hidden="true" />
-            <input id="migration-path" value={newPath} onChange={(event) => setNewPath(event.target.value)} className={adminInputClasses} />
-          </div>
-          <Button variant="accent" className="mt-4 gap-2" onClick={startMigration} disabled={migrating || migrated}>
-            {migrating ? (
-              <>
-                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                {strings.admin.storage.migrating}
-              </>
-            ) : migrated ? (
-              <>
-                <Check className="h-4 w-4" aria-hidden="true" />
-                {strings.admin.storage.done}
-              </>
-            ) : (
-              strings.admin.storage.migrate
-            )}
-          </Button>
-          {migrating && (
-            <div className="mt-4 space-y-2">
-              <Progress value={migrationPercent} className="h-2" />
-              <p className="text-right text-numeral-data text-accent-sea-glass">{migrationPercent}%</p>
-            </div>
+        <div className="space-y-6">
+          {dataDir && (
+            <section className="rounded-xl border border-outline-variant/30 bg-surface-container p-5">
+              <h2 className="text-headline-md font-headline-md text-on-surface">{strings.admin.storageReal.dataDir}</h2>
+              <p className="mt-1 text-xs text-on-surface-variant">{dataDir.path}</p>
+              <div className="mt-3 flex items-baseline justify-between">
+                <span className="text-headline-lg font-headline-lg text-on-surface">{formatBytes(dataDir.used_bytes)}</span>
+                <span className="text-label-md text-on-surface-variant">
+                  {strings.admin.storageReal.freeLabel(formatBytes(dataDir.free_bytes))}
+                </span>
+              </div>
+              <Progress value={dataDirUsedPct} className="mt-3 h-2.5" variant={dataDirUsedPct > 90 ? "destructive" : "accent"} />
+            </section>
           )}
-        </section>
+
+          <section className="rounded-xl border border-outline-variant/30 bg-surface-container p-5">
+            <h2 className="text-headline-md font-headline-md text-on-surface">{strings.admin.storageReal.cache}</h2>
+            <ul className="mt-4 space-y-3">
+              {storage.caches.map((cache) => (
+                <li key={cache.name} className="flex items-center justify-between gap-4 text-sm">
+                  <span className="min-w-0">
+                    <span className="block text-on-surface">{cache.name}</span>
+                    <span className="block truncate text-xs text-on-surface-variant">{cache.path}</span>
+                  </span>
+                  <span className="text-numeral-data text-on-surface-variant">{formatBytes(cache.bytes)}</span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        </div>
       </div>
+
+      <section className="mt-6">
+        <h2 className="text-headline-md font-headline-md text-on-surface">{strings.admin.storageReal.downloads}</h2>
+        {downloadsError ? (
+          <div className="mt-3 flex items-center gap-3 rounded-xl border border-outline-variant/30 bg-surface-container px-4 py-3">
+            <span className="text-sm text-on-surface-variant">{strings.common.unknownError}</span>
+            <Button variant="outline" size="sm" onClick={() => void refetchDownloads()}>
+              {strings.error.retry}
+            </Button>
+          </div>
+        ) : downloads.length === 0 ? (
+          <EmptyState className="min-h-0" title={strings.admin.storageReal.noDownloads} />
+        ) : (
+          <Table className="mt-3">
+            <TableHeader>
+              <TableRow>
+                <TableHead>{strings.admin.storageReal.size}</TableHead>
+                <TableHead>{strings.admin.storageReal.user}</TableHead>
+                <TableHead>{strings.admin.storageReal.expires}</TableHead>
+                <TableHead>
+                  <span className="sr-only">{strings.admin.storageReal.deleteDownload}</span>
+                </TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {downloads.map((download) => (
+                <DownloadRow
+                  key={download.id}
+                  download={download}
+                  onDelete={() =>
+                    deleteDownload.mutate(download.id, {
+                      onError: (err) =>
+                        setDeleteError(isApiError(err) ? err.message : strings.common.unknownError),
+                    })
+                  }
+                  deleting={deleteDownload.isPending}
+                />
+              ))}
+            </TableBody>
+          </Table>
+        )}
+        {deleteError && (
+          <p role="alert" className="mt-2 text-sm text-error">
+            {deleteError}
+          </p>
+        )}
+      </section>
     </AdminPageLayout>
+  );
+}
+
+function DownloadRow({ download, onDelete, deleting }: { download: AdminDownloadResponse; onDelete: () => void; deleting: boolean }) {
+  return (
+    <TableRow>
+      <TableCell>
+        <span className="block text-on-surface">{download.title}</span>
+        <span className="block text-xs text-on-surface-variant">{formatBytes(download.size)}</span>
+      </TableCell>
+      <TableCell>{download.username}</TableCell>
+      <TableCell>
+        <span className="flex items-center gap-2">
+          {formatRelativeTime(download.expires_at)}
+          {!download.file_exists && <Badge variant="destructive">{strings.admin.storageReal.fileMissing}</Badge>}
+        </span>
+      </TableCell>
+      <TableCell className="text-right">
+        <Button variant="outline" size="sm" onClick={onDelete} disabled={deleting}>
+          {strings.admin.storageReal.deleteDownload}
+        </Button>
+      </TableCell>
+    </TableRow>
   );
 }

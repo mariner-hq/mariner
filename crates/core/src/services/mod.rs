@@ -30,16 +30,24 @@ pub mod subtitle;
 pub mod transcode;
 pub mod trickplay;
 
+pub mod system;
+
 pub mod auth;
 pub mod user;
 
 pub mod activity_feed;
 pub mod webhook;
 
+pub mod backup;
+pub mod item;
+pub mod schedule;
+pub mod settings;
+
 pub mod oidc;
 
 pub use activity_feed::{ActivityFeedError, ActivityFeedService};
 pub use auth::AuthService;
+pub use backup::{apply_pending_restore, BackupError, BackupService, RestoreAccepted};
 pub use browse::{
     BrowseService, EnrichedItem, MixedItemsResult, PaginatedItemsResult, TechnicalInfoDetail,
 };
@@ -53,8 +61,9 @@ pub use error::ServiceError;
 pub use favorite::FavoriteService;
 pub use genre::{GenreService, GenreWithCount};
 pub use hls::{HlsService, HlsServiceError, HlsSessionInfo};
+pub use item::{ItemDeleteResult, ItemService};
 pub use library::guess_library_type;
-pub use library::{DetectedFolder, LibraryService, LibraryWithCount};
+pub use library::{DetectedFolder, LibraryService, LibraryWithCount, UpdateLibraryParams};
 pub use music::MusicService;
 pub use oidc::{OidcCallbackResult, OidcService};
 pub use overrides::{OverrideDetail, OverrideService};
@@ -64,12 +73,18 @@ pub use probe::{
     ProbeBatchReport, ProbeFailure, ProbeInput, ProbeOutcome, ProbeService, ProbeTask,
     ProbeWorkerPool,
 };
+pub use schedule::{ScheduleError, ScheduleService};
 pub use search::{SearchResult, SearchService};
+pub use settings::{
+    EditableSettingInfo, ReadOnlySettingInfo, SettingApplied, SettingsError, SettingsService,
+    SettingsSnapshot,
+};
 pub use share::ShareService;
 pub use show::{ShowDetail, ShowService, ShowWithCount};
 pub use smart_playlist::SmartPlaylistService;
 pub use stream::{ByteRange, ParseRangeResult, StreamError, StreamMetadata, StreamService};
 pub use subtitle::{ServedSubtitle, SubtitleService, SubtitleServiceError};
+pub use system::{CacheDir, LibraryStorage, OidcStatus, StorageDirs, SystemCounts, SystemService};
 pub use transcode::{TranscodeProfile, TranscodeService};
 pub use trickplay::{
     TrickplayPoolStatus, TrickplayService, TrickplayServiceError, TrickplayTask,

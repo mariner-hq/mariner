@@ -168,6 +168,9 @@ pub struct TrickplayService {
     /// `generate_on_demand` enqueues into the pool instead of spawning a
     /// standalone task — this routes all ffmpeg concurrency through one place.
     worker_pool: Option<TrickplayWorkerPool>,
+    /// Runtime config store — forwarded to the worker pool so the hot
+    /// `trickplay.enabled` override gates enqueue.
+    config_store: Option<Arc<crate::config_store::ConfigStore>>,
 }
 
 impl TrickplayService {
@@ -200,7 +203,15 @@ impl TrickplayService {
             lock_insert_count: Arc::new(AtomicU64::new(0)),
             events,
             worker_pool: None,
+            config_store: None,
         }
+    }
+
+    /// Attach the runtime config store — enables the hot `trickplay.enabled`
+    /// gate on the worker pool. Called from the binary crate.
+    pub fn with_config_store(mut self, store: Arc<crate::config_store::ConfigStore>) -> Self {
+        self.config_store = Some(store);
+        self
     }
 
     /// Access the database pool (for content-restriction checks in handlers).
@@ -630,6 +641,7 @@ impl TrickplayService {
             tx,
             pending,
             counters,
+            config_store: self.config_store.clone(),
         }
     }
 }
@@ -650,17 +662,32 @@ pub struct TrickplayWorkerPool {
     /// Queue depth for the status endpoint.
     pending: Arc<AtomicU64>,
     counters: Arc<Mutex<HashMap<LibraryId, Arc<TrickplayCounters>>>>,
+    /// Runtime config store — when present, the hot `trickplay.enabled`
+    /// override gates every enqueue.
+    config_store: Option<Arc<crate::config_store::ConfigStore>>,
 }
 
 impl TrickplayWorkerPool {
-    /// Current pool status for the status endpoint.
+    /// Current pool status for the status endpoint — the per-library counters
+    /// are aggregated so the reported numbers are the real totals, not zeros.
     pub fn status(&self) -> TrickplayPoolStatus {
+        let counters = self.counters.lock().unwrap_or_else(|e| e.into_inner());
+        let mut total_processed = 0u64;
+        let mut generated = 0u64;
+        let mut already_fresh = 0u64;
+        let mut failed = 0u64;
+        for c in counters.values() {
+            total_processed += c.total_processed.load(Ordering::Relaxed);
+            generated += c.generated.load(Ordering::Relaxed);
+            already_fresh += c.already_fresh.load(Ordering::Relaxed);
+            failed += c.failed.load(Ordering::Relaxed);
+        }
         TrickplayPoolStatus {
             queue_depth: self.pending.load(std::sync::atomic::Ordering::Relaxed),
-            total_processed: 0, // per-library, not tracked at pool level
-            generated: 0,
-            already_fresh: 0,
-            failed: 0,
+            total_processed,
+            generated,
+            already_fresh,
+            failed,
         }
     }
 
@@ -673,6 +700,20 @@ impl TrickplayWorkerPool {
     pub fn enqueue(&self, tasks: Vec<TrickplayTask>) {
         if tasks.is_empty() {
             return;
+        }
+        // Hot global toggle: when the runtime store says trickplay is
+        // disabled, drop the batch silently (per-library flags are still
+        // checked by the worker path).
+        if let Some(store) = &self.config_store {
+            if let Some(def) = crate::config::find_setting_def("trickplay.enabled") {
+                if store.get(def).as_bool() == Some(false) {
+                    tracing::debug!(
+                        count = tasks.len(),
+                        "trickplay globally disabled — dropping enqueued tasks"
+                    );
+                    return;
+                }
+            }
         }
         let lid = tasks[0].library_id.clone();
         let c = trickplay_counters_for(&self.counters, &lid);

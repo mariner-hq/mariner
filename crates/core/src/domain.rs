@@ -158,6 +158,7 @@ id_type!(ArtistId, "A music artist's unique identifier.");
 id_type!(AlbumId, "A music album's unique identifier.");
 id_type!(SmartPlaylistId, "A smart playlist's unique identifier.");
 id_type!(MediaMetadataId, "A media metadata row's unique identifier.");
+id_type!(SessionId, "A session's opaque revocation identifier.");
 id_type!(
     MetadataOverrideId,
     "A metadata override row's unique identifier."
@@ -195,6 +196,8 @@ id_type!(PlaybackStateId, "A playback state row's unique identifier.");
 id_type!(SubtitleId, "A subtitle track row's unique identifier.");
 id_type!(TrickplayId, "A trickplay data row's unique identifier.");
 id_type!(DownloadId, "A download record's unique identifier.");
+id_type!(BackupId, "A database backup row's unique identifier.");
+id_type!(ScanScheduleId, "A scan schedule row's unique identifier.");
 id_type!(
     ActivityFeedId,
     "An activity-feed entry row's unique identifier."

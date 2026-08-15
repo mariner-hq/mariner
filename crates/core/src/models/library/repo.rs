@@ -158,10 +158,12 @@ pub struct UpdateLibrary {
     pub r#type: LibraryType,
     /// New root path; `None` keeps the current value.
     pub path: Option<String>,
+    /// Per-library trickplay toggle; `None` keeps the current value.
+    pub trickplay_enabled: Option<bool>,
 }
 
-/// Update a library's name, type, and optionally its path, returning the
-/// updated row.
+/// Update a library's name, type, optionally its path and trickplay toggle,
+/// returning the updated row.
 ///
 /// Returns `ModelError::LibraryNotFound` if no library with the given id exists.
 pub async fn update(
@@ -172,8 +174,26 @@ pub async fn update(
     let now = now_or_err()?;
     let type_str = params.r#type.as_str();
 
-    let rows = match &params.path {
-        Some(path) => {
+    let rows = match (&params.path, params.trickplay_enabled) {
+        (Some(path), Some(tp)) => {
+            write_actor
+                .update(
+                    WritePriority::High,
+                    TableName::Libraries,
+                    vec!["name", "type", "path", "trickplay_enabled", "updated_at"],
+                    vec![
+                        SqlValue::text(&params.name),
+                        SqlValue::text(type_str),
+                        SqlValue::text(path),
+                        SqlValue::integer(if tp { 1 } else { 0 }),
+                        SqlValue::integer(now),
+                    ],
+                    vec!["id"],
+                    vec![SqlValue::text(params.id.to_string())],
+                )
+                .await
+        }
+        (Some(path), None) => {
             write_actor
                 .update(
                     WritePriority::High,
@@ -190,7 +210,24 @@ pub async fn update(
                 )
                 .await
         }
-        None => {
+        (None, Some(tp)) => {
+            write_actor
+                .update(
+                    WritePriority::High,
+                    TableName::Libraries,
+                    vec!["name", "type", "trickplay_enabled", "updated_at"],
+                    vec![
+                        SqlValue::text(&params.name),
+                        SqlValue::text(type_str),
+                        SqlValue::integer(if tp { 1 } else { 0 }),
+                        SqlValue::integer(now),
+                    ],
+                    vec!["id"],
+                    vec![SqlValue::text(params.id.to_string())],
+                )
+                .await
+        }
+        (None, None) => {
             write_actor
                 .update(
                     WritePriority::High,

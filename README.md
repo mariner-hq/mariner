@@ -170,8 +170,11 @@ Resource families (full route list in the OpenAPI spec): auth / users
 genres / people, search, collections, favorites, smart-playlists,
 shows / seasons, artists / albums, metadata overrides, technical-info,
 playback (resume, continue-watching), enrichment, guest sharing
-(`/api/v1/share/{token}/…`), and real-time events (SSE stream,
-activity feed, webhooks).
+(`/api/v1/share/{token}/…`), real-time events (SSE stream,
+activity feed, webhooks), and the **admin API** (server info + storage,
+sessions, runtime settings, backups, duplicates, media health, scan
+schedules, per-user watch stats, admin downloads, webhook tests — all
+admin-only).
 
 Quick smoke test:
 
@@ -189,6 +192,19 @@ $ curl http://127.0.0.1:7797/api/v1/health
 **Building a client?** Read the full walkthrough (auth, pagination,
 browsing, streaming, versioning stance):
 → **[docs/api-getting-started.md](docs/api-getting-started.md)**
+
+## Admin dashboard
+
+Sign in as the admin and open `/admin` — every admin destination is a
+real, server-backed screen: user management + watch stats, library
+cards + scan schedules, storage usage, database backups (with
+restore-on-next-boot), duplicate detection, media health, active
+sessions (per-session revoke), webhooks (with test delivery), and a
+settings page that edits the live configuration (value source + restart
+badges included). Features that aren't built yet (import, server sync,
+requests, bandwidth/power) show an honest "not available in this build"
+panel instead of fake data. Deep-dive:
+→ **[docs/features/admin-panel.md](docs/features/admin-panel.md)**
 
 ## Benchmarking
 

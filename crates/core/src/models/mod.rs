@@ -6,7 +6,9 @@
 
 pub mod activity_feed;
 pub mod album;
+pub mod app_setting;
 pub mod artist;
+pub mod backup;
 pub mod collection;
 pub mod download;
 pub mod error;
@@ -18,6 +20,7 @@ pub mod media_metadata;
 pub mod metadata_override;
 pub mod person;
 pub mod playback_state;
+pub mod scan_schedule;
 pub mod session;
 pub mod share_token;
 pub mod smart_playlist;
@@ -32,17 +35,20 @@ pub mod webhook_config;
 
 pub use activity_feed::ActivityFeedEntry;
 pub use album::{Album, NewAlbum};
+pub use app_setting::AppSetting;
 pub use artist::{Artist, NewArtist};
+pub use backup::Backup;
 pub use collection::{Collection, CollectionItem, NewCollection, NewCollectionItem};
-pub use download::Download;
+pub use download::{Download, DownloadWithUser};
 pub use error::ModelError;
 pub use favorite::UserFavorite;
 pub use genre::{FindItemsByGenreParams, Genre, MediaItemGenre, NewGenre, NewMediaItemGenre};
 pub use library::{Library, LibraryType, NewLibrary, PipelineStatus, ScanStatus};
 pub use media_item::{
-    FindByAlbumIdPaginated, FindByArtistIdPaginated, FindByGenrePaginated, FindByPersonPaginated,
-    FindBySeasonIdPaginated, FindByShowIdPaginated, LinkToAlbumParams, LinkToSeasonParams,
-    MediaItem, MediaItemWithLibrary, NewMediaItem, ScanPreload,
+    DuplicateGroup, DuplicateItem, FindByAlbumIdPaginated, FindByArtistIdPaginated,
+    FindByGenrePaginated, FindByPersonPaginated, FindBySeasonIdPaginated, FindByShowIdPaginated,
+    LinkToAlbumParams, LinkToSeasonParams, MediaItem, MediaItemWithLibrary, NewMediaItem,
+    ScanPreload,
 };
 pub use media_metadata::{MediaMetadata, NewMediaMetadata, UpdateMediaMetadata};
 pub use metadata_override::{
@@ -52,8 +58,9 @@ pub use person::{
     CastWithPerson, CrewWithPerson, MediaItemCast, MediaItemCrew, NewMediaItemCast,
     NewMediaItemCrew, NewPerson, Person, UncreditCastParams, UncreditCrewParams,
 };
-pub use playback_state::{PlaybackState, UpsertPlaybackState};
-pub use session::{NewSession, Session};
+pub use playback_state::{MonthlyWatchStat, PlaybackState, UpsertPlaybackState, UserWatchStats};
+pub use scan_schedule::{ScanSchedule, UpsertScanSchedule};
+pub use session::{NewSession, Session, SessionWithUser};
 pub use share_token::{NewShareToken, ShareScope, ShareToken};
 pub use smart_playlist::{
     ComparisonOperator, EqualityOperator, GenreOperator, SmartPlaylist, SmartPlaylistRule,

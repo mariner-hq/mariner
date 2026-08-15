@@ -15,7 +15,7 @@
 //! per-user features (design decision).
 
 use crate::error::ApiError;
-use crate::middleware::AuthUser;
+use crate::middleware::{require_admin, AuthUser};
 use crate::routes::dto::{
     GuestShareResponse, ItemResponse, LibraryResponse, PaginatedItemsResponse, ShareTokenResponse,
 };
@@ -65,14 +65,6 @@ pub struct CreateShareTokenRequest {
     /// Must be at least 60 seconds when present.
     #[serde(default)]
     pub expires_in_seconds: Option<i64>,
-}
-
-/// Require that `auth` is an admin, returning 403 if not.
-fn require_admin(auth: &AuthUser) -> Result<(), ApiError> {
-    if !auth.is_admin() {
-        return Err(ApiError::Model(ModelError::InsufficientPermissions));
-    }
-    Ok(())
 }
 
 /// List the calling admin's share tokens, newest first — including revoked

@@ -25,6 +25,7 @@ use mariner_core::services::{
     DetectedFolder, EnrichedItem, MixedItemsResult, PaginatedItemsResult, SearchResult,
     TechnicalInfoDetail,
 };
+use serde::Deserialize;
 use serde::Serialize;
 use utoipa::ToSchema;
 
@@ -1394,4 +1395,591 @@ impl WebhookConfigResponse {
 #[derive(Debug, Serialize, ToSchema)]
 pub struct WebhookConfigsResponse {
     pub items: Vec<WebhookConfigResponse>,
+}
+
+// ── Admin: system info / storage ────────────────────────────────────────────
+
+/// Aggregate counters for the admin overview dashboard.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SystemCountsResponse {
+    pub libraries: i64,
+    pub items: i64,
+    pub missing_items: i64,
+    pub shows: i64,
+    pub users: i64,
+    pub active_sessions: i64,
+    pub active_downloads: i64,
+    pub total_media_bytes: i64,
+    pub needs_review: i64,
+}
+
+impl SystemCountsResponse {
+    pub fn from_counts(c: &mariner_core::services::SystemCounts) -> Self {
+        SystemCountsResponse {
+            libraries: c.libraries,
+            items: c.items,
+            missing_items: c.missing_items,
+            shows: c.shows,
+            users: c.users,
+            active_sessions: c.active_sessions,
+            active_downloads: c.active_downloads,
+            total_media_bytes: c.total_media_bytes,
+            needs_review: c.needs_review,
+        }
+    }
+}
+
+/// OIDC status as exposed to admins — identity and provisioning flag only,
+/// never the client secret.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct OidcStatusResponse {
+    pub issuer_url: Option<String>,
+    pub auto_provision: bool,
+}
+
+impl OidcStatusResponse {
+    pub fn from_status(o: &mariner_core::services::OidcStatus) -> Self {
+        OidcStatusResponse {
+            issuer_url: o.issuer_url.clone(),
+            auto_provision: o.auto_provision,
+        }
+    }
+}
+
+/// Server identity + counters for the admin overview.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SystemInfoResponse {
+    pub version: String,
+    pub server_name: String,
+    pub os: String,
+    pub arch: String,
+    pub hostname: String,
+    pub uptime_seconds: u64,
+    pub counts: SystemCountsResponse,
+    pub oidc: Option<OidcStatusResponse>,
+}
+
+impl SystemInfoResponse {
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        version: String,
+        server_name: String,
+        os: String,
+        arch: String,
+        hostname: String,
+        uptime_seconds: u64,
+        counts: SystemCountsResponse,
+        oidc: Option<OidcStatusResponse>,
+    ) -> Self {
+        SystemInfoResponse {
+            version,
+            server_name,
+            os,
+            arch,
+            hostname,
+            uptime_seconds,
+            counts,
+            oidc,
+        }
+    }
+}
+
+/// Per-library storage footprint.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct LibraryStorageResponse {
+    pub library_id: String,
+    pub name: String,
+    pub item_count: i64,
+    pub present_bytes: i64,
+    pub missing_count: i64,
+}
+
+impl LibraryStorageResponse {
+    pub fn from_storage(l: &mariner_core::services::LibraryStorage) -> Self {
+        LibraryStorageResponse {
+            library_id: l.library_id.to_string(),
+            name: l.name.clone(),
+            item_count: l.item_count,
+            present_bytes: l.present_bytes,
+            missing_count: l.missing_count,
+        }
+    }
+}
+
+/// One cache directory's on-disk size.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct CacheUsageResponse {
+    pub name: String,
+    pub path: String,
+    pub bytes: u64,
+}
+
+impl CacheUsageResponse {
+    pub fn new(name: &str, path: &std::path::Path, bytes: u64) -> Self {
+        CacheUsageResponse {
+            name: name.to_owned(),
+            path: path.display().to_string(),
+            bytes,
+        }
+    }
+}
+
+/// Disk usage of a mounted filesystem.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct DiskUsageResponse {
+    pub path: String,
+    pub total_bytes: u64,
+    pub free_bytes: u64,
+    pub used_bytes: u64,
+}
+
+impl DiskUsageResponse {
+    pub fn from_usage(path: &std::path::Path, d: &mariner_core::system::DiskUsage) -> Self {
+        DiskUsageResponse {
+            path: path.display().to_string(),
+            total_bytes: d.total_bytes,
+            free_bytes: d.free_bytes,
+            used_bytes: d.used_bytes,
+        }
+    }
+}
+
+/// The admin storage page — everything on disk that Mariner owns.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct StorageResponse {
+    pub libraries: Vec<LibraryStorageResponse>,
+    pub caches: Vec<CacheUsageResponse>,
+    pub data_dir: Option<DiskUsageResponse>,
+    pub total_present_bytes: i64,
+    pub total_missing_items: i64,
+}
+
+impl StorageResponse {
+    pub fn new(
+        libraries: Vec<LibraryStorageResponse>,
+        caches: Vec<CacheUsageResponse>,
+        data_dir: Option<DiskUsageResponse>,
+        total_present_bytes: i64,
+        total_missing_items: i64,
+    ) -> Self {
+        StorageResponse {
+            libraries,
+            caches,
+            data_dir,
+            total_present_bytes,
+            total_missing_items,
+        }
+    }
+}
+
+// ── Admin: sessions ─────────────────────────────────────────────────────────
+
+/// One session as exposed to the admin device list.
+///
+/// Carries the opaque session `id` (the revoke key) and **never** the raw
+/// bearer token — the token lives only in the httpOnly cookie and the
+/// server-side table.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SessionResponse {
+    /// Opaque session id — the key for `DELETE /sessions/{id}`.
+    pub id: String,
+    pub user_id: String,
+    pub username: String,
+    pub display_name: Option<String>,
+    pub created_at: i64,
+    pub expires_at: i64,
+    /// True when this is the requesting admin's own session.
+    pub is_current: bool,
+}
+
+impl SessionResponse {
+    /// Build a session DTO; `current_token` marks the caller's own session.
+    /// The raw token is compared but never serialized.
+    pub fn from_session(
+        s: &mariner_core::models::session::SessionWithUser,
+        current_token: &str,
+    ) -> Self {
+        SessionResponse {
+            id: s.id.to_string(),
+            user_id: s.user_id.to_string(),
+            username: s.username.clone(),
+            display_name: s.display_name.clone(),
+            created_at: s.created_at,
+            expires_at: s.expires_at,
+            is_current: s.token == current_token,
+        }
+    }
+}
+
+// ── Admin: downloads ────────────────────────────────────────────────────────
+
+/// A download row as exposed to admins (any user, expired included).
+#[derive(Debug, Serialize, ToSchema)]
+pub struct AdminDownloadResponse {
+    pub id: String,
+    pub item_id: String,
+    pub title: String,
+    pub size: i64,
+    pub file_exists: bool,
+    pub created_at: i64,
+    pub expires_at: i64,
+    pub user_id: String,
+    pub username: String,
+    pub device_id: String,
+}
+
+impl AdminDownloadResponse {
+    /// Build an admin download DTO. `title` is the media item's effective
+    /// title; `file_exists` is computed in one stat pass by the handler.
+    pub fn from_download(
+        d: &mariner_core::models::download::DownloadWithUser,
+        title: &str,
+        file_exists: bool,
+    ) -> Self {
+        AdminDownloadResponse {
+            id: d.id.to_string(),
+            item_id: d.media_item_id.to_string(),
+            title: title.to_owned(),
+            size: d.file_size,
+            file_exists,
+            created_at: d.created_at,
+            expires_at: d.expires_at,
+            user_id: d.user_id.to_string(),
+            username: d.username.clone(),
+            device_id: d.device_id.clone(),
+        }
+    }
+}
+
+// ── Admin: settings ─────────────────────────────────────────────────────────
+
+/// One editable setting with provenance, as exposed to the settings UI.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SettingValueResponse {
+    pub key: String,
+    pub value: serde_json::Value,
+    /// "default" | "file" | "env" | "db" — where the value comes from.
+    pub source: String,
+    /// True = takes effect after a restart.
+    pub restart_required: bool,
+    pub kind: String,
+    pub section: String,
+}
+
+/// One read-only display value (bind/port, TLS, cache dirs, providers…).
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ReadOnlySettingResponse {
+    pub key: String,
+    pub value: serde_json::Value,
+}
+
+/// The full settings snapshot.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SettingsResponse {
+    pub editable: Vec<SettingValueResponse>,
+    pub read_only: Vec<ReadOnlySettingResponse>,
+}
+
+/// The body for `PUT /api/v1/settings/{key}`.
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct UpdateSettingRequest {
+    pub value: serde_json::Value,
+}
+
+/// Result of a successful set/reset.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SettingAppliedResponse {
+    pub key: String,
+    pub value: serde_json::Value,
+    pub source: String,
+    pub restart_required: bool,
+    pub applied: bool,
+}
+
+impl SettingAppliedResponse {
+    /// Build from a service result; `applied` is always true on success.
+    pub fn from_applied(a: mariner_core::services::SettingApplied) -> Self {
+        SettingAppliedResponse {
+            key: a.key,
+            value: a.value,
+            source: match a.source {
+                mariner_core::config_store::Source::Default => "default",
+                mariner_core::config_store::Source::File => "file",
+                mariner_core::config_store::Source::Env => "env",
+                mariner_core::config_store::Source::Db => "db",
+            }
+            .to_owned(),
+            restart_required: a.restart_required,
+            applied: true,
+        }
+    }
+}
+
+// ── Admin: duplicates ───────────────────────────────────────────────────────
+
+/// One member of a duplicate group.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct DuplicateItemResponse {
+    pub id: String,
+    pub title: Option<String>,
+    pub path: String,
+    pub library_name: String,
+    pub size: i64,
+}
+
+impl DuplicateItemResponse {
+    pub fn from_item(i: &mariner_core::models::media_item::DuplicateItem) -> Self {
+        DuplicateItemResponse {
+            id: i.id.to_string(),
+            title: i.title.clone(),
+            path: i.path.clone(),
+            library_name: i.library_name.clone(),
+            size: i.size,
+        }
+    }
+}
+
+/// A group of probable duplicate files (same size + duration).
+#[derive(Debug, Serialize, ToSchema)]
+pub struct DuplicateGroupResponse {
+    pub size: i64,
+    pub duration_seconds: f64,
+    pub item_count: i64,
+    pub items: Vec<DuplicateItemResponse>,
+}
+
+impl DuplicateGroupResponse {
+    /// Build a group DTO from the grouped repo row + its (already capped)
+    /// member rows in one place.
+    pub fn from_group_and_items(
+        group: &mariner_core::models::media_item::DuplicateGroup,
+        items: &[mariner_core::models::media_item::DuplicateItem],
+    ) -> Self {
+        DuplicateGroupResponse {
+            size: group.size,
+            duration_seconds: group.duration_seconds,
+            item_count: group.item_count,
+            items: items.iter().map(DuplicateItemResponse::from_item).collect(),
+        }
+    }
+}
+
+// ── Admin: health ───────────────────────────────────────────────────────────
+
+/// One item in a health bucket.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct HealthItemResponse {
+    pub id: String,
+    pub title: Option<String>,
+    pub path: String,
+    /// Machine reason: "missing" | "needs_review".
+    pub reason: String,
+}
+
+/// A health bucket (missing / needs_review).
+#[derive(Debug, Serialize, ToSchema)]
+pub struct HealthGroupResponse {
+    pub count: i64,
+    pub items: Vec<HealthItemResponse>,
+}
+
+impl HealthGroupResponse {
+    /// `count` is the true bucket total — it may exceed `items.len()` when
+    /// the item list is capped.
+    pub fn new(count: i64, items: Vec<HealthItemResponse>) -> Self {
+        HealthGroupResponse { count, items }
+    }
+}
+
+impl HealthItemResponse {
+    pub fn from_item(i: &mariner_core::models::media_item::HealthItem, reason: &str) -> Self {
+        HealthItemResponse {
+            id: i.id.to_string(),
+            title: i.title.clone(),
+            path: i.path.clone(),
+            reason: reason.to_owned(),
+        }
+    }
+}
+
+/// Per-library pipeline status for the health page.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct LibraryPipelineStatusResponse {
+    pub library_id: String,
+    pub name: String,
+    pub scan_status: String,
+    pub enrichment_status: String,
+    pub enrichment_done: i64,
+    pub enrichment_total: i64,
+    pub enrichment_failed: i64,
+    pub probe_status: String,
+    pub probe_done: i64,
+    pub probe_total: i64,
+    pub probe_failed: i64,
+}
+
+impl LibraryPipelineStatusResponse {
+    pub fn from_library(l: &mariner_core::models::library::Library) -> Self {
+        LibraryPipelineStatusResponse {
+            library_id: l.id.to_string(),
+            name: l.name.clone(),
+            scan_status: l.scan_status.as_str().to_owned(),
+            enrichment_status: l.enrichment_status.as_str().to_owned(),
+            enrichment_done: l.enrichment_done,
+            enrichment_total: l.enrichment_total,
+            enrichment_failed: l.enrichment_failed,
+            probe_status: l.probe_status.as_str().to_owned(),
+            probe_done: l.probe_done,
+            probe_total: l.probe_total,
+            probe_failed: l.probe_failed,
+        }
+    }
+}
+
+/// The aggregate media health report.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct HealthReportResponse {
+    pub checked_at: i64,
+    /// "ok" when both buckets are empty, else "attention".
+    pub summary: String,
+    pub missing: HealthGroupResponse,
+    pub needs_review: HealthGroupResponse,
+    pub libraries: Vec<LibraryPipelineStatusResponse>,
+}
+
+impl HealthReportResponse {
+    /// Assemble the report; `summary` is "ok" when both buckets are empty.
+    pub fn new(
+        checked_at: i64,
+        summary: String,
+        missing: HealthGroupResponse,
+        needs_review: HealthGroupResponse,
+        libraries: Vec<LibraryPipelineStatusResponse>,
+    ) -> Self {
+        HealthReportResponse {
+            checked_at,
+            summary,
+            missing,
+            needs_review,
+            libraries,
+        }
+    }
+}
+
+// ── Admin: backups ──────────────────────────────────────────────────────────
+
+/// One backup row.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct BackupResponse {
+    pub id: String,
+    pub file_name: String,
+    pub size_bytes: i64,
+    pub created_at: i64,
+    pub created_by: Option<String>,
+}
+
+impl BackupResponse {
+    /// Build a backup DTO; `file_name` is the file's basename (server-constructed,
+    /// never user input).
+    pub fn from_backup(b: &mariner_core::models::backup::Backup) -> Self {
+        let file_name = std::path::Path::new(&b.file_path)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("backup.db")
+            .to_owned();
+        BackupResponse {
+            id: b.id.to_string(),
+            file_name,
+            size_bytes: b.size_bytes,
+            created_at: b.created_at,
+            created_by: b.created_by.as_ref().map(|u| u.to_string()),
+        }
+    }
+}
+
+/// Restore-accepted response — the UI shows the restart banner.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct RestoreAcceptedResponse {
+    pub restart_required: bool,
+    pub message: String,
+}
+
+// ── Admin: watch stats ──────────────────────────────────────────────────────
+
+/// One calendar month of watched seconds.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct MonthlyStatResponse {
+    /// "YYYY-MM".
+    pub month: String,
+    pub watched_seconds: i64,
+}
+
+impl MonthlyStatResponse {
+    pub fn from_month(m: &mariner_core::models::MonthlyWatchStat) -> Self {
+        MonthlyStatResponse {
+            month: m.month.clone(),
+            watched_seconds: m.watched_seconds,
+        }
+    }
+}
+
+/// Per-user watch totals for the user-detail Stats tab.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct UserStatsResponse {
+    pub total_watched_seconds: i64,
+    pub total_completed_items: i64,
+    pub monthly: Vec<MonthlyStatResponse>,
+}
+
+impl UserStatsResponse {
+    pub fn from_stats(s: &mariner_core::models::UserWatchStats) -> Self {
+        UserStatsResponse {
+            total_watched_seconds: s.total_watched_seconds,
+            total_completed_items: s.total_completed_items,
+            monthly: s
+                .monthly
+                .iter()
+                .map(MonthlyStatResponse::from_month)
+                .collect(),
+        }
+    }
+}
+
+// ── Webhook test ────────────────────────────────────────────────────────────
+
+/// Result of a webhook test delivery.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct WebhookTestResponse {
+    pub delivered: bool,
+}
+
+// ── Scan schedules ──────────────────────────────────────────────────────────
+
+/// A per-library scan schedule.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ScanScheduleResponse {
+    pub id: String,
+    pub library_id: String,
+    pub enabled: bool,
+    pub interval_minutes: i64,
+    pub next_run_at: Option<i64>,
+    pub last_run_at: Option<i64>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+impl ScanScheduleResponse {
+    /// Build from a domain schedule row.
+    pub fn from_schedule(s: &mariner_core::models::scan_schedule::ScanSchedule) -> Self {
+        ScanScheduleResponse {
+            id: s.id.to_string(),
+            library_id: s.library_id.to_string(),
+            enabled: s.enabled,
+            interval_minutes: s.interval_minutes,
+            next_run_at: s.next_run_at,
+            last_run_at: s.last_run_at,
+            created_at: s.created_at,
+            updated_at: s.updated_at,
+        }
+    }
 }

@@ -100,6 +100,13 @@ pub async fn test_db() -> TestDb {
     }
 }
 
+impl TestDb {
+    /// The on-disk path of the test database file (for snapshot/restore tests).
+    pub fn db_path(&self) -> std::path::PathBuf {
+        self._dir.path().join("test.db")
+    }
+}
+
 /// File-backed pool without an actor — only for tests that need the
 /// `TempDir` and pool separately (currently just `scan.rs`).
 /// Prefer [`test_db`] for new tests.
@@ -708,6 +715,7 @@ pub async fn seed_session(
     session::insert(
         handle,
         &NewSession {
+            id: crate::domain::SessionId::new(),
             token,
             user_id: user_id.clone(),
             created_at: now,
