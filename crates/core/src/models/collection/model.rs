@@ -1,7 +1,7 @@
 //! Data types for collections; the repository lives in the sibling [`repo`]
 //! module.
 
-use crate::domain::{CollectionId, CollectionItemId, ItemId, UserId};
+use crate::domain::{CollectionId, CollectionItemId, ItemId, ShowId, UserId};
 use crate::models::error::ModelError;
 
 /// A user-owned collection (playlist) of media items.
@@ -102,21 +102,25 @@ impl NewCollectionBuilder {
     }
 }
 
-/// A single membership row linking a media item to a collection.
+/// A single membership row linking a media item **or** a TV show to a
+/// collection. Exactly one of `media_item_id` / `show_id` is set (schema
+/// CHECK) — shows are members as a unit, never as episodes.
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
 pub struct CollectionItem {
     pub id: CollectionItemId,
     pub collection_id: CollectionId,
-    pub media_item_id: ItemId,
+    pub media_item_id: Option<ItemId>,
+    pub show_id: Option<ShowId>,
     pub position: i64,
     pub created_at: i64,
 }
 
-/// Fields needed to add an item to a collection.
+/// Fields needed to add a membership (media item or show) to a collection.
 #[derive(Debug, Clone)]
 pub struct NewCollectionItem {
     pub collection_id: CollectionId,
-    pub media_item_id: ItemId,
+    pub media_item_id: Option<ItemId>,
+    pub show_id: Option<ShowId>,
     pub position: i64,
     pub created_at: i64,
 }

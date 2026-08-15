@@ -84,6 +84,7 @@ describe("ShowDetailPage", () => {
     renderShowDetailPage();
 
     expect(await screen.findByRole("heading", { name: "The Expanse" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: strings.collections.addToCollection })).toBeInTheDocument();
     expect(screen.getByText(SHOW.overview)).toBeInTheDocument();
     // Meta line shows seasons + episode totals.
     expect(screen.getByText(/2 Seasons · 4 Episodes/)).toBeInTheDocument();

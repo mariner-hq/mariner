@@ -458,44 +458,6 @@ export const mockGuestRequestItem = {
   meta: "Movie · 1998",
 };
 
-/* ── Collections & favorites (area 08) ────────────────────────────────── */
-
-export interface MockCollection {
-  id: string;
-  name: string;
-  type: "manual" | "smart";
-  items: string[];
-}
-
-export const mockCollections: MockCollection[] = [
-  {
-    id: "col-scifi",
-    name: "Sci-Fi Favorites",
-    type: "manual",
-    items: ["item-silent-void", "item-submerged", "item-deep-field", "item-expanse-s3e1", "item-expanse-s3e2"],
-  },
-  {
-    id: "col-noir",
-    name: "Neo-noir Nights",
-    type: "manual",
-    items: ["item-neon-rain", "item-northwater-s1e1"],
-  },
-  {
-    id: "col-latest",
-    name: "Recently Added",
-    type: "smart",
-    items: ["item-deep-field", "item-tidal", "item-submerged", "item-northwater-s1e2"],
-  },
-];
-
-export function getCollection(id: string): MockCollection | undefined {
-  return mockCollections.find((entry) => entry.id === id);
-}
-
-export function collectionItems(collection: MockCollection): ItemResponse[] {
-  return collection.items.map(getItem).filter((entry): entry is ItemResponse => entry !== undefined);
-}
-
 /* ── Activity feed (area 09) ──────────────────────────────────────────── */
 
 export type ActivityKind = "playback" | "scan" | "download" | "favorite" | "enrich" | "share";

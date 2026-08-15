@@ -73,6 +73,24 @@ describe("ItemDetailPage", () => {
     });
   });
 
+  it("offers add-to-collection for a movie", async () => {
+    itemGetMock.mockResolvedValue(apiOk(makeItem({ id: "item-1", title: "The Silent Void", season_id: null })));
+
+    renderItemDetailPage();
+
+    expect(await screen.findByRole("button", { name: strings.collections.addToCollection })).toBeInTheDocument();
+  });
+
+  it("hides add-to-collection for episodes", async () => {
+    itemGetMock.mockResolvedValue(apiOk(makeItem({ id: "item-1", title: "An Episode", season_id: "season-1" })));
+
+    renderItemDetailPage();
+
+    await vi.waitFor(() => {
+      expect(screen.queryByRole("button", { name: strings.collections.addToCollection })).not.toBeInTheDocument();
+    });
+  });
+
   it("shows the not-found state when the item is missing", async () => {
     itemGetMock.mockRejectedValue({ code: "not_found", message: "Not found" });
 

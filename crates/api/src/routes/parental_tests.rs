@@ -1044,14 +1044,21 @@ async fn collection_items_exclude_restricted_items() {
         .expect("create collection");
     state
         .collection_service
-        .add_item(collection.id.clone(), allowed.clone(), None, None)
+        .add_item(
+            collection.id.clone(),
+            Some(allowed.clone()),
+            None,
+            None,
+            None,
+        )
         .await
         .expect("add allowed");
     state
         .collection_service
         .add_item(
             collection.id.clone(),
-            ItemId::parse_str(&restricted_id).unwrap(),
+            Some(ItemId::parse_str(&restricted_id).unwrap()),
+            None,
             None,
             None,
         )

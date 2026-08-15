@@ -12,7 +12,8 @@ use super::model::{
 };
 use crate::domain::{SmartPlaylistId, UserId};
 use crate::models::error::ModelError;
-use crate::models::media_metadata::push_content_rating_filter;
+use crate::models::media_item::SearchMatch;
+use crate::models::media_metadata::{push_content_rating_filter, push_content_rating_filter_on};
 use crate::models::MediaItem;
 use crate::parental::ContentRestriction;
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand};
@@ -241,6 +242,106 @@ pub async fn count_matching_items(
     Ok(row.0)
 }
 
+/// Count non-episode items matching all rules — the items branch of the
+/// mixed union (episodes surface as their show, never as items).
+pub async fn count_matching_item_results(
+    pool: &SqlitePool,
+    filter: &SmartPlaylistFilter<'_>,
+    restriction: Option<&ContentRestriction>,
+) -> Result<i64, ModelError> {
+    let mut builder = QueryBuilder::<Sqlite>::new(
+        "SELECT COUNT(*) FROM media_items mi \
+         JOIN media_metadata mm ON mm.media_item_id = mi.id \
+         JOIN libraries l ON l.id = mi.library_id ",
+    );
+    push_where(&mut builder, filter, restriction);
+    builder.push(" AND mi.season_id IS NULL");
+
+    let row: (i64,) = builder
+        .build_query_as()
+        .fetch_one(pool)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    Ok(row.0)
+}
+
+/// Count shows with at least one rules-matching episode — the shows branch
+/// of the mixed union.
+pub async fn count_matching_shows(
+    pool: &SqlitePool,
+    filter: &SmartPlaylistFilter<'_>,
+    restriction: Option<&ContentRestriction>,
+) -> Result<i64, ModelError> {
+    let mut builder = QueryBuilder::<Sqlite>::new(
+        "SELECT COUNT(*) FROM tv_shows ts \
+         WHERE EXISTS (SELECT 1 FROM media_items mi \
+                       JOIN media_metadata mm ON mm.media_item_id = mi.id \
+                       JOIN libraries l ON l.id = mi.library_id \
+                       JOIN tv_seasons tvs ON tvs.id = mi.season_id \
+                       WHERE tvs.show_id = ts.id",
+    );
+    push_rules(&mut builder, filter);
+    builder.push(")");
+    push_content_rating_filter_on(&mut builder, restriction, "ts.content_rating");
+
+    let row: (i64,) = builder
+        .build_query_as()
+        .fetch_one(pool)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    Ok(row.0)
+}
+
+/// Run the saved query as a mixed items+shows union: non-episode items on
+/// one branch, shows with at least one matching episode on the other
+/// (episodes never surface — same semantic as search/genre/person). Sorted
+/// by the playlist's sort key and paginated; `restriction` filters both
+/// branches at the query layer.
+pub async fn find_matching_mixed(
+    pool: &SqlitePool,
+    params: &EvaluateSmartPlaylistParams<'_>,
+    restriction: Option<&ContentRestriction>,
+) -> Result<Vec<SearchMatch>, ModelError> {
+    let mut builder =
+        QueryBuilder::<Sqlite>::new("SELECT 'item' AS result_kind, mi.id AS result_id, ");
+    push_item_sort_key(&mut builder, params.sort);
+    builder.push(
+        " FROM media_items mi \
+         JOIN media_metadata mm ON mm.media_item_id = mi.id \
+         JOIN libraries l ON l.id = mi.library_id ",
+    );
+    push_where(&mut builder, &params.filter, restriction);
+    builder.push(" AND mi.season_id IS NULL");
+    builder.push(
+        " UNION ALL \
+         SELECT 'show' AS result_kind, ts.id AS result_id, ",
+    );
+    push_show_sort_key(&mut builder, params.sort);
+    builder.push(
+        " FROM tv_shows ts \
+         WHERE EXISTS (SELECT 1 FROM media_items mi \
+                       JOIN media_metadata mm ON mm.media_item_id = mi.id \
+                       JOIN libraries l ON l.id = mi.library_id \
+                       JOIN tv_seasons tvs ON tvs.id = mi.season_id \
+                       WHERE tvs.show_id = ts.id",
+    );
+    push_rules(&mut builder, &params.filter);
+    builder.push(")");
+    push_content_rating_filter_on(&mut builder, restriction, "ts.content_rating");
+    builder.push(" ");
+    push_union_order(&mut builder, params.sort);
+    builder.push(" LIMIT ");
+    builder.push_bind(params.limit);
+    builder.push(" OFFSET ");
+    builder.push_bind(params.offset);
+
+    builder
+        .build_query_as::<SearchMatch>()
+        .fetch_all(pool)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
 /// Append `WHERE 1=1` plus one AND-combined clause per rule, then the
 /// content-rating predicate when a restriction is present.
 fn push_where(
@@ -249,6 +350,14 @@ fn push_where(
     restriction: Option<&ContentRestriction>,
 ) {
     builder.push("WHERE 1=1");
+    push_rules(builder, filter);
+    push_content_rating_filter(builder, restriction);
+}
+
+/// One AND-combined clause per rule — no leading `WHERE`, no content-rating
+/// predicate. Reused inside the shows-branch `EXISTS` subquery, where the
+/// rules apply to the episode set of a show.
+fn push_rules(builder: &mut QueryBuilder<Sqlite>, filter: &SmartPlaylistFilter<'_>) {
     for rule in filter.rules {
         match rule {
             SmartPlaylistRule::Genre { operator, value } => {
@@ -316,7 +425,6 @@ fn push_where(
             }
         }
     }
-    push_content_rating_filter(builder, restriction);
 }
 
 fn push_comparison(builder: &mut QueryBuilder<Sqlite>, op: ComparisonOperator) {
@@ -353,6 +461,65 @@ fn push_sort(builder: &mut QueryBuilder<Sqlite>, sort: SmartPlaylistSort) {
         }
         SmartPlaylistSort::TitleAsc => {
             builder.push("mm.title ASC, mi.id ASC");
+        }
+    };
+}
+
+/// SELECT-column expression for the union sort key on the items branch.
+fn push_item_sort_key(builder: &mut QueryBuilder<Sqlite>, sort: SmartPlaylistSort) {
+    match sort {
+        SmartPlaylistSort::AddedDesc | SmartPlaylistSort::AddedAsc => {
+            builder.push("mi.created_at AS sort_key");
+        }
+        SmartPlaylistSort::RatingDesc | SmartPlaylistSort::RatingAsc => {
+            builder.push("mm.vote_average AS sort_key");
+        }
+        SmartPlaylistSort::YearDesc | SmartPlaylistSort::YearAsc => {
+            builder.push("mm.year AS sort_key");
+        }
+        SmartPlaylistSort::TitleAsc => {
+            builder.push("mm.title AS sort_key");
+        }
+    };
+}
+
+/// SELECT-column expression for the union sort key on the shows branch.
+/// Shows carry no vote_average, so rating sorts emit a literal NULL.
+fn push_show_sort_key(builder: &mut QueryBuilder<Sqlite>, sort: SmartPlaylistSort) {
+    match sort {
+        SmartPlaylistSort::AddedDesc | SmartPlaylistSort::AddedAsc => {
+            builder.push("ts.created_at AS sort_key");
+        }
+        SmartPlaylistSort::RatingDesc | SmartPlaylistSort::RatingAsc => {
+            builder.push("NULL AS sort_key");
+        }
+        SmartPlaylistSort::YearDesc | SmartPlaylistSort::YearAsc => {
+            builder.push("ts.year AS sort_key");
+        }
+        SmartPlaylistSort::TitleAsc => {
+            builder.push("ts.title AS sort_key");
+        }
+    };
+}
+
+/// Final `ORDER BY` of the union — the per-branch `sort_key` column, then the
+/// union's own tiebreaks. NULLS placement matches the items-only ordering.
+fn push_union_order(builder: &mut QueryBuilder<Sqlite>, sort: SmartPlaylistSort) {
+    match sort {
+        SmartPlaylistSort::AddedDesc => {
+            builder.push("ORDER BY sort_key DESC, result_kind, result_id");
+        }
+        SmartPlaylistSort::AddedAsc => {
+            builder.push("ORDER BY sort_key ASC, result_kind, result_id");
+        }
+        SmartPlaylistSort::RatingDesc | SmartPlaylistSort::YearDesc => {
+            builder.push("ORDER BY sort_key DESC NULLS LAST, result_kind, result_id");
+        }
+        SmartPlaylistSort::RatingAsc | SmartPlaylistSort::YearAsc => {
+            builder.push("ORDER BY sort_key ASC NULLS FIRST, result_kind, result_id");
+        }
+        SmartPlaylistSort::TitleAsc => {
+            builder.push("ORDER BY sort_key ASC, result_kind, result_id");
         }
     };
 }

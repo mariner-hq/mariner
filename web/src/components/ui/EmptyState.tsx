@@ -12,7 +12,12 @@ export interface EmptyStateProps {
 /** Illustrated empty state — the Mariner mark + headline + one action. */
 export function EmptyState({ title, body, action, className }: EmptyStateProps) {
   return (
-    <div className={cn("flex flex-col items-center gap-4 py-16 text-center", className)}>
+    <div
+      className={cn(
+        "flex min-h-[calc(100vh-12rem)] flex-col items-center justify-center gap-4 py-16 text-center",
+        className,
+      )}
+    >
       <div className="flex h-24 w-24 items-center justify-center rounded-full border border-outline-variant/40 bg-surface-container">
         <MarinerLogo size={72} aria-hidden="true" />
       </div>

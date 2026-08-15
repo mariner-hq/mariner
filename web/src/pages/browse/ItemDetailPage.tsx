@@ -5,6 +5,7 @@ import { Avatar } from "@/components/ui/Avatar";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
+import { AddToCollectionButton } from "@/components/collections/AddToCollectionButton";
 import { usePosterPin } from "@/components/media/PosterHoverProvider";
 import { useItem, useProgressMap, useRelatedItems, useRelatedShows, useSeason, useTechnicalInfo } from "@/hooks/use-items";
 import { DetailHero } from "./components/DetailHero";
@@ -72,7 +73,7 @@ export function ItemDetailPage() {
   }, [pinPoster, item?.poster_url]);
 
   if (isLoading) {
-    return <DetailHeroSkeleton chips actions={2} body />;
+    return <DetailHeroSkeleton chips actions={3} body />;
   }
 
   if (!item) {
@@ -145,6 +146,7 @@ export function ItemDetailPage() {
               {typeof progress === "number" && progress > 0 ? strings.detail.resume : strings.detail.play}
             </Button>
             <FavoriteButton item={item} />
+            {item.season_id == null && <AddToCollectionButton targetKind="item" targetId={item.id} />}
           </>
         }
         backLink={backLink}

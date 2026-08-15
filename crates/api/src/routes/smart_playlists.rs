@@ -9,7 +9,7 @@
 
 use crate::error::ApiError;
 use crate::middleware::AuthUser;
-use crate::routes::dto::{PaginatedItemsResponse, SmartPlaylistResponse};
+use crate::routes::dto::{PaginatedMixedItemsResponse, SmartPlaylistResponse};
 use crate::routes::pagination::{clamp_pagination, PaginationParams};
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
@@ -207,7 +207,7 @@ pub async fn delete_playlist(
         ("limit" = Option<i64>, Query, description = "Maximum items to return (default: 20, max: 100)"),
     ),
     responses(
-        (status = 200, description = "Paginated items matching the playlist's rules", body = PaginatedItemsResponse),
+        (status = 200, description = "Paginated items and shows matching the playlist's rules — episodes collapse into their show", body = PaginatedMixedItemsResponse),
         (status = 404, description = "Playlist not found", body = ErrorBody),
         (status = 422, description = "Stored rules are corrupt", body = ErrorBody),
         (status = 500, description = "Internal server error", body = ErrorBody),
@@ -219,7 +219,7 @@ pub async fn get_playlist_items(
     auth: AuthUser,
     Path(id): Path<String>,
     Query(params): Query<PaginationParams>,
-) -> Result<Json<PaginatedItemsResponse>, ApiError> {
+) -> Result<Json<PaginatedMixedItemsResponse>, ApiError> {
     let (offset, limit) = clamp_pagination(params);
     let restriction = ContentRestriction::for_session(
         auth.is_admin(),
@@ -235,7 +235,7 @@ pub async fn get_playlist_items(
             Some(auth.id()),
         )
         .await?;
-    Ok(Json(PaginatedItemsResponse::from_result(result)))
+    Ok(Json(PaginatedMixedItemsResponse::from_result(result)))
 }
 
 #[cfg(test)]

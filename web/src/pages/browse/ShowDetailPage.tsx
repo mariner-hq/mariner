@@ -10,6 +10,7 @@ import { DetailHeroSkeleton } from "./components/DetailHeroSkeleton";
 import { RelatedItems } from "./components/RelatedItems";
 import { capitalizeName } from "@/lib/format";
 import { strings } from "@/lib/strings";
+import { AddToCollectionButton } from "@/components/collections/AddToCollectionButton";
 import type { components } from "@/types/api";
 
 type SeasonResponse = components["schemas"]["SeasonResponse"];
@@ -45,7 +46,12 @@ export function ShowDetailPage() {
           .filter(Boolean)
           .join(" · ")}
         overview={show.overview}
-        actions={<FirstEpisodePlayButton seasonId={firstSeasonId} />}
+        actions={
+          <>
+            <FirstEpisodePlayButton seasonId={firstSeasonId} />
+            <AddToCollectionButton targetKind="show" targetId={show.id} />
+          </>
+        }
       />
 
       <div className="mt-10">

@@ -65,6 +65,12 @@ export const collectionKeys = {
   items: (id: string) => ["collections", id, "items"] as const,
 };
 
+export const smartPlaylistKeys = {
+  all: ["smart-playlists"] as const,
+  detail: (id: string) => ["smart-playlists", id] as const,
+  items: (id: string) => ["smart-playlists", id, "items"] as const,
+};
+
 export const activityKeys = {
   feed: ["activity", "feed"] as const,
   presence: ["activity", "presence"] as const,

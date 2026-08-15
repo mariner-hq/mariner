@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { screen } from "@testing-library/react";
+import { fireEvent, screen } from "@testing-library/react";
 
 import { createClientMockShape, createClientMocks } from "@/test/mocks/client";
 import { makeItem } from "@/test/factories";
+import { strings } from "@/lib/strings";
 
 const { clientRef } = vi.hoisted(() => ({
   clientRef: { current: null as ReturnType<typeof createClientMockShape> | null },
@@ -56,5 +57,20 @@ describe("FavoritesPage", () => {
     expect(screen.getAllByText("The Silent Void").length).toBeGreaterThan(0);
     expect(screen.getAllByText("True North").length).toBeGreaterThan(0);
     expect(screen.getAllByText("Deep Field").length).toBeGreaterThan(0);
+  });
+
+  it("loads more favorites when the list overflows a page", async () => {
+    const page1 = Array.from({ length: 20 }, (_, i) => makeItem({ id: `p1-${i}`, title: `Fav ${i}` }));
+    const page2 = [makeItem({ id: "p2-0", title: "Last One" })];
+    favoritesMock
+      .mockResolvedValueOnce(apiOk({ items: page1, total: 21, offset: 0, limit: 20 }))
+      .mockResolvedValueOnce(apiOk({ items: page2, total: 21, offset: 20, limit: 20 }));
+
+    renderWithProvider(<FavoritesPage />);
+
+    fireEvent.click(await screen.findByRole("button", { name: strings.library.loadMore }));
+
+    expect((await screen.findAllByText("Last One")).length).toBeGreaterThan(0);
+    expect(favoritesMock).toHaveBeenCalledWith({ limit: 20, offset: 20 });
   });
 });

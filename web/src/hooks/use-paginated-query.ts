@@ -32,10 +32,6 @@ export function usePaginatedQuery<TItem, TPage extends PaginatedPage<TItem> = Pa
 }) {
   const [offset, setOffset] = useState(0);
   const [allItems, setAllItems] = useState<TItem[]>([]);
-  // The last offset whose items were appended — refetches (window focus
-  // after the staleTime, retries) hand `query.data` a new reference, and
-  // without this guard the append effect would re-append the same page.
-  const lastAppendedOffset = useRef(-1);
 
   const query = useQuery<TPage>({
     queryKey: [...queryKey, offset] as const,
@@ -50,25 +46,26 @@ export function usePaginatedQuery<TItem, TPage extends PaginatedPage<TItem> = Pa
     if (resetKey !== prevKey.current) {
       setAllItems([]);
       setOffset(0);
-      lastAppendedOffset.current = -1;
       prevKey.current = resetKey;
     }
   }, [resetKey]);
 
-  // Append new page items when the response offset matches the request. The
-  // guard prevents double-appending when the offset changed but the query
-  // still holds the previous page's data, and the last-appended check keeps
-  // a refetch of an already-appended page from duplicating its items.
+  // Merge a page response into the accumulator, but only when it answers the
+  // current request (a stale response for a previous offset is ignored).
+  // Page 0 always replaces the whole list — its refetch is the freshest
+  // truth (e.g. an item added to a collection elsewhere). A never-appended
+  // page appends; a refetch of an already-appended page replaces that page's
+  // slice in place, so new content lands without duplicating the old page.
   useEffect(() => {
-    if (
-      query.data &&
-      query.data.offset === offset &&
-      query.data.offset > lastAppendedOffset.current
-    ) {
-      const page = query.data;
-      lastAppendedOffset.current = page.offset;
-      setAllItems((prev) => (offset === 0 ? page.items : [...prev, ...page.items]));
-    }
+    if (!query.data || query.data.offset !== offset) return;
+    const page = query.data;
+    setAllItems((prev) => {
+      if (offset === 0 || prev.length === 0) return page.items;
+      if (prev.length <= offset) return [...prev, ...page.items];
+      const next = [...prev];
+      next.splice(offset, page.items.length, ...page.items);
+      return next;
+    });
   }, [query.data, offset]);
 
   const hasMore = query.data ? query.data.offset + query.data.items.length < query.data.total : false;

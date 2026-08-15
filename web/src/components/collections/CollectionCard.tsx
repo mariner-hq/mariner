@@ -4,16 +4,18 @@ import { strings } from "@/lib/strings";
 
 export interface CollectionCardProps {
   name: string;
-  itemCount: number;
-  type: "smart" | "manual";
+  /** Manual collections carry a server-side item count; smart playlists
+   *  don't (their set is evaluated at read time). */
+  itemCount?: number;
+  kind: "collection" | "smart";
   /** Required: an unclickable card must not render as a button. */
   onClick: () => void;
 }
 
-/** Collection grid card — icon, name, count, type badge (08). Props only:
- *  no mock/API type coupling, so the swap touches only the call site. */
-export function CollectionCard({ name, itemCount, type, onClick }: CollectionCardProps) {
-  const isSmart = type === "smart";
+/** Collection grid card — icon, name, count, smart badge (08). Props only:
+ *  no API coupling. */
+export function CollectionCard({ name, itemCount, kind, onClick }: CollectionCardProps) {
+  const isSmart = kind === "smart";
   return (
     <button
       type="button"
@@ -25,11 +27,15 @@ export function CollectionCard({ name, itemCount, type, onClick }: CollectionCar
       </span>
       <span>
         <span className="block font-medium text-on-surface">{name}</span>
-        <span className="mt-1 block text-label-md text-on-surface-variant">{strings.collections.items(itemCount)}</span>
+        {itemCount !== undefined && (
+          <span className="mt-1 block text-label-md text-on-surface-variant">{strings.collections.items(itemCount)}</span>
+        )}
       </span>
-      <Badge variant={isSmart ? "accent" : "muted"} className="w-fit">
-        {isSmart ? strings.collections.smart : strings.collections.manual}
-      </Badge>
+      {isSmart && (
+        <Badge variant="accent" className="w-fit">
+          {strings.collections.smart}
+        </Badge>
+      )}
     </button>
   );
 }

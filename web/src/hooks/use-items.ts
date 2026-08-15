@@ -197,10 +197,17 @@ export function useSearchResults(query: string) {
   return { ...result, people: result.page?.people ?? [] };
 }
 
+/** The user's favorited items — server-paginated with local offset
+ *  accumulation ("Load more" appends), same driver as the other grids. */
 export function useFavorites() {
-  return useQuery({
+  return usePaginatedQuery<ItemResponse>({
     queryKey: itemKeys.favorites,
-    queryFn: async () => assertOk(await client.favorites.list.get({})).items,
+    enabled: true,
+    pageSize: ITEMS_PER_PAGE,
+    queryFn: async (offset) => {
+      const page = assertOk(await client.favorites.list.get({ limit: ITEMS_PER_PAGE, offset }));
+      return page;
+    },
   });
 }
 

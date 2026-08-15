@@ -62,7 +62,7 @@ describe("LibraryGrid", () => {
     expect(onSelect).toHaveBeenCalledWith("m1");
   });
 
-  it("gives movies the play/menu affordances but not shows", () => {
+  it("gives movies the play affordance and both kinds the overflow menu", () => {
     const onPlay = vi.fn();
     render(
       <LibraryGrid
@@ -77,8 +77,9 @@ describe("LibraryGrid", () => {
     // Movie card: hover play + overflow menu trigger present.
     expect(screen.getByRole("button", { name: "Play Inception" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "More actions for Inception" })).toBeInTheDocument();
-    // Show card: plain click-to-detail, no play, no menu.
+    // Show card: no play (plays open the show detail instead), but it gets
+    // the overflow menu (add-to-collection etc.).
     expect(screen.queryByRole("button", { name: "Play The Expanse" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "More actions for The Expanse" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "More actions for The Expanse" })).toBeInTheDocument();
   });
 });
