@@ -453,3 +453,59 @@ async fn upsert_for_nonexistent_item_rejected() {
         "expected foreign key constraint error, got: {err}"
     );
 }
+
+#[tokio::test]
+async fn stats_for_user_totals_only_completed_rows_and_zero_pads_months() {
+    let ctx = setup().await;
+    let item_a = insert_test_media_item(&ctx.handle, ctx.t, "stats_a").await;
+    let item_b = insert_test_media_item(&ctx.handle, ctx.t, "stats_b").await;
+    let item_c = insert_test_media_item(&ctx.handle, ctx.t, "stats_c").await;
+
+    // Two completed rows (full-duration credit) + one in-progress row that
+    // must NOT count.
+    upsert_at(
+        &ctx.pool,
+        &ctx.handle,
+        ctx.user_id.clone(),
+        item_a,
+        1000.0,
+        3600.0,
+        true,
+        ctx.t,
+    )
+    .await;
+    upsert_at(
+        &ctx.pool,
+        &ctx.handle,
+        ctx.user_id.clone(),
+        item_b,
+        1000.0,
+        1800.0,
+        true,
+        ctx.t,
+    )
+    .await;
+    upsert_at(
+        &ctx.pool,
+        &ctx.handle,
+        ctx.user_id.clone(),
+        item_c,
+        500.0,
+        3600.0,
+        false,
+        ctx.t,
+    )
+    .await;
+
+    let stats = stats_for_user(&ctx.pool, ctx.user_id.clone())
+        .await
+        .expect("stats");
+    assert_eq!(stats.total_watched_seconds, 5400);
+    assert_eq!(stats.total_completed_items, 2);
+    assert_eq!(stats.monthly.len(), 6, "zero-padded last six months");
+    assert!(stats.monthly.iter().all(|m| m.watched_seconds >= 0));
+    assert!(
+        stats.monthly.iter().any(|m| m.watched_seconds > 0),
+        "current month carries the completed rows"
+    );
+}

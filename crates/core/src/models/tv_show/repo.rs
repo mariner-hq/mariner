@@ -94,6 +94,15 @@ pub async fn find_by_ids(pool: &SqlitePool, ids: &[ShowId]) -> Result<Vec<TvShow
         .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
+/// Count every TV show across all libraries (admin system counts).
+pub async fn count(pool: &SqlitePool) -> Result<i64, ModelError> {
+    let row: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM tv_shows")
+        .fetch_one(pool)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    Ok(row.0)
+}
+
 /// Count TV shows matching a search query — the show's own title, or any of
 /// its episodes' titles/cast/crew names. Mirrors the show branch of
 /// [`crate::models::media_item::search_matches`], including the

@@ -6,8 +6,9 @@
 //! the same linear-chain pattern `LoggingSubscriber` uses for logging.
 
 use crate::events::{
-    BulkEnrichmentProgress, DomainEvent, ItemMetadataUpdated, LibraryScanned, ProbeBatchProgress,
-    ScanCompleted, ScanStarted, ScanWalkProgress, StreamStarted, TrickplayBatchProgress,
+    BackupCreated, BackupRestored, BulkEnrichmentProgress, DomainEvent, ItemMetadataUpdated,
+    LibraryScanned, ProbeBatchProgress, ScanCompleted, ScanScheduleUpdated, ScanStarted,
+    ScanWalkProgress, SessionRevoked, SettingsUpdated, StreamStarted, TrickplayBatchProgress,
     TrickplayFailed, TrickplayGenerated,
 };
 
@@ -63,6 +64,21 @@ fn match_event(event: &dyn DomainEvent) -> Option<serde_json::Value> {
     if let Some(e) = event.as_any().downcast_ref::<TrickplayBatchProgress>() {
         return serde_json::to_value(e).ok();
     }
+    if let Some(e) = event.as_any().downcast_ref::<SettingsUpdated>() {
+        return serde_json::to_value(e).ok();
+    }
+    if let Some(e) = event.as_any().downcast_ref::<SessionRevoked>() {
+        return serde_json::to_value(e).ok();
+    }
+    if let Some(e) = event.as_any().downcast_ref::<BackupCreated>() {
+        return serde_json::to_value(e).ok();
+    }
+    if let Some(e) = event.as_any().downcast_ref::<BackupRestored>() {
+        return serde_json::to_value(e).ok();
+    }
+    if let Some(e) = event.as_any().downcast_ref::<ScanScheduleUpdated>() {
+        return serde_json::to_value(e).ok();
+    }
     None
 }
 
@@ -102,7 +118,7 @@ mod tests {
     }
 
     #[test]
-    fn serialize_all_eleven_known_events() {
+    fn serialize_all_sixteen_known_events() {
         let events: Vec<Box<dyn DomainEvent>> = vec![
             Box::new(LibraryScanned {
                 library_id: LibraryId::new(),
@@ -166,6 +182,22 @@ mod tests {
                 generated: 4,
                 already_fresh: 0,
                 failed: 1,
+            }),
+            // Admin-panel events (2026-08-15).
+            Box::new(crate::events::SettingsUpdated {
+                key: "log_level".to_owned(),
+                value: serde_json::json!("debug"),
+            }),
+            Box::new(crate::events::SessionRevoked {}),
+            Box::new(crate::events::BackupCreated {
+                backup_id: crate::domain::BackupId::new().to_string(),
+                size_bytes: 1234,
+            }),
+            Box::new(crate::events::BackupRestored {
+                backup_id: crate::domain::BackupId::new().to_string(),
+            }),
+            Box::new(crate::events::ScanScheduleUpdated {
+                library_id: LibraryId::new().to_string(),
             }),
         ];
 

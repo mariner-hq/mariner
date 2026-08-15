@@ -12,6 +12,7 @@ use axum::http::{header, StatusCode};
 use axum::response::Response;
 use axum::routing::get;
 use axum::{Json, Router};
+use mariner_core::models::library;
 use mariner_core::parental::ContentRestriction;
 use mariner_core::services::{TrickplayService, TrickplayWorkerPool};
 use mariner_core::ItemId;
@@ -158,7 +159,8 @@ async fn get_trickplay_sprite(
 ///
 /// Returns the current state of the trickplay background worker pool:
 /// queue depth, total processed, generated, already-fresh, and failed counts.
-/// Returns 503 if trickplay is not configured.
+/// Returns 503 if trickplay is not configured. Any authenticated user may
+/// read it; the library id is resolved so an unknown library is a 404.
 #[utoipa::path(
     get,
     path = "/api/v1/libraries/{id}/trickplay-status",
@@ -168,13 +170,20 @@ async fn get_trickplay_sprite(
     ),
     responses(
         (status = 200, description = "Pool status snapshot", body = TrickplayStatusResponse),
-        (status = 404, description = "Library not found or trickplay disabled"),
+        (status = 404, description = "Library not found", body = ErrorBody),
+        (status = 422, description = "Invalid id", body = ErrorBody),
         (status = 503, description = "Trickplay not configured", body = ErrorBody),
     )
 )]
 async fn get_trickplay_status(
     State(pool): State<Option<TrickplayWorkerPool>>,
+    State(db): State<sqlx::SqlitePool>,
+    auth: AuthUser,
+    Path(id): Path<String>,
 ) -> Result<Json<TrickplayStatusResponse>, ApiError> {
+    let _ = auth;
+    let library_id = mariner_core::domain::LibraryId::parse_str(&id)?;
+    library::find_by_id(&db, library_id).await?;
     let pool = pool.ok_or_else(|| {
         ApiError::ServiceUnavailable(
             "trickplay thumbnail generation is not configured on this server".into(),
@@ -183,4 +192,88 @@ async fn get_trickplay_status(
     Ok(Json(TrickplayStatusResponse::from_pool_status(
         &pool.status(),
     )))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_helpers::authenticated_test_state;
+    use axum::body::Body;
+    use axum::http::{Request, StatusCode};
+    use mariner_core::models::library::LibraryType;
+    use mariner_core::test_support::seed_library;
+    use tower::util::ServiceExt;
+
+    const LIB_ID: &str = "11111111-1111-4111-8111-111111111111";
+
+    #[tokio::test]
+    async fn trickplay_status_requires_authentication() {
+        let (state, _token, _db) = authenticated_test_state().await;
+        let app = router().with_state(state);
+
+        // No cookie — the AuthUser extractor rejects with 401, even though
+        // the status itself is not admin-only.
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/v1/libraries/{LIB_ID}/trickplay-status"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn trickplay_status_resolves_library_before_reporting_unconfigured() {
+        let (state, token, db) = authenticated_test_state().await;
+        let lib = seed_library(&db.handle, "Movies", LibraryType::Movie, "/media/movies").await;
+        let app = router().with_state(state);
+
+        // Known library, no trickplay pool in this test state → 503.
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/v1/libraries/{}/trickplay-status", lib.id))
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::SERVICE_UNAVAILABLE);
+
+        // Unknown library id resolves to 404 before the pool check.
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/v1/libraries/{LIB_ID}/trickplay-status"))
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn trickplay_status_invalid_id_returns_422() {
+        let (state, token, _db) = authenticated_test_state().await;
+        let app = router().with_state(state);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/libraries/not-a-uuid/trickplay-status")
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    }
 }

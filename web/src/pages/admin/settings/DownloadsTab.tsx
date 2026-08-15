@@ -1,41 +1,16 @@
-import type { Dispatch, SetStateAction } from "react";
-import { Select } from "@/components/ui/Select";
-import { Switch } from "@/components/ui/Switch";
-import { strings } from "@/lib/strings";
 import { SettingsRow } from "@/pages/admin/settings/SettingsRow";
+import type { components } from "@/types/api";
 
-export interface DownloadsTabProps {
-  cacheLimit: string;
-  setCacheLimit: Dispatch<SetStateAction<string>>;
-  keepDays: string;
-  setKeepDays: Dispatch<SetStateAction<string>>;
-  mobileDownloads: boolean;
-  setMobileDownloads: Dispatch<SetStateAction<boolean>>;
-}
+type SettingValueResponse = components["schemas"]["SettingValueResponse"];
 
-/** Downloads settings — cache size, retention, mobile downloads. */
-export function DownloadsTab({ cacheLimit, setCacheLimit, keepDays, setKeepDays, mobileDownloads, setMobileDownloads }: DownloadsTabProps) {
+/** Downloads settings — offline-cache TTL. */
+export function DownloadsTab({ settings }: { settings: SettingValueResponse[] }) {
+  const entries = settings.filter((setting) => setting.section === "downloads");
   return (
-    <>
-      <SettingsRow label={strings.settings.cacheLimit}>
-        <Select
-          aria-label={strings.settings.cacheLimit}
-          value={cacheLimit}
-          onChange={(event) => setCacheLimit(event.target.value)}
-          options={["10", "20", "50", "100"].map((gb) => ({ value: gb, label: strings.admin.gigabytes(Number(gb)) }))}
-        />
-      </SettingsRow>
-      <SettingsRow label={strings.settings.keepDownloads}>
-        <Select
-          aria-label={strings.settings.keepDownloads}
-          value={keepDays}
-          onChange={(event) => setKeepDays(event.target.value)}
-          options={["7", "30", "90"].map((days) => ({ value: days, label: strings.settings.days(Number(days)) }))}
-        />
-      </SettingsRow>
-      <SettingsRow label={strings.settings.allowMobileDownloads}>
-        <Switch checked={mobileDownloads} onCheckedChange={setMobileDownloads} label={strings.settings.allowMobileDownloads} />
-      </SettingsRow>
-    </>
+    <div className="space-y-4">
+      {entries.map((setting) => (
+        <SettingsRow key={setting.key} setting={setting} />
+      ))}
+    </div>
   );
 }

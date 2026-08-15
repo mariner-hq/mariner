@@ -1,13 +1,15 @@
 import { useState } from "react";
-import { Link } from "@tanstack/react-router";
-import { HardDrive, Plus } from "lucide-react";
+import { Link, useNavigate } from "@tanstack/react-router";
+import { CalendarClock, HardDrive, Plus } from "lucide-react";
 import { AdminPageLayout } from "@/components/admin/AdminPageLayout";
 import { LibraryCard } from "@/components/admin/LibraryCard";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
+import { ErrorState } from "@/components/ui/ErrorState";
 import { LoadingState } from "@/components/ui/LoadingState";
 
 import { useDeleteLibrary, useLibraries } from "@/hooks/use-libraries";
+import { isApiError } from "@/lib/api";
 import { strings } from "@/lib/strings";
 import type { components } from "@/types/api";
 
@@ -15,7 +17,8 @@ type LibraryResponse = components["schemas"]["LibraryResponse"];
 
 /** Admin library list — source cards with live scan state (P11.1/P11.3, MAR-101). */
 export function AdminLibrariesPage() {
-  const { data: libraries = [], isPending } = useLibraries({
+  const navigate = useNavigate();
+  const { data: libraries = [], isPending, isError, refetch } = useLibraries({
     // Poll while any library has an active walk or background run — the API
     // is authoritative (Step 9); SSE only refines the live counters.
     refetchInterval: (query) =>
@@ -29,15 +32,19 @@ export function AdminLibrariesPage() {
         : false,
   });
   const [deleteTarget, setDeleteTarget] = useState<LibraryResponse | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const deleteLibrary = useDeleteLibrary();
   const [deleting, setDeleting] = useState(false);
 
   async function confirmDelete() {
     if (!deleteTarget) return;
     setDeleting(true);
+    setDeleteError(null);
     try {
       await deleteLibrary.mutateAsync(deleteTarget.id);
       setDeleteTarget(null);
+    } catch (err) {
+      setDeleteError(isApiError(err) ? err.message : strings.common.unknownError);
     } finally {
       setDeleting(false);
     }
@@ -58,6 +65,15 @@ export function AdminLibrariesPage() {
     >
       {isPending ? (
         <LoadingState label={strings.common.loading} />
+      ) : isError ? (
+        <ErrorState
+          title={strings.error.generic}
+          action={
+            <Button variant="outline" onClick={() => void refetch()}>
+              {strings.error.retry}
+            </Button>
+          }
+        />
       ) : libraries.length === 0 ? (
         <div className="rounded-xl border border-dashed border-outline-variant px-6 py-12 text-center">
           <HardDrive className="mx-auto h-8 w-8 text-on-surface-variant" aria-hidden="true" />
@@ -67,7 +83,18 @@ export function AdminLibrariesPage() {
       ) : (
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
           {libraries.map((library) => (
-            <LibraryCard key={library.id} library={library} onDelete={() => setDeleteTarget(library)} />
+            <div key={library.id} className="space-y-2">
+              <LibraryCard library={library} onDelete={() => setDeleteTarget(library)} />
+              <Button
+                variant="outline"
+                size="sm"
+                className="w-full gap-1.5"
+                onClick={() => void navigate({ to: "/admin/scan", search: { library: library.id, schedule: true } })}
+              >
+                <CalendarClock className="h-4 w-4" aria-hidden="true" />
+                {strings.admin.schedules.add}
+              </Button>
+            </div>
           ))}
           <Link
             to="/admin/libraries/new"
@@ -96,6 +123,11 @@ export function AdminLibrariesPage() {
             {deleting ? strings.admin.libraries.deleting : strings.admin.libraries.delete}
           </Button>
         </div>
+        {deleteError && (
+          <p role="alert" className="text-body-sm text-error">
+            {deleteError}
+          </p>
+        )}
       </Dialog>
     </AdminPageLayout>
   );

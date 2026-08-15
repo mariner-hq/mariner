@@ -7,7 +7,7 @@
 
 use crate::error::ApiError;
 use crate::error::ErrorBody;
-use crate::middleware::AuthUser;
+use crate::middleware::{require_admin, AuthUser};
 use crate::routes::dto;
 use axum::extract::{Path, State};
 use axum::routing::get;
@@ -29,6 +29,7 @@ pub fn router() -> Router<crate::AppState> {
             "/api/v1/users/:id/libraries",
             get(get_user_libraries).put(set_user_libraries),
         )
+        .route("/api/v1/users/:id/stats", get(get_user_stats))
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -61,14 +62,6 @@ pub(crate) struct UpdateUserRequest {
 #[derive(Debug, Deserialize, ToSchema)]
 pub(crate) struct SetLibrariesRequest {
     library_ids: Vec<String>,
-}
-
-/// Require that `auth` is an admin, returning 403 if not.
-fn require_admin(auth: &AuthUser) -> Result<(), ApiError> {
-    if !auth.is_admin() {
-        return Err(ApiError::Model(ModelError::InsufficientPermissions));
-    }
-    Ok(())
 }
 
 /// List all users. Admin only.
@@ -228,6 +221,15 @@ async fn delete_user(
 
     let target_id = UserId::parse_str(&id)?;
 
+    // Self-deletion is refused server-side (the frontend hides the button,
+    // but the frontend is not a security boundary — ADR-061). The service
+    // additionally refuses deleting the last admin.
+    if target_id == auth.id() {
+        return Err(ApiError::Conflict(
+            "you cannot delete your own account — ask another admin".to_owned(),
+        ));
+    }
+
     // Clean up sessions first (library grants cascade via FK).
     state
         .auth_service
@@ -310,7 +312,146 @@ async fn set_user_libraries(
         .set_libraries(target_id, &lib_ids)
         .await?;
 
-    Ok(Json(serde_json::json!({"status": "updated"})))
+    Ok(Json(serde_json::json!({ "status": "updated" })))
+}
+
+/// Aggregate watch stats for one user — the user-detail Stats tab. Admin only.
+#[utoipa::path(
+    get,
+    path = "/api/v1/users/{id}/stats",
+    responses(
+        (status = 200, description = "Watch stats", body = dto::UserStatsResponse),
+        (status = 401, description = "Authentication required"),
+        (status = 403, description = "Admin only"),
+        (status = 404, description = "User not found"),
+        (status = 422, description = "Invalid id", body = ErrorBody),
+    ),
+    tag = "users"
+)]
+async fn get_user_stats(
+    State(state): State<crate::AppState>,
+    auth: AuthUser,
+    Path(id): Path<String>,
+) -> Result<Json<dto::UserStatsResponse>, ApiError> {
+    require_admin(&auth)?;
+
+    let target_id = UserId::parse_str(&id)?;
+    let stats = state.user_service.watch_stats(target_id).await?;
+    Ok(Json(dto::UserStatsResponse::from_stats(&stats)))
+}
+
+#[cfg(test)]
+mod stats_tests {
+    use super::*;
+    use axum::body::Body;
+    use axum::http::{Request, StatusCode};
+    use http_body_util::BodyExt;
+    use mariner_core::models::library::LibraryType;
+    use mariner_core::models::media_item::{self, NewMediaItem};
+    use mariner_core::test_support::{now_secs, seed_library};
+    use tower::util::ServiceExt;
+
+    #[tokio::test]
+    async fn user_stats_requires_admin_and_returns_totals() {
+        let (state, token, _db) = crate::test_helpers::authenticated_test_state().await;
+        let standard = mariner_core::test_support::seed_user(&_db.handle, "standard", false).await;
+        let standard_token = state
+            .auth_service
+            .create_session(standard.id.clone())
+            .await
+            .unwrap();
+
+        // Seed one completed + one in-progress row for the standard user.
+        let lib = seed_library(&_db.handle, "Movies", LibraryType::Movie, "").await;
+        let t = now_secs();
+        let mut item_ids = Vec::new();
+        for path in ["/m/a.mkv", "/m/b.mkv"] {
+            let item = media_item::insert(
+                &_db.handle,
+                &NewMediaItem::builder()
+                    .library_id(lib.id.clone())
+                    .path(path.to_string())
+                    .size(1)
+                    .mtime(t)
+                    .season_id(None)
+                    .episode_number(None)
+                    .album_id(None)
+                    .track_number(None)
+                    .created_at(t)
+                    .updated_at(t)
+                    .build()
+                    .expect("item"),
+            )
+            .await
+            .expect("insert item");
+            item_ids.push(item.id);
+        }
+        mariner_core::test_support::seed_playback_state(
+            &_db.handle,
+            &_db.pool,
+            &standard.id,
+            &item_ids[0],
+            1000.0,
+            3600.0,
+        )
+        .await;
+        // Mark the first completed via a direct upsert.
+        mariner_core::models::playback_state::upsert(
+            &_db.pool,
+            &_db.handle,
+            &mariner_core::models::playback_state::UpsertPlaybackState {
+                user_id: standard.id.clone(),
+                media_item_id: item_ids[0].clone(),
+                position_seconds: 3600.0,
+                duration_seconds: 3600.0,
+                completed: true,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("complete first");
+        mariner_core::test_support::seed_playback_state(
+            &_db.handle,
+            &_db.pool,
+            &standard.id,
+            &item_ids[1],
+            500.0,
+            3600.0,
+        )
+        .await;
+
+        let app = router().with_state(state);
+
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/v1/users/{}/stats", standard.id))
+                    .header("cookie", format!("mariner_session={standard_token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::FORBIDDEN);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/v1/users/{}/stats", standard.id))
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body: serde_json::Value =
+            serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+        assert_eq!(body["total_watched_seconds"], 3600);
+        assert_eq!(body["total_completed_items"], 1);
+        assert_eq!(body["monthly"].as_array().unwrap().len(), 6);
+    }
 }
 
 #[cfg(test)]
@@ -442,5 +583,70 @@ mod tests {
             .unwrap();
 
         assert_eq!(res.status(), axum::http::StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn admin_cannot_delete_own_account() {
+        let (state, token, db) = test_state_with_admin().await;
+        let app = test_app(state);
+
+        // The seeded admin's id — resolve it via the session.
+        let session = mariner_core::models::session::find_by_token(&db.pool, &token)
+            .await
+            .expect("find session")
+            .expect("session exists");
+        let own_id = session.user_id.to_string();
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("DELETE")
+                    .uri(format!("/api/v1/users/{own_id}"))
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(
+            res.status(),
+            axum::http::StatusCode::CONFLICT,
+            "self-deletion must be refused server-side"
+        );
+    }
+
+    #[tokio::test]
+    async fn last_admin_cannot_demote_self_via_route() {
+        let (state, token, db) = test_state_with_admin().await;
+        let app = test_app(state);
+
+        let session = mariner_core::models::session::find_by_token(&db.pool, &token)
+            .await
+            .expect("find session")
+            .expect("session exists");
+        let own_id = session.user_id.to_string();
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("PUT")
+                    .uri(format!("/api/v1/users/{own_id}"))
+                    .header("cookie", format!("mariner_session={token}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({"is_admin": false, "display_name": null, "max_content_rating": null, "pin": null})
+                            .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(
+            res.status(),
+            axum::http::StatusCode::CONFLICT,
+            "demoting the last admin must be refused"
+        );
     }
 }

@@ -1,45 +1,16 @@
-import type { Dispatch, SetStateAction } from "react";
-import { Select } from "@/components/ui/Select";
-import { Switch } from "@/components/ui/Switch";
-import { strings } from "@/lib/strings";
 import { SettingsRow } from "@/pages/admin/settings/SettingsRow";
+import type { components } from "@/types/api";
 
-export interface PlaybackTabProps {
-  autoplayNext: boolean;
-  setAutoplayNext: Dispatch<SetStateAction<boolean>>;
-  autoplayTrailers: boolean;
-  setAutoplayTrailers: Dispatch<SetStateAction<boolean>>;
-  defaultQuality: string;
-  setDefaultQuality: Dispatch<SetStateAction<string>>;
-  allowTranscode: boolean;
-  setAllowTranscode: Dispatch<SetStateAction<boolean>>;
-}
+type SettingValueResponse = components["schemas"]["SettingValueResponse"];
 
-/** Playback settings — autoplay, default quality, transcoding. */
-export function PlaybackTab({
-  autoplayNext,
-  setAutoplayNext,
-  autoplayTrailers,
-  setAutoplayTrailers,
-  defaultQuality,
-  setDefaultQuality,
-  allowTranscode,
-  setAllowTranscode,
-}: PlaybackTabProps) {
+/** Playback settings — trickplay and enrichment runtime keys. */
+export function PlaybackTab({ settings }: { settings: SettingValueResponse[] }) {
+  const entries = settings.filter((setting) => setting.section === "playback");
   return (
-    <>
-      <SettingsRow label={strings.settings.autoplayNext}>
-        <Switch checked={autoplayNext} onCheckedChange={setAutoplayNext} label={strings.settings.autoplayNext} />
-      </SettingsRow>
-      <SettingsRow label={strings.settings.autoplayTrailers}>
-        <Switch checked={autoplayTrailers} onCheckedChange={setAutoplayTrailers} label={strings.settings.autoplayTrailers} />
-      </SettingsRow>
-      <SettingsRow label={strings.settings.defaultQuality}>
-        <Select aria-label={strings.settings.defaultQuality} value={defaultQuality} onChange={(event) => setDefaultQuality(event.target.value)} options={["q-auto", "q-1080", "q-720"]} />
-      </SettingsRow>
-      <SettingsRow label={strings.settings.allowTranscode}>
-        <Switch checked={allowTranscode} onCheckedChange={setAllowTranscode} label={strings.settings.allowTranscode} />
-      </SettingsRow>
-    </>
+    <div className="space-y-4">
+      {entries.map((setting) => (
+        <SettingsRow key={setting.key} setting={setting} />
+      ))}
+    </div>
   );
 }

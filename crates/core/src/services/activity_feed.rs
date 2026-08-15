@@ -6,11 +6,14 @@
 //! by the background task in the binary crate; the retention window and row
 //! cap are stated explicitly as constants below.
 
+use crate::config::find_setting_def;
+use crate::config_store::ConfigStore;
 use crate::domain::ActivityFeedId;
 use crate::models::activity_feed::NewActivityFeedEntry;
 use crate::models::ModelError;
 use crate::util;
 use sqlx::SqlitePool;
+use std::sync::Arc;
 use thiserror::Error;
 
 /// Default retention window for feed entries (days).
@@ -34,6 +37,9 @@ pub struct ActivityFeedService {
     pool: SqlitePool,
     retention_days: i64,
     max_rows: i64,
+    /// Runtime config store — when present, the hot `activity_feed.*`
+    /// overrides are read at every prune run.
+    config_store: Option<Arc<ConfigStore>>,
 }
 
 impl ActivityFeedService {
@@ -44,7 +50,35 @@ impl ActivityFeedService {
             pool,
             retention_days: ACTIVITY_FEED_RETENTION_DAYS,
             max_rows: ACTIVITY_FEED_MAX_ROWS,
+            config_store: None,
         }
+    }
+
+    /// Attach the runtime config store — enables the hot retention overrides.
+    /// Called from the binary crate.
+    pub fn with_config_store(mut self, store: Arc<ConfigStore>) -> Self {
+        self.config_store = Some(store);
+        self
+    }
+
+    /// The effective retention policy at this moment: the hot DB overrides
+    /// when present, otherwise the construction-time values.
+    fn current_policy(&self) -> (i64, i64) {
+        if let Some(store) = &self.config_store {
+            let retention = find_setting_def("activity_feed.retention_days")
+                .and_then(|d| store.get(d).as_u64())
+                .map(|v| v as i64);
+            let max_rows = find_setting_def("activity_feed.max_rows")
+                .and_then(|d| store.get(d).as_u64())
+                .map(|v| v as i64);
+            if retention.is_some() || max_rows.is_some() {
+                return (
+                    retention.unwrap_or(self.retention_days),
+                    max_rows.unwrap_or(self.max_rows),
+                );
+            }
+        }
+        (self.retention_days, self.max_rows)
     }
 
     /// Override the retention policy — used by tests to exercise pruning
@@ -58,6 +92,11 @@ impl ActivityFeedService {
     /// Record one event. The payload is the serialized event JSON (including
     /// its `event` field) — stored verbatim so feed consumers can reconstruct
     /// the event without re-deriving it.
+    ///
+    /// Deliberate single-writer exception: this append-only log writes
+    /// directly through the pool rather than the WriteActor, because events
+    /// can fire from inside the actor's own task (a re-entrant send would
+    /// deadlock). The table is insert-only — no update/delete races exist.
     pub async fn record(
         &self,
         event_name: &str,
@@ -99,10 +138,11 @@ impl ActivityFeedService {
     /// No transaction: each half is idempotent and a failure on one doesn't
     /// corrupt the other. The next hourly tick retries.
     pub async fn prune_expired(&self, now: i64) -> Result<i64, ActivityFeedError> {
-        let cutoff = now - self.retention_days * 86_400;
+        let (retention_days, max_rows) = self.current_policy();
+        let cutoff = now - retention_days * 86_400;
         let by_age = crate::models::activity_feed::delete_older_than(&self.pool, cutoff).await?;
         let by_cap =
-            crate::models::activity_feed::delete_beyond_newest(&self.pool, self.max_rows).await?;
+            crate::models::activity_feed::delete_beyond_newest(&self.pool, max_rows).await?;
         Ok(by_age + by_cap)
     }
 }

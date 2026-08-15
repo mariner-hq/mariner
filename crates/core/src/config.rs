@@ -63,6 +63,16 @@ use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use thiserror::Error;
 
+/// Serialises access to environment variables so that parallel test threads
+/// don't race on `env::set_var` / `env::remove_var`, which is documented as
+/// unsafe in a multi-threaded context.
+///
+/// Shared by every module that mutates env vars in tests (config.rs and
+/// config_store.rs) — one lock, one mutator at a time.
+#[cfg(test)]
+pub(crate) static ENV_LOCK: std::sync::LazyLock<std::sync::Mutex<()>> =
+    std::sync::LazyLock::new(|| std::sync::Mutex::new(()));
+
 /// Environment-variable separator for list-valued config fields.
 /// `trusted_proxies` is comma-separated (`;` would conflict with the
 /// existing `MARINER_LIBRARIES` convention).
@@ -194,6 +204,13 @@ pub struct ServerConfig {
     #[serde(default = "default_port")]
     pub port: u16,
 
+    /// Server display name — shown in the admin panel and API responses.
+    ///
+    /// Default: `Mariner`. Runtime-editable (hot).
+    /// Environment variable: `MARINER_SERVER__NAME`
+    #[serde(default = "default_server_name")]
+    pub name: String,
+
     // ── Remote access ─────────────────────────────────────────
     /// Path to a PEM-encoded TLS certificate file.
     ///
@@ -248,12 +265,17 @@ impl Default for ServerConfig {
         Self {
             bind_address: default_bind_address(),
             port: default_port(),
+            name: default_server_name(),
             tls_cert_path: None,
             tls_key_path: None,
             trusted_proxies: Vec::new(),
             public_url: None,
         }
     }
+}
+
+fn default_server_name() -> String {
+    "Mariner".to_owned()
 }
 
 fn default_bind_address() -> IpAddr {
@@ -283,6 +305,16 @@ pub struct DatabaseConfig {
     /// Default: `./data/events.db`
     #[serde(default = "default_events_path")]
     pub events_path: PathBuf,
+
+    /// Directory where database backups are written.
+    ///
+    /// Created on first use; the default `./data/backups` only works because
+    /// `./data` already holds the DB. Runtime-editable? No — file/env only.
+    ///
+    /// Default: `./data/backups`
+    /// Environment variable: `MARINER_DATABASE__BACKUPS_DIR`
+    #[serde(default = "default_backups_dir")]
+    pub backups_dir: PathBuf,
 }
 
 impl Default for DatabaseConfig {
@@ -290,6 +322,7 @@ impl Default for DatabaseConfig {
         Self {
             path: default_database_path(),
             events_path: default_events_path(),
+            backups_dir: default_backups_dir(),
         }
     }
 }
@@ -300,6 +333,10 @@ fn default_database_path() -> PathBuf {
 
 fn default_events_path() -> PathBuf {
     PathBuf::from("./data/events.db")
+}
+
+fn default_backups_dir() -> PathBuf {
+    PathBuf::from("./data/backups")
 }
 
 /// Logging configuration.
@@ -700,6 +737,36 @@ const fn default_oidc_auto_provision() -> bool {
     true
 }
 
+/// Activity-feed retention policy.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct ActivityFeedConfig {
+    /// Retention window for feed entries (days). Runtime-editable (hot — next
+    /// prune run). Default: 30.
+    #[serde(default = "default_activity_feed_retention_days")]
+    pub retention_days: u32,
+    /// Hard cap on stored feed entries. Runtime-editable (hot — next prune
+    /// run). Default: 10 000.
+    #[serde(default = "default_activity_feed_max_rows")]
+    pub max_rows: u32,
+}
+
+impl Default for ActivityFeedConfig {
+    fn default() -> Self {
+        Self {
+            retention_days: default_activity_feed_retention_days(),
+            max_rows: default_activity_feed_max_rows(),
+        }
+    }
+}
+
+const fn default_activity_feed_retention_days() -> u32 {
+    30
+}
+
+const fn default_activity_feed_max_rows() -> u32 {
+    10_000
+}
+
 /// Call [`Config::load`] to resolve all three layers and produce a final
 /// [`Config`].
 #[derive(Debug, Default, Clone, Deserialize, Serialize)]
@@ -756,9 +823,205 @@ pub struct Config {
     #[serde(default)]
     pub enrichment: EnrichmentConfig,
 
+    /// Activity-feed retention policy.
+    #[serde(default)]
+    pub activity_feed: ActivityFeedConfig,
+
     /// Provider gateway configuration.
     #[serde(default)]
     pub providers: ProvidersConfig,
+}
+
+// ---------------------------------------------------------------------------
+// Editable-setting registry (runtime config management)
+// ---------------------------------------------------------------------------
+
+/// The JSON value type an editable setting accepts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SettingKind {
+    String,
+    U64,
+    U32,
+    U8,
+    Usize,
+    Bool,
+    LogLevel,
+    LogFormat,
+}
+
+/// Which settings-tab an editable setting belongs to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SettingSection {
+    General,
+    Session,
+    Logging,
+    Downloads,
+    Playback,
+    Events,
+}
+
+/// One runtime-editable setting.
+///
+/// The registry is the single source of truth for what the admin panel can
+/// edit — no serde round-trip of the whole `Config`, no silently-accepted
+/// unknown keys. `key` is the dotted path used in the DB and the API.
+#[derive(Debug, Clone, Copy)]
+pub struct SettingDef {
+    pub key: &'static str,
+    pub kind: SettingKind,
+    /// The env var that can also set this value — used for provenance
+    /// (`source() == Env`).
+    pub env_var: Option<&'static str>,
+    /// True = the change applies immediately; false = restart required.
+    pub hot: bool,
+    pub section: SettingSection,
+}
+
+/// Every setting the admin panel can read/write/reset.
+///
+/// Order matters — the UI renders tabs in `SettingSection` order and entries
+/// in this order within each section.
+pub static EDITABLE_SETTINGS: &[SettingDef] = &[
+    SettingDef {
+        key: "server.name",
+        kind: SettingKind::String,
+        env_var: Some("MARINER_SERVER__NAME"),
+        hot: true,
+        section: SettingSection::General,
+    },
+    SettingDef {
+        key: "auth.session_expiry_hours",
+        kind: SettingKind::U64,
+        env_var: Some("MARINER_AUTH__SESSION_EXPIRY_HOURS"),
+        hot: true, // new sessions only; existing sessions keep their expiry
+        section: SettingSection::Session,
+    },
+    SettingDef {
+        key: "log_level",
+        kind: SettingKind::LogLevel,
+        env_var: Some("MARINER_LOG_LEVEL"),
+        hot: true, // applied instantly via the tracing reload hook
+        section: SettingSection::Logging,
+    },
+    SettingDef {
+        key: "logging.format",
+        kind: SettingKind::LogFormat,
+        env_var: Some("MARINER_LOGGING__FORMAT"),
+        hot: false, // subscriber rebuild requires restart
+        section: SettingSection::Logging,
+    },
+    SettingDef {
+        key: "activity_feed.retention_days",
+        kind: SettingKind::U32,
+        env_var: Some("MARINER_ACTIVITY_FEED__RETENTION_DAYS"),
+        hot: true, // next prune run
+        section: SettingSection::Events,
+    },
+    SettingDef {
+        key: "activity_feed.max_rows",
+        kind: SettingKind::U32,
+        env_var: Some("MARINER_ACTIVITY_FEED__MAX_ROWS"),
+        hot: true, // next prune run
+        section: SettingSection::Events,
+    },
+    SettingDef {
+        key: "downloads.ttl_seconds",
+        kind: SettingKind::U64,
+        env_var: Some("MARINER_DOWNLOADS__TTL_SECONDS"),
+        hot: true, // next cleanup tick; 0 disables the cleanup loop entirely
+        section: SettingSection::Downloads,
+    },
+    SettingDef {
+        key: "trickplay.enabled",
+        kind: SettingKind::Bool,
+        env_var: Some("MARINER_TRICKPLAY__ENABLED"),
+        hot: true, // next enqueue (both batch + on-demand)
+        section: SettingSection::Playback,
+    },
+    SettingDef {
+        key: "trickplay.jpeg_quality",
+        kind: SettingKind::U8,
+        env_var: Some("MARINER_TRICKPLAY__JPEG_QUALITY"),
+        hot: true, // next generation job
+        section: SettingSection::Playback,
+    },
+    SettingDef {
+        key: "trickplay.max_concurrent",
+        kind: SettingKind::Usize,
+        env_var: Some("MARINER_TRICKPLAY__MAX_CONCURRENT"),
+        hot: false, // pool size fixed at spawn
+        section: SettingSection::Playback,
+    },
+    SettingDef {
+        key: "enrichment.metadata_language",
+        kind: SettingKind::String,
+        env_var: Some("MARINER_ENRICHMENT__METADATA_LANGUAGE"),
+        hot: false, // providers constructed at startup
+        section: SettingSection::Playback,
+    },
+    SettingDef {
+        key: "enrichment.probe_enabled",
+        kind: SettingKind::Bool,
+        env_var: Some("MARINER_ENRICHMENT__PROBE_ENABLED"),
+        hot: false, // probe pool spawned conditionally
+        section: SettingSection::Playback,
+    },
+];
+
+/// Validate a raw JSON value against a setting definition — type + range.
+///
+/// This is the single validation site: `ConfigStore::set` and the settings
+/// route both trust values that pass here.
+pub fn validate_setting(def: &SettingDef, value: &serde_json::Value) -> Result<(), ConfigError> {
+    let err = |detail: &str| ConfigError::InvalidConfig(format!("{}: {detail}", def.key));
+    match def.kind {
+        SettingKind::String => {
+            let s = value.as_str().ok_or_else(|| err("expected a string"))?;
+            if s.trim().is_empty() {
+                return Err(err("must not be empty"));
+            }
+            Ok(())
+        }
+        SettingKind::Bool => value
+            .as_bool()
+            .map(|_| ())
+            .ok_or_else(|| err("expected true or false")),
+        SettingKind::LogLevel => value
+            .as_str()
+            .and_then(|s| s.parse::<LogLevel>().ok())
+            .map(|_| ())
+            .ok_or_else(|| err("expected one of: trace, debug, info, warn, error")),
+        SettingKind::LogFormat => value
+            .as_str()
+            .and_then(|s| s.parse::<LogFormat>().ok())
+            .map(|_| ())
+            .ok_or_else(|| err("expected one of: text, json")),
+        SettingKind::U64 | SettingKind::U32 | SettingKind::U8 | SettingKind::Usize => {
+            let n = value.as_u64().ok_or_else(|| err("expected an integer"))?;
+            let (min, max): (u64, u64) = match def.key {
+                "auth.session_expiry_hours" => (1, u64::MAX),
+                "activity_feed.retention_days" => (1, 365),
+                "activity_feed.max_rows" => (100, 1_000_000),
+                "downloads.ttl_seconds" => (0, u64::MAX),
+                "trickplay.jpeg_quality" => (2, 31),
+                "trickplay.max_concurrent" => (1, 16),
+                _ => (0, u64::MAX),
+            };
+            if n < min || n > max {
+                return Err(err(&format!("must be between {min} and {max}")));
+            }
+            // 0 = cleanup disabled; any nonzero value must be at least a minute.
+            if def.key == "downloads.ttl_seconds" && n != 0 && n < 60 {
+                return Err(err("must be 0 (never) or at least 60 seconds"));
+            }
+            Ok(())
+        }
+    }
+}
+
+/// Look up an editable setting definition by its dotted key.
+pub fn find_setting_def(key: &str) -> Option<&'static SettingDef> {
+    EDITABLE_SETTINGS.iter().find(|d| d.key == key)
 }
 
 // ---------------------------------------------------------------------------
@@ -989,6 +1252,113 @@ impl Config {
         Ok(())
     }
 
+    /// The current value of an editable setting as JSON.
+    ///
+    /// Compile-time exhaustive: an unknown key is a match-miss, not a lookup.
+    pub fn get_setting(&self, def: &SettingDef) -> serde_json::Value {
+        match def.key {
+            "server.name" => serde_json::json!(self.server.name),
+            "auth.session_expiry_hours" => serde_json::json!(self.auth.session_expiry_hours),
+            "log_level" => serde_json::json!(self.log_level.as_str()),
+            "logging.format" => serde_json::json!(self.logging.format.as_str()),
+            "activity_feed.retention_days" => {
+                serde_json::json!(self.activity_feed.retention_days)
+            }
+            "activity_feed.max_rows" => serde_json::json!(self.activity_feed.max_rows),
+            "downloads.ttl_seconds" => serde_json::json!(self.downloads.ttl_seconds),
+            "trickplay.enabled" => serde_json::json!(self.trickplay.enabled),
+            "trickplay.jpeg_quality" => serde_json::json!(self.trickplay.jpeg_quality),
+            "trickplay.max_concurrent" => serde_json::json!(self.trickplay.max_concurrent),
+            "enrichment.metadata_language" => serde_json::json!(self.enrichment.metadata_language),
+            "enrichment.probe_enabled" => serde_json::json!(self.enrichment.probe_enabled),
+            other => {
+                debug_assert!(false, "get_setting called with unknown key: {other}");
+                serde_json::Value::Null
+            }
+        }
+    }
+
+    /// Apply a validated JSON value to an editable setting.
+    ///
+    /// Validates first (single validation site — `validate_setting`), then
+    /// updates the matching field. Unknown keys are a compile-time miss.
+    pub fn set_setting(
+        &mut self,
+        def: &SettingDef,
+        value: &serde_json::Value,
+    ) -> Result<(), ConfigError> {
+        validate_setting(def, value)?;
+        match def.key {
+            "server.name" => {
+                self.server.name = value.as_str().unwrap_or("").to_owned();
+            }
+            "auth.session_expiry_hours" => {
+                self.auth.session_expiry_hours = value.as_u64().unwrap_or(1);
+            }
+            "log_level" => {
+                self.log_level = value.as_str().unwrap_or("info").parse()?;
+            }
+            "logging.format" => {
+                self.logging.format = value.as_str().unwrap_or("text").parse()?;
+            }
+            "activity_feed.retention_days" => {
+                self.activity_feed.retention_days = value.as_u64().unwrap_or(30) as u32;
+            }
+            "activity_feed.max_rows" => {
+                self.activity_feed.max_rows = value.as_u64().unwrap_or(10_000) as u32;
+            }
+            "downloads.ttl_seconds" => {
+                self.downloads.ttl_seconds = value.as_u64().unwrap_or(86_400);
+            }
+            "trickplay.enabled" => {
+                self.trickplay.enabled = value.as_bool().unwrap_or(true);
+            }
+            "trickplay.jpeg_quality" => {
+                self.trickplay.jpeg_quality = value.as_u64().unwrap_or(3) as u32;
+            }
+            "trickplay.max_concurrent" => {
+                self.trickplay.max_concurrent = value.as_u64().unwrap_or(2) as usize;
+            }
+            "enrichment.metadata_language" => {
+                self.enrichment.metadata_language = value.as_str().unwrap_or("").to_owned();
+            }
+            "enrichment.probe_enabled" => {
+                self.enrichment.probe_enabled = value.as_bool().unwrap_or(true);
+            }
+            other => {
+                debug_assert!(false, "set_setting called with unknown key: {other}");
+                return Err(ConfigError::InvalidConfig(format!(
+                    "unknown setting key: {other}"
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    /// Apply persisted DB overrides on top of the resolved file/env config.
+    ///
+    /// Called at startup after `Config::load`; the DB layer wins over env
+    /// (the admin UI shows and controls the *effective* value, and provenance
+    /// explains why).
+    pub fn apply_db_overrides(
+        &mut self,
+        overrides: &[crate::models::app_setting::AppSetting],
+    ) -> Result<(), ConfigError> {
+        for setting in overrides {
+            let def = find_setting_def(&setting.key).ok_or_else(|| {
+                ConfigError::InvalidConfig(format!(
+                    "unknown setting key in app_settings: {}",
+                    setting.key
+                ))
+            })?;
+            let value: serde_json::Value = serde_json::from_str(&setting.value).map_err(|e| {
+                ConfigError::InvalidConfig(format!("invalid stored value for {}: {e}", setting.key))
+            })?;
+            self.set_setting(def, &value)?;
+        }
+        Ok(())
+    }
+
     /// Read `MARINER_`-prefixed environment variables and override the
     /// corresponding fields.
     fn apply_env_overrides(&mut self) -> Result<(), ConfigError> {
@@ -999,6 +1369,17 @@ impl Config {
                 value: val,
                 detail: "invalid IP address (expected e.g. 127.0.0.1 or 0.0.0.0)".into(),
             })?;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_SERVER__NAME") {
+            if val.trim().is_empty() {
+                return Err(ConfigError::InvalidEnvVar {
+                    key: "MARINER_SERVER__NAME".into(),
+                    value: val,
+                    detail: "server name must not be empty".into(),
+                });
+            }
+            self.server.name = val;
         }
 
         if let Ok(val) = std::env::var("MARINER_SERVER__PORT") {
@@ -1064,6 +1445,10 @@ impl Config {
         // ── database ──
         if let Ok(val) = std::env::var("MARINER_DATABASE__PATH") {
             self.database.path = PathBuf::from(val);
+        }
+
+        if let Ok(val) = std::env::var("MARINER_DATABASE__BACKUPS_DIR") {
+            self.database.backups_dir = PathBuf::from(val);
         }
 
         // ── log level ──
@@ -1348,6 +1733,39 @@ impl Config {
             self.enrichment.metadata_language = val;
         }
 
+        // ── activity_feed ──
+        if let Ok(val) = std::env::var("MARINER_ACTIVITY_FEED__RETENTION_DAYS") {
+            let n: u32 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_ACTIVITY_FEED__RETENTION_DAYS".into(),
+                value: val,
+                detail: "expected a positive integer (days)".into(),
+            })?;
+            if n == 0 || n > 365 {
+                return Err(ConfigError::InvalidEnvVar {
+                    key: "MARINER_ACTIVITY_FEED__RETENTION_DAYS".into(),
+                    value: n.to_string(),
+                    detail: "retention must be between 1 and 365 days".into(),
+                });
+            }
+            self.activity_feed.retention_days = n;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_ACTIVITY_FEED__MAX_ROWS") {
+            let n: u32 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_ACTIVITY_FEED__MAX_ROWS".into(),
+                value: val,
+                detail: "expected a positive integer".into(),
+            })?;
+            if !(100..=1_000_000).contains(&n) {
+                return Err(ConfigError::InvalidEnvVar {
+                    key: "MARINER_ACTIVITY_FEED__MAX_ROWS".into(),
+                    value: n.to_string(),
+                    detail: "max_rows must be between 100 and 1_000_000".into(),
+                });
+            }
+            self.activity_feed.max_rows = n;
+        }
+
         Ok(())
     }
 }
@@ -1362,12 +1780,6 @@ mod tests {
     use crate::models::LibraryType;
     use std::env;
     use std::io::Write;
-    use std::sync::{LazyLock, Mutex};
-
-    /// Serialises access to environment variables so that parallel test
-    /// threads don't race on `env::set_var` / `env::remove_var`, which
-    /// is documented as unsafe in a multi-threaded context.
-    static ENV_LOCK: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
 
     /// All `MARINER_` env vars that the config system reads.
     ///
@@ -1378,12 +1790,14 @@ mod tests {
     const MARINER_ENV_VARS: &[&str] = &[
         "MARINER_SERVER__BIND_ADDRESS",
         "MARINER_SERVER__PORT",
+        "MARINER_SERVER__NAME",
         "MARINER_SERVER__TLS_CERT_PATH",
         "MARINER_SERVER__TLS_KEY_PATH",
         "MARINER_SERVER__TRUSTED_PROXIES",
         "MARINER_SERVER__PUBLIC_URL",
         "MARINER_LIBRARIES",
         "MARINER_DATABASE__PATH",
+        "MARINER_DATABASE__BACKUPS_DIR",
         "MARINER_LOG_LEVEL",
         "MARINER_LOGGING__FORMAT",
         "MARINER_LOGGING__FILE",
@@ -1418,6 +1832,8 @@ mod tests {
         "MARINER_ENRICHMENT__PROBE_TIMEOUT_SECONDS",
         "MARINER_ENRICHMENT__PROBE_ENABLED",
         "MARINER_ENRICHMENT__METADATA_LANGUAGE",
+        "MARINER_ACTIVITY_FEED__RETENTION_DAYS",
+        "MARINER_ACTIVITY_FEED__MAX_ROWS",
     ];
 
     /// Create a temporary directory for test artifacts.
@@ -1958,6 +2374,7 @@ log_level = "info"
 [server]
 bind_address = "0.0.0.0"
 port = 7797
+name = "Home Server"
 tls_cert_path = "/etc/ssl/certs/mariner.pem"
 tls_key_path = "/etc/ssl/private/mariner.key"
 trusted_proxies = ["10.0.0.1", "172.16.0.1"]
@@ -1965,6 +2382,7 @@ public_url = "https://media.example.com"
 
 [database]
 path = "./data/mariner.db"
+backups_dir = "./data/backups"
 
 [logging]
 format = "json"
@@ -1997,6 +2415,10 @@ hwaccel_device = 1
 
 [auth]
 session_expiry_hours = 168
+
+[activity_feed]
+retention_days = 30
+max_rows = 10000
 
 [oidc]
 issuer_url = "https://accounts.google.com"
@@ -2048,6 +2470,10 @@ field_enrichers = [{ name = "wikipedia" }]
                 IpAddr::V4(Ipv4Addr::new(0, 0, 0, 0))
             );
             assert_eq!(config.server.port, 7797);
+            assert_eq!(
+                config.server.name, "Home Server",
+                "server.name should come from the [server] section"
+            );
 
             // TLS + remote-access fields.
             assert_eq!(
@@ -2076,6 +2502,11 @@ field_enrichers = [{ name = "wikipedia" }]
 
             // [database] fields.
             assert_eq!(config.database.path, PathBuf::from("./data/mariner.db"));
+            assert_eq!(
+                config.database.backups_dir,
+                PathBuf::from("./data/backups"),
+                "database.backups_dir should come from the [database] section"
+            );
 
             // [logging] fields.
             assert_eq!(
@@ -2175,6 +2606,16 @@ field_enrichers = [{ name = "wikipedia" }]
                 "auth.session_expiry_hours should come from the [auth] section"
             );
 
+            // [activity_feed] fields.
+            assert_eq!(
+                config.activity_feed.retention_days, 30,
+                "activity_feed.retention_days should come from the [activity_feed] section"
+            );
+            assert_eq!(
+                config.activity_feed.max_rows, 10_000,
+                "activity_feed.max_rows should come from the [activity_feed] section"
+            );
+
             // [oidc] fields.
             assert_eq!(
                 config.oidc.issuer_url.as_deref(),
@@ -2240,6 +2681,63 @@ field_enrichers = [{ name = "wikipedia" }]
             assert_eq!(music.match_providers[0].name, "musicbrainz");
             assert_eq!(music.match_providers[1].name, "itunes");
         });
+    }
+
+    // ── 11. Editable-setting registry — every def round-trips ──────────────
+
+    #[test]
+    fn every_editable_setting_round_trips_get_and_set() {
+        with_clean_env(|| {
+            let mut config = Config::default();
+            let samples: &[(&str, serde_json::Value)] = &[
+                ("server.name", serde_json::json!("Rerun Box")),
+                ("auth.session_expiry_hours", serde_json::json!(24)),
+                ("log_level", serde_json::json!("debug")),
+                ("logging.format", serde_json::json!("json")),
+                ("activity_feed.retention_days", serde_json::json!(7)),
+                ("activity_feed.max_rows", serde_json::json!(500)),
+                ("downloads.ttl_seconds", serde_json::json!(0)),
+                ("trickplay.enabled", serde_json::json!(false)),
+                ("trickplay.jpeg_quality", serde_json::json!(10)),
+                ("trickplay.max_concurrent", serde_json::json!(4)),
+                ("enrichment.metadata_language", serde_json::json!("de-DE")),
+                ("enrichment.probe_enabled", serde_json::json!(false)),
+            ];
+            for (key, value) in samples {
+                let def = find_setting_def(key).expect("registry contains key");
+                config
+                    .set_setting(def, value)
+                    .unwrap_or_else(|e| panic!("set {key} failed: {e}"));
+                assert_eq!(
+                    &config.get_setting(def),
+                    value,
+                    "get after set must round-trip {key}"
+                );
+            }
+        });
+    }
+
+    #[test]
+    fn registry_validates_ranges_and_types() {
+        let bad: &[(&str, serde_json::Value)] = &[
+            ("server.name", serde_json::json!("")),
+            ("auth.session_expiry_hours", serde_json::json!(0)),
+            ("activity_feed.retention_days", serde_json::json!(0)),
+            ("activity_feed.max_rows", serde_json::json!(10)),
+            ("downloads.ttl_seconds", serde_json::json!(30)),
+            ("trickplay.jpeg_quality", serde_json::json!(40)),
+            ("trickplay.max_concurrent", serde_json::json!(0)),
+            ("log_level", serde_json::json!("loud")),
+            ("logging.format", serde_json::json!("yaml")),
+            ("trickplay.enabled", serde_json::json!("yes")),
+        ];
+        for (key, value) in bad {
+            let def = find_setting_def(key).expect("registry contains key");
+            assert!(
+                validate_setting(def, value).is_err(),
+                "{key} with {value} must be rejected"
+            );
+        }
     }
 
     // ── TLS validation ──

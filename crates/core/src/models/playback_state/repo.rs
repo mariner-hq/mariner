@@ -1,4 +1,4 @@
-use super::model::{PlaybackState, UpsertPlaybackState};
+use super::model::{MonthlyWatchStat, PlaybackState, UpsertPlaybackState, UserWatchStats};
 use crate::domain::{ItemId, PlaybackStateId, UserId};
 use crate::models::error::ModelError;
 use crate::models::media_metadata::{push_content_rating_filter, push_content_rating_join};
@@ -132,4 +132,130 @@ pub async fn find_continue_watching(
         .fetch_all(pool)
         .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
+/// Per-user watch totals: completed items + watched seconds, plus the last six
+/// calendar months of watched seconds (zero-padded).
+/// Aggregate watch stats for one user.
+pub async fn stats_for_user(
+    pool: &SqlitePool,
+    user_id: UserId,
+) -> Result<UserWatchStats, ModelError> {
+    let totals: (i64, i64) = sqlx::query_as(
+        "SELECT CAST(COALESCE(SUM(duration_seconds), 0) AS INTEGER), COUNT(*) \
+         FROM playback_state \
+         WHERE user_id = ?1 AND completed = 1",
+    )
+    .bind(user_id.clone())
+    .fetch_one(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+
+    let now = crate::util::now_secs().unwrap_or(0);
+    let month_keys = recent_month_keys(now);
+    // The SQL filter must agree with the zero-padded bucket list: include
+    // rows from the start of the oldest month in the window. A sliding
+    // 183-day cutoff would silently drop up to ~24h of the earliest month
+    // near month boundaries, so the filter and the buckets could disagree.
+    let cutoff = month_start_secs(month_keys[0].as_str());
+    let rows: Vec<(String, i64)> = sqlx::query_as(
+        "SELECT strftime('%Y-%m', datetime(updated_at, 'unixepoch')) AS month, \
+                CAST(SUM(duration_seconds) AS INTEGER) \
+         FROM playback_state \
+         WHERE user_id = ?1 AND completed = 1 AND updated_at >= ?2 \
+         GROUP BY month ORDER BY month",
+    )
+    .bind(user_id.clone())
+    .bind(cutoff)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+
+    // Zero-pad the last six calendar months.
+    let mut monthly: Vec<MonthlyWatchStat> = Vec::with_capacity(6);
+    for month in month_keys {
+        let watched = rows
+            .iter()
+            .find(|(m, _)| *m == month)
+            .map(|(_, s)| *s)
+            .unwrap_or(0);
+        monthly.push(MonthlyWatchStat {
+            month,
+            watched_seconds: watched,
+        });
+    }
+
+    Ok(UserWatchStats {
+        total_watched_seconds: totals.0,
+        total_completed_items: totals.1,
+        monthly,
+    })
+}
+
+/// The last six calendar months as `YYYY-MM` keys, oldest first.
+fn recent_month_keys(now: i64) -> Vec<String> {
+    let (mut y, mut m) = ymd_from_secs(now);
+    let mut keys = Vec::with_capacity(6);
+    for _ in 0..6 {
+        keys.push(format!("{y:04}-{m:02}"));
+        m -= 1;
+        if m == 0 {
+            m = 12;
+            y -= 1;
+        }
+    }
+    keys.reverse();
+    keys
+}
+
+/// Calendar `(year, month)` from unix seconds (Howard Hinnant's
+/// civil-from-days algorithm).
+fn ymd_from_secs(now: i64) -> (i64, i64) {
+    let days_since_epoch = now.max(0) / 86400;
+    let z = days_since_epoch + 719468;
+    let era = if z >= 0 { z } else { z - 146096 } / 146097;
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = if m <= 2 { y + 1 } else { y };
+    (y, m)
+}
+
+/// Unix seconds at the start of the calendar month of a `YYYY-MM` key — the
+/// lower bound for the monthly-bucket query.
+fn month_start_secs(month_key: &str) -> i64 {
+    let (y, m) = month_key
+        .split_once('-')
+        .map(|(y, m)| (y.parse::<i64>().unwrap_or(0), m.parse::<i64>().unwrap_or(0)))
+        .unwrap_or((0, 0));
+    let mut days = 0i64;
+    for year in 1970..y {
+        days += 365 + is_leap(year) as i64;
+    }
+    for month in 1..m {
+        days += days_in_month(y, month);
+    }
+    days * 86400
+}
+
+fn is_leap(y: i64) -> bool {
+    (y % 4 == 0 && y % 100 != 0) || y % 400 == 0
+}
+
+fn days_in_month(y: i64, m: i64) -> i64 {
+    match m {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => {
+            if is_leap(y) {
+                29
+            } else {
+                28
+            }
+        }
+        _ => 0,
+    }
 }

@@ -10,8 +10,9 @@ use crate::error::ApiError;
 use crate::error::ErrorBody;
 use crate::middleware::require_admin;
 use crate::middleware::AuthUser;
-use crate::routes::dto::{WebhookConfigResponse, WebhookConfigsResponse};
+use crate::routes::dto::{WebhookConfigResponse, WebhookConfigsResponse, WebhookTestResponse};
 use axum::extract::{Path, State};
+use axum::http::StatusCode;
 use axum::{Json, Router};
 use mariner_core::domain::WebhookConfigId;
 use mariner_core::services::WebhookService;
@@ -28,6 +29,10 @@ pub fn router() -> Router<crate::AppState> {
         .route(
             "/api/v1/webhooks/:id",
             axum::routing::delete(delete_webhook),
+        )
+        .route(
+            "/api/v1/webhooks/:id/test",
+            axum::routing::post(test_webhook),
         )
 }
 
@@ -112,7 +117,148 @@ async fn delete_webhook(
 ) -> Result<Json<serde_json::Value>, ApiError> {
     require_admin(&auth)?;
     service.delete(WebhookConfigId::parse_str(&id)?).await?;
-    Ok(Json(serde_json::json!({"deleted": true})))
+    Ok(Json(serde_json::json!({ "deleted": true })))
+}
+
+/// Deliver a canned `webhook.test` payload to one config. Admin only.
+///
+/// A single POST through the same delivery path — no retries, no bus publish.
+/// Delivery failure is a 502 so the UI can surface it.
+#[utoipa::path(
+    post,
+    path = "/api/v1/webhooks/{id}/test",
+    tag = "webhooks",
+    params(
+        ("id" = String, Path, description = "Webhook config ID"),
+    ),
+    responses(
+        (status = 200, description = "Delivery result", body = WebhookTestResponse),
+        (status = 404, description = "Webhook config not found", body = ErrorBody),
+        (status = 422, description = "Invalid id", body = ErrorBody),
+        (status = 502, description = "Delivery failed", body = ErrorBody),
+        (status = 401, description = "Unauthorized", body = ErrorBody),
+        (status = 403, description = "Forbidden — admin role required", body = ErrorBody),
+    )
+)]
+async fn test_webhook(
+    State(service): State<WebhookService>,
+    auth: AuthUser,
+    Path(id): Path<String>,
+) -> Result<(StatusCode, Json<WebhookTestResponse>), ApiError> {
+    require_admin(&auth)?;
+    let delivered = service.send_test(WebhookConfigId::parse_str(&id)?).await?;
+    if delivered {
+        Ok((
+            StatusCode::OK,
+            Json(WebhookTestResponse { delivered: true }),
+        ))
+    } else {
+        Err(ApiError::BadGateway(
+            "webhook test delivery failed".to_owned(),
+        ))
+    }
+}
+
+#[cfg(test)]
+mod webhook_test_tests {
+    use super::*;
+    use axum::body::Body;
+    use axum::http::{Request, StatusCode};
+    use http_body_util::BodyExt;
+    use tower::util::ServiceExt;
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    #[tokio::test]
+    async fn webhook_test_reports_delivered_on_success() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/hook"))
+            .respond_with(ResponseTemplate::new(200))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let (state, token, _db) = crate::test_helpers::authenticated_test_state().await;
+        let admin_id = state
+            .user_service
+            .list_users()
+            .await
+            .expect("list users")
+            .into_iter()
+            .find(|u| u.is_admin)
+            .expect("admin exists")
+            .id;
+        let config = state
+            .webhook_service
+            .create(
+                format!("{}/hook", server.uri()),
+                vec!["library.scanned".to_owned()],
+                admin_id,
+            )
+            .await
+            .expect("create webhook");
+        let app = router().with_state(state);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/api/v1/webhooks/{}/test", config.id))
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body: serde_json::Value =
+            serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+        assert_eq!(body["delivered"], true);
+    }
+
+    #[tokio::test]
+    async fn webhook_test_reports_502_on_delivery_failure() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(500))
+            .mount(&server)
+            .await;
+
+        let (state, token, _db) = crate::test_helpers::authenticated_test_state().await;
+        let admin_id = state
+            .user_service
+            .list_users()
+            .await
+            .expect("list users")
+            .into_iter()
+            .find(|u| u.is_admin)
+            .expect("admin exists")
+            .id;
+        let config = state
+            .webhook_service
+            .create(
+                format!("{}/hook", server.uri()),
+                vec!["library.scanned".to_owned()],
+                admin_id,
+            )
+            .await
+            .expect("create webhook");
+        let app = router().with_state(state);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/api/v1/webhooks/{}/test", config.id))
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::BAD_GATEWAY);
+    }
 }
 
 #[cfg(test)]

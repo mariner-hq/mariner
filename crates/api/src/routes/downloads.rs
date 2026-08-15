@@ -11,19 +11,17 @@
 
 use crate::error::ApiError;
 use crate::error::ErrorBody;
-use crate::middleware::auth::AuthUser;
-use crate::routes::dto::DownloadResponse;
+use crate::middleware::{require_admin, AuthUser};
+use crate::routes::dto::{AdminDownloadResponse, DownloadResponse};
+use crate::routes::serve::serve_file;
 use axum::body::Body;
 use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::Response;
 use axum::{Json, Router};
 use mariner_core::domain::{DownloadId, ItemId};
-use mariner_core::services::stream::{ByteRange, ParseRangeResult, StreamService};
 use mariner_core::services::DownloadService;
 use serde::Deserialize;
-use tokio::io::{AsyncReadExt, AsyncSeekExt};
-use tokio_util::io::ReaderStream;
 use utoipa::ToSchema;
 
 pub fn router() -> Router<crate::AppState> {
@@ -41,6 +39,14 @@ pub fn router() -> Router<crate::AppState> {
             axum::routing::delete(delete_download),
         )
         .route("/api/v1/downloads", axum::routing::get(list_downloads))
+        .route(
+            "/api/v1/admin/downloads",
+            axum::routing::get(list_admin_downloads),
+        )
+        .route(
+            "/api/v1/admin/downloads/:id",
+            axum::routing::delete(delete_admin_download),
+        )
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -115,6 +121,7 @@ async fn serve_download(
         &served.file_path,
         &served.filename,
         served.file_size,
+        "video/mp4",
         &headers,
     )
     .await
@@ -200,68 +207,101 @@ async fn list_downloads(
     ))
 }
 
-async fn serve_file(
-    path: &std::path::Path,
-    filename: &str,
-    file_size: i64,
-    request_headers: &HeaderMap,
-) -> Result<Response, ApiError> {
-    let file = tokio::fs::File::open(path)
-        .await
-        .map_err(|e| ApiError::Internal(e.to_string()))?;
+/// List every download across all users (expired included). Admin only.
+#[utoipa::path(
+    get,
+    path = "/api/v1/admin/downloads",
+    tag = "downloads",
+    responses(
+        (status = 200, description = "All downloads with owning user", body = Vec<AdminDownloadResponse>),
+        (status = 403, description = "Admin only", body = ErrorBody),
+    )
+)]
+async fn list_admin_downloads(
+    State(service): State<DownloadService>,
+    State(pool): State<sqlx::SqlitePool>,
+    auth: AuthUser,
+) -> Result<Json<Vec<AdminDownloadResponse>>, ApiError> {
+    require_admin(&auth)?;
 
-    let range_header = request_headers
-        .get(header::RANGE)
-        .and_then(|v| v.to_str().ok());
+    let downloads = service.list_all_admin().await?;
+    // One stat pass over all listed rows — never per-row blocking stats
+    // inside the async handler (ADR-016).
+    let paths: Vec<std::path::PathBuf> = downloads
+        .iter()
+        .map(|d| std::path::PathBuf::from(&d.file_path))
+        .collect();
+    let exists = tokio::task::spawn_blocking(move || {
+        paths.iter().map(|p| p.is_file()).collect::<Vec<bool>>()
+    })
+    .await
+    .map_err(|e| ApiError::Internal(format!("stat task failed: {e}")))?;
 
-    let range_result = StreamService::parse_range(range_header, file_size as u64);
+    let titles = title_for_downloads(&pool, &downloads).await?;
+    let dtos = downloads
+        .iter()
+        .zip(exists.iter())
+        .map(|(d, file_exists)| {
+            AdminDownloadResponse::from_download(
+                d,
+                titles.get(&d.id).map_or("", |s| s.as_str()),
+                *file_exists,
+            )
+        })
+        .collect();
+    Ok(Json(dtos))
+}
 
-    match range_result {
-        ParseRangeResult::Partial(ByteRange { start, end }) => {
-            let length = end - start + 1;
-            let mut reader = tokio::io::BufReader::new(file);
-            reader
-                .seek(std::io::SeekFrom::Start(start))
-                .await
-                .map_err(|e| ApiError::Internal(e.to_string()))?;
+/// Delete any download record (owner check bypassed) and its cache file.
+/// Admin only.
+#[utoipa::path(
+    delete,
+    path = "/api/v1/admin/downloads/{id}",
+    tag = "downloads",
+    params(
+        ("id" = String, Path, description = "Download record ID"),
+    ),
+    responses(
+        (status = 204, description = "Download deleted"),
+        (status = 404, description = "Download not found"),
+        (status = 422, description = "Invalid id", body = ErrorBody),
+        (status = 403, description = "Admin only", body = ErrorBody),
+    )
+)]
+async fn delete_admin_download(
+    State(service): State<DownloadService>,
+    auth: AuthUser,
+    Path(id): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    require_admin(&auth)?;
+    service
+        .delete_download_admin(DownloadId::parse_str(&id)?)
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
 
-            let stream = ReaderStream::with_capacity(reader.take(length), 64 * 1024);
-
-            Ok(Response::builder()
-                .status(StatusCode::PARTIAL_CONTENT)
-                .header(header::CONTENT_TYPE, "video/mp4")
-                .header(header::CONTENT_LENGTH, length)
-                .header(
-                    header::CONTENT_RANGE,
-                    format!("bytes {}-{}/{}", start, end, file_size),
-                )
-                .header(
-                    header::CONTENT_DISPOSITION,
-                    format!("attachment; filename=\"{}\"", filename),
-                )
-                .header(header::ACCEPT_RANGES, "bytes")
-                .body(Body::from_stream(stream))
-                .unwrap())
-        }
-        ParseRangeResult::Unsatisfiable => Ok(Response::builder()
-            .status(StatusCode::RANGE_NOT_SATISFIABLE)
-            .header(header::CONTENT_RANGE, format!("bytes */{}", file_size))
-            .body(Body::empty())
-            .unwrap()),
-        ParseRangeResult::Full => {
-            let stream = ReaderStream::with_capacity(file, 64 * 1024);
-            Ok(Response::builder()
-                .header(header::CONTENT_TYPE, "video/mp4")
-                .header(header::CONTENT_LENGTH, file_size)
-                .header(
-                    header::CONTENT_DISPOSITION,
-                    format!("attachment; filename=\"{}\"", filename),
-                )
-                .header(header::ACCEPT_RANGES, "bytes")
-                .body(Body::from_stream(stream))
-                .unwrap())
-        }
-    }
+/// Effective titles for the listed downloads' items — one batched lookup.
+async fn title_for_downloads(
+    pool: &sqlx::SqlitePool,
+    downloads: &[mariner_core::models::download::DownloadWithUser],
+) -> Result<std::collections::HashMap<mariner_core::domain::DownloadId, String>, ApiError> {
+    let item_ids: Vec<ItemId> = downloads.iter().map(|d| d.media_item_id.clone()).collect();
+    let metadata =
+        mariner_core::models::media_metadata::find_by_media_item_ids(pool, &item_ids).await?;
+    let by_item: std::collections::HashMap<_, _> = metadata
+        .into_iter()
+        .map(|m| (m.media_item_id, m.title))
+        .collect();
+    Ok(downloads
+        .iter()
+        .map(|d| {
+            let title = by_item
+                .get(&d.media_item_id)
+                .cloned()
+                .unwrap_or_else(|| "untitled".to_owned());
+            (d.id.clone(), title)
+        })
+        .collect())
 }
 
 #[cfg(test)]
@@ -633,5 +673,134 @@ mod tests {
             .unwrap();
 
         assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn admin_downloads_requires_admin() {
+        let (state, token, _db) = authenticated_test_state().await;
+        let standard = mariner_core::test_support::seed_user(&_db.handle, "standard", false).await;
+        let standard_token = state
+            .auth_service
+            .create_session(standard.id)
+            .await
+            .unwrap();
+        let app = router().with_state(state);
+
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/admin/downloads")
+                    .header("cookie", format!("mariner_session={standard_token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::FORBIDDEN);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/admin/downloads")
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        assert!(body.as_array().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn admin_downloads_lists_all_users_with_file_state() {
+        let db = test_db().await;
+        let (item_id, _item_dir) = seed_item(&db.handle, "admin_list").await;
+        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
+        let user = state
+            .user_service
+            .register_first_admin("admin", "password", None)
+            .await
+            .expect("register admin");
+        let token = state
+            .auth_service
+            .create_session(user.id.clone())
+            .await
+            .expect("create session");
+
+        let (dl_id, _dir) = seed_download_row(&db.handle, user.id, item_id, "phone-a").await;
+        let app = router().with_state(state);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/admin/downloads")
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        let arr = body.as_array().unwrap();
+        assert_eq!(arr.len(), 1);
+        assert_eq!(arr[0]["id"], dl_id.to_string());
+        assert_eq!(arr[0]["username"], "admin");
+        assert_eq!(arr[0]["device_id"], "phone-a");
+        assert!(arr[0]["file_exists"].as_bool().unwrap());
+    }
+
+    #[tokio::test]
+    async fn admin_delete_download_removes_row_and_file() {
+        let db = test_db().await;
+        let (item_id, _item_dir) = seed_item(&db.handle, "admin_delete").await;
+        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
+        let user = state
+            .user_service
+            .register_first_admin("admin", "password", None)
+            .await
+            .expect("register admin");
+        let token = state
+            .auth_service
+            .create_session(user.id.clone())
+            .await
+            .expect("create session");
+
+        let (dl_id, dir) = seed_download_row(&db.handle, user.id, item_id, "phone-a").await;
+        let cached_file = dir.path().join("cached.mp4");
+        assert!(cached_file.exists());
+        let app = router().with_state(state);
+
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("DELETE")
+                    .uri(format!("/api/v1/admin/downloads/{dl_id}"))
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::NO_CONTENT);
+        assert!(!cached_file.exists(), "cached file removed");
+
+        // Missing id after delete → 404.
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("DELETE")
+                    .uri(format!("/api/v1/admin/downloads/{dl_id}"))
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::NOT_FOUND);
     }
 }

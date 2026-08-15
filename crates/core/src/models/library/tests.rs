@@ -160,6 +160,7 @@ async fn update_library_name_and_type() {
             name: "Films".to_owned(),
             r#type: LibraryType::Other,
             path: None,
+            trickplay_enabled: None,
         },
     )
     .await
@@ -194,6 +195,7 @@ async fn update_library_path() {
             name: "Movies".to_owned(),
             r#type: LibraryType::Movie,
             path: Some("/media/films".to_owned()),
+            trickplay_enabled: None,
         },
     )
     .await
@@ -215,6 +217,7 @@ async fn update_nonexistent_library_returns_not_found() {
             name: "Ghost".to_owned(),
             r#type: LibraryType::Music,
             path: None,
+            trickplay_enabled: None,
         },
     )
     .await

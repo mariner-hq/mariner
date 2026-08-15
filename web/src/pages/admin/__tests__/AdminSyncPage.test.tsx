@@ -25,10 +25,12 @@ function renderAdminSync() {
 }
 
 describe("AdminSyncPage", () => {
-  it("renders the server sync page with its title and pair action", async () => {
+  it("shows the deferral panel instead of a fake pair flow", async () => {
     renderAdminSync();
 
     expect(await screen.findByRole("heading", { name: strings.settings.syncTitle })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: strings.settings.pair })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: strings.admin.comingSoon.title })).toBeInTheDocument();
+    expect(screen.getByText(`${strings.admin.comingSoon.body} (MAR-047)`)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: strings.settings.pair })).not.toBeInTheDocument();
   });
 });

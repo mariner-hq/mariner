@@ -75,6 +75,12 @@ bind_address = "127.0.0.1"
 # Default: 7797
 port = 7797
 
+# Server display name — shown in the admin panel and API responses.
+# Runtime-editable (hot) via the settings API.
+# Default: Mariner
+# Environment variable: MARINER_SERVER__NAME
+name = "Mariner"
+
 # ── Remote access (MAR-035) ────────────────────────────────────────────────
 # The fields below are optional — omit them for plain HTTP on loopback.
 
@@ -108,6 +114,12 @@ path = "./data/mariner.db"
 # write contention with the main database — write-actor plan §7).
 # Default: ./data/events.db
 events_path = "./data/events.db"
+
+# Directory where database backups are written (admin Backups page).
+# Created on first use.
+# Default: ./data/backups
+# Environment variable: MARINER_DATABASE__BACKUPS_DIR
+backups_dir = "./data/backups"
 
 # ── [logging] ────────────────────────────────────────────────────────────────
 # Log output format: "text" (human-readable, ANSI colours for terminals) or
@@ -258,6 +270,19 @@ metadata_language = "en-US"
 # Environment variable: MARINER_AUTH__SESSION_EXPIRY_HOURS
 [auth]
 session_expiry_hours = 72
+
+# ── [activity_feed] ──────────────────────────────────────────────────────────
+# Activity-feed retention policy (the event log shown in the admin overview).
+# Both fields are runtime-editable (hot — the next hourly prune run applies).
+[activity_feed]
+# Retention window for feed entries, in days. 1–365.
+# Default: 30
+# Environment variable: MARINER_ACTIVITY_FEED__RETENTION_DAYS
+retention_days = 30
+# Hard cap on stored feed entries. 100–1_000_000.
+# Default: 10000
+# Environment variable: MARINER_ACTIVITY_FEED__MAX_ROWS
+max_rows = 10000
 
 # ── [oidc] ───────────────────────────────────────────────────────────────────
 # OpenID Connect single sign-on. Uncomment and fill in to enable.

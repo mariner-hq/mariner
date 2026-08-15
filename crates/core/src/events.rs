@@ -104,6 +104,117 @@ impl DomainEvent for LibraryScanned {
     }
 }
 
+/// Emitted when an admin changes a runtime setting.
+///
+/// Payload-minimal on purpose: only the changed setting's `{key, value}` —
+/// the shared bus (SSE, webhooks, activity feed) must not leak anything else.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct SettingsUpdated {
+    pub key: String,
+    pub value: serde_json::Value,
+}
+
+impl SettingsUpdated {
+    /// Stable event name for subscribers.
+    pub const EVENT_NAME: &'static str = "settings.updated";
+}
+
+impl DomainEvent for SettingsUpdated {
+    fn event_name(&self) -> &'static str {
+        Self::EVENT_NAME
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
+/// Emitted when an admin revokes a session.
+///
+/// Deliberately carries no token and no user id — revoking by token is the
+/// point, and the public SSE stream must not leak who was revoked.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct SessionRevoked {}
+
+impl SessionRevoked {
+    /// Stable event name for subscribers.
+    pub const EVENT_NAME: &'static str = "session.revoked";
+}
+
+impl DomainEvent for SessionRevoked {
+    fn event_name(&self) -> &'static str {
+        Self::EVENT_NAME
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
+/// Emitted when a database backup is created.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct BackupCreated {
+    pub backup_id: String,
+    pub size_bytes: i64,
+}
+
+impl BackupCreated {
+    /// Stable event name for subscribers.
+    pub const EVENT_NAME: &'static str = "backup.created";
+}
+
+impl DomainEvent for BackupCreated {
+    fn event_name(&self) -> &'static str {
+        Self::EVENT_NAME
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
+/// Emitted after a pending restore is applied at boot.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct BackupRestored {
+    pub backup_id: String,
+}
+
+impl BackupRestored {
+    /// Stable event name for subscribers.
+    pub const EVENT_NAME: &'static str = "backup.restored";
+}
+
+impl DomainEvent for BackupRestored {
+    fn event_name(&self) -> &'static str {
+        Self::EVENT_NAME
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
+/// Emitted when a library's scan schedule changes.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct ScanScheduleUpdated {
+    pub library_id: String,
+}
+
+impl ScanScheduleUpdated {
+    /// Stable event name for subscribers.
+    pub const EVENT_NAME: &'static str = "scan_schedule.updated";
+}
+
+impl DomainEvent for ScanScheduleUpdated {
+    fn event_name(&self) -> &'static str {
+        Self::EVENT_NAME
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
 /// Emitted after a media item's metadata is (re)written by a provider.
 ///
 /// Published by [`EnrichmentService::enrich_item`](crate::services::EnrichmentService::enrich_item)

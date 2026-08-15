@@ -74,6 +74,11 @@ export const smartPlaylistKeys = {
 export const activityKeys = {
   feed: ["activity", "feed"] as const,
   presence: ["activity", "presence"] as const,
+  /** The admin overview's real recent-activity list — its own root so it
+   *  can never collide with the mock `feed` rows the bell/activity page
+   *  render. Keyed by limit: different page sizes are separate cache entries
+   *  and must never share one payload. */
+  recent: (limit: number) => ["activity", "recent", limit] as const,
 };
 
 export const downloadKeys = {
@@ -96,21 +101,71 @@ export const adminUserKeys = {
   settings: (id: string) => ["admin", "users", id, "settings"] as const,
 };
 
-export const adminLibraryKeys = {
-  all: ["admin", "libraries"] as const,
-  schedules: ["admin", "libraries", "schedules"] as const,
-  scan: ["admin", "scan"] as const,
-  storage: ["admin", "storage"] as const,
-  duplicates: ["admin", "duplicates"] as const,
-  backups: ["admin", "backups"] as const,
+// ── Admin — real endpoints (the admin panel's live data surfaces) ──────────
+
+/** Server identity + counters (admin overview). */
+export const systemKeys = {
+  info: ["system", "info"] as const,
+  storage: ["system", "storage"] as const,
 };
 
-export const adminSettingKeys = {
-  webhooks: ["admin", "webhooks"] as const,
-  devices: ["admin", "devices"] as const,
-  health: ["admin", "health"] as const,
-  requests: ["admin", "requests"] as const,
-  shareTokens: ["admin", "share-tokens"] as const,
+/** Session/device list + revocation (admin Devices page). */
+export const sessionKeys = {
+  all: ["sessions"] as const,
+};
+
+/** Runtime settings snapshot (admin Settings page). */
+export const settingKeys = {
+  all: ["settings"] as const,
+};
+
+/** Database backups (admin Backups page). */
+export const backupKeys = {
+  all: ["backups"] as const,
+};
+
+/** Duplicate groups (admin Duplicates page). */
+export const duplicateKeys = {
+  all: ["duplicates"] as const,
+};
+
+/** Media health report (admin Health page). */
+export const healthKeys = {
+  all: ["health"] as const,
+};
+
+/** Admin download list (admin Storage page). */
+export const adminDownloadKeys = {
+  all: ["admin", "downloads"] as const,
+};
+
+/** Per-user watch stats (user-detail Stats tab). */
+export const userStatsKeys = {
+  detail: (id: string) => ["users", id, "stats"] as const,
+};
+
+/** Trickplay worker-pool status per library (admin Scan page chip). */
+export const trickplayKeys = {
+  status: (libraryId: string) => ["trickplay-status", libraryId] as const,
+};
+
+/** Webhook configs + test delivery (admin Webhooks page). */
+export const webhookKeys = {
+  all: ["webhooks"] as const,
+};
+
+/** Share tokens (admin Shares page). */
+export const shareTokenKeys = {
+  all: ["share-tokens"] as const,
+  /** Title-sorted items of one library for the create-share item picker —
+   *  its own root: the picker stores a bare `ItemSummary[]`, which must never
+   *  collide with the grid's paginated `libraryKeys.items` entries. */
+  items: (libraryId: string) => ["share-tokens", "items", libraryId] as const,
+};
+
+/** Per-library scan schedules (admin Scan page). */
+export const scheduleKeys = {
+  all: ["scan-schedules"] as const,
 };
 
 export const metaKeys = {

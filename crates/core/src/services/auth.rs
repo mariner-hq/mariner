@@ -3,14 +3,17 @@
 //! One business capability: login/logout/session management. Password hashing
 //! and verification is delegated to [`super::user::UserService`].
 
-use crate::domain::UserId;
+use crate::config::find_setting_def;
+use crate::config_store::ConfigStore;
+use crate::domain::{SessionId, UserId};
 use crate::models::error::ModelError;
-use crate::models::session::{self, NewSession};
+use crate::models::session::{self, NewSession, SessionWithUser};
 use crate::models::User;
 use crate::services::ServiceError;
 use crate::util;
 use crate::write_actor::WriteActorHandle;
 use sqlx::SqlitePool;
+use std::sync::Arc;
 
 /// Default session lifetime — 72 hours (3 days). Used when the caller
 /// does not provide an explicit expiry.
@@ -35,6 +38,9 @@ pub struct AuthService {
     write_actor: Option<WriteActorHandle>,
     /// Session lifetime in seconds — configurable via `[auth] session_expiry_hours`.
     session_expiry_seconds: i64,
+    /// Runtime config store — when present, the hot `auth.session_expiry_hours`
+    /// override is read at every session creation.
+    config_store: Option<Arc<ConfigStore>>,
 }
 
 impl AuthService {
@@ -45,6 +51,7 @@ impl AuthService {
             pool,
             write_actor: None,
             session_expiry_seconds: DEFAULT_SESSION_EXPIRY_SECONDS,
+            config_store: None,
         }
     }
 
@@ -70,11 +77,33 @@ impl AuthService {
             pool,
             write_actor: None,
             session_expiry_seconds: session_expiry_seconds.max(60), // floor at 1 minute
+            config_store: None,
         }
+    }
+
+    /// Attach the runtime config store — enables the hot session-expiry
+    /// override. Called from the binary crate.
+    pub fn with_config_store(mut self, store: Arc<ConfigStore>) -> Self {
+        self.config_store = Some(store);
+        self
     }
 
     /// The configured session expiry duration in seconds.
     pub fn session_expiry_seconds(&self) -> i64 {
+        self.session_expiry_seconds
+    }
+
+    /// The effective session expiry at this moment: the hot DB override when
+    /// present (new sessions only — existing sessions keep their expiry),
+    /// otherwise the construction-time value.
+    fn current_expiry_seconds(&self) -> i64 {
+        if let Some(store) = &self.config_store {
+            if let Some(def) = find_setting_def("auth.session_expiry_hours") {
+                if let Some(hours) = store.get(def).as_u64() {
+                    return (hours as i64).max(1) * 3600;
+                }
+            }
+        }
         self.session_expiry_seconds
     }
 
@@ -89,15 +118,37 @@ impl AuthService {
         session::insert(
             self.wa()?,
             &NewSession {
+                id: SessionId::new(),
                 token: token.clone(),
                 user_id,
                 created_at: now,
-                expires_at: now + self.session_expiry_seconds,
+                expires_at: now + self.current_expiry_seconds(),
             },
         )
         .await?;
 
         Ok(token)
+    }
+
+    /// List every session (expired included) with its owning user's name —
+    /// the admin device list.
+    pub async fn list_sessions(&self) -> Result<Vec<SessionWithUser>, ServiceError> {
+        Ok(session::list_all(&self.pool).await?)
+    }
+
+    /// Revoke a session by its opaque id — the admin device list path.
+    /// The raw bearer token is never needed by the caller.
+    ///
+    /// `SessionNotFound` when no row (active or expired) has the id.
+    /// Revoking an already-expired row is an idempotent no-op.
+    pub async fn revoke_session_by_id(&self, id: SessionId) -> Result<(), ServiceError> {
+        if session::find_by_id(&self.pool, id.clone()).await?.is_none() {
+            return Err(ServiceError::Repository(ModelError::SessionNotFound(
+                id.to_string(),
+            )));
+        }
+        session::delete_by_id(self.wa()?, id).await?;
+        Ok(())
     }
 
     /// Validate a session token and return the authenticated user plus the
@@ -349,6 +400,7 @@ mod tests {
         crate::models::session::insert(
             &db.handle,
             &NewSession {
+                id: crate::domain::SessionId::new(),
                 token: expired_token.clone(),
                 user_id: user.id.clone(),
                 created_at: t - 7200,

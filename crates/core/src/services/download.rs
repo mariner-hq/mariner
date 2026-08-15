@@ -1,4 +1,6 @@
-use crate::models::download::{self, Download, NewDownload};
+use crate::config::find_setting_def;
+use crate::config_store::ConfigStore;
+use crate::models::download::{self, Download, DownloadWithUser, NewDownload};
 use crate::models::error::ModelError;
 use crate::models::media_item;
 use crate::services::parental::assert_item_viewable;
@@ -79,6 +81,9 @@ pub struct DownloadService {
     cache_dir: PathBuf,
     ttl_seconds: u64,
     semaphore: Arc<Semaphore>,
+    /// Runtime config store — when present, the hot `downloads.ttl_seconds`
+    /// override is read at every request.
+    config_store: Option<Arc<ConfigStore>>,
 }
 
 impl DownloadService {
@@ -89,7 +94,28 @@ impl DownloadService {
             cache_dir,
             ttl_seconds,
             semaphore: Arc::new(Semaphore::new(MAX_CONCURRENT_DOWNLOAD_JOBS)),
+            config_store: None,
         }
+    }
+
+    /// Attach the runtime config store — enables the hot TTL override.
+    /// Called from the binary crate.
+    pub fn with_config_store(mut self, store: Arc<ConfigStore>) -> Self {
+        self.config_store = Some(store);
+        self
+    }
+
+    /// The effective TTL at this moment: the hot DB override when present,
+    /// otherwise the construction-time value.
+    fn current_ttl(&self) -> u64 {
+        if let Some(store) = &self.config_store {
+            if let Some(def) = find_setting_def("downloads.ttl_seconds") {
+                if let Some(ttl) = store.get(def).as_u64() {
+                    return ttl;
+                }
+            }
+        }
+        self.ttl_seconds
     }
 
     /// Attach the write actor. Called after construction in the binary crate.
@@ -140,7 +166,7 @@ impl DownloadService {
             .map_err(|e| DownloadServiceError::IoError(e.to_string()))?;
 
         let now = now_secs();
-        let expires_at = now + self.ttl_seconds as i64;
+        let expires_at = now + self.current_ttl() as i64;
         let download_id = DownloadId::new();
         let output_path = self.cache_dir.join(format!("{}.mp4", download_id));
 
@@ -242,8 +268,42 @@ impl DownloadService {
             ));
         }
 
+        self.delete_download_inner(download_id).await
+    }
+
+    /// Delete any download record and its cached file, regardless of owner —
+    /// the admin path. Shares the fs+DB teardown with the user path.
+    pub async fn delete_download_admin(
+        &self,
+        download_id: DownloadId,
+    ) -> Result<bool, DownloadServiceError> {
+        self.delete_download_inner(download_id).await
+    }
+
+    /// List every download (expired included) with its owning user's name —
+    /// the admin downloads view.
+    pub async fn list_all_admin(&self) -> Result<Vec<DownloadWithUser>, DownloadServiceError> {
+        download::list_all(&self.pool)
+            .await
+            .map_err(DownloadServiceError::from)
+    }
+
+    /// Shared teardown: remove the cached file (if any) then the DB row.
+    /// Returns true when a row was deleted; `DownloadNotFound` when the
+    /// record does not exist.
+    async fn delete_download_inner(
+        &self,
+        download_id: DownloadId,
+    ) -> Result<bool, DownloadServiceError> {
+        let download = download::find_by_id(&self.pool, download_id.clone())
+            .await
+            .map_err(DownloadServiceError::from)?;
+
         let path = PathBuf::from(&download.file_path);
-        if path.exists() {
+        // Async stat — a blocking `Path::exists()` would stall an async
+        // worker per request (ADR-016); `try_exists` is the same syscall
+        // without the runtime stall.
+        if tokio::fs::try_exists(&path).await.unwrap_or(false) {
             tokio::fs::remove_file(&path)
                 .await
                 .map_err(|e| DownloadServiceError::IoError(e.to_string()))?;

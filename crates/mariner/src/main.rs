@@ -43,13 +43,13 @@ async fn main() {
 
     let config_path = std::env::args().nth(1).filter(|a| !a.starts_with("--"));
 
-    let config =
+    let mut config =
         Config::load(config_path.as_deref().map(std::path::Path::new)).unwrap_or_else(|e| {
             eprintln!("config error: {e}");
             std::process::exit(1);
         });
 
-    init_tracing(&config);
+    let reload_handle = init_tracing(&config);
 
     // Warn (not fail) when the built SPA is missing — a dev workflow runs the
     // Vite dev server instead and never builds web/dist.
@@ -72,6 +72,15 @@ async fn main() {
     }
 
     tracing::info!("Mariner starting");
+
+    // Boot-time restore hook: a pending restore replaces the DB file BEFORE
+    // any connection opens. On failure the existing DB is kept (the hook logs
+    // loudly and returns None). The restored backup's id is captured so the
+    // `backup.restored` event can be published once the event bus exists.
+    let restored_backup_id = mariner_core::services::apply_pending_restore(
+        &config.database.path,
+        &config.database.backups_dir,
+    );
 
     let pool = db::init_pool(&config.database.path)
         .await
@@ -98,6 +107,47 @@ async fn main() {
     write_actor.spawn();
     tracing::info!("write actor started");
 
+    // Runtime config management: load the DB overrides and build the store.
+    // The DB layer wins over file/env (the admin UI shows the *effective*
+    // value and provenance explains why) — apply it before any service is
+    // constructed so restart-required settings take effect at boot.
+    let config_store = {
+        use mariner_core::config_store::ConfigStore;
+        use mariner_core::models::app_setting;
+        let base = config.clone();
+        let overrides = app_setting::find_all(&pool).await.unwrap_or_else(|e| {
+            tracing::error!("app_settings read failed: {e}");
+            std::process::exit(1);
+        });
+        if let Err(e) = config.apply_db_overrides(&overrides) {
+            tracing::error!("app_settings apply failed: {e}");
+            std::process::exit(1);
+        }
+        let defaults = mariner_core::config::Config::default();
+        let overrides_map = overrides.into_iter().map(|s| (s.key.clone(), s)).collect();
+        std::sync::Arc::new(ConfigStore::new(
+            config.clone(),
+            base,
+            defaults,
+            overrides_map,
+        ))
+    };
+
+    // Hot log-level reload: the on_apply hook fires on every `log_level` set.
+    {
+        use mariner_core::config::SettingDef;
+        let reload = reload_handle.clone();
+        let hook = std::sync::Arc::new(move |def: &SettingDef, value: &serde_json::Value| {
+            if def.key == "log_level" {
+                if let Some(level) = value.as_str() {
+                    tracing::info!(level, "reloading log level");
+                    let _ = reload.reload(EnvFilter::new(level));
+                }
+            }
+        });
+        config_store.set_on_apply(hook);
+    }
+
     // Startup reconciliation (scan-pipeline-status Step 2): a restart cannot
     // have a live background run, so any persisted 'running' is a crash
     // leftover. Reset both pipeline statuses so the next scan takes the
@@ -118,12 +168,18 @@ async fn main() {
     let (event_tx, _) = tokio::sync::broadcast::channel(SSE_CHANNEL_CAPACITY);
     let webhook_service =
         WebhookService::new(pool.clone()).with_write_actor(write_actor_handle.clone());
-    let activity_feed_service = ActivityFeedService::new(events_pool.clone());
+    let activity_feed_service =
+        ActivityFeedService::new(events_pool.clone()).with_config_store(config_store.clone());
     let mut events = EventBus::new();
     events.subscribe(LoggingSubscriber);
     events.subscribe(SseSubscriber::new(event_tx.clone()));
     events.subscribe(WebhookSubscriber::new(webhook_service.clone()));
     events.subscribe(ActivityFeedSubscriber::new(activity_feed_service.clone()));
+
+    // Settings service — runtime config read/apply/reset through the store.
+    let settings_service = mariner_core::services::SettingsService::new(config_store.clone())
+        .with_write_actor(write_actor_handle.clone())
+        .with_events(events.clone());
 
     let enrichment =
         build_enrichment_service(pool.clone(), &config, &events, write_actor_handle.clone());
@@ -142,18 +198,68 @@ async fn main() {
     // Build trickplay service and background worker pool. The pool lives for
     // the lifetime of the server — workers pull from an unbounded channel and
     // exit when the pool is dropped.
-    let (trickplay_svc, trickplay_pool) =
-        match build_trickplay_service(pool.clone(), &config, &events, &write_actor_handle).await {
-            Some((svc, pool)) => (Some(svc), Some(pool)),
-            None => (None, None),
-        };
+    let (trickplay_svc, trickplay_pool) = match build_trickplay_service(
+        pool.clone(),
+        &config,
+        &events,
+        &write_actor_handle,
+        config_store.clone(),
+    )
+    .await
+    {
+        Some((svc, pool)) => (Some(svc), Some(pool)),
+        None => (None, None),
+    };
 
     let mut state = AppState::new(
         pool.clone(),
         Some(config.auth.session_expiry_hours as i64 * 3600),
-    );
+    )
+    .with_config_management(config_store.clone(), settings_service);
     // Inject the WriteActor handle into all migrated services.
     state = state.with_write_actor_all(&write_actor_handle);
+    // Attach the runtime config store to the hot-read services.
+    state.auth_service = state.auth_service.with_config_store(config_store.clone());
+
+    // Wire the admin introspection services with config-backed paths. The
+    // system service owns uptime (started_at) and the server display name;
+    // the item service owns the delete-path cache directories.
+    {
+        use mariner_core::services::{ItemService, OidcStatus, StorageDirs, SystemService};
+        let data_dir = config
+            .database
+            .path
+            .parent()
+            .map(|p| p.to_path_buf())
+            .unwrap_or_else(|| std::path::PathBuf::from("./data"));
+        let oidc = config.oidc.issuer_url.as_ref().map(|_| OidcStatus {
+            issuer_url: config.oidc.issuer_url.clone(),
+            auto_provision: config.oidc.auto_provision,
+        });
+        let started_at = std::time::Instant::now();
+        let system_svc = SystemService::new(
+            pool.clone(),
+            config.server.name.clone(),
+            StorageDirs::new(
+                data_dir,
+                config.downloads.cache_dir.clone(),
+                config.subtitles.cache_dir.clone(),
+                config.hls.cache_dir.clone(),
+                config.trickplay.cache_dir.clone(),
+            ),
+            oidc,
+            started_at,
+        )
+        .with_config_store(config_store.clone());
+        state = state.with_system_service(system_svc);
+        let item_svc = ItemService::new(
+            pool.clone(),
+            config.subtitles.cache_dir.clone(),
+            config.trickplay.cache_dir.clone(),
+        )
+        .with_write_actor(write_actor_handle.clone());
+        state = state.with_item_service(item_svc);
+    }
     if let Some(svc) = enrichment {
         state = state.with_enrichment(svc);
     }
@@ -207,17 +313,33 @@ async fn main() {
     }
 
     // Wire the download service with configured cache dir + TTL.
-    state = state.with_downloads(wire_download_service(pool.clone(), &config));
+    state = state.with_downloads(wire_download_service(
+        pool.clone(),
+        &config,
+        config_store.clone(),
+    ));
 
     // Wire the shared webhook + activity-feed services into app state so the
     // route handlers and the subscribers operate on the same instances.
     state.webhook_service = webhook_service;
     state.activity_feed_service = activity_feed_service;
 
+    // Download TTL is hot — the cleanup interval follows the effective value.
     let dl_service = state.download_service.clone();
+    let store_for_loop = config_store.clone();
     tokio::spawn(async move {
-        let interval_secs = config.downloads.ttl_seconds.max(60) / 2;
         loop {
+            let ttl = {
+                use mariner_core::config::find_setting_def;
+                match find_setting_def("downloads.ttl_seconds") {
+                    Some(def) => store_for_loop
+                        .get(def)
+                        .as_u64()
+                        .unwrap_or(config.downloads.ttl_seconds),
+                    None => config.downloads.ttl_seconds,
+                }
+            };
+            let interval_secs = if ttl == 0 { 3600 } else { ttl.max(60) / 2 };
             tokio::time::sleep(std::time::Duration::from_secs(interval_secs)).await;
             match dl_service.cleanup_expired().await {
                 Ok(0) => {}
@@ -246,6 +368,15 @@ async fn main() {
 
     state.events = events;
     state.event_broadcast = event_tx;
+
+    // A restore applied at boot happened before the bus existed — announce it
+    // now that every subscriber is registered.
+    if let Some(backup_id) = restored_backup_id {
+        state
+            .events
+            .publish(&mariner_core::events::BackupRestored { backup_id })
+            .await;
+    }
 
     // Wire the trickplay worker pool into the API state so the status
     // endpoint can report it.
@@ -306,7 +437,44 @@ async fn main() {
         tracing::info!("probe disabled by config — pool not spawned");
     }
 
-    state.scan_orchestrator = orch;
+    state.scan_orchestrator = orch.clone();
+
+    // Wire the schedule service against the fully-wired orchestrator and
+    // start the background tick: one tick immediately at boot (a schedule
+    // that fell due while the server was down fires within seconds), then
+    // every 60 seconds.
+    {
+        use mariner_core::services::ScheduleService;
+        let schedule_service = ScheduleService::new(pool.clone(), orch)
+            .with_write_actor(write_actor_handle.clone())
+            .with_events(state.events.clone());
+        let ticker = schedule_service.clone();
+        tokio::spawn(async move {
+            loop {
+                let now = mariner_core::util::now_secs().unwrap_or(0);
+                match ticker.tick(now).await {
+                    Ok(0) => {}
+                    Ok(n) => tracing::info!("scheduled scans fired: {n}"),
+                    Err(e) => tracing::warn!("scan schedule tick error: {e}"),
+                }
+                tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+            }
+        });
+        state = state.with_schedule_service(schedule_service);
+    }
+
+    // Wire the backup service against the config-backed paths.
+    {
+        use mariner_core::services::BackupService;
+        let backup_service = BackupService::new(
+            pool.clone(),
+            config.database.path.clone(),
+            config.database.backups_dir.clone(),
+        )
+        .with_write_actor(write_actor_handle.clone())
+        .with_events(state.events.clone());
+        state = state.with_backup_service(backup_service);
+    }
 
     // Register config-declared library paths at first boot and scan each
     // newly-created library once. Existing rows (matched by path) are skipped —
@@ -341,18 +509,27 @@ async fn main() {
     axum::serve(listener, router).await.unwrap();
 }
 
-fn init_tracing(config: &Config) {
+fn init_tracing(
+    config: &Config,
+) -> tracing_subscriber::reload::Handle<
+    tracing_subscriber::filter::EnvFilter,
+    tracing_subscriber::Registry,
+> {
     let env_filter = EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| EnvFilter::new(config.log_level.as_str()));
+
+    let (filter_layer, reload_handle) = tracing_subscriber::reload::Layer::new(env_filter);
 
     let fmt_layer = tracing_subscriber::fmt::layer()
         .with_target(false)
         .with_writer(std::io::stderr);
 
     tracing_subscriber::registry()
-        .with(env_filter)
+        .with(filter_layer)
         .with(fmt_layer)
         .init();
+
+    reload_handle
 }
 
 // ── Missing external tools ───────────────────────────────────────────────────
@@ -520,6 +697,7 @@ async fn build_trickplay_service(
     config: &Config,
     events: &EventBus,
     write_actor: &WriteActorHandle,
+    config_store: std::sync::Arc<mariner_core::config_store::ConfigStore>,
 ) -> Option<(TrickplayService, TrickplayWorkerPool)> {
     use mariner_core::trickplay::{FfmpegTrickplayRunner, HwAccel};
 
@@ -573,17 +751,20 @@ async fn build_trickplay_service(
     let cache_dir = std::fs::canonicalize(&config.trickplay.cache_dir)
         .unwrap_or_else(|_| config.trickplay.cache_dir.clone());
 
-    let runner = Arc::new(FfmpegTrickplayRunner::new(
-        config.trickplay.interval_seconds,
-        config.trickplay.thumb_width,
-        config.trickplay.thumb_height,
-        config.trickplay.tile_columns,
-        config.trickplay.jpeg_quality,
-        config.trickplay.ffmpeg_threads,
-        config.trickplay.filter_threads,
-        hwaccel,
-        hwaccel_device,
-    ));
+    let runner = Arc::new(
+        FfmpegTrickplayRunner::new(
+            config.trickplay.interval_seconds,
+            config.trickplay.thumb_width,
+            config.trickplay.thumb_height,
+            config.trickplay.tile_columns,
+            config.trickplay.jpeg_quality,
+            config.trickplay.ffmpeg_threads,
+            config.trickplay.filter_threads,
+            hwaccel,
+            hwaccel_device,
+        )
+        .with_config_store(config_store.clone()),
+    );
 
     tracing::info!(
         "trickplay configured: cache_dir={}, interval={}s, thumbs={}x{}, tile_columns={}, jpeg_quality={}, max_concurrent={}, ffmpeg_threads={}",
@@ -608,7 +789,8 @@ async fn build_trickplay_service(
         config.trickplay.max_concurrent,
         events.clone(),
     )
-    .with_write_actor(write_actor.clone());
+    .with_write_actor(write_actor.clone())
+    .with_config_store(config_store);
     // TrickplayService is designed for cheap cloning: all heavy state (pool,
     // runner, semaphore, events) lives behind Arc. `spawn_pool` consumes one
     // clone; `with_pool` attaches the pool to the clone we keep for API handlers
@@ -620,7 +802,11 @@ async fn build_trickplay_service(
 
 // ── Download service builder ────────────────────────────────────────────────
 
-fn wire_download_service(pool: sqlx::SqlitePool, config: &Config) -> DownloadService {
+fn wire_download_service(
+    pool: sqlx::SqlitePool,
+    config: &Config,
+    config_store: std::sync::Arc<mariner_core::config_store::ConfigStore>,
+) -> DownloadService {
     if let Err(e) = std::fs::create_dir_all(&config.downloads.cache_dir) {
         tracing::warn!(
             "cannot create downloads cache dir {}: {e}",
@@ -638,4 +824,5 @@ fn wire_download_service(pool: sqlx::SqlitePool, config: &Config) -> DownloadSer
     );
 
     DownloadService::new(pool, cache_dir, config.downloads.ttl_seconds)
+        .with_config_store(config_store)
 }

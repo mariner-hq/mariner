@@ -1,5 +1,7 @@
 import { useCallback } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { assertOk } from "@/lib/api";
+import { client } from "@/lib/client";
 import { useQueryCacheData } from "@/hooks/use-query-cache";
 import { mockActivity, mockPresence, type ActivityEntry } from "@/lib/mock";
 import { activityKeys } from "@/lib/query-keys";
@@ -21,6 +23,20 @@ export function usePresence() {
     queryKey: activityKeys.presence,
     queryFn: async () => mockPresence,
     initialData: mockPresence,
+  });
+}
+
+/**
+ * The admin overview's "Recent activity" — the newest `limit` entries from
+ * the activity-feed endpoint, shown as event name + time. Lives on its own
+ * `activityKeys.recent` root — never the mock `feed` slot, so an invalidation
+ * of the real list can't touch the mock rows the bell/activity page render
+ * (and vice versa).
+ */
+export function useRecentActivity(limit = 5) {
+  return useQuery({
+    queryKey: activityKeys.recent(limit),
+    queryFn: async () => assertOk(await client.events.activity_feed.get({ per_page: limit })).items,
   });
 }
 

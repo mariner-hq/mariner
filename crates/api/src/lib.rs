@@ -33,13 +33,15 @@ use axum::body::Body;
 use axum::http::{Request, Response, StatusCode};
 use axum::Json;
 use axum::Router;
+use mariner_core::config_store::ConfigStore;
 use mariner_core::events::EventBus;
 use mariner_core::scanner::ScanOrchestratorService;
 use mariner_core::services::{
-    ActivityFeedService, AuthService, BrowseService, CollectionService, DownloadService,
-    EnrichmentService, FavoriteService, GenreService, HlsService, LibraryService, MusicService,
-    OidcService, OverrideService, PersonService, PlaybackService, ProbeService, ProbeWorkerPool,
-    SearchService, ShareService, ShowService, SmartPlaylistService, StreamService, SubtitleService,
+    ActivityFeedService, AuthService, BackupService, BrowseService, CollectionService,
+    DownloadService, EnrichmentService, FavoriteService, GenreService, HlsService, ItemService,
+    LibraryService, MusicService, OidcService, OverrideService, PersonService, PlaybackService,
+    ProbeService, ProbeWorkerPool, ScheduleService, SearchService, SettingsService, ShareService,
+    ShowService, SmartPlaylistService, StorageDirs, StreamService, SubtitleService, SystemService,
     TranscodeService, TrickplayService, TrickplayWorkerPool, UserService, WebhookService,
 };
 use sqlx::SqlitePool;
@@ -154,10 +156,33 @@ use utoipa_scalar::{Scalar, Servable};
         routes::users::delete_user,
         routes::users::get_user_libraries,
         routes::users::set_user_libraries,
+        routes::users::get_user_stats,
+        routes::webhooks::test_webhook,
+        routes::admin::get_duplicates,
+        routes::admin::get_health,
+        routes::backups::list_backups,
+        routes::backups::create_backup,
+        routes::backups::delete_backup,
+        routes::backups::download_backup,
+        routes::backups::restore_backup,
+        routes::libraries::list_scan_schedules,
+        routes::libraries::get_scan_schedule,
+        routes::libraries::put_scan_schedule,
+        routes::libraries::delete_scan_schedule,
         routes::downloads::request_download,
         routes::downloads::serve_download,
         routes::downloads::delete_download,
         routes::downloads::list_downloads,
+        routes::downloads::list_admin_downloads,
+        routes::downloads::delete_admin_download,
+        routes::items::delete_item,
+        routes::sessions::list_sessions,
+        routes::sessions::revoke_session,
+        routes::system::get_system_info,
+        routes::system::get_system_storage,
+        routes::settings::get_settings,
+        routes::settings::update_setting,
+        routes::settings::reset_setting,
         routes::events::events,
         routes::activity_feed::list_activity,
         routes::webhooks::create_webhook,
@@ -229,6 +254,33 @@ use utoipa_scalar::{Scalar, Servable};
             routes::dto::ActivityFeedResponse,
             routes::dto::WebhookConfigResponse,
             routes::dto::WebhookConfigsResponse,
+            routes::dto::SystemInfoResponse,
+            routes::dto::SystemCountsResponse,
+            routes::dto::OidcStatusResponse,
+            routes::dto::StorageResponse,
+            routes::dto::LibraryStorageResponse,
+            routes::dto::CacheUsageResponse,
+            routes::dto::DiskUsageResponse,
+            routes::dto::SessionResponse,
+            routes::dto::AdminDownloadResponse,
+            routes::dto::SettingValueResponse,
+            routes::dto::ReadOnlySettingResponse,
+            routes::dto::SettingsResponse,
+            routes::dto::SettingAppliedResponse,
+            routes::dto::UpdateSettingRequest,
+            routes::dto::DuplicateGroupResponse,
+            routes::dto::DuplicateItemResponse,
+            routes::dto::HealthReportResponse,
+            routes::dto::HealthGroupResponse,
+            routes::dto::HealthItemResponse,
+            routes::dto::LibraryPipelineStatusResponse,
+            routes::dto::BackupResponse,
+            routes::dto::RestoreAcceptedResponse,
+            routes::dto::UserStatsResponse,
+            routes::dto::MonthlyStatResponse,
+            routes::dto::WebhookTestResponse,
+            routes::dto::ScanScheduleResponse,
+            routes::libraries::ScheduleRequest,
             routes::webhooks::CreateWebhookRequest,
             ErrorBody
         )
@@ -236,6 +288,8 @@ use utoipa_scalar::{Scalar, Servable};
     tags(
         (name = "system", description = "System endpoints — health, metrics, version"),
         (name = "auth", description = "Authentication — login, logout, session management, OIDC"),
+        (name = "sessions", description = "Session management — admin device list and revocation"),
+        (name = "settings", description = "Runtime settings — read, apply, and reset editable config"),
         (name = "users", description = "User management — admin-invite flow, profile, library grants, parental controls"),
         (name = "libraries", description = "Library browsing — list, detail, and paginated items"),
         (name = "items", description = "Media item detail — single item with merged metadata"),
@@ -257,6 +311,8 @@ use utoipa_scalar::{Scalar, Servable};
         (name = "downloads", description = "Offline downloads — request, serve, and manage cached download files"),
         (name = "events", description = "Real-time domain events — SSE stream and the persisted activity feed"),
         (name = "webhooks", description = "Admin-managed webhook destinations for domain events"),
+        (name = "admin", description = "Admin diagnostics — duplicates and media health"),
+        (name = "backups", description = "Database backups — create, list, download, delete, restore"),
     )
 )]
 pub struct ApiDoc;
@@ -355,6 +411,20 @@ pub struct AppState {
     /// (stream URLs, poster URLs, OIDC redirect URIs, …).  When `None`
     /// the server falls back to connection-level information.
     pub public_url: Option<String>,
+    /// Server introspection (identity, counters, storage). Constructed with
+    /// defaults in [`AppState::new`]; the binary replaces it with the
+    /// config-backed instance via [`AppState::with_system_service`].
+    pub system_service: SystemService,
+    /// Media-item deletion (DB teardown + cache collection).
+    pub item_service: ItemService,
+    /// Runtime config store (DB overrides + provenance).
+    pub config_store: std::sync::Arc<ConfigStore>,
+    /// Runtime settings management (read/apply/reset).
+    pub settings_service: SettingsService,
+    /// Database backups (snapshot/list/delete/restore).
+    pub backup_service: BackupService,
+    /// Per-library scan scheduling.
+    pub schedule_service: ScheduleService,
 }
 
 impl AppState {
@@ -374,6 +444,18 @@ impl AppState {
 
         let expiry = session_expiry_seconds
             .unwrap_or(mariner_core::services::auth::DEFAULT_SESSION_EXPIRY_SECONDS);
+
+        // Default schedule service — the binary replaces it with the
+        // fully-wired orchestrator clone.
+        let schedule_service = ScheduleService::new(
+            pool.clone(),
+            ScanOrchestratorService::new(
+                pool.clone(),
+                mariner_core::scanner::ScannerService::with_event_bus(pool.clone(), events.clone()),
+                events.clone(),
+                None,
+            ),
+        );
 
         Self {
             pool: pool.clone(),
@@ -418,7 +500,83 @@ impl AppState {
             events,
             event_broadcast,
             public_url: None,
+            system_service: SystemService::new(
+                pool.clone(),
+                "Mariner".to_owned(),
+                StorageDirs::new(
+                    std::path::PathBuf::from("./data"),
+                    std::path::PathBuf::from("./data/downloads"),
+                    std::path::PathBuf::from("./data/subtitles"),
+                    std::path::PathBuf::from("./data/hls"),
+                    std::path::PathBuf::from("./data/trickplay"),
+                ),
+                None,
+                std::time::Instant::now(),
+            ),
+            item_service: ItemService::new(
+                pool.clone(),
+                std::path::PathBuf::from("./data/subtitles"),
+                std::path::PathBuf::from("./data/trickplay"),
+            ),
+            config_store: std::sync::Arc::new(ConfigStore::new(
+                mariner_core::config::Config::default(),
+                mariner_core::config::Config::default(),
+                mariner_core::config::Config::default(),
+                std::collections::HashMap::new(),
+            )),
+            settings_service: SettingsService::new(std::sync::Arc::new(ConfigStore::new(
+                mariner_core::config::Config::default(),
+                mariner_core::config::Config::default(),
+                mariner_core::config::Config::default(),
+                std::collections::HashMap::new(),
+            ))),
+            backup_service: BackupService::new(
+                pool.clone(),
+                std::path::PathBuf::from("./data/mariner.db"),
+                std::path::PathBuf::from("./data/backups"),
+            ),
+            schedule_service,
         }
+    }
+
+    /// Attach the backup service — called from `main.rs` with the config-backed
+    /// db path + backups dir.
+    pub fn with_backup_service(mut self, service: BackupService) -> Self {
+        self.backup_service = service;
+        self
+    }
+
+    /// Attach the schedule service — called from `main.rs` with the fully-wired
+    /// scan orchestrator.
+    pub fn with_schedule_service(mut self, service: ScheduleService) -> Self {
+        self.schedule_service = service;
+        self
+    }
+
+    /// Replace the system service — called from `main.rs` so server name,
+    /// cache directories, and OIDC status come from config.
+    pub fn with_system_service(mut self, service: SystemService) -> Self {
+        self.system_service = service;
+        self
+    }
+
+    /// Replace the item service — called from `main.rs` so cache directories
+    /// come from config.
+    pub fn with_item_service(mut self, service: ItemService) -> Self {
+        self.item_service = service;
+        self
+    }
+
+    /// Attach the runtime config store + settings service — called from
+    /// `main.rs` after the DB overrides are loaded.
+    pub fn with_config_management(
+        mut self,
+        config_store: std::sync::Arc<ConfigStore>,
+        settings_service: SettingsService,
+    ) -> Self {
+        self.config_store = config_store;
+        self.settings_service = settings_service;
+        self
     }
 
     /// Attach an enrichment service — called from `main.rs` after
@@ -448,6 +606,7 @@ impl AppState {
         self.download_service = self.download_service.with_write_actor(h.clone());
         self.override_service = self.override_service.with_write_actor(h.clone());
         self.subtitle_service = self.subtitle_service.with_write_actor(h.clone());
+        self.item_service = self.item_service.with_write_actor(h.clone());
         self
     }
 
@@ -703,6 +862,42 @@ impl axum::extract::FromRef<AppState> for DownloadService {
 impl axum::extract::FromRef<AppState> for WebhookService {
     fn from_ref(state: &AppState) -> Self {
         state.webhook_service.clone()
+    }
+}
+
+impl axum::extract::FromRef<AppState> for SystemService {
+    fn from_ref(state: &AppState) -> Self {
+        state.system_service.clone()
+    }
+}
+
+impl axum::extract::FromRef<AppState> for ItemService {
+    fn from_ref(state: &AppState) -> Self {
+        state.item_service.clone()
+    }
+}
+
+impl axum::extract::FromRef<AppState> for SettingsService {
+    fn from_ref(state: &AppState) -> Self {
+        state.settings_service.clone()
+    }
+}
+
+impl axum::extract::FromRef<AppState> for std::sync::Arc<ConfigStore> {
+    fn from_ref(state: &AppState) -> Self {
+        state.config_store.clone()
+    }
+}
+
+impl axum::extract::FromRef<AppState> for BackupService {
+    fn from_ref(state: &AppState) -> Self {
+        state.backup_service.clone()
+    }
+}
+
+impl axum::extract::FromRef<AppState> for ScheduleService {
+    fn from_ref(state: &AppState) -> Self {
+        state.schedule_service.clone()
     }
 }
 
@@ -990,8 +1185,8 @@ mod tests {
         let paths = spec["paths"].as_object().expect("paths must be an object");
         let health_path = paths
             .keys()
-            .find(|k| k.contains("health"))
-            .expect("spec should contain a health path");
+            .find(|k| *k == "/api/v1/health")
+            .expect("spec should contain the /api/v1/health path");
         assert_eq!(
             health_path, "/api/v1/health",
             "OpenAPI health endpoint path mismatch"

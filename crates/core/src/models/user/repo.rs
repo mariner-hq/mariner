@@ -179,6 +179,16 @@ pub async fn count(pool: &SqlitePool) -> Result<i64, ModelError> {
     Ok(row.0)
 }
 
+/// Count admin accounts — the last-admin guard (demote/delete refused when
+/// this would drop the count to zero).
+pub async fn count_admins(pool: &SqlitePool) -> Result<i64, ModelError> {
+    let row: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM users WHERE is_admin = 1")
+        .fetch_one(pool)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    Ok(row.0)
+}
+
 /// Return every user, ordered by username.
 pub async fn find_all(pool: &SqlitePool) -> Result<Vec<User>, ModelError> {
     sqlx::query_as::<_, User>(

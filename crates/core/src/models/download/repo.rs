@@ -3,10 +3,10 @@
 //! All typed async functions that touch this table live here — callers
 //! (services, handlers) never write SQL directly.
 
-use super::model::{Download, NewDownload};
+use super::model::{Download, DownloadWithUser, NewDownload};
+use crate::domain::{DownloadId, ItemId, UserId};
 use crate::models::error::ModelError;
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand};
-use crate::{DownloadId, UserId};
 use sqlx::Sqlite;
 use tokio::sync::oneshot;
 
@@ -175,6 +175,71 @@ pub async fn find_expired(
          FROM downloads WHERE expires_at <= ?1",
     )
     .bind(now)
+    .fetch_all(executor)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
+/// Every download row joined with its owning user's name, newest first.
+///
+/// Admin download view — unlike the user-scoped listings, this includes
+/// expired rows so the admin can see and clean up everything.
+pub async fn list_all(
+    executor: impl sqlx::Executor<'_, Database = Sqlite>,
+) -> Result<Vec<DownloadWithUser>, ModelError> {
+    sqlx::query_as::<_, DownloadWithUser>(
+        "SELECT d.id, d.user_id, d.media_item_id, d.device_id, d.file_path,\n\
+                d.file_size, d.created_at, d.expires_at, u.username\n\
+         FROM downloads d JOIN users u ON u.id = d.user_id\n\
+         ORDER BY d.created_at DESC",
+    )
+    .fetch_all(executor)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
+/// Count non-expired downloads across all users.
+pub async fn count_active(
+    executor: impl sqlx::Executor<'_, Database = Sqlite>,
+    now: i64,
+) -> Result<i64, ModelError> {
+    let row = sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM downloads WHERE expires_at > ?1")
+        .bind(now)
+        .fetch_one(executor)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    Ok(row)
+}
+
+/// All download rows for a media item — used by the item-delete path to
+/// collect cache files before the row cascades away.
+pub async fn find_by_item_id(
+    executor: impl sqlx::Executor<'_, Database = Sqlite>,
+    item_id: ItemId,
+) -> Result<Vec<Download>, ModelError> {
+    sqlx::query_as::<_, Download>(
+        "SELECT id, user_id, media_item_id, device_id, file_path,
+                file_size, created_at, expires_at
+         FROM downloads WHERE media_item_id = ?1",
+    )
+    .bind(item_id)
+    .fetch_all(executor)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
+/// All download rows for a user — used by the user-delete path to remove
+/// cached files before the FK cascade removes the rows.
+pub async fn find_by_user_id(
+    executor: impl sqlx::Executor<'_, Database = Sqlite>,
+    user_id: UserId,
+) -> Result<Vec<Download>, ModelError> {
+    sqlx::query_as::<_, Download>(
+        "SELECT id, user_id, media_item_id, device_id, file_path,
+                file_size, created_at, expires_at
+         FROM downloads WHERE user_id = ?1",
+    )
+    .bind(user_id)
     .fetch_all(executor)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))

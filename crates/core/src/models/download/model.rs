@@ -15,6 +15,21 @@ pub struct Download {
     pub expires_at: i64,
 }
 
+/// A download joined with its owning user's username — the admin download
+/// list row.
+#[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
+pub struct DownloadWithUser {
+    pub id: crate::DownloadId,
+    pub user_id: crate::UserId,
+    pub media_item_id: crate::ItemId,
+    pub device_id: String,
+    pub file_path: String,
+    pub file_size: i64,
+    pub created_at: i64,
+    pub expires_at: i64,
+    pub username: String,
+}
+
 /// Input for inserting a new download record.
 #[derive(Debug, Clone)]
 pub struct NewDownload {

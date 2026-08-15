@@ -14,8 +14,9 @@ use mariner_core::models::ModelError;
 use mariner_core::scanner::{ScanError, ScanOrchestratorError};
 use mariner_core::services::transcode::TranscodeServiceError;
 use mariner_core::services::{
-    ActivityFeedError, DownloadServiceError, EnrichmentError, HlsServiceError, ServiceError,
-    StreamError, SubtitleServiceError, TrickplayServiceError, WebhookError,
+    ActivityFeedError, BackupError, DownloadServiceError, EnrichmentError, HlsServiceError,
+    ScheduleError, ServiceError, SettingsError, StreamError, SubtitleServiceError,
+    TrickplayServiceError, WebhookError,
 };
 use mariner_core::transcode::TranscodeError;
 use serde::Serialize;
@@ -85,6 +86,11 @@ pub enum ApiError {
     /// depends on is not configured (e.g. no metadata providers).
     #[error("{0}")]
     ServiceUnavailable(String),
+
+    /// An upstream dependency rejected the request (e.g. a webhook test
+    /// delivery that the target server refused).
+    #[error("{0}")]
+    BadGateway(String),
 }
 
 impl From<ServiceError> for ApiError {
@@ -268,6 +274,41 @@ impl From<ActivityFeedError> for ApiError {
     }
 }
 
+impl From<SettingsError> for ApiError {
+    fn from(e: SettingsError) -> Self {
+        match e {
+            SettingsError::Repository(inner) => ApiError::Model(inner),
+            SettingsError::InvalidSettingKey(_) | SettingsError::InvalidValue { .. } => {
+                ApiError::UnprocessableEntity(e.to_string())
+            }
+            SettingsError::WriteActorNotConfigured => ApiError::Internal(e.to_string()),
+        }
+    }
+}
+
+impl From<BackupError> for ApiError {
+    fn from(e: BackupError) -> Self {
+        match e {
+            BackupError::Repository(inner) => ApiError::Model(inner),
+            BackupError::RestoreFailed(_) => ApiError::Internal(e.to_string()),
+            BackupError::WriteActorNotConfigured => ApiError::Internal(e.to_string()),
+        }
+    }
+}
+
+impl From<ScheduleError> for ApiError {
+    fn from(e: ScheduleError) -> Self {
+        match e {
+            ScheduleError::Repository(inner) => ApiError::Model(inner),
+            ScheduleError::InvalidInterval => ApiError::UnprocessableEntity(e.to_string()),
+            ScheduleError::NotFound(_) => {
+                ApiError::Model(ModelError::ScanScheduleNotFound(e.to_string()))
+            }
+            ScheduleError::WriteActorNotConfigured => ApiError::Internal(e.to_string()),
+        }
+    }
+}
+
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         let (status, code) = match &self {
@@ -290,7 +331,10 @@ impl IntoResponse for ApiError {
                 | ModelError::SubtitleNotFound(_)
                 | ModelError::TrickplayNotFound(_)
                 | ModelError::DownloadNotFound(_)
-                | ModelError::WebhookConfigNotFound(_) => (StatusCode::NOT_FOUND, "not_found"),
+                | ModelError::WebhookConfigNotFound(_)
+                | ModelError::SessionNotFound(_)
+                | ModelError::BackupNotFound(_)
+                | ModelError::ScanScheduleNotFound(_) => (StatusCode::NOT_FOUND, "not_found"),
                 ModelError::InvalidLibraryType(_)
                 | ModelError::InvalidFieldName(_)
                 | ModelError::InvalidFieldValue { .. }
@@ -308,6 +352,8 @@ impl IntoResponse for ApiError {
                 ModelError::DuplicateLibrary(_) => (StatusCode::CONFLICT, "conflict"),
                 // A user with the same username already exists.
                 ModelError::DuplicateUser(_) => (StatusCode::CONFLICT, "conflict"),
+                // Demoting/deleting the last admin would brick the server.
+                ModelError::LastAdminLocked(_) => (StatusCode::CONFLICT, "conflict"),
                 // Invalid share tokens — unknown, expired, and revoked are all
                 // rejected as unauthorized with distinct messages so the guest
                 // UI can tell the cases apart.
@@ -368,6 +414,8 @@ impl IntoResponse for ApiError {
             ApiError::ServiceUnavailable(_) => {
                 (StatusCode::SERVICE_UNAVAILABLE, "service_unavailable")
             }
+
+            ApiError::BadGateway(_) => (StatusCode::BAD_GATEWAY, "bad_gateway"),
         };
 
         // Split message policy at the 5xx boundary:

@@ -40,3 +40,23 @@ pub struct UpsertPlaybackState {
     pub completed: bool,
     pub updated_at: i64,
 }
+
+/// Per-user watch totals: completed items + watched seconds, plus the last six
+/// calendar months of watched seconds (zero-padded).
+///
+/// `completed` flips at the 95% threshold (PlaybackService constant), so rows
+/// get full-duration credit ~5% early — acceptable for stats; the UI copy says
+/// so rather than discounting.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UserWatchStats {
+    pub total_watched_seconds: i64,
+    pub total_completed_items: i64,
+    pub monthly: Vec<MonthlyWatchStat>,
+}
+
+/// One calendar month of watched seconds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MonthlyWatchStat {
+    pub month: String, // "YYYY-MM"
+    pub watched_seconds: i64,
+}

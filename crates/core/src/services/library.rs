@@ -42,6 +42,20 @@ struct DetectedFoldersCache {
     folders: Vec<DetectedFolder>,
 }
 
+/// Cohesive parameter object for [`LibraryService::update`] (ADR-020).
+#[derive(Debug, Clone)]
+pub struct UpdateLibraryParams {
+    pub id: LibraryId,
+    /// `None` keeps the current name.
+    pub name: Option<String>,
+    /// `None` keeps the current type.
+    pub r#type: Option<LibraryType>,
+    /// `None` keeps the current path.
+    pub path: Option<String>,
+    /// Per-library trickplay toggle; `None` keeps the current value.
+    pub trickplay_enabled: Option<bool>,
+}
+
 /// Library capability: list, fetch, create, update and delete libraries,
 /// each with its item count, plus media-folder detection for onboarding.
 #[derive(Clone)]
@@ -177,11 +191,15 @@ impl LibraryService {
     /// pointing at the planned move/migrate feature.
     pub async fn update(
         &self,
-        id: LibraryId,
-        name: Option<String>,
-        r#type: Option<LibraryType>,
-        path: Option<String>,
+        params: UpdateLibraryParams,
     ) -> Result<LibraryWithCount, ServiceError> {
+        let UpdateLibraryParams {
+            id,
+            name,
+            r#type,
+            path,
+            trickplay_enabled,
+        } = params;
         let current = self.get_by_id(id.clone(), None).await?;
 
         let new_path = match path {
@@ -217,6 +235,7 @@ impl LibraryService {
                 name: name.unwrap_or(current.library.name),
                 r#type: r#type.unwrap_or(current.library.r#type),
                 path: new_path,
+                trickplay_enabled,
             },
         )
         .await?;
@@ -544,12 +563,13 @@ mod tests {
             .expect("create");
 
         let updated = svc
-            .update(
-                created.library.id.clone(),
-                Some("Films".into()),
-                Some(LibraryType::Tv),
-                None,
-            )
+            .update(super::UpdateLibraryParams {
+                id: created.library.id.clone(),
+                name: Some("Films".into()),
+                r#type: Some(LibraryType::Tv),
+                path: None,
+                trickplay_enabled: None,
+            })
             .await
             .expect("update");
         assert_eq!(updated.library.name, "Films");
@@ -574,12 +594,13 @@ mod tests {
 
         let other = tempfile::tempdir().expect("other temp dir");
         let err = svc
-            .update(
-                created.library.id.clone(),
-                None,
-                None,
-                Some(other.path().to_string_lossy().into_owned()),
-            )
+            .update(super::UpdateLibraryParams {
+                id: created.library.id.clone(),
+                name: None,
+                r#type: None,
+                path: Some(other.path().to_string_lossy().into_owned()),
+                trickplay_enabled: None,
+            })
             .await
             .expect_err("path must be locked");
         assert!(
@@ -599,12 +620,13 @@ mod tests {
 
         let dir = tempfile::tempdir().expect("temp dir");
         let updated = svc
-            .update(
-                lib.id,
-                None,
-                None,
-                Some(dir.path().to_string_lossy().into_owned()),
-            )
+            .update(super::UpdateLibraryParams {
+                id: lib.id,
+                name: None,
+                r#type: None,
+                path: Some(dir.path().to_string_lossy().into_owned()),
+                trickplay_enabled: None,
+            })
             .await
             .expect("backfill path is allowed");
         assert_eq!(updated.library.path, dir.path().to_string_lossy());
@@ -616,7 +638,13 @@ mod tests {
         let svc = LibraryService::new(pool);
 
         let err = svc
-            .update(LibraryId::new(), None, None, None)
+            .update(super::UpdateLibraryParams {
+                id: LibraryId::new(),
+                name: None,
+                r#type: None,
+                path: None,
+                trickplay_enabled: None,
+            })
             .await
             .expect_err("missing library");
         assert!(matches!(

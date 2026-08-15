@@ -1,6 +1,7 @@
 //! Mariner core: scanning, metadata, library domain model
 
 pub mod config;
+pub mod config_store;
 pub mod domain;
 pub mod event_subscribers;
 pub mod events;
@@ -14,17 +15,18 @@ pub mod probe;
 pub mod scanner;
 pub mod services;
 pub mod subtitles;
+pub mod system;
 pub mod transcode;
 pub mod trickplay;
 pub mod util;
 pub mod write_actor;
 
 pub use domain::{
-    ActivityFeedId, AlbumId, ArtistId, CollectionId, CollectionItemId, DownloadId, GenreId, ItemId,
-    LibraryId, MediaAudioTrackId, MediaItemCastId, MediaItemCrewId, MediaItemGenreId,
-    MediaMetadataId, MediaSubtitleTrackId, MediaTechnicalInfoId, MetadataOverrideId, PersonId,
-    PlaybackStateId, SeasonId, ShowId, SmartPlaylistId, SubtitleId, TrickplayId, UserFavoriteId,
-    UserId, WebhookConfigId,
+    ActivityFeedId, AlbumId, ArtistId, BackupId, CollectionId, CollectionItemId, DownloadId,
+    GenreId, ItemId, LibraryId, MediaAudioTrackId, MediaItemCastId, MediaItemCrewId,
+    MediaItemGenreId, MediaMetadataId, MediaSubtitleTrackId, MediaTechnicalInfoId,
+    MetadataOverrideId, PersonId, PlaybackStateId, ScanScheduleId, SeasonId, ShowId,
+    SmartPlaylistId, SubtitleId, TrickplayId, UserFavoriteId, UserId, WebhookConfigId,
 };
 pub use parental::ContentRestriction;
 pub use services::{

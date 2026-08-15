@@ -61,6 +61,11 @@ pub enum ModelError {
     #[error("a user named '{0}' already exists")]
     DuplicateUser(String),
 
+    /// The operation would leave the server with no admin account — demoting
+    /// or deleting the last remaining admin is refused (409).
+    #[error("{0}")]
+    LastAdminLocked(String),
+
     /// A user favorite (watchlist) entry for the given (user, item) pair was not found.
     #[error("user favorite not found: {0}")]
     UserFavoriteNotFound(String),
@@ -88,6 +93,18 @@ pub enum ModelError {
     /// A webhook configuration with the given identifier was not found.
     #[error("webhook config not found: {0}")]
     WebhookConfigNotFound(String),
+
+    /// A database backup with the given identifier was not found.
+    #[error("backup not found: {0}")]
+    BackupNotFound(String),
+
+    /// A scan schedule for the given library was not found.
+    #[error("scan schedule not found: {0}")]
+    ScanScheduleNotFound(String),
+
+    /// An authentication session with the given token was not found.
+    #[error("session not found: {0}")]
+    SessionNotFound(String),
 
     /// The provided string is not a valid UUID identifier.
     ///

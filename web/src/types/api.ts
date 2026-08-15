@@ -22,6 +22,80 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/downloads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List every download across all users (expired included). Admin only. */
+        get: operations["list_admin_downloads"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/downloads/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete any download record (owner check bypassed) and its cache file.
+         *     Admin only.
+         */
+        delete: operations["delete_admin_download"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/duplicates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Probable duplicate files (same size + duration). Admin only. */
+        get: operations["get_duplicates"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/health": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Aggregate media health: missing items, needs-review items, per-library
+         *     pipeline status. Admin only.
+         */
+        get: operations["get_health"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/albums/{id}": {
         parameters: {
             query?: never;
@@ -267,6 +341,59 @@ export interface paths {
          *     endpoint returns 403.
          */
         post: operations["register"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/backups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List every backup, newest first. Admin only. */
+        get: operations["list_backups"];
+        put?: never;
+        /** Create a backup (synchronous snapshot + row). Admin only. */
+        post: operations["create_backup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/backups/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Download a backup file (attachment, Range support). Admin only. */
+        get: operations["download_backup"];
+        put?: never;
+        post?: never;
+        /** Delete a backup (row + file). Admin only. Idempotent. */
+        delete: operations["delete_backup"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/backups/{id}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Request a restore — full-DB rollback applied at next boot. Admin only. */
+        post: operations["restore_backup"];
         delete?: never;
         options?: never;
         head?: never;
@@ -635,7 +762,11 @@ export interface paths {
         get: operations["get_item"];
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Delete a media item — DB rows and server-owned caches only; the media
+         *     file on disk is never touched (a rescan re-imports it). Admin only.
+         */
+        delete: operations["delete_item"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1061,6 +1192,25 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/libraries/{id}/schedule": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The schedule for one library. Admin only. */
+        get: operations["get_scan_schedule"];
+        /** Create or replace a library's schedule. Admin only. */
+        put: operations["put_scan_schedule"];
+        post?: never;
+        /** Delete a library's schedule. Admin only. Idempotent. */
+        delete: operations["delete_scan_schedule"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/libraries/{id}/shows": {
         parameters: {
             query?: never;
@@ -1089,7 +1239,8 @@ export interface paths {
          * `GET /api/v1/libraries/{id}/trickplay-status`
          * @description Returns the current state of the trickplay background worker pool:
          *     queue depth, total processed, generated, already-fresh, and failed counts.
-         *     Returns 503 if trickplay is not configured.
+         *     Returns 503 if trickplay is not configured. Any authenticated user may
+         *     read it; the library id is resolved so an unknown library is a 404.
          */
         get: operations["get_trickplay_status"];
         put?: never;
@@ -1165,6 +1316,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/scan-schedules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Every scan schedule. Admin only. */
+        get: operations["list_scan_schedules"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/search": {
         parameters: {
             query?: never;
@@ -1223,6 +1391,87 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List every session (expired included) with its owning user. Admin only.
+         * @description The caller's own session is flagged `is_current` so the UI can badge
+         *     "this device" and warn before self-revoking.
+         */
+        get: operations["list_sessions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sessions/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Revoke a session by its opaque id — the next request using its token is
+         *     rejected. Admin only. The bearer token itself never crosses the wire.
+         * @description Revoking an already-expired session is an idempotent no-op; an unknown
+         *     id is a 404.
+         */
+        delete: operations["revoke_session"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Full settings snapshot: editable entries (with provenance) + read-only
+         *     display values. Admin only.
+         */
+        get: operations["get_settings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/settings/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Apply a setting value. Admin only. */
+        put: operations["update_setting"];
+        post?: never;
+        /** Reset a setting to its file/env/default value. Admin only. Idempotent. */
+        delete: operations["reset_setting"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1517,6 +1766,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/system/info": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Server identity + aggregate counters. Admin only. */
+        get: operations["get_system_info"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/storage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Storage footprint: per-library bytes, cache sizes, disk usage. Admin only. */
+        get: operations["get_system_storage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/users": {
         parameters: {
             query?: never;
@@ -1576,6 +1859,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/users/{id}/stats": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Aggregate watch stats for one user — the user-detail Stats tab. Admin only. */
+        get: operations["get_user_stats"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/webhooks": {
         parameters: {
             query?: never;
@@ -1606,6 +1906,27 @@ export interface paths {
         post?: never;
         /** Delete a webhook config (admin only). Delivery stops immediately. */
         delete: operations["delete_webhook"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/webhooks/{id}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Deliver a canned `webhook.test` payload to one config. Admin only.
+         * @description A single POST through the same delivery path — no retries, no bus publish.
+         *     Delivery failure is a 502 so the UI can surface it.
+         */
+        post: operations["test_webhook"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -1645,6 +1966,22 @@ export interface components {
             position?: number | null;
             /** @description TV show to add — exactly one of `media_item_id` / `show_id`. */
             show_id?: string | null;
+        };
+        /** @description A download row as exposed to admins (any user, expired included). */
+        AdminDownloadResponse: {
+            /** Format: int64 */
+            created_at: number;
+            device_id: string;
+            /** Format: int64 */
+            expires_at: number;
+            file_exists: boolean;
+            id: string;
+            item_id: string;
+            /** Format: int64 */
+            size: number;
+            title: string;
+            user_id: string;
+            username: string;
         };
         /** @description An album with its artist attached — the album-detail response. */
         AlbumDetailResponse: {
@@ -1706,6 +2043,23 @@ export interface components {
         AuthResponse: {
             token: string;
             user: components["schemas"]["UserResponse"];
+        };
+        /** @description One backup row. */
+        BackupResponse: {
+            /** Format: int64 */
+            created_at: number;
+            created_by?: string | null;
+            file_name: string;
+            id: string;
+            /** Format: int64 */
+            size_bytes: number;
+        };
+        /** @description One cache directory's on-disk size. */
+        CacheUsageResponse: {
+            /** Format: int64 */
+            bytes: number;
+            name: string;
+            path: string;
         };
         /** @description Lightweight cast reference for embedding in item responses. */
         CastSummary: {
@@ -1805,6 +2159,16 @@ export interface components {
             /** @description Guessed library type (`movie`/`tv`/`music`/`other`). */
             type: string;
         };
+        /** @description Disk usage of a mounted filesystem. */
+        DiskUsageResponse: {
+            /** Format: int64 */
+            free_bytes: number;
+            path: string;
+            /** Format: int64 */
+            total_bytes: number;
+            /** Format: int64 */
+            used_bytes: number;
+        };
         DownloadRequest: {
             device_id: string;
         };
@@ -1820,6 +2184,25 @@ export interface components {
             id: string;
             media_item_id: string;
             user_id: string;
+        };
+        /** @description A group of probable duplicate files (same size + duration). */
+        DuplicateGroupResponse: {
+            /** Format: double */
+            duration_seconds: number;
+            /** Format: int64 */
+            item_count: number;
+            items: components["schemas"]["DuplicateItemResponse"][];
+            /** Format: int64 */
+            size: number;
+        };
+        /** @description One member of a duplicate group. */
+        DuplicateItemResponse: {
+            id: string;
+            library_name: string;
+            path: string;
+            /** Format: int64 */
+            size: number;
+            title?: string | null;
         };
         /**
          * @description Standard JSON error body returned by all API endpoints.
@@ -1870,6 +2253,30 @@ export interface components {
             library?: null | components["schemas"]["LibraryResponse"];
             /** @description `"library"` or `"item"`. */
             scope_type: string;
+        };
+        /** @description A health bucket (missing / needs_review). */
+        HealthGroupResponse: {
+            /** Format: int64 */
+            count: number;
+            items: components["schemas"]["HealthItemResponse"][];
+        };
+        /** @description One item in a health bucket. */
+        HealthItemResponse: {
+            id: string;
+            path: string;
+            /** @description Machine reason: "missing" | "needs_review". */
+            reason: string;
+            title?: string | null;
+        };
+        /** @description The aggregate media health report. */
+        HealthReportResponse: {
+            /** Format: int64 */
+            checked_at: number;
+            libraries: components["schemas"]["LibraryPipelineStatusResponse"][];
+            missing: components["schemas"]["HealthGroupResponse"];
+            needs_review: components["schemas"]["HealthGroupResponse"];
+            /** @description "ok" when both buckets are empty, else "attention". */
+            summary: string;
         };
         /**
          * @description Simple health-check body response.
@@ -1954,6 +2361,26 @@ export interface components {
             /** Format: int64 */
             year?: number | null;
         };
+        /** @description Per-library pipeline status for the health page. */
+        LibraryPipelineStatusResponse: {
+            /** Format: int64 */
+            enrichment_done: number;
+            /** Format: int64 */
+            enrichment_failed: number;
+            enrichment_status: string;
+            /** Format: int64 */
+            enrichment_total: number;
+            library_id: string;
+            name: string;
+            /** Format: int64 */
+            probe_done: number;
+            /** Format: int64 */
+            probe_failed: number;
+            probe_status: string;
+            /** Format: int64 */
+            probe_total: number;
+            scan_status: string;
+        };
         /** @description A library as exposed over the API — does not include internal-only fields. */
         LibraryResponse: {
             /** Format: int64 */
@@ -2002,6 +2429,17 @@ export interface components {
             /** Format: int64 */
             updated_at: number;
         };
+        /** @description Per-library storage footprint. */
+        LibraryStorageResponse: {
+            /** Format: int64 */
+            item_count: number;
+            library_id: string;
+            /** Format: int64 */
+            missing_count: number;
+            name: string;
+            /** Format: int64 */
+            present_bytes: number;
+        };
         LoginRequest: {
             password: string;
             username: string;
@@ -2010,6 +2448,21 @@ export interface components {
         MetadataDetailResponse: {
             overrides: components["schemas"]["OverrideResponse"][];
             provider?: null | components["schemas"]["ProviderMetadataResponse"];
+        };
+        /** @description One calendar month of watched seconds. */
+        MonthlyStatResponse: {
+            /** @description "YYYY-MM". */
+            month: string;
+            /** Format: int64 */
+            watched_seconds: number;
+        };
+        /**
+         * @description OIDC status as exposed to admins — identity and provisioning flag only,
+         *     never the client secret.
+         */
+        OidcStatusResponse: {
+            auto_provision: boolean;
+            issuer_url?: string | null;
         };
         /** @description One manual metadata override as exposed over the API. */
         OverrideResponse: {
@@ -2128,6 +2581,11 @@ export interface components {
             /** Format: int64 */
             year?: number | null;
         };
+        /** @description One read-only display value (bind/port, TLS, cache dirs, providers…). */
+        ReadOnlySettingResponse: {
+            key: string;
+            value: unknown;
+        };
         RegisterRequest: {
             display_name?: string | null;
             password: string;
@@ -2144,10 +2602,40 @@ export interface components {
             /** @description New positions for every item being moved; applied in one transaction. */
             order: components["schemas"]["ReorderEntry"][];
         };
+        /** @description Restore-accepted response — the UI shows the restart banner. */
+        RestoreAcceptedResponse: {
+            message: string;
+            restart_required: boolean;
+        };
         /** @description Response body for `POST /libraries/{id}/scan`. */
         ScanAcceptedResponse: {
             /** @description The library whose scan pipeline was started. */
             library_id: string;
+        };
+        /** @description A per-library scan schedule. */
+        ScanScheduleResponse: {
+            /** Format: int64 */
+            created_at: number;
+            enabled: boolean;
+            id: string;
+            /** Format: int64 */
+            interval_minutes: number;
+            /** Format: int64 */
+            last_run_at?: number | null;
+            library_id: string;
+            /** Format: int64 */
+            next_run_at?: number | null;
+            /** Format: int64 */
+            updated_at: number;
+        };
+        /** @description Body for `PUT /api/v1/libraries/{id}/schedule` — full replace. */
+        ScheduleRequest: {
+            enabled: boolean;
+            /**
+             * Format: int64
+             * @description Minutes between scheduled scans (min 15).
+             */
+            interval_minutes: number;
         };
         /** @description Search response: paginated items + shows plus a capped people list. */
         SearchResponse: {
@@ -2190,8 +2678,52 @@ export interface components {
             /** Format: int64 */
             updated_at: number;
         };
+        /**
+         * @description One session as exposed to the admin device list.
+         *
+         *     Carries the opaque session `id` (the revoke key) and **never** the raw
+         *     bearer token — the token lives only in the httpOnly cookie and the
+         *     server-side table.
+         */
+        SessionResponse: {
+            /** Format: int64 */
+            created_at: number;
+            display_name?: string | null;
+            /** Format: int64 */
+            expires_at: number;
+            /** @description Opaque session id — the key for `DELETE /sessions/{id}`. */
+            id: string;
+            /** @description True when this is the requesting admin's own session. */
+            is_current: boolean;
+            user_id: string;
+            username: string;
+        };
         SetLibrariesRequest: {
             library_ids: string[];
+        };
+        /** @description Result of a successful set/reset. */
+        SettingAppliedResponse: {
+            applied: boolean;
+            key: string;
+            restart_required: boolean;
+            source: string;
+            value: unknown;
+        };
+        /** @description One editable setting with provenance, as exposed to the settings UI. */
+        SettingValueResponse: {
+            key: string;
+            kind: string;
+            /** @description True = takes effect after a restart. */
+            restart_required: boolean;
+            section: string;
+            /** @description "default" | "file" | "env" | "db" — where the value comes from. */
+            source: string;
+            value: unknown;
+        };
+        /** @description The full settings snapshot. */
+        SettingsResponse: {
+            editable: components["schemas"]["SettingValueResponse"][];
+            read_only: components["schemas"]["ReadOnlySettingResponse"][];
         };
         /**
          * @description A guest share token as exposed to admins.
@@ -2285,6 +2817,16 @@ export interface components {
             /** Format: int64 */
             updated_at: number;
         };
+        /** @description The admin storage page — everything on disk that Mariner owns. */
+        StorageResponse: {
+            caches: components["schemas"]["CacheUsageResponse"][];
+            data_dir?: null | components["schemas"]["DiskUsageResponse"];
+            libraries: components["schemas"]["LibraryStorageResponse"][];
+            /** Format: int64 */
+            total_missing_items: number;
+            /** Format: int64 */
+            total_present_bytes: number;
+        };
         /**
          * @description One discoverable subtitle track as exposed over the API.
          *
@@ -2324,6 +2866,39 @@ export interface components {
             language?: string | null;
             /** Format: int64 */
             track_index: number;
+        };
+        /** @description Aggregate counters for the admin overview dashboard. */
+        SystemCountsResponse: {
+            /** Format: int64 */
+            active_downloads: number;
+            /** Format: int64 */
+            active_sessions: number;
+            /** Format: int64 */
+            items: number;
+            /** Format: int64 */
+            libraries: number;
+            /** Format: int64 */
+            missing_items: number;
+            /** Format: int64 */
+            needs_review: number;
+            /** Format: int64 */
+            shows: number;
+            /** Format: int64 */
+            total_media_bytes: number;
+            /** Format: int64 */
+            users: number;
+        };
+        /** @description Server identity + counters for the admin overview. */
+        SystemInfoResponse: {
+            arch: string;
+            counts: components["schemas"]["SystemCountsResponse"];
+            hostname: string;
+            oidc?: null | components["schemas"]["OidcStatusResponse"];
+            os: string;
+            server_name: string;
+            /** Format: int64 */
+            uptime_seconds: number;
+            version: string;
         };
         /**
          * @description A media item's probed technical data: the summary row plus
@@ -2437,7 +3012,13 @@ export interface components {
              *     path — the path-lock rule.
              */
             path?: string | null;
+            /** @description Per-library trickplay toggle (enables thumbnails without a rescan). */
+            trickplay_enabled?: boolean | null;
             type?: string | null;
+        };
+        /** @description The body for `PUT /api/v1/settings/{key}`. */
+        UpdateSettingRequest: {
+            value: unknown;
         };
         /**
          * @description Full-replace body for `PUT /users/{id}`: every field is set to the
@@ -2481,6 +3062,14 @@ export interface components {
             updated_at: number;
             username: string;
         };
+        /** @description Per-user watch totals for the user-detail Stats tab. */
+        UserStatsResponse: {
+            monthly: components["schemas"]["MonthlyStatResponse"][];
+            /** Format: int64 */
+            total_completed_items: number;
+            /** Format: int64 */
+            total_watched_seconds: number;
+        };
         /** @description One webhook config as exposed over the API. */
         WebhookConfigResponse: {
             /** Format: int64 */
@@ -2494,6 +3083,10 @@ export interface components {
         /** @description All webhook configs. */
         WebhookConfigsResponse: {
             items: components["schemas"]["WebhookConfigResponse"][];
+        };
+        /** @description Result of a webhook test delivery. */
+        WebhookTestResponse: {
+            delivered: boolean;
         };
     };
     responses: never;
@@ -2535,6 +3128,149 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
+            };
+        };
+    };
+    list_admin_downloads: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description All downloads with owning user */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminDownloadResponse"][];
+                };
+            };
+            /** @description Admin only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    delete_admin_download: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Download record ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Download deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Admin only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Download not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid id */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_duplicates: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Duplicate groups */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DuplicateGroupResponse"][];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Admin only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_health: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Health report */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HealthReportResponse"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Admin only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -3101,6 +3837,244 @@ export interface operations {
             };
             /** @description Internal server error */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_backups: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Backup list */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BackupResponse"][];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Admin only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    create_backup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Backup created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BackupResponse"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Admin only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Backup failed */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    download_backup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Backup ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Backup file (application/octet-stream) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Admin only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Backup not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Invalid id */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    delete_backup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Backup ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Backup deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Admin only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Backup not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Invalid id */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    restore_backup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Backup ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Restore accepted — applies on next restart */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RestoreAcceptedResponse"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Admin only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Backup not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Invalid id */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -4060,6 +5034,54 @@ export interface operations {
             };
             /** @description Internal server error */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    delete_item: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Media item ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Item deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Admin only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Item not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Invalid id */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -5460,6 +6482,167 @@ export interface operations {
             };
         };
     };
+    get_scan_schedule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Library ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Scan schedule */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScanScheduleResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Forbidden — admin role required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No schedule or library not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Invalid id */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    put_scan_schedule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Library ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScheduleRequest"];
+            };
+        };
+        responses: {
+            /** @description Schedule saved */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScanScheduleResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Forbidden — admin role required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Invalid id or interval below 15 minutes */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    delete_scan_schedule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Library ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Schedule deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Forbidden — admin role required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Invalid id */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     get_tv_library_shows: {
         parameters: {
             query?: {
@@ -5538,12 +6721,23 @@ export interface operations {
                     "application/json": components["schemas"]["TrickplayStatusResponse"];
                 };
             };
-            /** @description Library not found or trickplay disabled */
+            /** @description Library not found */
             404: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Invalid id */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
             };
             /** @description Trickplay not configured */
             503: {
@@ -5689,6 +6883,44 @@ export interface operations {
             };
         };
     };
+    list_scan_schedules: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description All scan schedules */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScanScheduleResponse"][];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Forbidden — admin role required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     global_search: {
         parameters: {
             query: {
@@ -5823,6 +7055,214 @@ export interface operations {
             };
             /** @description Internal server error */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_sessions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description All sessions with owning user */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionResponse"][];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Admin only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    revoke_session: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Opaque session id from the device list */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Session revoked */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Admin only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Session not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Settings snapshot */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingsResponse"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Admin only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    update_setting: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Dotted setting key, e.g. auth.session_expiry_hours */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateSettingRequest"];
+            };
+        };
+        responses: {
+            /** @description Setting applied */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingAppliedResponse"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Admin only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unknown key or invalid value */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    reset_setting: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Dotted setting key, e.g. auth.session_expiry_hours */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Setting reset — effective value returned */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingAppliedResponse"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Admin only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unknown key */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -6707,6 +8147,74 @@ export interface operations {
             };
         };
     };
+    get_system_info: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Server info and counters */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SystemInfoResponse"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Admin only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_system_storage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Storage report */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StorageResponse"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Admin only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     list_users: {
         parameters: {
             query?: never;
@@ -7090,6 +8598,58 @@ export interface operations {
             };
         };
     };
+    get_user_stats: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Watch stats */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserStatsResponse"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Admin only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description User not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid id */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     list_webhooks: {
         parameters: {
             query?: never;
@@ -7227,6 +8787,74 @@ export interface operations {
             };
             /** @description Invalid id */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    test_webhook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Webhook config ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Delivery result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookTestResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Forbidden — admin role required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Webhook config not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Invalid id */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Delivery failed */
+            502: {
                 headers: {
                     [name: string]: unknown;
                 };
