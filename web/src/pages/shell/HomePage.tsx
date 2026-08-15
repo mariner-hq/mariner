@@ -2,11 +2,11 @@ import { useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { FeaturedCard } from "@/components/media/FeaturedCard";
 import { MediaRow } from "@/components/media/MediaRow";
+import { usePosterDefault } from "@/components/media/PosterHoverProvider";
 import { PresenceStrip } from "@/components/shell/PresenceStrip";
 import { WelcomeTour } from "@/components/shell/WelcomeTour";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { ErrorState } from "@/components/ui/ErrorState";
-import { LoadingState } from "@/components/ui/LoadingState";
 import { Button } from "@/components/ui/Button";
 import { usePresence } from "@/hooks/use-activity";
 import { useContinueWatching, useLatestAdditions, useProgressMap } from "@/hooks/use-items";
@@ -53,6 +53,9 @@ export function HomePage() {
   const [showTour, setShowTour] = useState(() => !readTourDone());
   const name = user?.display_name ?? user?.username ?? strings.shell.fallbackName;
 
+  // The ambient backdrop echoes the newest content with art.
+  usePosterDefault(latestAdditions.find((item) => item.poster_url)?.poster_url ?? null);
+
   function goToItem(id: string) {
     void navigate({ to: "/item/$id", params: { id } });
   }
@@ -92,7 +95,27 @@ export function HomePage() {
   };
 
   if (queriesLoading) {
-    return <LoadingState label={strings.common.loading} />;
+    return (
+      <div className="space-y-10 py-4">
+        <div>
+          <div className="h-8 w-72 animate-pulse rounded bg-surface-container-high" />
+          <div className="mt-2 h-5 w-44 animate-pulse rounded bg-surface-container-high" />
+        </div>
+        <div className="grid gap-6 lg:grid-cols-2">
+          {Array.from({ length: 2 }).map((_, index) => (
+            <div key={index} className="aspect-video animate-pulse rounded-xl bg-surface-container-high" />
+          ))}
+        </div>
+        <div className="space-y-3">
+          <div className="h-7 w-56 animate-pulse rounded bg-surface-container-high" />
+          <div className="flex gap-4 overflow-hidden">
+            {Array.from({ length: 6 }).map((_, index) => (
+              <div key={index} className="aspect-2/3 w-36 shrink-0 animate-pulse rounded-xl bg-surface-container-high" />
+            ))}
+          </div>
+        </div>
+      </div>
+    );
   }
 
   if (!queriesFailed && latestAdditions.length === 0) {

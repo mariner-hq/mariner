@@ -25,7 +25,6 @@ import {
 import { LibraryPage } from "@/pages/browse/LibraryPage";
 import { renderWithProvider } from "@/test/render-page";
 import { apiOk } from "@/test/api";
-import { strings } from "@/lib/strings";
 
 const mocks = createClientMocks(clientRef.current!);
 
@@ -80,10 +79,9 @@ describe("LibraryPage", () => {
 
     renderLibraryPage();
 
-    // The unified logo loading state should appear while items are loading.
+    // The poster-grid skeleton should appear while items are loading.
     await vi.waitFor(() => {
-      expect(screen.getByRole("status")).toBeInTheDocument();
-      expect(screen.getByText(strings.common.loading)).toBeInTheDocument();
+      expect(document.querySelectorAll(".animate-pulse").length).toBeGreaterThan(0);
     });
   });
 
@@ -100,7 +98,7 @@ describe("LibraryPage", () => {
 
     expect((await screen.findAllByText("Movies")).length).toBeGreaterThan(0);
     expect(await screen.findByText("2 items")).toBeInTheDocument();
-    expect(await screen.findByText("Test Movie")).toBeInTheDocument();
+    expect((await screen.findAllByText("Test Movie")).length).toBeGreaterThan(0);
   });
 
   it("switches to TV library and shows grouped shows", async () => {
@@ -118,8 +116,8 @@ describe("LibraryPage", () => {
 
     // Wait for the library switch and shows query to resolve.
     await vi.waitFor(() => expect(showsGetMock).toHaveBeenCalled());
-    const expanse = await screen.findByText("The Expanse", {}, { timeout: 3000 });
-    expect(expanse).toBeInTheDocument();
+    const expanse = await screen.findAllByText("The Expanse", {}, { timeout: 3000 });
+    expect(expanse.length).toBeGreaterThan(0);
     expect(screen.getByText("6 episodes")).toBeInTheDocument();
   });
 
@@ -154,7 +152,7 @@ describe("LibraryPage", () => {
     renderLibraryPage();
 
     // Wait for items to render, then verify "Load more" is absent.
-    await screen.findByText("Test Item");
+    await screen.findAllByText("Test Item");
     expect(screen.queryByText("Load more")).not.toBeInTheDocument();
   });
 

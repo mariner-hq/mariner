@@ -23,7 +23,8 @@ describe("LibraryGrid", () => {
     const item = makeItem({ id: "m1", title: "Inception", poster_url: null });
     const { container } = render(<LibraryGrid entries={[item]} view="grid" onSelect={() => {}} />);
 
-    expect(screen.getByText("Inception")).toBeInTheDocument();
+    // The title renders both in the hover overlay and under the art.
+    expect(screen.getAllByText("Inception").length).toBeGreaterThan(0);
     // No <img> when there is no art — the shared fallback frame renders instead.
     expect(screen.queryByRole("img")).not.toBeInTheDocument();
     expect(container.querySelector("[aria-hidden='true'] svg")).toBeInTheDocument();
@@ -32,7 +33,8 @@ describe("LibraryGrid", () => {
   it("renders show entries with the episode-count meta line", () => {
     render(<LibraryGrid entries={[makeShow()]} view="grid" onSelect={() => {}} />);
 
-    expect(screen.getByText("The Expanse")).toBeInTheDocument();
+    // The title renders both in the hover overlay and under the art.
+    expect(screen.getAllByText("The Expanse").length).toBeGreaterThan(0);
     expect(screen.getByText("6 episodes")).toBeInTheDocument();
   });
 

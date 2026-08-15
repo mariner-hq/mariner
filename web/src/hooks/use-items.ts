@@ -88,7 +88,9 @@ export function useRelatedShows(libraryId: string, excludeId: string) {
 /** "More like this" for media items — type-aware and never mixed: episodes
  *  recommend shows (see `useRelatedShows`), movies recommend movies, music
  *  recommends music. Returns an empty list when the item has no genres (the
- *  row simply doesn't render). */
+ *  row simply doesn't render). Genre hits can now be shows (episodes roll up
+ *  to their show), so shows are excluded here — they recommend via
+ *  `useRelatedShows`. */
 export function useRelatedItems(item: ItemResponse | undefined) {
   const isEpisode = item?.season_id != null;
   const isMusic = item?.album_id != null;
@@ -98,10 +100,12 @@ export function useRelatedItems(item: ItemResponse | undefined) {
     queryFn: async () => assertOk(await client.genres.items.get(genreId, { limit: RELATED_GENRE_FETCH })),
     enabled: genreId.length > 0 && !isEpisode,
   });
+  const isItem = (entry: SearchResultItem): entry is ItemResponse => !("episode_count" in entry);
   const sameKind = isMusic
     ? (entry: ItemResponse) => entry.album_id != null
     : (entry: ItemResponse) => entry.season_id == null && entry.album_id == null;
   const related = (query.data?.items ?? [])
+    .filter(isItem)
     .filter((entry) => entry.id !== item?.id && sameKind(entry))
     .slice(0, RELATED_MAX);
   return { ...query, related };

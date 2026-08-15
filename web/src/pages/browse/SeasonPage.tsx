@@ -8,6 +8,7 @@ import { DetailHeroSkeleton } from "./components/DetailHeroSkeleton";
 import { RelatedItems } from "./components/RelatedItems";
 import { SeasonEpisodeList } from "./components/SeasonEpisodeList";
 import { useSeason, useSeasonItems, useShow, useRelatedShows } from "@/hooks/use-items";
+import { capitalizeName } from "@/lib/format";
 import { strings } from "@/lib/strings";
 
 export function SeasonPage() {
@@ -44,7 +45,7 @@ export function SeasonPage() {
     <div className="pb-8">
       <DetailHero
         posterUrl={seasonArt}
-        title={season.name ? season.name : strings.show.seasonMeta(season.season_number)}
+        title={season.name ? capitalizeName(season.name) : strings.show.seasonMeta(season.season_number)}
         meta={episodeTotal != null ? strings.show.episodesCount(episodeTotal) : undefined}
         overview={season.overview}
         backLink={

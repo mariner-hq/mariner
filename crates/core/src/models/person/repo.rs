@@ -30,23 +30,64 @@ pub async fn find_all(pool: &SqlitePool) -> Result<Vec<Person>, ModelError> {
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Find people whose name contains the query, ordered by name, capped — the
-/// search page's people section. SQLite LIKE is case-insensitive for ASCII.
+/// A person row paired with their total credit count (cast + crew), the row
+/// shape returned by [`search_by_name_like`].
+///
+/// sqlx cannot derive a `(Person, i64)` tuple decode (the struct implements
+/// `FromRow` but not `Decode`), so the query decodes into this and the caller
+/// maps it to the public `(Person, i64)` shape.
+#[derive(Debug, sqlx::FromRow)]
+struct PersonWithCredits {
+    id: PersonId,
+    name: String,
+    provider_id: Option<String>,
+    headshot_url: Option<String>,
+    created_at: i64,
+    updated_at: i64,
+    credit_count: i64,
+}
+
+/// Find people whose name contains the query, each paired with their total
+/// credit count (cast + crew), ordered by credits DESC then name ASC, capped —
+/// the search page's people section. SQLite LIKE is case-insensitive for ASCII.
+///
+/// The credit count comes from correlated subqueries in the same SELECT, so the
+/// cap applies to the already-ordered result (no post-query sort needed).
 pub async fn search_by_name_like(
     pool: &SqlitePool,
     query: &str,
     cap: i64,
-) -> Result<Vec<Person>, ModelError> {
-    sqlx::query_as::<_, Person>(
-        "SELECT id, name, provider_id, headshot_url, created_at, updated_at \
-             FROM people WHERE name LIKE '%' || ?1 || '%' \
-             ORDER BY name LIMIT ?2",
+) -> Result<Vec<(Person, i64)>, ModelError> {
+    let rows: Vec<PersonWithCredits> = sqlx::query_as::<_, PersonWithCredits>(
+        "SELECT p.id, p.name, p.provider_id, p.headshot_url, p.created_at, p.updated_at, \
+                (SELECT COUNT(*) FROM media_item_cast c WHERE c.person_id = p.id) \
+              + (SELECT COUNT(*) FROM media_item_crew cr WHERE cr.person_id = p.id) \
+              AS credit_count \
+         FROM people p WHERE p.name LIKE '%' || ?1 || '%' \
+         ORDER BY credit_count DESC, p.name ASC LIMIT ?2",
     )
     .bind(query)
     .bind(cap)
     .fetch_all(pool)
     .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+
+    Ok(rows
+        .into_iter()
+        .map(|row| {
+            (
+                Person {
+                    id: row.id,
+                    name: row.name,
+                    provider_id: row.provider_id,
+                    headshot_url: row.headshot_url,
+                    created_at: row.created_at,
+                    updated_at: row.updated_at,
+                },
+                row.credit_count,
+            )
+        })
+        .collect())
 }
 
 /// Find a person by name (case-sensitive exact match).

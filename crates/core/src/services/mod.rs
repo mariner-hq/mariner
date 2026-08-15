@@ -40,7 +40,9 @@ pub mod oidc;
 
 pub use activity_feed::{ActivityFeedError, ActivityFeedService};
 pub use auth::AuthService;
-pub use browse::{BrowseService, EnrichedItem, PaginatedItemsResult, TechnicalInfoDetail};
+pub use browse::{
+    BrowseService, EnrichedItem, MixedItemsResult, PaginatedItemsResult, TechnicalInfoDetail,
+};
 pub use collection::{CollectionService, CollectionWithCount};
 pub use download::{DownloadService, DownloadServiceError, ServedDownload};
 pub use enrichment::{

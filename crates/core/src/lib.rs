@@ -31,10 +31,10 @@ pub use services::{
     ActivityFeedError, ActivityFeedService, BrowseService, ByteRange, EnrichedItem,
     EnrichmentError, EnrichmentFailure, EnrichmentQueue, EnrichmentReport, EnrichmentService,
     GenreService, GenreWithCount, HlsService, HlsServiceError, HlsSessionInfo, LibraryService,
-    LibraryWithCount, PaginatedItemsResult, ParseRangeResult, PersonService, PersonWithCount,
-    PlaybackService, PositionUpdate, SearchService, ServiceError, StreamError, StreamMetadata,
-    StreamService, SubtitleService, SubtitleServiceError, TranscodeProfile, TranscodeService,
-    TrickplayPoolStatus, TrickplayService, TrickplayServiceError, TrickplayTask,
+    LibraryWithCount, MixedItemsResult, PaginatedItemsResult, ParseRangeResult, PersonService,
+    PersonWithCount, PlaybackService, PositionUpdate, SearchService, ServiceError, StreamError,
+    StreamMetadata, StreamService, SubtitleService, SubtitleServiceError, TranscodeProfile,
+    TranscodeService, TrickplayPoolStatus, TrickplayService, TrickplayServiceError, TrickplayTask,
     TrickplayWorkerPool, WebhookError, WebhookService,
 };
 

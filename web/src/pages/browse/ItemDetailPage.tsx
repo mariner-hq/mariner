@@ -12,7 +12,7 @@ import { DetailHeroSkeleton } from "./components/DetailHeroSkeleton";
 import { ItemDetailSidebar } from "./components/ItemDetailSidebar";
 import { CAST_COLLAPSED, CREW_COLLAPSED, ExpandToggle, FavoriteButton, PersonLink } from "./components/ItemDetailShared";
 import { RelatedItems } from "./components/RelatedItems";
-import { extractYear, titleCase } from "@/lib/format";
+import { extractYear, capitalizeName, titleCase } from "@/lib/format";
 import { strings } from "@/lib/strings";
 import type { components } from "@/types/api";
 
@@ -20,18 +20,21 @@ type CastSummary = components["schemas"]["CastSummary"];
 type CrewSummary = components["schemas"]["CrewSummary"];
 
 function CreditRow({ person, role }: { person: CastSummary | CrewSummary; role: string | null | undefined }) {
+  // Same capitalization rule as the search People tab: only all-lowercase
+  // words get a leading capital (acronyms like "RZA" stay as stored).
+  const name = capitalizeName(person.name);
   return (
     <li>
       <PersonLink person={person} className="group flex w-full items-center gap-4">
         <Avatar
-          name={person.name}
+          name={name}
           src={person.headshot_url}
           size="xl"
           className="transition-transform duration-200 group-hover:scale-105"
         />
         <div className="min-w-0">
           <p className="truncate text-body-lg font-medium text-on-surface transition-colors group-hover:text-accent-sea-glass">
-            {person.name}
+            {name}
           </p>
           {role && (
             <p className="truncate text-body-md text-on-surface-variant transition-colors group-hover:text-accent-sea-glass">

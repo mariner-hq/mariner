@@ -32,7 +32,9 @@ export function PersonCard({ person, onClick, className }: PersonCardProps) {
         size="xl"
         className="transition-transform duration-200 group-hover:-translate-y-0.5 group-focus-visible:-translate-y-0.5"
       />
-      <h3 className="mt-3 truncate text-body-md font-medium text-on-surface">{name}</h3>
+      <h3 className="mt-3 truncate text-body-md font-medium text-on-surface transition-colors group-hover:text-accent-sea-glass">
+        {name}
+      </h3>
       <p className="mt-0.5 text-label-md text-on-surface-variant">{strings.person.credits(person.credit_count)}</p>
     </button>
   );

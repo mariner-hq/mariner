@@ -52,8 +52,9 @@ describe("FavoritesPage", () => {
     renderWithProvider(<FavoritesPage />);
 
     expect(await screen.findByText("Favorites")).toBeInTheDocument();
-    expect(screen.getByText("The Silent Void")).toBeInTheDocument();
-    expect(screen.getByText("True North")).toBeInTheDocument();
-    expect(screen.getByText("Deep Field")).toBeInTheDocument();
+    // The title renders both in the hover overlay and under the art.
+    expect(screen.getAllByText("The Silent Void").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("True North").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Deep Field").length).toBeGreaterThan(0);
   });
 });

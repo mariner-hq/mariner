@@ -60,7 +60,8 @@ describe("GenrePage", () => {
 
     expect(await screen.findByRole("heading", { name: "Science Fiction" })).toBeInTheDocument();
     expect(screen.getByText(strings.genre.items(2))).toBeInTheDocument();
-    expect(screen.getByText("Silent Void")).toBeInTheDocument();
+    // The title renders both in the hover overlay and under the art.
+    expect(screen.getAllByText("Silent Void").length).toBeGreaterThan(0);
   });
 
   it("loads the next page of items", async () => {
@@ -82,7 +83,7 @@ describe("GenrePage", () => {
       expect(genreItemsMock).toHaveBeenCalledTimes(2);
     });
     expect(genreItemsMock).toHaveBeenLastCalledWith("g-1", { limit: PAGE_SIZE, offset: PAGE_SIZE });
-    expect(await screen.findByText("Second Page Item")).toBeInTheDocument();
+    expect((await screen.findAllByText("Second Page Item")).length).toBeGreaterThan(0);
   });
 
   it("shows the not-found state when the genre is missing", async () => {
@@ -115,6 +116,6 @@ describe("GenrePage", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: strings.error.retry }));
 
-    expect(await screen.findByText("Recovered")).toBeInTheDocument();
+    expect((await screen.findAllByText("Recovered")).length).toBeGreaterThan(0);
   });
 });

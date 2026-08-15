@@ -163,12 +163,16 @@ export const strings = {
     notFound: "This person drifted offshore",
     notFoundBody: "They may have been removed or the link is stale.",
     credits: (n: number) => `${n} credits`,
+    noCreditsTitle: "No credits found",
+    noCreditsBody: "This person has no credited media in your library.",
   },
   genre: {
     notFound: "This genre drifted offshore",
     notFoundBody: "It may have been removed or the link is stale.",
     items: (n: number) => `${n} titles`,
     loading: "Loading genre…",
+    noItemsTitle: "No items found",
+    noItemsBody: "Nothing in your library is tagged with this genre yet.",
   },
   search: {
     placeholder: "Search your library…",

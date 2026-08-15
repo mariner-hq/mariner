@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
-import { PosterHoverProvider, usePosterPin, useSetPosterHover } from "@/components/media/PosterHoverProvider";
+import {
+  PosterHoverProvider,
+  usePosterDefault,
+  usePosterPin,
+  useSetPosterHover,
+} from "@/components/media/PosterHoverProvider";
 
 describe("PosterHoverProvider", () => {
   it("renders children and the decorative ambient layer", () => {
@@ -129,5 +134,74 @@ describe("PosterHoverProvider", () => {
     expect(container.querySelector("[aria-hidden='true'] img")?.getAttribute("src")).toBe(
       "https://example.com/pinned.jpg",
     );
+  });
+
+  it("falls back to the page's default poster and lets hovers override it", () => {
+    function Probe() {
+      usePosterDefault("https://default.jpg");
+      const setHoveredSrc = useSetPosterHover();
+      return (
+        <button
+          type="button"
+          onMouseEnter={() => setHoveredSrc("https://example.com/poster.jpg")}
+          onMouseLeave={() => setHoveredSrc(null)}
+        >
+          hover me
+        </button>
+      );
+    }
+
+    const { container } = render(
+      <PosterHoverProvider>
+        <Probe />
+      </PosterHoverProvider>,
+    );
+
+    // Nothing hovered yet — the registered default keeps the layer alive.
+    expect(container.querySelector("[aria-hidden='true'] img")?.getAttribute("src")).toBe("https://default.jpg");
+
+    // Hovering a card overrides the default…
+    const hoverMe = screen.getByText("hover me");
+    fireEvent.mouseEnter(hoverMe);
+    expect(container.querySelector("[aria-hidden='true'] img")?.getAttribute("src")).toBe(
+      "https://example.com/poster.jpg",
+    );
+
+    // …and mouse-leave restores it.
+    fireEvent.mouseLeave(hoverMe);
+    expect(container.querySelector("[aria-hidden='true'] img")?.getAttribute("src")).toBe("https://default.jpg");
+  });
+
+  it("ignores the registered default while a poster is pinned", () => {
+    function Probe() {
+      usePosterDefault("https://default.jpg");
+      const pin = usePosterPin();
+      return (
+        <button type="button" onClick={() => pin("https://example.com/pinned.jpg")}>
+          pin me
+        </button>
+      );
+    }
+
+    const { container } = render(
+      <PosterHoverProvider>
+        <Probe />
+      </PosterHoverProvider>,
+    );
+
+    fireEvent.click(screen.getByText("pin me"));
+    expect(container.querySelector("[aria-hidden='true'] img")?.getAttribute("src")).toBe(
+      "https://example.com/pinned.jpg",
+    );
+  });
+
+  it("is a no-op outside the provider (no ambient layer to project onto)", () => {
+    function Standalone() {
+      usePosterDefault("https://default.jpg");
+      return <p>standalone</p>;
+    }
+
+    render(<Standalone />);
+    expect(screen.getByText("standalone")).toBeInTheDocument();
   });
 });

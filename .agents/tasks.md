@@ -304,7 +304,11 @@ Router.
   (shows-as-whole + client-side tab switching) and the M4.3 review round
   (show-branch restriction, tab-specific empty states, progress-map memo)
   landed same day; M4.4 second review round (state-by-id pairing,
-  pagination-aware empty states, refetch no-duplicate) also same day), the
+  pagination-aware empty states, refetch no-duplicate) also same day; M5
+  polish round also 2026-08-15 (people search ordered by credits, genre +
+  person listings roll episodes up into shows, unified hover overlay +
+  ambient-poster default, skeletons on every browse surface, cast/crew +
+  season-name capitalization)), the
   player's direct-play/HLS/WebVTT/
   trickplay, SSE `/events` cache-patching, and the remaining mutations
   (collections, playback state). Mock fixtures are already typed against

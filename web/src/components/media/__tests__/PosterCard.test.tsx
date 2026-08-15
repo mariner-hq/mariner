@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import { PosterCard } from "@/components/media/PosterCard";
 import { mockItems } from "@/lib/mock";
 
@@ -7,7 +7,8 @@ describe("PosterCard", () => {
   it("renders the title and year meta", () => {
     render(<PosterCard item={mockItems[0]} />);
 
-    expect(screen.getByText("The Silent Void")).toBeInTheDocument();
+    // The title appears twice: the meta line under the art and the hover overlay.
+    expect(screen.getAllByText("The Silent Void")).toHaveLength(2);
     expect(screen.getByText("2023")).toBeInTheDocument();
   });
 
@@ -18,7 +19,31 @@ describe("PosterCard", () => {
     // No <img> when there is no art — the placeholder frame renders instead.
     expect(screen.queryByRole("img")).not.toBeInTheDocument();
     expect(container.querySelector("svg")).toBeInTheDocument();
-    expect(screen.getByText("The Silent Void")).toBeInTheDocument();
+    expect(screen.getAllByText("The Silent Void")).toHaveLength(2);
+  });
+
+  it("renders the title and overview inside the hover overlay", () => {
+    render(<PosterCard item={mockItems[0]} onPlay={vi.fn()} />);
+
+    // The play button is the overlay's only interactive child — its parent
+    // is the scrim that carries the title + overview summary.
+    const overlay = screen.getByRole("button", { name: "Play The Silent Void" }).parentElement;
+    expect(overlay).not.toBeNull();
+    if (overlay) {
+      expect(within(overlay).getByText("The Silent Void")).toBeInTheDocument();
+      expect(within(overlay).getByText(/A lone cartographer/)).toBeInTheDocument();
+    }
+  });
+
+  it("keeps the center overlay hover-only — no focus-within reveal", () => {
+    render(<PosterCard item={mockItems[0]} onPlay={vi.fn()} />);
+
+    const overlay = screen.getByRole("button", { name: "Play The Silent Void" }).parentElement;
+    expect(overlay).not.toBeNull();
+    if (overlay) {
+      expect(overlay.className).toContain("group-hover");
+      expect(overlay.className).not.toContain("group-focus-within");
+    }
   });
 
   it("fires the click handler when the art button is activated", () => {
