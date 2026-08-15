@@ -15,6 +15,7 @@ use mariner_core::domain::ItemId;
 use mariner_core::parental::ContentRestriction;
 use mariner_core::services::{BrowseService, PlaybackService, PositionUpdate};
 use serde::Deserialize;
+use std::collections::HashMap;
 
 // Used in #[utoipa::path] — not referenced in non-macro Rust code.
 #[allow(unused_imports)]
@@ -121,7 +122,7 @@ pub async fn get_playback_state(
     get,
     path = "/api/v1/continue-watching",
     responses(
-        (status = 200, description = "In-progress items, most recent first", body = Vec<ItemResponse>),
+        (status = 200, description = "In-progress items, most recent first, each with its saved resume position", body = Vec<ItemResponse>),
         (status = 500, description = "Internal server error", body = ErrorBody),
     ),
     tag = "playback"
@@ -135,9 +136,25 @@ pub async fn get_continue_watching(
     let states = playback
         .continue_watching(auth.id(), restriction.as_ref())
         .await?;
+    // Join states to items by id, never by position: `get_items_in_order`
+    // skips ids that no longer resolve, so a positional zip would silently
+    // attach one item's resume position to the next item.
+    let state_by_id: HashMap<ItemId, &mariner_core::models::PlaybackState> = states
+        .iter()
+        .map(|s| (s.media_item_id.clone(), s))
+        .collect();
     let item_ids: Vec<ItemId> = states.iter().map(|s| s.media_item_id.clone()).collect();
     let items = browse.get_items_in_order(item_ids, Some(auth.id())).await?;
-    let result: Vec<ItemResponse> = items.iter().map(ItemResponse::from_enriched).collect();
+    let result: Vec<ItemResponse> = items
+        .iter()
+        .filter_map(|item| {
+            let state = state_by_id.get(&item.item.id)?;
+            Some(
+                ItemResponse::from_enriched(item)
+                    .with_playback_position(state.position_seconds, state.duration_seconds),
+            )
+        })
+        .collect();
     Ok(Json(result))
 }
 
@@ -199,6 +216,7 @@ mod tests {
     use mariner_core::models::media_item::{self, NewMediaItem};
     use mariner_core::test_support::now_secs;
     use mariner_core::write_actor::WriteActorHandle;
+    use std::collections::HashMap;
     use tower::util::ServiceExt;
 
     async fn body_json(response: axum::response::Response) -> serde_json::Value {
@@ -281,6 +299,68 @@ mod tests {
         let body = body_json(res).await;
         assert_eq!(body.as_array().unwrap().len(), 1);
         assert_eq!(body[0]["id"], item_id.to_string());
+        assert_eq!(body[0]["position_seconds"], 50.0);
+        assert_eq!(body[0]["duration_seconds"], 100.0);
+    }
+
+    #[tokio::test]
+    async fn continue_watching_pairs_each_item_with_its_own_position() {
+        let (state, token, _db) = authenticated_test_state().await;
+        let app = router().with_state(state);
+
+        // Three in-progress items with distinct positions — the response must
+        // pair each item with its own state, never a neighbor's (states are
+        // joined to items by id, most recently updated first).
+        let first = seed_item(&_db.handle, "movie_first").await;
+        let second = seed_item(&_db.handle, "movie_second").await;
+        let third = seed_item(&_db.handle, "movie_third").await;
+
+        for (item_id, position) in [(&first, 10.0), (&second, 20.0), (&third, 30.0)] {
+            let res = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method("PUT")
+                        .uri(format!("/api/v1/items/{item_id}/playback-state"))
+                        .header("content-type", "application/json")
+                        .header("cookie", format!("mariner_session={token}"))
+                        .body(Body::from(format!(
+                            r#"{{"position_seconds":{position},"duration_seconds":100.0}}"#
+                        )))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::OK);
+        }
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/continue-watching")
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        let items = body.as_array().unwrap();
+        assert_eq!(items.len(), 3);
+
+        let by_id: HashMap<String, f64> = items
+            .iter()
+            .map(|i| {
+                (
+                    i["id"].as_str().expect("item id").to_owned(),
+                    i["position_seconds"].as_f64().expect("position"),
+                )
+            })
+            .collect();
+        assert_eq!(by_id.get(&third.to_string()), Some(&30.0));
+        assert_eq!(by_id.get(&second.to_string()), Some(&20.0));
+        assert_eq!(by_id.get(&first.to_string()), Some(&10.0));
     }
 
     #[tokio::test]
@@ -376,7 +456,8 @@ mod tests {
             "",
         )
         .await;
-        let show = mariner_core::test_support::seed_tv_show(&_db.handle, &lib.id, "Serial").await;
+        let show =
+            mariner_core::test_support::seed_tv_show(&_db.handle, &lib.id, "Serial", None).await;
         let season = mariner_core::test_support::seed_tv_season(&_db.handle, &show.id, 1).await;
 
         let ep1 = media_item::insert(

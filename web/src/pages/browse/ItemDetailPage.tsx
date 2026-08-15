@@ -48,7 +48,7 @@ export function ItemDetailPage() {
   const { id } = useParams({ from: "/auth-guard/shell/item/$id" });
   const navigate = useNavigate();
   const { data: item, isLoading } = useItem(id);
-  const { data: progressMap } = useProgressMap();
+  const progressMap = useProgressMap();
   const { data: technical } = useTechnicalInfo(id);
   const { related: relatedItems } = useRelatedItems(item);
   // Episodes recommend shows; the containing show is excluded by resolving it

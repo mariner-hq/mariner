@@ -299,7 +299,13 @@ Router.
 - **API swap** (the real integration): wire `hooks/use-*.ts` to the
   generated client — library/search from real endpoints (detail, the
   favorites mutation, show detail, genre + person browse shipped M2 /
-  review round 2026-08-14/15), the player's direct-play/HLS/WebVTT/
+  review round 2026-08-14/15; search shipped M3+M4 2026-08-15 — debounce,
+  pagination, and the people section with cast/crew matching; M4.1/M4.2
+  (shows-as-whole + client-side tab switching) and the M4.3 review round
+  (show-branch restriction, tab-specific empty states, progress-map memo)
+  landed same day; M4.4 second review round (state-by-id pairing,
+  pagination-aware empty states, refetch no-duplicate) also same day), the
+  player's direct-play/HLS/WebVTT/
   trickplay, SSE `/events` cache-patching, and the remaining mutations
   (collections, playback state). Mock fixtures are already typed against
   the generated OpenAPI types, so this is mechanical.

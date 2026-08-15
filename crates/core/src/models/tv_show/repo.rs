@@ -1,6 +1,8 @@
 use super::model::TvShow;
 use crate::domain::{LibraryId, ShowId};
 use crate::models::error::ModelError;
+use crate::models::media_metadata::push_content_rating_filter_on;
+use crate::parental::ContentRestriction;
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WritePriority};
 use sqlx::SqlitePool;
 
@@ -62,6 +64,85 @@ pub async fn find_by_title_and_library(
     .fetch_optional(executor)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
+/// Load TV shows by their ids, preserving no particular order.
+///
+/// Returns an empty `Vec` when `ids` is empty — no query is executed. Used by
+/// the search service to hydrate the union-ordered id list.
+pub async fn find_by_ids(pool: &SqlitePool, ids: &[ShowId]) -> Result<Vec<TvShow>, ModelError> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let mut builder = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
+        "SELECT id, library_id, title, provider_id, provider, \
+             poster_url, overview, year, content_rating, \
+             created_at, updated_at \
+             FROM tv_shows WHERE id IN (",
+    );
+    let mut separated = builder.separated(", ");
+    for id in ids {
+        separated.push_bind(id.clone());
+    }
+    separated.push_unseparated(")");
+
+    builder
+        .build_query_as::<TvShow>()
+        .fetch_all(pool)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
+/// Count TV shows matching a search query — the show's own title, or any of
+/// its episodes' titles/cast/crew names. Mirrors the show branch of
+/// [`crate::models::media_item::search_matches`], including the
+/// content-rating restriction on `ts.content_rating`, so the total matches
+/// the restricted list the union paginates.
+///
+/// The WHERE clause must stay identical to the shows branch of
+/// `media_item::search_matches` — this count drives its pagination.
+pub async fn count_search_shows(
+    pool: &SqlitePool,
+    query: &str,
+    restriction: Option<&ContentRestriction>,
+) -> Result<i64, ModelError> {
+    let mut builder = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
+        "SELECT COUNT(*) FROM tv_shows ts WHERE (ts.title LIKE '%' || ",
+    );
+    builder.push_bind(query);
+    builder.push(
+        " || '%' OR EXISTS (SELECT 1 FROM tv_seasons tvs \
+              JOIN media_items mi ON mi.season_id = tvs.id \
+              JOIN media_metadata mm ON mm.media_item_id = mi.id \
+              WHERE tvs.show_id = ts.id AND mm.title LIKE '%' || ",
+    );
+    builder.push_bind(query);
+    builder.push(
+        " || '%') OR EXISTS (SELECT 1 FROM tv_seasons tvs \
+              JOIN media_items mi ON mi.season_id = tvs.id \
+              JOIN media_item_cast mic ON mic.media_item_id = mi.id \
+              JOIN people p ON p.id = mic.person_id \
+              WHERE tvs.show_id = ts.id AND p.name LIKE '%' || ",
+    );
+    builder.push_bind(query);
+    builder.push(
+        " || '%') OR EXISTS (SELECT 1 FROM tv_seasons tvs \
+              JOIN media_items mi ON mi.season_id = tvs.id \
+              JOIN media_item_crew micr ON micr.media_item_id = mi.id \
+              JOIN people p ON p.id = micr.person_id \
+              WHERE tvs.show_id = ts.id AND p.name LIKE '%' || ",
+    );
+    builder.push_bind(query);
+    builder.push(" || '%'))");
+    push_content_rating_filter_on(&mut builder, restriction, "ts.content_rating");
+
+    let row: (i64,) = builder
+        .build_query_as()
+        .fetch_one(pool)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    Ok(row.0)
 }
 
 /// Find TV shows belonging to a library, paginated and sorted.

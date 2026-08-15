@@ -479,6 +479,51 @@ async fn delete_library_removes_items_and_dependents() {
     .await
     .expect("insert share token");
 
+    // A playback state row — one of the CASCADE children of the item that the
+    // explicit statement list does not touch. sqlx enables `PRAGMA
+    // foreign_keys = ON` by default, so deleting the item must cascade it
+    // away (a deleted library must not leave orphaned resume states).
+    crate::models::playback_state::upsert(
+        &db.pool,
+        &db.handle,
+        &crate::models::playback_state::UpsertPlaybackState {
+            user_id: user.id.clone(),
+            media_item_id: item_id.clone(),
+            position_seconds: 120.0,
+            duration_seconds: 600.0,
+            completed: false,
+            updated_at: t,
+        },
+    )
+    .await
+    .expect("insert playback state");
+
+    // A cast credit and a genre tag — more CASCADE children of the item.
+    let actor = test_support::seed_person(&db.handle, "Keanu Reeves").await;
+    test_support::credit_as_cast(
+        &db.handle,
+        &crate::models::NewMediaItemCast {
+            media_item_id: item_id.clone(),
+            person_id: actor.id,
+            character_name: Some("Neo".to_owned()),
+            billing_order: Some(1),
+            created_at: t,
+        },
+    )
+    .await
+    .expect("credit cast");
+    let genre = test_support::seed_genre(&db.handle, "Action").await;
+    test_support::tag_genre(
+        &db.handle,
+        &crate::models::NewMediaItemGenre {
+            media_item_id: item_id.clone(),
+            genre_id: genre.id,
+            created_at: t,
+        },
+    )
+    .await
+    .expect("tag genre");
+
     delete_cascade(&db.handle, lib.id.clone())
         .await
         .expect("cascade delete should succeed");
@@ -518,6 +563,24 @@ async fn delete_library_removes_items_and_dependents() {
         .await
         .expect("count tokens");
     assert_eq!(token_rows.0, 0, "share_tokens should be empty");
+
+    let state_rows: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM playback_state")
+        .fetch_one(&db.pool)
+        .await
+        .expect("count playback states");
+    assert_eq!(state_rows.0, 0, "playback_state should cascade away");
+
+    let cast_rows: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM media_item_cast")
+        .fetch_one(&db.pool)
+        .await
+        .expect("count cast");
+    assert_eq!(cast_rows.0, 0, "media_item_cast should cascade away");
+
+    let genre_tag_rows: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM media_item_genres")
+        .fetch_one(&db.pool)
+        .await
+        .expect("count genre tags");
+    assert_eq!(genre_tag_rows.0, 0, "media_item_genres should cascade away");
 }
 
 #[tokio::test]

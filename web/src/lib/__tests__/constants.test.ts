@@ -26,6 +26,7 @@ describe("isMediaFilter", () => {
     expect(isMediaFilter("movie")).toBe(true);
     expect(isMediaFilter("tv")).toBe(true);
     expect(isMediaFilter("music")).toBe(true);
+    expect(isMediaFilter("people")).toBe(true);
   });
 
   it("rejects unknown values", () => {

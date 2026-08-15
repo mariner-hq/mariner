@@ -1,5 +1,18 @@
-import { describe, expect, it } from "vitest";
-import { screen } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { createClientMockShape, createClientMocks } from "@/test/mocks/client";
+import { makeItem, makePerson, makeShow } from "@/test/factories";
+
+const { clientRef } = vi.hoisted(() => ({
+  clientRef: { current: null as ReturnType<typeof createClientMockShape> | null },
+}));
+
+vi.mock("@/lib/client", () => {
+  const shape = createClientMockShape();
+  clientRef.current = shape;
+  return { client: shape };
+});
+
 import {
   createMemoryHistory,
   createRootRoute,
@@ -10,6 +23,11 @@ import {
 } from "@tanstack/react-router";
 import { SearchPage } from "@/pages/browse/SearchPage";
 import { renderWithProvider } from "@/test/render-page";
+import { apiOk } from "@/test/api";
+import { strings } from "@/lib/strings";
+
+const mocks = createClientMocks(clientRef.current!);
+const searchMock = mocks("search.list.get");
 
 // Mirrors the app's route nesting (router.ts) so the page's
 // `useSearch({ from: "/auth-guard/shell/search" })` resolves.
@@ -22,34 +40,268 @@ function renderSearchPage(initialPath: string) {
     path: "/search",
     validateSearch: (search: Record<string, unknown>) => ({
       q: typeof search.q === "string" ? search.q : "",
-      filter: search.filter === "movie" || search.filter === "tv" || search.filter === "music" ? search.filter : "all",
+      filter:
+        search.filter === "movie" || search.filter === "tv" || search.filter === "music" || search.filter === "people"
+          ? search.filter
+          : "all",
     }),
     component: SearchPage,
   });
+  // Stub target so card clicks can be asserted end-to-end.
+  const showStubRoute = createRoute({
+    getParentRoute: () => shellRoute,
+    path: "/show/$id",
+    component: () => <div>Show page stub</div>,
+  });
   const router = createRouter({
-    routeTree: rootRoute.addChildren([authGuardRoute.addChildren([shellRoute.addChildren([searchRoute])])]),
+    routeTree: rootRoute.addChildren([
+      authGuardRoute.addChildren([shellRoute.addChildren([searchRoute, showStubRoute])]),
+    ]),
     history: createMemoryHistory({ initialEntries: [initialPath] }),
   });
   return renderWithProvider(<RouterProvider router={router} />);
 }
 
+beforeEach(() => {
+  searchMock.mockReset();
+});
+
 describe("SearchPage", () => {
   it("prompts for a query when none is given", async () => {
     renderSearchPage("/search");
 
-    expect(await screen.findByText("Find something to watch")).toBeInTheDocument();
+    expect(await screen.findByText(strings.search.promptTitle)).toBeInTheDocument();
+    expect(searchMock).not.toHaveBeenCalled();
   });
 
-  it("shows matching titles for a query", async () => {
-    renderSearchPage("/search?q=void");
+  it("debounces typed input, then shows the API results", async () => {
+    searchMock.mockResolvedValue(
+      apiOk({ items: [makeItem({ id: "item-1", title: "The Matrix" })], total: 1, offset: 0, limit: 20, people: [] }),
+    );
 
-    expect(await screen.findByText(/Results for/)).toBeInTheDocument();
-    expect(await screen.findByText("The Silent Void")).toBeInTheDocument();
+    renderSearchPage("/search");
+    const input = await screen.findByRole("searchbox", { name: strings.shell.searchLabel });
+    fireEvent.change(input, { target: { value: "matrix" } });
+
+    // The API query is debounced 300ms — nothing fires synchronously.
+    expect(searchMock).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.getByText("The Matrix")).toBeInTheDocument());
+    expect(searchMock).toHaveBeenCalledWith({ q: "matrix", limit: 20, offset: 0 });
+  });
+
+  it("fires immediately on direct navigation with a query", async () => {
+    searchMock.mockResolvedValue(
+      apiOk({ items: [makeItem({ id: "item-1", title: "The Matrix" })], total: 1, offset: 0, limit: 20, people: [] }),
+    );
+
+    renderSearchPage("/search?q=matrix");
+
+    expect(await screen.findByText("The Matrix")).toBeInTheDocument();
   });
 
   it("shows the empty state when nothing matches", async () => {
+    searchMock.mockResolvedValue(apiOk({ items: [], total: 0, offset: 0, limit: 20, people: [] }));
+
     renderSearchPage("/search?q=zzzz");
 
-    expect(await screen.findByText("No results found")).toBeInTheDocument();
+    expect(await screen.findByText(strings.search.noResults)).toBeInTheDocument();
+  });
+
+  it("shows skeleton placeholders while the search is loading", async () => {
+    searchMock.mockReturnValue(new Promise(() => {}));
+
+    renderSearchPage("/search?q=matrix");
+    await screen.findByRole("searchbox", { name: strings.shell.searchLabel });
+
+    // Skeleton cards carry the animate-pulse class.
+    expect(document.querySelectorAll(".animate-pulse").length).toBeGreaterThan(0);
+  });
+
+  it("shows the error state when the search fails", async () => {
+    searchMock.mockResolvedValue({
+      data: undefined,
+      error: { code: "internal", message: "boom" },
+      response: new Response(),
+    });
+
+    renderSearchPage("/search?q=matrix");
+
+    expect(await screen.findByText(strings.error.generic)).toBeInTheDocument();
+  });
+
+  it("media tabs filter the loaded results client-side — no new request", async () => {
+    searchMock.mockResolvedValue(
+      apiOk({
+        items: [
+          makeShow({ id: "show-1", title: "Dab Show", episode_count: 8 }),
+          makeItem({ id: "movie-1", title: "H Dabour" }),
+          makeItem({ id: "track-1", title: "Dab Track", album_id: "album-1" }),
+        ],
+        total: 3,
+        offset: 0,
+        limit: 20,
+        people: [],
+      }),
+    );
+
+    renderSearchPage("/search?q=dab");
+    await screen.findByText("H Dabour");
+    expect(searchMock).toHaveBeenCalledTimes(1);
+
+    // Movies: only the movie stays, the show and the track disappear.
+    fireEvent.click(screen.getByRole("tab", { name: strings.search.filterMovies }));
+    await waitFor(() => expect(screen.queryByText("Dab Show")).not.toBeInTheDocument());
+    expect(screen.getByText("H Dabour")).toBeInTheDocument();
+    expect(screen.queryByText("Dab Track")).not.toBeInTheDocument();
+
+    // TV: only the show.
+    fireEvent.click(screen.getByRole("tab", { name: strings.search.filterTv }));
+    await waitFor(() => expect(screen.getByText("Dab Show")).toBeInTheDocument());
+    expect(screen.queryByText("H Dabour")).not.toBeInTheDocument();
+
+    // Music: only the track.
+    fireEvent.click(screen.getByRole("tab", { name: strings.search.filterMusic }));
+    await waitFor(() => expect(screen.getByText("Dab Track")).toBeInTheDocument());
+    expect(screen.queryByText("Dab Show")).not.toBeInTheDocument();
+
+    // One request served every tab — switching never refetched.
+    expect(searchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("people tab shows person cards from the same request — no refetch", async () => {
+    searchMock.mockResolvedValue(
+      apiOk({
+        items: [makeItem({ id: "item-1", title: "The Silent Void" })],
+        people: [makePerson({ id: "p1", name: "Ahmed Hassan", credit_count: 4 })],
+        total: 1,
+        offset: 0,
+        limit: 20,
+      }),
+    );
+
+    renderSearchPage("/search?q=ahmed");
+    await screen.findByText("The Silent Void");
+
+    fireEvent.click(screen.getByRole("tab", { name: strings.search.filterPeople }));
+
+    expect(await screen.findByText("Ahmed Hassan")).toBeInTheDocument();
+    expect(screen.getByText(strings.person.credits(4))).toBeInTheDocument();
+    // The people tab shares the "all" cache entry — switching costs no request.
+    expect(searchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("people tab shows the empty state when no people match", async () => {
+    searchMock.mockResolvedValue(apiOk({ items: [], total: 0, offset: 0, limit: 20, people: [] }));
+
+    renderSearchPage("/search?q=zzz&filter=people");
+
+    expect(await screen.findByText(strings.search.noResults)).toBeInTheDocument();
+  });
+
+  it("shows the tab-specific empty state when the active tab has no matches", async () => {
+    // 25 movies all match the query — more than one page, so `hasMore` is
+    // true — but the TV tab has zero shows. While pages remain the page must
+    // not claim a definitive "no results": it offers load-more, and only
+    // after the list is exhausted does it say "No TV Shows found".
+    const movie = (i: number) => makeItem({ id: `movie-${i}`, title: `Movie ${i}` });
+    const all = Array.from({ length: 25 }, (_, i) => movie(i));
+    searchMock.mockImplementation(async (params: { offset: number }) => {
+      return apiOk({
+        items: all.slice(params.offset, params.offset + 20),
+        total: 25,
+        offset: params.offset,
+        limit: 20,
+        people: [],
+      });
+    });
+
+    renderSearchPage("/search?q=movie&filter=tv");
+
+    // Pending pages: the honest "not yet" state, load-more still offered.
+    expect(
+      await screen.findByText(strings.search.noResultsTabYet(strings.search.filterTv)),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: strings.library.loadMore }),
+    ).toBeInTheDocument();
+
+    // Load the rest — still no shows, but now the list is exhausted, so the
+    // definitive empty state (with the Show-all-results CTA) appears.
+    fireEvent.click(screen.getByRole("button", { name: strings.library.loadMore }));
+    expect(
+      await screen.findByText(strings.search.noResultsTab(strings.search.filterTv)),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: strings.library.loadMore }),
+    ).not.toBeInTheDocument();
+
+    // The CTA returns to All — served by the same cached query, no refetch.
+    fireEvent.click(screen.getByRole("button", { name: strings.search.showAllResults }));
+    await waitFor(() => expect(screen.getByText("Movie 0")).toBeInTheDocument());
+    expect(searchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("all tab hints at people when only people match", async () => {
+    searchMock.mockResolvedValue(
+      apiOk({
+        items: [],
+        total: 0,
+        offset: 0,
+        limit: 20,
+        people: [makePerson({ id: "p1", name: "Ahmed Hassan", credit_count: 3 })],
+      }),
+    );
+
+    renderSearchPage("/search?q=ahmed");
+
+    expect(await screen.findByText(strings.search.noMediaFound)).toBeInTheDocument();
+    expect(screen.getByText(strings.search.noMediaFoundBody(1))).toBeInTheDocument();
+
+    // The CTA jumps to the People tab — same cached query, no new request.
+    fireEvent.click(screen.getByRole("button", { name: strings.search.viewPeople }));
+    expect(await screen.findByText("Ahmed Hassan")).toBeInTheDocument();
+    expect(searchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("people tab shows the tab-specific empty state when only items match", async () => {
+    searchMock.mockResolvedValue(
+      apiOk({
+        items: [makeItem({ id: "item-1", title: "H Dabour" })],
+        total: 1,
+        offset: 0,
+        limit: 20,
+        people: [],
+      }),
+    );
+
+    renderSearchPage("/search?q=dab&filter=people");
+
+    expect(
+      await screen.findByText(strings.search.noResultsTab(strings.search.filterPeople)),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: strings.search.showAllResults }),
+    ).toBeInTheDocument();
+    expect(searchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("renders a show result as a unified card that opens the show page", async () => {
+    searchMock.mockResolvedValue(
+      apiOk({
+        items: [makeShow({ id: "show-1", title: "Desert Storm", year: 2021, episode_count: 8 })],
+        total: 1,
+        offset: 0,
+        limit: 20,
+        people: [],
+      }),
+    );
+
+    renderSearchPage("/search?q=storm");
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: strings.itemActions.openDetails("Desert Storm") }),
+    );
+
+    expect(await screen.findByText("Show page stub")).toBeInTheDocument();
   });
 });

@@ -1158,12 +1158,14 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Search media items by title substring.
+         * Search media items by title or person-name substring.
          * @description Searches across all libraries, matching against effective metadata titles
-         *     (not raw filenames). Optionally filtered by media type.
+         *     (not raw filenames) or any cast/crew member whose name contains the query.
+         *     Optionally filtered by media type.
          *
-         *     Returns paginated results ordered by title. An empty search query returns
-         *     an empty result list — it is not an error.
+         *     Returns paginated items ordered by title, plus a capped list of people
+         *     whose names match (never character/role names). An empty search query
+         *     returns an empty result — it is not an error.
          */
         get: operations["global_search"];
         put?: never;
@@ -1876,6 +1878,12 @@ export interface components {
             /** @description Crew (directors, writers, etc.) credited on this item, ordered by job. */
             crew: components["schemas"]["CrewSummary"][];
             /**
+             * Format: double
+             * @description Item duration in seconds at the time the position was saved — set only
+             *     on playback-list responses; null elsewhere.
+             */
+            duration_seconds?: number | null;
+            /**
              * Format: int64
              * @description Episode number within its season; NULL for movies/music.
              */
@@ -1893,6 +1901,12 @@ export interface components {
             mtime: number;
             overview?: string | null;
             path: string;
+            /**
+             * Format: double
+             * @description Resume position in seconds — set only on playback-list responses
+             *     (`/continue-watching`); null elsewhere.
+             */
+            position_seconds?: number | null;
             poster_url?: string | null;
             provider?: string | null;
             provider_id?: string | null;
@@ -2089,6 +2103,27 @@ export interface components {
             /** @description The library whose scan pipeline was started. */
             library_id: string;
         };
+        /** @description Search response: paginated items + shows plus a capped people list. */
+        SearchResponse: {
+            /** @description Items and shows matching by title or cast/crew name — paginated. */
+            items: components["schemas"]["SearchResultItem"][];
+            /** Format: int64 */
+            limit: number;
+            /** Format: int64 */
+            offset: number;
+            /** @description People whose name matches the query — capped, not paginated. */
+            people: components["schemas"]["PersonResponse"][];
+            /**
+             * Format: int64
+             * @description Total number of matching items + shows (for pagination).
+             */
+            total: number;
+        };
+        /**
+         * @description One unified search result: a media item (movie/music) or a TV show
+         *     (episodes collapse into their show).
+         */
+        SearchResultItem: components["schemas"]["ItemResponse"] | components["schemas"]["ShowResponse"];
         /** @description A season with its parent show attached — the season-detail response. */
         SeasonDetailResponse: {
             season: components["schemas"]["SeasonResponse"];
@@ -3461,7 +3496,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description In-progress items, most recent first */
+            /** @description In-progress items, most recent first, each with its saved resume position */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -5606,7 +5641,7 @@ export interface operations {
     global_search: {
         parameters: {
             query: {
-                /** @description Search query — substring match against effective metadata title */
+                /** @description Search query — substring match against effective metadata title or cast/crew name */
                 q: string;
                 /** @description Optional media type filter (e.g. 'movie', 'tv', 'music') */
                 type?: string;
@@ -5621,13 +5656,13 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Paginated search results with effective metadata */
+            /** @description Paginated search results with effective metadata, plus name-matched people */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["PaginatedItemsResponse"];
+                    "application/json": components["schemas"]["SearchResponse"];
                 };
             };
             /** @description Internal server error */

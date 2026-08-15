@@ -21,7 +21,7 @@ use mariner_core::models::MediaItem;
 use mariner_core::models::Person;
 use mariner_core::models::SmartPlaylist;
 use mariner_core::services::{
-    DetectedFolder, EnrichedItem, PaginatedItemsResult, TechnicalInfoDetail,
+    DetectedFolder, EnrichedItem, PaginatedItemsResult, SearchResult, TechnicalInfoDetail,
 };
 use serde::Serialize;
 use utoipa::ToSchema;
@@ -168,6 +168,12 @@ pub struct ItemResponse {
     pub crew: Vec<CrewSummary>,
     /// Whether the default owner has favorited this item.
     pub favorited: bool,
+    /// Resume position in seconds — set only on playback-list responses
+    /// (`/continue-watching`); null elsewhere.
+    pub position_seconds: Option<f64>,
+    /// Item duration in seconds at the time the position was saved — set only
+    /// on playback-list responses; null elsewhere.
+    pub duration_seconds: Option<f64>,
 }
 
 /// Paginated wrapper for item lists.
@@ -517,6 +523,8 @@ impl ItemResponse {
             cast: Vec::new(),
             crew: Vec::new(),
             favorited: false,
+            position_seconds: None,
+            duration_seconds: None,
         }
     }
 
@@ -544,6 +552,14 @@ impl ItemResponse {
     /// Attach the default owner's favorite state to an item response.
     pub fn with_favorited(mut self, favorited: bool) -> Self {
         self.favorited = favorited;
+        self
+    }
+
+    /// Attach the saved resume position — used by continue-watching so the
+    /// client can render progress bars without a per-item second request.
+    pub fn with_playback_position(mut self, position_seconds: f64, duration_seconds: f64) -> Self {
+        self.position_seconds = Some(position_seconds);
+        self.duration_seconds = Some(duration_seconds);
         self
     }
 
@@ -590,6 +606,59 @@ impl PaginatedItemsResponse {
             total: result.total,
             offset: result.offset,
             limit: result.limit,
+        }
+    }
+}
+
+/// One unified search result: a media item (movie/music) or a TV show
+/// (episodes collapse into their show).
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(untagged)]
+pub enum SearchResultItem {
+    Item(Box<ItemResponse>),
+    Show(Box<ShowResponse>),
+}
+
+/// Search response: paginated items + shows plus a capped people list.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SearchResponse {
+    /// Items and shows matching by title or cast/crew name — paginated.
+    #[schema(required)]
+    pub items: Vec<SearchResultItem>,
+    /// People whose name matches the query — capped, not paginated.
+    #[schema(required)]
+    pub people: Vec<PersonResponse>,
+    /// Total number of matching items + shows (for pagination).
+    pub total: i64,
+    pub offset: i64,
+    pub limit: i64,
+}
+
+impl SearchResponse {
+    /// Build a search response from service-level results.
+    pub fn from_result(result: SearchResult) -> Self {
+        let mut items: Vec<SearchResultItem> = result
+            .items
+            .items
+            .iter()
+            .map(|item| SearchResultItem::Item(Box::new(ItemResponse::from_enriched(item))))
+            .collect();
+        items.extend(result.shows.iter().map(|show| {
+            SearchResultItem::Show(Box::new(ShowResponse::from_show(
+                &show.show,
+                show.episode_count,
+            )))
+        }));
+        SearchResponse {
+            items,
+            people: result
+                .people
+                .iter()
+                .map(|p| PersonResponse::from_person(&p.person, p.credit_count))
+                .collect(),
+            total: result.items.total + result.shows_total,
+            offset: result.items.offset,
+            limit: result.items.limit,
         }
     }
 }

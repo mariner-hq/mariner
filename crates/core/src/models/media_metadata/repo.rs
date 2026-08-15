@@ -34,24 +34,41 @@ pub fn push_content_rating_join(
 /// items whose rating is a known string at or below the max pass; unknown or
 /// above-max ratings are excluded (conservative default).
 ///
-/// Must be called after the query already joins/aliases `media_metadata` as
-/// `mm` (either via [`push_content_rating_join`] or a pre-existing JOIN for
-/// other purposes like search/smart-playlists). Lives here because it filters
-/// on this table's column — the single source of truth for the enforcement
-/// predicate.
-pub fn push_content_rating_filter(
+/// Push the restriction predicate for a caller-supplied rating column
+/// expression (e.g. `mm.content_rating` or `ts.content_rating`). `column` is
+/// internal SQL — callers pass a hardcoded expression that the query already
+/// has in scope. Lives here as the single source of truth for the
+/// enforcement predicate.
+pub fn push_content_rating_filter_on(
     builder: &mut QueryBuilder<Sqlite>,
     restriction: Option<&ContentRestriction>,
+    column: &str,
 ) {
     let Some(restriction) = restriction else {
         return;
     };
-    builder.push(" AND (mm.content_rating IS NULL OR UPPER(mm.content_rating) IN (");
+    builder.push(" AND (");
+    builder.push(column);
+    builder.push(" IS NULL OR UPPER(");
+    builder.push(column);
+    builder.push(") IN (");
     let mut separated = builder.separated(", ");
     for rating in restriction.allowed_ratings {
         separated.push_bind(*rating);
     }
     builder.push("))");
+}
+
+/// Push the restriction predicate against `media_metadata.content_rating`.
+///
+/// Must be called after the query already joins/aliases `media_metadata` as
+/// `mm` (either via [`push_content_rating_join`] or a pre-existing JOIN for
+/// other purposes like search/smart-playlists).
+pub fn push_content_rating_filter(
+    builder: &mut QueryBuilder<Sqlite>,
+    restriction: Option<&ContentRestriction>,
+) {
+    push_content_rating_filter_on(builder, restriction, "mm.content_rating");
 }
 
 /// Find media metadata by the associated media item id.

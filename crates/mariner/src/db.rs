@@ -362,7 +362,8 @@ mod tests {
         )
         .await;
 
-        let show = mariner_core::test_support::seed_tv_show(&handle, &lib.id, "Test Show").await;
+        let show =
+            mariner_core::test_support::seed_tv_show(&handle, &lib.id, "Test Show", None).await;
         assert_eq!(show.library_id, lib.id.clone());
 
         let s1 = mariner_core::test_support::seed_tv_season(&handle, &show.id, 1).await;

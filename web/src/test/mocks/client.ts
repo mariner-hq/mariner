@@ -61,6 +61,7 @@ export function createClientMockShape() {
       deleteById: { delete: vi.fn() },
     },
     playback: { continue_watching: { get: vi.fn() } },
+    search: { list: { get: vi.fn() } },
   };
 }
 
