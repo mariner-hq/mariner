@@ -6,7 +6,7 @@ import { strings } from "@/lib/strings";
 export function ScreenTimeTab() {
   return (
     <section aria-label={strings.admin.users.screenTime}>
-      <ComingSoonPanel feature="MAR-066" />
+      <ComingSoonPanel />
     </section>
   );
 }

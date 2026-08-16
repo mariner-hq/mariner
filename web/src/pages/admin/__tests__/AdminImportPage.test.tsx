@@ -30,7 +30,7 @@ describe("AdminImportPage", () => {
 
     expect(await screen.findByRole("heading", { name: strings.admin.import.title })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: strings.admin.comingSoon.title })).toBeInTheDocument();
-    expect(screen.getByText(`${strings.admin.comingSoon.body} (MAR-061)`)).toBeInTheDocument();
+    expect(screen.getByText(strings.admin.comingSoon.body)).toBeInTheDocument();
     expect(screen.queryByText(strings.admin.import.plex)).not.toBeInTheDocument();
   });
 });

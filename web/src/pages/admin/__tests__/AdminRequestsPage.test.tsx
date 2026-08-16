@@ -37,7 +37,7 @@ describe("AdminRequestsPage", () => {
 
     expect(await screen.findByRole("heading", { name: strings.guest.inbox })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: strings.admin.comingSoon.title })).toBeInTheDocument();
-    expect(screen.getByText(`${strings.admin.comingSoon.body} (MAR-079)`)).toBeInTheDocument();
+    expect(screen.getByText(strings.admin.comingSoon.body)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: strings.guest.sendRequest })).not.toBeInTheDocument();
   });
 });

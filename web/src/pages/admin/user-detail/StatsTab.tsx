@@ -1,6 +1,6 @@
 import { Button } from "@/components/ui/Button";
 import { ErrorState } from "@/components/ui/ErrorState";
-import { LoadingState } from "@/components/ui/LoadingState";
+import { PageSkeleton } from "@/components/ui/PageSkeleton";
 import { Progress } from "@/components/ui/Progress";
 import { useUserStats } from "@/hooks/use-user-stats";
 import { strings } from "@/lib/strings";
@@ -24,7 +24,7 @@ export function StatsTab({ userId }: StatsTabProps) {
   const { data: stats, isPending, isError, refetch } = useUserStats(userId);
 
   if (isPending) {
-    return <LoadingState label={strings.common.loading} />;
+    return <PageSkeleton shape="list" />;
   }
 
   if (isError) {

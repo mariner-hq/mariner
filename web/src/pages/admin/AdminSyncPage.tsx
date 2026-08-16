@@ -7,7 +7,7 @@ import { strings } from "@/lib/strings";
 export function AdminSyncPage() {
   return (
     <AdminPageLayout title={strings.settings.syncTitle} body={strings.settings.syncBody}>
-      <ComingSoonPanel feature="MAR-047" />
+      <ComingSoonPanel />
     </AdminPageLayout>
   );
 }

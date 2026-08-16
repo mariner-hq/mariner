@@ -22,8 +22,8 @@ import { AdminPageLayout } from "@/components/admin/AdminPageLayout";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { ErrorState } from "@/components/ui/ErrorState";
+import { PageSkeleton } from "@/components/ui/PageSkeleton";
 import { Progress } from "@/components/ui/Progress";
-import { Skeleton } from "@/components/ui/Skeleton";
 import { useRecentActivity } from "@/hooks/use-activity";
 import { useSystemInfo } from "@/hooks/use-system-info";
 import { useSystemStorage } from "@/hooks/use-system-storage";
@@ -158,26 +158,6 @@ function RecentActivityCard({ entries }: { entries: ActivityFeedEntryDto[] }) {
   );
 }
 
-/** Dashboard placeholder while the three queries are pending. */
-function DashboardSkeleton() {
-  return (
-    <div className="space-y-4">
-      <div className="grid gap-4 lg:grid-cols-3">
-        <Skeleton className="h-64" />
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:col-span-2">
-          {Array.from({ length: 8 }).map((_, index) => (
-            <Skeleton key={index} className="h-24" />
-          ))}
-        </div>
-      </div>
-      <div className="grid gap-4 lg:grid-cols-2">
-        <Skeleton className="h-36" />
-        <Skeleton className="h-36" />
-      </div>
-    </div>
-  );
-}
-
 /** Admin hub — live server/stat/storage/activity dashboard plus quick links
  *  into each management surface. */
 export function AdminOverviewPage() {
@@ -213,7 +193,7 @@ export function AdminOverviewPage() {
     <AdminPageLayout title={strings.admin.title} body={strings.admin.overview.body}>
       <div className="space-y-6">
         {pending ? (
-          <DashboardSkeleton />
+          <PageSkeleton shape="dashboard" />
         ) : failed || !ready ? (
           <ErrorState
             className="min-h-0"

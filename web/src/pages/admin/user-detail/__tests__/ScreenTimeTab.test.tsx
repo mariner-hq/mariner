@@ -27,6 +27,6 @@ describe("ScreenTimeTab", () => {
     renderTab();
 
     expect(await screen.findByText(strings.admin.comingSoon.title)).toBeInTheDocument();
-    expect(screen.getByText(`${strings.admin.comingSoon.body} (MAR-066)`)).toBeInTheDocument();
+    expect(screen.getByText(strings.admin.comingSoon.body)).toBeInTheDocument();
   });
 });

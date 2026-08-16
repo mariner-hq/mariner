@@ -53,7 +53,7 @@ export function PersonPage() {
       </header>
 
       {credits.length === 0 ? (
-        <EmptyState className="mt-6 min-h-0" title={strings.person.noCreditsTitle} body={strings.person.noCreditsBody} />
+        <EmptyState className="mt-6" title={strings.person.noCreditsTitle} body={strings.person.noCreditsBody} />
       ) : (
         <div className="mt-10 grid grid-cols-2 gap-x-4 gap-y-8 px-4 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 md:px-6">
           {credits.map((item) => {

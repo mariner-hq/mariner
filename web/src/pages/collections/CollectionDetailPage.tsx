@@ -87,7 +87,7 @@ export function CollectionDetailPage() {
       )}
 
       {!itemsError && items.length === 0 && (
-        <EmptyState className="min-h-0" title={strings.collections.noItemsTitle} body={strings.collections.noItemsBody} />
+        <EmptyState title={strings.collections.noItemsTitle} body={strings.collections.noItemsBody} />
       )}
 
       {!itemsError && items.length > 0 && (

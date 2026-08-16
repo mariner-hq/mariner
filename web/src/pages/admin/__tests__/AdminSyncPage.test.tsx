@@ -30,7 +30,7 @@ describe("AdminSyncPage", () => {
 
     expect(await screen.findByRole("heading", { name: strings.settings.syncTitle })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: strings.admin.comingSoon.title })).toBeInTheDocument();
-    expect(screen.getByText(`${strings.admin.comingSoon.body} (MAR-047)`)).toBeInTheDocument();
+    expect(screen.getByText(strings.admin.comingSoon.body)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: strings.settings.pair })).not.toBeInTheDocument();
   });
 });

@@ -6,9 +6,9 @@ import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { ErrorState } from "@/components/ui/ErrorState";
+import { PageSkeleton } from "@/components/ui/PageSkeleton";
 import { Input } from "@/components/ui/Input";
 import { Label } from "@/components/ui/Label";
-import { Skeleton } from "@/components/ui/Skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/Table";
 import {
   WEBHOOK_EVENT_CATALOG,
@@ -101,11 +101,7 @@ export function AdminWebhooksPage() {
       }
     >
       {isPending ? (
-        <div className="space-y-2">
-          {Array.from({ length: 3 }).map((_, index) => (
-            <Skeleton key={index} className="h-14" />
-          ))}
-        </div>
+        <PageSkeleton shape="table" />
       ) : isError ? (
         <ErrorState
           className="min-h-0"
@@ -117,7 +113,7 @@ export function AdminWebhooksPage() {
           }
         />
       ) : webhooks.length === 0 ? (
-        <EmptyState className="min-h-0" title={strings.admin.webhooks.empty} body={strings.admin.webhooks.emptyBody} />
+        <EmptyState title={strings.admin.webhooks.empty} body={strings.admin.webhooks.emptyBody} />
       ) : (
         <Table>
           <TableHeader>

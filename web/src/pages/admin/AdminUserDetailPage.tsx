@@ -4,7 +4,7 @@ import { AdminNav } from "@/components/admin/AdminNav";
 import { Avatar } from "@/components/ui/Avatar";
 import { Button } from "@/components/ui/Button";
 import { ErrorState } from "@/components/ui/ErrorState";
-import { LoadingState } from "@/components/ui/LoadingState";
+import { PageSkeleton } from "@/components/ui/PageSkeleton";
 import { Tabs, type TabItem } from "@/components/ui/Tabs";
 import { useAdminUser } from "@/hooks/use-admin-users";
 import { strings } from "@/lib/strings";
@@ -28,7 +28,9 @@ function UserDetail({ id }: { id: string }) {
   const [tab, setTab] = useState<TabId>("parental");
 
   if (isPending) {
-    return <LoadingState label={strings.common.loading} />;
+    // No header is known yet (the user row is in flight) — the skeleton
+    // includes a title block so the page still reads as a page.
+    return <PageSkeleton shape="form" showTitle />;
   }
 
   if (isError) {
@@ -61,7 +63,7 @@ function UserDetail({ id }: { id: string }) {
           <p className="text-body-md text-on-surface-variant">{strings.shell.atUsername(user.username)}</p>
         </div>
       </div>
-      <AdminNav />
+      <AdminNav className="lg:hidden" />
       <Tabs tabs={tabs} value={tab} onValueChange={setTab} />
 
       <div className="mt-6 max-w-2xl space-y-8">

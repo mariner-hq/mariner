@@ -4,7 +4,7 @@ import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { ErrorState } from "@/components/ui/ErrorState";
-import { LoadingState } from "@/components/ui/LoadingState";
+import { PageSkeleton } from "@/components/ui/PageSkeleton";
 import { Progress } from "@/components/ui/Progress";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/Table";
 import { useState } from "react";
@@ -32,7 +32,7 @@ export function AdminStoragePage() {
   if (isPending) {
     return (
       <AdminPageLayout title={strings.admin.storage.title} body={strings.admin.overview.storageBody}>
-        <LoadingState label={strings.common.loading} />
+        <PageSkeleton shape="dashboard" />
       </AdminPageLayout>
     );
   }
@@ -125,7 +125,7 @@ export function AdminStoragePage() {
             </Button>
           </div>
         ) : downloads.length === 0 ? (
-          <EmptyState className="min-h-0" title={strings.admin.storageReal.noDownloads} />
+          <EmptyState title={strings.admin.storageReal.noDownloads} />
         ) : (
           <Table className="mt-3">
             <TableHeader>

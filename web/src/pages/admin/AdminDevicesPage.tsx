@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { ErrorState } from "@/components/ui/ErrorState";
-import { LoadingState } from "@/components/ui/LoadingState";
+import { PageSkeleton } from "@/components/ui/PageSkeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/Table";
 import { useRevokeSession, useSessions } from "@/hooks/use-sessions";
 import { isApiError } from "@/lib/api";
@@ -38,7 +38,7 @@ export function AdminDevicesPage() {
   return (
     <AdminPageLayout title={strings.admin.devices.title} body={strings.settings.devicesBody}>
       {isPending ? (
-        <LoadingState label={strings.common.loading} />
+        <PageSkeleton shape="table" />
       ) : isError ? (
         <ErrorState
           title={strings.error.generic}
@@ -49,7 +49,7 @@ export function AdminDevicesPage() {
           }
         />
       ) : byUser.size === 0 ? (
-        <EmptyState className="min-h-0" title={strings.admin.devices.empty} />
+        <EmptyState title={strings.admin.devices.empty} />
       ) : (
         <div className="space-y-6">
           {Array.from(byUser.entries()).map(([username, userSessions]) => (

@@ -10,6 +10,7 @@ import {
   RouterProvider,
 } from "@tanstack/react-router";
 import { AppShell } from "@/components/shell/AppShell";
+import { strings } from "@/lib/strings";
 
 vi.mock("@/hooks/use-auth", () => ({
   useCurrentUser: () => ({
@@ -20,14 +21,15 @@ vi.mock("@/hooks/use-auth", () => ({
   useLogout: () => ({ mutate: vi.fn(), isPending: false }),
 }));
 
-function renderAppShell() {
+function renderAppShell(initialEntry = "/") {
   const rootRoute = createRootRoute({ component: Outlet });
   const shellRoute = createRoute({ getParentRoute: () => rootRoute, id: "shell", component: AppShell });
   const homeRoute = createRoute({ getParentRoute: () => shellRoute, path: "/", component: Outlet });
+  const adminRoute = createRoute({ getParentRoute: () => shellRoute, path: "/admin", component: Outlet });
   const fallbackRoute = createRoute({ getParentRoute: () => shellRoute, path: "/$", component: Outlet });
   const router = createRouter({
-    routeTree: rootRoute.addChildren([shellRoute.addChildren([homeRoute, fallbackRoute])]),
-    history: createMemoryHistory({ initialEntries: ["/"] }),
+    routeTree: rootRoute.addChildren([shellRoute.addChildren([homeRoute, adminRoute, fallbackRoute])]),
+    history: createMemoryHistory({ initialEntries: [initialEntry] }),
   });
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
@@ -46,5 +48,17 @@ describe("AppShell", () => {
     expect(screen.getAllByText("Libraries").length).toBeGreaterThan(0);
     expect(screen.getAllByText("Favorites").length).toBeGreaterThan(0);
     expect(screen.getAllByText("Admin").length).toBeGreaterThan(0);
+  });
+
+  it("swaps the rail to the grouped admin nav while on an admin page", async () => {
+    renderAppShell("/admin");
+
+    // Grouped admin nav replaces the primary nav on admin routes.
+    expect(await screen.findByText(strings.admin.navGroups.management)).toBeInTheDocument();
+    expect(screen.getByText(strings.admin.nav.overview)).toBeInTheDocument();
+    expect(screen.getByText(strings.admin.navGroups.system)).toBeInTheDocument();
+    expect(screen.queryByText(strings.downloads.title)).not.toBeInTheDocument();
+    // Explicit exit affordance back to the regular app.
+    expect(screen.getByText(strings.admin.backToHome)).toBeInTheDocument();
   });
 });

@@ -9,12 +9,15 @@ export interface EmptyStateProps {
   className?: string;
 }
 
-/** Illustrated empty state — the Mariner mark + headline + one action. */
+/** Illustrated empty state — the Mariner mark + headline + one action. One
+ *  vertical treatment everywhere (full pages, admin sections, deferred
+ *  panels): the same min-height + centering so empty and "not available"
+ *  states read identically and only the copy differs. */
 export function EmptyState({ title, body, action, className }: EmptyStateProps) {
   return (
     <div
       className={cn(
-        "flex min-h-[calc(100vh-12rem)] flex-col items-center justify-center gap-4 py-16 text-center",
+        "flex min-h-64 flex-col items-center justify-center gap-4 px-4 py-16 text-center",
         className,
       )}
     >

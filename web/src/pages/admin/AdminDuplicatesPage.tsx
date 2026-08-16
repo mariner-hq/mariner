@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { ErrorState } from "@/components/ui/ErrorState";
-import { LoadingState } from "@/components/ui/LoadingState";
+import { PageSkeleton } from "@/components/ui/PageSkeleton";
 import { useDuplicates, useRemoveDuplicateItem } from "@/hooks/use-duplicates";
 import { isApiError } from "@/lib/api";
 import { formatBytes, formatTime } from "@/lib/format";
@@ -41,7 +41,7 @@ export function AdminDuplicatesPage() {
   return (
     <AdminPageLayout title={strings.admin.duplicates.title} body={strings.admin.overview.duplicatesBody}>
       {isPending ? (
-        <LoadingState label={strings.common.loading} />
+        <PageSkeleton shape="list" />
       ) : isError ? (
         <ErrorState
           title={strings.error.generic}
@@ -52,7 +52,7 @@ export function AdminDuplicatesPage() {
           }
         />
       ) : visible.length === 0 ? (
-        <EmptyState className="min-h-0" title={strings.admin.duplicatesReal.empty} body={strings.admin.duplicatesReal.emptyBody} />
+        <EmptyState title={strings.admin.duplicatesReal.empty} body={strings.admin.duplicatesReal.emptyBody} />
       ) : (
         <div className="space-y-4">
           {visible.map((group) => (

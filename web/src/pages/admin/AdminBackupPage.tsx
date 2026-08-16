@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { ErrorState } from "@/components/ui/ErrorState";
-import { LoadingState } from "@/components/ui/LoadingState";
+import { PageSkeleton } from "@/components/ui/PageSkeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/Table";
 import { useBackups, useCreateBackup, useDeleteBackup, useRestoreBackup } from "@/hooks/use-backups";
 import { isApiError } from "@/lib/api";
@@ -91,7 +91,7 @@ export function AdminBackupPage() {
       )}
 
       {isPending ? (
-        <LoadingState label={strings.common.loading} />
+        <PageSkeleton shape="table" />
       ) : isError ? (
         <ErrorState
           title={strings.error.generic}
