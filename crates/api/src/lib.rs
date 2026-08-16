@@ -160,6 +160,10 @@ use utoipa_scalar::{Scalar, Servable};
         routes::webhooks::test_webhook,
         routes::admin::get_duplicates,
         routes::admin::get_health,
+        routes::admin::get_metadata_providers,
+        routes::admin::search_metadata,
+        routes::admin::apply_metadata,
+        routes::share::purge_share_token,
         routes::backups::list_backups,
         routes::backups::create_backup,
         routes::backups::delete_backup,
@@ -534,6 +538,7 @@ impl AppState {
                 pool.clone(),
                 std::path::PathBuf::from("./data/mariner.db"),
                 std::path::PathBuf::from("./data/backups"),
+                "Mariner".to_owned(),
             ),
             schedule_service,
         }

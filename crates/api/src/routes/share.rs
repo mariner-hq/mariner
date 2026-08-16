@@ -44,6 +44,10 @@ pub fn router() -> Router<crate::AppState> {
             "/api/v1/share-tokens/:token",
             axum::routing::delete(revoke_share_token),
         )
+        .route(
+            "/api/v1/share-tokens/:token/purge",
+            axum::routing::delete(purge_share_token),
+        )
         // Guest access (no session required — the token IS the credential).
         .route("/api/v1/share/:token", get(get_share_scope))
         .route("/api/v1/share/:token/items", get(get_share_library_items))
@@ -191,6 +195,43 @@ async fn revoke_share_token(
     );
 
     Ok(Json(serde_json::json!({"status": "revoked"})))
+}
+
+/// Hard-delete a share token — removes the row entirely, so the admin's
+/// oversight view forgets the link ever existed. Admin only.
+///
+/// Revocation (the plain `DELETE /share-tokens/{token}`) keeps the row with
+/// `revoked_at` set; purge is for when the link should be forgotten, not just
+/// killed. 401 when the token never existed.
+#[utoipa::path(
+    delete,
+    path = "/api/v1/share-tokens/{token}/purge",
+    params(
+        ("token" = String, Path, description = "The share token to delete"),
+    ),
+    responses(
+        (status = 200, description = "Share token deleted"),
+        (status = 401, description = "Authentication required, or share token not found"),
+        (status = 403, description = "Admin only"),
+        (status = 500, description = "Internal server error"),
+    ),
+    tag = "share-tokens"
+)]
+async fn purge_share_token(
+    State(state): State<crate::AppState>,
+    auth: AuthUser,
+    Path(token): Path<String>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    require_admin(&auth)?;
+
+    state.share_service.delete_token(&token).await?;
+
+    tracing::info!(
+        deleted_by = %auth.id(),
+        "share token deleted"
+    );
+
+    Ok(Json(serde_json::json!({"status": "deleted"})))
 }
 
 /// Resolve a share token and return what it grants: the shared library (with

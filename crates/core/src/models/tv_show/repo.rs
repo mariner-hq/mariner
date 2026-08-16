@@ -305,3 +305,36 @@ pub async fn delete(write_actor: &WriteActorHandle, id: ShowId) -> Result<(), Mo
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
     Ok(())
 }
+
+/// A health-check row for a TV show: the show id and its title.
+#[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
+pub struct ShowHealthItem {
+    pub id: ShowId,
+    pub title: String,
+}
+
+/// Shows missing provider metadata (`poster_url IS NULL` — the scaffolded,
+/// not-yet-enriched state) — the health page's shows bucket. Ordered newest
+/// first, capped like the other buckets.
+pub async fn find_missing_metadata(
+    pool: &SqlitePool,
+    limit: i64,
+) -> Result<Vec<ShowHealthItem>, ModelError> {
+    sqlx::query_as::<_, ShowHealthItem>(
+        "SELECT id, title FROM tv_shows WHERE poster_url IS NULL \
+         ORDER BY updated_at DESC LIMIT ?1",
+    )
+    .bind(limit)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
+/// Count shows missing provider metadata (`poster_url IS NULL`).
+pub async fn count_missing_metadata(pool: &SqlitePool) -> Result<i64, ModelError> {
+    let row: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM tv_shows WHERE poster_url IS NULL")
+        .fetch_one(pool)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    Ok(row.0)
+}

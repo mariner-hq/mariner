@@ -15,16 +15,33 @@ import { Switch } from "@/components/ui/Switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/Table";
 import { useAdminUsers, useCreateUser, useDeleteUser } from "@/hooks/use-admin-users";
 import { useCurrentUser } from "@/hooks/use-auth";
+import { useSessions } from "@/hooks/use-sessions";
 import { isApiError } from "@/lib/api";
+import { formatDate, formatRelativeTime } from "@/lib/format";
 import { strings } from "@/lib/strings";
 import type { components } from "@/types/api";
 
 type UserResponse = components["schemas"]["UserResponse"];
 
+/** Most recent session start per user — the "Last active" column's source.
+ *  A user with no sessions (or only expired ones) shows the fallback below. */
+function useLastActiveByUser() {
+  const { data: sessions } = useSessions();
+  const lastActive = new Map<string, number>();
+  for (const session of sessions ?? []) {
+    const previous = lastActive.get(session.user_id);
+    if (previous === undefined || session.created_at > previous) {
+      lastActive.set(session.user_id, session.created_at);
+    }
+  }
+  return lastActive;
+}
+
 /** Admin user list — roles, content limits, edit/delete (MAR-033). */
 export function AdminUsersPage() {
   const { data: users = [], isPending, isError, refetch } = useAdminUsers();
   const { data: currentUser } = useCurrentUser();
+  const lastActiveByUser = useLastActiveByUser();
   const createUser = useCreateUser();
   const deleteUser = useDeleteUser();
   const [addOpen, setAddOpen] = useState(false);
@@ -114,6 +131,8 @@ export function AdminUsersPage() {
               <TableHead>{strings.admin.users.username}</TableHead>
               <TableHead>{strings.admin.users.role}</TableHead>
               <TableHead>{strings.admin.users.contentLimit}</TableHead>
+              <TableHead>{strings.admin.users.lastActive}</TableHead>
+              <TableHead>{strings.admin.users.created}</TableHead>
               <TableHead className="text-right">{strings.admin.users.edit}</TableHead>
             </TableRow>
           </TableHeader>
@@ -122,6 +141,7 @@ export function AdminUsersPage() {
               // Delete-self guard: an admin must never remove the account they
               // are signed in as (the last admin lockout would strand the server).
               const isSelf = user.id === currentUser?.id;
+              const lastActive = lastActiveByUser.get(user.id);
               return (
                 <TableRow key={user.id}>
                   <TableCell>
@@ -141,6 +161,10 @@ export function AdminUsersPage() {
                   <TableCell className="text-on-surface-variant">
                     {user.max_content_rating ?? strings.admin.users.unrestricted}
                   </TableCell>
+                  <TableCell className="text-on-surface-variant">
+                    {lastActive !== undefined ? formatRelativeTime(lastActive) : strings.admin.users.neverActive}
+                  </TableCell>
+                  <TableCell className="text-on-surface-variant">{formatDate(user.created_at)}</TableCell>
                   <TableCell className="text-right">
                     <span className="inline-flex items-center gap-2">
                       <Link

@@ -414,9 +414,16 @@ pub async fn delete_library(
 
 /// Probe common media folders on the server for the setup wizard / library
 /// form "Detect folders" helper (admin only).
+///
+/// Optional `?path=` scopes the probe to that folder's subdirectories — the
+/// library form lists candidates under the path the admin has typed, so the
+/// suggestions always respect the entered location.
 #[utoipa::path(
     get,
     path = "/api/v1/libraries/detect-folders",
+    params(
+        ("path" = Option<String>, Query, description = "Scope the probe to this folder's subdirectories (optional)"),
+    ),
     tag = "libraries",
     responses(
         (status = 200, description = "Detected media folders, sorted by size descending", body = Vec<DetectedFolderResponse>),
@@ -428,15 +435,24 @@ pub async fn delete_library(
 pub async fn detect_folders(
     State(service): State<LibraryService>,
     auth: AuthUser,
+    Query(params): Query<DetectFoldersParams>,
 ) -> Result<Json<Vec<DetectedFolderResponse>>, ApiError> {
     require_admin(&auth)?;
-    let folders = service.detect_folders().await?;
+    let folders = service.detect_folders_for(params.path.as_deref()).await?;
     Ok(Json(
         folders
             .iter()
             .map(DetectedFolderResponse::from_detected)
             .collect(),
     ))
+}
+
+/// Query params for `GET /libraries/detect-folders`.
+#[derive(Debug, Deserialize)]
+pub struct DetectFoldersParams {
+    /// Folder whose subdirectories to probe; absent/empty = the common media
+    /// roots (`/media`, `/mnt`, `~/Videos`, …).
+    pub path: Option<String>,
 }
 
 // ── Scan schedules ──────────────────────────────────────────────────────────

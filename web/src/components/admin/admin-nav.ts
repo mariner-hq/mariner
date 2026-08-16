@@ -53,7 +53,7 @@ export const ADMIN_NAV_GROUPS: { label: string; items: AdminNavItem[] }[] = [
       { to: "/admin/storage", label: strings.admin.nav.storage, icon: HardDrive },
       { to: "/admin/backups", label: strings.admin.nav.backups, icon: Archive },
       { to: "/admin/duplicates", label: strings.admin.nav.duplicates, icon: CopyX },
-      { to: "/admin/health", label: strings.settings.health, icon: HeartPulse },
+      { to: "/admin/health", label: strings.admin.nav.health, icon: HeartPulse },
       { to: "/admin/import", label: strings.admin.nav.import, icon: Import },
     ],
   },

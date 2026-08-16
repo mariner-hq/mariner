@@ -1,4 +1,4 @@
-import { AlertCircle, CalendarClock, Loader2, Play } from "lucide-react";
+import { AlertCircle, CalendarClock, Loader2, Play, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { useSearch } from "@tanstack/react-router";
 import { AdminPageLayout } from "@/components/admin/AdminPageLayout";
@@ -10,6 +10,7 @@ import { ErrorState } from "@/components/ui/ErrorState";
 import { PageSkeleton } from "@/components/ui/PageSkeleton";
 import { Select } from "@/components/ui/Select";
 import { Switch } from "@/components/ui/Switch";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/Table";
 import { useLibrarySchedules, useDeleteSchedule, useUpsertSchedule } from "@/hooks/use-library-schedules";
 import { useLibraries } from "@/hooks/use-libraries";
 import { isBackgroundProcessing, useScanProgress, useStartScan } from "@/hooks/use-scan";
@@ -34,8 +35,8 @@ const INTERVAL_OPTIONS = [
 /** Default interval for a brand-new schedule (daily). */
 const DEFAULT_INTERVAL_MINUTES = 1440;
 
-/** Scan overview — per-library status, one-click scan triggers, a schedule
- *  editor, and a trickplay pool chip. Live progress comes from the same SSE
+/** Scan overview — per-library status as a plain table, one-click scan
+ *  triggers, and a schedule editor. Live progress comes from the same SSE
  *  pipeline as the library cards. */
 export function AdminScanPage() {
   const { data: libraries = [], isPending, isError, refetch } = useLibraries({
@@ -72,7 +73,7 @@ export function AdminScanPage() {
   return (
     <AdminPageLayout title={strings.admin.scan.title} body={strings.admin.overview.scanBody}>
       {isPending ? (
-        <PageSkeleton shape="list" />
+        <PageSkeleton shape="table" />
       ) : isError ? (
         <ErrorState
           title={strings.error.generic}
@@ -86,16 +87,26 @@ export function AdminScanPage() {
         <EmptyState title={strings.admin.libraries.emptyTitle} body={strings.admin.libraries.emptyBody} />
       ) : (
         <>
-          <ul className="divide-y divide-outline-variant/30 rounded-xl border border-outline-variant/30 bg-surface-container">
-            {libraries.map((library) => (
-              <ScanRow
-                key={library.id}
-                library={library}
-                schedule={scheduleFor(library.id)}
-                onOpenSchedule={() => setScheduleLibraryId(library.id)}
-              />
-            ))}
-          </ul>
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>{strings.admin.nav.libraries}</TableHead>
+                <TableHead>{strings.admin.scan.status}</TableHead>
+                <TableHead>{strings.admin.schedules.title}</TableHead>
+                <TableHead className="text-right">{strings.admin.scan.actions}</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {libraries.map((library) => (
+                <ScanRow
+                  key={library.id}
+                  library={library}
+                  schedule={scheduleFor(library.id)}
+                  onOpenSchedule={() => setScheduleLibraryId(library.id)}
+                />
+              ))}
+            </TableBody>
+          </Table>
           {schedulesError && (
             <p className="mt-3 flex items-center gap-1.5 text-xs text-error">
               <AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
@@ -113,6 +124,7 @@ export function AdminScanPage() {
       {scheduleLibraryId !== null && (
         <ScheduleDialog
           libraryId={scheduleLibraryId}
+          libraryName={libraries.find((library) => library.id === scheduleLibraryId)?.name ?? ""}
           schedule={scheduleFor(scheduleLibraryId)}
           onClose={() => setScheduleLibraryId(null)}
         />
@@ -149,70 +161,85 @@ function ScanRow({
   const trickplayStatus = trickplay.data;
 
   return (
-    <li className="flex items-center justify-between gap-4 px-5 py-4">
-      <div className="min-w-0">
-        <p className="truncate text-sm font-medium text-on-surface">{library.name}</p>
-        <p className="text-xs text-on-surface-variant">
-          {scanning || processing
-            ? strings.admin.scan.scanning
-            : library.last_scan_at != null
-              ? strings.admin.scan.lastComplete
-              : strings.admin.libraries.neverScanned}
-        </p>
-        <p className="mt-1 text-xs text-on-surface-variant">
+    <TableRow>
+      <TableCell>
+        <span className="block font-medium text-on-surface">{library.name}</span>
+        <span className="block text-xs text-on-surface-variant">{strings.admin.itemsCount(library.item_count)}</span>
+      </TableCell>
+      <TableCell>
+        <div className="space-y-1">
+          {scanning || processing ? (
+            <Badge variant="accent" className="gap-1">
+              <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+              {strings.admin.scan.scanning}
+            </Badge>
+          ) : library.last_scan_at != null ? (
+            <span className="text-sm text-on-surface-variant">{strings.admin.scan.lastComplete}</span>
+          ) : (
+            <span className="text-sm text-on-surface-variant">{strings.admin.libraries.neverScanned}</span>
+          )}
+          {trickplayStatus !== undefined && trickplayStatus.queue_depth > 0 && (
+            <Badge variant="accent" className="gap-1">
+              <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+              {strings.scan.bgTrickplay(
+                trickplayStatus.generated,
+                trickplayStatus.generated + trickplayStatus.queue_depth,
+              )}
+            </Badge>
+          )}
+        </div>
+      </TableCell>
+      <TableCell>
+        <span className="text-sm text-on-surface-variant">
           {schedule
             ? strings.admin.schedules.everyLabel(intervalLabel(schedule.interval_minutes))
             : strings.admin.schedules.never}
-        </p>
-        {trickplayStatus !== undefined && trickplayStatus.queue_depth > 0 && (
-          <Badge variant="accent" className="mt-1 gap-1">
-            <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
-            {strings.scan.bgTrickplay(
-              trickplayStatus.generated,
-              trickplayStatus.generated + trickplayStatus.queue_depth,
-            )}
-          </Badge>
-        )}
-        {error && (
-          <p role="alert" className="mt-1 flex items-center gap-1.5 text-xs text-error">
-            <AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            {error}
-          </p>
-        )}
-      </div>
-      <div className="flex shrink-0 items-center gap-2">
-        <Button variant="ghost" size="sm" className="gap-1.5" onClick={onOpenSchedule}>
-          <CalendarClock className="h-3.5 w-3.5" aria-hidden="true" />
-          {strings.admin.schedules.title}
-        </Button>
-        <Button
-          variant="ghost"
-          size="sm"
-          disabled={disabled}
-          className="gap-1.5"
-          onClick={() => {
-            setError(null);
-            startScan.mutate(library.id, {
-              onError: (err) => setError(isApiError(err) ? err.message : strings.common.unknownError),
-            });
-          }}
-        >
-          <Play className="h-3.5 w-3.5" aria-hidden="true" />
-          {disabled ? strings.admin.scan.scanning : strings.admin.scan.runNow}
-        </Button>
-      </div>
-    </li>
+        </span>
+      </TableCell>
+      <TableCell className="text-right">
+        <div className="flex items-center justify-end gap-2">
+          {error && (
+            <span role="alert" className="mr-auto flex items-center gap-1.5 text-xs text-error">
+              <AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              {error}
+            </span>
+          )}
+          <Button variant="ghost" size="sm" className="gap-1.5" onClick={onOpenSchedule}>
+            <CalendarClock className="h-3.5 w-3.5" aria-hidden="true" />
+            {strings.admin.schedules.title}
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={disabled}
+            className="gap-1.5"
+            onClick={() => {
+              setError(null);
+              startScan.mutate(library.id, {
+                onError: (err) => setError(isApiError(err) ? err.message : strings.common.unknownError),
+              });
+            }}
+          >
+            <Play className="h-3.5 w-3.5" aria-hidden="true" />
+            {disabled ? strings.admin.scan.scanning : strings.admin.scan.runNow}
+          </Button>
+        </div>
+      </TableCell>
+    </TableRow>
   );
 }
 
 /** Schedule editor for one library: interval presets + enabled switch.
- *  Save replaces the schedule (PUT); Remove deletes it when one exists. */
+ *  Save replaces the schedule (PUT); Remove deletes it when one exists.
+ *  Footer order: destructive on the left, cancel + primary on the right. */
 function ScheduleDialog({
   libraryId,
+  libraryName,
   schedule,
   onClose,
 }: {
   libraryId: string;
+  libraryName: string;
   schedule: ScanScheduleResponse | undefined;
   onClose: () => void;
 }) {
@@ -247,56 +274,66 @@ function ScheduleDialog({
       onOpenChange={(open) => {
         if (!open) onClose();
       }}
-      title={strings.admin.schedules.title}
+      className="max-w-lg"
+      title={libraryName ? `${strings.admin.schedules.title} — ${libraryName}` : strings.admin.schedules.title}
     >
-      <div className="space-y-4">
-        <div className="flex items-center justify-between gap-3">
+      <div className="space-y-5">
+        <div className="flex items-center justify-between gap-4">
           <span className="text-sm font-medium text-on-surface">{strings.admin.schedules.every}</span>
           <Select
             aria-label={strings.admin.schedules.every}
             value={intervalMinutes}
             onChange={(event) => setIntervalMinutes(event.target.value)}
             options={INTERVAL_OPTIONS}
+            className="w-40"
           />
         </div>
-        <div className="flex items-center justify-between gap-3">
+        <div className="flex items-center justify-between gap-4">
           <span className="text-sm font-medium text-on-surface">{strings.admin.schedules.enabled}</span>
           <Switch checked={enabled} onCheckedChange={setEnabled} label={strings.admin.schedules.enabled} />
         </div>
-        {schedule && (
-          <dl className="space-y-1 text-xs text-on-surface-variant">
+
+        {schedule && (schedule.next_run_at != null || schedule.last_run_at != null) && (
+          <dl className="space-y-1.5 rounded-lg border border-outline-variant/30 bg-surface-container px-4 py-3 text-xs text-on-surface-variant">
             {schedule.next_run_at != null && (
               <div className="flex justify-between gap-3">
                 <dt>{strings.admin.schedules.nextRun}</dt>
-                <dd>{formatDate(schedule.next_run_at)}</dd>
+                <dd className="text-on-surface">{formatDate(schedule.next_run_at)}</dd>
               </div>
             )}
             {schedule.last_run_at != null && (
               <div className="flex justify-between gap-3">
                 <dt>{strings.admin.schedules.lastRun}</dt>
-                <dd>{formatDate(schedule.last_run_at)}</dd>
+                <dd className="text-on-surface">{formatDate(schedule.last_run_at)}</dd>
               </div>
             )}
           </dl>
         )}
+
         {error && (
           <p role="alert" className="flex items-center gap-1.5 text-xs text-error">
             <AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             {error}
           </p>
         )}
-        <div className="flex justify-end gap-3">
-          {schedule && (
-            <Button variant="destructive" onClick={removeSchedule} disabled={remove.isPending}>
+
+        <div className="flex items-center justify-between gap-3 border-t border-outline-variant/30 pt-4">
+          {schedule ? (
+            <Button variant="destructive" size="sm" className="gap-1.5" onClick={removeSchedule} disabled={remove.isPending}>
+              <Trash2 className="h-4 w-4" aria-hidden="true" />
               {strings.admin.schedules.remove}
             </Button>
+          ) : (
+            <span />
           )}
-          <Button variant="ghost" onClick={onClose}>
-            {strings.common.cancel}
-          </Button>
-          <Button variant="accent" onClick={save} disabled={upsert.isPending}>
-            {strings.admin.schedules.save}
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button variant="outline" onClick={onClose}>
+              {strings.common.cancel}
+            </Button>
+            <Button variant="accent" onClick={save} disabled={upsert.isPending}>
+              {strings.admin.schedules.save}
+            </Button>
+          </div>
         </div>
       </div>
     </Dialog>

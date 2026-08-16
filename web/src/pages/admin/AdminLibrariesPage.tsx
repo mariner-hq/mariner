@@ -83,9 +83,9 @@ export function AdminLibrariesPage() {
             <div key={library.id} className="space-y-2">
               <LibraryCard library={library} onDelete={() => setDeleteTarget(library)} />
               <Button
-                variant="outline"
+                variant="ghost"
                 size="sm"
-                className="w-full gap-1.5"
+                className="w-full gap-1.5 border border-outline-variant/30 bg-surface-container-high text-on-surface hover:bg-surface-container-highest hover:text-on-surface"
                 onClick={() => void navigate({ to: "/admin/scan", search: { library: library.id, schedule: true } })}
               >
                 <CalendarClock className="h-4 w-4" aria-hidden="true" />

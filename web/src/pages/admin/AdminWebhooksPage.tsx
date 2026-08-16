@@ -18,6 +18,7 @@ import {
   useWebhooks,
 } from "@/hooks/use-webhooks";
 import { isApiError } from "@/lib/api";
+import { eventLabel } from "@/lib/events";
 import { formatRelativeTime } from "@/lib/format";
 import { strings } from "@/lib/strings";
 import { cn } from "@/lib/utils";
@@ -137,8 +138,8 @@ export function AdminWebhooksPage() {
                   <TableCell>
                     <div className="flex flex-wrap gap-1">
                       {webhook.event_types.map((event) => (
-                        <Badge key={event} variant="muted">
-                          {event}
+                        <Badge key={event} variant="muted" title={event}>
+                          {eventLabel(event)}
                         </Badge>
                       ))}
                     </div>
@@ -211,7 +212,7 @@ export function AdminWebhooksPage() {
                         : "border-outline-variant text-on-surface-variant hover:bg-surface-container",
                     )}
                   >
-                    {event}
+                    {eventLabel(event)}
                   </button>
                 );
               })}

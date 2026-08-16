@@ -8,15 +8,23 @@ import { useLibraries } from "@/hooks/use-libraries";
 import { useSetUserLibraries, useUserLibraries } from "@/hooks/use-admin-users";
 import { isApiError } from "@/lib/api";
 import { strings } from "@/lib/strings";
+import type { components } from "@/types/api";
+
+type UserResponse = components["schemas"]["UserResponse"];
 
 export interface AccessTabProps {
   userId: string;
+  /** The user being edited — the admin flag decides whether grants apply. */
+  user: UserResponse;
 }
 
 /** Library-access tab — which libraries the user can see. Libraries come from
  *  `useLibraries` (real), the current grants from `GET /users/{id}/libraries`,
- *  and the save replaces them via `PUT /users/{id}/libraries`. */
-export function AccessTab({ userId }: AccessTabProps) {
+ *  and the save replaces them via `PUT /users/{id}/libraries`.
+ *
+ *  Admin accounts always see every library — the toggle list is replaced by a
+ *  note (grants only restrict standard accounts). */
+export function AccessTab({ userId, user }: AccessTabProps) {
   const { data: libraries = [], isPending: librariesPending, isError: librariesError, refetch } = useLibraries();
   const { data: grants } = useUserLibraries(userId);
   const setLibraries = useSetUserLibraries();
@@ -60,6 +68,19 @@ export function AccessTab({ userId }: AccessTabProps) {
           </Button>
         }
       />
+    );
+  }
+
+  // Admins bypass grants — show the explanation instead of a non-functional
+  // toggle list (the confusion the original UI caused when editing an admin).
+  if (user.is_admin) {
+    return (
+      <section aria-label={strings.admin.users.libraryAccess}>
+        <h2 className="text-headline-md font-headline-md text-on-surface">{strings.admin.users.accessTitle}</h2>
+        <p className="mt-3 rounded-xl border border-outline-variant/30 bg-surface-container px-4 py-3 text-sm text-on-surface-variant">
+          {strings.admin.users.adminSeesAllLibraries}
+        </p>
+      </section>
     );
   }
 

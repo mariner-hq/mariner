@@ -20,8 +20,10 @@ export const libraryKeys = {
    *  Kept under the `libraries` prefix so scan-completion invalidations
    *  (`libraryKeys.all` / `libraryKeys.detail`) reach it. */
   shows: (id: string, sort: string) => ["libraries", id, "shows", sort] as const,
-  /** Media folders detected for first-run/import flows. */
-  detectedFolders: ["libraries", "detected-folders"] as const,
+  /** Media folders detected for first-run/import flows. Keyed by the
+   *  optional probe path (the library form passes the typed folder so
+   *  suggestions follow it); the setup wizard uses the unkeyed default. */
+  detectedFolders: (path?: string) => ["libraries", "detected-folders", path ?? ""] as const,
 };
 
 export const itemKeys = {
@@ -132,6 +134,8 @@ export const duplicateKeys = {
 /** Media health report (admin Health page). */
 export const healthKeys = {
   all: ["health"] as const,
+  /** Configured match-provider names for the manual-resolve modal. */
+  providers: ["health", "providers"] as const,
 };
 
 /** Admin download list (admin Storage page). */

@@ -40,6 +40,21 @@ export function useRevokeShareToken() {
   });
 }
 
+/** Hard-delete a share token — removes the row entirely (revocation keeps it
+ *  with `revoked_at` set; purge forgets the link ever existed). */
+export function useDeleteShareToken() {
+  const queryClient = useQueryClient();
+  return useMutation<void, ApiErrorBody, string>({
+    mutationFn: async (token) => {
+      const result = await client.share_tokens.purge.delete(token);
+      if (result.error) throw result.error;
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: shareTokenKeys.all });
+    },
+  });
+}
+
 /** Title-sorted items of one library for the create-share item picker —
  *  `GET /api/v1/libraries/{id}/items?sort=title&limit=100` (limit 100 is the
  *  v1 cap for the picker; the grid paginates with its own limits). Lives on

@@ -3,7 +3,13 @@ import { createClientMockShape, createClientMocksFromRef } from "@/test/mocks/cl
 import { makeItem } from "@/test/factories";
 import { renderHookWithProvider } from "@/test/render-page";
 import { useEnrichItem } from "@/hooks/use-enrich-item";
-import { useHealth, useRemoveHealthItem } from "@/hooks/use-health";
+import {
+  useApplyProviderMetadata,
+  useHealth,
+  useMetadataProviders,
+  useRemoveHealthItem,
+  useSearchProvider,
+} from "@/hooks/use-health";
 import { useLibraries } from "@/hooks/use-libraries";
 import { useItem } from "@/hooks/use-items";
 import { apiOk } from "@/test/api";
@@ -22,6 +28,9 @@ vi.mock("@/lib/client", () => {
 const mocks = createClientMocksFromRef(clientRef);
 
 const healthMock = mocks("admin.health.get");
+const providersMock = mocks("admin.metadata.providers.get");
+const searchMock = mocks("admin.metadata.search.post");
+const applyMock = mocks("admin.metadata.apply.post");
 const librariesMock = mocks("libraries.list.get");
 const itemMock = mocks("items.getById.get");
 const deleteItemMock = mocks("items.deleteById.delete");
@@ -37,6 +46,11 @@ const REPORT: HealthReportResponse = {
   needs_review: {
     count: 1,
     items: [{ id: "item-2", path: "/media/movies/odd.mkv", reason: "needs_review", title: "Odd" }],
+  },
+  missing_metadata: {
+    items: { count: 0, items: [] },
+    seasons: { count: 0, items: [] },
+    shows: { count: 0, items: [] },
   },
   libraries: [
     {
@@ -57,6 +71,9 @@ const REPORT: HealthReportResponse = {
 
 beforeEach(() => {
   healthMock.mockReset();
+  providersMock.mockReset();
+  searchMock.mockReset();
+  applyMock.mockReset();
   librariesMock.mockReset();
   itemMock.mockReset();
   deleteItemMock.mockReset();
@@ -143,6 +160,47 @@ describe("use-health hooks", () => {
     await result.current.enrich.mutateAsync("item-2");
 
     expect(enrichMock).toHaveBeenCalledWith("item-2");
+    await vi.waitFor(() => expect(healthMock.mock.calls.length).toBeGreaterThan(healthCalls));
+  });
+
+  it("useMetadataProviders lists the configured match providers", async () => {
+    providersMock.mockResolvedValue(apiOk({ names: ["TMDb", "TVDB"] }));
+
+    const { result } = renderHookWithProvider(() => useMetadataProviders());
+    await vi.waitFor(() => expect(result.current.isSuccess).toBe(true));
+
+    expect(result.current.data).toEqual(["TMDb", "TVDB"]);
+  });
+
+  it("useSearchProvider searches one provider for an item and returns candidates", async () => {
+    searchMock.mockResolvedValue(
+      apiOk([
+        { provider_id: "27205", title: "Example Title", year: 2010, media_type: "movie" },
+        { provider_id: "999", title: "Example Title", year: 2002, media_type: "movie" },
+      ]),
+    );
+
+    const { result } = renderHookWithProvider(() => useSearchProvider());
+    await result.current.mutateAsync({ itemId: "item-2", provider: "tmdb", query: "example_title" });
+
+    expect(searchMock).toHaveBeenCalledWith("item-2", { provider: "tmdb", query: "example_title" });
+    await vi.waitFor(() => expect(result.current.data).toHaveLength(2));
+  });
+
+  it("useApplyProviderMetadata persists a provider entry and refetches health", async () => {
+    healthMock.mockResolvedValue(apiOk(REPORT));
+    applyMock.mockResolvedValue(apiOk(undefined));
+
+    const { result } = renderHookWithProvider(() => ({
+      health: useHealth(),
+      apply: useApplyProviderMetadata(),
+    }));
+    await vi.waitFor(() => expect(result.current.health.isSuccess).toBe(true));
+    const healthCalls = healthMock.mock.calls.length;
+
+    await result.current.apply.mutateAsync({ itemId: "item-2", provider: "tmdb", providerId: "27205" });
+
+    expect(applyMock).toHaveBeenCalledWith("item-2", { provider: "tmdb", provider_id: "27205" });
     await vi.waitFor(() => expect(healthMock.mock.calls.length).toBeGreaterThan(healthCalls));
   });
 });

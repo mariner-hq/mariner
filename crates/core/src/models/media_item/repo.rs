@@ -1255,6 +1255,56 @@ pub async fn find_needs_review(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
+/// Count present media items in movie-type libraries (the overview's "Movies"
+/// tile). Movies are defined by their library type, not by row shape — music
+/// items also have `season_id`/`album_id` NULL, so a shape-based query would
+/// miscount them.
+pub async fn count_movies(pool: &SqlitePool) -> Result<i64, ModelError> {
+    let row: (i64,) = sqlx::query_as(
+        "SELECT COUNT(*) FROM media_items mi \
+         JOIN libraries l ON l.id = mi.library_id \
+         WHERE l.type = 'movie' AND mi.missing_since IS NULL",
+    )
+    .fetch_one(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    Ok(row.0)
+}
+
+/// Count present media items with **no** provider-metadata row — the
+/// overview's "Missing metadata" tile and the health page's media-items
+/// bucket. Unenriched items (the post-scan state) count as missing metadata.
+pub async fn count_missing_metadata(pool: &SqlitePool) -> Result<i64, ModelError> {
+    let row: (i64,) = sqlx::query_as(
+        "SELECT COUNT(*) FROM media_items mi \
+         LEFT JOIN media_metadata mm ON mm.media_item_id = mi.id \
+         WHERE mi.missing_since IS NULL AND mm.id IS NULL",
+    )
+    .fetch_one(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    Ok(row.0)
+}
+
+/// Present items with no provider-metadata row, newest first — the health
+/// page's media-items bucket (capped like the other buckets).
+pub async fn find_missing_metadata(
+    pool: &SqlitePool,
+    limit: i64,
+) -> Result<Vec<HealthItem>, ModelError> {
+    sqlx::query_as::<_, HealthItem>(
+        "SELECT mi.id AS id, NULL AS title, mi.path AS path \
+         FROM media_items mi \
+         LEFT JOIN media_metadata mm ON mm.media_item_id = mi.id \
+         WHERE mi.missing_since IS NULL AND mm.id IS NULL \
+         ORDER BY mi.updated_at DESC LIMIT ?1",
+    )
+    .bind(limit)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
 /// Find all media items (episodes) belonging to a season, ordered by episode number.
 ///
 /// Loads every row for the given season without pagination — fine for repository

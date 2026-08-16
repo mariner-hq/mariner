@@ -7,6 +7,8 @@ import { ErrorState } from "@/components/ui/ErrorState";
 import { PageSkeleton } from "@/components/ui/PageSkeleton";
 import { Progress } from "@/components/ui/Progress";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/Table";
+import { Tooltip } from "@/components/ui/Tooltip";
+import { Info } from "lucide-react";
 import { useState } from "react";
 import { useAdminDownloads, useDeleteAdminDownload } from "@/hooks/use-admin-downloads";
 import { useSystemStorage } from "@/hooks/use-system-storage";
@@ -103,8 +105,17 @@ export function AdminStoragePage() {
             <ul className="mt-4 space-y-3">
               {storage.caches.map((cache) => (
                 <li key={cache.name} className="flex items-center justify-between gap-4 text-sm">
-                  <span className="min-w-0">
-                    <span className="block text-on-surface">{cache.name}</span>
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <span className="text-on-surface">{cacheLabel(cache.name)}</span>
+                    <Tooltip content={cacheHint(cache.name)} side="top">
+                      <button
+                        type="button"
+                        aria-label={`${cacheLabel(cache.name)} — ${cacheHint(cache.name)}`}
+                        className="shrink-0 rounded-full p-0.5 text-on-surface-variant transition-colors hover:text-accent-sea-glass"
+                      >
+                        <Info className="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
+                    </Tooltip>
                     <span className="block truncate text-xs text-on-surface-variant">{cache.path}</span>
                   </span>
                   <span className="text-numeral-data text-on-surface-variant">{formatBytes(cache.bytes)}</span>
@@ -186,4 +197,20 @@ function DownloadRow({ download, onDelete, deleting }: { download: AdminDownload
       </TableCell>
     </TableRow>
   );
+}
+
+/** Capitalised label for a backend cache key (downloads/subtitles/hls/trickplay) —
+ *  unknown future keys fall back to a title-cased name. */
+function cacheLabel(name: string): string {
+  const labels = strings.admin.storageReal.cacheLabels;
+  if (name in labels) return labels[name as keyof typeof labels];
+  return name.charAt(0).toUpperCase() + name.slice(1);
+}
+
+/** Plain-language explanation for a cache key — unknown keys fall back to a
+ *  generic sentence. */
+function cacheHint(name: string): string {
+  const hints = strings.admin.storageReal.cacheHints;
+  if (name in hints) return hints[name as keyof typeof hints];
+  return strings.admin.storageReal.cacheHintFallback(name);
 }

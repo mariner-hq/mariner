@@ -11,7 +11,7 @@ import {
 } from "@tanstack/react-router";
 import { createClientMockShape, createClientMocks } from "@/test/mocks/client";
 import { apiOk } from "@/test/api";
-import { makeLibrary } from "@/test/factories";
+import { makeLibrary, makeUser } from "@/test/factories";
 import { AccessTab } from "../AccessTab";
 import { adminUserKeys } from "@/lib/query-keys";
 import { strings } from "@/lib/strings";
@@ -32,6 +32,8 @@ const librariesPutMock = mocks("users.libraries.put");
 
 const MOVIES = makeLibrary({ id: "lib-1", name: "Movies" });
 const TV = makeLibrary({ id: "lib-2", name: "TV Shows" });
+/** A standard (non-admin) user — grants apply to standard accounts. */
+const STANDARD_USER = makeUser({ id: "u-1", username: "sam", is_admin: false });
 
 /** Render AccessTab and keep the QueryClient so the test can force a grants
  *  refetch mid-save. `structuralSharing: false` makes every refetch deliver a
@@ -51,7 +53,7 @@ function renderAccessTab() {
   const accessRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: "/access",
-    component: () => <AccessTab userId="u-1" />,
+    component: () => <AccessTab userId="u-1" user={STANDARD_USER} />,
   });
   const router = createRouter({
     routeTree: rootRoute.addChildren([accessRoute]),
@@ -74,6 +76,29 @@ beforeEach(() => {
 });
 
 describe("AccessTab", () => {
+  it("shows the admin note instead of the toggle list for admin accounts", async () => {
+    const admin = makeUser({ id: "u-admin", username: "root", is_admin: true });
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const rootRoute = createRootRoute({ component: Outlet });
+    const accessRoute = createRoute({
+      getParentRoute: () => rootRoute,
+      path: "/access-admin",
+      component: () => <AccessTab userId="u-admin" user={admin} />,
+    });
+    const router = createRouter({
+      routeTree: rootRoute.addChildren([accessRoute]),
+      history: createMemoryHistory({ initialEntries: ["/access-admin"] }),
+    });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText(strings.admin.users.adminSeesAllLibraries)).toBeInTheDocument();
+    expect(screen.queryByRole("switch")).not.toBeInTheDocument();
+  });
+
   it("disables the switches and save button while a grants save is pending", async () => {
     librariesListMock.mockResolvedValue(apiOk([MOVIES, TV]));
     librariesPutMock.mockImplementation(() => new Promise(() => {}));

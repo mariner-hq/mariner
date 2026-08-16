@@ -42,11 +42,19 @@ export function useLibrary(id: string) {
 }
 
 /** Media folders detected for the setup wizard and the library form's
- *  "Detect folders" helper (MAR-101). */
-export function useDetectedFolders() {
+ *  "Detect folders" helper (MAR-101).
+ *
+ *  `path` (optional) scopes the probe to that folder's subdirectories — the
+ *  library form passes the typed path so suggestions follow the entered
+ *  location. Keyed by path so switching the typed path refetches. */
+export function useDetectedFolders(path?: string) {
+  const trimmed = path?.trim();
   return useQuery({
-    queryKey: libraryKeys.detectedFolders,
-    queryFn: async () => assertOk(await client.libraries.detect_folders.get()),
+    queryKey: libraryKeys.detectedFolders(trimmed ?? undefined),
+    queryFn: async () => assertOk(await client.libraries.detect_folders.get({ path: trimmed ?? undefined })),
+    // Without an explicit path the probe walks the common media roots — that
+    // is the setup wizard's default surface, fetched on demand.
+    enabled: true,
   });
 }
 

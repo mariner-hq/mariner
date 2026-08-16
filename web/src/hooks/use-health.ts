@@ -1,11 +1,12 @@
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { assertOk } from "@/lib/api";
 import { client } from "@/lib/client";
 import { healthKeys } from "@/lib/query-keys";
 import { useRemoveItem } from "@/hooks/use-remove-item";
 
 /** The aggregate media health report (missing items, needs-review items,
- *  per-library pipeline status) — the admin Health page's data surface. */
+ *  missing-metadata buckets, per-library pipeline status) — the admin Health
+ *  page's data surface. */
 export function useHealth() {
   return useQuery({
     queryKey: healthKeys.all,
@@ -18,4 +19,58 @@ export function useHealth() {
  *  the health report, the library counters, and the removed item's detail. */
 export function useRemoveHealthItem() {
   return useRemoveItem(healthKeys.all);
+}
+
+/** The configured match-provider names — the manual-resolve modal's picker. */
+export function useMetadataProviders() {
+  return useQuery({
+    queryKey: healthKeys.providers,
+    queryFn: async () => assertOk(await client.admin.metadata.providers.get()).names,
+  });
+}
+
+/** Search one named provider for an item — returns every candidate so the
+ *  admin can pick (the health page's manual-resolve modal). */
+export function useSearchProvider() {
+  return useMutation({
+    mutationFn: async ({
+      itemId,
+      provider,
+      query,
+    }: {
+      itemId: string;
+      provider: string;
+      query: string;
+    }) =>
+      assertOk(
+        await client.admin.metadata.search.post(itemId, {
+          provider,
+          query,
+        }),
+      ),
+  });
+}
+
+/** Persist a provider entry (fetched by provider id) for an item — the
+ *  manual-resolve confirm step. Refetches the health report so the resolved
+ *  item leaves its bucket. */
+export function useApplyProviderMetadata() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({
+      itemId,
+      provider,
+      providerId,
+    }: {
+      itemId: string;
+      provider: string;
+      providerId: string;
+    }) => {
+      const result = await client.admin.metadata.apply.post(itemId, { provider, provider_id: providerId });
+      if (result.error) throw result.error;
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: healthKeys.all });
+    },
+  });
 }

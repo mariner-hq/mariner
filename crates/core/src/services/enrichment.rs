@@ -11,7 +11,9 @@ use crate::domain::{ItemId, LibraryId, ShowId};
 use crate::events::{BulkEnrichmentProgress, EventBus, ItemMetadataUpdated};
 use crate::filename_parser::{self, ParsedFilename};
 use crate::metadata::gateway::Gateway;
-use crate::metadata::{GatewayError, NfoError, ProviderError, ProviderMetadata};
+use crate::metadata::{
+    GatewayError, NfoError, ProviderError, ProviderMetadata, ProviderSearchResult,
+};
 use crate::models::media_item::{self, MediaItem};
 use crate::models::media_metadata;
 #[cfg(test)]
@@ -855,6 +857,107 @@ impl EnrichmentService {
             .publish(&ItemMetadataUpdated {
                 item_id,
                 provider: provider_metadata.provider.clone(),
+            })
+            .await;
+
+        Ok(())
+    }
+
+    /// The distinct match-provider display names configured on this server —
+    /// the health page's manual-resolve provider picker.
+    pub fn provider_names(&self) -> Vec<String> {
+        self.gateway.match_provider_names()
+    }
+
+    /// Run a raw search against one named provider for an item's library type,
+    /// returning every candidate. The admin picks from these in the health
+    /// page's manual-resolve modal — the gateway's auto-selection is bypassed.
+    pub async fn search_provider_for_item(
+        &self,
+        item_id: ItemId,
+        provider: &str,
+        query: &str,
+    ) -> Result<Vec<ProviderSearchResult>, EnrichmentError> {
+        let item = media_item::find_with_library_by_id(&self.pool, item_id).await?;
+        let library_type = LibraryType::from_str(&item.library_type).map_err(|_| {
+            EnrichmentError::Repository(ModelError::InvalidLibraryType(item.library_type.clone()))
+        })?;
+        self.gateway
+            .search_provider(provider, query, &library_type)
+            .await
+            .map_err(EnrichmentError::Gateway)
+    }
+
+    /// Apply a provider entry (fetched by its provider id) to an item — the
+    /// health page's manual-resolve confirm step. The admin explicitly picked
+    /// this entry, so `needs_review` is always cleared.
+    pub async fn apply_provider_metadata(
+        &self,
+        item_id: ItemId,
+        provider: &str,
+        provider_id: &str,
+    ) -> Result<(), EnrichmentError> {
+        let item = media_item::find_with_library_by_id(&self.pool, item_id.clone()).await?;
+        let library_type = LibraryType::from_str(&item.library_type).map_err(|_| {
+            EnrichmentError::Repository(ModelError::InvalidLibraryType(item.library_type.clone()))
+        })?;
+
+        // The filename parse drives TV season linkage; an unparsable name still
+        // applies the metadata, only the linkage is skipped.
+        let parsed = filename_parser::parse_filename(Path::new(&item.path), &library_type)
+            .unwrap_or_else(|| ParsedFilename {
+                title: String::new(),
+                year: None,
+                season: None,
+                episodes: vec![],
+                album_hint: None,
+                artist_hint: None,
+                track_number: None,
+            });
+
+        let metadata = self
+            .gateway
+            .fetch_provider_details(provider, provider_id, &library_type)
+            .await
+            .map_err(EnrichmentError::Gateway)?;
+
+        // Same write path as `enrich_item` — metadata + genres/cast/crew +
+        // TV/music linkage in one atomic command — but never flagged for review.
+        let (tx, rx) = oneshot::channel();
+        self.write_actor
+            .send_low(WriteCommand::EnrichItem {
+                item_id: item_id.clone(),
+                library_id: item.library_id,
+                metadata: metadata.clone(),
+                parsed,
+                library_type,
+                needs_review: false,
+                reply: tx,
+            })
+            .map_err(|e| {
+                EnrichmentError::Provider(ProviderError::ProviderFailure(format!(
+                    "write actor not available: {e}"
+                )))
+            })?;
+
+        match rx.await {
+            Ok(Ok(_)) => {}
+            Ok(Err(e)) => {
+                return Err(EnrichmentError::Repository(ModelError::DatabaseError(
+                    e.to_string(),
+                )));
+            }
+            Err(_) => {
+                return Err(EnrichmentError::Provider(ProviderError::ProviderFailure(
+                    "write actor disconnected".into(),
+                )));
+            }
+        }
+
+        self.events
+            .publish(&ItemMetadataUpdated {
+                item_id,
+                provider: metadata.provider.clone(),
             })
             .await;
 

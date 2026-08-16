@@ -46,7 +46,7 @@ export function LibraryCard({ library, onDelete }: { library: LibraryResponse; o
   }, [ticker]);
 
   return (
-    <article className="flex flex-col rounded-xl border border-outline-variant/30 bg-surface-container p-5">
+    <article className="flex flex-col rounded-xl border border-outline-variant/30 bg-surface-container-high p-5">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <h2 className="truncate text-headline-md font-headline-md text-on-surface">{library.name}</h2>

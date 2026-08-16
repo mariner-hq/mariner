@@ -12,6 +12,7 @@ import { createClientMockShape, createClientMocks } from "@/test/mocks/client";
 import { renderWithProvider } from "@/test/render-page";
 import { apiOk } from "@/test/api";
 import { AdminWebhooksPage } from "@/pages/admin/AdminWebhooksPage";
+import { eventLabel } from "@/lib/events";
 import { strings } from "@/lib/strings";
 import type { components } from "@/types/api";
 
@@ -82,8 +83,8 @@ describe("AdminWebhooksPage", () => {
     renderAdminWebhooks();
 
     expect(await screen.findByText(WEBHOOK.url)).toBeInTheDocument();
-    expect(screen.getByText("library.scanned")).toBeInTheDocument();
-    expect(screen.getByText("stream.started")).toBeInTheDocument();
+    expect(screen.getByText(eventLabel("library.scanned"))).toBeInTheDocument();
+    expect(screen.getByText(eventLabel("stream.started"))).toBeInTheDocument();
   });
 
   it("creates a webhook through the dialog", async () => {
@@ -97,7 +98,7 @@ describe("AdminWebhooksPage", () => {
     fireEvent.change(within(dialog).getByLabelText(strings.settings.url), {
       target: { value: "https://hooks.example.com/new" },
     });
-    fireEvent.click(within(dialog).getByRole("button", { name: "library.scanned" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: eventLabel("library.scanned") }));
     fireEvent.click(within(dialog).getByRole("button", { name: strings.settings.addWebhook }));
 
     await waitFor(() =>
@@ -124,7 +125,7 @@ describe("AdminWebhooksPage", () => {
     fireEvent.change(within(dialog).getByLabelText(strings.settings.url), {
       target: { value: "https://hooks.example.com/new" },
     });
-    fireEvent.click(within(dialog).getByRole("button", { name: "library.scanned" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: eventLabel("library.scanned") }));
     fireEvent.click(within(dialog).getByRole("button", { name: strings.settings.addWebhook }));
 
     expect(await within(dialog).findByRole("alert")).toHaveTextContent("invalid url");

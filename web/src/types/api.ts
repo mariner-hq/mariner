@@ -96,6 +96,67 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/metadata/providers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The configured match providers (the manual-resolve modal's picker). Admin
+         *     only. Empty when no providers are configured.
+         */
+        get: operations["get_metadata_providers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/metadata/{item_id}/apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Persist a provider entry (fetched by its provider id) for a media item —
+         *     the health page's manual-resolve confirm step. Clears `needs_review`.
+         *     Admin only.
+         */
+        post: operations["apply_metadata"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/metadata/{item_id}/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Search one named provider for a media item — returns every candidate so
+         *     the admin can pick (the health page's manual-resolve modal). Admin only.
+         */
+        post: operations["search_metadata"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/albums/{id}": {
         parameters: {
             query?: never;
@@ -1074,6 +1135,9 @@ export interface paths {
         /**
          * Probe common media folders on the server for the setup wizard / library
          *     form "Detect folders" helper (admin only).
+         * @description Optional `?path=` scopes the probe to that folder's subdirectories — the
+         *     library form lists candidates under the path the admin has typed, so the
+         *     suggestions always respect the entered location.
          */
         get: operations["detect_folders"];
         put?: never;
@@ -1519,6 +1583,29 @@ export interface paths {
          *     Idempotent for already-revoked tokens; 401 when the token never existed.
          */
         delete: operations["revoke_share_token"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/share-tokens/{token}/purge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Hard-delete a share token — removes the row entirely, so the admin's
+         *     oversight view forgets the link ever existed. Admin only.
+         * @description Revocation (the plain `DELETE /share-tokens/{token}`) keeps the row with
+         *     `revoked_at` set; purge is for when the link should be forgotten, not just
+         *     killed. 401 when the token never existed.
+         */
+        delete: operations["purge_share_token"];
         options?: never;
         head?: never;
         patch?: never;
@@ -2254,7 +2341,7 @@ export interface components {
             /** @description `"library"` or `"item"`. */
             scope_type: string;
         };
-        /** @description A health bucket (missing / needs_review). */
+        /** @description A health bucket (missing / needs_review / missing-metadata subgroup). */
         HealthGroupResponse: {
             /** Format: int64 */
             count: number;
@@ -2274,8 +2361,9 @@ export interface components {
             checked_at: number;
             libraries: components["schemas"]["LibraryPipelineStatusResponse"][];
             missing: components["schemas"]["HealthGroupResponse"];
+            missing_metadata: components["schemas"]["MissingMetadataResponse"];
             needs_review: components["schemas"]["HealthGroupResponse"];
-            /** @description "ok" when both buckets are empty, else "attention". */
+            /** @description "ok" when every bucket is empty, else "attention". */
             summary: string;
         };
         /**
@@ -2434,6 +2522,8 @@ export interface components {
             /** Format: int64 */
             item_count: number;
             library_id: string;
+            /** @description `movie`/`tv`/`music`/`other` — lets the overview group storage by type. */
+            library_type: string;
             /** Format: int64 */
             missing_count: number;
             name: string;
@@ -2444,10 +2534,54 @@ export interface components {
             password: string;
             username: string;
         };
+        /**
+         * @description One candidate returned by a provider search (the manual-resolve modal's
+         *     pick list).
+         */
+        MetadataCandidateResponse: {
+            /** @description "movie" | "tv" | "music" | other free text. */
+            media_type: string;
+            provider_id: string;
+            title: string;
+            /** Format: int64 */
+            year?: number | null;
+        };
         /** @description The metadata-override view of one item: raw provider row + override rows. */
         MetadataDetailResponse: {
             overrides: components["schemas"]["OverrideResponse"][];
             provider?: null | components["schemas"]["ProviderMetadataResponse"];
+        };
+        /** @description A missing-metadata subgroup (media items / seasons / shows). */
+        MetadataHealthGroupResponse: {
+            /** Format: int64 */
+            count: number;
+            items: components["schemas"]["MetadataHealthItemResponse"][];
+        };
+        /**
+         * @description A metadata health entry — a season or show that lacks provider metadata.
+         *     These have no file path, so the title carries the display label.
+         */
+        MetadataHealthItemResponse: {
+            id: string;
+            /** @description Display label — the show title for shows; "Show — Season N" for seasons. */
+            title: string;
+        };
+        /** @description The configured match providers (the modal's provider picker). */
+        MetadataProvidersResponse: {
+            /** @description Distinct match-provider display names, sorted. */
+            names: string[];
+        };
+        /**
+         * @description The health report's missing-metadata section — items, seasons, and shows
+         *     that have not been enriched yet, each with its own count + capped list.
+         */
+        MissingMetadataResponse: {
+            /** @description Media items (movies + episodes) with no provider-metadata row. */
+            items: components["schemas"]["MetadataHealthGroupResponse"];
+            /** @description TV seasons without a provider name. */
+            seasons: components["schemas"]["MetadataHealthGroupResponse"];
+            /** @description TV shows without a poster (the not-yet-enriched state). */
+            shows: components["schemas"]["MetadataHealthGroupResponse"];
         };
         /** @description One calendar month of watched seconds. */
         MonthlyStatResponse: {
@@ -2556,6 +2690,16 @@ export interface components {
              */
             position_seconds: number;
         };
+        /**
+         * @description Body for `POST /admin/metadata/{item_id}/apply` — persist the provider
+         *     entry identified by its provider id.
+         */
+        ProviderApplyRequest: {
+            /** @description Provider display name (case-insensitive), e.g. "tmdb". */
+            provider: string;
+            /** @description Provider-specific identifier returned by the search step. */
+            provider_id: string;
+        };
         /** @description The raw provider metadata row as exposed over the API. */
         ProviderMetadataResponse: {
             content_rating?: string | null;
@@ -2580,6 +2724,16 @@ export interface components {
             vote_count?: number | null;
             /** Format: int64 */
             year?: number | null;
+        };
+        /**
+         * @description Body for `POST /admin/metadata/{item_id}/search` — search one named
+         *     provider for the item's library type.
+         */
+        ProviderSearchRequest: {
+            /** @description Provider display name (case-insensitive), e.g. "tmdb". */
+            provider: string;
+            /** @description Free-text query sent to the provider. */
+            query: string;
         };
         /** @description One read-only display value (bind/port, TLS, cache dirs, providers…). */
         ReadOnlySettingResponse: {
@@ -2879,6 +3033,16 @@ export interface components {
             libraries: number;
             /** Format: int64 */
             missing_items: number;
+            /**
+             * Format: int64
+             * @description Present items with no provider-metadata row.
+             */
+            missing_metadata: number;
+            /**
+             * Format: int64
+             * @description Present items in movie-type libraries.
+             */
+            movies: number;
             /** Format: int64 */
             needs_review: number;
             /** Format: int64 */
@@ -3267,6 +3431,166 @@ export interface operations {
             };
             /** @description Admin only */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_metadata_providers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Distinct match-provider names */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MetadataProvidersResponse"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Admin only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    apply_metadata: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Media item id */
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProviderApplyRequest"];
+            };
+        };
+        responses: {
+            /** @description Metadata applied */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Admin only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Item or provider not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Upstream provider failure */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No metadata providers configured */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    search_metadata: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Media item id */
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProviderSearchRequest"];
+            };
+        };
+        responses: {
+            /** @description Provider candidates */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MetadataCandidateResponse"][];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Admin only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Item or provider not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Upstream provider failure */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No metadata providers configured */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -5988,7 +6312,10 @@ export interface operations {
     };
     detect_folders: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Scope the probe to this folder's subdirectories (optional) */
+                path?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -7385,6 +7712,48 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description Share token revoked */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Authentication required, or share token not found */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Admin only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    purge_share_token: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The share token to delete */
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Share token deleted */
             200: {
                 headers: {
                     [name: string]: unknown;

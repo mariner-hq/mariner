@@ -145,6 +145,66 @@ impl Gateway {
         Ok((metadata, needs_review))
     }
 
+    /// The distinct match-provider display names configured for any library
+    /// type — the health page's manual-resolve provider picker.
+    pub fn match_provider_names(&self) -> Vec<String> {
+        let mut names: Vec<String> = self
+            .match_providers
+            .values()
+            .flatten()
+            .map(|p| p.name().to_owned())
+            .collect();
+        names.sort();
+        names.dedup();
+        names
+    }
+
+    /// Run a raw search against **one** named provider (case-insensitive),
+    /// returning every candidate — the manual-resolve modal's search step.
+    /// The gateway's auto-selection is bypassed: the human picks.
+    pub async fn search_provider(
+        &self,
+        name: &str,
+        query: &str,
+        library_type: &LibraryType,
+    ) -> Result<Vec<ProviderSearchResult>, GatewayError> {
+        let provider = self.find_match_provider(name, library_type)?;
+        self.pace(provider.name()).await;
+        Ok(provider.search(query, library_type).await?)
+    }
+
+    /// Fetch full details for a provider id through **one** named provider
+    /// (case-insensitive) — the manual-resolve modal's confirm step. The
+    /// caller persists the result.
+    pub async fn fetch_provider_details(
+        &self,
+        name: &str,
+        provider_id: &str,
+        library_type: &LibraryType,
+    ) -> Result<ProviderMetadata, GatewayError> {
+        let provider = self.find_match_provider(name, library_type)?;
+        self.pace(provider.name()).await;
+        Ok(provider.fetch_details(provider_id).await?)
+    }
+
+    /// Locate a match provider by display name (case-insensitive) among the
+    /// providers registered for this library type.
+    fn find_match_provider(
+        &self,
+        name: &str,
+        library_type: &LibraryType,
+    ) -> Result<Arc<dyn MatchProvider>, GatewayError> {
+        let providers = self
+            .match_providers
+            .get(library_type)
+            .ok_or(GatewayError::NoMatchProvider(*library_type))?;
+        providers
+            .iter()
+            .find(|p| p.name().eq_ignore_ascii_case(name))
+            .cloned()
+            .ok_or_else(|| GatewayError::ProviderNotConfigured(name.to_owned()))
+    }
+
     /// Walk the match providers in order with a single query, returning the
     /// first successful match. Returns `None` when every provider falls
     /// through (NotFound/empty only) and aborts on `ProviderFailure`,

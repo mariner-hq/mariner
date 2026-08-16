@@ -116,6 +116,11 @@ export function createClientMockShape() {
     admin: {
       duplicates: { get: vi.fn() },
       health: { get: vi.fn() },
+      metadata: {
+        providers: { get: vi.fn() },
+        search: { post: vi.fn() },
+        apply: { post: vi.fn() },
+      },
     },
     downloads: {
       admin: {
@@ -137,6 +142,7 @@ export function createClientMockShape() {
     share_tokens: {
       list: { get: vi.fn(), post: vi.fn() },
       deleteById: { delete: vi.fn() },
+      purge: { delete: vi.fn() },
     },
     webhooks: {
       list: { get: vi.fn(), post: vi.fn() },

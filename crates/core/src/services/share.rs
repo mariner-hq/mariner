@@ -158,6 +158,13 @@ impl ShareService {
         Ok(share_token::revoke(&self.pool, self.wa()?, token).await?)
     }
 
+    /// Hard-delete a token — removes the row entirely (the admin's oversight
+    /// view forgets the link ever existed). `ShareTokenNotFound` when the
+    /// token does not exist.
+    pub async fn delete_token(&self, token: &str) -> Result<(), ServiceError> {
+        Ok(share_token::delete(&self.pool, self.wa()?, token).await?)
+    }
+
     /// Validate a token for a guest request. Rejects tokens that do not
     /// exist (`ShareTokenNotFound`), were revoked (`ShareTokenRevoked`), or
     /// whose expiry is in the past (`ShareTokenExpired`). The revocation and

@@ -120,6 +120,11 @@ fn map_enrichment_error(inner: EnrichmentError) -> ApiError {
         EnrichmentError::Gateway(e) => match e {
             GatewayError::NoMatchProvider(_) => ApiError::ServiceUnavailable(e.to_string()),
             GatewayError::Exhausted => ApiError::Internal(e.to_string()),
+            // The named provider isn't a match provider for this library type —
+            // a client mistake in the manual-resolve modal, so 422.
+            GatewayError::ProviderNotConfigured(name) => {
+                ApiError::UnprocessableEntity(format!("provider not configured: {name}"))
+            }
             GatewayError::Aborted(inner) => {
                 // Delegate to ProviderError mapping for proper status codes.
                 ApiError::Provider(inner)

@@ -37,6 +37,11 @@ const REPORT: HealthReportResponse = {
     items: [{ id: "item-1", path: "/media/movies/Gone.mkv", title: "Gone", reason: "missing" }],
   },
   needs_review: { count: 0, items: [] },
+  missing_metadata: {
+    items: { count: 0, items: [] },
+    seasons: { count: 1, items: [{ id: "season-1", title: "Show — Season 2" }] },
+    shows: { count: 1, items: [{ id: "show-1", title: "New Show" }] },
+  },
   libraries: [
     {
       library_id: "lib-1",
@@ -71,7 +76,7 @@ beforeEach(() => {
 });
 
 describe("AdminHealthPage", () => {
-  it("renders the health summary, buckets, pipeline status, and run action", async () => {
+  it("renders the health summary, buckets, missing-metadata subgroups, and run action", async () => {
     healthGetMock.mockResolvedValue(apiOk(REPORT));
     renderAdminHealth();
 
@@ -79,17 +84,34 @@ describe("AdminHealthPage", () => {
     expect(await screen.findByText(strings.admin.healthReal.attention)).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: strings.admin.healthReal.missing })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: strings.admin.healthReal.needsReview })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: strings.admin.healthReal.missingMetadata })).toBeInTheDocument();
+    expect(screen.getByText(strings.admin.healthReal.metadataSeasons)).toBeInTheDocument();
+    expect(screen.getByText("Show — Season 2")).toBeInTheDocument();
+    expect(screen.getByText(strings.admin.healthReal.metadataShows)).toBeInTheDocument();
+    expect(screen.getByText("New Show")).toBeInTheDocument();
     expect(screen.getByText("Gone")).toBeInTheDocument();
-    expect(screen.getByText("Movies")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: strings.admin.healthReal.runCheck })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: strings.admin.healthReal.remove })).toBeInTheDocument();
+    // The pipeline section is gone — the library page covers scan status.
+    expect(screen.queryByRole("heading", { name: strings.admin.healthReal.pipeline })).not.toBeInTheDocument();
   });
 
   it("shows the all-good summary and empty buckets when there are no issues", async () => {
-    healthGetMock.mockResolvedValue(apiOk({ ...REPORT, summary: "ok", missing: { count: 0, items: [] } }));
+    healthGetMock.mockResolvedValue(
+      apiOk({
+        ...REPORT,
+        summary: "ok",
+        missing: { count: 0, items: [] },
+        missing_metadata: {
+          items: { count: 0, items: [] },
+          seasons: { count: 0, items: [] },
+          shows: { count: 0, items: [] },
+        },
+      }),
+    );
     renderAdminHealth();
 
     expect(await screen.findByText(strings.admin.healthReal.ok)).toBeInTheDocument();
-    expect(screen.getAllByText(strings.admin.healthReal.empty).length).toBe(2);
+    expect(screen.getAllByText(strings.admin.healthReal.empty).length).toBe(5);
   });
 });

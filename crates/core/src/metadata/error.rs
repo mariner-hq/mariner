@@ -42,6 +42,11 @@ pub enum GatewayError {
     /// The gateway aborted — no further providers were tried.
     #[error("provider aborted: {0}")]
     Aborted(ProviderError),
+
+    /// The named provider is not configured as a match provider for this
+    /// library type (the health page's manual-resolve modal).
+    #[error("provider not configured: {0}")]
+    ProviderNotConfigured(String),
 }
 
 impl From<ProviderError> for GatewayError {

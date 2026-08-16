@@ -17,6 +17,34 @@ pub fn now_secs() -> Result<i64, ModelError> {
         .map_err(|e| ModelError::DatabaseError(format!("system clock error: {e}")))
 }
 
+/// Format a Unix timestamp as a UTC `YYYY-MM-DD_HH-MM-SS` string.
+///
+/// Used for human-readable backup file names (`SERVER_NAME_DATE_TIME_mariner_backup.db`).
+/// Implemented dependency-free via the civil-from-days algorithm (Howard
+/// Hinnant's `civil_from_days`) — no chrono/time dependency in core.
+/// Pre-epoch timestamps clamp to the epoch.
+pub fn format_utc_timestamp(secs: i64) -> String {
+    let secs = secs.max(0);
+    let days = secs.div_euclid(86_400);
+    let rem = secs.rem_euclid(86_400);
+    let (hour, minute, second) = (rem / 3600, (rem % 3600) / 60, rem % 60);
+
+    // Civil-from-days: convert days since 1970-01-01 to (y, m, d) in the
+    // proleptic Gregorian calendar.
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097); // [0, 146096]
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365; // [0, 399]
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100); // [0, 365]
+    let mp = (5 * doy + 2) / 153; // [0, 11]
+    let d = doy - (153 * mp + 2) / 5 + 1; // [1, 31]
+    let m = if mp < 10 { mp + 3 } else { mp - 9 }; // [1, 12]
+    let y = if m <= 2 { y + 1 } else { y }; // [0, ...]
+
+    format!("{y:04}-{m:02}-{d:02}_{hour:02}-{minute:02}-{second:02}")
+}
+
 /// Dynamic SSE progress-reporting interval — per-item for small batches,
 /// throttled progressively for larger ones so the event channel stays
 /// manageable without sacrificing perceived responsiveness.
@@ -60,6 +88,18 @@ mod tests {
         // Tier 4: every 25 items (501+)
         assert_eq!(progress_interval(501), 25);
         assert_eq!(progress_interval(10_000), 25);
+    }
+
+    #[test]
+    fn format_utc_timestamp_known_values() {
+        // 1970-01-01T00:00:00Z
+        assert_eq!(format_utc_timestamp(0), "1970-01-01_00-00-00");
+        // 2026-07-17T00:14:56Z
+        assert_eq!(format_utc_timestamp(1_784_247_296), "2026-07-17_00-14-56");
+        // 2000-02-29T00:00:00Z — leap day.
+        assert_eq!(format_utc_timestamp(951_782_400), "2000-02-29_00-00-00");
+        // Pre-epoch clamps to the epoch.
+        assert_eq!(format_utc_timestamp(-5), "1970-01-01_00-00-00");
     }
 
     #[test]
