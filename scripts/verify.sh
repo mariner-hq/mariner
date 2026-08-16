@@ -104,7 +104,7 @@ if [ "$has_rust" = "0" ] && [ "$has_web" = "0" ] && [ "$has_web_lite" = "0" ]; t
 fi
 
 total=0
-[ "$has_rust" = "1" ] && total=$((total + 5))
+[ "$has_rust" = "1" ] && total=$((total + 6))
 [ "$has_web" = "1" ] && total=$((total + 2))
 [ "$has_web_lite" = "1" ] && total=$((total + 1))
 n=0
@@ -117,6 +117,14 @@ if [ "$has_rust" = "1" ]; then
     n=$((n + 1)); echo "[$n/$total] cargo check (workspace)..."
     cargo check --workspace
     echo "OK - workspace compiles"
+
+    # Production-mode gate: `cargo check --workspace` unifies the test-utils
+    # feature (mariner-bench enables it as a normal dependency), which masks
+    # handler-to-repository layering breaches that only show when the api
+    # crate is checked against core WITHOUT test-utils. This step catches them.
+    n=$((n + 1)); echo "[$n/$total] cargo check -p api (production mode)..."
+    cargo check -p api
+    echo "OK - api compiles against core without test-utils"
 
     n=$((n + 1)); echo "[$n/$total] cargo fmt check..."
     cargo fmt --all -- --check

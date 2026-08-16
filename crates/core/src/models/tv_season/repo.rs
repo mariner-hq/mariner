@@ -23,7 +23,7 @@ pub async fn find_by_id(
 
 /// Find all seasons belonging to a show, ordered by season_number.
 pub async fn find_by_show_id(
-    pool: &SqlitePool,
+    executor: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
     show_id: ShowId,
 ) -> Result<Vec<TvSeason>, ModelError> {
     sqlx::query_as::<_, TvSeason>(
@@ -32,7 +32,7 @@ pub async fn find_by_show_id(
              FROM tv_seasons WHERE show_id = ?1 ORDER BY season_number",
     )
     .bind(show_id)
-    .fetch_all(pool)
+    .fetch_all(executor)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
@@ -59,6 +59,8 @@ pub async fn find_by_show_id_and_season_number(
 ///
 /// Returns `DatabaseError` if a foreign key constraint is triggered
 /// (e.g. the season still has linked media_items — `ON DELETE RESTRICT`).
+// Used by this crate's tests only.
+#[cfg_attr(not(test), allow(dead_code))]
 pub async fn delete(write_actor: &WriteActorHandle, id: SeasonId) -> Result<(), ModelError> {
     write_actor
         .delete(

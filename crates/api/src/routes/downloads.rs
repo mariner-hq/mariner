@@ -219,7 +219,6 @@ async fn list_downloads(
 )]
 async fn list_admin_downloads(
     State(service): State<DownloadService>,
-    State(pool): State<sqlx::SqlitePool>,
     auth: AuthUser,
 ) -> Result<Json<Vec<AdminDownloadResponse>>, ApiError> {
     require_admin(&auth)?;
@@ -237,7 +236,7 @@ async fn list_admin_downloads(
     .await
     .map_err(|e| ApiError::Internal(format!("stat task failed: {e}")))?;
 
-    let titles = title_for_downloads(&pool, &downloads).await?;
+    let titles = title_for_downloads(&service, &downloads).await?;
     let dtos = downloads
         .iter()
         .zip(exists.iter())
@@ -280,18 +279,14 @@ async fn delete_admin_download(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Effective titles for the listed downloads' items — one batched lookup.
+/// Effective titles for the listed downloads' items — one batched lookup
+/// through the service (handlers never touch repositories directly).
 async fn title_for_downloads(
-    pool: &sqlx::SqlitePool,
+    service: &DownloadService,
     downloads: &[mariner_core::models::download::DownloadWithUser],
 ) -> Result<std::collections::HashMap<mariner_core::domain::DownloadId, String>, ApiError> {
     let item_ids: Vec<ItemId> = downloads.iter().map(|d| d.media_item_id.clone()).collect();
-    let metadata =
-        mariner_core::models::media_metadata::find_by_media_item_ids(pool, &item_ids).await?;
-    let by_item: std::collections::HashMap<_, _> = metadata
-        .into_iter()
-        .map(|m| (m.media_item_id, m.title))
-        .collect();
+    let by_item = service.titles_for_item_ids(&item_ids).await?;
     Ok(downloads
         .iter()
         .map(|d| {

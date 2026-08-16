@@ -12,7 +12,6 @@ use axum::http::{header, StatusCode};
 use axum::response::Response;
 use axum::routing::get;
 use axum::{Json, Router};
-use mariner_core::models::library;
 use mariner_core::parental::ContentRestriction;
 use mariner_core::services::{TrickplayService, TrickplayWorkerPool};
 use mariner_core::ItemId;
@@ -176,14 +175,14 @@ async fn get_trickplay_sprite(
     )
 )]
 async fn get_trickplay_status(
+    State(state): State<crate::AppState>,
     State(pool): State<Option<TrickplayWorkerPool>>,
-    State(db): State<sqlx::SqlitePool>,
     auth: AuthUser,
     Path(id): Path<String>,
 ) -> Result<Json<TrickplayStatusResponse>, ApiError> {
     let _ = auth;
     let library_id = mariner_core::domain::LibraryId::parse_str(&id)?;
-    library::find_by_id(&db, library_id).await?;
+    state.library_service.find_by_id(library_id).await?;
     let pool = pool.ok_or_else(|| {
         ApiError::ServiceUnavailable(
             "trickplay thumbnail generation is not configured on this server".into(),

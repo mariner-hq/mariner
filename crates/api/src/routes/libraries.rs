@@ -239,7 +239,7 @@ pub async fn get_movie_library_items(
     Query(params): Query<LibraryItemsParams>,
 ) -> Result<Json<PaginatedItemsResponse>, ApiError> {
     let lib_id = LibraryId::parse_str(&library_id)?;
-    let library = mariner_core::models::library::find_by_id(&state.pool, lib_id).await?;
+    let library = state.library_service.find_by_id(lib_id).await?;
     if library.r#type != LibraryType::Movie {
         return Err(ApiError::UnprocessableEntity(
             "library is not a movie library".into(),
@@ -281,7 +281,7 @@ pub async fn get_tv_library_shows(
     use mariner_core::models::media_item::LibraryItemSort;
 
     let lib_id = LibraryId::parse_str(&library_id)?;
-    let library = mariner_core::models::library::find_by_id(&state.pool, lib_id.clone()).await?;
+    let library = state.library_service.find_by_id(lib_id.clone()).await?;
     if library.r#type != LibraryType::Tv {
         return Err(ApiError::UnprocessableEntity(
             "library is not a TV library".into(),

@@ -573,8 +573,10 @@ impl WriteActor {
                     Vec::with_capacity(batch_ref.len());
 
                 for (i, cmd) in batch_ref.iter().enumerate() {
-                    let sp = format!("sp_{i}");
-                    sqlx::QueryBuilder::<sqlx::Sqlite>::new(format!("SAVEPOINT {sp}"))
+                    // Savepoint names embed the command index — built directly
+                    // into the SQL (one allocation each) instead of allocating
+                    // an intermediate name string per command.
+                    sqlx::QueryBuilder::<sqlx::Sqlite>::new(format!("SAVEPOINT sp_{i}"))
                         .build()
                         .execute(&mut self.conn)
                         .await
@@ -588,7 +590,7 @@ impl WriteActor {
 
                     match r {
                         Ok(Ok(outcome)) => {
-                            sqlx::QueryBuilder::<sqlx::Sqlite>::new(format!("RELEASE {sp}"))
+                            sqlx::QueryBuilder::<sqlx::Sqlite>::new(format!("RELEASE sp_{i}"))
                                 .build()
                                 .execute(&mut self.conn)
                                 .await
@@ -596,7 +598,7 @@ impl WriteActor {
                             outcomes.push(Ok(outcome));
                         }
                         Ok(Err(e)) => {
-                            sqlx::QueryBuilder::<sqlx::Sqlite>::new(format!("ROLLBACK TO {sp}"))
+                            sqlx::QueryBuilder::<sqlx::Sqlite>::new(format!("ROLLBACK TO sp_{i}"))
                                 .build()
                                 .execute(&mut self.conn)
                                 .await
@@ -604,7 +606,7 @@ impl WriteActor {
                             outcomes.push(Err(e));
                         }
                         Err(_panic) => {
-                            sqlx::QueryBuilder::<sqlx::Sqlite>::new(format!("ROLLBACK TO {sp}"))
+                            sqlx::QueryBuilder::<sqlx::Sqlite>::new(format!("ROLLBACK TO sp_{i}"))
                                 .build()
                                 .execute(&mut self.conn)
                                 .await
@@ -888,14 +890,18 @@ impl WriteActor {
         .execute(&mut self.conn)
         .await?;
 
+        // One batched season lookup — the per-season find in the loop below
+        // would be N round trips per show (shows are small, but the actor
+        // is the single writer; every query there is serialized).
+        let by_number: std::collections::HashMap<i64, TvSeason> =
+            tv_season::find_by_show_id(&mut self.conn, show_id.clone())
+                .await?
+                .into_iter()
+                .map(|s| (s.season_number, s))
+                .collect();
+
         for s in &metadata.seasons {
-            if let Some(season) = tv_season::find_by_show_id_and_season_number(
-                &mut self.conn,
-                show_id.clone(),
-                s.season_number,
-            )
-            .await?
-            {
+            if let Some(season) = by_number.get(&s.season_number) {
                 let now = crate::util::now_secs().map_err(|e| {
                     WriteError::Repository(ModelError::DatabaseError(e.to_string()))
                 })?;
@@ -1821,8 +1827,11 @@ impl WriteActor {
             .map_err(|e| WriteError::Repository(ModelError::DatabaseError(e.to_string())))?;
 
         // Normalize + dedupe person names, remembering the first member's
-        // provider_id + headshot_url for any newly-inserted person.
+        // provider_id + headshot_url for any newly-inserted person. The
+        // normalized names are kept in original member order so the credit
+        // pass below never re-normalizes.
         let mut names: Vec<String> = Vec::new();
+        let mut normalized: Vec<String> = Vec::with_capacity(cast.len());
         let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
         let mut first_by_name: std::collections::HashMap<String, (Option<String>, Option<String>)> =
             std::collections::HashMap::new();
@@ -1833,8 +1842,9 @@ impl WriteActor {
                     name.clone(),
                     (member.provider_id.clone(), member.image_url.clone()),
                 );
-                names.push(name);
+                names.push(name.clone());
             }
+            normalized.push(name);
         }
 
         let existing = person::find_by_names(&mut self.conn, &names).await?;
@@ -1877,9 +1887,8 @@ impl WriteActor {
         // Resolve person ids in original member order (preserving billing).
         let mut credits: Vec<(PersonId, Option<String>, Option<i64>)> =
             Vec::with_capacity(cast.len());
-        for member in cast {
-            let name = crate::services::enrichment::normalize_name(&member.name);
-            let person_id = id_by_name.get(&name).cloned().ok_or_else(|| {
+        for (member, name) in cast.iter().zip(&normalized) {
+            let person_id = id_by_name.get(name).cloned().ok_or_else(|| {
                 WriteError::InvalidCommand(format!("person id missing for {name}"))
             })?;
             credits.push((person_id, member.character.clone(), member.order));
@@ -1919,8 +1928,11 @@ impl WriteActor {
             .map_err(|e| WriteError::Repository(ModelError::DatabaseError(e.to_string())))?;
 
         // Normalize + dedupe person names, remembering the first member's
-        // provider_id + headshot_url for any newly-inserted person.
+        // provider_id + headshot_url for any newly-inserted person. The
+        // normalized names are kept in original member order so the credit
+        // pass below never re-normalizes.
         let mut names: Vec<String> = Vec::new();
+        let mut normalized: Vec<String> = Vec::with_capacity(crew.len());
         let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
         let mut first_by_name: std::collections::HashMap<String, (Option<String>, Option<String>)> =
             std::collections::HashMap::new();
@@ -1931,8 +1943,9 @@ impl WriteActor {
                     name.clone(),
                     (member.provider_id.clone(), member.image_url.clone()),
                 );
-                names.push(name);
+                names.push(name.clone());
             }
+            normalized.push(name);
         }
 
         let existing = person::find_by_names(&mut self.conn, &names).await?;
@@ -1974,9 +1987,8 @@ impl WriteActor {
 
         // Resolve person ids in original member order.
         let mut credits: Vec<(PersonId, String)> = Vec::with_capacity(crew.len());
-        for member in crew {
-            let name = crate::services::enrichment::normalize_name(&member.name);
-            let person_id = id_by_name.get(&name).cloned().ok_or_else(|| {
+        for (member, name) in crew.iter().zip(&normalized) {
+            let person_id = id_by_name.get(name).cloned().ok_or_else(|| {
                 WriteError::InvalidCommand(format!("person id missing for {name}"))
             })?;
             credits.push((person_id, member.job.clone()));

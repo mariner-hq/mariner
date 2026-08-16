@@ -1366,6 +1366,12 @@ pub struct ActivityFeedResponse {
     pub total: i64,
 }
 
+impl ActivityFeedResponse {
+    pub fn from_parts(items: Vec<ActivityFeedEntryDto>, total: i64) -> Self {
+        ActivityFeedResponse { items, total }
+    }
+}
+
 /// One webhook config as exposed over the API.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct WebhookConfigResponse {
@@ -1466,6 +1472,9 @@ pub struct SystemInfoResponse {
 }
 
 impl SystemInfoResponse {
+    // DTO-assembly convenience: all eight values come from one `SystemService`
+    // snapshot at the single call site; a context struct would add a type
+    // for one caller (deliberate ADR-020 exception for DTO constructors).
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         version: String,
@@ -1820,6 +1829,32 @@ pub struct MetadataHealthItemResponse {
     pub title: String,
 }
 
+impl MetadataHealthItemResponse {
+    /// Media item missing metadata — the file path is the display label.
+    pub fn from_missing_item(i: &mariner_core::models::media_item::HealthItem) -> Self {
+        MetadataHealthItemResponse {
+            id: i.id.to_string(),
+            title: i.path.clone(),
+        }
+    }
+
+    /// Season missing metadata — "Show — Season N" label.
+    pub fn from_missing_season(s: &mariner_core::models::tv_season::SeasonHealthItem) -> Self {
+        MetadataHealthItemResponse {
+            id: s.id.to_string(),
+            title: format!("{} — Season {}", s.show_title, s.season_number),
+        }
+    }
+
+    /// Show missing metadata — the show title.
+    pub fn from_missing_show(s: &mariner_core::models::tv_show::ShowHealthItem) -> Self {
+        MetadataHealthItemResponse {
+            id: s.id.to_string(),
+            title: s.title.clone(),
+        }
+    }
+}
+
 /// A missing-metadata subgroup (media items / seasons / shows).
 #[derive(Debug, Serialize, ToSchema)]
 pub struct MetadataHealthGroupResponse {
@@ -2042,6 +2077,9 @@ impl UserStatsResponse {
 #[derive(Debug, Serialize, ToSchema)]
 pub struct WebhookTestResponse {
     pub delivered: bool,
+    /// Why delivery failed (upstream HTTP status or transport error) —
+    /// surfaced to the admin so the Test button diagnoses. `null` on success.
+    pub reason: Option<String>,
 }
 
 // ── Scan schedules ──────────────────────────────────────────────────────────

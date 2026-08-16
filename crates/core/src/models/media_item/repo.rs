@@ -1,7 +1,7 @@
 use super::model::{
-    FindByAlbumIdPaginated, FindByArtistIdPaginated, FindByGenrePaginated, FindByPersonPaginated,
-    FindBySeasonIdPaginated, FindByShowIdPaginated, FindPaginated, MediaItem, MediaItemWithLibrary,
-    NewMediaItem, NextEpisodeParams, ScanPreload, SearchByTitle, UpdateMediaItem, UpdateSizeMtime,
+    FindByAlbumIdPaginated, FindByArtistIdPaginated, FindBySeasonIdPaginated,
+    FindByShowIdPaginated, FindPaginated, MediaItem, MediaItemWithLibrary, NewMediaItem,
+    NextEpisodeParams, ScanPreload, SearchByTitle, UpdateMediaItem, UpdateSizeMtime,
 };
 use crate::domain::{AlbumId, ArtistId, GenreId, ItemId, LibraryId, PersonId, SeasonId, ShowId};
 use crate::models::error::ModelError;
@@ -14,6 +14,8 @@ use sqlx::{QueryBuilder, Sqlite, SqlitePool};
 use tokio::sync::oneshot;
 
 /// Insert a new media item and return the full row with its generated id.
+// Used by the api crate's tests via the test-utils feature.
+#[cfg_attr(not(feature = "test-utils"), allow(dead_code))]
 pub async fn insert(
     write_actor: &WriteActorHandle,
     new: &NewMediaItem,
@@ -98,6 +100,8 @@ pub async fn find_library_id(pool: &SqlitePool, id: ItemId) -> Result<LibraryId,
 }
 
 /// Find a media item by its path and library id (used after insert to retrieve the row).
+// Used by this crate's tests only.
+#[cfg_attr(not(test), allow(dead_code))]
 pub async fn find_by_path_and_library(
     pool: &SqlitePool,
     path: &str,
@@ -147,6 +151,8 @@ pub async fn find_scan_preload_by_library_id(
 ///
 /// **Warning:** Loads every row without limit — prefer
 /// [`find_by_library_id_paginated`] for production callers.
+// Used by the api crate's tests via the test-utils feature.
+#[cfg_attr(not(feature = "test-utils"), allow(dead_code))]
 pub async fn find_by_library_id(
     pool: &SqlitePool,
     library_id: LibraryId,
@@ -203,80 +209,6 @@ pub async fn find_by_library_id_paginated(
         }
     }
     builder.push("LIMIT ");
-    builder.push_bind(params.limit);
-    builder.push(" OFFSET ");
-    builder.push_bind(params.offset);
-
-    builder
-        .build_query_as::<MediaItem>()
-        .fetch_all(pool)
-        .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))
-}
-
-/// Find media items tagged with a given genre, with offset/limit pagination.
-///
-/// Joins `media_items` with `media_item_genres` and returns full `MediaItem`
-/// structs ordered by path. This avoids an N+1 ID→item fetch when building
-/// API responses. `restriction` optionally filters by content rating.
-pub async fn find_by_genre_id_paginated(
-    pool: &SqlitePool,
-    params: &FindByGenrePaginated,
-    restriction: Option<&ContentRestriction>,
-) -> Result<Vec<MediaItem>, ModelError> {
-    let mut builder = QueryBuilder::<Sqlite>::new(
-        "SELECT mi.id, mi.library_id, mi.path, mi.size, mi.mtime, \
-                    mi.missing_since, mi.season_id, mi.episode_number, \
-                    mi.album_id, mi.track_number, mi.created_at, mi.updated_at \
-             FROM media_items mi \
-             JOIN media_item_genres mig ON mig.media_item_id = mi.id",
-    );
-    push_content_rating_join(&mut builder, restriction, "mi.id");
-    builder.push(" WHERE mig.genre_id = ");
-    builder.push_bind(params.genre_id.clone());
-    push_content_rating_filter(&mut builder, restriction);
-    builder.push(" ORDER BY mi.path LIMIT ");
-    builder.push_bind(params.limit);
-    builder.push(" OFFSET ");
-    builder.push_bind(params.offset);
-
-    builder
-        .build_query_as::<MediaItem>()
-        .fetch_all(pool)
-        .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))
-}
-
-/// Find distinct media items a person is credited in (cast or crew), paginated.
-///
-/// Uses UNION to collect media_item_ids from both cast and crew tables,
-/// then joins to media_items to return full rows ordered by path.
-/// `restriction` optionally filters by content rating.
-pub async fn find_by_person_id_paginated(
-    pool: &SqlitePool,
-    params: &FindByPersonPaginated,
-    restriction: Option<&ContentRestriction>,
-) -> Result<Vec<MediaItem>, ModelError> {
-    let mut builder = QueryBuilder::<Sqlite>::new(
-        "SELECT mi.id, mi.library_id, mi.path, mi.size, mi.mtime, \
-                    mi.missing_since, mi.season_id, mi.episode_number, \
-                    mi.album_id, mi.track_number, mi.created_at, mi.updated_at \
-             FROM media_items mi",
-    );
-    push_content_rating_join(&mut builder, restriction, "mi.id");
-    builder.push(
-        " WHERE mi.id IN ( \
-                 SELECT media_item_id FROM media_item_cast WHERE person_id = ",
-    );
-    builder.push_bind(params.person_id.clone());
-    builder.push(
-        " UNION \
-                 SELECT media_item_id FROM media_item_crew WHERE person_id = ",
-    );
-    builder.push_bind(params.person_id.clone());
-    builder.push(" )");
-    push_content_rating_filter(&mut builder, restriction);
-    builder.push(" ORDER BY mi.path LIMIT ");
     builder.push_bind(params.limit);
     builder.push(" OFFSET ");
     builder.push_bind(params.offset);
@@ -414,6 +346,8 @@ pub async fn size_by_library(
 /// Items-only legacy path: production search runs the union in
 /// [`search_matches`] (items + shows); this fn is kept as the items-branch
 /// spec mirror, covered by its unit tests only.
+// Used by this crate's tests only.
+#[cfg_attr(not(test), allow(dead_code))]
 pub async fn search_by_title(
     pool: &SqlitePool,
     params: &SearchByTitle<'_>,
@@ -959,6 +893,8 @@ pub async fn find_with_library_by_id(
 /// `missing_since`, `season_id`, `episode_number`, or any metadata-related
 /// data, so a re-encoded file's TV season link, provider match, and manual
 /// overrides survive a routine mtime change.
+// Used by this crate's tests only.
+#[cfg_attr(not(test), allow(dead_code))]
 pub async fn update_size_mtime(
     pool: &SqlitePool,
     write_actor: &WriteActorHandle,
@@ -994,6 +930,8 @@ pub async fn update_size_mtime(
 
 /// Set `missing_since` on a media item. Called by the scanner when a
 /// previously-known file is no longer found on disk.
+// Used by the api crate's tests via the test-utils feature.
+#[cfg_attr(not(feature = "test-utils"), allow(dead_code))]
 pub async fn mark_missing(
     pool: &SqlitePool,
     write_actor: &WriteActorHandle,
@@ -1024,6 +962,8 @@ pub async fn mark_missing(
 
 /// Update the size and mtime of a media item.
 /// Returns the updated row on success, or `MediaItemNotFound` if no row matches.
+// Used by this crate's tests only.
+#[cfg_attr(not(test), allow(dead_code))]
 pub async fn update(
     pool: &SqlitePool,
     write_actor: &WriteActorHandle,
@@ -1059,6 +999,8 @@ pub async fn update(
 
 /// Delete a media item by its id.
 /// Returns `Ok(())` whether or not a matching row existed.
+// Used by this crate's tests only.
+#[cfg_attr(not(test), allow(dead_code))]
 pub async fn delete(write_actor: &WriteActorHandle, id: ItemId) -> Result<(), ModelError> {
     write_actor
         .delete(
@@ -1100,31 +1042,11 @@ pub async fn find_duplicate_groups(
     max_groups: i64,
     max_items_per_group: i64,
 ) -> Result<Vec<(DuplicateGroup, Vec<DuplicateItem>)>, ModelError> {
-    let groups: Vec<DuplicateGroup> = sqlx::query_as::<_, DuplicateGroup>(
-        "SELECT mi.size AS size, ti.duration_seconds AS duration_seconds, \
-                COUNT(*) AS item_count \
-         FROM media_items mi \
-         JOIN media_technical_info ti ON ti.media_item_id = mi.id \
-         WHERE mi.missing_since IS NULL AND ti.duration_seconds IS NOT NULL \
-         GROUP BY mi.size, ti.duration_seconds \
-         HAVING COUNT(*) > 1 \
-         ORDER BY item_count DESC, size DESC \
-         LIMIT ?1",
-    )
-    .bind(max_groups)
-    .fetch_all(pool)
-    .await
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
-
-    if groups.is_empty() {
-        return Ok(Vec::new());
-    }
-
     // Every group's members in ONE query (no per-group round trips): the
     // window function caps each group at `max_items_per_group` in SQL so the
     // fetch stays bounded even when a group has hundreds of members. Group
-    // order matches the groups query (item_count DESC, size DESC); members
-    // are ordered by library then path inside each group.
+    // order is item_count DESC, size DESC; members are ordered by library
+    // then path inside each group.
     #[derive(Debug, sqlx::FromRow)]
     struct RankedDuplicateItem {
         id: ItemId,
@@ -1170,10 +1092,14 @@ pub async fn find_duplicate_groups(
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
 
+    if rows.is_empty() {
+        return Ok(Vec::new());
+    }
+
     // Re-group the flat rows by (size, duration) — the ORDER BY keeps each
     // group contiguous. `item_count` on the first row of each group is the
-    // group's true size (from the group query), not the capped fetch.
-    let mut result: Vec<(DuplicateGroup, Vec<DuplicateItem>)> = Vec::with_capacity(groups.len());
+    // group's true size (from the dups CTE), not the capped fetch.
+    let mut result: Vec<(DuplicateGroup, Vec<DuplicateItem>)> = Vec::new();
     let mut current_key: Option<(i64, f64)> = None;
     let mut current_count = 0i64;
     let mut current_items: Vec<DuplicateItem> = Vec::new();
@@ -1310,6 +1236,8 @@ pub async fn find_missing_metadata(
 /// Loads every row for the given season without pagination — fine for repository
 /// callers but a production TV-browsing endpoint should use a paginated variant
 /// (to be added when TV endpoints are built).
+// Used by this crate's tests only.
+#[cfg_attr(not(test), allow(dead_code))]
 pub async fn find_by_season_id(
     pool: &SqlitePool,
     season_id: SeasonId,
@@ -1336,6 +1264,8 @@ pub async fn find_by_season_id(
 /// Loads every episode for every season without pagination — fine for repository
 /// callers but a production TV-browsing endpoint should use a paginated variant
 /// (to be added when TV endpoints are built).
+// Used by this crate's tests only.
+#[cfg_attr(not(test), allow(dead_code))]
 pub async fn find_by_show_id(
     pool: &SqlitePool,
     show_id: ShowId,

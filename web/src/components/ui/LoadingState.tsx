@@ -15,7 +15,7 @@ export function LoadingState({ label, className, size = 160 }: LoadingStateProps
   return (
     <div
       role="status"
-      className={cn("flex min-h-[calc(100vh-12rem)] flex-col items-center justify-center gap-4 text-center", className)}
+      className={cn("flex min-h-viewport-remaining flex-col items-center justify-center gap-4 text-center", className)}
     >
       <MarinerSpinner size={size} aria-hidden="true" />
       {label && <p className="text-body-md text-on-surface-variant">{label}</p>}

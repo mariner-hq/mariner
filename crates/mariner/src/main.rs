@@ -502,12 +502,26 @@ async fn main() {
 
     let router = create_router(state, vec![]);
 
-    let addr: SocketAddr = format!("{}:{}", config.server.bind_address, config.server.port)
-        .parse()
-        .unwrap();
+    let addr: SocketAddr =
+        match format!("{}:{}", config.server.bind_address, config.server.port).parse() {
+            Ok(addr) => addr,
+            Err(e) => {
+                tracing::error!("invalid bind address: {e}");
+                std::process::exit(1);
+            }
+        };
     tracing::info!("listening on {}", addr);
-    let listener = tokio::net::TcpListener::bind(addr).await.unwrap();
-    axum::serve(listener, router).await.unwrap();
+    let listener = match tokio::net::TcpListener::bind(addr).await {
+        Ok(listener) => listener,
+        Err(e) => {
+            tracing::error!("failed to bind {addr}: {e}");
+            std::process::exit(1);
+        }
+    };
+    if let Err(e) = axum::serve(listener, router).await {
+        tracing::error!("server error: {e}");
+        std::process::exit(1);
+    }
 }
 
 fn init_tracing(

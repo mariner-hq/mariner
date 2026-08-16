@@ -58,4 +58,55 @@ describe("use-trickplay-status hook", () => {
 
     expect(result.current.data).toBeUndefined();
   });
+
+  it("does not poll while the library is idle (interval gate returns false)", async () => {
+    vi.useFakeTimers();
+    try {
+      statusMock.mockResolvedValue(apiOk({ ...STATUS, queue_depth: 0 }));
+
+      const { result } = renderHookWithProvider(() => useTrickplayStatus("lib-1", false));
+      await vi.waitFor(() => expect(result.current.isSuccess).toBe(true));
+      expect(statusMock).toHaveBeenCalledTimes(1);
+
+      // No run active and the queue is drained — the gate returns false, so
+      // the 10s interval never fires.
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(statusMock).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("polls while the run is active and stops once it drains", async () => {
+    vi.useFakeTimers();
+    try {
+      statusMock.mockResolvedValue(apiOk({ ...STATUS, queue_depth: 2 }));
+
+      const { result, rerender } = renderHookWithProvider(
+        (props: { active: boolean }) => useTrickplayStatus("lib-1", props.active),
+        { active: true },
+      );
+      await vi.waitFor(() => expect(result.current.isSuccess).toBe(true));
+      expect(statusMock).toHaveBeenCalledTimes(1);
+
+      // Active run → the interval keeps polling.
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(statusMock).toHaveBeenCalledTimes(2);
+
+      // Run ends (probe/enrichment done) but the queue is still draining →
+      // queue_depth keeps the poll alive until the pool empties.
+      rerender({ active: false });
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(statusMock).toHaveBeenCalledTimes(3);
+
+      // Queue drained → the gate returns false → polling stops.
+      statusMock.mockResolvedValue(apiOk({ ...STATUS, queue_depth: 0 }));
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(statusMock).toHaveBeenCalledTimes(4);
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(statusMock).toHaveBeenCalledTimes(4);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

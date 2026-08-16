@@ -35,11 +35,25 @@ pub(crate) fn matching_extensions(library_type: LibraryType) -> &'static [&'stat
 }
 
 /// Check whether `path` has one of the given extensions (case-insensitive).
+/// No allocation — `eq_ignore_ascii_case` compares in place.
 fn has_matching_extension(path: &Path, extensions: &[&str]) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
-        .map(|e| extensions.contains(&e.to_lowercase().as_str()))
-        .unwrap_or(false)
+        .is_some_and(|e| extensions.iter().any(|ext| e.eq_ignore_ascii_case(ext)))
+}
+
+/// Whether a file name is hidden (starts with '.'). Allocation-free on Unix
+/// (byte probe); the lossy-string fallback preserves the old behavior on
+/// other platforms for non-UTF-8 names.
+#[cfg(unix)]
+fn is_hidden(file_name: &std::ffi::OsStr) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    file_name.as_bytes().first() == Some(&b'.')
+}
+
+#[cfg(not(unix))]
+fn is_hidden(file_name: &std::ffi::OsStr) -> bool {
+    file_name.to_string_lossy().starts_with('.')
 }
 
 fn record_issue(report: &mut ScanReport, path: &Path, message: String) {
@@ -176,7 +190,7 @@ async fn handle_entry(params: &mut HandleEntryParams<'_>) {
     let file_name = params.entry.file_name();
 
     // Skip hidden files/directories (names starting with '.').
-    if file_name.to_string_lossy().starts_with('.') {
+    if is_hidden(&file_name) {
         return;
     }
 

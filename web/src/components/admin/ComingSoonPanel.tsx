@@ -37,7 +37,7 @@ export function ComingSoonPanel({ className }: { className?: string }) {
         title={strings.roadmap.title}
         description={strings.roadmap.body}
       >
-        <div className="max-h-[60vh] overflow-y-auto pr-1">
+        <div className="max-h-dialog overflow-y-auto pr-1">
           <RoadmapList />
         </div>
       </Dialog>

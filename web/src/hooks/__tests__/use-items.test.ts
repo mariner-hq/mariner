@@ -240,7 +240,8 @@ describe("useShow / useSeasonItems / useTechnicalInfo / useRelatedItems (TV + pr
 
     await vi.waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(result.current.related.map((entry) => entry.id)).toEqual(["show-2"]);
-    expect(showsListMock).toHaveBeenCalledWith({ library_id: "lib-tv" });
+    // One past the row cap so excluding the current show still fills the row.
+    expect(showsListMock).toHaveBeenCalledWith({ library_id: "lib-tv", limit: 21 });
   });
 });
 

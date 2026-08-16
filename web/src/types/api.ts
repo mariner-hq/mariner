@@ -2010,7 +2010,9 @@ export interface paths {
         /**
          * Deliver a canned `webhook.test` payload to one config. Admin only.
          * @description A single POST through the same delivery path — no retries, no bus publish.
-         *     Delivery failure is a 502 so the UI can surface it.
+         *     Always returns 200 with the delivery result; `delivered: false` carries
+         *     the failure reason so the UI can diagnose (a 5xx masking layer would hide
+         *     exactly the detail this diagnostic endpoint exists to surface).
          */
         post: operations["test_webhook"];
         delete?: never;
@@ -3251,6 +3253,11 @@ export interface components {
         /** @description Result of a webhook test delivery. */
         WebhookTestResponse: {
             delivered: boolean;
+            /**
+             * @description Why delivery failed (upstream HTTP status or transport error) —
+             *     surfaced to the admin so the Test button diagnoses. `null` on success.
+             */
+            reason?: string | null;
         };
     };
     responses: never;
@@ -7999,6 +8006,8 @@ export interface operations {
             query?: {
                 /** @description Restrict to shows in this library */
                 library_id?: string;
+                /** @description Maximum shows to return (1-100). Absent = every matching show */
+                limit?: number;
             };
             header?: never;
             path?: never;
@@ -9177,7 +9186,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Delivery result */
+            /** @description Delivery result (delivered + failure reason) */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -9215,15 +9224,6 @@ export interface operations {
             };
             /** @description Invalid id */
             422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorBody"];
-                };
-            };
-            /** @description Delivery failed */
-            502: {
                 headers: {
                     [name: string]: unknown;
                 };

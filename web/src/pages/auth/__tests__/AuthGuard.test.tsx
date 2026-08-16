@@ -85,7 +85,7 @@ function renderApp() {
 describe("AuthGuard", () => {
   it("renders the protected content for an authenticated session", async () => {
     currentUserMock.mockReturnValue(
-      authSession({ username: "alice", display_name: "Alice" }) as unknown as ReturnType<typeof useCurrentUser>,
+      authSession({ username: "alice", display_name: "Alice" }) as never,
     );
 
     listGetMock.mockResolvedValue(
@@ -112,7 +112,7 @@ describe("AuthGuard", () => {
   });
 
   it("redirects to /login when the session is missing (401)", async () => {
-    currentUserMock.mockReturnValue(noSession() as unknown as ReturnType<typeof useCurrentUser>);
+    currentUserMock.mockReturnValue(noSession() as never);
 
     const { router } = renderApp();
 

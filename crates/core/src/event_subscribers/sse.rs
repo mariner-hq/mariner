@@ -1,10 +1,14 @@
 //! SSE fan-out subscriber.
 //!
-//! Receives every published event, serializes it, and pushes the JSON string
-//! onto a `tokio::sync::broadcast` channel. The `GET /api/v1/events` endpoint
-//! (in the API crate) subscribes a per-client receiver to the same channel and
-//! streams it as server-sent events. The channel is the shared real-time
-//! bridge that later features (party mode, presence, Chromecast) build on.
+//! Receives every published event, serializes it, and pushes an
+//! `(event_name, payload_json)` pair onto a `tokio::sync::broadcast` channel.
+//! The `GET /api/v1/events` endpoint (in the API crate) subscribes a
+//! per-client receiver to the same channel and streams it as server-sent
+//! events. Carrying the name alongside the payload means the route never has
+//! to re-parse the JSON to build the SSE `event:` field — that was one full
+//! serde parse per connected client per event. The channel is the shared
+//! real-time bridge that later features (party mode, presence, Chromecast)
+//! build on.
 
 use crate::event_subscribers::serialize_event;
 use crate::events::{DomainEvent, EventSubscriber};
@@ -14,15 +18,15 @@ use async_trait::async_trait;
 /// `RecvError::Lagged` and the SSE stream ends, prompting a reconnect.
 pub const SSE_CHANNEL_CAPACITY: usize = 1024;
 
-/// Pushes serialized events onto a broadcast channel.
+/// Pushes `(event_name, payload_json)` pairs onto a broadcast channel.
 #[derive(Clone)]
 pub struct SseSubscriber {
-    tx: tokio::sync::broadcast::Sender<String>,
+    tx: tokio::sync::broadcast::Sender<(String, String)>,
 }
 
 impl SseSubscriber {
     /// Create a subscriber bound to the shared broadcast channel.
-    pub fn new(tx: tokio::sync::broadcast::Sender<String>) -> Self {
+    pub fn new(tx: tokio::sync::broadcast::Sender<(String, String)>) -> Self {
         Self { tx }
     }
 }
@@ -39,6 +43,8 @@ impl EventSubscriber for SseSubscriber {
         };
         // No receivers → send fails with a SendError; that is the normal
         // "nobody is listening" case, not an error worth logging.
-        let _ = self.tx.send(payload.to_string());
+        let _ = self
+            .tx
+            .send((event.event_name().to_owned(), payload.to_string()));
     }
 }

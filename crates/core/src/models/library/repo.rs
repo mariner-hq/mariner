@@ -102,6 +102,8 @@ pub async fn find_by_id(pool: &SqlitePool, id: LibraryId) -> Result<Library, Mod
 /// Returns `LibraryNotFound` if no library with the given name exists.
 /// Because `libraries.name` has a `UNIQUE` constraint, this is always
 /// a single-row lookup when the name does exist.
+// Used by mariner-bench via the test-utils feature.
+#[cfg_attr(not(feature = "test-utils"), allow(dead_code))]
 pub async fn find_by_name(pool: &SqlitePool, name: &str) -> Result<Library, ModelError> {
     sqlx::query_as::<_, Library>(
         "SELECT id, name, type, path, trickplay_enabled, last_scan_at, scan_status, \
@@ -257,6 +259,8 @@ pub async fn update(
 ///
 /// Written by the scan orchestrator at pipeline start/end so the status
 /// survives SSE reconnects (the SSE stream is live-only).
+// Used by this crate's tests only.
+#[cfg_attr(not(test), allow(dead_code))]
 pub async fn set_scan_status(
     write_actor: &WriteActorHandle,
     id: LibraryId,
@@ -277,6 +281,8 @@ pub async fn set_scan_status(
 }
 
 /// Record a completed scan: set `last_scan_at` and return status to `idle`.
+// Used by this crate's tests only.
+#[cfg_attr(not(test), allow(dead_code))]
 pub async fn record_scan_completed(
     write_actor: &WriteActorHandle,
     id: LibraryId,

@@ -10,6 +10,7 @@ use crate::models::scan_schedule::{self, ScanSchedule, UpsertScanSchedule};
 use crate::scanner::ScanOrchestratorService;
 use crate::write_actor::WriteActorHandle;
 use sqlx::SqlitePool;
+use std::sync::Arc;
 use thiserror::Error;
 
 /// Minimum scheduling interval — the schema CHECK mirrors this.
@@ -42,7 +43,15 @@ pub struct ScheduleService {
     write_actor: Option<WriteActorHandle>,
     scanner: ScanOrchestratorService,
     events: Option<crate::events::EventBus>,
+    /// Consecutive non-busy start failures per library. After the threshold
+    /// the window advances anyway, so a permanently-failing schedule (e.g. a
+    /// vanished library path) stops warning on every tick instead of forever.
+    consecutive_failures: Arc<std::sync::Mutex<std::collections::HashMap<LibraryId, u32>>>,
 }
+
+/// How many consecutive non-busy start failures before a schedule's window
+/// is advanced despite the failure (stops the every-tick retry/warn loop).
+const MAX_CONSECUTIVE_FAILURES: u32 = 3;
 
 impl ScheduleService {
     pub fn new(pool: SqlitePool, scanner: ScanOrchestratorService) -> Self {
@@ -51,6 +60,7 @@ impl ScheduleService {
             write_actor: None,
             scanner,
             events: None,
+            consecutive_failures: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
         }
     }
 
@@ -138,20 +148,42 @@ impl ScheduleService {
 
     /// One tick: fire every due enabled schedule. A busy library is skipped
     /// silently and its `next_run_at` stays put — the window only advances on
-    /// a successful start.
+    /// a successful start (or after `MAX_CONSECUTIVE_FAILURES` non-busy
+    /// failures, so a permanently-broken schedule can't retry forever).
     pub async fn tick(&self, now: i64) -> Result<usize, ScheduleError> {
         let due = scan_schedule::list_due(&self.pool, now).await?;
         let mut fired = 0;
         for schedule in due {
-            let started = match self.scanner.start(schedule.library_id.clone()).await {
-                Ok(()) => true,
+            match self.scanner.start(schedule.library_id.clone()).await {
+                Ok(()) => {
+                    self.note_success(&schedule.library_id);
+                    let next = match schedule.next_run_at {
+                        Some(last_window) => last_window.max(now) + schedule.interval_minutes * 60,
+                        None => now + schedule.interval_minutes * 60,
+                    };
+                    if let Err(e) =
+                        scan_schedule::mark_next_run(self.wa()?, schedule.id.clone(), now, next)
+                            .await
+                    {
+                        // A failed window advance must not abort the remaining
+                        // due schedules — log and keep going; the window stays
+                        // put so the next tick retries it.
+                        tracing::warn!(
+                            schedule_id = %schedule.id,
+                            library_id = %schedule.library_id,
+                            error = %e,
+                            "scheduled scan window advance failed"
+                        );
+                        continue;
+                    }
+                    fired += 1;
+                }
                 Err(crate::scanner::ScanOrchestratorError::Busy)
                 | Err(crate::scanner::ScanOrchestratorError::AlreadyScanning) => {
                     tracing::debug!(
                         library_id = %schedule.library_id,
                         "scheduled scan skipped — library busy"
                     );
-                    false
                 }
                 Err(e) => {
                     tracing::warn!(
@@ -159,32 +191,47 @@ impl ScheduleService {
                         error = %e,
                         "scheduled scan start failed"
                     );
-                    false
+                    // Repeated failures: advance the window after the
+                    // threshold so the schedule isn't retried (and warned on)
+                    // every tick forever. The failure itself is logged above.
+                    if self.note_failure(&schedule.library_id) >= MAX_CONSECUTIVE_FAILURES {
+                        let next = schedule.next_run_at.map_or(now, |w| w.max(now))
+                            + schedule.interval_minutes * 60;
+                        if let Err(e) =
+                            scan_schedule::mark_next_run(self.wa()?, schedule.id.clone(), now, next)
+                                .await
+                        {
+                            tracing::warn!(
+                                schedule_id = %schedule.id,
+                                library_id = %schedule.library_id,
+                                error = %e,
+                                "repeated-failure window advance failed"
+                            );
+                        }
+                    }
                 }
-            };
-            if started {
-                let next = match schedule.next_run_at {
-                    Some(last_window) => last_window.max(now) + schedule.interval_minutes * 60,
-                    None => now + schedule.interval_minutes * 60,
-                };
-                if let Err(e) =
-                    scan_schedule::mark_next_run(self.wa()?, schedule.id.clone(), now, next).await
-                {
-                    // A failed window advance must not abort the remaining due
-                    // schedules — log and keep going; the window stays put so
-                    // the next tick retries it.
-                    tracing::warn!(
-                        schedule_id = %schedule.id,
-                        library_id = %schedule.library_id,
-                        error = %e,
-                        "scheduled scan window advance failed"
-                    );
-                    continue;
-                }
-                fired += 1;
             }
         }
         Ok(fired)
+    }
+
+    /// Record a successful start — clears the failure counter.
+    fn note_success(&self, library_id: &LibraryId) {
+        self.consecutive_failures
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(library_id);
+    }
+
+    /// Record a non-busy start failure; returns the new consecutive count.
+    fn note_failure(&self, library_id: &LibraryId) -> u32 {
+        let mut failures = self
+            .consecutive_failures
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let count = failures.entry(library_id.clone()).or_insert(0);
+        *count = count.saturating_add(1);
+        *count
     }
 }
 

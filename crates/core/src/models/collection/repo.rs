@@ -128,6 +128,8 @@ pub async fn delete(write_actor: &WriteActorHandle, id: CollectionId) -> Result<
 }
 
 /// Return the number of collections owned by a given user.
+// Used by this crate's tests only.
+#[cfg_attr(not(test), allow(dead_code))]
 pub async fn count_by_owner_id(
     pool: &SqlitePool,
     owner_user_id: UserId,
@@ -192,6 +194,8 @@ pub async fn add_item(
 /// Remove a media item from a collection by its id.
 ///
 /// Idempotent — returns `Ok(())` even if the row does not exist.
+// Used by this crate's tests only.
+#[cfg_attr(not(test), allow(dead_code))]
 pub async fn remove_item(
     write_actor: &WriteActorHandle,
     collection_id: CollectionId,
@@ -203,6 +207,8 @@ pub async fn remove_item(
 }
 
 /// Remove a TV show from a collection by its id. Idempotent.
+// Used by this crate's tests only.
+#[cfg_attr(not(test), allow(dead_code))]
 pub async fn remove_show(
     write_actor: &WriteActorHandle,
     collection_id: CollectionId,
@@ -295,6 +301,8 @@ pub async fn update_item_position(
 }
 
 /// Find all memberships in a collection, ordered by position.
+// Used by this crate's tests only.
+#[cfg_attr(not(test), allow(dead_code))]
 pub async fn find_items_by_collection_id(
     pool: &SqlitePool,
     collection_id: CollectionId,

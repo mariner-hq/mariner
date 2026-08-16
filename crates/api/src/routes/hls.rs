@@ -178,7 +178,10 @@ async fn serve_hls_file(
             let content_type = mime_for_path(&file_path);
             let file_size = metadata.len();
 
-            let body = Body::from_stream(ReaderStream::new(file));
+            // 64 KiB chunks — the same buffer size serve.rs uses for
+            // direct-play. The tokio-util default (8 KiB) means a 2-4 MB
+            // segment costs 250-500 read syscalls.
+            let body = Body::from_stream(ReaderStream::with_capacity(file, 64 * 1024));
 
             let mut response = Response::builder()
                 .status(StatusCode::OK)
@@ -235,7 +238,13 @@ fn normalize_hls_path(session_dir: &std::path::Path, file_path: &str) -> Result<
     // Strip leading '/' if present (axum's wildcard captures it).
     let relative = file_path.strip_prefix('/').unwrap_or(file_path);
 
-    if relative.contains("..") {
+    // Reject only actual parent-dir traversal — a `..` path component — not
+    // every segment name that happens to contain the substring (e.g. a
+    // legitimate `foo..bar.ts`).
+    if std::path::Path::new(relative)
+        .components()
+        .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
         return Err(ApiError::BadRequest("invalid HLS file path".into()));
     }
 

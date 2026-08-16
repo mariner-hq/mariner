@@ -12,7 +12,6 @@ use crate::middleware::require_admin;
 use crate::middleware::AuthUser;
 use crate::routes::dto::{WebhookConfigResponse, WebhookConfigsResponse, WebhookTestResponse};
 use axum::extract::{Path, State};
-use axum::http::StatusCode;
 use axum::{Json, Router};
 use mariner_core::domain::WebhookConfigId;
 use mariner_core::services::WebhookService;
@@ -123,7 +122,9 @@ async fn delete_webhook(
 /// Deliver a canned `webhook.test` payload to one config. Admin only.
 ///
 /// A single POST through the same delivery path — no retries, no bus publish.
-/// Delivery failure is a 502 so the UI can surface it.
+/// Always returns 200 with the delivery result; `delivered: false` carries
+/// the failure reason so the UI can diagnose (a 5xx masking layer would hide
+/// exactly the detail this diagnostic endpoint exists to surface).
 #[utoipa::path(
     post,
     path = "/api/v1/webhooks/{id}/test",
@@ -132,10 +133,9 @@ async fn delete_webhook(
         ("id" = String, Path, description = "Webhook config ID"),
     ),
     responses(
-        (status = 200, description = "Delivery result", body = WebhookTestResponse),
+        (status = 200, description = "Delivery result (delivered + failure reason)", body = WebhookTestResponse),
         (status = 404, description = "Webhook config not found", body = ErrorBody),
         (status = 422, description = "Invalid id", body = ErrorBody),
-        (status = 502, description = "Delivery failed", body = ErrorBody),
         (status = 401, description = "Unauthorized", body = ErrorBody),
         (status = 403, description = "Forbidden — admin role required", body = ErrorBody),
     )
@@ -144,19 +144,13 @@ async fn test_webhook(
     State(service): State<WebhookService>,
     auth: AuthUser,
     Path(id): Path<String>,
-) -> Result<(StatusCode, Json<WebhookTestResponse>), ApiError> {
+) -> Result<Json<WebhookTestResponse>, ApiError> {
     require_admin(&auth)?;
-    let delivered = service.send_test(WebhookConfigId::parse_str(&id)?).await?;
-    if delivered {
-        Ok((
-            StatusCode::OK,
-            Json(WebhookTestResponse { delivered: true }),
-        ))
-    } else {
-        Err(ApiError::BadGateway(
-            "webhook test delivery failed".to_owned(),
-        ))
-    }
+    let result = service.send_test(WebhookConfigId::parse_str(&id)?).await?;
+    Ok(Json(WebhookTestResponse {
+        delivered: result.delivered,
+        reason: result.reason,
+    }))
 }
 
 #[cfg(test)]
@@ -218,7 +212,7 @@ mod webhook_test_tests {
     }
 
     #[tokio::test]
-    async fn webhook_test_reports_502_on_delivery_failure() {
+    async fn webhook_test_reports_failure_reason_on_delivery_failure() {
         let server = MockServer::start().await;
         Mock::given(method("POST"))
             .respond_with(ResponseTemplate::new(500))
@@ -257,7 +251,14 @@ mod webhook_test_tests {
             )
             .await
             .unwrap();
-        assert_eq!(res.status(), StatusCode::BAD_GATEWAY);
+        assert_eq!(res.status(), StatusCode::OK);
+        let body: serde_json::Value =
+            serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+        assert_eq!(body["delivered"], false);
+        assert_eq!(
+            body["reason"], "http 500",
+            "the failure reason must reach the admin UI"
+        );
     }
 }
 

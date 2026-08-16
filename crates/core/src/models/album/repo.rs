@@ -85,6 +85,8 @@ pub async fn find_by_artist_id_and_title(
 ///
 /// Returns `DatabaseError` if a foreign key constraint is triggered
 /// (e.g. the album still has linked media_items — `ON DELETE RESTRICT`).
+// Used by this crate's tests only.
+#[cfg_attr(not(test), allow(dead_code))]
 pub async fn delete(write_actor: &WriteActorHandle, id: AlbumId) -> Result<(), ModelError> {
     write_actor
         .delete(

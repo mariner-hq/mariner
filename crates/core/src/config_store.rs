@@ -121,7 +121,14 @@ impl ConfigStore {
             AppSetting {
                 key: def.key.to_owned(),
                 value: value.to_string(),
-                updated_at: crate::util::now_secs().unwrap_or(0),
+                // Propagate a clock failure rather than writing a silent
+                // epoch-0 "last updated 1970" row (the settings service
+                // propagates the same error before this point).
+                updated_at: crate::util::now_secs().map_err(|e| {
+                    ConfigError::InvalidConfig(format!(
+                        "system clock unavailable while applying setting: {e}"
+                    ))
+                })?,
             },
         );
         if let Some(hook) = read_lock(&self.on_apply).clone() {

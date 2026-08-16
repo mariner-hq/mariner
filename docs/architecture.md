@@ -1,6 +1,6 @@
 # Mariner -- Architecture
 
-Last updated: 2026-08-10
+Last updated: 2026-08-16
 
 ---
 
@@ -147,6 +147,10 @@ erDiagram
         INTEGER size
         INTEGER mtime
         INTEGER missing_since "NULL = present"
+        TEXT season_id FK "TV episodes only (MAR-017); NULL for movies/music"
+        INTEGER episode_number "TV episodes only (MAR-017)"
+        TEXT album_id FK "music tracks only (MAR-018); NULL otherwise"
+        INTEGER track_number "music tracks only (MAR-018)"
         INTEGER created_at
         INTEGER updated_at
     }
@@ -187,9 +191,32 @@ erDiagram
         TEXT oidc_issuer "OIDC issuer URL, nullable"
         TEXT display_name
         INTEGER is_admin
+        TEXT max_content_rating "MAR-034: admin-set rating ceiling; NULL = unrestricted"
+        TEXT pin_hash "MAR-034: Argon2id PHC hash of the PIN override; NULL = no PIN"
+        INTEGER pin_failed_attempts "MAR-034: PIN brute-force counter, default 0"
+        INTEGER pin_locked_until "MAR-034: NULL = not locked"
         INTEGER created_at
         INTEGER updated_at
     }
+
+    SESSIONS {
+        TEXT id PK "UUID v7, opaque revocation id -- never a bearer credential (20260815000005)"
+        TEXT token UK "UUID v4 bearer credential; never serialized to clients"
+        TEXT user_id FK
+        INTEGER created_at
+        INTEGER expires_at "auth middleware rejects past this"
+        INTEGER pin_override_expires_at "MAR-034: NULL = no override; set to expires_at on PIN verify"
+    }
+
+    USERS ||--o{ SESSIONS : "ON DELETE CASCADE, user_id"
+
+    USER_LIBRARIES {
+        TEXT user_id FK "composite PK (user_id, library_id)"
+        TEXT library_id FK "composite PK (user_id, library_id)"
+    }
+
+    USERS ||--o{ USER_LIBRARIES : "ON DELETE CASCADE"
+    LIBRARIES ||--o{ USER_LIBRARIES : "ON DELETE CASCADE"
 
     USER_FAVORITES {
         TEXT id PK "UUID v7"
@@ -226,6 +253,28 @@ erDiagram
     }
 
     USERS ||--o{ SMART_PLAYLISTS : "ON DELETE RESTRICT"
+
+    COLLECTIONS {
+        TEXT id PK "UUID v7"
+        TEXT name
+        TEXT owner_user_id FK "ON DELETE RESTRICT"
+        INTEGER created_at
+        INTEGER updated_at
+    }
+
+    COLLECTION_ITEMS {
+        TEXT id PK "UUID v7"
+        TEXT collection_id FK "ON DELETE CASCADE"
+        TEXT media_item_id FK "nullable -- exactly one of media_item_id/show_id (CHECK)"
+        TEXT show_id FK "nullable -- whole-show membership (20260815000001)"
+        INTEGER position "manual sort order, densely ordered"
+        INTEGER created_at
+    }
+
+    USERS ||--o{ COLLECTIONS : "ON DELETE RESTRICT, owner_user_id"
+    COLLECTIONS ||--o{ COLLECTION_ITEMS : "ON DELETE CASCADE"
+    MEDIA_ITEMS ||--o{ COLLECTION_ITEMS : "ON DELETE CASCADE, media_item_id"
+    TV_SHOWS ||--o{ COLLECTION_ITEMS : "ON DELETE CASCADE, show_id"
 
     LIBRARIES ||--o{ MEDIA_ITEMS : "ON DELETE RESTRICT"
     TV_SHOWS {
@@ -415,6 +464,38 @@ erDiagram
     LIBRARIES ||--o{ SHARE_TOKENS : "ON DELETE RESTRICT, library_id"
     MEDIA_ITEMS ||--o{ SHARE_TOKENS : "ON DELETE RESTRICT, item_id"
 
+    DOWNLOADS {
+        TEXT id PK "UUID v7"
+        TEXT user_id FK "ON DELETE CASCADE"
+        TEXT media_item_id FK "ON DELETE CASCADE"
+        TEXT device_id "client-supplied opaque string (MAR-046)"
+        TEXT file_path "cached transcoded file"
+        INTEGER file_size
+        INTEGER created_at
+        INTEGER expires_at "cache TTL"
+    }
+
+    USERS ||--o{ DOWNLOADS : "ON DELETE CASCADE"
+    MEDIA_ITEMS ||--o{ DOWNLOADS : "ON DELETE CASCADE"
+
+    ACTIVITY_FEED {
+        TEXT id PK "UUID v7"
+        TEXT event_name
+        TEXT event_data "JSON blob of the serialized event"
+        INTEGER created_at
+    }
+
+    WEBHOOK_CONFIGS {
+        TEXT id PK "UUID v7"
+        TEXT url
+        TEXT event_types "JSON array of event-name strings"
+        TEXT created_by FK "ON DELETE CASCADE"
+        INTEGER created_at
+        INTEGER enabled "default 1"
+    }
+
+    USERS ||--o{ WEBHOOK_CONFIGS : "ON DELETE CASCADE, created_by"
+
     APP_SETTINGS {
         TEXT key PK "dotted registry path, e.g. server.name"
         TEXT value "JSON-encoded typed value"
@@ -440,7 +521,6 @@ erDiagram
         INTEGER updated_at
     }
 
-    USERS ||--o{ SESSIONS : "owns"
     LIBRARIES ||--o| SCAN_SCHEDULES : "ON DELETE CASCADE"
 ```
 
@@ -961,6 +1041,19 @@ graph TD
 | `DownloadServiceError::DownloadNotFound` / `FileMissing` (admin panel -- admin downloads list/delete) | 404 | `not_found` |
 | `BackupError::RestoreFailed` (admin panel -- restore on next boot) | 500 | `internal_server_error` |
 | webhook test delivery failure (admin panel -- route-level `ApiError::BadGateway`, `POST /webhooks/{id}/test`) | 502 | `bad_gateway` |
+| `ModelError::InvalidId` | 422 | `unprocessable_entity` |
+| `ModelError::InvalidPin` (MAR-034 -- wrong or absent PIN override) | 401 | `unauthorized` |
+| `ModelError::LastAdminLocked` (admin panel -- demoting/deleting the last admin) | 409 | `conflict` |
+| `ModelError::SessionNotFound` (admin panel -- device list / revoke) | 404 | `not_found` |
+| `ModelError::InvalidModel` | 422 | `unprocessable_entity` |
+| `ModelError::BackupNotFound` (admin panel) | 404 | `not_found` |
+| `ModelError::SubtitleNotFound` | 404 | `not_found` |
+| `ModelError::InvalidSubtitleSource` | 422 | `unprocessable_entity` |
+| `SubtitleServiceError::UnsupportedFormat` (non-WebVTT-convertible format) | 422 | `unprocessable_entity` |
+| `HlsServiceError::ItemNotFound` | 404 | `not_found` |
+| `HlsServiceError::NoActiveTiers` (source resolution too low for any HLS rendition) | 422 | `unprocessable_entity` |
+| `HlsServiceError::UnsupportedEncoder` | 422 | `unprocessable_entity` |
+| `ScanOrchestratorError::Busy` (background enrichment/probe/trickplay still active) | 409 | `conflict` |
 
 **Startup dependency check (MAR-040):** before the server starts, the
 binary verifies `ffmpeg` and `ffprobe` resolve on `PATH`
@@ -1135,7 +1228,6 @@ build order.
 | Gap | Deferred to | Why |
 |-----|-------------|-----|
 | Multi-root libraries (one library spanning several paths) | MAR-101 follow-up | Libraries have a single `path`; the detect-folders probe suggests one root per library |
-| Scan scheduling (daily/weekly per library) | MAR-067 | P11.4; scans are manual or first-boot imports today (MAR-101) |
 | Library path migration / move | MAR-072 | P11.9; paths lock once a library has content (409, MAR-101) |
 | Path scrubbing for scan events | Not yet assigned | SSE walk-progress carries raw filesystem paths — no PII scrubbing yet |
 | FTS5 full-text search | MAR-015 | v1 uses `LIKE '%query%'` substring matching |

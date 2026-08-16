@@ -13,6 +13,7 @@ import {
   saveScanProgress,
   scanReducer,
   useScanProgress,
+  useScansProgress,
   useStartScan,
 } from "@/hooks/use-scan";
 import { libraryKeys } from "@/lib/query-keys";
@@ -481,6 +482,19 @@ describe("localStorage persistence (wizard + useStartScan)", () => {
     expect(loadScanProgress("bad")).toBeUndefined();
   });
 
+  it("loadScanProgress returns undefined for valid JSON with the wrong shape (ADR-057)", () => {
+    // A valid-JSON-wrong-shape payload must not flow into scan state — the
+    // runtime guard rejects it before the cast.
+    localStorage.setItem("mariner:scan:bad-shape", JSON.stringify({ phase: 42 }));
+    expect(loadScanProgress("bad-shape")).toBeUndefined();
+
+    localStorage.setItem("mariner:scan:not-object", JSON.stringify([1, 2, 3]));
+    expect(loadScanProgress("not-object")).toBeUndefined();
+
+    localStorage.setItem("mariner:scan:bad-phase", JSON.stringify({ phase: "walking" }));
+    expect(loadScanProgress("bad-phase")).toBeUndefined();
+  });
+
   it("useStartScan writes walk phase to localStorage on success", async () => {
     scanPostMock.mockResolvedValue(apiOk({ library_id: "l1" }));
 
@@ -578,5 +592,74 @@ describe("localStorage persistence (wizard + useStartScan)", () => {
         trickplayTotal: 0,
       }),
     ).toBe(false);
+  });
+});
+
+describe("useScansProgress (wizard persistence throttle)", () => {
+  beforeEach(() => {
+    FakeEventSource.instances = [];
+    vi.stubGlobal("EventSource", FakeEventSource);
+    FakeLocalStorage.reset();
+    vi.stubGlobal("localStorage", FakeLocalStorage);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  it("persists at most once per ~2s window, with the latest state on the trailing flush", () => {
+    vi.useFakeTimers();
+    const setItemSpy = vi.spyOn(FakeLocalStorage, "setItem");
+    try {
+      const { result } = renderHookWithProvider(() => useScansProgress(["lib-1"]));
+
+      act(() => {
+        FakeEventSource.instances[0].emit("scan.started", { library_id: "lib-1" });
+        FakeEventSource.instances[0].emit("scan.walk_progress", { library_id: "lib-1", files_found: 1 });
+        FakeEventSource.instances[0].emit("scan.walk_progress", { library_id: "lib-1", files_found: 2 });
+      });
+      expect(result.current["lib-1"]?.phase).toBe("walk");
+      expect(result.current["lib-1"]?.filesFound).toBe(2);
+
+      // Leading-edge write from the first event; the two follow-ups inside
+      // the window are staged, not written.
+      expect(setItemSpy).toHaveBeenCalledTimes(1);
+
+      act(() => {
+        vi.advanceTimersByTime(2_000);
+      });
+      // Trailing flush wrote the latest staged state — a refresh at this
+      // point restores filesFound 2, not the stale leading write.
+      expect(setItemSpy).toHaveBeenCalledTimes(2);
+      const stored = JSON.parse(FakeLocalStorage.getItem("mariner:scan:lib-1")!);
+      expect(stored.filesFound).toBe(2);
+    } finally {
+      setItemSpy.mockRestore();
+    }
+  });
+
+  it("flushes the latest state on unmount (refresh mid-scan)", () => {
+    const setItemSpy = vi.spyOn(FakeLocalStorage, "setItem");
+    try {
+      const { unmount } = renderHookWithProvider(() => useScansProgress(["lib-1"]));
+
+      act(() => {
+        FakeEventSource.instances[0].emit("scan.started", { library_id: "lib-1" });
+        FakeEventSource.instances[0].emit("scan.walk_progress", { library_id: "lib-1", files_found: 7 });
+      });
+      // Leading write from scan.started; the walk_progress is staged behind
+      // a trailing timer that must not fire (we unmount first).
+      expect(setItemSpy).toHaveBeenCalledTimes(1);
+      expect(JSON.parse(FakeLocalStorage.getItem("mariner:scan:lib-1")!).filesFound).toBeUndefined();
+
+      unmount();
+
+      // Unmount flush persists the staged latest state.
+      expect(setItemSpy).toHaveBeenCalledTimes(2);
+      expect(JSON.parse(FakeLocalStorage.getItem("mariner:scan:lib-1")!).filesFound).toBe(7);
+    } finally {
+      setItemSpy.mockRestore();
+    }
   });
 });

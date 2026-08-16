@@ -187,26 +187,17 @@ function RecentActivityCard({ entries }: { entries: ActivityFeedEntryDto[] }) {
 /** Admin hub — live server/stat/storage/activity dashboard. */
 export function AdminOverviewPage() {
   const info = useSystemInfo();
-  const storage = useSystemStorage();
-  const activity = useRecentActivity(5);
-  // Destructure so the interval effect depends on the stable refetch fns, not
-  // the per-render query objects (which would reset the timer on every render).
-  const { refetch: refetchStorage } = storage;
-  const { refetch: refetchActivity } = activity;
+  // Storage and activity go stale while the page sits open — refetch them
+  // every 30s via TanStack Query's visibility-aware interval: it pauses
+  // while the tab is unfocused (refetchIntervalInBackground: false) and a
+  // focus event refetches immediately. The interval stays on this page's
+  // calls: the hooks' query keys are shared with the storage/activity pages,
+  // which must not pick up a background poll of their own.
+  const storage = useSystemStorage({ refetchInterval: 30_000 });
+  const activity = useRecentActivity(5, { refetchInterval: 30_000 });
   const pending = info.isPending || storage.isPending || activity.isPending;
   const failed = info.isError || storage.isError || activity.isError;
   const ready = info.data !== undefined && storage.data !== undefined && activity.data !== undefined;
-
-  // Storage and activity go stale while the page sits open — the hooks don't
-  // poll (their query keys are shared with the storage/activity pages), so
-  // refresh the two mutable sources at page level every 30s.
-  useEffect(() => {
-    const timer = window.setInterval(() => {
-      void refetchStorage();
-      void refetchActivity();
-    }, 30_000);
-    return () => window.clearInterval(timer);
-  }, [refetchStorage, refetchActivity]);
 
   function retry() {
     void info.refetch();

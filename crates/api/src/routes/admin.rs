@@ -16,11 +16,7 @@ use axum::extract::{Path, State};
 use axum::routing::get;
 use axum::{Json, Router};
 use mariner_core::domain::ItemId;
-use mariner_core::models::media_item;
-use mariner_core::models::media_metadata;
-use mariner_core::models::{tv_season, tv_show};
 use mariner_core::services::{EnrichmentService, ServiceError};
-use sqlx::SqlitePool;
 
 /// Routes for `/api/v1/admin/*`.
 pub fn router() -> Router<crate::AppState> {
@@ -53,11 +49,11 @@ pub fn router() -> Router<crate::AppState> {
     )
 )]
 async fn get_duplicates(
-    State(pool): State<SqlitePool>,
+    State(state): State<crate::AppState>,
     auth: AuthUser,
 ) -> Result<Json<Vec<DuplicateGroupResponse>>, ApiError> {
     require_admin(&auth)?;
-    let groups = media_item::find_duplicate_groups(&pool, 100, 20).await?;
+    let groups = state.system_service.duplicate_groups(100, 20).await?;
     Ok(Json(
         groups
             .into_iter()
@@ -79,94 +75,54 @@ async fn get_duplicates(
     )
 )]
 async fn get_health(
-    State(pool): State<SqlitePool>,
+    State(state): State<crate::AppState>,
     auth: AuthUser,
 ) -> Result<Json<HealthReportResponse>, ApiError> {
     require_admin(&auth)?;
 
-    // True bucket totals — the capped row lists feed the UI but the counts
-    // must reflect every row, not just the first 50. All reads are
-    // independent, so they run concurrently (one pool round trip).
-    let (
-        missing_total,
-        needs_review_total,
-        missing_rows,
-        needs_review_rows,
-        item_meta_total,
-        season_meta_total,
-        show_meta_total,
-        item_meta_rows,
-        season_meta_rows,
-        show_meta_rows,
-        libraries,
-    ) = tokio::join!(
-        media_item::count_missing(&pool),
-        media_metadata::count_needs_review(&pool),
-        media_item::find_missing(&pool, 50),
-        media_item::find_needs_review(&pool, 50),
-        media_item::count_missing_metadata(&pool),
-        tv_season::count_missing_metadata(&pool),
-        tv_show::count_missing_metadata(&pool),
-        media_item::find_missing_metadata(&pool, 50),
-        tv_season::find_missing_metadata(&pool, 50),
-        tv_show::find_missing_metadata(&pool, 50),
-        mariner_core::models::library::find_all(&pool),
-    );
-    let missing_total = missing_total?;
-    let needs_review_total = needs_review_total?;
-    let missing_rows = missing_rows?;
-    let needs_review_rows = needs_review_rows?;
-    let item_meta_total = item_meta_total?;
-    let season_meta_total = season_meta_total?;
-    let show_meta_total = show_meta_total?;
-    let item_meta_rows = item_meta_rows?;
-    let season_meta_rows = season_meta_rows?;
-    let show_meta_rows = show_meta_rows?;
-    let libraries = libraries?;
+    let health = state.system_service.media_health().await?;
 
+    // True bucket totals — the capped row lists feed the UI but the counts
+    // must reflect every row, not just the first 50.
     let missing = HealthGroupResponse::new(
-        missing_total,
-        missing_rows
+        health.missing_total,
+        health
+            .missing_rows
             .iter()
             .map(|i| HealthItemResponse::from_item(i, "missing"))
             .collect(),
     );
     let needs_review = HealthGroupResponse::new(
-        needs_review_total,
-        needs_review_rows
+        health.needs_review_total,
+        health
+            .needs_review_rows
             .iter()
             .map(|i| HealthItemResponse::from_item(i, "needs_review"))
             .collect(),
     );
     let missing_metadata = MissingMetadataResponse {
         items: MetadataHealthGroupResponse {
-            count: item_meta_total,
-            items: item_meta_rows
+            count: health.item_meta_total,
+            items: health
+                .item_meta_rows
                 .iter()
-                .map(|i| MetadataHealthItemResponse {
-                    id: i.id.to_string(),
-                    title: i.path.clone(),
-                })
+                .map(MetadataHealthItemResponse::from_missing_item)
                 .collect(),
         },
         seasons: MetadataHealthGroupResponse {
-            count: season_meta_total,
-            items: season_meta_rows
+            count: health.season_meta_total,
+            items: health
+                .season_meta_rows
                 .iter()
-                .map(|s| MetadataHealthItemResponse {
-                    id: s.id.to_string(),
-                    title: format!("{} — Season {}", s.show_title, s.season_number),
-                })
+                .map(MetadataHealthItemResponse::from_missing_season)
                 .collect(),
         },
         shows: MetadataHealthGroupResponse {
-            count: show_meta_total,
-            items: show_meta_rows
+            count: health.show_meta_total,
+            items: health
+                .show_meta_rows
                 .iter()
-                .map(|s| MetadataHealthItemResponse {
-                    id: s.id.to_string(),
-                    title: s.title.clone(),
-                })
+                .map(MetadataHealthItemResponse::from_missing_show)
                 .collect(),
         },
     };
@@ -186,7 +142,8 @@ async fn get_health(
         missing,
         needs_review,
         missing_metadata,
-        libraries
+        health
+            .libraries
             .iter()
             .map(LibraryPipelineStatusResponse::from_library)
             .collect(),

@@ -293,6 +293,8 @@ pub async fn find_shows_needing_enrichment_since(
 ///
 /// Returns `DatabaseError` if a foreign key constraint is triggered
 /// (e.g. the show still has seasons — `ON DELETE RESTRICT`).
+// Used by the mariner crate's tests via the test-utils feature.
+#[cfg_attr(not(feature = "test-utils"), allow(dead_code))]
 pub async fn delete(write_actor: &WriteActorHandle, id: ShowId) -> Result<(), ModelError> {
     write_actor
         .delete(
