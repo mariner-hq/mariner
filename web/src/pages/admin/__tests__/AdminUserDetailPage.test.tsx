@@ -121,7 +121,8 @@ describe("AdminUserDetailPage", () => {
   });
 
   it("lists the user's libraries on the access tab and saves the grants", async () => {
-    getByIdMock.mockResolvedValue(apiOk(ALICE));
+    // Standard (non-admin) account — grants apply to standard users only.
+    getByIdMock.mockResolvedValue(apiOk({ ...ALICE, is_admin: false }));
     librariesGetMock.mockResolvedValue(apiOk(["lib-1"]));
     librariesListMock.mockResolvedValue(apiOk([makeLibrary({ id: "lib-1", name: "Movies" })]));
     librariesPutMock.mockResolvedValue(apiOk(undefined));

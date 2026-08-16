@@ -13,6 +13,20 @@ export const client = {
       get: () =>
         api.GET("/api/v1/admin/health", {}),
     },
+    metadata: {
+      apply: {
+        post: (item_id: string, body: components["schemas"]["ProviderApplyRequest"]) =>
+          api.POST("/api/v1/admin/metadata/{item_id}/apply", { params: { path: { item_id } }, body }),
+      },
+      providers: {
+        get: () =>
+          api.GET("/api/v1/admin/metadata/providers", {}),
+      },
+      search: {
+        post: (item_id: string, body: components["schemas"]["ProviderSearchRequest"]) =>
+          api.POST("/api/v1/admin/metadata/{item_id}/search", { params: { path: { item_id } }, body }),
+      },
+    },
   },
   auth: {
     login: {
@@ -204,8 +218,8 @@ export const client = {
         api.DELETE("/api/v1/libraries/{id}", { params: { path: { id } } }),
     },
     detect_folders: {
-      get: () =>
-        api.GET("/api/v1/libraries/detect-folders", {}),
+      get: (query: paths["/api/v1/libraries/detect-folders"]["get"]["parameters"]["query"]) =>
+        api.GET("/api/v1/libraries/detect-folders", { params: { query } }),
     },
     getById: {
       get: (id: string) =>
@@ -388,6 +402,10 @@ export const client = {
         api.GET("/api/v1/share-tokens", {}),
       post: (body: components["schemas"]["CreateShareTokenRequest"]) =>
         api.POST("/api/v1/share-tokens", { body }),
+    },
+    purge: {
+      delete: (token: string) =>
+        api.DELETE("/api/v1/share-tokens/{token}/purge", { params: { path: { token } } }),
     },
   },
   shows: {

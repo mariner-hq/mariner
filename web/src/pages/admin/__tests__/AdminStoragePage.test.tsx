@@ -34,7 +34,7 @@ const downloadsGetMock = mocks("downloads.admin.list.get");
 const downloadsDeleteMock = mocks("downloads.admin.deleteById.delete");
 
 const STORAGE: StorageResponse = {
-  libraries: [{ library_id: "lib-1", name: "Movies", item_count: 10, present_bytes: 1_000, missing_count: 2 }],
+  libraries: [{ library_id: "lib-1", name: "Movies", item_count: 10, present_bytes: 1_000, missing_count: 2, library_type: "movie" }],
   caches: [{ name: "downloads", path: "/var/lib/mariner/downloads", bytes: 500 }],
   data_dir: { path: "/var/lib/mariner", total_bytes: 100_000, free_bytes: 40_000, used_bytes: 60_000 },
   total_present_bytes: 1_000,

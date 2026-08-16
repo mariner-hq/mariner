@@ -1,33 +1,29 @@
-import { useEffect } from "react";
-import { Link } from "@tanstack/react-router";
+import { useEffect, useState } from "react";
 import {
   Activity,
-  Archive,
-  CopyX,
-  Download,
+  Clapperboard,
   Film,
   FolderX,
   HardDrive,
-  Import,
   Library,
   MonitorPlay,
-  ScanSearch,
   Server,
+  Sparkles,
   Star,
   Tv,
   Users,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { AdminPageLayout } from "@/components/admin/AdminPageLayout";
-import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { ErrorState } from "@/components/ui/ErrorState";
 import { PageSkeleton } from "@/components/ui/PageSkeleton";
 import { Progress } from "@/components/ui/Progress";
+import { eventLabel } from "@/lib/events";
 import { useRecentActivity } from "@/hooks/use-activity";
 import { useSystemInfo } from "@/hooks/use-system-info";
 import { useSystemStorage } from "@/hooks/use-system-storage";
-import { formatBytes, formatRelativeTime, formatTime } from "@/lib/format";
+import { formatBytes, formatDuration, formatRelativeTime } from "@/lib/format";
 import { strings } from "@/lib/strings";
 import type { components } from "@/types/api";
 
@@ -36,41 +32,40 @@ type SystemInfoResponse = components["schemas"]["SystemInfoResponse"];
 type StorageResponse = components["schemas"]["StorageResponse"];
 type ActivityFeedEntryDto = components["schemas"]["ActivityFeedEntryDto"];
 
-const TILES = [
-  { to: "/admin/users", title: strings.admin.overview.users, body: strings.admin.overview.usersBody, icon: Users },
-  { to: "/admin/libraries", title: strings.admin.overview.libraries, body: strings.admin.overview.librariesBody, icon: Library },
-  { to: "/admin/scan", title: strings.admin.overview.scan, body: strings.admin.overview.scanBody, icon: ScanSearch },
-  { to: "/admin/storage", title: strings.admin.overview.storage, body: strings.admin.overview.storageBody, icon: HardDrive },
-  { to: "/admin/backups", title: strings.admin.overview.backups, body: strings.admin.overview.backupsBody, icon: Archive },
-  { to: "/admin/duplicates", title: strings.admin.overview.duplicates, body: strings.admin.overview.duplicatesBody, icon: CopyX },
-  { to: "/admin/import", title: strings.admin.overview.import, body: strings.admin.overview.importBody, icon: Import },
-] as const;
-
 /** Stat tiles fed by `SystemCountsResponse` — labels live under
- *  `admin.overviewReal.stat*` so the tiles never borrow unrelated namespaces. */
+ *  `admin.overviewReal.stat*`. Two rows: media counts, then account/health
+ *  counts (the admin's at-a-glance row). */
 const STAT_TILES: { key: keyof SystemCountsResponse; label: string; icon: LucideIcon }[] = [
   { key: "libraries", label: strings.admin.overviewReal.statLibraries, icon: Library },
-  { key: "items", label: strings.admin.overviewReal.statItems, icon: Film },
+  { key: "items", label: strings.admin.overviewReal.statMediaItems, icon: Film },
   { key: "shows", label: strings.admin.overviewReal.statShows, icon: Tv },
+  { key: "movies", label: strings.admin.overviewReal.statMovies, icon: Clapperboard },
   { key: "users", label: strings.admin.overviewReal.statUsers, icon: Users },
   { key: "active_sessions", label: strings.admin.overviewReal.statSessions, icon: MonitorPlay },
-  { key: "active_downloads", label: strings.admin.overviewReal.statDownloads, icon: Download },
-  { key: "missing_items", label: strings.admin.overviewReal.statMissing, icon: FolderX },
+  { key: "missing_metadata", label: strings.admin.overviewReal.statMissingMetadata, icon: FolderX },
   { key: "needs_review", label: strings.admin.overviewReal.statNeedsReview, icon: Star },
 ];
 
-/** Server identity card — name/version/uptime/host/os/arch from the API. */
+/** Server identity card — name/version/uptime/host/os/arch from the API. The
+ *  uptime ticks every second (computed from the fetch-time snapshot + wall
+ *  clock) so the readout is live without polling the API. */
 function SystemCard({ info }: { info: SystemInfoResponse }) {
+  const [elapsed, setElapsed] = useState(0);
+  useEffect(() => {
+    const timer = window.setInterval(() => setElapsed((value) => value + 1), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+
   const rows = [
     { label: strings.admin.overviewReal.serverName, value: info.server_name },
     { label: strings.admin.overviewReal.version, value: info.version },
-    { label: strings.admin.overviewReal.uptime, value: formatTime(info.uptime_seconds) },
+    { label: strings.admin.overviewReal.uptime, value: formatDuration(info.uptime_seconds + elapsed) },
     { label: strings.admin.overviewReal.host, value: info.hostname },
     { label: strings.admin.overviewReal.os, value: info.os },
     { label: strings.admin.overviewReal.architecture, value: info.arch },
   ];
   return (
-    <section className="rounded-xl border border-outline-variant/30 bg-surface-container p-5">
+    <section className="flex h-full flex-col rounded-xl border border-outline-variant/30 bg-surface-container p-5">
       <h2 className="flex items-center gap-2 text-headline-md font-headline-md text-on-surface">
         <Server className="h-5 w-5 text-accent-sea-glass" aria-hidden="true" />
         {strings.admin.overviewReal.system}
@@ -87,12 +82,13 @@ function SystemCard({ info }: { info: SystemInfoResponse }) {
   );
 }
 
-/** Aggregate counter tiles (libraries/items/shows/users/sessions/downloads/health). */
+/** Aggregate counter tiles (two rows of four) — stretched to match the System
+ *  card's height on desktop so the first block reads as one aligned row. */
 function StatTiles({ counts }: { counts: SystemCountsResponse }) {
   return (
-    <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+    <div className="grid h-full grid-cols-2 gap-3 auto-rows-fr sm:grid-cols-4">
       {STAT_TILES.map(({ key, label, icon: Icon }) => (
-        <div key={key} className="rounded-xl border border-outline-variant/30 bg-surface-container p-4">
+        <div key={key} className="flex flex-col justify-center rounded-xl border border-outline-variant/30 bg-surface-container p-4">
           <span className="flex items-center gap-1.5 text-sm text-on-surface-variant">
             <Icon className="h-4 w-4 shrink-0 text-accent-sea-glass" aria-hidden="true" />
             {label}
@@ -104,22 +100,52 @@ function StatTiles({ counts }: { counts: SystemCountsResponse }) {
   );
 }
 
-/** Storage summary — total present bytes plus the data-dir disk usage bar. */
+/** Storage summary — media bytes by library type plus the data-dir disk bar.
+ *  The media total and the per-type lines come from `storage.libraries`; the
+ *  disk bar is the data directory (the number the storage page reports). */
 function StorageCard({ storage }: { storage: StorageResponse }) {
   const dataDir = storage.data_dir;
   const usedPct = dataDir && dataDir.total_bytes > 0 ? (dataDir.used_bytes / dataDir.total_bytes) * 100 : 0;
+
+  // Group present bytes by library type (movie / tv / everything else), so
+  // the overview shows the same per-library numbers as the Storage page.
+  const byType = new Map<string, number>();
+  for (const library of storage.libraries) {
+    byType.set(library.library_type, (byType.get(library.library_type) ?? 0) + library.present_bytes);
+  }
+  const typeRows: { label: string; bytes: number }[] = [];
+  const movieBytes = byType.get("movie") ?? 0;
+  const tvBytes = byType.get("tv") ?? 0;
+  if (movieBytes > 0) typeRows.push({ label: strings.admin.overviewReal.statMovies, bytes: movieBytes });
+  if (tvBytes > 0) typeRows.push({ label: strings.admin.overviewReal.statShows, bytes: tvBytes });
+  const otherBytes = (byType.get("music") ?? 0) + (byType.get("other") ?? 0);
+  if (otherBytes > 0) typeRows.push({ label: strings.libraryTypes.other, bytes: otherBytes });
+
   return (
-    <section className="rounded-xl border border-outline-variant/30 bg-surface-container p-5">
+    <section className="flex h-full flex-col rounded-xl border border-outline-variant/30 bg-surface-container p-5">
       <h2 className="flex items-center gap-2 text-headline-md font-headline-md text-on-surface">
         <HardDrive className="h-5 w-5 text-accent-sea-glass" aria-hidden="true" />
         {strings.admin.overviewReal.storage}
       </h2>
+
       <p className="mt-3 text-sm text-on-surface-variant">
-        {strings.admin.storageReal.presentBytes}:{" "}
+        {strings.admin.overviewReal.mediaLibrary}:{" "}
         <span className="font-medium text-on-surface">{formatBytes(storage.total_present_bytes)}</span>
       </p>
+
+      {typeRows.length > 0 && (
+        <ul className="mt-3 space-y-1.5 border-t border-outline-variant/20 pt-3">
+          {typeRows.map(({ label, bytes }) => (
+            <li key={label} className="flex items-center justify-between gap-3 text-sm">
+              <span className="text-on-surface-variant">{label}</span>
+              <span className="text-numeral-data text-on-surface">{formatBytes(bytes)}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+
       {dataDir && (
-        <div className="mt-4">
+        <div className="mt-auto pt-4">
           <Progress value={usedPct} variant={usedPct > 90 ? "destructive" : "accent"} className="h-2.5" />
           <div className="mt-2 flex items-center justify-between text-sm text-on-surface-variant">
             <span>{strings.admin.storageReal.usedLabel(formatBytes(dataDir.used_bytes))}</span>
@@ -131,22 +157,22 @@ function StorageCard({ storage }: { storage: StorageResponse }) {
   );
 }
 
-/** The five newest feed entries — event name + relative time, straight from
- *  the API (no fabricated titles). */
+/** The five newest feed entries — human-readable event label + relative time. */
 function RecentActivityCard({ entries }: { entries: ActivityFeedEntryDto[] }) {
   return (
-    <section className="rounded-xl border border-outline-variant/30 bg-surface-container p-5">
+    <section className="flex h-full flex-col rounded-xl border border-outline-variant/30 bg-surface-container p-5">
       <h2 className="flex items-center gap-2 text-headline-md font-headline-md text-on-surface">
         <Activity className="h-5 w-5 text-accent-sea-glass" aria-hidden="true" />
         {strings.admin.overviewReal.recentActivity}
       </h2>
       {entries.length > 0 ? (
-        <ul className="mt-3 divide-y divide-outline-variant/20">
+        <ul className="mt-3 flex-1 divide-y divide-outline-variant/20">
           {entries.map((entry) => (
             <li key={entry.id} className="flex items-center justify-between gap-3 py-2.5">
-              <Badge variant="muted" className="max-w-64 truncate">
-                {entry.event_name}
-              </Badge>
+              <span className="flex min-w-0 items-center gap-2">
+                <Sparkles className="h-3.5 w-3.5 shrink-0 text-accent-sea-glass/60" aria-hidden="true" />
+                <span className="truncate text-sm text-on-surface">{eventLabel(entry.event_name)}</span>
+              </span>
               <span className="shrink-0 text-label-md text-on-surface-variant/70">{formatRelativeTime(entry.created_at)}</span>
             </li>
           ))}
@@ -158,8 +184,7 @@ function RecentActivityCard({ entries }: { entries: ActivityFeedEntryDto[] }) {
   );
 }
 
-/** Admin hub — live server/stat/storage/activity dashboard plus quick links
- *  into each management surface. */
+/** Admin hub — live server/stat/storage/activity dashboard. */
 export function AdminOverviewPage() {
   const info = useSystemInfo();
   const storage = useSystemStorage();
@@ -218,27 +243,6 @@ export function AdminOverviewPage() {
             </div>
           </>
         )}
-
-        <section className="space-y-4">
-          <h2 className="text-headline-md font-headline-md text-on-surface">{strings.admin.overviewReal.quickLinks}</h2>
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {TILES.map(({ to, title, body, icon: Icon }) => (
-              <Link
-                key={to}
-                to={to}
-                className="group flex flex-col gap-3 rounded-xl border border-outline-variant/30 bg-surface-container p-5 transition-all duration-200 hover:-translate-y-0.5 hover:shadow-lg"
-              >
-                <span className="flex h-12 w-12 items-center justify-center rounded-lg bg-secondary-container text-on-secondary-container transition-colors group-hover:bg-accent-sea-glass/15 group-hover:text-accent-sea-glass">
-                  <Icon className="h-6 w-6" aria-hidden="true" />
-                </span>
-                <span>
-                  <span className="block font-medium text-on-surface">{title}</span>
-                  <span className="mt-1 block text-sm text-on-surface-variant">{body}</span>
-                </span>
-              </Link>
-            ))}
-          </div>
-        </section>
       </div>
     </AdminPageLayout>
   );

@@ -288,6 +288,22 @@ impl LibraryService {
         });
         Ok(folders)
     }
+
+    /// Detect folders for the library form: when the admin has typed a folder
+    /// path, probe **that** folder's subdirectories so the suggestions follow
+    /// the entered location (`/zalat` shows folders under `/zalat`, never the
+    /// `/media` defaults). Falls back to [`detect_folders`] when the path is
+    /// empty or does not exist on disk yet.
+    pub async fn detect_folders_for(
+        &self,
+        path: Option<&str>,
+    ) -> Result<Vec<DetectedFolder>, ServiceError> {
+        let path = path.map(str::trim).filter(|p| !p.is_empty());
+        match path {
+            Some(p) if PathBuf::from(p).is_dir() => probe_media_folders(&[PathBuf::from(p)]).await,
+            _ => self.detect_folders().await,
+        }
+    }
 }
 
 /// Validate a library root path: non-empty and an existing directory.

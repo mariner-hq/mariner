@@ -135,7 +135,7 @@ describe("AdminSharesPage", () => {
       }),
     );
 
-    const link = `${window.location.origin}/api/v1/share/tok-new`;
+    const link = `${window.location.origin}/share/tok-new`;
     expect(await within(dialog).findByText(link)).toBeInTheDocument();
     expect(within(dialog).getByRole("button", { name: strings.admin.shares.copyLink })).toBeInTheDocument();
   });
@@ -157,7 +157,7 @@ describe("AdminSharesPage", () => {
     fireEvent.click(copyButton);
 
     await waitFor(() =>
-      expect(writeTextMock).toHaveBeenCalledWith(`${window.location.origin}/api/v1/share/tok-new`),
+      expect(writeTextMock).toHaveBeenCalledWith(`${window.location.origin}/share/tok-new`),
     );
     expect(await within(dialog).findByRole("button", { name: strings.admin.shares.copied })).toBeInTheDocument();
   });

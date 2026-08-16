@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Check, Link2, Plus, Trash2 } from "lucide-react";
+import { Check, Link2, Plus, Trash2, Unlink } from "lucide-react";
 import { AdminPageLayout } from "@/components/admin/AdminPageLayout";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -12,6 +12,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { useLibraries } from "@/hooks/use-libraries";
 import {
   useCreateShareToken,
+  useDeleteShareToken,
   useLibraryShareItems,
   useRevokeShareToken,
   useShareTokens,
@@ -74,9 +75,10 @@ const EXPIRY_OPTIONS = [
 ] as const;
 type ExpiryValue = (typeof EXPIRY_OPTIONS)[number]["value"];
 
-/** The share link sent to a guest — real origin + the real token value. */
+/** The share link sent to a guest — the guest UI page (token-scoped browse
+ *  and stream), not the raw API endpoint. */
 function shareLink(token: string): string {
-  return `${window.location.origin}/api/v1/share/${token}`;
+  return `${window.location.origin}/share/${token}`;
 }
 
 /** Create-share dialog: scope (library/item) + target pickers backed by real
@@ -250,29 +252,46 @@ function CreateShareTokenDialog({
   );
 }
 
-/** Share-token management — list, create, revoke (MAR-036). */
+/** Share-token management — list, create, revoke, delete (MAR-036). */
 export function AdminSharesPage() {
   const { data: tokens = [], isPending, isError, refetch } = useShareTokens();
   const { data: libraries = [] } = useLibraries();
   const revokeShareToken = useRevokeShareToken();
+  const deleteShareToken = useDeleteShareToken();
   const [createOpen, setCreateOpen] = useState(false);
   const [revokeTarget, setRevokeTarget] = useState<ShareTokenResponse | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<ShareTokenResponse | null>(null);
   const [revoking, setRevoking] = useState(false);
-  const [revokeError, setRevokeError] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [mutationError, setMutationError] = useState(false);
 
   const activeCount = tokens.filter((token) => tokenStatus(token) === "active").length;
 
   async function confirmRevoke() {
     if (!revokeTarget) return;
     setRevoking(true);
-    setRevokeError(false);
+    setMutationError(false);
     try {
       await revokeShareToken.mutateAsync(revokeTarget.token);
       setRevokeTarget(null);
     } catch {
-      setRevokeError(true);
+      setMutationError(true);
     } finally {
       setRevoking(false);
+    }
+  }
+
+  async function confirmDelete() {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    setMutationError(false);
+    try {
+      await deleteShareToken.mutateAsync(deleteTarget.token);
+      setDeleteTarget(null);
+    } catch {
+      setMutationError(true);
+    } finally {
+      setDeleting(false);
     }
   }
 
@@ -330,15 +349,30 @@ export function AdminSharesPage() {
                     {token.expires_at != null ? formatDate(token.expires_at) : strings.admin.shares.never}
                   </TableCell>
                   <TableCell className="text-right">
-                    <button
-                      type="button"
-                      aria-label={strings.admin.shares.revokeLabel(target)}
-                      disabled={status === "revoked"}
-                      onClick={() => setRevokeTarget(token)}
-                      className="rounded-md p-2 text-on-surface-variant transition-colors hover:bg-surface-container hover:text-error disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-on-surface-variant"
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </button>
+                    <span className="inline-flex items-center gap-1.5">
+                      {status !== "revoked" && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="gap-1"
+                          aria-label={strings.admin.shares.revokeLabel(target)}
+                          onClick={() => setRevokeTarget(token)}
+                        >
+                          <Unlink className="h-3.5 w-3.5" aria-hidden="true" />
+                          {strings.admin.shares.revoke}
+                        </Button>
+                      )}
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="gap-1 text-on-surface-variant hover:bg-surface-container hover:text-error"
+                        aria-label={strings.admin.shares.deleteLabel(target)}
+                        onClick={() => setDeleteTarget(token)}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        {strings.admin.shares.delete}
+                      </Button>
+                    </span>
                   </TableCell>
                 </TableRow>
               );
@@ -358,7 +392,7 @@ export function AdminSharesPage() {
         description={strings.admin.shares.revokeBody}
       >
         <div className="space-y-4">
-          {revokeError && (
+          {mutationError && (
             <p role="alert" className="text-sm text-error">
               {strings.admin.users.errorSaving}
             </p>
@@ -369,6 +403,31 @@ export function AdminSharesPage() {
             </Button>
             <Button variant="destructive" onClick={() => void confirmRevoke()} disabled={revoking}>
               {strings.admin.shares.revoke}
+            </Button>
+          </div>
+        </div>
+      </Dialog>
+
+      <Dialog
+        open={deleteTarget !== null}
+        onOpenChange={(open) => {
+          if (!open) setDeleteTarget(null);
+        }}
+        title={strings.admin.shares.deleteTitle}
+        description={strings.admin.shares.deleteBody}
+      >
+        <div className="space-y-4">
+          {mutationError && (
+            <p role="alert" className="text-sm text-error">
+              {strings.admin.users.errorSaving}
+            </p>
+          )}
+          <div className="flex justify-end gap-3">
+            <Button variant="ghost" onClick={() => setDeleteTarget(null)}>
+              {strings.common.cancel}
+            </Button>
+            <Button variant="destructive" onClick={() => void confirmDelete()} disabled={deleting}>
+              {strings.admin.shares.delete}
             </Button>
           </div>
         </div>

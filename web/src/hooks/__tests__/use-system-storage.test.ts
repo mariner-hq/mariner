@@ -23,7 +23,7 @@ const STORAGE: StorageResponse = {
   total_present_bytes: 2_000_000,
   total_missing_items: 1,
   libraries: [
-    { library_id: "lib-1", name: "Movies", present_bytes: 1_500_000, item_count: 10, missing_count: 1 },
+    { library_id: "lib-1", name: "Movies", present_bytes: 1_500_000, item_count: 10, missing_count: 1, library_type: "movie" },
   ],
   caches: [{ name: "metadata", path: "/var/cache/mariner/metadata", bytes: 128_000 }],
   data_dir: {

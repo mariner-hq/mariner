@@ -29,10 +29,14 @@ pub struct SystemCounts {
     pub items: i64,
     pub missing_items: i64,
     pub shows: i64,
+    /// Present items in movie-type libraries.
+    pub movies: i64,
     pub users: i64,
     pub active_sessions: i64,
     pub active_downloads: i64,
     pub total_media_bytes: i64,
+    /// Present items with no provider-metadata row.
+    pub missing_metadata: i64,
     pub needs_review: i64,
 }
 
@@ -44,6 +48,9 @@ pub struct LibraryStorage {
     pub item_count: i64,
     pub present_bytes: i64,
     pub missing_count: i64,
+    /// The library's type (`movie`/`tv`/`music`/`other`) — lets the overview
+    /// group storage by media type.
+    pub library_type: String,
 }
 
 /// A server-owned cache directory whose size is reportable.
@@ -187,16 +194,19 @@ impl SystemService {
             items,
             missing_items,
             shows,
+            movies,
             users,
             active_sessions,
             active_downloads,
             total_media_bytes,
+            missing_metadata,
             needs_review,
         ) = tokio::join!(
             library::count(&self.pool),
             media_item::count_present(&self.pool),
             media_item::count_missing(&self.pool),
             tv_show::count(&self.pool),
+            media_item::count_movies(&self.pool),
             user::count(&self.pool),
             session::count_active(&self.pool),
             async {
@@ -204,6 +214,7 @@ impl SystemService {
                 download::count_active(&self.pool, now).await
             },
             media_item::sum_present_size(&self.pool),
+            media_item::count_missing_metadata(&self.pool),
             media_metadata::count_needs_review(&self.pool),
         );
         Ok(SystemCounts {
@@ -211,10 +222,12 @@ impl SystemService {
             items: items?,
             missing_items: missing_items?,
             shows: shows?,
+            movies: movies?,
             users: users?,
             active_sessions: active_sessions?,
             active_downloads: active_downloads?,
             total_media_bytes: total_media_bytes?,
+            missing_metadata: missing_metadata?,
             needs_review: needs_review?,
         })
     }
@@ -236,6 +249,7 @@ impl SystemService {
                     item_count,
                     present_bytes,
                     missing_count,
+                    library_type: lib.r#type.as_str().to_owned(),
                 }
             })
             .collect())

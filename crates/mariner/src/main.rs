@@ -470,6 +470,7 @@ async fn main() {
             pool.clone(),
             config.database.path.clone(),
             config.database.backups_dir.clone(),
+            config.server.name.clone(),
         )
         .with_write_actor(write_actor_handle.clone())
         .with_events(state.events.clone());

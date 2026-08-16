@@ -66,9 +66,10 @@ function UserDetail({ id }: { id: string }) {
       <AdminNav className="lg:hidden" />
       <Tabs tabs={tabs} value={tab} onValueChange={setTab} />
 
-      <div className="mt-6 max-w-2xl space-y-8">
+      {/* Content spans the same width as the tab bar — no narrow column. */}
+      <div className="mt-6 space-y-8">
         {tab === "parental" && <ParentalTab userId={id} user={user} />}
-        {tab === "access" && <AccessTab userId={id} />}
+        {tab === "access" && <AccessTab userId={id} user={user} />}
         {tab === "screen-time" && <ScreenTimeTab />}
         {tab === "stats" && <StatsTab userId={id} />}
       </div>

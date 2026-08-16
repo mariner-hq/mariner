@@ -1,6 +1,6 @@
 //! Backup model — one row per database backup file.
 
-use crate::domain::{BackupId, UserId};
+use crate::domain::BackupId;
 use crate::models::error::ModelError;
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand};
 use sqlx::SqlitePool;
@@ -12,7 +12,9 @@ pub struct Backup {
     pub id: BackupId,
     pub file_path: String,
     pub size_bytes: i64,
-    pub created_by: Option<UserId>,
+    /// The username of the admin who created the backup (displayed in the
+    /// admin Backups table). `None` for pre-username rows.
+    pub created_by: Option<String>,
     pub created_at: i64,
 }
 
@@ -50,7 +52,7 @@ pub async fn insert(write_actor: &WriteActorHandle, backup: &Backup) -> Result<(
                 SqlValue::text(backup.id.to_string()),
                 SqlValue::text(&backup.file_path),
                 SqlValue::integer(backup.size_bytes),
-                SqlValue::opt_text(backup.created_by.as_ref().map(|u| u.to_string())),
+                SqlValue::opt_text(backup.created_by.as_deref()),
                 SqlValue::integer(backup.created_at),
             ],
             reply: tx,

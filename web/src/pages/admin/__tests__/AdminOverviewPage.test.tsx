@@ -12,6 +12,7 @@ import { createClientMockShape, createClientMocks } from "@/test/mocks/client";
 import { renderWithProvider } from "@/test/render-page";
 import { apiOk } from "@/test/api";
 import { AdminOverviewPage } from "@/pages/admin/AdminOverviewPage";
+import { eventLabel } from "@/lib/events";
 import { formatBytes } from "@/lib/format";
 import { strings } from "@/lib/strings";
 import type { components } from "@/types/api";
@@ -47,17 +48,20 @@ const INFO: SystemInfoResponse = {
     items: 42,
     missing_items: 7,
     shows: 17,
+    movies: 25,
     users: 8,
     active_sessions: 3,
     active_downloads: 5,
-    total_media_bytes: 0,
-    needs_review: 0,
+    total_media_bytes: 1_000,
+    missing_metadata: 6,
+    needs_review: 2,
   },
 };
 
 const STORAGE: StorageResponse = {
   libraries: [
-    { library_id: "lib-1", name: "Movies", item_count: 10, present_bytes: 1_000, missing_count: 0 },
+    { library_id: "lib-1", name: "Movies", item_count: 10, present_bytes: 600, missing_count: 0, library_type: "movie" },
+    { library_id: "lib-2", name: "TV", item_count: 10, present_bytes: 400, missing_count: 0, library_type: "tv" },
   ],
   caches: [{ name: "downloads", path: "/var/lib/mariner/downloads", bytes: 500 }],
   data_dir: { path: "/var/lib/mariner", total_bytes: 100_000, free_bytes: 40_000, used_bytes: 60_000 },
@@ -92,17 +96,6 @@ beforeEach(() => {
 });
 
 describe("AdminOverviewPage", () => {
-  it("renders the management tiles", async () => {
-    renderAdminOverview();
-
-    // The quick links always render, even while the dashboard queries pend.
-    expect(await screen.findByText(strings.admin.overviewReal.quickLinks)).toBeInTheDocument();
-    expect(screen.getAllByText(strings.admin.overview.users).length).toBeGreaterThan(0);
-    expect(screen.getAllByText(strings.admin.overview.libraries).length).toBeGreaterThan(0);
-    expect(screen.getAllByText(strings.admin.overview.backups).length).toBeGreaterThan(0);
-    expect(screen.getAllByText(strings.admin.overview.import).length).toBeGreaterThan(0);
-  });
-
   it("shows the skeleton while the dashboard queries are pending", async () => {
     infoMock.mockImplementation(() => new Promise(() => {}));
     storageMock.mockImplementation(() => new Promise(() => {}));
@@ -111,14 +104,13 @@ describe("AdminOverviewPage", () => {
     renderAdminOverview();
 
     // Page chrome is up, but no error and no dashboard content yet.
-    await screen.findByText(strings.admin.overviewReal.quickLinks);
-    expect(screen.getByRole("heading", { name: strings.admin.title })).toBeInTheDocument();
+    await screen.findByRole("heading", { name: strings.admin.title });
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(screen.queryByText(strings.admin.overviewReal.system)).not.toBeInTheDocument();
     expect(screen.queryByText(strings.admin.overviewReal.recentActivity)).not.toBeInTheDocument();
   });
 
-  it("renders the live dashboard: system card, stat tiles, storage bar, and recent activity", async () => {
+  it("renders the live dashboard: system card, stat tiles, storage card, and recent activity", async () => {
     infoMock.mockResolvedValue(apiOk(INFO));
     storageMock.mockResolvedValue(apiOk(STORAGE));
     activityMock.mockResolvedValue(apiOk(ACTIVITY));
@@ -131,26 +123,42 @@ describe("AdminOverviewPage", () => {
     expect(screen.getByText("0.1.0")).toBeInTheDocument();
     expect(screen.getByText(strings.admin.overviewReal.uptime)).toBeInTheDocument();
 
-    // Stat tiles show the real counts next to their labels.
-    expect(screen.getAllByText(strings.admin.overview.libraries).length).toBeGreaterThan(0);
+    // Stat tiles: row 1 (media counts) and row 2 (account + health counts).
+    // "Libraries" / "Users" also appear in the admin nav, so match by role
+    // count where the tile label collides.
+    expect(screen.getAllByText(strings.admin.overviewReal.statLibraries).length).toBeGreaterThan(0);
     expect(screen.getByText("4")).toBeInTheDocument();
-    expect(screen.getByText(strings.admin.overviewReal.statItems)).toBeInTheDocument();
+    expect(screen.getByText(strings.admin.overviewReal.statMediaItems)).toBeInTheDocument();
     expect(screen.getByText("42")).toBeInTheDocument();
-    expect(screen.getAllByText(strings.admin.overview.users).length).toBeGreaterThan(0);
+    // "TV shows" / "Movies" labels also appear on the storage card's
+    // per-type lines — match by presence.
+    expect(screen.getAllByText(strings.admin.overviewReal.statShows).length).toBeGreaterThan(0);
+    expect(screen.getByText("17")).toBeInTheDocument();
+    expect(screen.getAllByText(strings.admin.overviewReal.statMovies).length).toBeGreaterThan(0);
+    expect(screen.getByText("25")).toBeInTheDocument();
+    expect(screen.getAllByText(strings.admin.overviewReal.statUsers).length).toBeGreaterThan(0);
     expect(screen.getByText("8")).toBeInTheDocument();
-    expect(screen.getByText(strings.admin.overviewReal.statMissing)).toBeInTheDocument();
-    expect(screen.getByText("7")).toBeInTheDocument();
+    expect(screen.getByText(strings.admin.overviewReal.statSessions)).toBeInTheDocument();
+    expect(screen.getByText("3")).toBeInTheDocument();
+    expect(screen.getByText(strings.admin.overviewReal.statMissingMetadata)).toBeInTheDocument();
+    expect(screen.getByText("6")).toBeInTheDocument();
+    expect(screen.getByText(strings.admin.overviewReal.statNeedsReview)).toBeInTheDocument();
+    expect(screen.getByText("2")).toBeInTheDocument();
 
-    // Storage bar: heading, used/free captions, and the disk progress bar.
+    // Storage card: media library total, per-type lines, and the disk bar.
     expect(screen.getByRole("heading", { name: strings.admin.overviewReal.storage })).toBeInTheDocument();
+    // "Media library: 1 KB" is one paragraph — match the label with a regex.
+    expect(screen.getByText(new RegExp(strings.admin.overviewReal.mediaLibrary))).toBeInTheDocument();
+    expect(screen.getByText(formatBytes(1_000))).toBeInTheDocument();
     expect(screen.getByText(strings.admin.storageReal.usedLabel(formatBytes(60_000)))).toBeInTheDocument();
     expect(screen.getByText(strings.admin.storageReal.freeLabel(formatBytes(40_000)))).toBeInTheDocument();
     expect(screen.getByRole("progressbar")).toBeInTheDocument();
 
-    // Recent activity lists the event names straight from the API.
+    // Recent activity shows the human-readable labels, not raw event names.
     expect(screen.getByText(strings.admin.overviewReal.recentActivity)).toBeInTheDocument();
-    expect(screen.getByText("library.scanned")).toBeInTheDocument();
-    expect(screen.getByText("stream.started")).toBeInTheDocument();
+    expect(screen.getByText(eventLabel("library.scanned"))).toBeInTheDocument();
+    expect(screen.getByText(eventLabel("stream.started"))).toBeInTheDocument();
+    expect(screen.queryByText("library.scanned")).not.toBeInTheDocument();
   });
 
   it("shows the error state with a retry action when system info fails", async () => {

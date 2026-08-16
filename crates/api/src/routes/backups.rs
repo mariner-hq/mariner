@@ -196,8 +196,13 @@ mod tests {
         let db = test_db().await;
         let dir = tempfile::tempdir().expect("tempdir");
         let backups_dir = dir.path().join("backups");
-        let service = BackupService::new(db.pool.clone(), db.db_path(), backups_dir.clone())
-            .with_write_actor(db.handle.clone());
+        let service = BackupService::new(
+            db.pool.clone(),
+            db.db_path(),
+            backups_dir.clone(),
+            "Mariner".to_owned(),
+        )
+        .with_write_actor(db.handle.clone());
         let mut state =
             crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
         state = state.with_backup_service(service);
@@ -214,8 +219,13 @@ mod tests {
     async fn backups_require_admin() {
         let db = test_db().await;
         let dir = tempfile::tempdir().expect("tempdir");
-        let service = BackupService::new(db.pool.clone(), db.db_path(), dir.path().join("backups"))
-            .with_write_actor(db.handle.clone());
+        let service = BackupService::new(
+            db.pool.clone(),
+            db.db_path(),
+            dir.path().join("backups"),
+            "Mariner".to_owned(),
+        )
+        .with_write_actor(db.handle.clone());
         let mut state =
             crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
         state = state.with_backup_service(service);
@@ -245,7 +255,8 @@ mod tests {
         let (state, token, _db, backups_dir) = state_with_backups().await;
         let app = router().with_state(state);
 
-        // Create → 201 + row.
+        // Create → 201 + row. The body is captured first so a failure reports
+        // the server's error JSON instead of a bare status-code mismatch.
         let res = app
             .clone()
             .oneshot(
@@ -258,8 +269,15 @@ mod tests {
             )
             .await
             .unwrap();
-        assert_eq!(res.status(), StatusCode::CREATED);
-        let created = body_json(res).await;
+        let status = res.status();
+        let bytes = res.into_body().collect().await.unwrap().to_bytes();
+        assert_eq!(
+            status,
+            StatusCode::CREATED,
+            "create body: {}",
+            String::from_utf8_lossy(&bytes)
+        );
+        let created: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         let id = created["id"].as_str().unwrap().to_owned();
         assert!(created["size_bytes"].as_i64().unwrap() > 0);
         assert!(!backups_dir.join("restore.pending").exists());

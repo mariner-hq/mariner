@@ -107,9 +107,10 @@ export function AdminBackupPage() {
         <Table className="mt-4">
           <TableHeader>
             <TableRow>
-              <TableHead>{strings.admin.backupsReal.size}</TableHead>
+              <TableHead>{strings.admin.backupsReal.name}</TableHead>
               <TableHead>{strings.admin.backupsReal.createdBy}</TableHead>
               <TableHead>{strings.admin.backupsReal.date}</TableHead>
+              <TableHead>{strings.admin.backupsReal.size}</TableHead>
               <TableHead>
                 <span className="sr-only">{strings.admin.backupsReal.restore}</span>
               </TableHead>
@@ -118,12 +119,12 @@ export function AdminBackupPage() {
           <TableBody>
             {backups.map((backup) => (
               <TableRow key={backup.id}>
-                <TableCell>
-                  <span className="block text-on-surface">{backup.file_name}</span>
-                  <span className="block text-xs text-on-surface-variant">{formatBytes(backup.size_bytes)}</span>
+                <TableCell className="max-w-72">
+                  <span className="block truncate font-mono text-xs text-on-surface">{backup.file_name}</span>
                 </TableCell>
-                <TableCell>{backup.created_by ?? ""}</TableCell>
-                <TableCell>{formatDate(backup.created_at)}</TableCell>
+                <TableCell>{backup.created_by ?? "—"}</TableCell>
+                <TableCell className="text-on-surface-variant">{formatDate(backup.created_at)}</TableCell>
+                <TableCell className="text-on-surface-variant">{formatBytes(backup.size_bytes)}</TableCell>
                 <TableCell className="text-right">
                   <div className="flex items-center justify-end gap-2">
                     <Button variant="outline" size="sm" asChild>

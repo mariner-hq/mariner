@@ -9,18 +9,19 @@ management, feature backends, wire-up, new pages, cleanup) — plan at
 
 | Page | Data source | Controls |
 |---|---|---|
-| Overview | `GET /system/info`, `GET /system/storage`, `GET /activity-feed` | counts, version, uptime, storage bar, recent activity |
-| Users + user detail | `GET /users`, `GET /users/{id}/stats` | create/edit/delete users, library access, watch stats |
-| Libraries | `GET /libraries` | add/edit/delete, detect-folders, per-library schedule |
+| Overview | `GET /system/info`, `GET /system/storage`, `GET /activity-feed` | live uptime, stat tiles (libraries / media items / TV shows / movies · users / active sessions / missing metadata / needs review), storage by media type, recent activity (human-readable event labels) |
+| Users + user detail | `GET /users`, `GET /users/{id}/stats`, `GET /sessions` (last-active column) | create/edit/delete users, library access (admin accounts always see all libraries), watch stats |
+| Libraries | `GET /libraries`, `GET /libraries/detect-folders?path=` | add/edit/delete (modal form), detect-folders follows the typed path, per-library schedule |
 | Scan | `GET /libraries/{id}/trickplay-status`, scan-schedules | scan start/cancel, schedule editor, trickplay status |
-| Storage | `GET /system/storage`, `GET /admin/downloads` | per-library bytes, caches, data-dir gauge, per-row download delete |
-| Backups | `/backups` CRUD | create, download, delete, restore (applied on next restart) |
+| Storage | `GET /system/storage`, `GET /admin/downloads` | per-library bytes, caches (capitalised + tooltips), data-dir gauge, per-row download delete |
+| Backups | `/backups` CRUD | create, download, delete, restore (applied on next restart); readable file names (`SERVER_DATE_TIME_mariner_backup.db`) + creator username |
 | Duplicates | `GET /admin/duplicates` | remove an item (file stays on disk), keep (local dismissal) |
 | Devices | `GET /sessions` | per-session revoke; revoking your own session signs you out |
-| Health | `GET /admin/health` | missing files, needs-review items, per-library pipeline status |
-| Webhooks | `/webhooks` CRUD | create/delete, per-webhook test delivery |
+| Health | `GET /admin/health`, `GET /admin/metadata/providers`, `POST /admin/metadata/{id}/search`, `POST /admin/metadata/{id}/apply` | needs-review + missing-files buckets, missing-metadata buckets (media items / seasons / shows), manual metadata resolve modal (pick provider → search or provider id → apply) |
+| Share links | `GET/POST /share-tokens`, `DELETE /share-tokens/{token}` (revoke), `DELETE /share-tokens/{token}/purge` (delete) | create share links (guest UI page `/share/{token}`), revoke (keeps row) or delete (removes row) |
+| Webhooks | `/webhooks` CRUD | create/delete, per-webhook test delivery; event names render human-readable |
 | Settings | `GET/PUT/DELETE /settings/{key}` | editable registry with value source + restart badges |
-| Import / Requests / Sync / Bandwidth / Power | — | honest `ComingSoonPanel` (MAR-061 / MAR-079 / MAR-047), no fake flows |
+| Import / Requests / Sync / Bandwidth / Power | — | honest `ComingSoonPanel` (MAR-061 / MAR-079 / MAR-047) — roadmap opens in a modal |
 
 ## Settings subsystem (config management)
 

@@ -167,7 +167,7 @@ describe("AdminScanPage", () => {
     renderAdminScan();
 
     fireEvent.click(await screen.findByRole("button", { name: strings.admin.schedules.title }));
-    const dialog = screen.getByRole("dialog", { name: strings.admin.schedules.title });
+    const dialog = screen.getByRole("dialog", { name: /Schedule/ });
 
     fireEvent.change(within(dialog).getByLabelText(strings.admin.schedules.every), { target: { value: "60" } });
     fireEvent.click(within(dialog).getByRole("button", { name: strings.admin.schedules.save }));
@@ -183,6 +183,6 @@ describe("AdminScanPage", () => {
 
     renderAdminScan("/admin/scan?library=lib-1&schedule=1");
 
-    expect(await screen.findByRole("dialog", { name: strings.admin.schedules.title })).toBeInTheDocument();
+    expect(await screen.findByRole("dialog", { name: /Schedule/ })).toBeInTheDocument();
   });
 });

@@ -1406,10 +1406,14 @@ pub struct SystemCountsResponse {
     pub items: i64,
     pub missing_items: i64,
     pub shows: i64,
+    /// Present items in movie-type libraries.
+    pub movies: i64,
     pub users: i64,
     pub active_sessions: i64,
     pub active_downloads: i64,
     pub total_media_bytes: i64,
+    /// Present items with no provider-metadata row.
+    pub missing_metadata: i64,
     pub needs_review: i64,
 }
 
@@ -1420,10 +1424,12 @@ impl SystemCountsResponse {
             items: c.items,
             missing_items: c.missing_items,
             shows: c.shows,
+            movies: c.movies,
             users: c.users,
             active_sessions: c.active_sessions,
             active_downloads: c.active_downloads,
             total_media_bytes: c.total_media_bytes,
+            missing_metadata: c.missing_metadata,
             needs_review: c.needs_review,
         }
     }
@@ -1492,6 +1498,8 @@ pub struct LibraryStorageResponse {
     pub item_count: i64,
     pub present_bytes: i64,
     pub missing_count: i64,
+    /// `movie`/`tv`/`music`/`other` — lets the overview group storage by type.
+    pub library_type: String,
 }
 
 impl LibraryStorageResponse {
@@ -1502,6 +1510,7 @@ impl LibraryStorageResponse {
             item_count: l.item_count,
             present_bytes: l.present_bytes,
             missing_count: l.missing_count,
+            library_type: l.library_type.clone(),
         }
     }
 }
@@ -1776,7 +1785,7 @@ pub struct HealthItemResponse {
     pub reason: String,
 }
 
-/// A health bucket (missing / needs_review).
+/// A health bucket (missing / needs_review / missing-metadata subgroup).
 #[derive(Debug, Serialize, ToSchema)]
 pub struct HealthGroupResponse {
     pub count: i64,
@@ -1800,6 +1809,34 @@ impl HealthItemResponse {
             reason: reason.to_owned(),
         }
     }
+}
+
+/// A metadata health entry — a season or show that lacks provider metadata.
+/// These have no file path, so the title carries the display label.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct MetadataHealthItemResponse {
+    pub id: String,
+    /// Display label — the show title for shows; "Show — Season N" for seasons.
+    pub title: String,
+}
+
+/// A missing-metadata subgroup (media items / seasons / shows).
+#[derive(Debug, Serialize, ToSchema)]
+pub struct MetadataHealthGroupResponse {
+    pub count: i64,
+    pub items: Vec<MetadataHealthItemResponse>,
+}
+
+/// The health report's missing-metadata section — items, seasons, and shows
+/// that have not been enriched yet, each with its own count + capped list.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct MissingMetadataResponse {
+    /// Media items (movies + episodes) with no provider-metadata row.
+    pub items: MetadataHealthGroupResponse,
+    /// TV seasons without a provider name.
+    pub seasons: MetadataHealthGroupResponse,
+    /// TV shows without a poster (the not-yet-enriched state).
+    pub shows: MetadataHealthGroupResponse,
 }
 
 /// Per-library pipeline status for the health page.
@@ -1840,20 +1877,22 @@ impl LibraryPipelineStatusResponse {
 #[derive(Debug, Serialize, ToSchema)]
 pub struct HealthReportResponse {
     pub checked_at: i64,
-    /// "ok" when both buckets are empty, else "attention".
+    /// "ok" when every bucket is empty, else "attention".
     pub summary: String,
     pub missing: HealthGroupResponse,
     pub needs_review: HealthGroupResponse,
+    pub missing_metadata: MissingMetadataResponse,
     pub libraries: Vec<LibraryPipelineStatusResponse>,
 }
 
 impl HealthReportResponse {
-    /// Assemble the report; `summary` is "ok" when both buckets are empty.
+    /// Assemble the report; `summary` is "ok" when every bucket is empty.
     pub fn new(
         checked_at: i64,
         summary: String,
         missing: HealthGroupResponse,
         needs_review: HealthGroupResponse,
+        missing_metadata: MissingMetadataResponse,
         libraries: Vec<LibraryPipelineStatusResponse>,
     ) -> Self {
         HealthReportResponse {
@@ -1861,7 +1900,59 @@ impl HealthReportResponse {
             summary,
             missing,
             needs_review,
+            missing_metadata,
             libraries,
+        }
+    }
+}
+
+// ── Admin: manual metadata resolve (health page) ────────────────────────────
+
+/// Body for `POST /admin/metadata/{item_id}/search` — search one named
+/// provider for the item's library type.
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct ProviderSearchRequest {
+    /// Provider display name (case-insensitive), e.g. "tmdb".
+    pub provider: String,
+    /// Free-text query sent to the provider.
+    pub query: String,
+}
+
+/// Body for `POST /admin/metadata/{item_id}/apply` — persist the provider
+/// entry identified by its provider id.
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct ProviderApplyRequest {
+    /// Provider display name (case-insensitive), e.g. "tmdb".
+    pub provider: String,
+    /// Provider-specific identifier returned by the search step.
+    pub provider_id: String,
+}
+
+/// One candidate returned by a provider search (the manual-resolve modal's
+/// pick list).
+#[derive(Debug, Serialize, ToSchema)]
+pub struct MetadataCandidateResponse {
+    pub provider_id: String,
+    pub title: String,
+    pub year: Option<i64>,
+    /// "movie" | "tv" | "music" | other free text.
+    pub media_type: String,
+}
+
+/// The configured match providers (the modal's provider picker).
+#[derive(Debug, Serialize, ToSchema)]
+pub struct MetadataProvidersResponse {
+    /// Distinct match-provider display names, sorted.
+    pub names: Vec<String>,
+}
+
+impl MetadataCandidateResponse {
+    pub fn from_result(r: &mariner_core::metadata::ProviderSearchResult) -> Self {
+        MetadataCandidateResponse {
+            provider_id: r.provider_id.clone(),
+            title: r.title.clone(),
+            year: r.year,
+            media_type: r.media_type.to_string(),
         }
     }
 }

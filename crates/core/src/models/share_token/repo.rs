@@ -147,6 +147,34 @@ pub async fn revoke(
     }
 }
 
+/// Hard-delete a share token — removes the row entirely (revocation keeps the
+/// row for the admin's oversight view; delete forgets the link ever existed).
+/// Returns `ShareTokenNotFound` when no such token exists at all.
+pub async fn delete(
+    pool: &SqlitePool,
+    write_actor: &WriteActorHandle,
+    token: &str,
+) -> Result<(), ModelError> {
+    match find_by_token(pool, token).await? {
+        None => Err(ModelError::ShareTokenNotFound(token.to_owned())),
+        Some(_) => {
+            let (tx, rx) = oneshot::channel();
+            write_actor
+                .send_high(WriteCommand::GenericDelete {
+                    table: TableName::ShareTokens,
+                    filter_columns: vec!["token"],
+                    filter_values: vec![SqlValue::text(token)],
+                    reply: tx,
+                })
+                .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+            rx.await
+                .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
+                .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+            Ok(())
+        }
+    }
+}
+
 #[derive(Debug, sqlx::FromRow)]
 struct ShareTokenRow {
     token: String,

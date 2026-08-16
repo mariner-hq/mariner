@@ -65,16 +65,25 @@ pub struct BackupService {
     write_actor: Option<WriteActorHandle>,
     db_path: PathBuf,
     backups_dir: PathBuf,
+    /// Server display name — baked into the backup file name so a directory
+    /// of backups is readable at a glance (`SERVER_DATE_TIME_mariner_backup.db`).
+    server_name: String,
     events: Option<crate::events::EventBus>,
 }
 
 impl BackupService {
-    pub fn new(pool: SqlitePool, db_path: PathBuf, backups_dir: PathBuf) -> Self {
+    pub fn new(
+        pool: SqlitePool,
+        db_path: PathBuf,
+        backups_dir: PathBuf,
+        server_name: String,
+    ) -> Self {
         Self {
             pool,
             write_actor: None,
             db_path,
             backups_dir,
+            server_name,
             events: None,
         }
     }
@@ -107,11 +116,24 @@ impl BackupService {
     pub async fn create(&self, admin_id: UserId) -> Result<Backup, BackupError> {
         let id = BackupId::new();
         let now = crate::util::now_secs()?;
-        let timestamp = now.to_string();
-        let file_name = format!("{timestamp}-{id}.db");
+        // Human-readable file name — `SERVER_NAME_DATE_TIME_mariner_backup.db`
+        // (ADR: readable backup dirs beat opaque UUID names).
+        // Human-readable file name — `SERVER_NAME_DATE_TIME_mariner_backup.db`
+        // (ADR: readable backup dirs beat opaque UUID names). A same-second
+        // create is disambiguated with a numeric suffix so two rapid backups
+        // never overwrite each other.
+        let stamp = crate::util::format_utc_timestamp(now);
+        let server = sanitize_file_part(&self.server_name);
+        let base_name = format!("{server}_{stamp}_mariner_backup.db");
         let db_path = self.db_path.clone();
         let backups_dir = self.backups_dir.clone();
-        let dest_for_task = backups_dir.join(&file_name);
+        let dest_for_task = backups_dir.join(&base_name);
+
+        // The creator's username (displayed in the Backups table) — resolved
+        // before the fs work so a deleted admin surfaces as a plain error.
+        let creator = crate::models::user::find_by_id(&self.pool, admin_id.clone())
+            .await
+            .map(|u| u.username)?;
 
         // The canonical absolute path is what gets persisted — a relative
         // `backups_dir` (the `./data/backups` default) would otherwise break
@@ -120,11 +142,19 @@ impl BackupService {
         let (size_bytes, file_path) =
             tokio::task::spawn_blocking(move || -> Result<(i64, String), BackupError> {
                 std::fs::create_dir_all(&backups_dir)?;
-                backup_db_to(&db_path, &dest_for_task)?;
-                let size = std::fs::metadata(&dest_for_task)
+                // Same-second uniqueness: bump a numeric suffix until the name
+                // is free (the common case takes the first iteration).
+                let mut dest = dest_for_task;
+                let mut attempt = 1u32;
+                while dest.exists() {
+                    dest = backups_dir.join(format!("{base_name}_{}", attempt + 1));
+                    attempt += 1;
+                }
+                backup_db_to(&db_path, &dest)?;
+                let size = std::fs::metadata(&dest)
                     .map(|m| m.len() as i64)
                     .map_err(BackupError::from)?;
-                let canonical = std::fs::canonicalize(&dest_for_task).map_err(BackupError::from)?;
+                let canonical = std::fs::canonicalize(&dest).map_err(BackupError::from)?;
                 Ok((size, canonical.to_string_lossy().to_string()))
             })
             .await
@@ -134,7 +164,7 @@ impl BackupService {
             id: id.clone(),
             file_path,
             size_bytes,
-            created_by: Some(admin_id),
+            created_by: Some(creator),
             created_at: now,
         };
         backup::insert(self.wa()?, &backup).await?;
@@ -206,7 +236,9 @@ impl BackupService {
             }
             // Delete any stale marker from a previous cancelled restore.
             let _ = std::fs::remove_file(&marker);
-            std::fs::write(&marker, path.to_string_lossy().as_bytes())?;
+            // Two lines: the backup path, then the backup id (kept out of the
+            // new human-readable filename, but needed for `backup.restored`).
+            std::fs::write(&marker, format!("{}\n{}\n", path.display(), backup.id))?;
             Ok(())
         })
         .await
@@ -214,6 +246,28 @@ impl BackupService {
         Ok(RestoreAccepted {
             restart_required: true,
         })
+    }
+}
+
+/// Keep only filesystem-safe characters in a backup file-name part — server
+/// names are free text, and a `/` or space would break the file name or the
+/// download attachment header.
+fn sanitize_file_part(value: &str) -> String {
+    let cleaned: String = value
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.' {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let trimmed = cleaned.trim_matches('-');
+    if trimmed.is_empty() {
+        "mariner".to_owned()
+    } else {
+        trimmed.to_owned()
     }
 }
 
@@ -268,25 +322,6 @@ fn backup_is_valid(path: &Path) -> bool {
     has_users && has_migrations
 }
 
-/// The backup id embedded in a server-constructed filename
-/// `{unix_secs}-{uuid7}.db` — used to publish `backup.restored` after boot.
-fn parse_backup_id(path: &Path) -> Option<String> {
-    let stem = path.file_stem()?.to_str()?;
-    // The id is the trailing 5 hyphen-separated UUID groups; the unix-seconds
-    // timestamp prefix never contains hyphens.
-    let id: String = stem
-        .rsplit('-')
-        .take(5)
-        .collect::<Vec<_>>()
-        .into_iter()
-        .rev()
-        .collect::<Vec<_>>()
-        .join("-");
-    crate::domain::BackupId::parse_str(&id)
-        .ok()
-        .map(|id| id.to_string())
-}
-
 /// Apply a pending restore at boot: verify the backup file, copy it over the
 /// DB path, drop stale WAL/SHM files, remove the marker. Returns the restored
 /// backup's id (`Some`) when a restore was applied; `None` when there was no
@@ -296,7 +331,14 @@ fn parse_backup_id(path: &Path) -> Option<String> {
 pub fn apply_pending_restore(db_path: &Path, backups_dir: &Path) -> Option<String> {
     let marker = backups_dir.join("restore.pending");
     let contents = std::fs::read_to_string(&marker).ok()?; // no marker — nothing to do
-    let backup_path = PathBuf::from(contents.trim());
+                                                           // Two lines: backup path, then backup id. The id line is optional (older
+                                                           // markers) — a bare path-only marker still restores, just without the event.
+    let mut lines = contents.lines();
+    let backup_path = PathBuf::from(lines.next()?.trim());
+    let backup_id = lines
+        .next()
+        .map(|line| line.trim().to_owned())
+        .filter(|s| !s.is_empty());
     if !backup_path.is_file() {
         tracing::error!(
             "pending restore references a missing backup file ({}); booting with the existing database",
@@ -322,12 +364,6 @@ pub fn apply_pending_restore(db_path: &Path, backups_dir: &Path) -> Option<Strin
                 "database restored from backup {} — restarting services against the restored DB",
                 backup_path.display()
             );
-            let backup_id = parse_backup_id(&backup_path);
-            if backup_id.is_none() {
-                tracing::warn!(
-                    "restored backup filename does not carry a parseable id — backup.restored event skipped"
-                );
-            }
             backup_id
         }
         Err(e) => {
@@ -362,8 +398,13 @@ mod tests {
         let db = test_db().await;
         let dir = tempfile::tempdir().expect("tempdir");
         let backups_dir = dir.path().join("fresh-backups"); // does not exist yet
-        let svc = BackupService::new(db.pool.clone(), db.db_path(), backups_dir.clone())
-            .with_write_actor(db.handle.clone());
+        let svc = BackupService::new(
+            db.pool.clone(),
+            db.db_path(),
+            backups_dir.clone(),
+            "Mariner".to_owned(),
+        )
+        .with_write_actor(db.handle.clone());
         let user = seed_user(&db.handle, "admin", true).await;
 
         let backup = svc.create(user.id.clone()).await.expect("create backup");
@@ -377,7 +418,11 @@ mod tests {
         let list = svc.list().await.expect("list");
         assert_eq!(list.len(), 1);
         assert_eq!(list[0].id, backup.id);
-        assert_eq!(list[0].created_by, Some(user.id));
+        assert_eq!(
+            list[0].created_by.as_deref(),
+            Some("admin"),
+            "creator stored as username"
+        );
 
         // The backup is a real SQLite DB.
         let conn = rusqlite::Connection::open(&backup.file_path).expect("open backup");
@@ -391,8 +436,13 @@ mod tests {
     async fn delete_removes_row_and_file() {
         let db = test_db().await;
         let dir = tempfile::tempdir().expect("tempdir");
-        let svc = BackupService::new(db.pool.clone(), db.db_path(), dir.path().join("backups"))
-            .with_write_actor(db.handle.clone());
+        let svc = BackupService::new(
+            db.pool.clone(),
+            db.db_path(),
+            dir.path().join("backups"),
+            "Mariner".to_owned(),
+        )
+        .with_write_actor(db.handle.clone());
         let user = seed_user(&db.handle, "admin", true).await;
         let backup = svc.create(user.id).await.expect("create");
         let file = PathBuf::from(&backup.file_path);
@@ -411,8 +461,13 @@ mod tests {
         let db = test_db().await;
         let dir = tempfile::tempdir().expect("tempdir");
         let backups_dir = dir.path().join("backups");
-        let svc = BackupService::new(db.pool.clone(), db.db_path(), backups_dir.clone())
-            .with_write_actor(db.handle.clone());
+        let svc = BackupService::new(
+            db.pool.clone(),
+            db.db_path(),
+            backups_dir.clone(),
+            "Mariner".to_owned(),
+        )
+        .with_write_actor(db.handle.clone());
         let user = seed_user(&db.handle, "admin", true).await;
         let backup = svc.create(user.id).await.expect("create");
 
@@ -488,8 +543,13 @@ mod tests {
         let db = test_db().await;
         let dir = tempfile::tempdir().expect("tempdir");
         let backups_dir = dir.path().join("backups");
-        let svc = BackupService::new(db.pool.clone(), db.db_path(), backups_dir.clone())
-            .with_write_actor(db.handle.clone());
+        let svc = BackupService::new(
+            db.pool.clone(),
+            db.db_path(),
+            backups_dir.clone(),
+            "Mariner".to_owned(),
+        )
+        .with_write_actor(db.handle.clone());
         let user = seed_user(&db.handle, "admin", true).await;
         let backup = svc.create(user.id).await.expect("create");
         // Corrupt the backup file after creation.
