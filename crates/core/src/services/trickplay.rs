@@ -175,6 +175,9 @@ pub struct TrickplayService {
 
 impl TrickplayService {
     /// Create the service.
+    // One parameter per config knob — each is a distinct setting surfaced in
+    // mariner.toml; bundling them would hide the per-knob defaults at the
+    // binary's call site (deliberate ADR-020 exception).
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         pool: SqlitePool,

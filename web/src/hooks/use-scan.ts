@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { client } from "@/lib/client";
 import { homeKeys, libraryKeys } from "@/lib/query-keys";
 import { useSseEvents, type SsePayload } from "@/hooks/use-event-source";
@@ -69,11 +69,25 @@ export const INITIAL_SCAN_STATE: ScanProgressState = { phase: "idle" };
 
 const LS_KEY_PREFIX = "mariner:scan:";
 
+/** Runtime guard for localStorage payloads (ADR-057): localStorage is a trust
+ *  boundary — `JSON.parse` yields any shape, and a valid-JSON-wrong-shape
+ *  payload must not flow into scan state. `phase` is the required
+ *  discriminator; the optional counters are type-normalized downstream
+ *  (`num()`, `??` defaults), mirroring this file's defensive accessor style. */
+export function isScanProgressState(value: unknown): value is ScanProgressState {
+  if (typeof value !== "object" || value === null) return false;
+  const candidate = value as Record<string, unknown>;
+  return candidate.phase === "idle" || candidate.phase === "walk" || candidate.phase === "complete";
+}
+
 /** @internal — exported for tests. */
 export function loadScanProgress(libraryId: string): ScanProgressState | undefined {
   try {
     const raw = localStorage.getItem(LS_KEY_PREFIX + libraryId);
-    if (raw) return JSON.parse(raw) as ScanProgressState;
+    if (raw) {
+      const parsed: unknown = JSON.parse(raw);
+      if (isScanProgressState(parsed)) return parsed;
+    }
   } catch { /* corrupted — treat as missing */ }
   return undefined;
 }
@@ -259,6 +273,12 @@ export function aggregateScanProgress(states: readonly ScanProgressState[]): Agg
   };
 }
 
+/** Throttle window for the wizard's localStorage persistence — SSE progress
+ *  events can arrive many times per second; each one used to run a
+ *  synchronous stringify + `setItem`. At most one write per window, with a
+ *  leading write and a trailing flush so the latest state always lands. */
+const PERSIST_THROTTLE_MS = 2_000;
+
 /**
  * Scan progress across several libraries at once (wizard step 3).
  * Seeds from localStorage on mount and persists every SSE update itself,
@@ -277,16 +297,58 @@ export function useScansProgress(
     }
     return seed;
   });
+  // Mirror of `state` kept in sync by the SSE handler — the handler's only
+  // writer. The next state is computed from it outside the `setState`
+  // updater, so persistence never runs inside a React updater.
+  const stateRef = useRef(state);
+
+  // Throttled persistence: events stage the newest state per library here;
+  // the flush writes at most once per window. The trailing timer and the
+  // unmount flush guarantee the latest state survives a refresh mid-scan
+  // even if the stream goes quiet (or the tab closes) inside a window.
+  const pendingWrites = useRef(new Map<string, ScanProgressState>());
+  const lastFlushAt = useRef(0);
+  const flushTimer = useRef<number | null>(null);
+
+  const flushPending = useCallback(() => {
+    flushTimer.current = null;
+    if (pendingWrites.current.size === 0) return;
+    for (const [libraryId, next] of pendingWrites.current) {
+      saveScanProgress(libraryId, next);
+    }
+    pendingWrites.current.clear();
+    lastFlushAt.current = Date.now();
+  }, []);
+
+  const scheduleFlush = useCallback(() => {
+    if (flushTimer.current !== null) return;
+    const delay = Math.max(0, PERSIST_THROTTLE_MS - (Date.now() - lastFlushAt.current));
+    if (delay === 0) {
+      // Leading edge: nothing written in this window yet — persist now.
+      flushPending();
+      return;
+    }
+    flushTimer.current = window.setTimeout(flushPending, delay);
+  }, [flushPending]);
+
+  // Unmount (refresh, wizard step change): clear the pending timer and write
+  // the staged window now, so the next mount seeds the latest state.
+  useEffect(() => {
+    return () => {
+      if (flushTimer.current !== null) window.clearTimeout(flushTimer.current);
+      flushPending();
+    };
+  }, [flushPending]);
 
   useSseEvents(SCAN_EVENT_NAMES, (payload) => {
     const libraryId = payload.library_id;
     if (typeof libraryId !== "string" || !libraryIds.includes(libraryId)) return;
-    setState((prev) => {
-      const current = prev[libraryId] ?? INITIAL_SCAN_STATE;
-      const next = scanReducer(current, payload);
-      saveScanProgress(libraryId, next);
-      return { ...prev, [libraryId]: next };
-    });
+    const current = stateRef.current[libraryId] ?? INITIAL_SCAN_STATE;
+    const next = scanReducer(current, payload);
+    stateRef.current = { ...stateRef.current, [libraryId]: next };
+    setState(stateRef.current);
+    pendingWrites.current.set(libraryId, next);
+    scheduleFlush();
     if (payload.event === "scan.completed") {
       void queryClient.invalidateQueries({ queryKey: libraryKeys.all });
       void queryClient.invalidateQueries({ queryKey: libraryKeys.detail(libraryId) });

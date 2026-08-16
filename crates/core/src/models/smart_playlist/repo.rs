@@ -22,6 +22,8 @@ use sqlx::{QueryBuilder, Sqlite, SqlitePool};
 use tokio::sync::oneshot;
 
 /// The exact media-item column list, matching the [`MediaItem`] struct shape.
+// Used by this crate's tests only (via find_matching_items).
+#[cfg_attr(not(test), allow(dead_code))]
 const ITEM_COLUMNS: &str = "mi.id, mi.library_id, mi.path, mi.size, mi.mtime, mi.missing_since, \
                             mi.season_id, mi.episode_number, mi.album_id, mi.track_number, \
                             mi.created_at, mi.updated_at";
@@ -193,6 +195,8 @@ pub async fn delete(write_actor: &WriteActorHandle, id: SmartPlaylistId) -> Resu
 
 /// Run the saved query: media items matching all rules, sorted and paginated.
 /// `restriction` optionally filters by content rating.
+// Used by this crate's tests only.
+#[cfg_attr(not(test), allow(dead_code))]
 pub async fn find_matching_items(
     pool: &SqlitePool,
     params: &EvaluateSmartPlaylistParams<'_>,
@@ -222,6 +226,8 @@ pub async fn find_matching_items(
 
 /// Count media items matching all rules (mirrors [`find_matching_items`]'s
 /// filters exactly, minus ordering and pagination).
+// Used by this crate's tests only.
+#[cfg_attr(not(test), allow(dead_code))]
 pub async fn count_matching_items(
     pool: &SqlitePool,
     filter: &SmartPlaylistFilter<'_>,
@@ -437,6 +443,8 @@ fn push_comparison(builder: &mut QueryBuilder<Sqlite>, op: ComparisonOperator) {
     };
 }
 
+// Used by this crate's tests only (via find_matching_items).
+#[cfg_attr(not(test), allow(dead_code))]
 fn push_sort(builder: &mut QueryBuilder<Sqlite>, sort: SmartPlaylistSort) {
     // NULLS FIRST/LAST needs SQLite >= 3.30; the bundled version is 3.51.3.
     // NULLs (missing year/rating) sort last on DESC and first on ASC.

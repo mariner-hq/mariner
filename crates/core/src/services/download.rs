@@ -3,8 +3,10 @@ use crate::config_store::ConfigStore;
 use crate::models::download::{self, Download, DownloadWithUser, NewDownload};
 use crate::models::error::ModelError;
 use crate::models::media_item;
+use crate::models::media_metadata;
 use crate::services::parental::assert_item_viewable;
 use crate::services::transcode::{audio_encoder_for, container_args, video_encoder_for};
+use crate::services::ServiceError;
 use crate::write_actor::WriteActorHandle;
 use crate::{DownloadId, ItemId, UserId};
 use std::path::{Path, PathBuf};
@@ -122,6 +124,20 @@ impl DownloadService {
     pub fn with_write_actor(mut self, handle: WriteActorHandle) -> Self {
         self.write_actor = Some(handle);
         self
+    }
+
+    /// Effective display titles for the given media item ids — one batched
+    /// metadata lookup (used by the admin download list). Items without a
+    /// metadata row are absent from the map.
+    pub async fn titles_for_item_ids(
+        &self,
+        item_ids: &[ItemId],
+    ) -> Result<std::collections::HashMap<ItemId, String>, ServiceError> {
+        let metadata = media_metadata::find_by_media_item_ids(&self.pool, item_ids).await?;
+        Ok(metadata
+            .into_iter()
+            .map(|m| (m.media_item_id, m.title))
+            .collect())
     }
 
     /// The write actor handle, required for any write path.

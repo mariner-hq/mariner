@@ -110,9 +110,10 @@ export function CollectionPickerDialog({ open, onOpenChange, targetKind, targetI
         />
         <Button
           variant="outline"
-          // Matches FIELD_INPUT_CLASSES' natural height (py-2.5 + text-sm
-          // line-height + border) so the row reads as one control.
-          className="h-[42px]"
+          // h-form-control matches FIELD_INPUT_CLASSES' natural height
+          // (py-2.5 + text-sm line-height + border) so the row reads as one
+          // control (design-system.md §8).
+          className="h-form-control"
           onClick={() => void createAndAdd()}
           disabled={!newName.trim() || creating}
         >

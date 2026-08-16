@@ -21,6 +21,8 @@ pub struct Artist {
 /// Fields are private and the only construction path is [`NewArtist::builder`],
 /// which requires every non-optional field and rejects an empty `name`. The
 /// repository layer reads fields through the `pub(crate)` accessors below.
+// Used by test_support (test-utils) and the api crate's tests.
+#[cfg_attr(not(feature = "test-utils"), allow(dead_code))]
 #[derive(Debug, Clone)]
 pub struct NewArtist {
     name: String,
@@ -30,13 +32,16 @@ pub struct NewArtist {
     updated_at: i64,
 }
 
+// Accessors are consumed by test_support::insert_artist (test-utils) when
+// binding INSERT parameters.
+// Used by test_support (test-utils) and the api crate's tests.
+#[cfg_attr(not(feature = "test-utils"), allow(dead_code))]
 impl NewArtist {
     /// Start building a new artist.
     pub fn builder() -> NewArtistBuilder {
         NewArtistBuilder::default()
     }
 
-    // Accessors used by the repository layer when binding INSERT parameters.
     pub(crate) fn name(&self) -> &str {
         &self.name
     }

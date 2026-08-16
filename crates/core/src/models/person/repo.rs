@@ -91,6 +91,8 @@ pub async fn search_by_name_like(
 }
 
 /// Find a person by name (case-sensitive exact match).
+// Used by this crate's tests only.
+#[cfg_attr(not(test), allow(dead_code))]
 pub async fn find_by_name(pool: &SqlitePool, name: &str) -> Result<Option<Person>, ModelError> {
     sqlx::query_as::<_, Person>(
         "SELECT id, name, provider_id, headshot_url, created_at, updated_at \
@@ -127,6 +129,8 @@ pub async fn find_by_names(
 }
 
 /// Find all cast roles for a single media item, ordered by billing_order.
+// Used by this crate's tests only.
+#[cfg_attr(not(test), allow(dead_code))]
 pub async fn find_cast_for_item(
     pool: &SqlitePool,
     media_item_id: ItemId,
@@ -146,6 +150,8 @@ pub async fn find_cast_for_item(
 }
 
 /// Find all crew roles for a single media item, ordered by job.
+// Used by this crate's tests only.
+#[cfg_attr(not(test), allow(dead_code))]
 pub async fn find_crew_for_item(
     pool: &SqlitePool,
     media_item_id: ItemId,
@@ -325,6 +331,8 @@ pub async fn count_credits_by_people_batch(
 ///
 /// `restriction` optionally excludes items whose content rating
 /// exceeds the user's maximum, mirroring the person credits listing.
+// Used by this crate's tests only.
+#[cfg_attr(not(test), allow(dead_code))]
 pub async fn count_items_by_person(
     pool: &SqlitePool,
     person_id: PersonId,
@@ -359,6 +367,8 @@ pub async fn count_items_by_person(
 /// Cast and crew credits in `media_item_cast` and `media_item_crew` are
 /// cascade-deleted automatically (ON DELETE CASCADE on the FK). This is
 /// idempotent — deleting a nonexistent person returns `Ok(())`.
+// Used by this crate's tests only.
+#[cfg_attr(not(test), allow(dead_code))]
 pub async fn delete(write_actor: &WriteActorHandle, id: PersonId) -> Result<(), ModelError> {
     write_actor
         .delete(

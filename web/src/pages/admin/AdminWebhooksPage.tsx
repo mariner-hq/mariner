@@ -26,6 +26,7 @@ import type { components } from "@/types/api";
 
 type WebhookConfigResponse = components["schemas"]["WebhookConfigResponse"];
 type TestOutcome = "delivered" | "failed";
+type TestResult = { outcome: TestOutcome; reason?: string };
 
 /** Webhook destinations for domain events — live configs, create/delete/test
  *  routed through the API (MAR-048). */
@@ -40,7 +41,7 @@ export function AdminWebhooksPage() {
   const [selectedEvents, setSelectedEvents] = useState<string[]>([]);
   const [deleteTarget, setDeleteTarget] = useState<WebhookConfigResponse | null>(null);
   const [testingId, setTestingId] = useState<string | null>(null);
-  const [testResults, setTestResults] = useState<Record<string, TestOutcome>>({});
+  const [testResults, setTestResults] = useState<Record<string, TestResult | undefined>>({});
   const [mutationError, setMutationError] = useState<string | null>(null);
 
   // Fresh form whenever the Add button is clicked — a dismissed draft must
@@ -75,8 +76,13 @@ export function AdminWebhooksPage() {
     setTestingId(id);
     testWebhook.mutate(id, {
       onSuccess: (result) =>
-        setTestResults((current) => ({ ...current, [id]: result.delivered ? "delivered" : "failed" })),
-      onError: () => setTestResults((current) => ({ ...current, [id]: "failed" })),
+        setTestResults((current) => ({
+          ...current,
+          [id]: result.delivered
+            ? { outcome: "delivered" }
+            : { outcome: "failed", reason: result.reason ?? undefined },
+        })),
+      onError: () => setTestResults((current) => ({ ...current, [id]: { outcome: "failed" } })),
       onSettled: () => setTestingId(null),
     });
   }
@@ -154,8 +160,13 @@ export function AdminWebhooksPage() {
                         )}
                         {testing ? strings.admin.webhooks.testing : strings.admin.webhooks.test}
                       </Button>
-                      {outcome === "delivered" && <Badge variant="accent">{strings.admin.webhooks.delivered}</Badge>}
-                      {outcome === "failed" && <Badge variant="destructive">{strings.admin.webhooks.deliveryFailed}</Badge>}
+                      {outcome?.outcome === "delivered" && <Badge variant="accent">{strings.admin.webhooks.delivered}</Badge>}
+                      {outcome?.outcome === "failed" && <Badge variant="destructive">{strings.admin.webhooks.deliveryFailed}</Badge>}
+                      {outcome?.outcome === "failed" && outcome.reason && (
+                        <span className="max-w-48 truncate text-xs text-on-surface-variant" title={outcome.reason}>
+                          {outcome.reason}
+                        </span>
+                      )}
                     </div>
                   </TableCell>
                   <TableCell className="text-right">

@@ -47,13 +47,11 @@ async fn list_activity(
     let (entries, total) = service
         .list(query.page.unwrap_or(0), query.per_page.unwrap_or(50))
         .await?;
-    Ok(Json(ActivityFeedResponse {
-        items: entries
-            .iter()
-            .map(ActivityFeedEntryDto::from_entry)
-            .collect(),
-        total,
-    }))
+    let items = entries
+        .iter()
+        .map(ActivityFeedEntryDto::from_entry)
+        .collect();
+    Ok(Json(ActivityFeedResponse::from_parts(items, total)))
 }
 
 #[cfg(test)]

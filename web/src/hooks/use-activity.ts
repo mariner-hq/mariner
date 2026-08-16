@@ -33,10 +33,11 @@ export function usePresence() {
  * of the real list can't touch the mock rows the bell/activity page render
  * (and vice versa).
  */
-export function useRecentActivity(limit = 5) {
+export function useRecentActivity(limit = 5, options?: { refetchInterval?: number | false }) {
   return useQuery({
     queryKey: activityKeys.recent(limit),
     queryFn: async () => assertOk(await client.events.activity_feed.get({ per_page: limit })).items,
+    ...options,
   });
 }
 

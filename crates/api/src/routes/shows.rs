@@ -28,6 +28,8 @@ use crate::error::ErrorBody;
 pub struct ShowsQuery {
     /// Restrict to shows belonging to this library.
     pub library_id: Option<String>,
+    /// Maximum shows to return (1-100). Absent = every matching show.
+    pub limit: Option<i64>,
 }
 
 /// Routes for the shows and seasons resources.
@@ -47,7 +49,10 @@ pub fn router() -> Router<crate::AppState> {
 #[utoipa::path(
     get,
     path = "/api/v1/shows",
-    params(("library_id" = Option<String>, Query, description = "Restrict to shows in this library")),
+    params(
+        ("library_id" = Option<String>, Query, description = "Restrict to shows in this library"),
+        ("limit" = Option<i64>, Query, description = "Maximum shows to return (1-100). Absent = every matching show"),
+    ),
     responses(
         (status = 200, description = "List of shows with episode counts", body = Vec<ShowResponse>),
         (status = 500, description = "Internal server error", body = ErrorBody),
@@ -64,7 +69,9 @@ pub async fn list_shows(
         .as_deref()
         .map(LibraryId::parse_str)
         .transpose()?;
-    let shows = service.list_shows(library_id).await?;
+    let shows = service
+        .list_shows(library_id, query.limit.map(|l| l.clamp(1, 100)))
+        .await?;
     let result = shows
         .iter()
         .map(|s| ShowResponse::from_show(&s.show, s.episode_count))

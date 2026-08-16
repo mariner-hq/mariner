@@ -33,7 +33,7 @@ function mockLogin() {
     mutateAsync: loginMutateAsync,
     isPending: false,
     error: null,
-  } as unknown as ReturnType<typeof useLogin>);
+  } as never);
 }
 
 function renderLoginPage(initialPath = "/login") {
@@ -74,7 +74,7 @@ describe("LoginPage", () => {
       data: false,
       error: undefined,
       isLoading: false,
-    } as unknown as ReturnType<typeof useRegistrationOpen>);
+    } as never);
     mockLogin();
   });
 
@@ -98,7 +98,7 @@ describe("LoginPage", () => {
       data: true,
       error: undefined,
       isLoading: false,
-    } as unknown as ReturnType<typeof useRegistrationOpen>);
+    } as never);
 
     renderLoginPage();
 
@@ -160,7 +160,7 @@ describe("LoginPage", () => {
       mutateAsync: vi.fn(),
       isPending: false,
       error: { code: "unauthorized", message: "invalid username or password" },
-    } as unknown as ReturnType<typeof useLogin>);
+    } as never);
 
     renderLoginPage();
 

@@ -1,6 +1,6 @@
 # Scanner & Enrichment Benchmarks
 
-**Last updated:** 2026-08-01
+**Last updated:** 2026-08-13
 
 > Per ADR-009, every scanning / perf-sensitive task must be checked against
 > the north-star numbers (sub-3s scan of 10k files, ~20MB idle RAM) before

@@ -7,7 +7,9 @@
 use crate::config::find_setting_def;
 use crate::config_store::ConfigStore;
 use crate::domain::LibraryId;
-use crate::models::{download, library, media_item, media_metadata, session, tv_show, user};
+use crate::models::{
+    download, library, media_item, media_metadata, session, tv_season, tv_show, user,
+};
 use crate::services::ServiceError;
 use sqlx::SqlitePool;
 use std::path::{Path, PathBuf};
@@ -51,6 +53,35 @@ pub struct LibraryStorage {
     /// The library's type (`movie`/`tv`/`music`/`other`) — lets the overview
     /// group storage by media type.
     pub library_type: String,
+}
+
+/// Media-library health snapshot for the admin dashboard: true bucket totals
+/// plus the capped row lists the UI renders. Computed from real state on
+/// demand; nothing is stored.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MediaHealth {
+    /// Total missing items (uncapped).
+    pub missing_total: i64,
+    /// Total needs-review items (uncapped).
+    pub needs_review_total: i64,
+    /// Newest missing items (capped at the admin UI's row limit).
+    pub missing_rows: Vec<media_item::HealthItem>,
+    /// Newest needs-review items (capped).
+    pub needs_review_rows: Vec<media_item::HealthItem>,
+    /// Present items with no metadata row (uncapped count).
+    pub item_meta_total: i64,
+    /// Seasons with no metadata row (uncapped count).
+    pub season_meta_total: i64,
+    /// Shows with no metadata row (uncapped count).
+    pub show_meta_total: i64,
+    /// Newest present items missing metadata (capped).
+    pub item_meta_rows: Vec<media_item::HealthItem>,
+    /// Newest seasons missing metadata (capped).
+    pub season_meta_rows: Vec<tv_season::SeasonHealthItem>,
+    /// Newest shows missing metadata (capped).
+    pub show_meta_rows: Vec<tv_show::ShowHealthItem>,
+    /// Every configured library, for the per-library pipeline status list.
+    pub libraries: Vec<library::Library>,
 }
 
 /// A server-owned cache directory whose size is reportable.
@@ -253,5 +284,60 @@ impl SystemService {
                 }
             })
             .collect())
+    }
+
+    /// Media-library health snapshot for the admin dashboard — true bucket
+    /// totals plus the capped row lists the UI renders. All reads are
+    /// independent, so they run concurrently (one pool round trip).
+    pub async fn media_health(&self) -> Result<MediaHealth, ServiceError> {
+        let (
+            missing_total,
+            needs_review_total,
+            missing_rows,
+            needs_review_rows,
+            item_meta_total,
+            season_meta_total,
+            show_meta_total,
+            item_meta_rows,
+            season_meta_rows,
+            show_meta_rows,
+            libraries,
+        ) = tokio::join!(
+            media_item::count_missing(&self.pool),
+            media_metadata::count_needs_review(&self.pool),
+            media_item::find_missing(&self.pool, 50),
+            media_item::find_needs_review(&self.pool, 50),
+            media_item::count_missing_metadata(&self.pool),
+            tv_season::count_missing_metadata(&self.pool),
+            tv_show::count_missing_metadata(&self.pool),
+            media_item::find_missing_metadata(&self.pool, 50),
+            tv_season::find_missing_metadata(&self.pool, 50),
+            tv_show::find_missing_metadata(&self.pool, 50),
+            library::find_all(&self.pool),
+        );
+        Ok(MediaHealth {
+            missing_total: missing_total?,
+            needs_review_total: needs_review_total?,
+            missing_rows: missing_rows?,
+            needs_review_rows: needs_review_rows?,
+            item_meta_total: item_meta_total?,
+            season_meta_total: season_meta_total?,
+            show_meta_total: show_meta_total?,
+            item_meta_rows: item_meta_rows?,
+            season_meta_rows: season_meta_rows?,
+            show_meta_rows: show_meta_rows?,
+            libraries: libraries?,
+        })
+    }
+
+    /// Probable duplicate files (same size + duration), grouped — the admin
+    /// duplicates report.
+    pub async fn duplicate_groups(
+        &self,
+        max_groups: i64,
+        max_items_per_group: i64,
+    ) -> Result<Vec<(media_item::DuplicateGroup, Vec<media_item::DuplicateItem>)>, ServiceError>
+    {
+        Ok(media_item::find_duplicate_groups(&self.pool, max_groups, max_items_per_group).await?)
     }
 }

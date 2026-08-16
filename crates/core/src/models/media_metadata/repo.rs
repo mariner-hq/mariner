@@ -72,6 +72,8 @@ pub fn push_content_rating_filter(
 }
 
 /// Find media metadata by the associated media item id.
+// Used by this crate's tests only.
+#[cfg_attr(not(test), allow(dead_code))]
 pub async fn find_by_media_item_id(
     pool: &SqlitePool,
     media_item_id: ItemId,
@@ -151,6 +153,8 @@ pub async fn count_needs_review(pool: &SqlitePool) -> Result<i64, ModelError> {
 
 /// Delete media metadata by media item id. Idempotent — returns `Ok(())`
 /// even if no row exists.
+// Used by this crate's tests only.
+#[cfg_attr(not(test), allow(dead_code))]
 pub async fn delete(
     write_actor: &WriteActorHandle,
     media_item_id: ItemId,

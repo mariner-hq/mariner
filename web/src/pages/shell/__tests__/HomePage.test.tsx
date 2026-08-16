@@ -60,7 +60,7 @@ beforeEach(() => {
   // mockReturnValue (not Once): the page can re-render while its rows load, so
   // the override must survive more than one useCurrentUser call.
   vi.mocked(useCurrentUser).mockReturnValue(
-    authSession({ username: "alice", display_name: "Alice" }) as unknown as ReturnType<typeof useCurrentUser>,
+    authSession({ username: "alice", display_name: "Alice" }) as never,
   );
 });
 
@@ -110,7 +110,7 @@ describe("HomePage", () => {
         username: "viewer",
         display_name: undefined,
         is_admin: false,
-      }) as unknown as ReturnType<typeof useCurrentUser>,
+      }) as never,
     );
     listGetMock.mockResolvedValue(apiOk([]));
     continueWatchingMock.mockResolvedValue(apiOk([]));

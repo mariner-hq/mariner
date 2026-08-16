@@ -78,7 +78,11 @@ export function useTechnicalInfo(id: string) {
 export function useRelatedShows(libraryId: string, excludeId: string) {
   const query = useQuery({
     queryKey: showKeys.related(libraryId),
-    queryFn: async () => assertOk(await client.shows.list.get({ library_id: libraryId })),
+    // Fetch one past the row cap so excluding the current show still fills
+    // the row (the server slices, so the library's whole show list is never
+    // transferred for a 20-item "more like this" row).
+    queryFn: async () =>
+      assertOk(await client.shows.list.get({ library_id: libraryId, limit: RELATED_MAX + 1 })),
     enabled: libraryId.length > 0,
   });
   const related = (query.data ?? []).filter((entry) => entry.id !== excludeId).slice(0, RELATED_MAX);

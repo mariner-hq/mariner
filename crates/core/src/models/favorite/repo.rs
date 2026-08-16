@@ -126,6 +126,8 @@ pub async fn remove(
 ///
 /// Rows created within the same second are ordered by their (arbitrary)
 /// UUID — the relative order of same-second favorites is unspecified.
+// Used by this crate's tests only.
+#[cfg_attr(not(test), allow(dead_code))]
 pub async fn list_for_user(
     pool: &SqlitePool,
     user_id: UserId,
@@ -142,6 +144,8 @@ pub async fn list_for_user(
 }
 
 /// Whether the given (user, media item) pair is currently favorited.
+// Used by this crate's tests only.
+#[cfg_attr(not(test), allow(dead_code))]
 pub async fn is_favorited(
     pool: &SqlitePool,
     user_id: UserId,

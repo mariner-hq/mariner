@@ -80,7 +80,12 @@ export function subscribeToEvents(name: string, handler: Handler): () => void {
  */
 export function useSseEvents(names: readonly string[], handler: Handler): void {
   const handlerRef = useRef(handler);
-  handlerRef.current = handler;
+  // Latest-handler ref, written after commit (never during render) so renders
+  // stay pure — the SSE callback always dispatches through the newest
+  // handler (events arrive asynchronously, so the effect has run by then).
+  useEffect(() => {
+    handlerRef.current = handler;
+  }, [handler]);
   // Stable key: the joined names. `names` itself is usually an inline array
   // literal — depending on it would resubscribe on every render.
   const key = names.join("\u0000");

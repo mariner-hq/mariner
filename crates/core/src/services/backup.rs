@@ -117,8 +117,6 @@ impl BackupService {
         let id = BackupId::new();
         let now = crate::util::now_secs()?;
         // Human-readable file name — `SERVER_NAME_DATE_TIME_mariner_backup.db`
-        // (ADR: readable backup dirs beat opaque UUID names).
-        // Human-readable file name — `SERVER_NAME_DATE_TIME_mariner_backup.db`
         // (ADR: readable backup dirs beat opaque UUID names). A same-second
         // create is disambiguated with a numeric suffix so two rapid backups
         // never overwrite each other.

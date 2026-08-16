@@ -49,7 +49,7 @@ export function PartyPage() {
         </button>
       </header>
 
-      <main className="relative z-10 mx-auto flex min-h-[70vh] w-full max-w-md flex-col items-center justify-center gap-6 p-6">
+      <main className="relative z-10 mx-auto flex min-h-party w-full max-w-md flex-col items-center justify-center gap-6 p-6">
         {session ? (
           <div className="w-full space-y-4 rounded-xl border border-outline-variant/30 bg-surface-container-high/90 p-6 shadow-2xl backdrop-blur">
             <div className="flex items-center justify-between">

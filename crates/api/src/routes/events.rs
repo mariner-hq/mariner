@@ -36,7 +36,7 @@ pub fn router() -> Router<crate::AppState> {
 )]
 pub async fn events(
     _auth: AuthUser,
-    State(tx): State<tokio::sync::broadcast::Sender<String>>,
+    State(tx): State<tokio::sync::broadcast::Sender<(String, String)>>,
 ) -> Result<Sse<impl futures::Stream<Item = Result<SseEvent, Infallible>>>, ApiError> {
     let stream =
         futures::stream::unfold(StreamState::Receiving(tx.subscribe()), |state| async move {
@@ -44,9 +44,10 @@ pub async fn events(
                 return None;
             };
             match rx.recv().await {
-                Ok(json) => {
-                    let name = event_name_from_json(&json);
-                    let event = SseEvent::default().data(json).event(name);
+                // (event_name, payload) — the name already travelled with the
+                // payload on the channel, so no JSON re-parse is needed.
+                Ok((name, payload)) => {
+                    let event = SseEvent::default().data(payload).event(name);
                     Some((Ok::<_, Infallible>(event), StreamState::Receiving(rx)))
                 }
                 Err(RecvError::Lagged(skipped)) => {
@@ -67,17 +68,8 @@ pub async fn events(
 
 /// Unfold state: receiving from the channel, or ended after a lag error.
 enum StreamState {
-    Receiving(tokio::sync::broadcast::Receiver<String>),
+    Receiving(tokio::sync::broadcast::Receiver<(String, String)>),
     Ended,
-}
-
-/// Extract the event name embedded in the serialized JSON for the SSE
-/// `event:` field. Unknown shapes fall back to the generic `message` name.
-fn event_name_from_json(json: &str) -> String {
-    serde_json::from_str::<serde_json::Value>(json)
-        .ok()
-        .and_then(|v| v.get("event").and_then(|e| e.as_str()).map(str::to_owned))
-        .unwrap_or_else(|| "message".to_owned())
 }
 
 #[cfg(test)]

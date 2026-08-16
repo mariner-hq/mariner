@@ -404,7 +404,7 @@ describe("ItemDetailPage", () => {
     expect(screen.getAllByText("Other Show").length).toBeGreaterThan(0);
     // The current show is excluded.
     expect(screen.queryByText("This Show")).not.toBeInTheDocument();
-    expect(showsListMock).toHaveBeenCalledWith({ library_id: "lib-tv" });
+    expect(showsListMock).toHaveBeenCalledWith({ library_id: "lib-tv", limit: 21 });
 
     // Selecting a related show navigates to the show page.
     fireEvent.click(screen.getByRole("button", { name: strings.itemActions.openDetails("Other Show") }));

@@ -1051,6 +1051,19 @@ impl EnrichmentService {
         // Progress logging interval: every 100 items or every item for small libs.
         let log_interval = if total <= 100 { 1 } else { 100 };
 
+        // One batched pre-check instead of a row-at-a-time probe per item:
+        // items enriched between the pre-filter and now are skipped. A DB
+        // error here is best-effort — the same as the old per-item guard.
+        let ids: Vec<ItemId> = items.iter().map(|i| i.id.clone()).collect();
+        let by_item: std::collections::HashMap<ItemId, media_metadata::MediaMetadata> =
+            match media_metadata::find_by_media_item_ids(&self.pool, &ids).await {
+                Ok(rows) => rows
+                    .into_iter()
+                    .map(|m| (m.media_item_id.clone(), m))
+                    .collect(),
+                Err(_) => std::collections::HashMap::new(),
+            };
+
         for (i, item) in items.iter().enumerate() {
             // Check for cancellation before dispatching.
             if cancel.load(Ordering::Relaxed) {
@@ -1059,11 +1072,9 @@ impl EnrichmentService {
                 break;
             }
 
-            // Per-item pre-check: skip items that were enriched between the
+            // Pre-check: skip items that were enriched between the
             // pre-filter and now (rare race, but cheap to catch).
-            if let Ok(Some(existing)) =
-                media_metadata::find_optional_by_media_item_id(&self.pool, item.id.clone()).await
-            {
+            if let Some(existing) = by_item.get(&item.id) {
                 if !existing.needs_review {
                     report.items_skipped += 1;
                     continue;

@@ -754,7 +754,7 @@ range-scanned and don't benefit from time-ordering.
 
 ### Decisions
 
-1. **25 id newtypes** (see `domain.rs`), each wrapping `String`,
+1. **30 id newtypes** (see `domain.rs`), each wrapping `String`,
    generated via `XxxId::new()` (`uuid::Uuid::now_v7`). `parse_str()`
    validates **and canonicalizes to hyphenated lowercase** UUID format
    (`ModelError::InvalidId`, 422 at the API) — input like
@@ -762,9 +762,12 @@ range-scanned and don't benefit from time-ordering.
    by the uuid crate's parser but is normalized before storage so
    equality comparisons and foreign-key lookups always match.
 2. **Every repo INSERT binds `XxxId::new()` as `?1`** with `id` in the
-   column list; `RETURNING id` returns the bound value. Tables without
-   an id column (sessions, share_tokens — token PKs; user_libraries —
-   composite PK) are unchanged.
+   column list; `RETURNING id` returns the bound value. The only tables
+   without an id column are share_tokens (token PK) and user_libraries
+   (composite PK). `sessions` gained an opaque UUID v7 `id` PK so the
+   admin device list revokes by id — the bearer token is a UNIQUE v4
+   column, never serialized to clients (migration
+   `20260815000005_session_ids.sql`).
 3. **API surface**: ids serialize as strings. Handlers use
    `Path(id): Path<String>` + `XxxId::parse_str(&id)?` (validates +
    canonicalizes — malformed ids get 422, not a misleading 404). DTO
@@ -782,12 +785,13 @@ range-scanned and don't benefit from time-ordering.
 7. **Cache layout**: trickplay sprite dirs, subtitle cache dirs, and
    download cache files are keyed by the UUID string (paths are stored
    in the DB, so serving/cleanup are unaffected).
-8. **v7 vs v4 split**: every **entity id** (25 newtypes in `domain.rs`)
+8. **v7 vs v4 split**: every **entity id** (30 newtypes in `domain.rs`)
    uses v7 via `XxxId::new()` → `Uuid::now_v7()`. Security **tokens**
-   (sessions, share tokens, HLS keys) use v4 via bare
-   `Uuid::new_v4().to_string()` — they live in tables without an `id`
-   column (token is the PK), are never foreign-keyed by an entity, and
-   benefit from maximum randomness.
+   (session tokens, share tokens, HLS keys) use v4 via bare
+   `Uuid::new_v4().to_string()` — they are never foreign-keyed by an
+   entity and benefit from maximum randomness. Session tokens sit under
+   an opaque UUID v7 `id` PK (revoke-by-id, §2); share tokens remain
+   the token-as-PK case.
 
 ### Implications for future tasks
 

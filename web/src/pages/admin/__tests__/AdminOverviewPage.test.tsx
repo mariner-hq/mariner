@@ -179,4 +179,26 @@ describe("AdminOverviewPage", () => {
     fireEvent.click(screen.getByRole("button", { name: strings.error.retry }));
     await waitFor(() => expect(infoMock).toHaveBeenCalledTimes(2));
   });
+
+  it("refetches storage and activity every 30s (visibility-aware interval)", async () => {
+    vi.useFakeTimers();
+    try {
+      infoMock.mockResolvedValue(apiOk(INFO));
+      storageMock.mockResolvedValue(apiOk(STORAGE));
+      activityMock.mockResolvedValue(apiOk(ACTIVITY));
+      renderAdminOverview();
+
+      await vi.waitFor(() => expect(screen.getByText("Mariner")).toBeInTheDocument());
+      expect(storageMock).toHaveBeenCalledTimes(1);
+      expect(activityMock).toHaveBeenCalledTimes(1);
+
+      // The page-level 30s interval lives on the queries now — TanStack
+      // pauses it while the tab is unfocused and refetches on focus.
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(storageMock).toHaveBeenCalledTimes(2);
+      expect(activityMock).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

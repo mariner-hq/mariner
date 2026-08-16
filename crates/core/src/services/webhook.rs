@@ -36,6 +36,16 @@ pub enum WebhookError {
     InvalidEventTypes,
 }
 
+/// Outcome of a webhook test delivery — surfaced to the admin so the Test
+/// button actually diagnoses a failure instead of showing a bare "failed".
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WebhookTestResult {
+    pub delivered: bool,
+    /// Why delivery failed (upstream HTTP status or transport error). `None`
+    /// on success.
+    pub reason: Option<String>,
+}
+
 /// Manages webhook configs and delivers event payloads.
 #[derive(Clone)]
 pub struct WebhookService {
@@ -161,8 +171,11 @@ impl WebhookService {
 
     /// Deliver a canned `webhook.test` payload to one config — the admin
     /// Test button. Same delivery path, but no bus publish, no retries: a
-    /// single POST; the caller sees delivered/failed.
-    pub async fn send_test(&self, config_id: WebhookConfigId) -> Result<bool, WebhookError> {
+    /// single POST; the caller sees delivered/failed plus the failure reason.
+    pub async fn send_test(
+        &self,
+        config_id: WebhookConfigId,
+    ) -> Result<WebhookTestResult, WebhookError> {
         let config =
             crate::models::webhook_config::find_by_id(&self.pool, config_id.clone()).await?;
         let payload = serde_json::json!({
@@ -173,15 +186,21 @@ impl WebhookService {
         })
         .to_string();
         match self.post(&config, &payload).await {
-            Ok(()) => Ok(true),
-            Err(e) => {
+            Ok(()) => Ok(WebhookTestResult {
+                delivered: true,
+                reason: None,
+            }),
+            Err(reason) => {
                 tracing::warn!(
                     event = "webhook.test_failed",
                     url = %config.url,
-                    error = %e,
+                    error = %reason,
                     "webhook test delivery failed"
                 );
-                Ok(false)
+                Ok(WebhookTestResult {
+                    delivered: false,
+                    reason: Some(reason),
+                })
             }
         }
     }
@@ -234,7 +253,9 @@ impl WebhookService {
         if resp.status().is_success() {
             Ok(())
         } else {
-            Err(format!("http {}", resp.status()))
+            // Numeric code only — a full reason-phrase display would leak
+            // upstream response detail into the admin UI's failure reason.
+            Err(format!("http {}", resp.status().as_u16()))
         }
     }
 }

@@ -147,6 +147,13 @@ impl LibraryService {
         })
     }
 
+    /// Fetch a single library row by id — no item count, no content
+    /// restriction. Handlers that only need the row (type checks, 404
+    /// resolution) use this instead of touching the repository directly.
+    pub async fn find_by_id(&self, id: LibraryId) -> Result<Library, ServiceError> {
+        Ok(library::find_by_id(&self.pool, id).await?)
+    }
+
     /// Create a library.
     ///
     /// The path must be non-empty and an existing directory — validating at

@@ -286,6 +286,11 @@ properties in components. Adding or changing one updates this file **and**
 | `transition-height` / `transition-width` | One-off property transitions (seek-track hover grow, progress fill) |
 | `.w-fill` / `.l-fill` | Runtime-percentage widths/lefts driven by a `--fill` custom property — components set only the CSS var (via `cssVars` in `lib/utils.ts`), never `width:`/`left:` inline (progress, seek-bar fills/thumb/tooltip) |
 | `.volume-slider` | Vertical volume slider (`writing-mode: vertical-lr`) — no stock utility exists |
+| `h-form-control` | Create-collection button height (42px) matching the input's natural height (`py-2.5` + `text-sm` line-height + border) so the row reads as one control |
+| `max-h-dialog` | Dialog scroll-region cap (roadmap list, tall pickers) — 60vh |
+| `min-h-viewport-remaining` | Full-surface loading state — viewport height minus page chrome (`calc(100vh - 12rem)`) so the centered spinner sits inside the content area |
+| `min-h-party` | Party page's content-centered column — keeps the hero above the fold (70vh) |
+| `.progress-indeterminate` | Indeterminate progress sweep (scan file-walk — no denominator yet); the global `prefers-reduced-motion` rule collapses the animation |
 
 ---
 

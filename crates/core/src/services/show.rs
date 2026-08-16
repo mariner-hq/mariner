@@ -36,7 +36,6 @@ pub struct ShowDetail {
     pub episode_count: i64,
 }
 
-/// Show capability: show/season listings and episode browsing.
 /// Show capability: the show/season browse path.
 #[derive(Clone)]
 pub struct ShowService {
@@ -50,14 +49,21 @@ impl ShowService {
     }
 
     /// List shows — optionally filtered to one library — ordered by title,
-    /// each with its episode count.
+    /// each with its episode count. `limit` caps the result before the
+    /// episode-count batch so truncated rows are never counted or counted-
+    /// then-dropped (related-shows rows on detail pages).
     pub async fn list_shows(
         &self,
         library_id: Option<LibraryId>,
+        limit: Option<i64>,
     ) -> Result<Vec<ShowWithCount>, ServiceError> {
         let shows = match library_id {
             Some(lib) => tv_show::find_by_library_id(&self.pool, lib).await?,
             None => tv_show::find_all(&self.pool).await?,
+        };
+        let shows = match limit {
+            Some(limit) if (limit as usize) < shows.len() => shows[..limit as usize].to_vec(),
+            _ => shows,
         };
         let ids: Vec<ShowId> = shows.iter().map(|s| s.id.clone()).collect();
         let counts = media_item::counts_by_show_ids(&self.pool, &ids).await?;

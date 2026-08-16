@@ -30,7 +30,7 @@ describe("RegisterPage", () => {
       mutateAsync: vi.fn(),
       isPending: false,
       error: null,
-    } as unknown as ReturnType<typeof useRegister>);
+    } as never);
   });
 
   it("renders the registration form with its title, reassurance, and local-auth note", () => {
@@ -69,7 +69,7 @@ describe("RegisterPage", () => {
       mutateAsync,
       isPending: false,
       error: null,
-    } as unknown as ReturnType<typeof useRegister>);
+    } as never);
 
     const { container } = renderWithProvider(<RegisterPage />);
 
@@ -89,7 +89,7 @@ describe("RegisterPage", () => {
       mutateAsync: vi.fn().mockResolvedValue(undefined),
       isPending: false,
       error: null,
-    } as unknown as ReturnType<typeof useRegister>);
+    } as never);
 
     const { container } = renderWithProvider(<RegisterPage />);
 

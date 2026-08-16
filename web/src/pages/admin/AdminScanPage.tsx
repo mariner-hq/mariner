@@ -144,7 +144,15 @@ function ScanRow({
 }) {
   const startScan = useStartScan();
   const ticker = useScanProgress(library.id);
-  const trickplay = useTrickplayStatus(library.id);
+  // Poll the trickplay pool only while this library has a run active (or the
+  // pool still has queued work) — the same predicate the page uses for the
+  // libraries list, so idle rows don't hit the endpoint every 10s.
+  const trickplay = useTrickplayStatus(
+    library.id,
+    library.scan_status === "scanning" ||
+      library.enrichment_status === "running" ||
+      library.probe_status === "running",
+  );
   const [error, setError] = useState<string | null>(null);
 
   const scanning = library.scan_status === "scanning" || ticker?.phase === "walk";

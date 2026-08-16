@@ -131,6 +131,32 @@
   transition-property: width;
 }
 
+/* Named layout utilities for one-off sizes (ADR-050) — documented in
+   design-system.md §8; never inline arbitrary values for these. */
+
+/* Create-collection button next to the name input: matches
+   FIELD_INPUT_CLASSES' natural height (py-2.5 + text-sm line-height +
+   border) so the row reads as one control. */
+@utility h-form-control {
+  height: 42px;
+}
+
+/* Dialog scroll region cap (roadmap list, tall pickers). */
+@utility max-h-dialog {
+  max-height: 60vh;
+}
+
+/* Full-surface loading state: viewport height minus the page chrome
+   (header + margin) the centered spinner should sit inside. */
+@utility min-h-viewport-remaining {
+  min-height: calc(100vh - 12rem);
+}
+
+/* Party page's content-centered column — keeps the hero above the fold. */
+@utility min-h-party {
+  min-height: 70vh;
+}
+
 /* Runtime-percentage fills: layout rules live here (ADR-050) and components
    only set the --fill custom property (via cssVars in lib/utils.ts). */
 .w-fill {

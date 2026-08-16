@@ -92,6 +92,9 @@ impl TranscodeQuery {
     ),
     tag = "streaming"
 )]
+// Axum extractor parameters — the framework calls this exact signature; a
+// params struct would need manual `FromRequestParts` plumbing for no caller
+// benefit (ADR-020 acknowledges the ergonomics wart and accepts it here).
 #[allow(clippy::too_many_arguments)]
 pub async fn stream_item(
     State(stream): State<StreamService>,
@@ -284,7 +287,7 @@ impl TranscodeBodyStream {
     ) -> Self {
         Self {
             _session: session,
-            inner: ReaderStream::new(stdout),
+            inner: ReaderStream::with_capacity(stdout, 64 * 1024),
         }
     }
 }
@@ -310,7 +313,9 @@ async fn build_full_response(
     let body = if method == Method::HEAD {
         Body::empty()
     } else {
-        let stream = ReaderStream::new(file);
+        // 64 KiB chunks — the tokio-util default (8 KiB) would turn a 2 GB
+        // movie into ~262k read syscalls instead of ~32k.
+        let stream = ReaderStream::with_capacity(file, 64 * 1024);
         Body::from_stream(stream)
     };
 
@@ -347,7 +352,7 @@ async fn build_partial_response(
             .map_err(|e| ApiError::Internal(format!("failed to seek file: {e}")))?;
 
         let limited = file.take(length);
-        let stream = ReaderStream::new(limited);
+        let stream = ReaderStream::with_capacity(limited, 64 * 1024);
         Body::from_stream(stream)
     };
 

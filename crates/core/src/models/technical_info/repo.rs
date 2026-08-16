@@ -14,6 +14,8 @@ use sqlx::SqlitePool;
 ///
 /// `probed` is the output of [`crate::probe::probe_file`] (or a parsed
 /// fixture in tests).
+// Used by the api crate's tests via the test-utils feature.
+#[cfg_attr(not(feature = "test-utils"), allow(dead_code))]
 pub async fn store_probe_result(
     pool: &SqlitePool,
     write_actor: &crate::write_actor::WriteActorHandle,

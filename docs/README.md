@@ -24,7 +24,6 @@ design).
 | Doc | What it covers |
 |---|---|
 | [API getting-started](api-getting-started.md) | Auth (sessions, cookies, OIDC), pagination, list → browse → stream walkthrough, versioning stance |
-| [Endpoint roadmap](plans/api-endpoint-roadmap.md) | Every endpoint, shipped or planned, with its task -- *working document, kept local (`docs/plans/` is gitignored)* |
 | OpenAPI spec | The live spec at `GET /api/v1/openapi.json` (interactive: `GET /api/v1/docs`) |
 
 The versioning commitment: **additive changes are safe within `/api/v1`**;

@@ -172,6 +172,8 @@ impl MediaMetadataBuilder {
 /// [`NewMediaMetadata::builder`], which requires every non-optional field and
 /// rejects an empty `title`. The repository layer reads fields through the
 /// `pub(crate)` accessors below.
+// Used by test_support (test-utils) and the api crate's tests.
+#[cfg_attr(not(feature = "test-utils"), allow(dead_code))]
 #[derive(Debug, Clone)]
 pub struct NewMediaMetadata {
     media_item_id: ItemId,
@@ -191,13 +193,16 @@ pub struct NewMediaMetadata {
     updated_at: i64,
 }
 
+// Accessors are consumed by test_support::insert_media_metadata (test-utils)
+// when binding INSERT parameters.
+// Used by test_support (test-utils) and the api crate's tests.
+#[cfg_attr(not(feature = "test-utils"), allow(dead_code))]
 impl NewMediaMetadata {
     /// Start building new metadata.
     pub fn builder() -> NewMediaMetadataBuilder {
         NewMediaMetadataBuilder::default()
     }
 
-    // Accessors used by the repository layer when binding INSERT parameters.
     pub(crate) fn media_item_id(&self) -> ItemId {
         self.media_item_id.clone()
     }

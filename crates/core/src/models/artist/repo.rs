@@ -32,6 +32,8 @@ pub async fn find_by_id(
 }
 
 /// Find an artist by name (case-sensitive exact match).
+// Used by the mariner crate's tests and this crate's tests via the test-utils feature.
+#[cfg_attr(not(feature = "test-utils"), allow(dead_code))]
 pub async fn find_by_name(pool: &SqlitePool, name: &str) -> Result<Option<Artist>, ModelError> {
     sqlx::query_as::<_, Artist>(
         "SELECT id, name, provider_id, provider, created_at, updated_at \
@@ -64,6 +66,8 @@ pub async fn find_by_name_case_insensitive(
 ///
 /// Returns `DatabaseError` if a foreign key constraint is triggered
 /// (e.g. the artist still has albums — `ON DELETE RESTRICT`).
+// Used by this crate's tests only.
+#[cfg_attr(not(test), allow(dead_code))]
 pub async fn delete(write_actor: &WriteActorHandle, id: ArtistId) -> Result<(), ModelError> {
     write_actor
         .delete(

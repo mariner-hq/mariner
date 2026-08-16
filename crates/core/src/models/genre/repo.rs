@@ -28,6 +28,8 @@ pub async fn find_all(pool: &SqlitePool) -> Result<Vec<Genre>, ModelError> {
 }
 
 /// Find a genre by name (case-sensitive exact match).
+// Used by this crate's tests only.
+#[cfg_attr(not(test), allow(dead_code))]
 pub async fn find_by_name(pool: &SqlitePool, name: &str) -> Result<Option<Genre>, ModelError> {
     sqlx::query_as::<_, Genre>(
         "SELECT id, name, created_at, updated_at \
@@ -64,6 +66,8 @@ pub async fn find_by_names(
 }
 
 /// Find all genres tagged to a given media item.
+// Used by this crate's tests only.
+#[cfg_attr(not(test), allow(dead_code))]
 pub async fn find_genres_for_item(
     pool: &SqlitePool,
     media_item_id: ItemId,
@@ -147,6 +151,8 @@ pub async fn find_genres_for_items_batch(
 /// if the genre id does not exist (callers should validate the genre id
 /// separately if needed, and use [`count_items_by_genre`] to determine
 /// the total for pagination metadata).
+// Used by this crate's tests only.
+#[cfg_attr(not(test), allow(dead_code))]
 pub async fn find_item_ids_by_genre(
     pool: &SqlitePool,
     params: &FindItemsByGenreParams,
@@ -237,6 +243,8 @@ pub async fn count_items_by_genres_batch(
 /// Genre tags in `media_item_genres` are cascade-deleted automatically
 /// (ON DELETE CASCADE on the FK). The `genres` row itself is removed.
 /// This is idempotent — deleting a nonexistent genre returns `Ok(())`.
+// Used by this crate's tests only.
+#[cfg_attr(not(test), allow(dead_code))]
 pub async fn delete(write_actor: &WriteActorHandle, id: GenreId) -> Result<(), ModelError> {
     write_actor
         .delete(

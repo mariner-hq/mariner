@@ -405,10 +405,12 @@ pub struct AppState {
     /// [`AppState::new`] — today that is the logging subscriber; future
     /// subscribers (search index, websockets, …) register here too.
     pub events: EventBus,
-    /// Broadcast channel carrying serialized domain events for SSE clients.
-    /// The [`SseSubscriber`](mariner_core::event_subscribers::SseSubscriber)
+    /// Broadcast channel carrying `(event_name, payload_json)` pairs for SSE
+    /// clients — the name rides alongside the payload so the route never
+    /// re-parses the JSON. The
+    /// [`SseSubscriber`](mariner_core::event_subscribers::SseSubscriber)
     /// pushes onto it; `GET /api/v1/events` fans out to one receiver per client.
-    pub event_broadcast: tokio::sync::broadcast::Sender<String>,
+    pub event_broadcast: tokio::sync::broadcast::Sender<(String, String)>,
     /// Externally-visible base URL of this server.
     ///
     /// When set, handlers should use this to construct absolute URLs
@@ -918,7 +920,7 @@ impl axum::extract::FromRef<AppState> for EventBus {
     }
 }
 
-impl axum::extract::FromRef<AppState> for tokio::sync::broadcast::Sender<String> {
+impl axum::extract::FromRef<AppState> for tokio::sync::broadcast::Sender<(String, String)> {
     fn from_ref(state: &AppState) -> Self {
         state.event_broadcast.clone()
     }

@@ -117,6 +117,8 @@ fn build_effective(
 }
 
 /// Insert a new metadata override row and return the full row with its generated id.
+// Used by test_support and this crate's tests via the test-utils feature.
+#[cfg_attr(not(feature = "test-utils"), allow(dead_code))]
 pub async fn insert(
     write_actor: &WriteActorHandle,
     new: &NewMetadataOverride,
@@ -227,6 +229,8 @@ pub async fn find_by_media_item_ids(
 ///
 /// Returns `MetadataOverrideNotFound` if no override exists for the given
 /// `media_item_id` and `field_name`.
+// Used by this crate's tests only.
+#[cfg_attr(not(test), allow(dead_code))]
 pub async fn update(
     write_actor: &WriteActorHandle,
     pool: &SqlitePool,
@@ -338,6 +342,8 @@ pub async fn clear_override(
 /// Returns `None` when no `media_metadata` row exists for the given item.
 /// Returns effective metadata with `has_overrides = false` when no overrides
 /// exist, or with overrides applied when they do.
+// Used by this crate's tests only.
+#[cfg_attr(not(test), allow(dead_code))]
 pub async fn effective_metadata(
     pool: &SqlitePool,
     media_item_id: ItemId,

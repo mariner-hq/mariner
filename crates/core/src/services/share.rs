@@ -55,7 +55,6 @@ impl ShareService {
 
     /// Private accessor — all write call sites use this instead of directly
     /// referencing `self.write_actor`.
-    #[allow(dead_code)]
     fn wa(&self) -> Result<&WriteActorHandle, ServiceError> {
         self.write_actor
             .as_ref()
