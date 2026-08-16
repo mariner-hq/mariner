@@ -28,7 +28,7 @@ docs/
   context.md    -- living codebase state, updated after every task
   decisions.md  -- architecture decisions (ADRs), read before every task
   tasks.md      -- task queue, the only file you update day-to-day
-  skills/       -- reusable agent skills (e.g. quality-review)
+  skills/       -- reusable agent skills (e.g. eagle-eye)
 scripts/
   run.sh        -- pre-flight automation + hands off to the agent
   verify.sh     -- scoped post-task verification gate (ADR-032)
