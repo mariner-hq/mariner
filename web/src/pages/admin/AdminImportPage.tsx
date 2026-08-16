@@ -6,7 +6,7 @@ import { strings } from "@/lib/strings";
 export function AdminImportPage() {
   return (
     <AdminPageLayout title={strings.admin.import.title} body={strings.admin.import.subtitle}>
-      <ComingSoonPanel feature="MAR-061" />
+      <ComingSoonPanel />
     </AdminPageLayout>
   );
 }

@@ -74,7 +74,7 @@ export function AppShell() {
         <ShellRail isAdmin={isAdmin} />
         <main id="main-content" className="pb-24 pt-24 lg:pl-72">
           <div className="content-main px-gutter-mobile md:px-gutter-desktop">
-            <Outlet />
+              <Outlet />
           </div>
         </main>
         <ShellBottomNav isAdmin={isAdmin} />

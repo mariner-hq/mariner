@@ -11,16 +11,16 @@ export interface AdminPageHeaderProps {
   actions?: ReactNode;
 }
 
-/** Admin page header — display title, body copy, optional subline and actions. */
+/** Admin page header — compact title row, then the tab bar directly beneath. */
 export function AdminPageHeader({ title, body, subline, actions }: AdminPageHeaderProps) {
   return (
-    <div className="mb-8 flex flex-col justify-between gap-4 border-b border-outline-variant/30 pb-4 sm:flex-row sm:items-end">
-      <div>
-        <h1 className="text-display-hero font-display-hero tracking-tight text-on-surface">{title}</h1>
-        <p className="mt-2 text-body-md text-on-surface-variant">{body}</p>
+    <div className="mb-5 flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
+      <div className="min-w-0">
+        <h1 className="text-headline-lg font-headline-lg tracking-tight text-on-surface">{title}</h1>
+        <p className="mt-1 text-body-md text-on-surface-variant">{body}</p>
         {subline && <div className="mt-1">{subline}</div>}
       </div>
-      {actions && <div>{actions}</div>}
+      {actions && <div className="shrink-0">{actions}</div>}
     </div>
   );
 }
@@ -30,12 +30,15 @@ export interface AdminPageLayoutProps extends AdminPageHeaderProps {
   children: ReactNode;
 }
 
-/** Shared admin page skeleton — wrapper, header, sub-nav, then page content. */
+/** Shared admin page skeleton — title row, the admin tab bar, then the page
+ *  content as one block (title → tabs → content; no hero band in between). */
 export function AdminPageLayout({ title, body, subline, actions, className, children }: AdminPageLayoutProps) {
   return (
     <div className={cn("py-4", className)}>
       <AdminPageHeader title={title} body={body} subline={subline} actions={actions} />
-      <AdminNav />
+      {/* The desktop rail carries admin navigation (lg+); the pill bar is the
+          mobile fallback where there is no rail. */}
+      <AdminNav className="lg:hidden" />
       {children}
     </div>
   );

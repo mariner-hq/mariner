@@ -55,7 +55,7 @@ export function DownloadsPage() {
       )}
 
       {state.length === 0 ? (
-        <EmptyState className="min-h-0" title={strings.downloads.emptyTitle} body={strings.downloads.emptyBody} />
+        <EmptyState title={strings.downloads.emptyTitle} body={strings.downloads.emptyBody} />
       ) : (
         <ul className="space-y-3">
           {state.map((download) => (

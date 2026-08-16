@@ -145,7 +145,7 @@ export function SmartPlaylistDetailPage() {
       )}
 
       {!isError && items.length === 0 && (
-        <EmptyState className="min-h-0" title={strings.collections.noMatchesTitle} />
+        <EmptyState title={strings.collections.noMatchesTitle} />
       )}
 
       {!isError && items.length > 0 && (

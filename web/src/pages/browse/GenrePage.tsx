@@ -55,11 +55,11 @@ export function GenrePage() {
       )}
 
       {!isError && items.length === 0 && (
-        <EmptyState
-          className="mt-6 min-h-0"
-          title={strings.genre.noItemsTitle}
-          body={strings.genre.noItemsBody}
-        />
+          <EmptyState
+            className="mt-6"
+            title={strings.genre.noItemsTitle}
+            body={strings.genre.noItemsBody}
+          />
       )}
 
       {!isError && items.length > 0 && (

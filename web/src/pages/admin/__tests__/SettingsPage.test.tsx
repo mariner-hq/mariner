@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import {
   createMemoryHistory,
   createRootRoute,
@@ -70,18 +70,24 @@ beforeEach(() => {
 });
 
 describe("SettingsPage", () => {
-  it("renders the settings hub with its seven tabs", async () => {
+  it("renders every settings section under the page title", async () => {
     listGetMock.mockResolvedValue(apiOk(SETTINGS));
     renderSettings();
 
     expect(await screen.findByRole("heading", { name: strings.settings.title })).toBeInTheDocument();
-    expect(await screen.findByRole("tab", { name: strings.settings.general })).toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: strings.settings.settings.session })).toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: strings.settings.settings.logging })).toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: strings.settings.downloads })).toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: strings.settings.playback })).toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: strings.settings.settings.events })).toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: BANDWIDTH_POWER_LABEL })).toBeInTheDocument();
+    // The header renders immediately; wait for the snapshot so the sections mount.
+    await screen.findByText(strings.settings.serverName);
+    for (const section of [
+      strings.settings.general,
+      strings.settings.settings.session,
+      strings.settings.settings.logging,
+      strings.settings.downloads,
+      strings.settings.playback,
+      strings.settings.settings.events,
+      BANDWIDTH_POWER_LABEL,
+    ]) {
+      expect(screen.getByRole("region", { name: section })).toBeInTheDocument();
+    }
   });
 
   it("renders a card per editable general setting with badges, save, and reset", async () => {
@@ -97,8 +103,6 @@ describe("SettingsPage", () => {
   it("shows the restart badge for restart-required settings", async () => {
     listGetMock.mockResolvedValue(apiOk(SETTINGS));
     renderSettings();
-
-    fireEvent.click(await screen.findByRole("tab", { name: strings.settings.settings.logging }));
 
     expect(await screen.findByText(strings.settings.settings.restartRequired)).toBeInTheDocument();
   });
@@ -117,27 +121,25 @@ describe("SettingsPage", () => {
     await waitFor(() => expect(updatePutMock).toHaveBeenCalledWith("server.name", { value: "Films" }));
   });
 
-  it("shows the read-only server, OIDC, and providers cards on the general tab", async () => {
+  it("shows the read-only server, OIDC, and providers cards in the general section", async () => {
     listGetMock.mockResolvedValue(apiOk(SETTINGS));
     renderSettings();
 
     expect(await screen.findByText(strings.settings.settings.readOnlyCard)).toBeInTheDocument();
     expect(screen.getByText(strings.settings.settings.bindAddress)).toBeInTheDocument();
+    expect(screen.getByText(strings.settings.settings.port)).toBeInTheDocument();
     expect(screen.getByText(strings.settings.settings.oidcCard)).toBeInTheDocument();
     expect(screen.getByText(strings.settings.settings.oidcNotConfigured)).toBeInTheDocument();
     expect(screen.getByText(strings.settings.settings.providersConfigured)).toBeInTheDocument();
     expect(screen.getByText("tmdb")).toBeInTheDocument();
   });
 
-  it("renders the deferred bandwidth and power panels in the last tab", async () => {
+  it("renders the deferred bandwidth and power panels", async () => {
     listGetMock.mockResolvedValue(apiOk(SETTINGS));
     renderSettings();
 
-    fireEvent.click(await screen.findByRole("tab", { name: BANDWIDTH_POWER_LABEL }));
-
     expect(await screen.findAllByText(strings.admin.comingSoon.title)).toHaveLength(2);
-    expect(screen.getByText(`${strings.admin.comingSoon.body} (MAR-073)`)).toBeInTheDocument();
-    expect(screen.getByText(`${strings.admin.comingSoon.body} (MAR-062)`)).toBeInTheDocument();
+    expect(screen.getAllByText(strings.admin.comingSoon.body)).toHaveLength(2);
   });
 
   it("surfaces a settings fetch failure with a retry action", async () => {
@@ -179,7 +181,9 @@ describe("SettingsPage", () => {
 
     const input = await screen.findByLabelText<HTMLInputElement>(strings.settings.serverName);
     fireEvent.change(input, { target: { value: "Films" } });
-    fireEvent.click(screen.getByRole("button", { name: strings.settings.settings.reset }));
+    // Every card has a Reset now that sections stack — the first card is
+    // server.name (the general section renders first).
+    fireEvent.click(screen.getAllByRole("button", { name: strings.settings.settings.reset })[0]);
 
     await waitFor(() => expect(deleteMock).toHaveBeenCalledWith("server.name"));
     await waitFor(() => expect(input).toHaveValue("Mariner"));
@@ -189,9 +193,9 @@ describe("SettingsPage", () => {
     listGetMock.mockResolvedValue(apiOk(SETTINGS));
     renderSettings();
 
-    fireEvent.click(await screen.findByRole("tab", { name: strings.settings.settings.session }));
-    const input = await screen.findByLabelText<HTMLInputElement>(strings.settings.settings.sessionExpiry);
-    const saveButton = screen.getByRole("button", { name: strings.settings.save });
+    const sessionSection = await screen.findByRole("region", { name: strings.settings.settings.session });
+    const input = within(sessionSection).getByLabelText<HTMLInputElement>(strings.settings.settings.sessionExpiry);
+    const saveButton = within(sessionSection).getByRole("button", { name: strings.settings.save });
 
     expect(saveButton).toBeEnabled();
     fireEvent.change(input, { target: { value: "" } });

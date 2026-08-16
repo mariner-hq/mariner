@@ -78,7 +78,6 @@ export function SearchPage() {
   function tabEmptyState(label: string) {
     return (
       <EmptyState
-        className="min-h-0"
         title={strings.search.noResultsTab(label)}
         body={strings.search.noResultsTabBody}
         action={
@@ -115,15 +114,15 @@ export function SearchPage() {
       </div>
 
       {trimmed === "" ? (
-        <EmptyState className="min-h-0" title={strings.search.promptTitle} body={strings.search.promptBody} />
+        <EmptyState title={strings.search.promptTitle} body={strings.search.promptBody} />
       ) : isError ? (
-        <EmptyState className="min-h-0" title={strings.error.generic} body={strings.search.errorBody} />
+        <EmptyState title={strings.error.generic} body={strings.search.errorBody} />
       ) : isLoading || !page ? (
         <PosterGridSkeleton heading count={8} />
       ) : filter === "people" ? (
         people.length === 0 ? (
           items.length === 0 ? (
-            <EmptyState className="min-h-0" title={strings.search.noResults} body={strings.search.noResultsBody} />
+            <EmptyState title={strings.search.noResults} body={strings.search.noResultsBody} />
           ) : (
             tabEmptyState(TAB_LABELS.people)
           )
@@ -146,10 +145,9 @@ export function SearchPage() {
       ) : visibleItems.length === 0 ? (
         items.length === 0 ? (
           people.length === 0 ? (
-            <EmptyState className="min-h-0" title={strings.search.noResults} body={strings.search.noResultsBody} />
+            <EmptyState title={strings.search.noResults} body={strings.search.noResultsBody} />
           ) : (
             <EmptyState
-              className="min-h-0"
               title={strings.search.noMediaFound}
               body={strings.search.noMediaFoundBody(people.length)}
               action={
@@ -164,7 +162,6 @@ export function SearchPage() {
           // the loaded page may still have them on later pages, so the state
           // must not claim a definitive "no results" (and keep load-more).
           <EmptyState
-            className="min-h-0"
             title={strings.search.noResultsTabYet(TAB_LABELS[filter])}
             body={strings.search.noResultsTabYetBody}
             action={

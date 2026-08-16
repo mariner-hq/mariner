@@ -3,6 +3,7 @@ import { useNavigate, useSearch } from "@tanstack/react-router";
 import { FolderOpen, HardDrive, X } from "lucide-react";
 import { AdminNav } from "@/components/admin/AdminNav";
 import { Button } from "@/components/ui/Button";
+import { PageSkeleton } from "@/components/ui/PageSkeleton";
 import { useCreateLibrary, useDetectedFolders, useLibrary, useUpdateLibrary } from "@/hooks/use-libraries";
 import { isApiError } from "@/lib/api";
 import { FIELD_INPUT_CLASSES as adminInputClasses } from "@/lib/constants";
@@ -60,7 +61,7 @@ function LibraryForm({ existing, editMode }: { existing: LibraryResponse | undef
         >
           <X className="h-5 w-5" />
         </button>
-        <p className="mt-8 text-center text-on-surface-variant">{strings.auth.loading}</p>
+        <PageSkeleton shape="form" showTitle className="mt-6" />
       </div>
     );
   }
@@ -100,7 +101,7 @@ function LibraryForm({ existing, editMode }: { existing: LibraryResponse | undef
         {existing ? strings.admin.libraries.edit : strings.admin.libraries.add}
       </h1>
       <p className="mt-1 text-body-md text-on-surface-variant">{strings.admin.overview.librariesBody}</p>
-      <AdminNav />
+      <AdminNav className="lg:hidden" />
 
       <form
         className="mt-6 space-y-5 rounded-xl border border-outline-variant/30 bg-surface-container p-5"

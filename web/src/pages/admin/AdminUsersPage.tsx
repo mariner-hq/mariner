@@ -4,13 +4,13 @@ import { Pencil, Trash2 } from "lucide-react";
 import { AdminPageLayout } from "@/components/admin/AdminPageLayout";
 import { Avatar } from "@/components/ui/Avatar";
 import { Badge } from "@/components/ui/Badge";
+import { PageSkeleton } from "@/components/ui/PageSkeleton";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { ErrorState } from "@/components/ui/ErrorState";
 import { Input } from "@/components/ui/Input";
 import { Label } from "@/components/ui/Label";
-import { LoadingState } from "@/components/ui/LoadingState";
 import { Switch } from "@/components/ui/Switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/Table";
 import { useAdminUsers, useCreateUser, useDeleteUser } from "@/hooks/use-admin-users";
@@ -87,7 +87,7 @@ export function AdminUsersPage() {
       }
     >
       {isPending ? (
-        <LoadingState label={strings.common.loading} />
+        <PageSkeleton shape="table" />
       ) : isError ? (
         <ErrorState
           title={strings.error.generic}

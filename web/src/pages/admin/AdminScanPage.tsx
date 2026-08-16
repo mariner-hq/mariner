@@ -1,12 +1,13 @@
-import { AlertCircle, CalendarClock, HardDrive, Loader2, Play } from "lucide-react";
+import { AlertCircle, CalendarClock, Loader2, Play } from "lucide-react";
 import { useState } from "react";
 import { useSearch } from "@tanstack/react-router";
 import { AdminPageLayout } from "@/components/admin/AdminPageLayout";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
+import { EmptyState } from "@/components/ui/EmptyState";
 import { ErrorState } from "@/components/ui/ErrorState";
-import { LoadingState } from "@/components/ui/LoadingState";
+import { PageSkeleton } from "@/components/ui/PageSkeleton";
 import { Select } from "@/components/ui/Select";
 import { Switch } from "@/components/ui/Switch";
 import { useLibrarySchedules, useDeleteSchedule, useUpsertSchedule } from "@/hooks/use-library-schedules";
@@ -71,7 +72,7 @@ export function AdminScanPage() {
   return (
     <AdminPageLayout title={strings.admin.scan.title} body={strings.admin.overview.scanBody}>
       {isPending ? (
-        <LoadingState label={strings.common.loading} />
+        <PageSkeleton shape="list" />
       ) : isError ? (
         <ErrorState
           title={strings.error.generic}
@@ -82,12 +83,7 @@ export function AdminScanPage() {
           }
         />
       ) : libraries.length === 0 ? (
-        <div className="rounded-xl border border-dashed border-outline-variant px-6 py-12 text-center">
-          <HardDrive className="mx-auto h-8 w-8 text-on-surface-variant" aria-hidden="true" />
-          <p className="mt-2 text-body-md text-on-surface-variant">
-            {strings.admin.libraries.emptyBody}
-          </p>
-        </div>
+        <EmptyState title={strings.admin.libraries.emptyTitle} body={strings.admin.libraries.emptyBody} />
       ) : (
         <>
           <ul className="divide-y divide-outline-variant/30 rounded-xl border border-outline-variant/30 bg-surface-container">

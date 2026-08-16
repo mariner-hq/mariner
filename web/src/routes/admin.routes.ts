@@ -1,31 +1,31 @@
 import { createRoute } from "@tanstack/react-router";
-import { lazyPage } from "@/lib/lazy";
 import { shellRoute } from "./layout.routes";
 import { isRequestFilter, type RequestFilter } from "@/lib/constants";
+import { AdminOverviewPage } from "@/pages/admin/AdminOverviewPage";
+import { AdminUsersPage } from "@/pages/admin/AdminUsersPage";
+import { AdminUserDetailPage } from "@/pages/admin/AdminUserDetailPage";
+import { AdminLibrariesPage } from "@/pages/admin/AdminLibrariesPage";
+import { AdminLibraryFormPage } from "@/pages/admin/AdminLibraryFormPage";
+import { AdminScanPage } from "@/pages/admin/AdminScanPage";
+import { AdminStoragePage } from "@/pages/admin/AdminStoragePage";
+import { AdminBackupPage } from "@/pages/admin/AdminBackupPage";
+import { AdminDuplicatesPage } from "@/pages/admin/AdminDuplicatesPage";
+import { AdminImportPage } from "@/pages/admin/AdminImportPage";
+import { SettingsPage } from "@/pages/admin/SettingsPage";
+import { AdminWebhooksPage } from "@/pages/admin/AdminWebhooksPage";
+import { AdminDevicesPage } from "@/pages/admin/AdminDevicesPage";
+import { AdminHealthPage } from "@/pages/admin/AdminHealthPage";
+import { AdminSyncPage } from "@/pages/admin/AdminSyncPage";
+import { AdminSharesPage } from "@/pages/admin/AdminSharesPage";
+import { AdminRequestsPage } from "@/pages/admin/AdminRequestsPage";
 
 // Admin area (designs areas 10-12: users & parental, libraries & storage,
 // settings, webhooks, devices, shares, requests) — backend-gated (MAR-034).
-// The whole flow is lazy-loaded (ADR-033 §8): it's the largest chunk, and
-// admins are a small fraction of traffic.
-
-const AdminOverviewPage = lazyPage(() => import("@/pages/admin/AdminOverviewPage").then((m) => ({ default: m.AdminOverviewPage })));
-const AdminUsersPage = lazyPage(() => import("@/pages/admin/AdminUsersPage").then((m) => ({ default: m.AdminUsersPage })));
-const AdminUserDetailPage = lazyPage(() => import("@/pages/admin/AdminUserDetailPage").then((m) => ({ default: m.AdminUserDetailPage })));
-const AdminLibrariesPage = lazyPage(() => import("@/pages/admin/AdminLibrariesPage").then((m) => ({ default: m.AdminLibrariesPage })));
-const AdminLibraryFormPage = lazyPage(() => import("@/pages/admin/AdminLibraryFormPage").then((m) => ({ default: m.AdminLibraryFormPage })));
-const AdminScanPage = lazyPage(() => import("@/pages/admin/AdminScanPage").then((m) => ({ default: m.AdminScanPage })));
-const AdminStoragePage = lazyPage(() => import("@/pages/admin/AdminStoragePage").then((m) => ({ default: m.AdminStoragePage })));
-const AdminBackupPage = lazyPage(() => import("@/pages/admin/AdminBackupPage").then((m) => ({ default: m.AdminBackupPage })));
-const AdminDuplicatesPage = lazyPage(() => import("@/pages/admin/AdminDuplicatesPage").then((m) => ({ default: m.AdminDuplicatesPage })));
-const AdminImportPage = lazyPage(() => import("@/pages/admin/AdminImportPage").then((m) => ({ default: m.AdminImportPage })));
-const SettingsPage = lazyPage(() => import("@/pages/admin/SettingsPage").then((m) => ({ default: m.SettingsPage })));
-const AdminWebhooksPage = lazyPage(() => import("@/pages/admin/AdminWebhooksPage").then((m) => ({ default: m.AdminWebhooksPage })));
-const AdminDevicesPage = lazyPage(() => import("@/pages/admin/AdminDevicesPage").then((m) => ({ default: m.AdminDevicesPage })));
-const AdminHealthPage = lazyPage(() => import("@/pages/admin/AdminHealthPage").then((m) => ({ default: m.AdminHealthPage })));
-const AdminSyncPage = lazyPage(() => import("@/pages/admin/AdminSyncPage").then((m) => ({ default: m.AdminSyncPage })));
-const AdminSharesPage = lazyPage(() => import("@/pages/admin/AdminSharesPage").then((m) => ({ default: m.AdminSharesPage })));
-const AdminRequestsPage = lazyPage(() => import("@/pages/admin/AdminRequestsPage").then((m) => ({ default: m.AdminRequestsPage })));
-
+// Eagerly imported (intentional deviation from ADR-033 §8's code-split
+// default): each admin page renders its own shaped `PageSkeleton` while its
+// data loads, and an eager import removes the chunk-load Suspense fallback
+// that previously flashed a second, generic skeleton on top of it. The player
+// route stays lazy (full-screen, root Suspense fallback).
 export const adminRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: "/admin",

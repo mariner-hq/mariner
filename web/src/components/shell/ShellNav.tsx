@@ -27,14 +27,28 @@ export function isActive(pathname: string, to: string): boolean {
   return to === "/" ? pathname === "/" : pathname === to || pathname.startsWith(`${to}/`);
 }
 
-/** Rail link — highlights when its route is active. */
-export function RailLink({ to, label, icon: Icon }: { to: string; label: string; icon: typeof Home }) {
+/** Rail link — highlights when its route is active (`exact` matches only the
+ *  exact path, e.g. the admin Overview entry). */
+export function RailLink({
+  to,
+  label,
+  icon: Icon,
+  exact,
+}: {
+  to: string;
+  label: string;
+  icon: typeof Home;
+  exact?: boolean;
+}) {
   const { pathname } = useLocation();
-  const active = isActive(pathname, to);
+  const active = exact ? pathname === to : isActive(pathname, to);
   return (
     <Link
       to={to}
-      aria-current={active ? "page" : undefined}
+      // Keep TanStack's internal active state (which drives its automatic
+      // aria-current) in sync with the manual match below: exact for "/" and
+      // the admin Overview entry, prefix for everything else.
+      activeOptions={{ exact: exact ?? to === "/" }}
       className={cn(
         "flex items-center gap-3 rounded-lg border px-4 py-3 transition-all active:scale-95",
         active

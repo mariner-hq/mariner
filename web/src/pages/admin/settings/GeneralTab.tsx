@@ -10,10 +10,20 @@ type ReadOnlySettingResponse = components["schemas"]["ReadOnlySettingResponse"];
  *  copy line (e.g. `server.port`) fall back to the dotted key itself. */
 const READ_ONLY_LABELS: Record<string, string> = {
   "server.bind_address": strings.settings.settings.bindAddress,
+  "server.port": strings.settings.settings.port,
   "server.tls_enabled": strings.settings.settings.tlsEnabled,
   "server.public_url": strings.settings.settings.publicUrl,
   "database.path": strings.settings.settings.databasePath,
   "database.backups_dir": strings.settings.settings.backupsDir,
+};
+
+/** Cache directory rows under the server card — labeled by their config
+ *  segment so the path shown is never a raw dotted key. */
+const CACHE_DIR_LABELS: Record<string, string> = {
+  downloads: strings.settings.settings.cacheDownloads,
+  subtitles: strings.settings.settings.cacheSubtitles,
+  hls: strings.settings.settings.cacheHls,
+  trickplay: strings.settings.settings.cacheTrickplay,
 };
 
 /** Server card rows (excluding the cache directories, grouped separately). */
@@ -80,7 +90,11 @@ export function GeneralTab({
           ))}
           <p className="pt-3 text-label-md uppercase tracking-wider text-on-surface-variant">{strings.settings.settings.cacheDirs}</p>
           {CACHE_DIR_KEYS.map((key) => (
-            <ReadOnlyRow key={key} label={key.split(".")[0]} value={readOnlyValue(byKey.get(key))} />
+            <ReadOnlyRow
+              key={key}
+              label={CACHE_DIR_LABELS[key.split(".")[0]] ?? key.split(".")[0]}
+              value={readOnlyValue(byKey.get(key))}
+            />
           ))}
         </div>
       </section>

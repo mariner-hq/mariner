@@ -8,24 +8,17 @@ import { strings } from "@/lib/strings";
  *
  * Replaces every fake timer / local-state wizard (import, sync, requests,
  * bandwidth, power, screen-time): a real "not available in this build" state
- * with one CTA to the roadmap — never fabricated rows or progress.
+ * with one CTA to the roadmap — never fabricated rows or progress. Renders
+ * through the shared `EmptyState` so it looks identical to a regular empty
+ * state; only the message differs.
  */
-export function ComingSoonPanel({
-  className,
-  feature,
-}: {
-  className?: string;
-  /** The tracked feature id (e.g. "MAR-061") shown in the copy. */
-  feature: string;
-}) {
+export function ComingSoonPanel({ className }: { className?: string }) {
   return (
     <EmptyState
       className={cn(className)}
       title={strings.admin.comingSoon.title}
-      body={`${strings.admin.comingSoon.body} (${feature})`}
-      action={
-        <Link to="/roadmap">{strings.admin.comingSoon.roadmap}</Link>
-      }
+      body={strings.admin.comingSoon.body}
+      action={<Link to="/roadmap">{strings.admin.comingSoon.roadmap}</Link>}
     />
   );
 }

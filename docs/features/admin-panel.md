@@ -104,3 +104,15 @@ Admin pages consume `hooks/use-*.ts` against the generated openapi-fetch
 Every page has skeleton → data → empty → error states (ADR-047) and
 `ComingSoonPanel` on the placeholder tabs. Tests mock the client via
 `test/mocks/client.ts` (`createClientMockShape` + `apiOk`).
+
+Admin navigation lives in the desktop rail: on `/admin` routes `ShellRail`
+swaps the primary nav for the grouped `AdminSidebarNav` (Management / Content
+/ Access & notifications / System) with a "Back to home" exit link; the pill
+bar (`AdminNav`) is the mobile-only fallback. Both surfaces share one item
+list (`components/admin/admin-nav.ts`).
+
+Loading states are skeleton-only: `PageSkeleton` (`components/ui/`) takes a
+`shape` prop (table/cards/list/form/settings/dashboard) that mimics each
+page's content. Admin routes are eagerly imported, so there is no Suspense
+fallback phase — each page's shaped `PageSkeleton` is the single loading
+state (no spinners, no generic-then-shaped double layer).

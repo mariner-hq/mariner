@@ -121,7 +121,7 @@ export const ShellTopBar = memo(function ShellTopBar({
             <ActivityLink />
           </Popover>
           <Link
-            to="/admin/settings"
+            to="/admin"
             aria-label={strings.shell.nav.settings}
             className="rounded-full p-2 text-on-surface-variant transition-colors hover:bg-surface-variant hover:text-primary"
           >

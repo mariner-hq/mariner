@@ -43,7 +43,6 @@ export function LibraryGrid({
   if (entries.length === 0) {
     return (
       <EmptyState
-        className="min-h-0"
         title={strings.library.emptyTitle}
         body={strings.library.emptyBody}
         action={emptyAction}

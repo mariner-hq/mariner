@@ -7,7 +7,7 @@ import { strings } from "@/lib/strings";
 export function AdminRequestsPage() {
   return (
     <AdminPageLayout title={strings.guest.inbox} body={strings.guest.requestBody}>
-      <ComingSoonPanel feature="MAR-079" />
+      <ComingSoonPanel />
     </AdminPageLayout>
   );
 }

@@ -4,7 +4,7 @@ import { AdminPageLayout } from "@/components/admin/AdminPageLayout";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { ErrorState } from "@/components/ui/ErrorState";
-import { LoadingState } from "@/components/ui/LoadingState";
+import { PageSkeleton } from "@/components/ui/PageSkeleton";
 import { useEnrichItem } from "@/hooks/use-enrich-item";
 import { useHealth, useRemoveHealthItem } from "@/hooks/use-health";
 import { isApiError } from "@/lib/api";
@@ -35,7 +35,7 @@ export function AdminHealthPage() {
       }
     >
       {isPending ? (
-        <LoadingState label={strings.common.loading} />
+        <PageSkeleton shape="list" />
       ) : isError ? (
         <ErrorState
           title={strings.error.generic}

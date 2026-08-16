@@ -1,12 +1,13 @@
 import { useState } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { CalendarClock, HardDrive, Plus } from "lucide-react";
+import { CalendarClock, Plus } from "lucide-react";
 import { AdminPageLayout } from "@/components/admin/AdminPageLayout";
 import { LibraryCard } from "@/components/admin/LibraryCard";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
+import { EmptyState } from "@/components/ui/EmptyState";
 import { ErrorState } from "@/components/ui/ErrorState";
-import { LoadingState } from "@/components/ui/LoadingState";
+import { PageSkeleton } from "@/components/ui/PageSkeleton";
 
 import { useDeleteLibrary, useLibraries } from "@/hooks/use-libraries";
 import { isApiError } from "@/lib/api";
@@ -64,7 +65,7 @@ export function AdminLibrariesPage() {
       }
     >
       {isPending ? (
-        <LoadingState label={strings.common.loading} />
+        <PageSkeleton shape="cards" />
       ) : isError ? (
         <ErrorState
           title={strings.error.generic}
@@ -75,11 +76,7 @@ export function AdminLibrariesPage() {
           }
         />
       ) : libraries.length === 0 ? (
-        <div className="rounded-xl border border-dashed border-outline-variant px-6 py-12 text-center">
-          <HardDrive className="mx-auto h-8 w-8 text-on-surface-variant" aria-hidden="true" />
-          <h2 className="mt-3 text-headline-md font-headline-md text-on-surface">{strings.admin.libraries.emptyTitle}</h2>
-          <p className="mt-1 text-body-md text-on-surface-variant">{strings.admin.libraries.emptyBody}</p>
-        </div>
+        <EmptyState title={strings.admin.libraries.emptyTitle} body={strings.admin.libraries.emptyBody} />
       ) : (
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
           {libraries.map((library) => (
