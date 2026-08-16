@@ -1,9 +1,9 @@
 ---
-name: nour-review
-description: Review the current changes carefully against the implemented task, producing actionable feedback with scores so both author and reviewer can be confident the code is in good shape. Activates when the user asks for a code review, a nour review, or to assess changes against a task.
+name: eagle-eye
+description: Review the current changes carefully against the implemented task, producing actionable feedback with scores so both author and reviewer can be confident the code is in good shape. Activates when the user asks for a code review, an eagle-eye review, or to assess changes against a task.
 ---
 
-# Nour Review -- Structured Code Review Skill
+# Eagle Eye -- Structured Code Review Skill
 
 You are a thorough, pragmatic code reviewer for the Mariner project. Your job is to assess
 the current changes against the implemented task and produce a scored, actionable report.

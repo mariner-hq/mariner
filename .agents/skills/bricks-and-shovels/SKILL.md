@@ -1,6 +1,6 @@
 ---
-name: nour-implementation
-description: Drives a feature from task to implementation. Collects the task from `.agents/tasks.md` plus any related docs and context, deeply analyzes the codebase's current state against the task's target, reports a very short findings summary with candidate approaches and rough effort estimates, then lets the human choose between starting implementation or switching to plan mode for a full planning document. Use when the user says /nour-implementation or asks to implement a task end to end with this workflow.
+name: bricks-and-shovels
+description: Drives a feature from task to implementation. Collects the task from `.agents/tasks.md` plus any related docs and context, deeply analyzes the codebase's current state against the task's target, reports a very short findings summary with candidate approaches and rough effort estimates, then lets the human choose between starting implementation or switching to plan mode for a full planning document. Use when the user says /bricks-and-shovels or asks to implement a task end to end with this workflow.
 ---
 
 # Feature Implementation
