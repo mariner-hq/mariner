@@ -27,3 +27,19 @@ export function useRevokeSession() {
     },
   });
 }
+
+/** Revoke every session except the caller's own — the settings page's
+ *  "end all other sessions" action. The current session survives, so the
+ *  admin is not logged out. Refetches the session list afterwards. */
+export function useRevokeAllSessions() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async () => {
+      const result = await client.sessions.list.delete();
+      if (result.error) throw result.error;
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: sessionKeys.all });
+    },
+  });
+}

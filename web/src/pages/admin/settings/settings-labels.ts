@@ -1,0 +1,36 @@
+import { strings } from "@/lib/strings";
+
+/** Human labels for the editable registry keys (crates/core/config.rs
+ *  `EDITABLE_SETTINGS`) — every registry key has one; unknown keys fall back
+ *  to the dotted key itself. */
+export const SETTING_LABELS: Record<string, string> = {
+  "server.name": strings.settings.serverName,
+  "oidc.auto_provision": strings.settings.settings.autoProvision,
+  "auth.session_expiry_hours": strings.settings.settings.sessionExpiry,
+  "log_level": strings.settings.logLevel,
+  "logging.format": strings.settings.settings.logFormat,
+  "activity_feed.retention_days": strings.settings.settings.activityRetention,
+  "activity_feed.max_rows": strings.settings.settings.activityMaxRows,
+  "downloads.ttl_seconds": strings.settings.settings.downloadTtl,
+  "trickplay.enabled": strings.settings.settings.trickplayEnabled,
+  "trickplay.jpeg_quality": strings.settings.settings.trickplayQuality,
+  "trickplay.max_concurrent": strings.settings.settings.trickplayMaxConcurrent,
+  "trickplay.interval_seconds": strings.settings.settings.trickplayInterval,
+  "trickplay.thumb_width": strings.settings.settings.trickplayThumbWidth,
+  "trickplay.thumb_height": strings.settings.settings.trickplayThumbHeight,
+  "trickplay.tile_columns": strings.settings.settings.trickplayTileColumns,
+  "trickplay.ffmpeg_threads": strings.settings.settings.trickplayFfmpegThreads,
+  "trickplay.filter_threads": strings.settings.settings.trickplayFilterThreads,
+  "hls.segment_ttl_seconds": strings.settings.settings.hlsTtl,
+  "enrichment.metadata_language": strings.settings.settings.metadataLanguage,
+  "enrichment.probe_enabled": strings.settings.settings.probeEnabled,
+  "enrichment.max_concurrent": strings.settings.settings.enrichmentMaxConcurrent,
+  "enrichment.per_item_timeout_seconds": strings.settings.settings.enrichmentPerItemTimeout,
+  "enrichment.probe_max_concurrent": strings.settings.settings.enrichmentProbeMaxConcurrent,
+  "enrichment.probe_timeout_seconds": strings.settings.settings.enrichmentProbeTimeout,
+};
+
+/** The human label for an editable setting key (search + field headings). */
+export function settingLabel(key: string): string {
+  return key in SETTING_LABELS ? SETTING_LABELS[key] : key;
+}

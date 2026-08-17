@@ -30,23 +30,44 @@ const mocks = createClientMocks(clientRef.current!);
 const listGetMock = mocks("settings.list.get");
 const updatePutMock = mocks("settings.update.put");
 const deleteMock = mocks("settings.deleteById.delete");
+const revokeAllMock = mocks("sessions.list.delete");
 
-const BANDWIDTH_POWER_LABEL = `${strings.settings.bandwidth} / ${strings.settings.power}`;
+const CARD_SERVER = strings.settings.settings.serverCard;
+const CARD_SIGNIN = strings.settings.settings.signInCard;
+const CARD_SESSION = strings.settings.settings.session;
+const CARD_LOGGING = strings.settings.settings.logging;
+const CARD_DOWNLOADS = strings.settings.downloads;
+const CARD_PLAYBACK = strings.settings.playback;
+const CARD_STREAMING = strings.settings.settings.streamingCard;
+const CARD_ENRICHMENT = strings.settings.settings.enrichmentCard;
+const CARD_EVENTS = strings.settings.settings.events;
 
 const SETTINGS: SettingsResponse = {
   editable: [
     { key: "server.name", value: "Mariner", source: "db", restart_required: false, kind: "string", section: "general" },
+    { key: "oidc.auto_provision", value: true, source: "default", restart_required: true, kind: "bool", section: "signin" },
     { key: "auth.session_expiry_hours", value: 168, source: "file", restart_required: false, kind: "u64", section: "session" },
     { key: "log_level", value: "info", source: "default", restart_required: false, kind: "loglevel", section: "logging" },
     { key: "logging.format", value: "text", source: "env", restart_required: true, kind: "logformat", section: "logging" },
     { key: "downloads.ttl_seconds", value: 604800, source: "default", restart_required: false, kind: "u64", section: "downloads" },
     { key: "trickplay.enabled", value: true, source: "file", restart_required: false, kind: "bool", section: "playback" },
+    { key: "trickplay.jpeg_quality", value: 3, source: "default", restart_required: false, kind: "u8", section: "playback" },
+    { key: "trickplay.interval_seconds", value: 10, source: "default", restart_required: false, kind: "u32", section: "playback" },
+    { key: "hls.segment_ttl_seconds", value: 3600, source: "default", restart_required: true, kind: "u64", section: "streaming" },
+    { key: "enrichment.metadata_language", value: "en-US", source: "default", restart_required: true, kind: "string", section: "enrichment" },
+    { key: "enrichment.probe_enabled", value: true, source: "default", restart_required: true, kind: "bool", section: "enrichment" },
+    { key: "enrichment.max_concurrent", value: 1, source: "default", restart_required: true, kind: "usize", section: "enrichment" },
     { key: "activity_feed.retention_days", value: 30, source: "default", restart_required: false, kind: "u32", section: "events" },
   ],
   read_only: [
     { key: "server.bind_address", value: "0.0.0.0" },
     { key: "server.port", value: 7797 },
+    { key: "database.path", value: "./data/mariner.db" },
+    { key: "database.backups_dir", value: "./data/backups" },
+    { key: "database.events_path", value: "./data/events.db" },
+    { key: "logging.file", value: null },
     { key: "oidc.enabled", value: false },
+    { key: "oidc.issuer_url", value: null },
     { key: "providers.configured", value: ["tmdb", "musicbrainz"] },
   ],
 };
@@ -63,51 +84,54 @@ function renderSettings() {
   return renderWithProvider(<RouterProvider router={router} />);
 }
 
+function serverCard() {
+  return screen.getByRole("region", { name: CARD_SERVER });
+}
+
 beforeEach(() => {
   listGetMock.mockReset();
   updatePutMock.mockReset();
   deleteMock.mockReset();
+  revokeAllMock.mockReset();
 });
 
 describe("SettingsPage", () => {
-  it("renders every settings section under the page title", async () => {
+  it("renders every settings card under the page title", async () => {
     listGetMock.mockResolvedValue(apiOk(SETTINGS));
     renderSettings();
 
     expect(await screen.findByRole("heading", { name: strings.settings.title })).toBeInTheDocument();
-    // The header renders immediately; wait for the snapshot so the sections mount.
+    // Wait for the snapshot so the cards mount.
     await screen.findByText(strings.settings.serverName);
-    for (const section of [
-      strings.settings.general,
-      strings.settings.settings.session,
-      strings.settings.settings.logging,
-      strings.settings.downloads,
-      strings.settings.playback,
-      strings.settings.settings.events,
-      BANDWIDTH_POWER_LABEL,
+    for (const card of [
+      CARD_SERVER,
+      CARD_SIGNIN,
+      CARD_SESSION,
+      CARD_LOGGING,
+      CARD_DOWNLOADS,
+      CARD_PLAYBACK,
+      CARD_STREAMING,
+      CARD_ENRICHMENT,
+      CARD_EVENTS,
     ]) {
-      expect(screen.getByRole("region", { name: section })).toBeInTheDocument();
+      expect(screen.getByRole("region", { name: card })).toBeInTheDocument();
     }
   });
 
-  it("renders a card per editable general setting with badges, save, and reset", async () => {
+  it("renders the editable settings with provenance and restart badges", async () => {
     listGetMock.mockResolvedValue(apiOk(SETTINGS));
     renderSettings();
 
-    expect(await screen.findByText(strings.settings.serverName)).toBeInTheDocument();
+    expect(await screen.findByLabelText(strings.settings.serverName)).toBeInTheDocument();
     expect(screen.getByText(`${strings.settings.settings.source}: ${strings.settings.settings.sourceDb}`)).toBeInTheDocument();
-    expect(screen.getAllByRole("button", { name: strings.settings.save }).length).toBeGreaterThan(0);
-    expect(screen.getAllByRole("button", { name: strings.settings.settings.reset }).length).toBeGreaterThan(0);
+    expect(screen.getByText(`${strings.settings.settings.source}: ${strings.settings.settings.sourceEnv}`)).toBeInTheDocument();
+    expect(screen.getAllByText(strings.settings.settings.restartRequired).length).toBeGreaterThan(0);
+    // Streaming + enrichment cards render their new settings.
+    expect(screen.getByLabelText(strings.settings.settings.hlsTtl)).toBeInTheDocument();
+    expect(screen.getByLabelText(strings.settings.settings.enrichmentMaxConcurrent)).toBeInTheDocument();
   });
 
-  it("shows the restart badge for restart-required settings", async () => {
-    listGetMock.mockResolvedValue(apiOk(SETTINGS));
-    renderSettings();
-
-    expect(await screen.findByText(strings.settings.settings.restartRequired)).toBeInTheDocument();
-  });
-
-  it("saves a setting through the update endpoint", async () => {
+  it("saves a changed setting through its card footer", async () => {
     listGetMock.mockResolvedValue(apiOk(SETTINGS));
     updatePutMock.mockResolvedValue(
       apiOk({ key: "server.name", value: "Films", source: "db", restart_required: false, applied: true }),
@@ -116,22 +140,120 @@ describe("SettingsPage", () => {
 
     const input = await screen.findByLabelText<HTMLInputElement>(strings.settings.serverName);
     fireEvent.change(input, { target: { value: "Films" } });
-    fireEvent.click(screen.getAllByRole("button", { name: strings.settings.save })[0]);
+    fireEvent.click(within(serverCard()).getByRole("button", { name: strings.settings.save }));
 
     await waitFor(() => expect(updatePutMock).toHaveBeenCalledWith("server.name", { value: "Films" }));
   });
 
-  it("shows the read-only server, OIDC, and providers cards in the general section", async () => {
+  it("saves every dirty field in a card with one click", async () => {
+    listGetMock.mockResolvedValue(apiOk(SETTINGS));
+    updatePutMock.mockResolvedValue(
+      apiOk({ key: "log_level", value: "debug", source: "db", restart_required: false, applied: true }),
+    );
+    renderSettings();
+
+    const loggingCard = await screen.findByRole("region", { name: CARD_LOGGING });
+    const levelSelect = within(loggingCard).getByLabelText(strings.settings.logLevel);
+    fireEvent.change(levelSelect, { target: { value: "debug" } });
+    const formatSelect = within(loggingCard).getByLabelText(strings.settings.settings.logFormat);
+    fireEvent.change(formatSelect, { target: { value: "json" } });
+
+    fireEvent.click(within(loggingCard).getByRole("button", { name: strings.settings.save }));
+
+    await waitFor(() => expect(updatePutMock).toHaveBeenCalledWith("log_level", { value: "debug" }));
+    expect(updatePutMock).toHaveBeenCalledWith("logging.format", { value: "json" });
+  });
+
+  it("shows the read-only server rows, OIDC status, and providers", async () => {
     listGetMock.mockResolvedValue(apiOk(SETTINGS));
     renderSettings();
 
-    expect(await screen.findByText(strings.settings.settings.readOnlyCard)).toBeInTheDocument();
-    expect(screen.getByText(strings.settings.settings.bindAddress)).toBeInTheDocument();
+    expect(await screen.findByText(strings.settings.settings.bindAddress)).toBeInTheDocument();
     expect(screen.getByText(strings.settings.settings.port)).toBeInTheDocument();
-    expect(screen.getByText(strings.settings.settings.oidcCard)).toBeInTheDocument();
+    expect(screen.getByText(strings.settings.settings.eventsPath)).toBeInTheDocument();
     expect(screen.getByText(strings.settings.settings.oidcNotConfigured)).toBeInTheDocument();
     expect(screen.getByText(strings.settings.settings.providersConfigured)).toBeInTheDocument();
     expect(screen.getByText("tmdb")).toBeInTheDocument();
+  });
+
+  it("ends every other session through the confirm dialog", async () => {
+    listGetMock.mockResolvedValue(apiOk(SETTINGS));
+    revokeAllMock.mockResolvedValue(apiOk(undefined));
+    renderSettings();
+
+    fireEvent.click(await screen.findByRole("button", { name: strings.settings.endAllSessions }));
+    const dialog = screen.getByRole("dialog", { name: strings.settings.endAllSessionsTitle });
+    expect(within(dialog).getByText(strings.settings.endAllSessionsBody)).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("button", { name: strings.settings.endAllSessions }));
+
+    await waitFor(() => expect(revokeAllMock).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  });
+
+  it("filters cards by the search box", async () => {
+    listGetMock.mockResolvedValue(apiOk(SETTINGS));
+    renderSettings();
+
+    const search = await screen.findByLabelText(strings.settings.searchPlaceholder);
+    fireEvent.change(search, { target: { value: "trickplay" } });
+
+    expect(screen.getByRole("region", { name: CARD_PLAYBACK })).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: CARD_SERVER })).not.toBeInTheDocument();
+
+    fireEvent.change(search, { target: { value: "zzz-none" } });
+    expect(screen.getByText(strings.settings.searchNoResults("zzz-none"))).toBeInTheDocument();
+  });
+
+  it("surfaces a save failure inline on the card via an alert", async () => {
+    listGetMock.mockResolvedValue(apiOk(SETTINGS));
+    updatePutMock.mockResolvedValue({
+      data: undefined,
+      error: { code: "unprocessable_entity", message: "unknown key" },
+      response: new Response(),
+    });
+    renderSettings();
+
+    const input = await screen.findByLabelText<HTMLInputElement>(strings.settings.serverName);
+    fireEvent.change(input, { target: { value: "Films" } });
+    fireEvent.click(within(serverCard()).getByRole("button", { name: strings.settings.save }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("unknown key");
+  });
+
+  it("resets a DB override through the card footer and re-syncs the value", async () => {
+    const resetSettings: SettingsResponse = {
+      ...SETTINGS,
+      editable: SETTINGS.editable.map((setting) =>
+        setting.key === "server.name" ? { ...setting, value: "Mariner", source: "default" } : setting,
+      ),
+    };
+    listGetMock.mockResolvedValueOnce(apiOk(SETTINGS)).mockResolvedValueOnce(apiOk(resetSettings));
+    deleteMock.mockResolvedValue(
+      apiOk({ key: "server.name", value: "Mariner", source: "default", restart_required: false, applied: true }),
+    );
+    renderSettings();
+
+    const input = await screen.findByLabelText<HTMLInputElement>(strings.settings.serverName);
+    fireEvent.change(input, { target: { value: "Films" } });
+    fireEvent.click(within(serverCard()).getByRole("button", { name: strings.settings.settings.reset }));
+
+    await waitFor(() => expect(deleteMock).toHaveBeenCalledWith("server.name"));
+    await waitFor(() => expect(input).toHaveValue("Mariner"));
+  });
+
+  it("disables save while a numeric input in the card is empty", async () => {
+    listGetMock.mockResolvedValue(apiOk(SETTINGS));
+    renderSettings();
+
+    const sessionCard = await screen.findByRole("region", { name: CARD_SESSION });
+    const input = within(sessionCard).getByLabelText<HTMLInputElement>(strings.settings.settings.sessionExpiry);
+    const saveButton = within(sessionCard).getByRole("button", { name: strings.settings.save });
+
+    expect(saveButton).toBeDisabled();
+    fireEvent.change(input, { target: { value: "" } });
+    expect(saveButton).toBeDisabled();
+    fireEvent.change(input, { target: { value: "24" } });
+    expect(saveButton).toBeEnabled();
   });
 
   it("renders the deferred bandwidth and power panels", async () => {
@@ -148,57 +270,5 @@ describe("SettingsPage", () => {
 
     expect(await screen.findByRole("alert")).toHaveTextContent(strings.error.generic);
     expect(screen.getByRole("button", { name: strings.error.retry })).toBeInTheDocument();
-  });
-
-  it("surfaces a save failure on the card via an alert", async () => {
-    listGetMock.mockResolvedValue(apiOk(SETTINGS));
-    updatePutMock.mockResolvedValue({
-      data: undefined,
-      error: { code: "unprocessable_entity", message: "unknown key" },
-      response: new Response(),
-    });
-    renderSettings();
-
-    const input = await screen.findByLabelText<HTMLInputElement>(strings.settings.serverName);
-    fireEvent.change(input, { target: { value: "Films" } });
-    fireEvent.click(screen.getAllByRole("button", { name: strings.settings.save })[0]);
-
-    expect(await screen.findByRole("alert")).toHaveTextContent("unknown key");
-  });
-
-  it("resets a setting through the delete endpoint and re-syncs the value", async () => {
-    const resetSettings: SettingsResponse = {
-      ...SETTINGS,
-      editable: SETTINGS.editable.map((setting) =>
-        setting.key === "server.name" ? { ...setting, value: "Mariner" } : setting,
-      ),
-    };
-    listGetMock.mockResolvedValueOnce(apiOk(SETTINGS)).mockResolvedValueOnce(apiOk(resetSettings));
-    deleteMock.mockResolvedValue(
-      apiOk({ key: "server.name", value: "Mariner", source: "default", restart_required: false, applied: true }),
-    );
-    renderSettings();
-
-    const input = await screen.findByLabelText<HTMLInputElement>(strings.settings.serverName);
-    fireEvent.change(input, { target: { value: "Films" } });
-    // Every card has a Reset now that sections stack — the first card is
-    // server.name (the general section renders first).
-    fireEvent.click(screen.getAllByRole("button", { name: strings.settings.settings.reset })[0]);
-
-    await waitFor(() => expect(deleteMock).toHaveBeenCalledWith("server.name"));
-    await waitFor(() => expect(input).toHaveValue("Mariner"));
-  });
-
-  it("disables save while a numeric input is empty", async () => {
-    listGetMock.mockResolvedValue(apiOk(SETTINGS));
-    renderSettings();
-
-    const sessionSection = await screen.findByRole("region", { name: strings.settings.settings.session });
-    const input = within(sessionSection).getByLabelText<HTMLInputElement>(strings.settings.settings.sessionExpiry);
-    const saveButton = within(sessionSection).getByRole("button", { name: strings.settings.save });
-
-    expect(saveButton).toBeEnabled();
-    fireEvent.change(input, { target: { value: "" } });
-    expect(saveButton).toBeDisabled();
   });
 });

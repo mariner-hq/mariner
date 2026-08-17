@@ -971,6 +971,8 @@ Nested keys use double-underscore (`__`) as separator. Semicolon (`;`) is the li
 
 **Fourth layer: runtime settings (admin panel, 2026-08-15).** On top of the three static layers sits the DB `app_settings` table, edited via `PUT /settings/{key}`. Precedence is default → file → env → **DB** -- the admin UI controls the *effective* value. Provenance is per-setting (`source: default|file|env|db` from `GET /settings`); settings marked hot in the `EDITABLE_SETTINGS` registry are applied at their injection points immediately, the rest show a restart badge. See `docs/features/admin-panel.md`.
 
+**Registry expansion (2026-08-17):** the `EDITABLE_SETTINGS` registry grew from 12 to 24 entries. New hot settings: `trickplay.interval_seconds`, `trickplay.thumb_width`, `trickplay.thumb_height`, `trickplay.tile_columns`, `trickplay.ffmpeg_threads`, `trickplay.filter_threads` -- the runner and service read effective values per generation job, so thumbnail geometry changes apply to the next batch without a restart (sprite and manifest always use the same values). New restart-required settings: `hls.segment_ttl_seconds`, `oidc.auto_provision`, and the enrichment pipeline knobs (`enrichment.max_concurrent`, `per_item_timeout_seconds`, `probe_max_concurrent`, `probe_timeout_seconds`). New session sections `signin` / `streaming` / `enrichment` group the cards. Sessions also gained `DELETE /api/v1/sessions` -- revoke every session except the caller's own (the settings page's "End all other sessions").
+
 ---
 
 ## 9. Error Architecture

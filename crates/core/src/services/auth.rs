@@ -129,6 +129,12 @@ impl AuthService {
         Ok(token)
     }
 
+    /// Revoke every session except the one bearing `keep_token` (the caller's
+    /// own device survives). Returns the number of sessions revoked.
+    pub async fn revoke_all_sessions_except(&self, keep_token: &str) -> Result<u64, ServiceError> {
+        Ok(session::delete_all_except(self.wa()?, keep_token).await?)
+    }
+
     /// List every session (expired included) with its owning user's name —
     /// the admin device list.
     pub async fn list_sessions(&self) -> Result<Vec<SessionWithUser>, ServiceError> {
@@ -138,7 +144,8 @@ impl AuthService {
     /// Revoke a session by its opaque id — the admin device list path.
     /// The raw bearer token is never needed by the caller.
     ///
-    /// `SessionNotFound` when no row (active or expired) has the id.
+    /// Revoke a session by its opaque id — the next request using its token is
+    /// rejected. `SessionNotFound` when no row (active or expired) has the id.
     /// Revoking an already-expired row is an idempotent no-op.
     pub async fn revoke_session_by_id(&self, id: SessionId) -> Result<(), ServiceError> {
         if session::find_by_id(&self.pool, id.clone()).await?.is_none() {

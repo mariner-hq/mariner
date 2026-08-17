@@ -280,6 +280,12 @@ pub enum WriteCommand {
     DeleteExpiredSessions {
         reply: oneshot::Sender<Result<u64, WriteError>>,
     },
+    /// Revoke every session except the one bearing `keep_token` — the
+    /// admin's own device survives a mass sign-out (settings page).
+    DeleteAllSessionsExcept {
+        keep_token: String,
+        reply: oneshot::Sender<Result<u64, WriteError>>,
+    },
     DeleteLibrary {
         library_id: LibraryId,
         reply: oneshot::Sender<Result<u64, WriteError>>,
@@ -725,6 +731,10 @@ impl WriteActor {
                 .execute_delete_expired_sessions()
                 .await
                 .map(CommandOutcome::Rows),
+            WriteCommand::DeleteAllSessionsExcept { keep_token, .. } => self
+                .execute_delete_all_sessions_except(keep_token)
+                .await
+                .map(CommandOutcome::Rows),
             WriteCommand::DeleteLibrary { library_id, .. } => self
                 .execute_delete_library(library_id)
                 .await
@@ -1152,6 +1162,19 @@ impl WriteActor {
     /// Delete every expired session. Returns the number of rows removed.
     async fn execute_delete_expired_sessions(&mut self) -> Result<u64, WriteError> {
         let r = sqlx::query("DELETE FROM sessions WHERE expires_at <= unixepoch()")
+            .execute(&mut self.conn)
+            .await?;
+        Ok(r.rows_affected())
+    }
+
+    /// Revoke every session except the caller's own token — the admin mass
+    /// sign-out on the settings page. Returns the number of rows removed.
+    async fn execute_delete_all_sessions_except(
+        &mut self,
+        keep_token: &str,
+    ) -> Result<u64, WriteError> {
+        let r = sqlx::query("DELETE FROM sessions WHERE token != ?1")
+            .bind(keep_token)
             .execute(&mut self.conn)
             .await?;
         Ok(r.rows_affected())
@@ -2065,6 +2088,7 @@ impl WriteActor {
             | WriteCommand::MarkMissingBatch { reply, .. }
             | WriteCommand::ActivatePinOverride { reply, .. }
             | WriteCommand::DeleteExpiredSessions { reply, .. }
+            | WriteCommand::DeleteAllSessionsExcept { reply, .. }
             | WriteCommand::DeleteLibrary { reply, .. }
             | WriteCommand::DeleteItem { reply, .. }
             | WriteCommand::GenericInsert { reply, .. }

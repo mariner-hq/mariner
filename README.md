@@ -200,10 +200,11 @@ real, server-backed screen: user management + watch stats, library
 cards + scan schedules, storage usage, database backups (with
 restore-on-next-boot), duplicate detection, media health, active
 sessions (per-session revoke), webhooks (with test delivery), and a
-settings page that edits the live configuration (value source + restart
-badges included). Features that aren't built yet (import, server sync,
-requests, bandwidth/power) show an honest "not available in this build"
-panel instead of fake data. Deep-dive:
+settings page that edits the live configuration (card grid with a
+search box, value source + restart badges, per-card save/reset, and
+one-click "end all other sessions"). Features that aren't built yet
+(import, server sync, requests, bandwidth/power) show an honest "not
+available in this build" panel instead of fake data. Deep-dive:
 → **[docs/features/admin-panel.md](docs/features/admin-panel.md)**
 
 ## Benchmarking

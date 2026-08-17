@@ -99,7 +99,7 @@ export function createClientMockShape() {
       storage: { get: vi.fn() },
     },
     sessions: {
-      list: { get: vi.fn() },
+      list: { get: vi.fn(), delete: vi.fn() },
       deleteById: { delete: vi.fn() },
     },
     settings: {
