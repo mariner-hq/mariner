@@ -110,11 +110,12 @@ function buildParams(vars, op, fullPath, method) {
   const bt = bodyRef(op);
   if (hasBody(op)) p.push(bt ? `body: components["schemas"]["${bt}"]` : "body: never");
   if (hasQuery(op)) p.push(`query: ${queryRef(fullPath, method)}`);
+  p.push("init?: Omit<RequestInit, \"body\">");
   return p.length > 0 ? `(${p.join(", ")})` : "()";
 }
 
 function buildOpts(vars, op, fullPath, method) {
-  if (vars.length === 0 && !hasBody(op) && !hasQuery(op)) return "{}";
+  if (vars.length === 0 && !hasBody(op) && !hasQuery(op)) return "{ ...init }";
   const p = vars.map(v => v.replace(/[{}]/g, "")).join(", ");
   const parts = [];
   if (hasQuery(op)) {
@@ -123,7 +124,7 @@ function buildOpts(vars, op, fullPath, method) {
     parts.push(`params: { path: { ${p} } }`);
   }
   if (hasBody(op)) parts.push("body");
-  return parts.length > 0 ? `{ ${parts.join(", ")} }` : "{}";
+  return `{ ${parts.join(", ")}, ...init }`;
 }
 
 function genMethods(methods, indent) {

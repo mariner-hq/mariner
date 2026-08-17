@@ -94,7 +94,13 @@ export const partyKeys = {
 };
 
 export const playerKeys = {
-  context: ["player", "context"] as const,
+  /** HLS session per item — stale immediately: sessions expire server-side,
+   *  so reopening the player must always mint a fresh one. */
+  hls: (itemId: string) => ["player", itemId, "hls"] as const,
+  subtitles: (itemId: string) => ["player", itemId, "subtitles"] as const,
+  trickplay: (itemId: string) => ["player", itemId, "trickplay"] as const,
+  nextUp: (itemId: string) => ["player", itemId, "next-up"] as const,
+  playbackState: (itemId: string) => ["player", itemId, "playback-state"] as const,
 };
 
 export const adminUserKeys = {

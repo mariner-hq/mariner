@@ -1057,6 +1057,8 @@ graph TD
 | `HlsServiceError::ItemNotFound` | 404 | `not_found` |
 | `HlsServiceError::NoActiveTiers` (source resolution too low for any HLS rendition) | 422 | `unprocessable_entity` |
 | `HlsServiceError::UnsupportedEncoder` | 422 | `unprocessable_entity` |
+| `HlsServiceError::Busy` (another HLS session holds the single transcode slot) | 503 | `service_unavailable` |
+| `HlsServiceError::SessionNotFound` (unknown session, or one owned by another user) | 404 | `not_found` |
 | `ScanOrchestratorError::Busy` (background enrichment/probe/trickplay still active) | 409 | `conflict` |
 
 **Startup dependency check (MAR-040):** before the server starts, the
@@ -1235,12 +1237,12 @@ build order.
 | Library path migration / move | MAR-072 | P11.9; paths lock once a library has content (409, MAR-101) |
 | Path scrubbing for scan events | Not yet assigned | SSE walk-progress carries raw filesystem paths — no PII scrubbing yet |
 | FTS5 full-text search | MAR-015 | v1 uses `LIKE '%query%'` substring matching |
-| Transcoding | MAR-028 (shipped) | Software transcoding (ffmpeg) with capability-decision layer -- direct play when compatible, transcode when not |
-| HLS adaptive-bitrate | MAR-031 (shipped) | Fixed 1080p/720p/480p ladder, TTL-based segment cleanup, single-ffmpeg multi-rendition transcode |
-| Subtitle extraction | MAR-030 (shipped) / MAR-031 | Discovery + on-demand extraction + WebVTT conversion shipped (MAR-030); HLS subtitles and track-selection UI deferred |
+| Transcoding | MAR-028 (shipped) | Software transcoding (ffmpeg) with capability-decision layer -- direct play when compatible, transcode when not; NVENC auto-detected at startup and preferred when present, try-hardware-then-software per session (wired 2026-08-17) |
+| HLS adaptive-bitrate | MAR-031 (shipped) | Fixed 1080p/720p/480p ladder, TTL-based segment cleanup, single-ffmpeg multi-rendition transcode. Software x264 encodes at the `veryfast` preset so the first segment lands in seconds; the client polls the master playlist until it appears (hls.js never retries 4xx), shows a warm-up state meanwhile, and sends a 30s keepalive. Sessions are reaped when idle (180s) and the single transcode slot is held for the session's life; the client explicitly ends its session on leave (`DELETE /api/v1/hls/{session_id}`, sent on unmount and pagehide with `keepalive`) so an abandoned transcode can't block the next playback attempt — the slot frees instantly instead of waiting out the idle window |
+| Subtitle extraction | MAR-030 (shipped) / MAR-031 | Discovery + on-demand extraction + WebVTT conversion shipped (MAR-030); HLS track-selection UI shipped with the player (M10, 2026-08-17) |
 | Idle RAM measurement | MAR-043 (descoped) | Scanner throughput measured; RSS deferred. Benchmark-suite task descoped -- revisit when a production workload exists |
 | Remote access | MAR-035 (shipped) | TLS, trusted proxies, forwarded headers, reverse proxy docs shipped |
-| Web UI feature pages | MAR-074 follow-ups | Pipeline, shell, auth flow, and serving shipped (MAR-074 / ADR-031). Library grid (M1), item detail (M2), search (M3), favorites/collections/smart playlists (M4/M4.5), and the admin panel are real-API-backed; video player, trickplay seek bar, and activity feed remain mock-backed pending their API swaps (swap-gated in `.agents/tasks.md`) |
+| Web UI feature pages | MAR-074 follow-ups | Pipeline, shell, auth flow, and serving shipped (MAR-074 / ADR-031). Library grid (M1), item detail (M2), search (M3), favorites/collections/smart playlists (M4/M4.5), the video player (M10 — HLS playback, subtitles, trickplay seek previews, resume, next-up, quality selector), and the admin panel are real-API-backed; party mode and the activity-feed page remain mock-backed pending their API swaps (swap-gated in `.agents/tasks.md`) |
 | E2E browser tests | MAR-074 follow-ups | Playwright deferred until the first real feature pages exist (login → browse → play flow) |
 
 Shipped 2026-08-02 (see `docs/plans/api-endpoint-roadmap.md`): collections CRUD

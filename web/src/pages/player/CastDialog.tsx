@@ -3,7 +3,7 @@ import { Laptop, Phone, Play, Speaker, Tv } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
 import { Dialog } from "@/components/ui/Dialog";
 import { BROWSER_DEVICE_ID } from "@/lib/constants";
-import type { PlayerCastDevice } from "@/hooks/use-player";
+import type { PlayerCastDevice } from "@/lib/mock";
 import { cn } from "@/lib/utils";
 import { strings } from "@/lib/strings";
 

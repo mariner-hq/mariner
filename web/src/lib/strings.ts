@@ -238,8 +238,11 @@ export const strings = {
     dataSaver: "Data Saver",
     off: "Off",
     default: "Default",
+    forced: "Forced",
     streaming: (quality: string) => `Streaming ${quality}`,
-    transcodeReason: "Transcoding because this device can't play HEVC.",
+    // HLS always transcodes (fixed rendition ladder, MAR-031) — the note is
+    // plain-language, not an apology (design 07 P7.6).
+    transcodeReason: "Adaptive streaming — the server transcodes the video so it plays smoothly on any device.",
     resumeTitle: "Resume Playback",
     resumeBody: "Welcome back",
     resumeFrom: (time: string) => `Resume from ${time}`,
@@ -255,8 +258,18 @@ export const strings = {
     availableDevices: "Available devices",
     readyToCast: "Ready to cast",
     buffering: "Loading…",
+    // Shown while the server transcodes the first segment and the master
+    // playlist does not exist yet — the player polls until it does.
+    startingStream: "Starting stream…",
+    streamTimeout: "This stream is taking too long to start. Try again in a moment.",
     playFailure: "This title can't play on this device.",
     connectionLost: "Connection lost. Reconnecting…",
+    hlsSessionFailed: "Couldn't start the stream.",
+    streamError: "Playback failed. Check your connection and try again.",
+    retry: "Retry",
+    noSubtitles: "No subtitles available for this title",
+    noAudioTracks: "No alternate audio tracks for this title",
+    backToBrowse: "Back to browse",
     previouslyOn: "Previously on",
     recapPlay: "Start from recap",
     recapSkip: "Skip recap",

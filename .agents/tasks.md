@@ -394,3 +394,4 @@ storage.
 - MAR-046: Offline downloads / mobile sync
 - MAR-048: Webhooks / activity feed (SSE bridge + webhook dispatch + activity feed)
 - MAR-074: Web UI pipeline + scaffold (pipeline-first scope; feature pages deferred — see task section)
+- M10: Player → real API — HLS streaming (hls.js + Safari native), subtitle tracks, trickplay seek previews, quality selector, resume + next-up (plan: `docs/plans/archive/m10-player.md`)
