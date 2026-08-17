@@ -221,12 +221,13 @@ impl TranscodeSession {
     ///
     /// The session must be kept alive while the returned stdout is read —
     /// dropping the session kills the child process.
-    pub fn take_stdout(&mut self) -> tokio::process::ChildStdout {
-        // Trivially safe: stdout is piped at spawn time (Stdio::piped()).
-        self.child
-            .stdout
-            .take()
-            .expect("stdout was piped at spawn time")
+    pub fn take_stdout(&mut self) -> Result<tokio::process::ChildStdout, TranscodeError> {
+        // stdout is piped at spawn time (Stdio::piped()), so this only fails
+        // if stdout was already taken — a caller bug, surfaced as an error
+        // rather than a panic (ADR-006).
+        self.child.stdout.take().ok_or_else(|| {
+            TranscodeError::SpawnError("stdout already taken from transcode session".into())
+        })
     }
 }
 

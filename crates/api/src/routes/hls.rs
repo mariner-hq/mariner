@@ -94,7 +94,11 @@ async fn start_hls_session(
         auth.pin_override_active,
     );
     let meta: StreamMetadata = stream
-        .resolve_metadata(item_id.clone(), restriction.as_ref())
+        .resolve_metadata(
+            item_id.clone(),
+            restriction.as_ref(),
+            Some((&auth.id(), auth.is_admin())),
+        )
         .await?;
 
     let _session = playback
@@ -123,11 +127,11 @@ async fn start_hls_session(
     let json = serde_json::to_vec(&body)
         .map_err(|e| ApiError::Internal(format!("failed to serialize response: {e}")))?;
 
-    Ok(Response::builder()
+    Response::builder()
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(json))
-        .expect("response builder should not fail"))
+        .map_err(|e| ApiError::Internal(format!("failed to build response: {e}")))
 }
 
 /// Serve an HLS playlist or segment file from the cache directory.
@@ -154,7 +158,13 @@ async fn serve_hls_file(
     _auth: AuthUser,
     Path((session_id, file_path)): Path<(String, String)>,
 ) -> Result<Response, ApiError> {
-    let session_dir = hls.session_dir(&session_id);
+    let session_dir = match hls.session_dir(&session_id) {
+        Some(dir) => dir,
+        // Not a well-formed UUID — never join the raw segment into the cache
+        // path (a `..` session id would escape the cache dir). 404 keeps the
+        // session-id format private, same as an expired session.
+        None => return hls_not_found(),
+    };
 
     // Prevent path traversal: the resolved path must stay within the session dir.
     let resolved = normalize_hls_path(&session_dir, &file_path)?;
@@ -200,19 +210,24 @@ async fn serve_hls_file(
                 .body(body)
                 .map_err(|e| ApiError::Internal(format!("failed to build response: {e}")))?)
         }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Response::builder()
-            .status(StatusCode::NOT_FOUND)
-            .header(header::CONTENT_TYPE, "application/json")
-            .body(Body::from(
-                serde_json::to_vec(&serde_json::json!({
-                    "code": "not_found",
-                    "message": "HLS file not found (session may not be ready or has expired)",
-                }))
-                .expect("json literal should always serialize"),
-            ))
-            .expect("404 response builder should not fail")),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => hls_not_found(),
         Err(e) => Err(ApiError::Internal(format!("failed to open HLS file: {e}"))),
     }
+}
+
+/// 404 response for a missing/invalid HLS session or file — the same shape as
+/// the not-found errors elsewhere in the API (`code: "not_found"`).
+fn hls_not_found() -> Result<Response, ApiError> {
+    let body = serde_json::to_vec(&serde_json::json!({
+        "code": "not_found",
+        "message": "HLS file not found (session may not be ready or has expired)",
+    }))
+    .map_err(|e| ApiError::Internal(format!("failed to serialize 404 body: {e}")))?;
+    Response::builder()
+        .status(StatusCode::NOT_FOUND)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(body))
+        .map_err(|e| ApiError::Internal(format!("failed to build response: {e}")))
 }
 
 /// Resolve an MIME type for an HLS file path.
@@ -306,5 +321,76 @@ mod tests {
         let dir = std::path::Path::new("/tmp/hls/abc123");
         let result = normalize_hls_path(dir, "master.m3u8");
         assert!(result.is_ok());
+    }
+
+    #[tokio::test]
+    async fn non_uuid_session_id_returns_404_without_touching_the_fs() {
+        // Regression: a `..` (or any non-UUID) session_id segment must be
+        // rejected before it is joined into the cache path — an attacker
+        // could otherwise read arbitrary files via the traversal guard's
+        // own parent-join (C1).
+        use crate::test_helpers::authenticated_test_state;
+        use axum::body::Body;
+        use axum::http::{Request, StatusCode};
+        use http_body_util::BodyExt;
+        use tower::util::ServiceExt;
+
+        let (state, token, _db) = authenticated_test_state().await;
+        let app = router().with_state(state);
+
+        for uri in [
+            // Percent-encoded `..` survives proxy normalization and decodes
+            // in axum's Path extractor — must 404, never resolve to a file.
+            "/api/v1/hls/%2e%2e/mariner.db",
+            "/api/v1/hls/%2e%2e/%2e%2e/etc/passwd",
+            "/api/v1/hls/not-a-uuid/master.m3u8",
+            "/api/v1/hls//master.m3u8",
+        ] {
+            let res = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .uri(uri)
+                        .header("cookie", format!("mariner_session={token}"))
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(
+                res.status(),
+                StatusCode::NOT_FOUND,
+                "expected 404 for {uri}"
+            );
+            let bytes = res.into_body().collect().await.unwrap().to_bytes();
+            let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(body["code"], "not_found");
+        }
+    }
+
+    #[tokio::test]
+    async fn valid_session_id_with_missing_file_returns_404() {
+        use crate::test_helpers::authenticated_test_state;
+        use axum::body::Body;
+        use axum::http::{Request, StatusCode};
+        use tower::util::ServiceExt;
+
+        let (state, token, _db) = authenticated_test_state().await;
+        let app = router().with_state(state);
+        // Any well-formed UUID parses — session ids are v4, but the validator
+        // accepts any version; ItemId::new() is a convenient v7 uuid string.
+        let session = mariner_core::domain::ItemId::new().to_string();
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/v1/hls/{session}/master.m3u8"))
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::NOT_FOUND);
     }
 }

@@ -31,6 +31,12 @@ impl EventSubscriber for WebhookSubscriber {
     }
 
     async fn handle(&self, event: &dyn DomainEvent) {
+        // Cheap pre-check: the common case is zero webhooks configured — skip
+        // the per-event config query entirely (a full-table scan per published
+        // event was the dominant event cost during scans).
+        if !self.service.has_enabled() {
+            return;
+        }
         let Some(payload) = serialize_event(event) else {
             return;
         };

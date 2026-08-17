@@ -116,7 +116,11 @@ pub async fn stream_item(
     );
 
     let meta: StreamMetadata = stream
-        .resolve_metadata(item_id.clone(), restriction.as_ref())
+        .resolve_metadata(
+            item_id.clone(),
+            restriction.as_ref(),
+            Some((&auth.id(), auth.is_admin())),
+        )
         .await?;
 
     // Create the playback session and publish the stream event only for GET — HEAD is a probe.
@@ -172,7 +176,7 @@ pub(crate) async fn serve_media(
     let file_meta = match tokio::fs::metadata(&meta.file_path).await {
         Ok(m) => m,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(not_found_response("file not found on disk"));
+            return not_found_response("file not found on disk");
         }
         Err(e) => {
             tracing::error!(path = %meta.file_path, error = %e, "failed to stat media file");
@@ -227,7 +231,7 @@ pub(crate) async fn serve_media(
             build_partial_response(file, range, file_size, &meta.content_type, filename, method)
                 .await
         }
-        ParseRangeResult::Unsatisfiable => Ok(build_unsatisfiable_response(file_size)),
+        ParseRangeResult::Unsatisfiable => Ok(build_unsatisfiable_response(file_size)?),
     }
 }
 
@@ -252,7 +256,9 @@ async fn build_transcode_response(
     } else {
         let input = StdPath::new(&meta.file_path);
         let mut session = service.start_transcode(input, profile).await?;
-        let stdout = session.take_stdout();
+        let stdout = session
+            .take_stdout()
+            .map_err(|e| ApiError::Internal(format!("failed to take transcode stdout: {e}")))?;
         let stream = TranscodeBodyStream::new(session, stdout);
         Body::from_stream(stream)
     };
@@ -375,24 +381,26 @@ async fn build_partial_response(
     Ok(response)
 }
 
-fn build_unsatisfiable_response(file_size: u64) -> Response {
+fn build_unsatisfiable_response(file_size: u64) -> Result<Response, ApiError> {
     Response::builder()
         .status(StatusCode::RANGE_NOT_SATISFIABLE)
         .header(header::CONTENT_RANGE, format!("bytes */{file_size}"))
         .body(Body::empty())
-        .expect("416 response builder should not fail")
+        .map_err(|e| ApiError::Internal(format!("failed to build response: {e}")))
 }
 
-fn not_found_response(message: &str) -> Response {
+fn not_found_response(message: &str) -> Result<Response, ApiError> {
     let body = serde_json::json!({
         "code": "not_found",
         "message": message,
     });
+    let body = serde_json::to_vec(&body)
+        .map_err(|e| ApiError::Internal(format!("failed to serialize 404 body: {e}")))?;
     Response::builder()
         .status(StatusCode::NOT_FOUND)
         .header(header::CONTENT_TYPE, "application/json")
-        .body(Body::from(serde_json::to_vec(&body).unwrap_or_default()))
-        .expect("404 response builder should not fail")
+        .body(Body::from(body))
+        .map_err(|e| ApiError::Internal(format!("failed to build response: {e}")))
 }
 
 #[cfg(test)]

@@ -422,7 +422,8 @@ impl TrickplayService {
                 path: PathBuf::from(&item.path),
                 mtime: item.mtime,
                 generation: 0,
-            }]);
+            }])
+            .await;
             return;
         }
 
@@ -499,7 +500,10 @@ impl TrickplayService {
     /// [`generate_if_needed`](Self::generate_if_needed) per task. Events are
     /// published for every item outcome.
     pub fn spawn_pool(self) -> TrickplayWorkerPool {
-        let (tx, rx) = mpsc::unbounded_channel::<TrickplayTask>();
+        // Bounded: 4× the worker count keeps workers fed without buffering a
+        // huge first scan's entire task set in memory.
+        let capacity = (4 * self.max_concurrent).max(1);
+        let (tx, rx) = mpsc::channel::<TrickplayTask>(capacity);
         let rx = Arc::new(tokio::sync::Mutex::new(rx));
 
         let pending = Arc::new(AtomicU64::new(0));
@@ -661,7 +665,7 @@ impl TrickplayService {
 /// domain events per item. Workers exit when the pool is dropped.
 #[derive(Clone)]
 pub struct TrickplayWorkerPool {
-    tx: mpsc::UnboundedSender<TrickplayTask>,
+    tx: mpsc::Sender<TrickplayTask>,
     /// Queue depth for the status endpoint.
     pending: Arc<AtomicU64>,
     counters: Arc<Mutex<HashMap<LibraryId, Arc<TrickplayCounters>>>>,
@@ -700,7 +704,11 @@ impl TrickplayWorkerPool {
     /// endpoint reflects accurate queue depth. If the channel is closed (all
     /// workers exited), the pending counter is corrected for unsent tasks and
     /// a warning is logged.
-    pub fn enqueue(&self, tasks: Vec<TrickplayTask>) {
+    ///
+    /// The channel is **bounded** (`4× max_concurrent`): when workers are
+    /// saturated, `send().await` applies backpressure to the enqueuer instead
+    /// of letting the queue grow without bound.
+    pub async fn enqueue(&self, tasks: Vec<TrickplayTask>) {
         if tasks.is_empty() {
             return;
         }
@@ -726,7 +734,7 @@ impl TrickplayWorkerPool {
         self.pending.fetch_add(count, Ordering::Relaxed);
         for (i, mut task) in tasks.into_iter().enumerate() {
             task.generation = gen;
-            if self.tx.send(task).is_err() {
+            if self.tx.send(task).await.is_err() {
                 let unsent = count - i as u64;
                 self.pending.fetch_sub(unsent, Ordering::Relaxed);
                 tracing::warn!(
@@ -1206,13 +1214,15 @@ mod tests {
 
         assert!(!tp_pool.active(&lib), "fresh pool is not active");
 
-        tp_pool.enqueue(vec![TrickplayTask {
-            item_id: item,
-            library_id: lib.clone(),
-            path: PathBuf::from("/v/test.mkv"),
-            mtime: 100,
-            generation: 0,
-        }]);
+        tp_pool
+            .enqueue(vec![TrickplayTask {
+                item_id: item,
+                library_id: lib.clone(),
+                path: PathBuf::from("/v/test.mkv"),
+                mtime: 100,
+                generation: 0,
+            }])
+            .await;
 
         // Wait until the worker has picked the task up (blocked on the gate).
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);

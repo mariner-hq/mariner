@@ -62,10 +62,19 @@ pub async fn init_pool(path: &Path) -> Result<SqlitePool, DbError> {
 
 /// Open (or create) the activity-feed / events SQLite database.
 ///
-/// This is a standalone database with no migrations — `init_event_pool`
-/// creates its single `activity_feed` table idempotently. It lives in its
-/// own file (`events.db`) so the most frequent writer in the system does not
-/// contend with the main database.
+/// This is a standalone database with no migrations — `init_event_pool` is
+/// the schema source of truth for its single `activity_feed` table and runs
+/// idempotently: it creates the table on fresh files and upgrades
+/// pre-existing files in place. It lives in its own file (`events.db`) so
+/// the most frequent writer in the system does not contend with the main
+/// database.
+///
+/// New `activity_feed` columns MUST be added here — in the `CREATE TABLE`
+/// (fresh files) AND in the guarded `ALTER TABLE` below (pre-existing
+/// files). sqlx migrations never run against this database, so a migration
+/// alone is not enough (regression 2026-08-17: `user_id` was added by
+/// migration only and existing `events.db` files 500'd with
+/// "no such column: user_id").
 ///
 /// See `docs/plans/write-actor.md` §7 for rationale.
 pub async fn init_event_pool(path: &Path) -> Result<SqlitePool, DbError> {
@@ -92,12 +101,29 @@ pub async fn init_event_pool(path: &Path) -> Result<SqlitePool, DbError> {
             id          TEXT PRIMARY KEY NOT NULL,
             event_name  TEXT NOT NULL,
             event_data  TEXT NOT NULL,
-            created_at  INTEGER NOT NULL
+            created_at  INTEGER NOT NULL,
+            user_id     TEXT
         )",
     )
     .execute(&pool)
     .await
     .map_err(DbError::PoolError)?;
+
+    // Pre-existing events.db files predate per-user feed scoping and lack
+    // `user_id`; `CREATE TABLE IF NOT EXISTS` is a no-op for them and SQLite
+    // has no `ADD COLUMN IF NOT EXISTS` — upgrade conditionally.
+    let user_id_exists: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM pragma_table_info('activity_feed') WHERE name = 'user_id'",
+    )
+    .fetch_one(&pool)
+    .await
+    .map_err(DbError::PoolError)?;
+    if user_id_exists == 0 {
+        sqlx::query("ALTER TABLE activity_feed ADD COLUMN user_id TEXT")
+            .execute(&pool)
+            .await
+            .map_err(DbError::PoolError)?;
+    }
 
     Ok(pool)
 }
@@ -282,10 +308,62 @@ mod tests {
             .expect("init event pool");
 
         // The activity_feed table exists and is queryable via a repository function.
-        let count = mariner_core::models::activity_feed::count(&pool)
+        let count = mariner_core::models::activity_feed::count(&pool, None)
             .await
             .expect("activity_feed count");
         assert_eq!(count, 0, "fresh events DB should have zero feed entries");
+
+        // Per-user scoping column exists on fresh files (regression guard:
+        // `user_id` was once added by migration only, which never runs
+        // against events.db).
+        let user_id = mariner_core::domain::UserId::new();
+        let scoped = mariner_core::models::activity_feed::count(&pool, Some(&user_id))
+            .await
+            .expect("user-scoped activity_feed count");
+        assert_eq!(
+            scoped, 0,
+            "fresh events DB should have zero per-user entries"
+        );
+
+        pool.close().await;
+    }
+
+    #[tokio::test]
+    async fn init_event_pool_upgrades_existing_events_db_without_user_id() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let events_path = dir.path().join("events.db");
+
+        // Simulate an events.db created before per-user scoping (no user_id).
+        let old_pool = SqlitePoolOptions::new()
+            .connect_with(
+                SqliteConnectOptions::new()
+                    .filename(&events_path)
+                    .create_if_missing(true),
+            )
+            .await
+            .expect("old-schema events pool");
+        sqlx::query(
+            "CREATE TABLE activity_feed (
+                id          TEXT PRIMARY KEY NOT NULL,
+                event_name  TEXT NOT NULL,
+                event_data  TEXT NOT NULL,
+                created_at  INTEGER NOT NULL
+            )",
+        )
+        .execute(&old_pool)
+        .await
+        .expect("create pre-user_id activity_feed");
+        old_pool.close().await;
+
+        // init_event_pool must upgrade the file in place, not just create fresh.
+        let pool = init_event_pool(&events_path)
+            .await
+            .expect("init event pool");
+        let user_id = mariner_core::domain::UserId::new();
+        let scoped = mariner_core::models::activity_feed::count(&pool, Some(&user_id))
+            .await
+            .expect("user-scoped activity_feed count after upgrade");
+        assert_eq!(scoped, 0, "upgraded events DB supports user-scoped queries");
 
         pool.close().await;
     }

@@ -440,8 +440,9 @@ impl ScanOrchestratorService {
             .await;
 
         // Walk phase — forward progress from the sync scanner callback to the
-        // async event bus via an unbounded channel.
-        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<ScanWalkProgress>();
+        // async event bus via a bounded channel (progress is a throttle: a
+        // stalled bus drops samples, never grows the queue without bound).
+        let (tx, mut rx) = tokio::sync::mpsc::channel::<ScanWalkProgress>(1024);
         let events = self.events.clone();
         let forwarder = tokio::spawn(async move {
             while let Some(progress) = rx.recv().await {
@@ -454,7 +455,9 @@ impl ScanOrchestratorService {
         let scan_result = self
             .scanner
             .scan_library_with_progress(&library, &root, move |progress| {
-                let _ = progress_tx.send(progress);
+                // try_send: when the bus is stalled, dropping a progress
+                // sample is correct — the next one supersedes it.
+                let _ = progress_tx.try_send(progress);
             })
             .await;
 
@@ -553,8 +556,8 @@ impl ScanOrchestratorService {
                         0,
                     )
                     .await;
-                    let _ = pool.enqueue(item_tasks);
-                    let _ = pool.enqueue(show_tasks);
+                    let _ = pool.enqueue(item_tasks).await;
+                    let _ = pool.enqueue(show_tasks).await;
                     tracing::info!(
                         %library_id,
                         items = item_count,
@@ -590,7 +593,7 @@ impl ScanOrchestratorService {
                             generation: 0,
                         })
                         .collect();
-                    pool.enqueue(tasks);
+                    pool.enqueue(tasks).await;
 
                     tracing::info!(
                         %library_id,
@@ -1345,13 +1348,15 @@ mod tests {
         crate::models::technical_info::store_probe_result(&pool, &handle, item.id.clone(), &probed)
             .await
             .expect("store probe result");
-        trickplay_pool.enqueue(vec![crate::services::TrickplayTask {
-            item_id: item.id,
-            library_id: lib.id.clone(),
-            path: std::path::PathBuf::from(&item.path),
-            mtime: item.mtime,
-            generation: 0,
-        }]);
+        trickplay_pool
+            .enqueue(vec![crate::services::TrickplayTask {
+                item_id: item.id,
+                library_id: lib.id.clone(),
+                path: std::path::PathBuf::from(&item.path),
+                mtime: item.mtime,
+                generation: 0,
+            }])
+            .await;
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
         loop {
             if trickplay_pool.active(&lib.id) {

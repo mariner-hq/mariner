@@ -1,6 +1,6 @@
 # Scanner & Enrichment Benchmarks
 
-**Last updated:** 2026-08-13
+**Last updated:** 2026-08-16
 
 > Per ADR-009, every scanning / perf-sensitive task must be checked against
 > the north-star numbers (sub-3s scan of 10k files, ~20MB idle RAM) before
@@ -8,6 +8,28 @@
 >
 The benchmark harness exists at `crates/mariner-bench`, built via
 `cargo build --release --bin mariner-bench`. Results go here.
+
+## Composite browse index (2026-08-16)
+
+Per ADR-009, the composite browse index (`media_items(library_id, created_at)`,
+migration `20260816000004_media_items_browse_index.sql`) landed only after a
+measurement pass showed it is a read-side win with no downside.
+
+**Method:** scratch DB built from all 38+1 migrations, 500 000 `media_items` in
+one library, `sqlite3` CLI on the dev machine. Both queries shape the
+production `sort=added` browse page (24 rows/page): the current
+`LIMIT/OFFSET` form at page 400 (`OFFSET 9600`) and the keyset-cursor
+predicate the pagination rewrite will use (`(created_at, id) < (last)`).
+
+| Query (500k items) | Before index | After index |
+|---|---|---|
+| `OFFSET 9600` page (temp b-tree per page) | **0.21 s** | **0.00 s** |
+| Keyset predicate `(created_at, id) < …` | 0.10 s | **0.00 s** |
+
+Both drop ~2 orders of magnitude. The index also accelerates the **existing**
+offset queries (index-order scan replaces the per-page full sort), so it is a
+pure read-side win; the keyset-cursor pagination rewrite itself remains a
+follow-up task (it needs a cursor param through the API/DTO/client surface).
 
 ## Scope
 

@@ -1,15 +1,16 @@
 //! Library service — library CRUD, list/detail with item counts, and media
 //! folder detection for onboarding.
 
-use crate::domain::LibraryId;
+use crate::domain::{LibraryId, UserId};
 use crate::models::library;
 use crate::models::media_item;
 use crate::models::{Library, LibraryType, ModelError, NewLibrary};
 use crate::parental::ContentRestriction;
 use crate::scanner::matching_extensions;
-use crate::services::ServiceError;
+use crate::services::{access, ServiceError};
 use crate::write_actor::WriteActorHandle;
 use sqlx::SqlitePool;
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -118,9 +119,28 @@ impl LibraryService {
         Ok(())
     }
 
-    /// Return all libraries ordered by name, each with its item count.
-    pub async fn list_all(&self) -> Result<Vec<LibraryWithCount>, ServiceError> {
+    /// Return all libraries ordered by name, each with its item count, filtered
+    /// to what the viewer may access (MAR-033). Admins see every library;
+    /// standard users see only their granted libraries.
+    pub async fn list_all(
+        &self,
+        is_admin: bool,
+        viewer: &UserId,
+    ) -> Result<Vec<LibraryWithCount>, ServiceError> {
         let libraries = library::find_all(&self.pool).await?;
+        let allowed: Option<HashSet<LibraryId>> = if is_admin {
+            None
+        } else {
+            Some(access::granted_library_ids(&self.pool, viewer).await?)
+        };
+
+        let libraries: Vec<_> = libraries
+            .into_iter()
+            .filter(|l| match &allowed {
+                None => true,
+                Some(allowed) => allowed.contains(&l.id),
+            })
+            .collect();
         let ids: Vec<LibraryId> = libraries.iter().map(|l| l.id.clone()).collect();
         let counts = media_item::counts_by_library_ids(&self.pool, &ids).await?;
 
@@ -131,6 +151,32 @@ impl LibraryService {
                 library,
             })
             .collect())
+    }
+
+    /// Whether `user_id` may access `library_id` (MAR-033 default-deny).
+    /// Admins always may; standard users need an explicit grant.
+    pub async fn can_access(
+        &self,
+        is_admin: bool,
+        user_id: &UserId,
+        library_id: &LibraryId,
+    ) -> Result<bool, ServiceError> {
+        access::can_access_library(&self.pool, is_admin, user_id, library_id).await
+    }
+
+    /// The libraries `user_id` may access: `None` for admins (unrestricted),
+    /// else the granted set (MAR-033). Shared by the cross-library metadata
+    /// surfaces (search, genres, people, shows) to scope their queries.
+    pub async fn accessible_library_ids(
+        &self,
+        is_admin: bool,
+        user_id: &UserId,
+    ) -> Result<Option<Vec<LibraryId>>, ServiceError> {
+        if is_admin {
+            return Ok(None);
+        }
+        let granted = access::granted_library_ids(&self.pool, user_id).await?;
+        Ok(Some(granted.into_iter().collect()))
     }
 
     /// Fetch a single library with its item count.

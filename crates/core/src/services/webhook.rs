@@ -13,6 +13,8 @@ use crate::util;
 use crate::write_actor::WriteActorHandle;
 use reqwest::Url;
 use sqlx::SqlitePool;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use thiserror::Error;
 
 /// Maximum delivery attempts per event (initial + up to 3 retries).
@@ -54,6 +56,17 @@ pub struct WebhookService {
     client: reqwest::Client,
     max_retries: u32,
     base_delay_secs: u64,
+    /// "At least one enabled config exists" cache. The event subscriber
+    /// checks this before running the config query on every published event
+    /// — the common case (no webhooks configured) skips the DB hit entirely.
+    /// Set at startup, invalidated by the create/delete mutations. A stale
+    /// `true` is harmless (the query still runs); only a stale `false` would
+    /// drop deliveries, and every mutation that could make it true sets it.
+    has_enabled: Arc<AtomicBool>,
+    /// SSRF guard on delivery destinations (private/loopback/link-local
+    /// targets refused). Always on in production; disabled by a test-only
+    /// builder so wiremock (bound to 127.0.0.1) can be used as the target.
+    ssrf_guard: bool,
 }
 
 impl WebhookService {
@@ -68,6 +81,8 @@ impl WebhookService {
             client: Self::build_client(),
             max_retries: WEBHOOK_MAX_RETRIES,
             base_delay_secs: WEBHOOK_RETRY_BASE_DELAY_SECS,
+            has_enabled: Arc::new(AtomicBool::new(false)),
+            ssrf_guard: true,
         }
     }
 
@@ -104,6 +119,14 @@ impl WebhookService {
         self
     }
 
+    /// Disable the delivery SSRF guard — test-only (wiremock binds loopback).
+    /// Production construction never calls this; the guard is always on.
+    #[cfg(any(test, feature = "test-utils"))]
+    pub fn with_ssrf_guard_disabled_for_tests(mut self) -> Self {
+        self.ssrf_guard = false;
+        self
+    }
+
     /// Create a webhook config for `created_by` (an admin — enforced by the
     /// route layer). Rejects URLs that are not valid http(s) destinations.
     pub async fn create(
@@ -126,7 +149,7 @@ impl WebhookService {
             created_by,
             util::now_secs()?,
         );
-        Ok(crate::models::webhook_config::insert(
+        let config = crate::models::webhook_config::insert(
             self.write_actor.as_ref().ok_or_else(|| {
                 WebhookError::Repository(ModelError::DatabaseError(
                     "write_actor not set — call with_write_actor()".into(),
@@ -134,7 +157,10 @@ impl WebhookService {
             })?,
             &config,
         )
-        .await?)
+        .await?;
+        // A new config could be the first enabled one — wake the subscriber.
+        self.has_enabled.store(true, Ordering::Relaxed);
+        Ok(config)
     }
 
     /// List all configs, newest first (includes disabled ones — admins need
@@ -158,7 +184,28 @@ impl WebhookService {
         if !deleted {
             return Err(ModelError::WebhookConfigNotFound(id.to_string()).into());
         }
+        // The deleted config may have been the last enabled one — refresh the
+        // subscriber's enabled-cache (admin-frequency query, cheap).
+        self.refresh_enabled_cache().await?;
         Ok(())
+    }
+
+    /// Recompute the "any enabled config" cache from the DB. Called at
+    /// startup and after mutations that can flip it to false (delete).
+    pub async fn refresh_enabled_cache(&self) -> Result<(), WebhookError> {
+        let row: (bool,) =
+            sqlx::query_as("SELECT EXISTS(SELECT 1 FROM webhook_configs WHERE enabled = 1)")
+                .fetch_one(&self.pool)
+                .await
+                .map_err(|e| WebhookError::Repository(ModelError::DatabaseError(e.to_string())))?;
+        self.has_enabled.store(row.0, Ordering::Relaxed);
+        Ok(())
+    }
+
+    /// Whether at least one enabled webhook config exists — the subscriber's
+    /// cheap pre-check before the per-event config query.
+    pub fn has_enabled(&self) -> bool {
+        self.has_enabled.load(Ordering::Relaxed)
     }
 
     /// Find enabled configs subscribed to `event_name` (used by the subscriber).
@@ -241,7 +288,26 @@ impl WebhookService {
     }
 
     /// One POST attempt with a pre-serialized JSON body.
+    ///
+    /// SSRF hardening: the destination host is resolved and every resolved IP
+    /// is checked against the private/loopback/link-local/reserved ranges
+    /// before the request leaves the process — a webhook URL pointing at
+    /// `http://127.0.0.1:…`, `http://169.254.169.254/…`, or `http://[::1]/…`
+    /// is refused (the admin surface is trusted, but a typo or a compromised
+    /// admin must not be able to poke internal services). Combined with
+    /// redirects-disabled and the 10s timeout in [`Self::build_client`], the
+    /// delivery client cannot bounce into internal addresses.
+    ///
+    /// v1 limit: the DNS check is resolve-then-connect, not a pinned
+    /// connector — a hostile DNS rebind *between* the check and the connect
+    /// could still redirect the connection (documented deferral; pinning the
+    /// resolved IP requires a custom connector).
     async fn post(&self, config: &WebhookConfig, payload_json: &str) -> Result<(), String> {
+        if self.ssrf_guard {
+            let url = reqwest::Url::parse(&config.url).map_err(|e| e.to_string())?;
+            check_ssrf_safe(&url).await?;
+        }
+
         let resp = self
             .client
             .post(&config.url)
@@ -257,6 +323,73 @@ impl WebhookService {
             // upstream response detail into the admin UI's failure reason.
             Err(format!("http {}", resp.status().as_u16()))
         }
+    }
+}
+
+/// True when `ip` is a private / loopback / link-local / reserved address
+/// that an outbound webhook must never reach (SSRF guard).
+fn is_blocked_ip(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => {
+            v4.is_private()
+                || v4.is_loopback()
+                || v4.is_link_local()
+                || v4.is_broadcast()
+                || v4.is_documentation()
+                || v4.is_unspecified()
+        }
+        std::net::IpAddr::V6(v6) => {
+            v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_unique_local()
+                // IPv4-mapped IPv6 (e.g. `[::ffff:127.0.0.1]`) must be
+                // checked against the embedded v4 address too.
+                || v6
+                    .to_ipv4_mapped()
+                    .is_some_and(|v4| is_blocked_ip(std::net::IpAddr::V4(v4)))
+        }
+    }
+}
+
+/// Resolve the URL's host and reject it when any resolved address is
+/// blocked. Literal-IP URLs resolve to themselves; hostnames resolve via
+/// the system resolver. `Err` when the host cannot be resolved or is blocked.
+async fn check_ssrf_safe(url: &reqwest::Url) -> Result<(), String> {
+    let host = url
+        .host_str()
+        .ok_or_else(|| "webhook URL has no host".to_owned())?;
+
+    // Literal IP: parse directly (no resolver round-trip). `host_str()`
+    // keeps the brackets for IPv6, so strip them before parsing.
+    let bare = host.trim_start_matches('[').trim_end_matches(']');
+    if let Ok(ip) = bare.parse::<std::net::IpAddr>() {
+        return if is_blocked_ip(ip) {
+            Err(format!(
+                "webhook target {host} is a private/loopback address"
+            ))
+        } else {
+            Ok(())
+        };
+    }
+
+    // Hostname: resolve and check every address — a host that resolves to
+    // any private address (e.g. split-horizon DNS) is refused.
+    let addresses = tokio::net::lookup_host((host, url.port_or_known_default().unwrap_or(80)))
+        .await
+        .map_err(|e| format!("webhook host {host} could not be resolved: {e}"))?;
+    let mut any_public = false;
+    for addr in addresses {
+        if is_blocked_ip(addr.ip()) {
+            return Err(format!(
+                "webhook target {host} resolves to a private/loopback address"
+            ));
+        }
+        any_public = true;
+    }
+    if any_public {
+        Ok(())
+    } else {
+        Err(format!("webhook host {host} resolved to no addresses"))
     }
 }
 
@@ -276,6 +409,46 @@ mod tests {
             created_at: 1000,
             enabled: true,
         }
+    }
+
+    #[test]
+    fn ssrf_guard_blocks_private_loopback_and_link_local_targets() {
+        use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+        // Private / loopback / link-local / metadata — all must be blocked.
+        for ip in [
+            IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1)),
+            IpAddr::V4(Ipv4Addr::new(10, 0, 0, 5)),
+            IpAddr::V4(Ipv4Addr::new(172, 16, 0, 1)),
+            IpAddr::V4(Ipv4Addr::new(192, 168, 1, 1)),
+            IpAddr::V4(Ipv4Addr::new(169, 254, 169, 254)), // cloud metadata
+            IpAddr::V4(Ipv4Addr::UNSPECIFIED),
+            IpAddr::V6(Ipv6Addr::LOCALHOST),
+            IpAddr::V6(Ipv6Addr::UNSPECIFIED),
+            IpAddr::V6("fd00::1".parse().unwrap()),
+            IpAddr::V6("::ffff:127.0.0.1".parse().unwrap()), // v4-mapped loopback
+        ] {
+            assert!(is_blocked_ip(ip), "{ip} must be blocked");
+        }
+        // Public addresses pass.
+        assert!(!is_blocked_ip(IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8))));
+        assert!(!is_blocked_ip(IpAddr::V4(Ipv4Addr::new(1, 1, 1, 1))));
+    }
+
+    #[tokio::test]
+    async fn ssrf_guard_rejects_literal_private_urls() {
+        for url in [
+            "http://127.0.0.1:8080/hook",
+            "http://169.254.169.254/latest/meta-data/",
+            "http://[::1]:8080/hook",
+            "http://10.0.0.5/hook",
+        ] {
+            let parsed = reqwest::Url::parse(url).expect("parse");
+            let err = check_ssrf_safe(&parsed).await.expect_err("must be blocked");
+            assert!(err.contains("private/loopback"), "{url}: {err}");
+        }
+        // Public literal IPs pass.
+        let public = reqwest::Url::parse("http://8.8.8.8/hook").expect("parse");
+        assert!(check_ssrf_safe(&public).await.is_ok());
     }
 
     #[tokio::test]
@@ -338,7 +511,8 @@ mod tests {
         // 0s base delay + 1 retry keeps the test fast even on the failure path.
         let service = WebhookService::new(db.pool)
             .with_write_actor(db.handle)
-            .with_backoff(1, 0);
+            .with_backoff(1, 0)
+            .with_ssrf_guard_disabled_for_tests();
         let payload_json = r#"{"event":"library.scanned"}"#;
 
         let ok = service
@@ -361,7 +535,8 @@ mod tests {
         // Default policy: 3 retries. 0s base delay keeps the test instant.
         let service = WebhookService::new(db.pool)
             .with_write_actor(db.handle)
-            .with_backoff(3, 0);
+            .with_backoff(3, 0)
+            .with_ssrf_guard_disabled_for_tests();
         let payload_json = r#"{"event":"library.scanned"}"#;
 
         let ok = service
@@ -391,7 +566,8 @@ mod tests {
         let db = test_support::test_db().await;
         let service = WebhookService::new(db.pool)
             .with_write_actor(db.handle)
-            .with_backoff(3, 0);
+            .with_backoff(3, 0)
+            .with_ssrf_guard_disabled_for_tests();
         let payload_json = r#"{"event":"library.scanned"}"#;
 
         let ok = service

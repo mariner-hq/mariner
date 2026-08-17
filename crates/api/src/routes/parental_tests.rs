@@ -9,10 +9,10 @@
 
 #![cfg(test)]
 
+use crate::test_helpers::body_json;
 use crate::AppState;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
-use http_body_util::BodyExt;
 use mariner_core::domain::{ItemId, LibraryId};
 use mariner_core::models::library::{Library, LibraryType};
 use mariner_core::models::media_item::{self, NewMediaItem};
@@ -132,13 +132,20 @@ async fn restricted_fixture() -> (
         .await
         .expect("set restriction + pin");
 
+    let library = seed_library(&db.handle).await;
+    // MAR-033: the kid needs an explicit grant to the library before any
+    // content surface (browse/stream) will serve it.
+    state
+        .user_service
+        .grant_library(kid.id.clone(), library.id.clone())
+        .await
+        .expect("grant library");
+
     let kid_token = state
         .auth_service
         .create_session(kid.id)
         .await
         .expect("kid session");
-
-    let library = seed_library(&db.handle).await;
     let _g = seed_item(
         &db.handle,
         &db.pool,
@@ -165,12 +172,6 @@ async fn restricted_fixture() -> (
     .await;
 
     (state, admin_token, kid_token, restricted, library.id, db)
-}
-
-/// Parse the JSON body of a response.
-async fn body_json(res: axum::response::Response) -> Value {
-    let bytes = res.into_body().collect().await.unwrap().to_bytes();
-    serde_json::from_slice(&bytes).unwrap()
 }
 
 /// The ids returned by a paginated `/items`-style response.
@@ -632,6 +633,15 @@ async fn streaming_fixture() -> (AppState, String, String, mariner_core::test_su
         .update_user(kid.id.clone(), None, false, Some("PG-13"), Some("1234"))
         .await
         .expect("set restriction + pin");
+    let library = seed_library(&db.handle).await;
+    // MAR-033: the kid needs an explicit grant to the library before any
+    // content surface (browse/stream) will serve it.
+    state
+        .user_service
+        .grant_library(kid.id.clone(), library.id.clone())
+        .await
+        .expect("grant library");
+
     let kid_token = state
         .auth_service
         .create_session(kid.id)
@@ -643,7 +653,6 @@ async fn streaming_fixture() -> (AppState, String, String, mariner_core::test_su
     std::fs::write(&file_path, b"fake media bytes").expect("write media file");
     std::mem::forget(dir); // keep the file alive for the process lifetime
 
-    let library = seed_library(&db.handle).await;
     let restricted = seed_item(
         &db.handle,
         &db.pool,

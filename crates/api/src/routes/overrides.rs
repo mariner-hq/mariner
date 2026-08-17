@@ -153,9 +153,9 @@ pub async fn clear_override(
 mod tests {
     use super::*;
     use crate::test_helpers::authenticated_test_state;
+    use crate::test_helpers::body_json;
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
-    use http_body_util::BodyExt;
     use mariner_core::models::library::LibraryType;
     use mariner_core::models::media_item::{self, NewMediaItem};
     use mariner_core::models::media_metadata::NewMediaMetadata;
@@ -163,11 +163,6 @@ mod tests {
     use mariner_core::write_actor::WriteActorHandle;
     use sqlx::SqlitePool;
     use tower::util::ServiceExt;
-
-    async fn body_json(response: axum::response::Response) -> serde_json::Value {
-        let bytes = response.into_body().collect().await.unwrap().to_bytes();
-        serde_json::from_slice(&bytes).unwrap()
-    }
 
     async fn seed_item_with_metadata(
         handle: &WriteActorHandle,

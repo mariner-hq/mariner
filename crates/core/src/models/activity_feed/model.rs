@@ -11,6 +11,10 @@ pub struct ActivityFeedEntry {
     pub event_data: String,
     /// Unix time in seconds when the event was recorded.
     pub created_at: i64,
+    /// The user the event belongs to (`NULL` for system events such as
+    /// scans) — extracted from the payload at insert time so standard users
+    /// can be scoped to their own activity (MAR-033).
+    pub user_id: Option<String>,
 }
 
 /// Input for inserting a new activity-feed entry.
@@ -20,4 +24,7 @@ pub struct NewActivityFeedEntry {
     pub event_name: String,
     pub event_data: String,
     pub created_at: i64,
+    /// The user the event belongs to, extracted from the payload (`None` for
+    /// system events).
+    pub user_id: Option<String>,
 }

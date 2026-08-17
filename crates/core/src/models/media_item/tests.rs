@@ -595,6 +595,7 @@ async fn search_by_title_finds_substring_match() {
             limit: 20,
         },
         None,
+        None,
     )
     .await
     .expect("search");
@@ -609,6 +610,7 @@ async fn search_by_title_finds_substring_match() {
             offset: 0,
             limit: 20,
         },
+        None,
         None,
     )
     .await
@@ -717,6 +719,7 @@ async fn search_by_title_respects_type_filter() {
             limit: 20,
         },
         None,
+        None,
     )
     .await
     .expect("search all");
@@ -730,6 +733,7 @@ async fn search_by_title_respects_type_filter() {
             offset: 0,
             limit: 20,
         },
+        None,
         None,
     )
     .await
@@ -745,6 +749,7 @@ async fn search_by_title_respects_type_filter() {
             offset: 0,
             limit: 20,
         },
+        None,
         None,
     )
     .await
@@ -813,6 +818,7 @@ async fn search_by_title_respects_pagination() {
             limit: 2,
         },
         None,
+        None,
     )
     .await
     .expect("search page1");
@@ -826,6 +832,7 @@ async fn search_by_title_respects_pagination() {
             offset: 2,
             limit: 2,
         },
+        None,
         None,
     )
     .await
@@ -883,12 +890,12 @@ async fn count_search_by_title_returns_correct_total() {
         .expect("insert metadata");
     }
 
-    let count = count_search_by_title(&db.pool, "Count", None, None)
+    let count = count_search_by_title(&db.pool, "Count", None, None, None)
         .await
         .expect("count");
     assert_eq!(count, 2);
 
-    let count_no_match = count_search_by_title(&db.pool, "Nonexistent", None, None)
+    let count_no_match = count_search_by_title(&db.pool, "Nonexistent", None, None, None)
         .await
         .expect("count no match");
     assert_eq!(count_no_match, 0);
@@ -1222,7 +1229,7 @@ async fn restriction_filter_applies_to_search_and_count() {
         offset: 0,
         limit: 20,
     };
-    let items = search_by_title(&db.pool, &params, Some(&restriction))
+    let items = search_by_title(&db.pool, &params, Some(&restriction), None)
         .await
         .expect("search");
     let ids: Vec<ItemId> = items.iter().map(|i| i.id.clone()).collect();
@@ -1232,7 +1239,7 @@ async fn restriction_filter_applies_to_search_and_count() {
         "restricted item must be absent from search results: {ids:?}"
     );
 
-    let count = count_search_by_title(&db.pool, "duel", None, Some(&restriction))
+    let count = count_search_by_title(&db.pool, "duel", None, Some(&restriction), None)
         .await
         .expect("count");
     assert_eq!(count, 1);

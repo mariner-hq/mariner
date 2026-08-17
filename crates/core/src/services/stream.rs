@@ -13,11 +13,12 @@
 //!    (comma-separated fallback).
 //! 3. **`application/octet-stream`** (last resort).
 
-use crate::domain::ItemId;
+use crate::domain::{ItemId, UserId};
 use crate::models::error::ModelError;
 use crate::models::technical_info;
 use crate::models::{media_item, MediaItem};
 use crate::parental::ContentRestriction;
+use crate::services::access;
 use crate::services::parental::assert_item_viewable;
 use std::path::Path;
 use thiserror::Error;
@@ -127,12 +128,26 @@ impl StreamService {
     /// a database error occurs. The returned [`StreamMetadata`] is used by
     /// the handler to open the file and construct the HTTP response.
     /// `restriction` reports restricted items as not found.
+    /// `viewer`/`is_admin` enforce the MAR-033 grants model: an ungranted
+    /// standard user gets the same 404 as a missing item. `viewer` is `None`
+    /// for guest share-token flows, which are authorized by their token scope
+    /// instead.
     pub async fn resolve_metadata(
         &self,
         item_id: ItemId,
         restriction: Option<&ContentRestriction>,
+        viewer: Option<(&UserId, bool)>,
     ) -> Result<StreamMetadata, StreamError> {
         let item: MediaItem = media_item::find_by_id(&self.pool, item_id.clone()).await?;
+        if let Some((viewer, is_admin)) = viewer {
+            let allowed =
+                access::can_access_library(&self.pool, is_admin, viewer, &item.library_id)
+                    .await
+                    .map_err(|e| StreamError::DatabaseError(e.to_string()))?;
+            if !allowed {
+                return Err(StreamError::ItemNotFound(item_id.to_string()));
+            }
+        }
         assert_item_viewable(&self.pool, restriction, item_id.clone()).await?;
 
         // Reject items the scanner has already marked as gone.
@@ -377,7 +392,7 @@ mod tests {
 
         let service = StreamService::new(pool);
         let meta = service
-            .resolve_metadata(item.id, None)
+            .resolve_metadata(item.id, None, None)
             .await
             .expect("resolve_metadata should succeed");
 
@@ -392,7 +407,7 @@ mod tests {
         let service = StreamService::new(pool);
 
         let err = service
-            .resolve_metadata(ItemId::new(), None)
+            .resolve_metadata(ItemId::new(), None, None)
             .await
             .expect_err("non-existent item should fail");
 
@@ -415,7 +430,7 @@ mod tests {
 
         let service = StreamService::new(pool);
         let err = service
-            .resolve_metadata(item.id, None)
+            .resolve_metadata(item.id, None, None)
             .await
             .expect_err("missing item should be rejected");
 
@@ -730,13 +745,13 @@ mod tests {
 
         // Allowed item streams normally.
         assert!(service
-            .resolve_metadata(allowed.id, Some(&restriction))
+            .resolve_metadata(allowed.id, Some(&restriction), None)
             .await
             .is_ok());
 
         // Restricted item is reported as not found (404 semantics).
         let err = service
-            .resolve_metadata(restricted.id.clone(), Some(&restriction))
+            .resolve_metadata(restricted.id.clone(), Some(&restriction), None)
             .await
             .expect_err("restricted item must be rejected");
         assert!(
@@ -745,7 +760,10 @@ mod tests {
         );
 
         // Without a restriction it resolves.
-        assert!(service.resolve_metadata(restricted.id, None).await.is_ok());
+        assert!(service
+            .resolve_metadata(restricted.id, None, None)
+            .await
+            .is_ok());
     }
 
     // ------------------------------------------------------------------

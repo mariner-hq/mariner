@@ -242,9 +242,9 @@ pub async fn get_playlist_items(
 mod tests {
     use super::*;
     use crate::test_helpers::authenticated_test_state;
+    use crate::test_helpers::body_json;
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
-    use http_body_util::BodyExt;
     use mariner_core::domain::{ItemId, LibraryId, UserId};
     use mariner_core::models::library::{Library, LibraryType};
     use mariner_core::models::media_item::{self, NewMediaItem};
@@ -325,11 +325,6 @@ mod tests {
         )
         .await
         .expect("seed metadata");
-    }
-
-    async fn body_json(response: axum::response::Response) -> serde_json::Value {
-        let bytes = response.into_body().collect().await.unwrap().to_bytes();
-        serde_json::from_slice(&bytes).unwrap()
     }
 
     fn post_json(token: &str, body: serde_json::Value) -> Request<Body> {

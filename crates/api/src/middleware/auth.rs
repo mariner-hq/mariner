@@ -85,13 +85,24 @@ impl FromRequestParts<crate::AppState> for AuthUser {
 }
 
 /// Extract the value of the `mariner_session` cookie from a `Cookie` header.
+///
+/// RFC 6265 allows quoted values (`mariner_session="<token>"`); both the
+/// quoted and bare forms are accepted so a standards-faithful client can't be
+/// locked out (audit finding: the parser previously passed quotes through).
 fn extract_session_cookie(cookie_header: &str) -> Option<String> {
     for pair in cookie_header.split(';') {
         let pair = pair.trim();
         if let Some((key, value)) = pair.split_once('=') {
-            let key = key.trim();
+            if key.trim() != "mariner_session" {
+                continue;
+            }
             let value = value.trim();
-            if key == "mariner_session" && !value.is_empty() {
+            // Strip one layer of surrounding double quotes if present.
+            let value = value
+                .strip_prefix('"')
+                .and_then(|v| v.strip_suffix('"'))
+                .unwrap_or(value);
+            if !value.is_empty() {
                 return Some(value.to_owned());
             }
         }
@@ -161,6 +172,14 @@ mod tests {
         assert_eq!(
             extract_session_cookie(" mariner_session = mytoken ; foo=bar"),
             Some("mytoken".to_owned())
+        );
+    }
+
+    #[test]
+    fn extract_handles_quoted_values() {
+        assert_eq!(
+            extract_session_cookie("mariner_session=\"quoted-token\"; other=val"),
+            Some("quoted-token".to_owned())
         );
     }
 }

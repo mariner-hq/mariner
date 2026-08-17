@@ -337,11 +337,60 @@ pub async fn size_by_library(
 /// Search non-episode media items by title or person-name substring,
 /// optionally filtered by library type.
 ///
+/// Push a MAR-033 grant filter for the given table alias:
+/// `AND {alias}.library_id IN (…)`. Pushes nothing for `None` (admins) and
+/// `AND {alias}.library_id IN (SELECT 1 WHERE 0)` for an empty grant set (a
+/// standard user with no grants sees nothing).
+///
+/// Shared by every cross-library content query (search/genre/person) so the
+/// grant filter is applied once, consistently.
+pub(crate) fn push_library_filter(
+    builder: &mut QueryBuilder<Sqlite>,
+    allowed: Option<&[LibraryId]>,
+    alias: &str,
+) {
+    let Some(ids) = allowed else { return };
+    builder.push(" AND ");
+    builder.push(alias);
+    builder.push(".library_id IN (");
+    push_id_list(builder, ids);
+    builder.push(")");
+}
+
+/// Push `?, ?, …` (or `SELECT 1 WHERE 0` for the empty set) — the id-list
+/// body shared by [`push_library_filter`] and [`push_show_library_filter`].
+pub(crate) fn push_id_list(builder: &mut QueryBuilder<Sqlite>, ids: &[LibraryId]) {
+    if ids.is_empty() {
+        builder.push("SELECT 1 WHERE 0");
+        return;
+    }
+    for (i, id) in ids.iter().enumerate() {
+        if i > 0 {
+            builder.push(", ");
+        }
+        builder.push_bind(id.to_string());
+    }
+}
+
+/// Push a MAR-033 grant filter for a TV-show query: `AND ts.library_id IN (…)`
+/// — `tv_shows` carries its `library_id` directly, so a show is visible when
+/// its own library is granted.
+pub(crate) fn push_show_library_filter(
+    builder: &mut QueryBuilder<Sqlite>,
+    allowed: Option<&[LibraryId]>,
+) {
+    let Some(ids) = allowed else { return };
+    builder.push(" AND ts.library_id IN (");
+    push_id_list(builder, ids);
+    builder.push(")");
+}
+
 /// Matches the effective metadata title (not the raw filename) **or** any
 /// cast/crew member whose name contains the query. Episodes are excluded —
 /// TV search results surface as shows (see [`search_matches`]). Uses simple
 /// `LIKE '%query%'` matching — not FTS5 (deferred to a future task).
-/// `restriction` optionally filters by content rating.
+/// `restriction` optionally filters by content rating. `allowed` restricts to
+/// the viewer's granted libraries (MAR-033) — `None` (admins) is unrestricted.
 ///
 /// Items-only legacy path: production search runs the union in
 /// [`search_matches`] (items + shows); this fn is kept as the items-branch
@@ -352,6 +401,7 @@ pub async fn search_by_title(
     pool: &SqlitePool,
     params: &SearchByTitle<'_>,
     restriction: Option<&ContentRestriction>,
+    allowed: Option<&[LibraryId]>,
 ) -> Result<Vec<MediaItem>, ModelError> {
     let mut builder = QueryBuilder::<Sqlite>::new(
         "SELECT mi.id, mi.library_id, mi.path, mi.size, mi.mtime, \
@@ -381,6 +431,7 @@ pub async fn search_by_title(
     builder.push(" IS NULL OR l.type = ");
     builder.push_bind(params.media_type);
     builder.push(")");
+    push_library_filter(&mut builder, allowed, "mi");
     push_content_rating_filter(&mut builder, restriction);
     builder.push(" ORDER BY mm.title LIMIT ");
     builder.push_bind(params.limit);
@@ -395,12 +446,14 @@ pub async fn search_by_title(
 }
 
 /// Count non-episode media items matching a title or person-name search,
-/// optionally filtered by library type.
+/// optionally filtered by library type. `allowed` restricts to the viewer's
+/// granted libraries (MAR-033).
 pub async fn count_search_by_title(
     pool: &SqlitePool,
     query: &str,
     media_type: Option<&str>,
     restriction: Option<&ContentRestriction>,
+    allowed: Option<&[LibraryId]>,
 ) -> Result<i64, ModelError> {
     let mut builder = QueryBuilder::<Sqlite>::new(
         "SELECT COUNT(*) \
@@ -427,6 +480,7 @@ pub async fn count_search_by_title(
     builder.push(" IS NULL OR l.type = ");
     builder.push_bind(media_type);
     builder.push(")");
+    push_library_filter(&mut builder, allowed, "mi");
     push_content_rating_filter(&mut builder, restriction);
 
     let row: (i64,) = builder
@@ -456,12 +510,14 @@ pub struct SearchMatch {
 ///
 /// The items branch's WHERE must stay identical to [`count_search_by_title`]
 /// and the shows branch's to `tv_show::count_search_shows` — the totals they
-/// return drive this list's pagination.
+/// return drive this list's pagination. `allowed` restricts to the viewer's
+/// granted libraries (MAR-033) — `None` (admins) is unrestricted.
 pub async fn search_matches(
     pool: &SqlitePool,
     query: &str,
     media_type: Option<&str>,
     restriction: Option<&ContentRestriction>,
+    allowed: Option<&[LibraryId]>,
     offset: i64,
     limit: i64,
 ) -> Result<Vec<SearchMatch>, ModelError> {
@@ -490,6 +546,7 @@ pub async fn search_matches(
     builder.push(" IS NULL OR l.type = ");
     builder.push_bind(media_type);
     builder.push(")");
+    push_library_filter(&mut builder, allowed, "mi");
     push_content_rating_filter(&mut builder, restriction);
     builder.push(
         " UNION ALL \
@@ -526,6 +583,7 @@ pub async fn search_matches(
     builder.push(" IS NULL OR ");
     builder.push_bind(media_type);
     builder.push(" = 'tv')");
+    push_show_library_filter(&mut builder, allowed);
     push_content_rating_filter_on(&mut builder, restriction, "ts.content_rating");
     builder.push(" ORDER BY sort_title, result_kind, result_id LIMIT ");
     builder.push_bind(limit);
@@ -551,11 +609,13 @@ pub async fn search_matches(
 ///
 /// The items branch's WHERE must stay identical to [`count_genre_matches`]
 /// and the shows branch's to [`count_genre_shows`] — the totals they return
-/// drive this list's pagination.
+/// drive this list's pagination. `allowed` restricts to the viewer's granted
+/// libraries (MAR-033).
 pub async fn genre_matches(
     pool: &SqlitePool,
     genre_id: GenreId,
     restriction: Option<&ContentRestriction>,
+    allowed: Option<&[LibraryId]>,
     offset: i64,
     limit: i64,
 ) -> Result<Vec<SearchMatch>, ModelError> {
@@ -568,6 +628,7 @@ pub async fn genre_matches(
     );
     builder.push_bind(genre_id.clone());
     builder.push(" AND mi.season_id IS NULL");
+    push_library_filter(&mut builder, allowed, "mi");
     push_content_rating_filter(&mut builder, restriction);
     builder.push(
         " UNION ALL \
@@ -580,6 +641,7 @@ pub async fn genre_matches(
     );
     builder.push_bind(genre_id);
     builder.push(")");
+    push_show_library_filter(&mut builder, allowed);
     push_content_rating_filter_on(&mut builder, restriction, "ts.content_rating");
     builder.push(" ORDER BY sort_title, result_kind, result_id LIMIT ");
     builder.push_bind(limit);
@@ -597,11 +659,13 @@ pub async fn genre_matches(
 /// for [`genre_matches`].
 ///
 /// The WHERE clause must stay identical to the items branch of
-/// `genre_matches` — this count drives its pagination.
+/// `genre_matches` — this count drives its pagination. `allowed` restricts to
+/// the viewer's granted libraries (MAR-033).
 pub async fn count_genre_matches(
     pool: &SqlitePool,
     genre_id: GenreId,
     restriction: Option<&ContentRestriction>,
+    allowed: Option<&[LibraryId]>,
 ) -> Result<i64, ModelError> {
     let mut builder = QueryBuilder::<Sqlite>::new(
         "SELECT COUNT(*) FROM media_items mi \
@@ -611,6 +675,7 @@ pub async fn count_genre_matches(
     );
     builder.push_bind(genre_id);
     builder.push(" AND mi.season_id IS NULL");
+    push_library_filter(&mut builder, allowed, "mi");
     push_content_rating_filter(&mut builder, restriction);
 
     let row: (i64,) = builder
@@ -625,11 +690,13 @@ pub async fn count_genre_matches(
 /// total for [`genre_matches`].
 ///
 /// The WHERE clause must stay identical to the shows branch of
-/// `genre_matches` — this count drives its pagination.
+/// `genre_matches` — this count drives its pagination. `allowed` restricts to
+/// the viewer's granted libraries (MAR-033).
 pub async fn count_genre_shows(
     pool: &SqlitePool,
     genre_id: GenreId,
     restriction: Option<&ContentRestriction>,
+    allowed: Option<&[LibraryId]>,
 ) -> Result<i64, ModelError> {
     let mut builder = QueryBuilder::<Sqlite>::new(
         "SELECT COUNT(*) FROM tv_shows ts \
@@ -640,6 +707,7 @@ pub async fn count_genre_shows(
     );
     builder.push_bind(genre_id);
     builder.push(")");
+    push_show_library_filter(&mut builder, allowed);
     push_content_rating_filter_on(&mut builder, restriction, "ts.content_rating");
 
     let row: (i64,) = builder
@@ -662,11 +730,13 @@ pub async fn count_genre_shows(
 ///
 /// The items branch's WHERE must stay identical to [`count_person_matches`]
 /// and the shows branch's to [`count_person_shows`] — the totals they return
-/// drive this list's pagination.
+/// drive this list's pagination. `allowed` restricts to the viewer's granted
+/// libraries (MAR-033).
 pub async fn person_matches(
     pool: &SqlitePool,
     person_id: PersonId,
     restriction: Option<&ContentRestriction>,
+    allowed: Option<&[LibraryId]>,
     offset: i64,
     limit: i64,
 ) -> Result<Vec<SearchMatch>, ModelError> {
@@ -684,6 +754,7 @@ pub async fn person_matches(
     );
     builder.push_bind(person_id.clone());
     builder.push(")");
+    push_library_filter(&mut builder, allowed, "mi");
     push_content_rating_filter(&mut builder, restriction);
     builder.push(
         " UNION ALL \
@@ -703,6 +774,7 @@ pub async fn person_matches(
     );
     builder.push_bind(person_id);
     builder.push("))");
+    push_show_library_filter(&mut builder, allowed);
     push_content_rating_filter_on(&mut builder, restriction, "ts.content_rating");
     builder.push(" ORDER BY sort_title, result_kind, result_id LIMIT ");
     builder.push_bind(limit);
@@ -717,14 +789,17 @@ pub async fn person_matches(
 }
 
 /// Count non-episode media items a person is credited in (cast or crew) — the
-/// items-branch total for [`person_matches`].
+/// items-branch total for [`person_matches`]. `allowed` restricts to the
+/// viewer's granted libraries (MAR-033).
 ///
 /// The WHERE clause must stay identical to the items branch of
-/// `person_matches` — this count drives its pagination.
+/// `person_matches` — this count drives its pagination. `allowed` restricts to
+/// the viewer's granted libraries (MAR-033).
 pub async fn count_person_matches(
     pool: &SqlitePool,
     person_id: PersonId,
     restriction: Option<&ContentRestriction>,
+    allowed: Option<&[LibraryId]>,
 ) -> Result<i64, ModelError> {
     let mut builder = QueryBuilder::<Sqlite>::new(
         "SELECT COUNT(*) FROM media_items mi \
@@ -739,6 +814,7 @@ pub async fn count_person_matches(
     );
     builder.push_bind(person_id);
     builder.push(")");
+    push_library_filter(&mut builder, allowed, "mi");
     push_content_rating_filter(&mut builder, restriction);
 
     let row: (i64,) = builder
@@ -753,11 +829,13 @@ pub async fn count_person_matches(
 /// shows-branch total for [`person_matches`].
 ///
 /// The WHERE clause must stay identical to the shows branch of
-/// `person_matches` — this count drives its pagination.
+/// `person_matches` — this count drives its pagination. `allowed` restricts to
+/// the viewer's granted libraries (MAR-033).
 pub async fn count_person_shows(
     pool: &SqlitePool,
     person_id: PersonId,
     restriction: Option<&ContentRestriction>,
+    allowed: Option<&[LibraryId]>,
 ) -> Result<i64, ModelError> {
     let mut builder = QueryBuilder::<Sqlite>::new(
         "SELECT COUNT(*) FROM tv_shows ts \
@@ -775,6 +853,7 @@ pub async fn count_person_shows(
     );
     builder.push_bind(person_id);
     builder.push("))");
+    push_show_library_filter(&mut builder, allowed);
     push_content_rating_filter_on(&mut builder, restriction, "ts.content_rating");
 
     let row: (i64,) = builder
@@ -1467,6 +1546,7 @@ pub async fn find_by_album_id_paginated(
     pool: &SqlitePool,
     params: &FindByAlbumIdPaginated,
     restriction: Option<&ContentRestriction>,
+    allowed: Option<&[LibraryId]>,
 ) -> Result<Vec<MediaItem>, ModelError> {
     let mut builder = QueryBuilder::<Sqlite>::new(
         "SELECT mi.id, mi.library_id, mi.path, mi.size, mi.mtime, \
@@ -1477,6 +1557,7 @@ pub async fn find_by_album_id_paginated(
     push_content_rating_join(&mut builder, restriction, "mi.id");
     builder.push(" WHERE mi.album_id = ");
     builder.push_bind(params.album_id.clone());
+    push_library_filter(&mut builder, allowed, "mi");
     push_content_rating_filter(&mut builder, restriction);
     builder.push(" ORDER BY mi.track_number LIMIT ");
     builder.push_bind(params.limit);
@@ -1491,16 +1572,19 @@ pub async fn find_by_album_id_paginated(
 }
 
 /// Count tracks in an album.
-/// `restriction` optionally filters by content rating.
+/// `restriction` optionally filters by content rating. `allowed` restricts to
+/// the viewer's granted libraries (MAR-033).
 pub async fn count_by_album_id(
     pool: &SqlitePool,
     album_id: AlbumId,
     restriction: Option<&ContentRestriction>,
+    allowed: Option<&[LibraryId]>,
 ) -> Result<i64, ModelError> {
     let mut builder = QueryBuilder::<Sqlite>::new("SELECT COUNT(*) FROM media_items mi");
     push_content_rating_join(&mut builder, restriction, "mi.id");
     builder.push(" WHERE mi.album_id = ");
     builder.push_bind(album_id);
+    push_library_filter(&mut builder, allowed, "mi");
     push_content_rating_filter(&mut builder, restriction);
 
     let row: (i64,) = builder
@@ -1518,6 +1602,7 @@ pub async fn find_by_artist_id_paginated(
     pool: &SqlitePool,
     params: &FindByArtistIdPaginated,
     restriction: Option<&ContentRestriction>,
+    allowed: Option<&[LibraryId]>,
 ) -> Result<Vec<MediaItem>, ModelError> {
     let mut builder = QueryBuilder::<Sqlite>::new(
         "SELECT mi.id, mi.library_id, mi.path, mi.size, mi.mtime, \
@@ -1530,6 +1615,7 @@ pub async fn find_by_artist_id_paginated(
     push_content_rating_join(&mut builder, restriction, "mi.id");
     builder.push(" WHERE a.artist_id = ");
     builder.push_bind(params.artist_id.clone());
+    push_library_filter(&mut builder, allowed, "mi");
     push_content_rating_filter(&mut builder, restriction);
     builder.push(" ORDER BY a.title, mi.track_number LIMIT ");
     builder.push_bind(params.limit);
@@ -1544,11 +1630,13 @@ pub async fn find_by_artist_id_paginated(
 }
 
 /// Count all tracks by an artist (across albums).
-/// `restriction` optionally filters by content rating.
+/// `restriction` optionally filters by content rating. `allowed` restricts to
+/// the viewer's granted libraries (MAR-033).
 pub async fn count_by_artist_id(
     pool: &SqlitePool,
     artist_id: ArtistId,
     restriction: Option<&ContentRestriction>,
+    allowed: Option<&[LibraryId]>,
 ) -> Result<i64, ModelError> {
     let mut builder = QueryBuilder::<Sqlite>::new(
         "SELECT COUNT(*) FROM media_items mi \
@@ -1557,6 +1645,7 @@ pub async fn count_by_artist_id(
     push_content_rating_join(&mut builder, restriction, "mi.id");
     builder.push(" WHERE a.artist_id = ");
     builder.push_bind(artist_id);
+    push_library_filter(&mut builder, allowed, "mi");
     push_content_rating_filter(&mut builder, restriction);
 
     let row: (i64,) = builder

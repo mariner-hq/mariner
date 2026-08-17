@@ -431,6 +431,9 @@ pub struct AppState {
     pub backup_service: BackupService,
     /// Per-library scan scheduling.
     pub schedule_service: ScheduleService,
+    /// Auth attempt rate limiter — bounds login/register/PIN-override per
+    /// (client IP, account) key to blunt online brute force.
+    pub auth_rate_limiter: std::sync::Arc<crate::middleware::RateLimiter>,
 }
 
 impl AppState {
@@ -491,6 +494,12 @@ impl AppState {
             ),
             webhook_service: WebhookService::new(pool.clone()),
             activity_feed_service: ActivityFeedService::new(pool.clone()),
+            // Auth attempt budget: 10 attempts per 15 minutes per key —
+            // generous for humans, fatal for a scripted dictionary attack.
+            auth_rate_limiter: std::sync::Arc::new(crate::middleware::RateLimiter::new(
+                std::time::Duration::from_secs(900),
+                10,
+            )),
             enrichment_service: None,
             probe_service: None,
             probe_pool: None,
@@ -590,6 +599,17 @@ impl AppState {
     /// providers are constructed from config.
     pub fn with_enrichment(mut self, service: EnrichmentService) -> Self {
         self.enrichment_service = Some(service);
+        self
+    }
+
+    /// Disable the webhook-delivery SSRF guard on the shared service —
+    /// test-only (wiremock binds loopback; production never calls this).
+    #[cfg(test)]
+    pub fn with_ssrf_guard_disabled(mut self) -> Self {
+        self.webhook_service = self
+            .webhook_service
+            .clone()
+            .with_ssrf_guard_disabled_for_tests();
         self
     }
 
@@ -939,6 +959,22 @@ pub fn openapi_json() -> Result<String, serde_json::Error> {
 /// deliberately not configurable.
 pub const SPA_STATIC_DIR: &str = "web/dist";
 
+/// Replace the credential-bearing segments of request paths before they are
+/// logged: `/share/{token}/...`, `/share-tokens/{token}`, and
+/// `/hls/{session_id}/...` carry secrets in the URL. The segment is replaced
+/// with a constant marker — enough to correlate requests, never the secret
+/// itself.
+pub fn redact_sensitive_path(path: &str) -> String {
+    let mut segments = path.split('/').collect::<Vec<_>>();
+    for i in 1..segments.len() {
+        match segments[i - 1] {
+            "share" | "share-tokens" | "hls" => segments[i] = "***",
+            _ => {}
+        }
+    }
+    segments.join("/")
+}
+
 /// Build the full Axum router for the Mariner API.
 ///
 /// `trusted_proxies` is the list of reverse-proxy IPs whose
@@ -960,11 +996,15 @@ pub fn create_router(state: AppState, trusted_proxies: Vec<IpAddr>) -> Router {
                 .get::<RequestId>()
                 .map(|id| id.header_value().to_str().unwrap_or("?").to_owned())
                 .unwrap_or_else(|| "-".to_owned());
+            // Share tokens ride in URL paths (`/share/{token}/...`, and the
+            // HLS session id is a session-scoped credential) — redact those
+            // segments before they reach the logs (audit finding L30).
+            let path = redact_sensitive_path(request.uri().path());
             info_span!(
                 "http_request",
                 request_id = %request_id,
                 method = %request.method().as_str(),
-                path = %request.uri().path(),
+                path = %path,
             )
         })
         .on_response(
@@ -1013,6 +1053,39 @@ pub fn create_router(state: AppState, trusted_proxies: Vec<IpAddr>) -> Router {
         .set_x_request_id(MakeRequestUuid)
         .layer(trace)
         .propagate_x_request_id()
+        // Security headers on every response: no framing, no MIME sniffing,
+        // strict referrer, and a content-security policy that blocks remote
+        // scripts and framing (audit finding L27). `'unsafe-inline'` for
+        // scripts/styles is required by the Scalar docs page's embedded
+        // template; the important constraints — same-origin only + https
+        // posters, no remote script loading, no framing — stay enforced.
+        // HSTS is added by the reverse proxy until direct TLS ships.
+        .layer(
+            tower_http::set_header::SetResponseHeaderLayer::overriding(
+                axum::http::header::X_CONTENT_TYPE_OPTIONS,
+                axum::http::HeaderValue::from_static("nosniff"),
+            ),
+        )
+        .layer(
+            tower_http::set_header::SetResponseHeaderLayer::overriding(
+                axum::http::header::X_FRAME_OPTIONS,
+                axum::http::HeaderValue::from_static("DENY"),
+            ),
+        )
+        .layer(
+            tower_http::set_header::SetResponseHeaderLayer::overriding(
+                axum::http::header::REFERRER_POLICY,
+                axum::http::HeaderValue::from_static("no-referrer"),
+            ),
+        )
+        .layer(
+            tower_http::set_header::SetResponseHeaderLayer::overriding(
+                axum::http::header::CONTENT_SECURITY_POLICY,
+                axum::http::HeaderValue::from_static(
+                    "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data:; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'",
+                ),
+            ),
+        )
         .layer(CorsLayer::permissive());
 
     // Serve the built web UI at `/` with an index.html fallback so client-side

@@ -123,7 +123,7 @@ pub async fn get_artist_albums(
     tag = "music"
 )]
 pub async fn get_artist_items(
-    State(service): State<MusicService>,
+    State(state): State<crate::AppState>,
     auth: AuthUser,
     Path(id): Path<String>,
     Query(params): Query<PaginationParams>,
@@ -134,13 +134,20 @@ pub async fn get_artist_items(
         auth.user.max_content_rating.as_deref(),
         auth.pin_override_active,
     );
-    let result = service
+    // MAR-033: scope the track listing to the viewer's granted libraries.
+    let allowed = state
+        .library_service
+        .accessible_library_ids(auth.is_admin(), &auth.id())
+        .await?;
+    let result = state
+        .music_service
         .list_artist_items(
             ArtistId::parse_str(&id)?,
             offset,
             limit,
             restriction.as_ref(),
             Some(auth.id()),
+            allowed.as_deref(),
         )
         .await?;
     Ok(Json(PaginatedItemsResponse::from_result(result)))
@@ -189,7 +196,7 @@ pub async fn get_album(
     tag = "music"
 )]
 pub async fn get_album_items(
-    State(service): State<MusicService>,
+    State(state): State<crate::AppState>,
     auth: AuthUser,
     Path(id): Path<String>,
     Query(params): Query<PaginationParams>,
@@ -200,13 +207,20 @@ pub async fn get_album_items(
         auth.user.max_content_rating.as_deref(),
         auth.pin_override_active,
     );
-    let result = service
+    // MAR-033: scope the track listing to the viewer's granted libraries.
+    let allowed = state
+        .library_service
+        .accessible_library_ids(auth.is_admin(), &auth.id())
+        .await?;
+    let result = state
+        .music_service
         .list_album_items(
             AlbumId::parse_str(&id)?,
             offset,
             limit,
             restriction.as_ref(),
             Some(auth.id()),
+            allowed.as_deref(),
         )
         .await?;
     Ok(Json(PaginatedItemsResponse::from_result(result)))
@@ -216,9 +230,9 @@ pub async fn get_album_items(
 mod tests {
     use super::*;
     use crate::test_helpers::authenticated_test_state;
+    use crate::test_helpers::body_json;
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
-    use http_body_util::BodyExt;
     use mariner_core::domain::ItemId;
     use mariner_core::models::album::NewAlbum;
     use mariner_core::models::artist::NewArtist;
@@ -228,11 +242,6 @@ mod tests {
     use mariner_core::write_actor::WriteActorHandle;
     use sqlx::SqlitePool;
     use tower::util::ServiceExt;
-
-    async fn body_json(response: axum::response::Response) -> serde_json::Value {
-        let bytes = response.into_body().collect().await.unwrap().to_bytes();
-        serde_json::from_slice(&bytes).unwrap()
-    }
 
     async fn seed_artist(
         handle: &WriteActorHandle,

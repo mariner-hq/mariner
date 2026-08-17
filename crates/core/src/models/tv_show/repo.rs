@@ -1,6 +1,7 @@
 use super::model::TvShow;
 use crate::domain::{LibraryId, ShowId};
 use crate::models::error::ModelError;
+use crate::models::media_item::push_show_library_filter;
 use crate::models::media_metadata::push_content_rating_filter_on;
 use crate::parental::ContentRestriction;
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WritePriority};
@@ -13,6 +14,20 @@ pub async fn find_all(pool: &SqlitePool) -> Result<Vec<TvShow>, ModelError> {
              poster_url, overview, year, content_rating, created_at, updated_at \
              FROM tv_shows ORDER BY title",
     )
+    .fetch_all(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
+/// Find all TV shows across every library, ordered by title, capped at
+/// `limit` rows — the related-shows row never transfers the whole show table.
+pub async fn find_all_limited(pool: &SqlitePool, limit: i64) -> Result<Vec<TvShow>, ModelError> {
+    sqlx::query_as::<_, TvShow>(
+        "SELECT id, library_id, title, provider_id, provider, \
+             poster_url, overview, year, content_rating, created_at, updated_at \
+             FROM tv_shows ORDER BY title LIMIT ?1",
+    )
+    .bind(limit)
     .fetch_all(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
@@ -111,10 +126,12 @@ pub async fn count(pool: &SqlitePool) -> Result<i64, ModelError> {
 ///
 /// The WHERE clause must stay identical to the shows branch of
 /// `media_item::search_matches` — this count drives its pagination.
+/// `allowed` restricts to the viewer's granted libraries (MAR-033).
 pub async fn count_search_shows(
     pool: &SqlitePool,
     query: &str,
     restriction: Option<&ContentRestriction>,
+    allowed: Option<&[LibraryId]>,
 ) -> Result<i64, ModelError> {
     let mut builder = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
         "SELECT COUNT(*) FROM tv_shows ts WHERE (ts.title LIKE '%' || ",
@@ -144,6 +161,7 @@ pub async fn count_search_shows(
     );
     builder.push_bind(query);
     builder.push(" || '%'))");
+    push_show_library_filter(&mut builder, allowed);
     push_content_rating_filter_on(&mut builder, restriction, "ts.content_rating");
 
     let row: (i64,) = builder

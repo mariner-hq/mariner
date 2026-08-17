@@ -260,7 +260,7 @@ impl OidcService {
                         local.to_owned()
                     }
                 })
-                .unwrap_or_else(|| format!("oidc_{}", &subject[..subject.len().min(8)]));
+                .unwrap_or_else(|| format!("oidc_{}", subject_suffix(&subject)));
 
             // TODO: extract display_name from claims.name() — the
             // LocalizedClaim API requires non-trivial locale-aware extraction.
@@ -268,7 +268,7 @@ impl OidcService {
 
             // Handle username collision.
             let final_username = match user::find_by_username(&pool, &username).await {
-                Ok(_) => format!("{}_{}", username, &subject[..subject.len().min(8)]),
+                Ok(_) => format!("{}_{}", username, subject_suffix(&subject)),
                 Err(_) => username,
             };
 
@@ -307,6 +307,14 @@ impl OidcService {
 }
 
 /// Async HTTP client for the openidconnect crate — reuses a shared reqwest::Client.
+/// First up-to-8 *characters* of `s`, used to derive stable suffixes from the
+/// OIDC `sub` claim. A byte-indexed slice (`s[..s.len().min(8)]`) would panic
+/// on a multibyte UTF-8 boundary — OIDC Core does not restrict `sub` to ASCII,
+/// and a custom/enterprise IdP can emit any Unicode string.
+fn subject_suffix(s: &str) -> String {
+    s.chars().take(8).collect()
+}
+
 async fn async_http_client(
     client: &reqwest::Client,
     request: openidconnect::HttpRequest,
@@ -459,6 +467,16 @@ mod tests {
             svc.is_none(),
             "OIDC must be disabled when issuer_url is unset"
         );
+    }
+
+    #[test]
+    fn subject_suffix_handles_multibyte_utf8_without_panicking() {
+        // Regression: the old byte slice (`subject[..len.min(8)]`) panicked
+        // mid-character on multibyte subjects; the suffix must be char-based.
+        assert_eq!(subject_suffix("用户-12345678"), "用户-12345");
+        assert_eq!(subject_suffix("plain-ascii-subject"), "plain-as");
+        assert_eq!(subject_suffix("a"), "a");
+        assert_eq!(subject_suffix(""), "");
     }
 
     #[tokio::test]

@@ -4,9 +4,11 @@
 
 pub mod auth;
 pub mod forwarded;
+pub mod rate_limit;
 
 pub use auth::{AuthUser, OptionalAuthUser};
 pub use forwarded::{ClientHost, ClientIp, ClientScheme, ForwardedHeadersLayer};
+pub use rate_limit::{ClientIpExtractor, RateLimiter};
 
 use crate::error::ApiError;
 use mariner_core::models::ModelError;

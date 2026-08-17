@@ -114,6 +114,8 @@ export const strings = {
     emptyTitle: "Nothing here yet",
     emptyBody: "This library has no items.",
     emptyAction: "Scan now",
+    emptyNoLibrariesTitle: "No libraries yet",
+    emptyNoLibrariesBody: "When the server owner grants you access to a library, your media will show up here.",
     loadMore: "Load more",
     loading: "Loading…",
     shows: (n: number) => `${n} shows`,

@@ -168,6 +168,11 @@ async fn main() {
     let (event_tx, _) = tokio::sync::broadcast::channel(SSE_CHANNEL_CAPACITY);
     let webhook_service =
         WebhookService::new(pool.clone()).with_write_actor(write_actor_handle.clone());
+    // Prime the "any webhook enabled" cache so the subscriber skips its
+    // per-event query when no webhooks are configured (the common case).
+    if let Err(e) = webhook_service.refresh_enabled_cache().await {
+        tracing::warn!(error = %e, "webhook enabled-cache refresh failed");
+    }
     let activity_feed_service =
         ActivityFeedService::new(events_pool.clone()).with_config_store(config_store.clone());
     let mut events = EventBus::new();
@@ -501,6 +506,18 @@ async fn main() {
     }
 
     let router = create_router(state, vec![]);
+
+    // Direct TLS is not implemented yet — the config fields exist and are
+    // documented, so fail loud (ADR-015) instead of silently serving
+    // plaintext to an operator who believes they are on HTTPS.
+    if config.server.tls_cert_path.is_some() || config.server.tls_key_path.is_some() {
+        tracing::error!(
+            "direct TLS is not implemented yet — remove `server.tls_cert_path`/\
+             `server.tls_key_path` from your config and terminate TLS at a reverse proxy \
+             (see docs/remote-access.md)"
+        );
+        std::process::exit(1);
+    }
 
     let addr: SocketAddr =
         match format!("{}:{}", config.server.bind_address, config.server.port).parse() {

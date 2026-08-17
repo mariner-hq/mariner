@@ -63,21 +63,28 @@ export function usePlayer() {
   const [subtitle, setSubtitle] = useState<string | null>(null);
   const [castDeviceId, setCastDeviceId] = useState(BROWSER_DEVICE_ID);
 
-  /* Simulated playback clock. */
+  /* Simulated playback clock. The end-of-playback transition runs in the
+     interval callback (not a separate effect watching derived state —
+     ADR-042), keyed off a ref that the tick updates synchronously. Never
+     call setState inside a state updater (React updaters must be pure). */
+  const positionRef = useRef(0);
+  useEffect(() => {
+    positionRef.current = position;
+  }, [position]);
+
   useEffect(() => {
     if (!playing || buffering) return;
     const interval = setInterval(() => {
-      setPosition((value) => Math.min(ctx.duration, value + 1));
+      const next = Math.min(ctx.duration, positionRef.current + 1);
+      positionRef.current = next;
+      setPosition(next);
+      if (next >= ctx.duration) {
+        setPlaying(false);
+        setNextUpVisible(true);
+      }
     }, 1_000);
     return () => clearInterval(interval);
   }, [playing, buffering, ctx.duration]);
-
-  useEffect(() => {
-    if (playing && position >= ctx.duration) {
-      setPlaying(false);
-      setNextUpVisible(true);
-    }
-  }, [playing, position, ctx.duration]);
 
   /* Buffering → playing transition, effect-owned so the timeout can't fire
      after an early unmount or a second startPlayback. */

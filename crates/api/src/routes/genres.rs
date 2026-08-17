@@ -12,7 +12,7 @@ use axum::routing::get;
 use axum::{Json, Router};
 use mariner_core::domain::GenreId;
 use mariner_core::parental::ContentRestriction;
-use mariner_core::services::{BrowseService, GenreService};
+use mariner_core::services::GenreService;
 
 // Used in #[utoipa::path] — not referenced in non-macro Rust code.
 #[allow(unused_imports)]
@@ -107,7 +107,7 @@ pub async fn get_genre(
     tag = "genres"
 )]
 pub async fn get_genre_items(
-    State(service): State<BrowseService>,
+    State(state): State<crate::AppState>,
     auth: AuthUser,
     Path(genre_id): Path<String>,
     Query(params): Query<PaginationParams>,
@@ -118,13 +118,20 @@ pub async fn get_genre_items(
         auth.user.max_content_rating.as_deref(),
         auth.pin_override_active,
     );
-    let result = service
+    // MAR-033: scope the genre listing to the viewer's granted libraries.
+    let allowed = state
+        .library_service
+        .accessible_library_ids(auth.is_admin(), &auth.id())
+        .await?;
+    let result = state
+        .browse_service
         .list_genre_items(
             GenreId::parse_str(&genre_id)?,
             offset,
             limit,
             restriction.as_ref(),
             Some(auth.id()),
+            allowed.as_deref(),
         )
         .await?;
 
@@ -135,9 +142,9 @@ pub async fn get_genre_items(
 mod tests {
     use super::*;
     use crate::test_helpers::authenticated_test_state;
+    use crate::test_helpers::body_json;
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
-    use http_body_util::BodyExt;
     use mariner_core::domain::{ItemId, LibraryId, SeasonId};
     use mariner_core::models::genre::NewMediaItemGenre;
     use mariner_core::models::library::LibraryType;
@@ -146,7 +153,6 @@ mod tests {
     use mariner_core::models::Library;
     use mariner_core::test_support::now_secs;
     use mariner_core::write_actor::WriteActorHandle;
-    use serde_json::Value;
     use tower::util::ServiceExt;
 
     async fn seed_library(handle: &WriteActorHandle) -> Library {
@@ -265,11 +271,6 @@ mod tests {
         .await
         .expect("seed episode metadata");
         ep.id
-    }
-
-    async fn body_json(response: axum::response::Response) -> Value {
-        let bytes = response.into_body().collect().await.unwrap().to_bytes();
-        serde_json::from_slice(&bytes).unwrap()
     }
 
     #[tokio::test]

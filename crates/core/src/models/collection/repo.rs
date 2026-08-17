@@ -405,16 +405,17 @@ pub async fn is_item_in_collection(
     collection_id: CollectionId,
     media_item_id: ItemId,
 ) -> Result<bool, ModelError> {
-    let row: (i64,) = sqlx::query_as(
-        "SELECT COUNT(*) FROM collection_items \
-         WHERE collection_id = ?1 AND media_item_id = ?2",
+    // EXISTS stops at the first row — COUNT(*) scans the whole match set.
+    let row: (bool,) = sqlx::query_as(
+        "SELECT EXISTS(SELECT 1 FROM collection_items \
+          WHERE collection_id = ?1 AND media_item_id = ?2)",
     )
     .bind(collection_id)
     .bind(media_item_id)
     .fetch_one(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
-    Ok(row.0 > 0)
+    Ok(row.0)
 }
 
 /// Whether a TV show is already a member of a collection.
@@ -423,16 +424,16 @@ pub async fn is_show_in_collection(
     collection_id: CollectionId,
     show_id: ShowId,
 ) -> Result<bool, ModelError> {
-    let row: (i64,) = sqlx::query_as(
-        "SELECT COUNT(*) FROM collection_items \
-         WHERE collection_id = ?1 AND show_id = ?2",
+    let row: (bool,) = sqlx::query_as(
+        "SELECT EXISTS(SELECT 1 FROM collection_items \
+          WHERE collection_id = ?1 AND show_id = ?2)",
     )
     .bind(collection_id)
     .bind(show_id)
     .fetch_one(pool)
     .await
     .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
-    Ok(row.0 > 0)
+    Ok(row.0)
 }
 
 /// Whether a membership target (media item or show) is already in a

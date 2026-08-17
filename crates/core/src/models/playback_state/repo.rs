@@ -7,6 +7,11 @@ use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand};
 use sqlx::{QueryBuilder, Sqlite, SqlitePool};
 use tokio::sync::oneshot;
 
+/// Cap for the continue-watching strip — the home screen renders a row of
+/// in-progress items, so fetching (and fully enriching) every in-progress row
+/// of a heavy watcher is pure waste (SONIC-2026-08-16).
+pub const CONTINUE_WATCHING_LIMIT: i64 = 50;
+
 /// Upsert a playback position for a (user, item) pair.
 ///
 /// Exactly one row per pair: a fresh insert when none exists, otherwise the
@@ -126,6 +131,10 @@ pub async fn find_continue_watching(
     // `ps.id DESC` relies on UUID v7 time-ordering to list newest-first
     // within the same `updated_at` second.
     builder.push(" ORDER BY ps.updated_at DESC, ps.id DESC");
+    // The home screen renders a strip — cap the fetch so a heavy watcher with
+    // hundreds of in-progress items doesn't pay full enrichment per load.
+    builder.push(" LIMIT ");
+    builder.push_bind(CONTINUE_WATCHING_LIMIT);
 
     builder
         .build_query_as::<PlaybackState>()

@@ -273,7 +273,10 @@ async fn get_share_scope(
         }
         ShareScope::Item => {
             let item_id = token.item_id.ok_or(ModelError::ShareTokenScopeMismatch)?;
-            let item = state.browse_service.get_item(item_id, None, None).await?;
+            let item = state
+                .browse_service
+                .get_item(item_id, None, None, false)
+                .await?;
             Ok(Json(GuestShareResponse::for_item(
                 ItemResponse::from_enriched(&item),
                 token.expires_at,
@@ -319,7 +322,15 @@ async fn get_share_library_items(
     let (offset, limit) = clamp_pagination(params);
     let result = state
         .browse_service
-        .list_library_items(library_id, offset, limit, Default::default(), None, None)
+        .list_library_items(
+            library_id,
+            offset,
+            limit,
+            Default::default(),
+            None,
+            None,
+            false,
+        )
         .await?;
 
     Ok(Json(PaginatedItemsResponse::from_result(result)))
@@ -355,7 +366,10 @@ async fn get_share_item(
         .validate_scope_for_item(&token, item_id.clone())
         .await?;
 
-    let item = state.browse_service.get_item(item_id, None, None).await?;
+    let item = state
+        .browse_service
+        .get_item(item_id, None, None, false)
+        .await?;
     Ok(Json(ItemResponse::from_enriched(&item)))
 }
 
@@ -403,8 +417,9 @@ async fn guest_stream(
         .await?;
 
     // Guests carry no per-user content restriction — the token's scope IS the
-    // access control (an admin explicitly chose what to share).
-    let meta = stream.resolve_metadata(item_id.clone(), None).await?;
+    // access control (an admin explicitly chose what to share), so the grant
+    // check is skipped (viewer = None).
+    let meta = stream.resolve_metadata(item_id.clone(), None, None).await?;
 
     serve_media(
         &stream,
@@ -421,9 +436,9 @@ async fn guest_stream(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_helpers::body_json;
     use axum::body::Body;
     use axum::http::Request;
-    use http_body_util::BodyExt;
     use mariner_core::models::library::LibraryType;
     use mariner_core::models::media_item::{self, NewMediaItem};
     use mariner_core::models::share_token::{self, NewShareToken};
@@ -503,11 +518,6 @@ mod tests {
         state.user_service.list_users().await.expect("list users")[0]
             .id
             .clone()
-    }
-
-    async fn body_json(response: axum::response::Response) -> serde_json::Value {
-        let bytes = response.into_body().collect().await.unwrap().to_bytes();
-        serde_json::from_slice(&bytes).unwrap()
     }
 
     /// Create a library token via the API and return its value.

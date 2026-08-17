@@ -39,7 +39,9 @@ export function usePaginatedQuery<TItem, TPage extends PaginatedPage<TItem> = Pa
     enabled,
   });
 
-  // Reset the accumulator + offset when the page series changes.
+  // Reset the accumulator + offset when the page series changes. Compared by
+  // value: callers build fresh key arrays every render (`keys.items(id)`),
+  // so a reference comparison would reset on every render and loop forever.
   const resetKey = JSON.stringify(queryKey);
   const prevKey = useRef<string>("");
   useEffect(() => {
@@ -70,13 +72,22 @@ export function usePaginatedQuery<TItem, TPage extends PaginatedPage<TItem> = Pa
 
   const hasMore = query.data ? query.data.offset + query.data.items.length < query.data.total : false;
 
+  // A re-entrancy guard for loadMore: two invocations before the fetch flips
+  // `isFetching` would advance the offset twice and permanently skip the
+  // middle page (the accumulator merge trusts the response offset).
+  const loadingRef = useRef(false);
+  useEffect(() => {
+    loadingRef.current = query.isFetching;
+  }, [query.isFetching]);
+
   return {
     ...query,
     items: allItems,
     total: query.data?.total ?? 0,
     hasMore,
     loadMore: () => {
-      if (!query.isFetching && hasMore) {
+      if (!loadingRef.current && hasMore) {
+        loadingRef.current = true;
         setOffset((prev) => prev + pageSize);
       }
     },

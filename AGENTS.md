@@ -134,7 +134,10 @@ Every metadata provider (TMDb, TVDb, MusicBrainz, ...) implements one
   even while the UI is English-only.
 
 ### General
-- No `unsafe` without a comment justifying it and a linked issue.
+- No `unsafe` without a comment justifying it and a linked issue. Trivial,
+  stateless FFI reads (e.g. a single `libc::statvfs`/`statfs` call) are
+exempt from the *linked issue* requirement when the `// SAFETY:` comment
+fully justifies the call (amended 2026-08-17).
 No `.clone()`-to-satisfy-the-borrow-checker without a comment. Try
   references/lifetimes first.
 - Exception to the clone rule: entity id newtypes (ADR-030) wrap `String`

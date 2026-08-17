@@ -85,12 +85,12 @@ async fn list_webhooks(
 ) -> Result<Json<WebhookConfigsResponse>, ApiError> {
     require_admin(&auth)?;
     let configs = service.list().await?;
-    Ok(Json(WebhookConfigsResponse {
-        items: configs
+    Ok(Json(WebhookConfigsResponse::new(
+        configs
             .iter()
             .map(WebhookConfigResponse::from_config)
             .collect(),
-    }))
+    )))
 }
 
 /// Delete a webhook config (admin only). Delivery stops immediately.
@@ -147,10 +147,7 @@ async fn test_webhook(
 ) -> Result<Json<WebhookTestResponse>, ApiError> {
     require_admin(&auth)?;
     let result = service.send_test(WebhookConfigId::parse_str(&id)?).await?;
-    Ok(Json(WebhookTestResponse {
-        delivered: result.delivered,
-        reason: result.reason,
-    }))
+    Ok(Json(WebhookTestResponse::from_result(&result)))
 }
 
 #[cfg(test)]
@@ -174,6 +171,8 @@ mod webhook_test_tests {
             .await;
 
         let (state, token, _db) = crate::test_helpers::authenticated_test_state().await;
+        // Wiremock binds loopback — the delivery SSRF guard would refuse it.
+        let state = state.with_ssrf_guard_disabled();
         let admin_id = state
             .user_service
             .list_users()
@@ -220,6 +219,8 @@ mod webhook_test_tests {
             .await;
 
         let (state, token, _db) = crate::test_helpers::authenticated_test_state().await;
+        // Wiremock binds loopback — the delivery SSRF guard would refuse it.
+        let state = state.with_ssrf_guard_disabled();
         let admin_id = state
             .user_service
             .list_users()
@@ -265,9 +266,9 @@ mod webhook_test_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_helpers::body_json;
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
-    use http_body_util::BodyExt;
     use serde_json::json;
     use tower::util::ServiceExt;
 
@@ -312,11 +313,6 @@ mod tests {
             .header("cookie", format!("mariner_session={token}"))
             .body(Body::empty())
             .unwrap()
-    }
-
-    async fn body_json(res: axum::response::Response) -> serde_json::Value {
-        let body = res.into_body().collect().await.unwrap().to_bytes();
-        serde_json::from_slice(&body).unwrap()
     }
 
     #[tokio::test]

@@ -189,16 +189,20 @@ async fn probe_maybe_finalize(
 /// Workers exit when the pool is dropped.
 #[derive(Clone)]
 pub struct ProbeWorkerPool {
-    tx: mpsc::UnboundedSender<ProbeTask>,
+    tx: mpsc::Sender<ProbeTask>,
     /// Worker count recorded at spawn — `0` means "no workers, never busy".
     max_concurrent: usize,
     counters: Arc<Mutex<HashMap<LibraryId, Arc<ProbeCounters>>>>,
 }
 
 impl ProbeWorkerPool {
-    /// Enqueue a batch of probe tasks. Non-blocking — returns immediately.
-    /// Stamps each task with the pool's current scan generation.
-    pub fn enqueue(&self, tasks: Vec<ProbeTask>) {
+    /// Enqueue a batch of probe tasks. Stamps each task with the pool's
+    /// current scan generation.
+    ///
+    /// The channel is **bounded** (`4× max_concurrent`): when workers are
+    /// saturated, `send().await` applies backpressure to the enqueuer instead
+    /// of letting the queue grow without bound on a huge first scan.
+    pub async fn enqueue(&self, tasks: Vec<ProbeTask>) {
         if tasks.is_empty() {
             return;
         }
@@ -209,7 +213,7 @@ impl ProbeWorkerPool {
         c.enqueued_total.fetch_add(count, Ordering::Relaxed);
         for (i, mut task) in tasks.into_iter().enumerate() {
             task.generation = gen;
-            if self.tx.send(task).is_err() {
+            if self.tx.send(task).await.is_err() {
                 tracing::warn!(
                     "probe pool channel closed — {} of {} tasks could not be enqueued",
                     i,
@@ -356,15 +360,19 @@ impl ProbeService {
 
     /// Spawn a background worker pool that processes probe tasks.
     ///
-    /// The pool lives until dropped. Workers pull from an unbounded channel,
-    /// acquire semaphore permits to bound concurrency, and call
+    /// The pool lives until dropped. Workers pull from a bounded channel
+    /// (`4× max_concurrent` — enqueue backpressures once workers are
+    /// saturated), acquire semaphore permits to bound concurrency, and call
     /// [`probe_single`](Self::probe_single) per task. Publishes
     /// [`ProbeBatchProgress`] events for SSE.
     ///
     /// Consumes `self` — the caller should clone the service first if it
     /// needs a handle for the batch API.
     pub fn spawn_pool(self) -> ProbeWorkerPool {
-        let (tx, rx) = mpsc::unbounded_channel::<ProbeTask>();
+        // Bounded: 4× the worker count keeps workers fed without buffering a
+        // huge first scan's entire task set in memory.
+        let capacity = (4 * self.max_concurrent).max(1);
+        let (tx, rx) = mpsc::channel::<ProbeTask>(capacity);
         let rx = Arc::new(tokio::sync::Mutex::new(rx));
 
         let counters: Arc<Mutex<HashMap<LibraryId, Arc<ProbeCounters>>>> =
@@ -440,7 +448,8 @@ impl ProbeService {
                                         path: std::path::PathBuf::from(&task.path),
                                         mtime: task.mtime,
                                         generation: 0,
-                                    }]);
+                                    }])
+                                    .await;
                                 }
                             }
                             ProbeOutcome::AlreadyFresh => {
@@ -1208,13 +1217,15 @@ mod tests {
             )
             .await
             .expect("stamp running");
-        worker_pool.enqueue(vec![ProbeTask {
-            library_id: lib_id.clone(),
-            item_id: item.id.clone(),
-            path: item.path.clone(),
-            mtime: item.mtime,
-            generation: 0,
-        }]);
+        worker_pool
+            .enqueue(vec![ProbeTask {
+                library_id: lib_id.clone(),
+                item_id: item.id.clone(),
+                path: item.path.clone(),
+                mtime: item.mtime,
+                generation: 0,
+            }])
+            .await;
 
         // Poll until the run finalizes.
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);

@@ -485,6 +485,8 @@ export const mockPresence: PresenceEntry[] = [
 
 /* ── Downloads (area 14) ──────────────────────────────────────────────── */
 
+/** The downloads page's display row — kept as the shared type (the hook maps
+ *  real `DownloadResponse` rows into it; the page renders from it). */
 export interface MockDownload {
   id: string;
   title: string;
@@ -494,12 +496,6 @@ export interface MockDownload {
   status: "active" | "paused" | "done" | "failed";
   expiresAt: number | null;
 }
-
-export const mockDownloads: MockDownload[] = [
-  { id: "dl-1", title: "Example Title", quality: "720p", sizeBytes: 1_230_000_000, progress: 64, status: "active", expiresAt: null },
-  { id: "dl-2", title: "Example Title", quality: "720p", sizeBytes: 1_100_000_000, progress: 100, status: "done", expiresAt: now + 1_700_000 },
-  { id: "dl-3", title: "Example Title", quality: "480p", sizeBytes: 640_000_000, progress: 30, status: "paused", expiresAt: null },
-];
 
 /* ── Onboarding / meta (area 15) ──────────────────────────────────────── */
 
