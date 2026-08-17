@@ -143,6 +143,13 @@ reference task or decision identifiers (`MAR-XXX`, `ADR-XXX`, issue
 numbers) in code comments -- those live in `.agents/decisions.md`,
 `.agents/tasks.md`, and `docs/`.
 
+**Amendment (2026-08-16):** *citing* a task/decision identifier in a code
+comment is permitted when it explains *why* code exists or where a
+documented trade-off lives (e.g. "the composite browse index awaits the
+ADR-009 benchmark pass"); the prohibition targets comments that *duplicate*
+the documentation's content. A comment that only restates a rule already
+written down elsewhere should reference it, not re-explain it.
+
 Later on, all written comments will be used to generate our docs, so
 we must ensure that upon completing any task, we do a quick check that
 all documentation points are updated (rust files, and markdown files).
@@ -351,6 +358,15 @@ This is the single sanctioned pattern for cross-crate test sharing in
 this workspace. Do not invent a second mechanism (e.g. a separate
 `test-utils` crate, `#[cfg(test)]` re-exports in `lib.rs`, or a build
 script that copies helpers).
+
+**Amendment (2026-08-17):** `mariner-bench` enables `test-utils` in its
+`[dependencies]` (not `[dev-dependencies]`) — the bench binary is dev
+infrastructure that seeds/queries repositories directly, and it must link
+against them in release builds. Because feature unification applies across
+the workspace, every workspace build then re-exports the repo layer as
+`pub`; the production-mode `cargo check -p api` gate (ADR-032) is the
+accepted mitigation and the API surface is verified against it on every
+change. This is the single sanctioned exception.
 
 ------------------------------------------------------------------------
 

@@ -234,10 +234,14 @@ impl HlsService {
 
     /// Resolve the session directory for a given session ID.
     ///
-    /// Does NOT validate that the directory exists — the serving route
-    /// should handle 404 if the session has been cleaned up.
-    pub fn session_dir(&self, session_id: &str) -> PathBuf {
-        self.cache_dir.join(session_id)
+    /// Resolve the directory for a session id.
+    ///
+    /// Returns `None` when `session_id` is not a well-formed UUID — the
+    /// serving route maps that to 404. Never join raw URL input into the
+    /// cache path: a `..` segment would escape the cache dir and defeat the
+    /// traversal guard in the serving route.
+    pub fn session_dir(&self, session_id: &str) -> Option<PathBuf> {
+        hls::is_valid_session_id(session_id).then(|| self.cache_dir.join(session_id))
     }
 
     /// Clean up expired HLS session directories.
@@ -279,8 +283,18 @@ mod tests {
     fn session_dir_resolves_correctly() {
         let (_tmp, cache) = test_cache_dir();
         let service = HlsService::new(cache.clone(), 3600);
-        let dir = service.session_dir("abc123");
-        assert_eq!(dir, cache.join("abc123"));
+        let id = uuid::Uuid::new_v4().to_string();
+        assert_eq!(service.session_dir(&id), Some(cache.join(id)));
+    }
+
+    #[test]
+    fn session_dir_rejects_non_uuid_segments() {
+        let (_tmp, cache) = test_cache_dir();
+        let service = HlsService::new(cache.clone(), 3600);
+        // Path traversal / junk segments must never resolve to a path.
+        assert_eq!(service.session_dir(".."), None);
+        assert_eq!(service.session_dir("abc123"), None);
+        assert_eq!(service.session_dir(""), None);
     }
 
     #[test]

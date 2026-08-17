@@ -551,17 +551,18 @@ impl EventSubscriber for BenchProgressSubscriber {
     async fn handle(&self, event: &dyn DomainEvent) {
         match event.event_name() {
             BulkEnrichmentProgress::EVENT_NAME => {
-                let progress = event
-                    .as_any()
-                    .downcast_ref::<BulkEnrichmentProgress>()
-                    .expect("BulkEnrichmentProgress downcast");
+                // The event name already identified the type; a downcast
+                // failure is a wiring bug — skip gracefully instead of
+                // panicking the bench.
+                let Some(progress) = event.as_any().downcast_ref::<BulkEnrichmentProgress>() else {
+                    return;
+                };
                 self.print_enrichment(progress).await;
             }
             ProbeBatchProgress::EVENT_NAME => {
-                let progress = event
-                    .as_any()
-                    .downcast_ref::<ProbeBatchProgress>()
-                    .expect("ProbeBatchProgress downcast");
+                let Some(progress) = event.as_any().downcast_ref::<ProbeBatchProgress>() else {
+                    return;
+                };
                 self.print_probe(progress).await;
             }
             _ => {}
@@ -580,7 +581,7 @@ impl BenchProgressSubscriber {
 
         // Throttle: skip intermediate lines unless >=5% advanced or final.
         {
-            let mut last = self.last_pct.lock().unwrap();
+            let mut last = self.last_pct.lock().unwrap_or_else(|e| e.into_inner());
             if progress.done != progress.total && pct_i64.saturating_sub(*last) < 5 {
                 return;
             }
@@ -609,7 +610,10 @@ impl BenchProgressSubscriber {
 
         // Throttle: skip intermediate lines unless >=5% advanced or final.
         {
-            let mut last = self.last_probe_pct.lock().unwrap();
+            let mut last = self
+                .last_probe_pct
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
             if progress.done != progress.total && pct_i64.saturating_sub(*last) < 5 {
                 return;
             }

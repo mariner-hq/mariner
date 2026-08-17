@@ -2,7 +2,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { renderHookWithProvider } from "@/test/render-page";
 import { apiOk } from "@/test/api";
 import { createClientMockShape, createClientMocksFromRef } from "@/test/mocks/client";
-import { useActivityFeed, usePresence, useRecentActivity } from "@/hooks/use-activity";
+import { useActivityEntries, useActivityFeed, usePresence, useRecentActivity } from "@/hooks/use-activity";
+import { eventLabel } from "@/lib/events";
 
 const { clientRef } = vi.hoisted(() => ({
   clientRef: { current: null as ReturnType<typeof createClientMockShape> | null },
@@ -16,15 +17,31 @@ const mocks = createClientMocksFromRef(clientRef);
 
 const activityFeedMock = mocks("events.activity_feed.get");
 
+/** Persisted feed rows in the real `ActivityFeedEntryDto` shape (MAR-048). */
+const FEED_ITEMS = [
+  { id: "evt-1", event_name: "stream.started", event_data: { item_id: "item-1" }, created_at: 1_700_000_000 },
+  { id: "evt-2", event_name: "library.scanned", event_data: { library_id: "lib-1" }, created_at: 1_700_000_100 },
+  { id: "evt-3", event_name: "settings.updated", event_data: { key: "server.name" }, created_at: 1_700_000_200 },
+];
+
 beforeEach(() => {
   activityFeedMock.mockReset();
 });
 
 describe("use-activity hooks", () => {
-  it("useActivityFeed returns feed entries", () => {
+  it("useActivityFeed requests the real feed and maps entries to the display shape", async () => {
+    activityFeedMock.mockResolvedValue(apiOk({ items: FEED_ITEMS, total: FEED_ITEMS.length }));
+
     const { result } = renderHookWithProvider(() => useActivityFeed());
-    const feed = result.current.data ?? [];
-    expect(feed.length).toBeGreaterThan(0);
+    await vi.waitFor(() => expect(result.current.isSuccess).toBe(true));
+
+    expect(activityFeedMock).toHaveBeenCalledWith({ per_page: 50 });
+    expect(result.current.data).toEqual([
+      { id: "evt-1", kind: "playback", title: eventLabel("stream.started"), time: 1_700_000_000 },
+      { id: "evt-2", kind: "scan", title: eventLabel("library.scanned"), time: 1_700_000_100 },
+      // Names without a natural icon category fall back to `scan`.
+      { id: "evt-3", kind: "scan", title: eventLabel("settings.updated"), time: 1_700_000_200 },
+    ]);
   });
 
   it("usePresence returns who is watching now", () => {
@@ -32,6 +49,20 @@ describe("use-activity hooks", () => {
     const presence = result.current.data ?? [];
     expect(presence.length).toBeGreaterThan(0);
     expect(presence.every((entry) => entry.name.length > 0)).toBe(true);
+  });
+
+  it("useActivityEntries exposes the real feed entries to the bell and activity page", async () => {
+    activityFeedMock.mockResolvedValue(apiOk({ items: FEED_ITEMS, total: FEED_ITEMS.length }));
+
+    const { result } = renderHookWithProvider(() => useActivityEntries());
+    await vi.waitFor(() => expect(result.current.entries.length).toBeGreaterThan(0));
+
+    expect(result.current.entries[0]).toEqual({
+      id: "evt-1",
+      kind: "playback",
+      title: eventLabel("stream.started"),
+      time: 1_700_000_000,
+    });
   });
 
   it("useRecentActivity requests the newest feed entries and returns their items", async () => {

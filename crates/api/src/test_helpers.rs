@@ -8,6 +8,7 @@
 //!   Direct access when you need `TestDb` directly.
 
 use crate::AppState;
+use http_body_util::BodyExt;
 use mariner_core::test_support;
 use mariner_core::test_support::TestDb;
 
@@ -36,4 +37,10 @@ pub async fn authenticated_test_state() -> (AppState, String, TestDb) {
         .expect("create session for test");
 
     (state, token, db)
+}
+
+/// Collect a response body and parse it as JSON. Shared by route test modules.
+pub async fn body_json(response: axum::response::Response) -> serde_json::Value {
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    serde_json::from_slice(&bytes).unwrap()
 }

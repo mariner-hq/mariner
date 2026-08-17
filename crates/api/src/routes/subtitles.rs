@@ -64,7 +64,11 @@ pub async fn list_subtitles(
         auth.pin_override_active,
     );
     let tracks = service
-        .list(ItemId::parse_str(&id)?, restriction.as_ref())
+        .list(
+            ItemId::parse_str(&id)?,
+            restriction.as_ref(),
+            Some((&auth.id(), auth.is_admin())),
+        )
         .await?;
     Ok(Json(
         tracks.iter().map(SubtitleResponse::from_subtitle).collect(),
@@ -108,6 +112,7 @@ pub async fn serve_subtitle(
             ItemId::parse_str(&id)?,
             SubtitleId::parse_str(&track_id)?,
             restriction.as_ref(),
+            Some((&auth.id(), auth.is_admin())),
         )
         .await?;
 

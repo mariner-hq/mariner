@@ -7,7 +7,7 @@ use crate::config::find_setting_def;
 use crate::config_store::ConfigStore;
 use crate::domain::{SessionId, UserId};
 use crate::models::error::ModelError;
-use crate::models::session::{self, NewSession, SessionWithUser};
+use crate::models::session::{self, NewSession, SessionWithUser, ValidatedSessionRow};
 use crate::models::User;
 use crate::services::ServiceError;
 use crate::util;
@@ -162,21 +162,11 @@ impl AuthService {
     /// goes through `UserService::verify_credentials` directly) and PIN
     /// state (the PIN override handler re-reads a fresh user row).
     pub async fn validate_session(&self, token: &str) -> Result<ValidatedSession, ServiceError> {
-        let row = sqlx::query_as::<_, ValidatedSessionRow>(
-            "SELECT u.id, u.username, u.display_name, u.is_admin, \
-                    u.max_content_rating, \
-                    u.created_at, u.updated_at, \
-                    CASE WHEN s.pin_override_expires_at IS NOT NULL \
-                          AND s.pin_override_expires_at > unixepoch() \
-                         THEN 1 ELSE 0 END AS pin_override_active \
-             FROM sessions s JOIN users u ON s.user_id = u.id \
-             WHERE s.token = ?1 AND s.expires_at > unixepoch()",
-        )
-        .bind(token)
-        .fetch_optional(&self.pool)
-        .await
-        .map_err(|e| ServiceError::Repository(ModelError::DatabaseError(e.to_string())))?
-        .ok_or(ServiceError::Repository(ModelError::InvalidCredentials))?;
+        // Single JOIN lives in the session repo (`find_valid_with_user`) so
+        // the SQL is co-located with the tables it reads (ADR-014).
+        let row = session::find_valid_with_user(&self.pool, token)
+            .await?
+            .ok_or(ServiceError::Repository(ModelError::InvalidCredentials))?;
 
         Ok(row.into())
     }
@@ -208,24 +198,12 @@ impl AuthService {
     }
 }
 
-/// Row type for [`AuthService::validate_session`]'s JOIN.
+/// The session repo's validated-session row, mapped to the service type.
 ///
 /// Deliberately excludes `password_hash` (login goes through
 /// `UserService::verify_credentials` directly, not the middleware snapshot),
 /// `pin_hash`, `pin_failed_attempts`, and `pin_locked_until`
 /// (the PIN override handler re-reads a fresh user row).
-#[derive(sqlx::FromRow)]
-struct ValidatedSessionRow {
-    id: UserId,
-    username: String,
-    display_name: Option<String>,
-    is_admin: bool,
-    max_content_rating: Option<String>,
-    created_at: i64,
-    updated_at: i64,
-    pin_override_active: bool,
-}
-
 impl From<ValidatedSessionRow> for ValidatedSession {
     fn from(r: ValidatedSessionRow) -> Self {
         ValidatedSession {

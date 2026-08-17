@@ -15,6 +15,7 @@ use axum::http::StatusCode;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use mariner_core::domain::{LibraryId, SeasonId, ShowId};
+use mariner_core::models::ModelError;
 use mariner_core::parental::ContentRestriction;
 use mariner_core::services::{EnrichmentService, ShowService};
 use serde::Deserialize;
@@ -60,8 +61,8 @@ pub fn router() -> Router<crate::AppState> {
     tag = "shows"
 )]
 pub async fn list_shows(
-    State(service): State<ShowService>,
-    _auth: AuthUser,
+    State(state): State<crate::AppState>,
+    auth: AuthUser,
     Query(query): Query<ShowsQuery>,
 ) -> Result<Json<Vec<ShowResponse>>, ApiError> {
     let library_id = query
@@ -69,8 +70,30 @@ pub async fn list_shows(
         .as_deref()
         .map(LibraryId::parse_str)
         .transpose()?;
-    let shows = service
-        .list_shows(library_id, query.limit.map(|l| l.clamp(1, 100)))
+    // MAR-033: an explicit library_id is grant-checked here; the cross-library
+    // listing is scoped to the viewer's granted libraries (None = admin).
+    if let Some(lib_id) = &library_id {
+        if !state
+            .library_service
+            .can_access(auth.is_admin(), &auth.id(), lib_id)
+            .await?
+        {
+            return Err(ApiError::Model(ModelError::LibraryNotFound(
+                lib_id.to_string(),
+            )));
+        }
+    }
+    let allowed = state
+        .library_service
+        .accessible_library_ids(auth.is_admin(), &auth.id())
+        .await?;
+    let shows = state
+        .show_service
+        .list_shows(
+            library_id,
+            query.limit.map(|l| l.clamp(1, 100)),
+            allowed.as_deref(),
+        )
         .await?;
     let result = shows
         .iter()
@@ -103,7 +126,11 @@ pub async fn get_show(
         auth.pin_override_active,
     );
     let detail = service
-        .get_show(ShowId::parse_str(&id)?, restriction.as_ref())
+        .get_show(
+            ShowId::parse_str(&id)?,
+            restriction.as_ref(),
+            Some((&auth.id(), auth.is_admin())),
+        )
         .await?;
     Ok(Json(ShowDetailResponse::from_detail(&detail)))
 }
@@ -132,7 +159,11 @@ pub async fn get_show_seasons(
         auth.pin_override_active,
     );
     let detail = service
-        .get_show(ShowId::parse_str(&id)?, restriction.as_ref())
+        .get_show(
+            ShowId::parse_str(&id)?,
+            restriction.as_ref(),
+            Some((&auth.id(), auth.is_admin())),
+        )
         .await?;
     let result = detail
         .seasons
@@ -179,6 +210,7 @@ pub async fn get_show_items(
             limit,
             restriction.as_ref(),
             Some(auth.id()),
+            auth.is_admin(),
         )
         .await?;
     Ok(Json(PaginatedItemsResponse::from_result(result)))
@@ -199,10 +231,15 @@ pub async fn get_show_items(
 )]
 pub async fn get_season(
     State(service): State<ShowService>,
-    _auth: AuthUser,
+    auth: AuthUser,
     Path(id): Path<String>,
 ) -> Result<Json<SeasonDetailResponse>, ApiError> {
-    let (season, show) = service.get_season(SeasonId::parse_str(&id)?).await?;
+    let (season, show) = service
+        .get_season(
+            SeasonId::parse_str(&id)?,
+            Some((&auth.id(), auth.is_admin())),
+        )
+        .await?;
     Ok(Json(SeasonDetailResponse::from_season_and_show(
         &season, &show,
     )))
@@ -245,6 +282,7 @@ pub async fn get_season_items(
             limit,
             restriction.as_ref(),
             Some(auth.id()),
+            auth.is_admin(),
         )
         .await?;
     Ok(Json(PaginatedItemsResponse::from_result(result)))
@@ -287,9 +325,9 @@ pub async fn enrich_show(
 mod tests {
     use super::*;
     use crate::test_helpers::authenticated_test_state;
+    use crate::test_helpers::body_json;
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
-    use http_body_util::BodyExt;
     use mariner_core::domain::ItemId;
     use mariner_core::models::library::LibraryType;
     use mariner_core::models::media_item::{self, NewMediaItem};
@@ -299,11 +337,6 @@ mod tests {
     use mariner_core::write_actor::WriteActorHandle;
     use sqlx::SqlitePool;
     use tower::util::ServiceExt;
-
-    async fn body_json(response: axum::response::Response) -> serde_json::Value {
-        let bytes = response.into_body().collect().await.unwrap().to_bytes();
-        serde_json::from_slice(&bytes).unwrap()
-    }
 
     async fn seed_show(handle: &WriteActorHandle, _pool: &SqlitePool) -> (String, String, ItemId) {
         let t = now_secs();

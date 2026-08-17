@@ -146,7 +146,10 @@ impl MatchProvider for ItunesProvider {
                 Some(ProviderSearchResult {
                     provider_id: format!("itunes-music-{id}"),
                     title,
-                    year: r.release_date.as_ref().and_then(|d| d[..4].parse().ok()),
+                    year: r
+                        .release_date
+                        .as_ref()
+                        .and_then(|d| d.split('-').next().and_then(|y| y.parse().ok())),
                     media_type: ProviderMediaType::Music,
                 })
             })
@@ -229,7 +232,7 @@ impl MatchProvider for ItunesProvider {
         let year = result
             .release_date
             .as_ref()
-            .and_then(|d| d[..4].parse().ok());
+            .and_then(|d| d.split('-').next().and_then(|y| y.parse().ok()));
 
         Ok(ProviderMetadata {
             provider_id: provider_id.to_string(),
@@ -376,5 +379,47 @@ mod tests {
         assert_eq!(meta.title, "Test Album");
         assert_eq!(meta.provider, "itunes");
         assert!(meta.poster_url.is_some());
+    }
+
+    #[tokio::test]
+    async fn malformed_release_date_never_panics_and_yields_no_year() {
+        // Regression: `d[..4]` panicked on short strings (byte-index out of
+        // bounds) and on multibyte chars at the boundary. The year must be
+        // extracted prefix-wise (`split('-')`) and degrade to None.
+        for (id, release_date) in [
+            ("11111", "\u{1f984}"),      // single multibyte char — old `d[..4]` panicked
+            ("22222", "20\u{1f984}-01"), // multibyte before the separator
+            ("33333", "not-a-date"),     // unparseable
+        ] {
+            let (server, provider) = mock_setup().await;
+            let body = search_body();
+            let results = body["results"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|r| {
+                    let mut r = r.clone();
+                    r["collectionId"] = serde_json::json!(id.parse::<i64>().unwrap());
+                    r["releaseDate"] = serde_json::json!(release_date);
+                    r
+                })
+                .collect::<Vec<_>>();
+            Mock::given(method("GET"))
+                .and(path("/lookup"))
+                .respond_with(
+                    ResponseTemplate::new(200)
+                        .set_body_json(serde_json::json!({"results": results})),
+                )
+                .mount(&server)
+                .await;
+            let meta = provider
+                .fetch_details(&format!("itunes-music-{id}"))
+                .await
+                .unwrap();
+            assert_eq!(
+                meta.year, None,
+                "release_date {release_date:?} must degrade to no year"
+            );
+        }
     }
 }

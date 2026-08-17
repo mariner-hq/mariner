@@ -12,6 +12,9 @@ import { useDownloadOptions } from "@/hooks/use-downloads";
 import { useLibraryContent, useProgressMap } from "@/hooks/use-items";
 import { useLibraries } from "@/hooks/use-libraries";
 import { useStartScan } from "@/hooks/use-scan";
+import { useCurrentUser } from "@/hooks/use-auth";
+import { EmptyState } from "@/components/ui/EmptyState";
+import { ErrorState } from "@/components/ui/ErrorState";
 import { isApiError } from "@/lib/api";
 import { strings } from "@/lib/strings";
 import { LibrarySwitcher } from "./components/LibrarySwitcher";
@@ -28,7 +31,13 @@ export function LibraryPage() {
   const closeDownloadDialog = useCallback(() => setDownloadItem(null), []);
   const [pickerTarget, setPickerTarget] = useState<{ kind: "item" | "show"; id: string } | null>(null);
 
-  const { data: libraries = [] } = useLibraries();
+  const { data: user } = useCurrentUser();
+  const {
+    data: libraries = [],
+    isLoading: librariesLoading,
+    isError: librariesError,
+    refetch: refetchLibraries,
+  } = useLibraries();
   const current = libraries.find((l) => l.id === library) ?? (libraries.length > 0 ? libraries[0] : undefined);
   const libraryId = current?.id ?? "";
   const { entries, total, hasMore, loadMore, isLoading, isError, refetch, view: contentView } =
@@ -62,14 +71,58 @@ export function LibraryPage() {
     });
   }
 
-  if (!current || (isLoading && entries.length === 0)) {
+  const skeleton = (
+    <div className="py-4">
+      <div className="h-9 w-64 animate-pulse rounded bg-surface-container-high" />
+      <div className="mt-4 h-8 w-80 animate-pulse rounded bg-surface-container-high" />
+      <PosterGridSkeleton count={10} className="mt-8" />
+    </div>
+  );
+
+  // The library list itself is still loading.
+  if (librariesLoading && !current) {
+    return skeleton;
+  }
+
+  // The list failed to load — never fall through to the empty state (which
+  // would read as "no libraries" on a flaky network).
+  if (librariesError) {
     return (
-      <div className="py-4">
-        <div className="h-9 w-64 animate-pulse rounded bg-surface-container-high" />
-        <div className="mt-4 h-8 w-80 animate-pulse rounded bg-surface-container-high" />
-        <PosterGridSkeleton count={10} className="mt-8" />
-      </div>
+      <ErrorState
+        role="status"
+        title={strings.error.generic}
+        action={
+          <Button variant="outline" size="sm" onClick={() => void refetchLibraries()}>
+            {strings.error.retry}
+          </Button>
+        }
+      />
     );
+  }
+
+  // No accessible libraries — a standard account with no grants, or a server
+  // without libraries. Role-aware empty state, HomePage parity: the skeleton
+  // must never render forever for an empty list.
+  if (!current) {
+    const isAdmin = user?.is_admin === true;
+    return (
+      <EmptyState
+        title={isAdmin ? strings.home.emptyTitle : strings.library.emptyNoLibrariesTitle}
+        body={isAdmin ? strings.home.emptyBody : strings.library.emptyNoLibrariesBody}
+        action={
+          isAdmin ? (
+            <Button variant="accent" onClick={() => void navigate({ to: "/setup" })}>
+              {strings.home.emptyAction}
+            </Button>
+          ) : undefined
+        }
+      />
+    );
+  }
+
+  // The selected library's content is still loading.
+  if (isLoading && entries.length === 0) {
+    return skeleton;
   }
 
   return (

@@ -38,6 +38,8 @@ pub mod user;
 pub mod activity_feed;
 pub mod webhook;
 
+pub mod access;
+
 pub mod backup;
 pub mod item;
 pub mod schedule;
@@ -45,6 +47,7 @@ pub mod settings;
 
 pub mod oidc;
 
+pub use access::{can_access_library, granted_library_ids};
 pub use activity_feed::{ActivityFeedError, ActivityFeedService};
 pub use auth::AuthService;
 pub use backup::{apply_pending_restore, BackupError, BackupService, RestoreAccepted};

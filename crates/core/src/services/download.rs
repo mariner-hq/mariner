@@ -4,6 +4,7 @@ use crate::models::download::{self, Download, DownloadWithUser, NewDownload};
 use crate::models::error::ModelError;
 use crate::models::media_item;
 use crate::models::media_metadata;
+use crate::services::access;
 use crate::services::parental::assert_item_viewable;
 use crate::services::transcode::{audio_encoder_for, container_args, video_encoder_for};
 use crate::services::ServiceError;
@@ -148,15 +149,27 @@ impl DownloadService {
     }
 
     /// Request a download for a media item — transcode, cache, and track.
+    /// `is_admin` gates the MAR-033 grant check: an ungranted standard user
+    /// gets the same 404 as a missing item.
     pub async fn request_download(
         &self,
         user_id: UserId,
+        is_admin: bool,
         item_id: ItemId,
         device_id: &str,
     ) -> Result<Download, DownloadServiceError> {
         let item = media_item::find_by_id(&self.pool, item_id.clone())
             .await
             .map_err(DownloadServiceError::from)?;
+
+        if !is_admin {
+            let allowed = access::can_access_library(&self.pool, false, &user_id, &item.library_id)
+                .await
+                .map_err(|e| DownloadServiceError::DatabaseError(e.to_string()))?;
+            if !allowed {
+                return Err(DownloadServiceError::ItemNotFound(item_id.to_string()));
+            }
+        }
 
         assert_item_viewable(&self.pool, None, item_id.clone())
             .await
@@ -624,7 +637,7 @@ mod tests {
 
         // Request the download.
         let download = service
-            .request_download(user_id.clone(), item_id.clone(), device_id)
+            .request_download(user_id.clone(), true, item_id.clone(), device_id)
             .await
             .expect("request_download should succeed");
 

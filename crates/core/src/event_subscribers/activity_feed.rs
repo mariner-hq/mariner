@@ -4,11 +4,13 @@
 //! in-app display. Insert failures are logged and swallowed — a database
 //! hiccup must never break the scan that published the event.
 //!
-//! Writes are offloaded to a background worker via an unbounded channel so
-//! that `publish()` returns immediately — a slow DB write (e.g. SQLite
-//! write-lock contention from enrichment workers) does not stall event
-//! delivery to other subscribers or block the scan pipeline.
-
+/// Writes are offloaded to a background worker via a bounded channel so
+/// that `publish()` returns immediately — a slow DB write (e.g. SQLite
+/// write-lock contention from enrichment workers) does not stall event
+/// delivery to other subscribers or block the scan pipeline. A stalled
+/// worker drops the *newest* entries (drop-new, so ordering is never
+/// violated): the feed is capped at 10k rows / 30 days anyway, and stale
+/// events are low-value.
 use crate::event_subscribers::serialize_event;
 use crate::events::{DomainEvent, EventSubscriber};
 use crate::services::ActivityFeedService;
@@ -16,6 +18,11 @@ use async_trait::async_trait;
 use serde_json::Value;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
+
+/// Bounded decoupling channel between `handle()` and the DB worker — a
+/// stalled worker drops the newest entries instead of letting memory grow
+/// without bound during a huge scan (SONIC-2026-08-16).
+const ACTIVITY_FEED_CHANNEL_CAP: usize = 1024;
 
 struct ActivityFeedEntry {
     event_name: String,
@@ -28,7 +35,7 @@ struct ActivityFeedEntry {
 /// last clone. When all clones are dropped the channel closes and the worker
 /// exits after draining remaining entries.
 pub struct ActivityFeedSubscriber {
-    tx: Arc<tokio::sync::mpsc::UnboundedSender<ActivityFeedEntry>>,
+    tx: Arc<tokio::sync::mpsc::Sender<ActivityFeedEntry>>,
     /// Number of entries enqueued but not yet persisted by the worker.
     /// Primarily used by [`flush`](Self::flush) in tests.
     inflight: Arc<AtomicUsize>,
@@ -38,10 +45,11 @@ impl ActivityFeedSubscriber {
     /// Create a subscriber backed by the activity-feed service.
     ///
     /// Spawns a single background worker that serializes all DB inserts
-    /// through an unbounded channel — `handle()` pushes to the channel and
+    /// through a bounded channel — `handle()` pushes to the channel and
     /// returns immediately, decoupling event publication from DB throughput.
     pub fn new(service: ActivityFeedService) -> Self {
-        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<ActivityFeedEntry>();
+        let (tx, mut rx) =
+            tokio::sync::mpsc::channel::<ActivityFeedEntry>(ACTIVITY_FEED_CHANNEL_CAP);
         let inflight = Arc::new(AtomicUsize::new(0));
         let inflight_worker = Arc::clone(&inflight);
 
@@ -102,10 +110,18 @@ impl EventSubscriber for ActivityFeedSubscriber {
         };
         self.inflight.fetch_add(1, Ordering::Relaxed);
         // Non-blocking: push to the channel and return immediately.
-        // The background worker persists to the DB at its own pace.
-        let _ = self.tx.send(ActivityFeedEntry {
-            event_name: event.event_name().to_owned(),
-            payload,
-        });
+        // The background worker persists to the DB at its own pace. When the
+        // channel is full (worker stalled), drop the new entry — the counter
+        // is corrected and stale feed events are low-value.
+        if self
+            .tx
+            .try_send(ActivityFeedEntry {
+                event_name: event.event_name().to_owned(),
+                payload,
+            })
+            .is_err()
+        {
+            self.inflight.fetch_sub(1, Ordering::Relaxed);
+        }
     }
 }

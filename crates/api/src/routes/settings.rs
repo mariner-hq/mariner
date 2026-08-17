@@ -7,15 +7,10 @@
 use crate::error::ApiError;
 use crate::error::ErrorBody;
 use crate::middleware::{require_admin, AuthUser};
-use crate::routes::dto::{
-    ReadOnlySettingResponse, SettingAppliedResponse, SettingValueResponse, SettingsResponse,
-    UpdateSettingRequest,
-};
+use crate::routes::dto::{SettingAppliedResponse, SettingsResponse, UpdateSettingRequest};
 use axum::extract::{Path, State};
 use axum::routing::{get, put};
 use axum::{Json, Router};
-use mariner_core::config::SettingSection;
-use mariner_core::config_store::Source;
 use mariner_core::services::SettingsService;
 
 /// Routes for `/api/v1/settings`.
@@ -26,26 +21,6 @@ pub fn router() -> Router<crate::AppState> {
             "/api/v1/settings/:key",
             put(update_setting).delete(reset_setting),
         )
-}
-
-fn source_str(source: Source) -> &'static str {
-    match source {
-        Source::Default => "default",
-        Source::File => "file",
-        Source::Env => "env",
-        Source::Db => "db",
-    }
-}
-
-fn section_str(section: SettingSection) -> &'static str {
-    match section {
-        SettingSection::General => "general",
-        SettingSection::Session => "session",
-        SettingSection::Logging => "logging",
-        SettingSection::Downloads => "downloads",
-        SettingSection::Playback => "playback",
-        SettingSection::Events => "events",
-    }
 }
 
 /// Full settings snapshot: editable entries (with provenance) + read-only
@@ -66,28 +41,7 @@ async fn get_settings(
 ) -> Result<Json<SettingsResponse>, ApiError> {
     require_admin(&auth)?;
     let snapshot = service.get_all();
-    Ok(Json(SettingsResponse {
-        editable: snapshot
-            .editable
-            .iter()
-            .map(|e| SettingValueResponse {
-                key: e.key.to_owned(),
-                value: e.value.clone(),
-                source: source_str(e.source).to_owned(),
-                restart_required: e.restart_required,
-                kind: format!("{:?}", e.kind).to_lowercase(),
-                section: section_str(e.section).to_owned(),
-            })
-            .collect(),
-        read_only: snapshot
-            .read_only
-            .iter()
-            .map(|r| ReadOnlySettingResponse {
-                key: r.key.to_owned(),
-                value: r.value.clone(),
-            })
-            .collect(),
-    }))
+    Ok(Json(SettingsResponse::from_snapshot(&snapshot)))
 }
 
 /// Apply a setting value. Admin only.
@@ -145,9 +99,9 @@ async fn reset_setting(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_helpers::body_json;
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
-    use http_body_util::BodyExt;
     use mariner_core::config_store::ConfigStore;
     use mariner_core::models::app_setting;
     use mariner_core::services::SettingsService;
@@ -155,11 +109,6 @@ mod tests {
     use std::collections::HashMap;
     use std::sync::Arc;
     use tower::util::ServiceExt;
-
-    async fn body_json(response: axum::response::Response) -> serde_json::Value {
-        let bytes = response.into_body().collect().await.unwrap().to_bytes();
-        serde_json::from_slice(&bytes).unwrap()
-    }
 
     /// A state whose config store is seeded from the real (empty) config so
     /// the settings endpoints operate on a store that survives rebuilds.

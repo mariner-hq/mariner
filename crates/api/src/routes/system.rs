@@ -125,17 +125,12 @@ async fn get_system_storage(
 mod tests {
     use super::*;
     use crate::test_helpers::authenticated_test_state;
+    use crate::test_helpers::body_json;
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
-    use http_body_util::BodyExt;
     use mariner_core::services::StorageDirs;
     use mariner_core::test_support::seed_user;
     use tower::util::ServiceExt;
-
-    async fn body_json(response: axum::response::Response) -> serde_json::Value {
-        let bytes = response.into_body().collect().await.unwrap().to_bytes();
-        serde_json::from_slice(&bytes).unwrap()
-    }
 
     #[tokio::test]
     async fn system_info_is_admin_only() {

@@ -123,6 +123,7 @@ export function createClientMockShape() {
       },
     },
     downloads: {
+      list: { get: vi.fn() },
       admin: {
         list: { get: vi.fn() },
         deleteById: { delete: vi.fn() },

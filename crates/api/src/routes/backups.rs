@@ -165,27 +165,23 @@ async fn restore_backup(
     let accepted = service.restore(BackupId::parse_str(&id)?).await?;
     Ok((
         StatusCode::ACCEPTED,
-        Json(RestoreAcceptedResponse {
-            restart_required: accepted.restart_required,
-            message: "Restore will be applied on the next restart — it replaces ALL server data (users, settings overrides, schedules) with the backup point.".to_owned(),
-        }),
+        Json(RestoreAcceptedResponse::new(
+            accepted.restart_required,
+            "Restore will be applied on the next restart — it replaces ALL server data (users, settings overrides, schedules) with the backup point.".to_owned(),
+        )),
     ))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_helpers::body_json;
     use axum::body::Body;
     use axum::http::Request;
     use http_body_util::BodyExt;
     use mariner_core::services::BackupService;
     use mariner_core::test_support::{seed_user, test_db};
     use tower::util::ServiceExt;
-
-    async fn body_json(response: axum::response::Response) -> serde_json::Value {
-        let bytes = response.into_body().collect().await.unwrap().to_bytes();
-        serde_json::from_slice(&bytes).unwrap()
-    }
 
     async fn state_with_backups() -> (
         crate::AppState,

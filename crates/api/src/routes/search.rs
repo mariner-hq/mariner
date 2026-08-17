@@ -12,7 +12,6 @@ use axum::extract::{Query, State};
 use axum::routing::get;
 use axum::{Json, Router};
 use mariner_core::parental::ContentRestriction;
-use mariner_core::services::SearchService;
 use serde::Deserialize;
 
 // Used in #[utoipa::path] — not referenced in non-macro Rust code.
@@ -63,7 +62,7 @@ pub struct SearchParams {
     tag = "search"
 )]
 pub async fn global_search(
-    State(service): State<SearchService>,
+    State(state): State<crate::AppState>,
     auth: AuthUser,
     Query(params): Query<SearchParams>,
 ) -> Result<Json<SearchResponse>, ApiError> {
@@ -78,7 +77,14 @@ pub async fn global_search(
         auth.pin_override_active,
     );
 
-    let result = service
+    // MAR-033: scope search to the viewer's granted libraries (None = admin).
+    let allowed = state
+        .library_service
+        .accessible_library_ids(auth.is_admin(), &auth.id())
+        .await?;
+
+    let result = state
+        .search_service
         .search(
             &params.q,
             media_type,
@@ -86,6 +92,7 @@ pub async fn global_search(
             limit,
             restriction.as_ref(),
             Some(auth.id()),
+            allowed.as_deref(),
         )
         .await?;
     Ok(Json(SearchResponse::from_result(result)))
@@ -94,9 +101,9 @@ pub async fn global_search(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_helpers::body_json;
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
-    use http_body_util::BodyExt;
     use mariner_core::domain::LibraryId;
     use mariner_core::models::library::LibraryType;
     use mariner_core::models::media_item::{self, NewMediaItem};
@@ -108,11 +115,6 @@ mod tests {
     use mariner_core::write_actor::WriteActorHandle;
     use sqlx::SqlitePool;
     use tower::util::ServiceExt;
-
-    async fn body_json(response: axum::response::Response) -> serde_json::Value {
-        let bytes = response.into_body().collect().await.unwrap().to_bytes();
-        serde_json::from_slice(&bytes).unwrap()
-    }
 
     /// Seed a media item with metadata in the given library for testing.
     async fn seed_item_in_library(

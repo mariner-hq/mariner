@@ -14,9 +14,8 @@ use crate::error::ErrorBody;
 use crate::middleware::{require_admin, AuthUser};
 use crate::routes::dto::{AdminDownloadResponse, DownloadResponse};
 use crate::routes::serve::serve_file;
-use axum::body::Body;
 use axum::extract::{Path, Query, State};
-use axum::http::{header, HeaderMap, StatusCode};
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use axum::{Json, Router};
 use mariner_core::domain::{DownloadId, ItemId};
@@ -32,7 +31,10 @@ pub fn router() -> Router<crate::AppState> {
         )
         .route(
             "/api/v1/downloads/:id/file",
-            axum::routing::get(serve_download).head(serve_download_head),
+            // HEAD is served by the same (documented) GET handler — axum
+            // strips the body automatically, and OpenAPI models HEAD under
+            // the `get` operation, so the contract stays complete.
+            axum::routing::get(serve_download).head(serve_download),
         )
         .route(
             "/api/v1/downloads/:id",
@@ -84,7 +86,12 @@ async fn request_download(
     Json(body): Json<DownloadRequest>,
 ) -> Result<Json<DownloadResponse>, ApiError> {
     let download = service
-        .request_download(auth.user.id, ItemId::parse_str(&id)?, &body.device_id)
+        .request_download(
+            auth.id(),
+            auth.is_admin(),
+            ItemId::parse_str(&id)?,
+            &body.device_id,
+        )
         .await?;
 
     Ok(Json(DownloadResponse::from_download(&download)))
@@ -125,29 +132,6 @@ async fn serve_download(
         &headers,
     )
     .await
-}
-
-/// HEAD request for a download file — returns headers only.
-async fn serve_download_head(
-    State(service): State<DownloadService>,
-    auth: AuthUser,
-    Path(id): Path<String>,
-) -> Result<Response, ApiError> {
-    let served = service
-        .get_download(auth.user.id, DownloadId::parse_str(&id)?)
-        .await?;
-
-    Ok(Response::builder()
-        .status(StatusCode::OK)
-        .header(header::CONTENT_TYPE, "video/mp4")
-        .header(header::CONTENT_LENGTH, served.file_size)
-        .header(
-            header::CONTENT_DISPOSITION,
-            format!("attachment; filename=\"{}\"", served.filename),
-        )
-        .header(header::ACCEPT_RANGES, "bytes")
-        .body(Body::empty())
-        .unwrap())
 }
 
 /// Delete a download record and its cached file.
@@ -303,19 +287,14 @@ async fn title_for_downloads(
 mod tests {
     use super::*;
     use crate::test_helpers::authenticated_test_state;
+    use crate::test_helpers::body_json;
     use axum::body::Body;
     use axum::http::Request;
-    use http_body_util::BodyExt;
     use mariner_core::models::download::{self, NewDownload};
     use mariner_core::models::library::LibraryType;
     use mariner_core::test_support::{now_secs, test_db};
     use mariner_core::write_actor::WriteActorHandle;
     use tower::util::ServiceExt;
-
-    async fn body_json(response: axum::response::Response) -> serde_json::Value {
-        let bytes = response.into_body().collect().await.unwrap().to_bytes();
-        serde_json::from_slice(&bytes).unwrap()
-    }
 
     async fn seed_item(
         handle: &WriteActorHandle,

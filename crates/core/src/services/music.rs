@@ -5,7 +5,7 @@
 //! and albums are populated by the enrichment pipeline. Listing surfaces
 //! enrich through the same batch path as every other item-returning endpoint.
 
-use crate::domain::{AlbumId, ArtistId, UserId};
+use crate::domain::{AlbumId, ArtistId, LibraryId, UserId};
 use crate::models::album::{self, Album};
 use crate::models::artist::{self, Artist};
 use crate::models::media_item::{self, FindByAlbumIdPaginated, FindByArtistIdPaginated};
@@ -62,7 +62,8 @@ impl MusicService {
     /// List every track by an artist (across albums), paginated and fully
     /// enriched, ordered by album title then track number. `restriction`
     /// excludes restricted items at the query layer (a no-op for music, which
-    /// has no ratings).
+    /// has no ratings). `allowed` restricts to the viewer's granted libraries
+    /// (MAR-033) — `None` (admins) is unrestricted.
     pub async fn list_artist_items(
         &self,
         artist_id: ArtistId,
@@ -70,10 +71,12 @@ impl MusicService {
         limit: i64,
         restriction: Option<&ContentRestriction>,
         viewer: Option<UserId>,
+        allowed: Option<&[LibraryId]>,
     ) -> Result<PaginatedItemsResult, ServiceError> {
         artist::find_by_id(&self.pool, artist_id.clone()).await?;
         let total =
-            media_item::count_by_artist_id(&self.pool, artist_id.clone(), restriction).await?;
+            media_item::count_by_artist_id(&self.pool, artist_id.clone(), restriction, allowed)
+                .await?;
         let items = media_item::find_by_artist_id_paginated(
             &self.pool,
             &FindByArtistIdPaginated {
@@ -82,6 +85,7 @@ impl MusicService {
                 limit,
             },
             restriction,
+            allowed,
         )
         .await?;
         let items = enrich_items(&self.pool, items, viewer).await?;
@@ -104,7 +108,8 @@ impl MusicService {
 
     /// List an album's tracks, paginated and fully enriched, ordered by track
     /// number. `restriction` excludes restricted items at the query layer (a
-    /// no-op for music, which has no ratings).
+    /// no-op for music, which has no ratings). `allowed` restricts to the
+    /// viewer's granted libraries (MAR-033) — `None` (admins) is unrestricted.
     pub async fn list_album_items(
         &self,
         album_id: AlbumId,
@@ -112,10 +117,12 @@ impl MusicService {
         limit: i64,
         restriction: Option<&ContentRestriction>,
         viewer: Option<UserId>,
+        allowed: Option<&[LibraryId]>,
     ) -> Result<PaginatedItemsResult, ServiceError> {
         album::find_by_id(&self.pool, album_id.clone()).await?;
         let total =
-            media_item::count_by_album_id(&self.pool, album_id.clone(), restriction).await?;
+            media_item::count_by_album_id(&self.pool, album_id.clone(), restriction, allowed)
+                .await?;
         let items = media_item::find_by_album_id_paginated(
             &self.pool,
             &FindByAlbumIdPaginated {
@@ -124,6 +131,7 @@ impl MusicService {
                 limit,
             },
             restriction,
+            allowed,
         )
         .await?;
         let items = enrich_items(&self.pool, items, viewer).await?;

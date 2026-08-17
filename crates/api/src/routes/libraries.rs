@@ -16,7 +16,7 @@ use axum::http::StatusCode;
 use axum::routing::get;
 use axum::{Json, Router};
 use mariner_core::domain::LibraryId;
-use mariner_core::models::LibraryType;
+use mariner_core::models::{LibraryType, ModelError};
 use mariner_core::parental::ContentRestriction;
 use mariner_core::scanner::ScanOrchestratorService;
 use mariner_core::services::{BrowseService, LibraryService, ScheduleService};
@@ -113,9 +113,10 @@ impl LibraryItemsParams {
 )]
 pub async fn list_libraries(
     State(service): State<LibraryService>,
-    _auth: AuthUser,
+    auth: AuthUser,
 ) -> Result<Json<Vec<LibraryResponse>>, ApiError> {
-    let libraries = service.list_all().await?;
+    // MAR-033: standard users only see their granted libraries.
+    let libraries = service.list_all(auth.is_admin(), &auth.id()).await?;
 
     let result = libraries
         .iter()
@@ -149,9 +150,18 @@ pub async fn get_library(
         auth.user.max_content_rating.as_deref(),
         auth.pin_override_active,
     );
-    let lib = service
-        .get_by_id(LibraryId::parse_str(&id)?, restriction.as_ref())
-        .await?;
+    let lib_id = LibraryId::parse_str(&id)?;
+    // MAR-033: an ungranted standard user gets the same 404 as a missing
+    // library — no existence leak.
+    if !service
+        .can_access(auth.is_admin(), &auth.id(), &lib_id)
+        .await?
+    {
+        return Err(ApiError::Model(ModelError::LibraryNotFound(
+            lib_id.to_string(),
+        )));
+    }
+    let lib = service.get_by_id(lib_id, restriction.as_ref()).await?;
 
     Ok(Json(LibraryResponse::from_library(
         &lib.library,
@@ -208,6 +218,7 @@ pub async fn get_library_items(
             sort,
             restriction.as_ref(),
             Some(auth.id()),
+            auth.is_admin(),
         )
         .await?;
 
@@ -274,7 +285,7 @@ pub async fn get_movie_library_items(
 )]
 pub async fn get_tv_library_shows(
     State(state): State<crate::AppState>,
-    _auth: AuthUser,
+    auth: AuthUser,
     Path(library_id): Path<String>,
     Query(params): Query<LibraryItemsParams>,
 ) -> Result<Json<PaginatedShowsResponse>, ApiError> {
@@ -286,6 +297,17 @@ pub async fn get_tv_library_shows(
         return Err(ApiError::UnprocessableEntity(
             "library is not a TV library".into(),
         ));
+    }
+    // MAR-033: an ungranted standard user gets the same 404 as a missing
+    // library — no existence leak.
+    if !state
+        .library_service
+        .can_access(auth.is_admin(), &auth.id(), &lib_id)
+        .await?
+    {
+        return Err(ApiError::Model(ModelError::LibraryNotFound(
+            lib_id.to_string(),
+        )));
     }
 
     let (offset, limit) = clamp_pagination(params.pagination());
@@ -579,9 +601,9 @@ mod tests {
     use super::*;
     use crate::routes::pagination::{DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT};
     use crate::test_helpers::authenticated_test_state;
+    use crate::test_helpers::body_json;
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
-    use http_body_util::BodyExt;
     use mariner_core::domain::ItemId;
     use mariner_core::models::library::{Library, LibraryType};
     use mariner_core::models::media_item::{self, NewMediaItem};
@@ -650,11 +672,6 @@ mod tests {
         )
         .await
         .expect("seed metadata");
-    }
-
-    async fn body_json(response: axum::response::Response) -> serde_json::Value {
-        let bytes = response.into_body().collect().await.unwrap().to_bytes();
-        serde_json::from_slice(&bytes).unwrap()
     }
 
     #[tokio::test]
@@ -1678,5 +1695,169 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(res.status(), StatusCode::NOT_FOUND);
+    }
+
+    // ------------------------------------------------------------------
+    // MAR-033 grant enforcement (default-deny library access)
+    // ------------------------------------------------------------------
+
+    #[tokio::test]
+    async fn standard_user_library_listing_is_scoped_to_grants() {
+        let db = test_db().await;
+        let granted = seed_library(&db.handle, "Granted", LibraryType::Movie).await;
+        let _hidden = seed_library(&db.handle, "Hidden", LibraryType::Tv).await;
+
+        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
+        let user = state
+            .user_service
+            .create_user("viewer", "password", None, false)
+            .await
+            .expect("create standard user");
+        state
+            .user_service
+            .grant_library(user.id.clone(), granted.id.clone())
+            .await
+            .expect("grant library");
+        let token = state
+            .auth_service
+            .create_session(user.id)
+            .await
+            .expect("create session");
+        let app = router().with_state(state);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/libraries")
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        let libs = body.as_array().unwrap();
+        assert_eq!(libs.len(), 1, "only the granted library is visible");
+        assert_eq!(libs[0]["id"], granted.id.to_string());
+    }
+
+    #[tokio::test]
+    async fn standard_user_without_grant_gets_404_on_every_library_surface() {
+        let db = test_db().await;
+        let lib = seed_library(&db.handle, "Movies", LibraryType::Movie).await;
+        let item = seed_item(&db.handle, lib.id.clone(), "/movies/secret.mkv", 1_000_000).await;
+
+        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
+        let user = state
+            .user_service
+            .create_user("viewer", "password", None, false)
+            .await
+            .expect("create standard user");
+        let token = state
+            .auth_service
+            .create_session(user.id)
+            .await
+            .expect("create session");
+        // Full router — `/api/v1/items/:id` lives outside the libraries router.
+        let app = crate::create_router(state, vec![]);
+
+        // Every content surface reports the same 404 as a missing resource —
+        // the ungranted user must not even learn the library/item exists.
+        for uri in [
+            format!("/api/v1/libraries/{}", lib.id),
+            format!("/api/v1/libraries/{}/items", lib.id),
+            format!("/api/v1/libraries/{}/movies", lib.id),
+            format!("/api/v1/items/{}", item.id),
+        ] {
+            let res = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .uri(&uri)
+                        .header("cookie", format!("mariner_session={token}"))
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(
+                res.status(),
+                StatusCode::NOT_FOUND,
+                "expected 404 for {uri} without a grant"
+            );
+            let body = body_json(res).await;
+            assert_eq!(body["code"], "not_found");
+        }
+    }
+
+    #[tokio::test]
+    async fn standard_user_with_grant_lists_and_reads_the_library() {
+        let db = test_db().await;
+        let lib = seed_library(&db.handle, "Movies", LibraryType::Movie).await;
+        let item = seed_item(&db.handle, lib.id.clone(), "/movies/visible.mkv", 1_000_000).await;
+        seed_metadata(&db.handle, item.id.clone(), "Visible", Some(2020)).await;
+
+        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
+        let user = state
+            .user_service
+            .create_user("viewer", "password", None, false)
+            .await
+            .expect("create standard user");
+        state
+            .user_service
+            .grant_library(user.id.clone(), lib.id.clone())
+            .await
+            .expect("grant library");
+        let token = state
+            .auth_service
+            .create_session(user.id)
+            .await
+            .expect("create session");
+        // Full router — `/api/v1/items/:id` lives outside the libraries router.
+        let app = crate::create_router(state, vec![]);
+
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/v1/libraries/{}", lib.id))
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/v1/libraries/{}/items", lib.id))
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        assert_eq!(body["total"], 1);
+        assert_eq!(body["items"][0]["title"], "Visible");
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/v1/items/{}", item.id))
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(body_json(res).await["title"], "Visible");
     }
 }

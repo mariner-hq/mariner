@@ -239,7 +239,7 @@ pub enum EnrichmentTask {
 /// dropped.
 #[derive(Clone)]
 pub struct EnrichmentWorkerPool {
-    tx: mpsc::UnboundedSender<EnrichmentTask>,
+    tx: mpsc::Sender<EnrichmentTask>,
     /// Worker count recorded at spawn — `0` means "no workers, never busy"
     /// (the service can be configured with `max_concurrent = 0`).
     max_concurrent: usize,
@@ -340,7 +340,12 @@ impl EnrichmentWorkerPool {
     /// Returns `Err` when the channel is closed (all workers exited) so
     /// callers like `enqueue_show` can surface it; the orchestrator ignores
     /// the result with `let _ =`.
-    pub fn enqueue(&self, tasks: Vec<EnrichmentTask>) -> Result<(), EnrichmentError> {
+    ///
+    /// The channel is **bounded** (`4× max_concurrent`): when workers are
+    /// saturated, `send().await` applies backpressure to the enqueuer (the
+    /// scan orchestrator) instead of letting the queue grow without bound on
+    /// a huge first scan.
+    pub async fn enqueue(&self, tasks: Vec<EnrichmentTask>) -> Result<(), EnrichmentError> {
         if tasks.is_empty() {
             return Ok(());
         }
@@ -379,7 +384,7 @@ impl EnrichmentWorkerPool {
                 },
                 show @ EnrichmentTask::Show { .. } => show,
             };
-            if self.tx.send(task).is_err() {
+            if self.tx.send(task).await.is_err() {
                 tracing::warn!(
                     "enrichment pool channel closed — {} of {} tasks could not be enqueued",
                     i,
@@ -515,8 +520,10 @@ impl EnrichmentService {
 
     /// Spawn a background worker pool that processes enrichment tasks.
     ///
-    /// The pool lives until dropped. Workers pull from an unbounded channel,
-    /// acquire semaphore permits to bound concurrency, and process each item's
+    /// The pool lives until dropped. Workers pull from a bounded channel
+    /// (`4× max_concurrent` — enqueue backpressures once workers are
+    /// saturated, bounding memory on huge first scans), acquire semaphore
+    /// permits to bound concurrency, and process each item's
     /// metadata (provider search + fetch + DB write). Publishes
     /// [`BulkEnrichmentProgress`] events for SSE every 10 items.
     ///
@@ -537,7 +544,10 @@ impl EnrichmentService {
             );
         }
 
-        let (tx, rx) = mpsc::unbounded_channel::<EnrichmentTask>();
+        // Bounded: 4× the worker count is enough to keep workers fed without
+        // letting a 100k-item first scan buffer the whole set in memory.
+        let capacity = (4 * self.max_concurrent).max(1);
+        let (tx, rx) = mpsc::channel::<EnrichmentTask>(capacity);
         let rx = Arc::new(tokio::sync::Mutex::new(rx));
 
         let counters: Arc<Mutex<HashMap<LibraryId, Arc<EnrichmentCounters>>>> =
@@ -664,11 +674,19 @@ impl EnrichmentService {
 
                             let interval = crate::util::progress_interval(tp);
                             if tp.is_multiple_of(interval) || tp >= total {
-                                let paths = c
-                                    .failed_paths
-                                    .lock()
-                                    .unwrap_or_else(|e| e.into_inner())
-                                    .clone();
+                                // The accumulated failure list is only cloned on
+                                // the terminal event — cloning it on every
+                                // progress event is O(n²) in failures (the
+                                // `failed` counter carries the interim count).
+                                let is_terminal = tp >= total;
+                                let paths = if is_terminal {
+                                    c.failed_paths
+                                        .lock()
+                                        .unwrap_or_else(|e| e.into_inner())
+                                        .clone()
+                                } else {
+                                    Vec::new()
+                                };
                                 events
                                     .publish(&BulkEnrichmentProgress {
                                         library_id: lid2.clone(),
@@ -771,7 +789,7 @@ impl EnrichmentService {
             library_id,
         };
 
-        pool.enqueue(vec![task])
+        pool.enqueue(vec![task]).await
     }
 
     /// Enrich a single media item by its ID.
@@ -2522,7 +2540,10 @@ mod tests {
                 generation: 0,
             })
             .collect();
-        worker_pool.enqueue(tasks).expect("enqueue item tasks");
+        worker_pool
+            .enqueue(tasks)
+            .await
+            .expect("enqueue item tasks");
 
         // Poll until all items are enriched (with timeout).
         let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
@@ -2645,7 +2666,10 @@ mod tests {
                 generation: 0,
             })
             .collect();
-        worker_pool.enqueue(old_tasks).expect("enqueue old tasks");
+        worker_pool
+            .enqueue(old_tasks)
+            .await
+            .expect("enqueue old tasks");
 
         // The single worker picks up the first old task and blocks in search().
         tokio::time::sleep(Duration::from_millis(100)).await;
@@ -2664,7 +2688,10 @@ mod tests {
                 generation: 0,
             })
             .collect();
-        worker_pool.enqueue(new_tasks).expect("enqueue new tasks");
+        worker_pool
+            .enqueue(new_tasks)
+            .await
+            .expect("enqueue new tasks");
 
         // Release the gate — the in-flight task completes (gen was valid
         // when it was picked), then the worker discards the second old task
@@ -2787,7 +2814,7 @@ mod tests {
             })
             .collect();
         let expected_total = tasks.len() as u64;
-        worker_pool.enqueue(tasks).expect("enqueue tasks");
+        worker_pool.enqueue(tasks).await.expect("enqueue tasks");
 
         // Wait for processing to finish.
         let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
@@ -2916,12 +2943,16 @@ mod tests {
                 generation: 0,
             })
             .collect();
-        worker_pool.enqueue(tasks).expect("enqueue item tasks");
+        worker_pool
+            .enqueue(tasks)
+            .await
+            .expect("enqueue item tasks");
         worker_pool
             .enqueue(vec![EnrichmentTask::Show {
                 show_id: show.id.clone(),
                 library_id: tv_lib.id.clone(),
             }])
+            .await
             .expect("enqueue show task");
 
         // Wait for the items to finish AND the show enrichment to complete.
@@ -3044,7 +3075,10 @@ mod tests {
                 generation: 0,
             })
             .collect();
-        worker_pool.enqueue(tasks_a).expect("enqueue lib A tasks");
+        worker_pool
+            .enqueue(tasks_a)
+            .await
+            .expect("enqueue lib A tasks");
 
         // Enqueue lib B items.
         worker_pool.reset_counters(&lib_b.id);
@@ -3058,7 +3092,10 @@ mod tests {
                 generation: 0,
             })
             .collect();
-        worker_pool.enqueue(tasks_b).expect("enqueue lib B tasks");
+        worker_pool
+            .enqueue(tasks_b)
+            .await
+            .expect("enqueue lib B tasks");
 
         // Wait for all 5 items to be processed.
         let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
@@ -3314,7 +3351,7 @@ mod tests {
                 generation: 0,
             })
             .collect();
-        worker_pool.enqueue(tasks).expect("enqueue");
+        worker_pool.enqueue(tasks).await.expect("enqueue");
 
         await_enrichment_status(&pool, &lib, "done").await;
 
@@ -3397,6 +3434,7 @@ mod tests {
                 show_id: show.id.clone(),
                 library_id: lib.id.clone(),
             }])
+            .await
             .expect("enqueue show");
 
         // The worker picks the show up and blocks in search — with 0 items,
@@ -3478,6 +3516,7 @@ mod tests {
                 mtime: 0,
                 generation: 0,
             }])
+            .await
             .expect("enqueue item");
 
         await_enrichment_status(&pool, &lib, "done").await;
@@ -3562,6 +3601,7 @@ mod tests {
                 show_id: show.id.clone(),
                 library_id: lib.id.clone(),
             }])
+            .await
             .expect("enqueue show");
 
         await_enrichment_status(&pool, &lib, "done").await;

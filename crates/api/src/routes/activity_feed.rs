@@ -41,11 +41,22 @@ struct ActivityFeedQuery {
 )]
 async fn list_activity(
     State(service): State<ActivityFeedService>,
-    _auth: AuthUser,
+    auth: AuthUser,
     Query(query): Query<ActivityFeedQuery>,
 ) -> Result<Json<ActivityFeedResponse>, ApiError> {
+    // MAR-033: standard users see only their own activity; admins see
+    // everything (including system events).
+    let viewer = if auth.is_admin() {
+        None
+    } else {
+        Some(&auth.id())
+    };
     let (entries, total) = service
-        .list(query.page.unwrap_or(0), query.per_page.unwrap_or(50))
+        .list(
+            query.page.unwrap_or(0),
+            query.per_page.unwrap_or(50),
+            viewer,
+        )
         .await?;
     let items = entries
         .iter()

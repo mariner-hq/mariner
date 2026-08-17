@@ -14,6 +14,11 @@ vi.mock("@/lib/client", () => {
   return { client: shape };
 });
 
+vi.mock("@/hooks/use-auth", () => ({
+  useCurrentUser: vi.fn(),
+  useLogout: () => ({ mutate: vi.fn(), isPending: false }),
+}));
+
 import {
   createMemoryHistory,
   createRootRoute,
@@ -25,6 +30,9 @@ import {
 import { LibraryPage } from "@/pages/browse/LibraryPage";
 import { renderWithProvider } from "@/test/render-page";
 import { apiOk } from "@/test/api";
+import { authSession } from "@/test/mocks/auth";
+import { useCurrentUser } from "@/hooks/use-auth";
+import { strings } from "@/lib/strings";
 
 const mocks = createClientMocks(clientRef.current!);
 
@@ -46,6 +54,8 @@ beforeEach(() => {
   itemsGetMock.mockReset();
   showsGetMock.mockReset();
   listGetMock.mockResolvedValue(apiOk(LIBRARIES));
+  // Default admin session for every test; the no-libraries tests override it.
+  vi.mocked(useCurrentUser).mockReturnValue(authSession({ username: "alice", display_name: "Alice" }) as never);
 });
 
 // Mirrors the app's route nesting (router.ts) so the page's
@@ -83,6 +93,30 @@ describe("LibraryPage", () => {
     await vi.waitFor(() => {
       expect(document.querySelectorAll(".animate-pulse").length).toBeGreaterThan(0);
     });
+  });
+
+  it("shows the empty state instead of the skeleton when the account has no libraries", async () => {
+    vi.mocked(useCurrentUser).mockReturnValue(
+      authSession({ username: "viewer", display_name: undefined, is_admin: false }) as never,
+    );
+    listGetMock.mockResolvedValue(apiOk([]));
+
+    renderLibraryPage();
+
+    expect(await screen.findByText(strings.library.emptyNoLibrariesTitle)).toBeInTheDocument();
+    expect(screen.getByText(strings.library.emptyNoLibrariesBody)).toBeInTheDocument();
+    // Standard users get no CTA — and crucially no lingering skeleton.
+    expect(screen.queryByText(strings.library.emptyAction)).not.toBeInTheDocument();
+    expect(document.querySelectorAll(".animate-pulse").length).toBe(0);
+  });
+
+  it("offers the setup action to an admin with no libraries", async () => {
+    listGetMock.mockResolvedValue(apiOk([]));
+
+    renderLibraryPage();
+
+    expect(await screen.findByText(strings.home.emptyTitle)).toBeInTheDocument();
+    expect(screen.getByText(strings.home.emptyAction)).toBeInTheDocument();
   });
 
   it("renders library name and item count from real API", async () => {

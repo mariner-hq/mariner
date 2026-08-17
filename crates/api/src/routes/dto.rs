@@ -490,6 +490,13 @@ pub struct ScanAcceptedResponse {
     pub library_id: String,
 }
 
+impl ScanAcceptedResponse {
+    /// Build the accepted-scan DTO from the parsed library id.
+    pub fn new(library_id: String) -> Self {
+        ScanAcceptedResponse { library_id }
+    }
+}
+
 impl ItemResponse {
     /// Build an `ItemResponse` from a media item and optional effective metadata.
     ///
@@ -1045,6 +1052,16 @@ impl TechnicalInfoResponse {
                 .collect(),
         }
     }
+
+    /// The un-probed shape: `summary` is `null` and both track lists are
+    /// empty — absence is a normal state, not an error.
+    pub fn empty() -> Self {
+        TechnicalInfoResponse {
+            summary: None,
+            audio_tracks: Vec::new(),
+            subtitle_tracks: Vec::new(),
+        }
+    }
 }
 
 impl AudioTrackResponse {
@@ -1403,6 +1420,13 @@ pub struct WebhookConfigsResponse {
     pub items: Vec<WebhookConfigResponse>,
 }
 
+impl WebhookConfigsResponse {
+    /// Build the config-list DTO from the mapped config rows.
+    pub fn new(items: Vec<WebhookConfigResponse>) -> Self {
+        WebhookConfigsResponse { items }
+    }
+}
+
 // ── Admin: system info / storage ────────────────────────────────────────────
 
 /// Aggregate counters for the admin overview dashboard.
@@ -1698,6 +1722,62 @@ pub struct SettingsResponse {
     pub read_only: Vec<ReadOnlySettingResponse>,
 }
 
+impl SettingValueResponse {
+    /// Build an editable-setting DTO from a snapshot entry.
+    pub fn from_editable(e: &mariner_core::services::EditableSettingInfo) -> Self {
+        SettingValueResponse {
+            key: e.key.to_owned(),
+            value: e.value.clone(),
+            source: match e.source {
+                mariner_core::config_store::Source::Default => "default",
+                mariner_core::config_store::Source::File => "file",
+                mariner_core::config_store::Source::Env => "env",
+                mariner_core::config_store::Source::Db => "db",
+            }
+            .to_owned(),
+            restart_required: e.restart_required,
+            kind: format!("{:?}", e.kind).to_lowercase(),
+            section: match e.section {
+                mariner_core::config::SettingSection::General => "general",
+                mariner_core::config::SettingSection::Session => "session",
+                mariner_core::config::SettingSection::Logging => "logging",
+                mariner_core::config::SettingSection::Downloads => "downloads",
+                mariner_core::config::SettingSection::Playback => "playback",
+                mariner_core::config::SettingSection::Events => "events",
+            }
+            .to_owned(),
+        }
+    }
+}
+
+impl ReadOnlySettingResponse {
+    /// Build a read-only display-value DTO from a snapshot entry.
+    pub fn from_read_only(r: &mariner_core::services::ReadOnlySettingInfo) -> Self {
+        ReadOnlySettingResponse {
+            key: r.key.to_owned(),
+            value: r.value.clone(),
+        }
+    }
+}
+
+impl SettingsResponse {
+    /// Build the full settings-snapshot DTO.
+    pub fn from_snapshot(s: &mariner_core::services::SettingsSnapshot) -> Self {
+        SettingsResponse {
+            editable: s
+                .editable
+                .iter()
+                .map(SettingValueResponse::from_editable)
+                .collect(),
+            read_only: s
+                .read_only
+                .iter()
+                .map(ReadOnlySettingResponse::from_read_only)
+                .collect(),
+        }
+    }
+}
+
 /// The body for `PUT /api/v1/settings/{key}`.
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct UpdateSettingRequest {
@@ -1874,6 +1954,28 @@ pub struct MissingMetadataResponse {
     pub shows: MetadataHealthGroupResponse,
 }
 
+impl MetadataHealthGroupResponse {
+    /// Build a missing-metadata subgroup from its true total + mapped rows.
+    pub fn new(count: i64, items: Vec<MetadataHealthItemResponse>) -> Self {
+        MetadataHealthGroupResponse { count, items }
+    }
+}
+
+impl MissingMetadataResponse {
+    /// Assemble the three missing-metadata subgroups (items / seasons / shows).
+    pub fn new(
+        items: MetadataHealthGroupResponse,
+        seasons: MetadataHealthGroupResponse,
+        shows: MetadataHealthGroupResponse,
+    ) -> Self {
+        MissingMetadataResponse {
+            items,
+            seasons,
+            shows,
+        }
+    }
+}
+
 /// Per-library pipeline status for the health page.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct LibraryPipelineStatusResponse {
@@ -1981,6 +2083,13 @@ pub struct MetadataProvidersResponse {
     pub names: Vec<String>,
 }
 
+impl MetadataProvidersResponse {
+    /// Build the provider-picker DTO from the configured provider names.
+    pub fn new(names: Vec<String>) -> Self {
+        MetadataProvidersResponse { names }
+    }
+}
+
 impl MetadataCandidateResponse {
     pub fn from_result(r: &mariner_core::metadata::ProviderSearchResult) -> Self {
         MetadataCandidateResponse {
@@ -2028,6 +2137,16 @@ impl BackupResponse {
 pub struct RestoreAcceptedResponse {
     pub restart_required: bool,
     pub message: String,
+}
+
+impl RestoreAcceptedResponse {
+    /// Build the accepted-restore DTO; `message` is fixed UI copy.
+    pub fn new(restart_required: bool, message: String) -> Self {
+        RestoreAcceptedResponse {
+            restart_required,
+            message,
+        }
+    }
 }
 
 // ── Admin: watch stats ──────────────────────────────────────────────────────
@@ -2080,6 +2199,16 @@ pub struct WebhookTestResponse {
     /// Why delivery failed (upstream HTTP status or transport error) —
     /// surfaced to the admin so the Test button diagnoses. `null` on success.
     pub reason: Option<String>,
+}
+
+impl WebhookTestResponse {
+    /// Build the test-delivery DTO from the service result.
+    pub fn from_result(r: &mariner_core::services::webhook::WebhookTestResult) -> Self {
+        WebhookTestResponse {
+            delivered: r.delivered,
+            reason: r.reason.clone(),
+        }
+    }
 }
 
 // ── Scan schedules ──────────────────────────────────────────────────────────

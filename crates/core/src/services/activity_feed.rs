@@ -8,8 +8,8 @@
 
 use crate::config::find_setting_def;
 use crate::config_store::ConfigStore;
-use crate::domain::ActivityFeedId;
-use crate::models::activity_feed::NewActivityFeedEntry;
+use crate::domain::{ActivityFeedId, UserId};
+use crate::models::activity_feed::{ActivityFeedEntry, NewActivityFeedEntry};
 use crate::models::ModelError;
 use crate::util;
 use sqlx::SqlitePool;
@@ -102,11 +102,19 @@ impl ActivityFeedService {
         event_name: &str,
         payload: &serde_json::Value,
     ) -> Result<(), ActivityFeedError> {
+        // Extract the owning user from the payload so standard users can be
+        // scoped to their own activity (events without a `user_id` — scans,
+        // system — are visible to admins only).
+        let user_id = payload
+            .get("user_id")
+            .and_then(|v| v.as_str())
+            .map(str::to_owned);
         let entry = NewActivityFeedEntry {
             id: ActivityFeedId::new(),
             event_name: event_name.to_owned(),
             event_data: payload.to_string(),
             created_at: util::now_secs()?,
+            user_id,
         };
         crate::models::activity_feed::insert(&self.pool, &entry).await?;
         Ok(())
@@ -115,18 +123,20 @@ impl ActivityFeedService {
     /// List the most recent entries, newest first, paginated.
     ///
     /// Returns `(entries, total_count)` so handlers can build pagination
-    /// metadata without a second round trip.
+    /// metadata without a second round trip. `user_id` scopes the listing to
+    /// one user's own activity — standard users pass `Some(id)`, admins `None`
+    /// (they see everything, including system events).
     pub async fn list(
         &self,
         page: u64,
         per_page: u64,
-    ) -> Result<(Vec<crate::models::ActivityFeedEntry>, i64), ActivityFeedError> {
-        let per_page = per_page.clamp(1, 100);
-        let offset = page.saturating_mul(per_page);
+        user_id: Option<&UserId>,
+    ) -> Result<(Vec<ActivityFeedEntry>, i64), ActivityFeedError> {
+        let offset = page.saturating_mul(per_page) as i64;
         let entries =
-            crate::models::activity_feed::find_recent(&self.pool, offset as i64, per_page as i64)
+            crate::models::activity_feed::find_recent(&self.pool, offset, per_page as i64, user_id)
                 .await?;
-        let total = crate::models::activity_feed::count(&self.pool).await?;
+        let total = crate::models::activity_feed::count(&self.pool, user_id).await?;
         Ok((entries, total))
     }
 
@@ -194,7 +204,7 @@ mod tests {
             .await
             .unwrap();
 
-        let (entries, total) = service.list(0, 50).await.unwrap();
+        let (entries, total) = service.list(0, 50, None).await.unwrap();
         assert_eq!(total, 2);
         assert_eq!(entries.len(), 2);
         assert_eq!(entries[0].event_name, StreamStarted::EVENT_NAME);
@@ -257,7 +267,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(deleted, 2, "cap keeps only the newest two rows");
-        let (entries, total) = service.list(0, 10).await.unwrap();
+        let (entries, total) = service.list(0, 10, None).await.unwrap();
         assert_eq!(total, 2);
         assert_eq!(entries.len(), 2);
     }

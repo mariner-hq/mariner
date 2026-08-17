@@ -91,6 +91,11 @@ pub enum ApiError {
     /// delivery that the target server refused).
     #[error("{0}")]
     BadGateway(String),
+
+    /// Too many attempts (auth rate limiting) — the request is legitimate but
+    /// the client exceeded the per-key attempt budget.
+    #[error("{0}")]
+    TooManyRequests(String),
 }
 
 impl From<ServiceError> for ApiError {
@@ -421,6 +426,8 @@ impl IntoResponse for ApiError {
             }
 
             ApiError::BadGateway(_) => (StatusCode::BAD_GATEWAY, "bad_gateway"),
+
+            ApiError::TooManyRequests(_) => (StatusCode::TOO_MANY_REQUESTS, "too_many_requests"),
         };
 
         // Split message policy at the 5xx boundary:

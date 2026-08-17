@@ -905,6 +905,7 @@ pub async fn seed_activity_feed_entry(
             event_name: event_name.to_owned(),
             event_data: event_data.to_owned(),
             created_at,
+            user_id: None,
         },
     )
     .await

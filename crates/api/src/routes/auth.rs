@@ -82,12 +82,14 @@ impl AuthResponse {
     responses(
         (status = 200, description = "Login successful", body = AuthResponse),
         (status = 401, description = "Invalid credentials"),
+        (status = 429, description = "Too many attempts — retry later"),
         (status = 500, description = "Internal server error"),
     ),
     tag = "auth"
 )]
 async fn login(
     State(state): State<crate::AppState>,
+    client_ip: crate::middleware::ClientIpExtractor,
     Json(req): Json<LoginRequest>,
 ) -> Result<
     (
@@ -97,6 +99,8 @@ async fn login(
     ),
     ApiError,
 > {
+    check_auth_rate_limit(&state, &client_ip, &req.username)?;
+
     let user = state
         .user_service
         .verify_credentials(&req.username, &req.password)
@@ -115,24 +119,46 @@ async fn login(
         [set_cookie_header(
             &token,
             state.auth_service.session_expiry_seconds(),
-        )],
+        )?],
         Json(response),
     ))
 }
 
 /// Set-Cookie header builder — used by login and register to set the session
 /// cookie on the response.
+/// Record an auth attempt against the per-(IP, account) rate limiter.
+/// Returns 429 with the retry window when the budget is exhausted — the
+/// limiter runs BEFORE credential verification so a scripted attack cannot
+/// burn Argon2id cycles past the budget.
+fn check_auth_rate_limit(
+    state: &crate::AppState,
+    client_ip: &crate::middleware::ClientIpExtractor,
+    account: &str,
+) -> Result<(), ApiError> {
+    let ip = client_ip
+        .0
+        .map(|ip| ip.to_string())
+        .unwrap_or_else(|| "unknown".to_owned());
+    match state.auth_rate_limiter.check(&format!("{ip}:{account}")) {
+        Ok(()) => Ok(()),
+        Err(retry_after) => Err(ApiError::TooManyRequests(format!(
+            "too many attempts — retry in {retry_after}s"
+        ))),
+    }
+}
+
 fn set_cookie_header(
     token: &str,
     max_age_seconds: i64,
-) -> (header::HeaderName, header::HeaderValue) {
+) -> Result<(header::HeaderName, header::HeaderValue), ApiError> {
     let cookie = format!(
         "{SESSION_COOKIE}={token}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age={max_age_seconds}",
     );
-    (
-        header::SET_COOKIE,
-        header::HeaderValue::from_str(&cookie).expect("cookie value should be valid ASCII"),
-    )
+    // The cookie is built from a fixed format + the session token, so this is
+    // infallible in practice — mapped to a 500 rather than a panic (ADR-006).
+    header::HeaderValue::from_str(&cookie)
+        .map(|value| (header::SET_COOKIE, value))
+        .map_err(|e| ApiError::Internal(format!("failed to build session cookie: {e}")))
 }
 
 /// Destroy the current session (logout). Requires an active session
@@ -174,12 +200,14 @@ async fn logout(
         (status = 201, description = "First admin created", body = AuthResponse),
         (status = 403, description = "Registration is closed", body = ErrorBody),
         (status = 422, description = "Validation failed (e.g. password shorter than 8 characters)", body = ErrorBody),
+        (status = 429, description = "Too many attempts — retry later"),
         (status = 500, description = "Internal server error", body = ErrorBody),
     ),
     tag = "auth"
 )]
 async fn register(
     State(state): State<crate::AppState>,
+    client_ip: crate::middleware::ClientIpExtractor,
     Json(req): Json<RegisterRequest>,
 ) -> Result<
     (
@@ -189,6 +217,8 @@ async fn register(
     ),
     ApiError,
 > {
+    check_auth_rate_limit(&state, &client_ip, &req.username)?;
+
     let user = state
         .user_service
         .register_first_admin(&req.username, &req.password, req.display_name.as_deref())
@@ -205,7 +235,7 @@ async fn register(
         [set_cookie_header(
             &token,
             state.auth_service.session_expiry_seconds(),
-        )],
+        )?],
         Json(response),
     ))
 }
@@ -247,8 +277,12 @@ async fn me(auth: AuthUser) -> Result<Json<dto::UserResponse>, ApiError> {
 async fn pin_override(
     State(state): State<crate::AppState>,
     auth: AuthUser,
+    client_ip: crate::middleware::ClientIpExtractor,
     Json(req): Json<PinOverrideRequest>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
+    // Rate-limit wrong-PIN guesses on top of the per-account lockout.
+    check_auth_rate_limit(&state, &client_ip, &auth.user.username)?;
+
     // Nothing to lift when the session has no active restriction. Uses the
     // same logic as every other handler — no duplicated checks.
     if mariner_core::parental::ContentRestriction::for_session(
@@ -407,7 +441,7 @@ async fn oidc_callback(
         "OIDC login successful"
     );
 
-    let cookie = set_cookie_header(&token, auth.session_expiry_seconds());
+    let cookie = set_cookie_header(&token, auth.session_expiry_seconds())?;
 
     axum::response::Response::builder()
         .status(axum::http::StatusCode::FOUND)

@@ -18,6 +18,7 @@ use crate::models::technical_info::{
 use crate::models::tv_show;
 use crate::models::{Genre, MediaItem};
 use crate::parental::ContentRestriction;
+use crate::services::access;
 use crate::services::parental::assert_item_viewable;
 use crate::services::probe::{ProbeTask, ProbeWorkerPool};
 use crate::services::show::ShowWithCount;
@@ -89,6 +90,14 @@ impl BrowseService {
     /// Returns `ModelError::LibraryNotFound` if the library does not exist —
     /// the caller maps that to 404 rather than an empty page.
     /// `restriction` excludes restricted items at the query layer.
+    /// `viewer`/`is_admin` enforce the MAR-033 grants model: a standard user
+    /// without a grant for the library gets the same 404 as a missing
+    /// library (no existence leak).
+    //
+    // 8 params — ADR-020 acknowledges the ergonomics wart; bundling viewer
+    // + is_admin into a context object is the documented follow-up if the
+    // signature grows again.
+    #[allow(clippy::too_many_arguments)]
     pub async fn list_library_items(
         &self,
         library_id: LibraryId,
@@ -97,9 +106,15 @@ impl BrowseService {
         sort: media_item::LibraryItemSort,
         restriction: Option<&ContentRestriction>,
         viewer: Option<UserId>,
+        is_admin: bool,
     ) -> Result<PaginatedItemsResult, ServiceError> {
         // Verify the library exists first (404 for a bad id, not an empty list).
         library::find_by_id(&self.pool, library_id.clone()).await?;
+        if let Some(viewer) = &viewer {
+            if !access::can_access_library(&self.pool, is_admin, viewer, &library_id).await? {
+                return Err(ModelError::LibraryNotFound(library_id.to_string()).into());
+            }
+        }
         let total =
             media_item::count_by_library_id(&self.pool, library_id.clone(), restriction).await?;
         let items = media_item::find_by_library_id_paginated(
@@ -126,6 +141,8 @@ impl BrowseService {
     /// up into their show (same semantic as the search union), so the result
     /// mixes items and shows ordered by title.
     /// `restriction` excludes restricted items at the query layer.
+    /// `allowed` restricts to the viewer's granted libraries (MAR-033) —
+    /// `None` (admins) is unrestricted.
     pub async fn list_genre_items(
         &self,
         genre_id: GenreId,
@@ -133,12 +150,13 @@ impl BrowseService {
         limit: i64,
         restriction: Option<&ContentRestriction>,
         viewer: Option<UserId>,
+        allowed: Option<&[LibraryId]>,
     ) -> Result<MixedItemsResult, ServiceError> {
         genre::find_by_id(&self.pool, genre_id.clone()).await?;
         let (item_total, show_total, matches) = tokio::try_join!(
-            media_item::count_genre_matches(&self.pool, genre_id.clone(), restriction),
-            media_item::count_genre_shows(&self.pool, genre_id.clone(), restriction),
-            media_item::genre_matches(&self.pool, genre_id, restriction, offset, limit),
+            media_item::count_genre_matches(&self.pool, genre_id.clone(), restriction, allowed),
+            media_item::count_genre_shows(&self.pool, genre_id.clone(), restriction, allowed),
+            media_item::genre_matches(&self.pool, genre_id, restriction, allowed, offset, limit),
         )?;
         let (items, shows) = hydrate_matches(&self.pool, matches, viewer).await?;
         Ok(MixedItemsResult {
@@ -157,6 +175,8 @@ impl BrowseService {
     /// enriched — episodes roll up into their show (same semantic as the
     /// search union), so the result mixes items and shows ordered by title.
     /// `restriction` excludes restricted items at the query layer.
+    /// `allowed` restricts to the viewer's granted libraries (MAR-033) —
+    /// `None` (admins) is unrestricted.
     pub async fn list_person_items(
         &self,
         person_id: PersonId,
@@ -164,12 +184,13 @@ impl BrowseService {
         limit: i64,
         restriction: Option<&ContentRestriction>,
         viewer: Option<UserId>,
+        allowed: Option<&[LibraryId]>,
     ) -> Result<MixedItemsResult, ServiceError> {
         person::find_by_id(&self.pool, person_id.clone()).await?;
         let (item_total, show_total, matches) = tokio::try_join!(
-            media_item::count_person_matches(&self.pool, person_id.clone(), restriction),
-            media_item::count_person_shows(&self.pool, person_id.clone(), restriction),
-            media_item::person_matches(&self.pool, person_id, restriction, offset, limit),
+            media_item::count_person_matches(&self.pool, person_id.clone(), restriction, allowed),
+            media_item::count_person_shows(&self.pool, person_id.clone(), restriction, allowed),
+            media_item::person_matches(&self.pool, person_id, restriction, allowed, offset, limit),
         )?;
         let (items, shows) = hydrate_matches(&self.pool, matches, viewer).await?;
         Ok(MixedItemsResult {
@@ -189,13 +210,21 @@ impl BrowseService {
     /// When a `restriction` is present, an item whose content rating is
     /// unknown or exceeds the max is reported as not found (404) — the
     /// restricted user must not even learn the item exists.
+    /// `viewer`/`is_admin` enforce the MAR-033 grants model the same way:
+    /// an ungranted standard user gets 404, never the item.
     pub async fn get_item(
         &self,
         item_id: ItemId,
         restriction: Option<&ContentRestriction>,
         viewer: Option<UserId>,
+        is_admin: bool,
     ) -> Result<EnrichedItem, ServiceError> {
         let item = media_item::find_by_id(&self.pool, item_id.clone()).await?;
+        if let Some(viewer) = &viewer {
+            if !access::can_access_library(&self.pool, is_admin, viewer, &item.library_id).await? {
+                return Err(ModelError::MediaItemNotFound(item_id.to_string()).into());
+            }
+        }
         let mut enriched = self.enrich_batch(vec![item], viewer).await?;
         // The batch is guaranteed to have exactly one element.
         let enriched = enriched.remove(0);
@@ -241,9 +270,16 @@ impl BrowseService {
         &self,
         item_id: ItemId,
         restriction: Option<&ContentRestriction>,
+        viewer: Option<UserId>,
+        is_admin: bool,
     ) -> Result<Option<TechnicalInfoDetail>, ServiceError> {
         assert_item_viewable(&self.pool, restriction, item_id.clone()).await?;
-        media_item::find_by_id(&self.pool, item_id.clone()).await?;
+        let item = media_item::find_by_id(&self.pool, item_id.clone()).await?;
+        if let Some(viewer) = &viewer {
+            if !access::can_access_library(&self.pool, is_admin, viewer, &item.library_id).await? {
+                return Err(ModelError::MediaItemNotFound(item_id.to_string()).into());
+            }
+        }
 
         let (summary, audio_tracks, subtitle_tracks) = tokio::try_join!(
             technical_info::find_optional_by_media_item_id(&self.pool, item_id.clone()),
@@ -269,21 +305,25 @@ impl BrowseService {
         &self,
         item_id: ItemId,
         restriction: Option<&ContentRestriction>,
+        viewer: Option<UserId>,
+        is_admin: bool,
         probe_pool: Option<&ProbeWorkerPool>,
     ) -> Result<Option<TechnicalInfoDetail>, ServiceError> {
         let detail = self
-            .get_technical_info(item_id.clone(), restriction)
+            .get_technical_info(item_id.clone(), restriction, viewer, is_admin)
             .await?;
         if detail.is_none() {
             if let Some(probe) = probe_pool {
                 if let Ok(item) = media_item::find_by_id(&self.pool, item_id).await {
-                    probe.enqueue(vec![ProbeTask {
-                        library_id: item.library_id,
-                        item_id: item.id,
-                        path: item.path,
-                        mtime: item.mtime,
-                        generation: 0,
-                    }]);
+                    probe
+                        .enqueue(vec![ProbeTask {
+                            library_id: item.library_id,
+                            item_id: item.id,
+                            path: item.path,
+                            mtime: item.mtime,
+                            generation: 0,
+                        }])
+                        .await;
                 }
             }
         }

@@ -320,6 +320,17 @@ fn new_session_id() -> String {
     uuid::Uuid::new_v4().to_string()
 }
 
+/// True when `id` is a well-formed UUID — HLS session ids are UUID v4
+/// (see [`new_session_id`]).
+///
+/// The serving route validates the URL `session_id` segment against this
+/// before joining it into the cache dir: a non-UUID segment (e.g. `..`) must
+/// never reach the filesystem, or the traversal guard could be sidestepped
+/// by choosing the attacker's own parent as the session dir.
+pub fn is_valid_session_id(id: &str) -> bool {
+    uuid::Uuid::parse_str(id).is_ok()
+}
+
 /// Clean up session directories whose last access time is older than `ttl`.
 ///
 /// Returns the number of directories removed.
@@ -377,20 +388,45 @@ pub async fn cleanup_expired(cache_dir: &Path, ttl: Duration) -> Result<u64, Hls
 /// Touch a session directory (update its mtime) to signal activity.
 ///
 /// Called on each segment/playlist request to keep the session alive.
+/// `cleanup_expired` keys off the **directory's** mtime, so this updates the
+/// directory itself rather than writing a marker file inside it.
+///
+/// Throttled: segment requests arrive every ~2–6 s per rendition, and the
+/// m3u8/segment writes already refresh the dir mtime during active playback.
+/// The stat-and-skip below turns the hottest serving path into a single stat
+/// between refreshes.
 pub async fn touch_session_dir(session_dir: &Path) -> Result<(), HlsError> {
-    // Use a small write to update mtime without changing content.
-    let marker = session_dir.join(".access");
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs()
-        .to_string();
-    tokio::fs::write(&marker, now).await.map_err(|e| {
+    const TOUCH_INTERVAL: Duration = Duration::from_secs(15);
+    if let Ok(meta) = tokio::fs::metadata(session_dir).await {
+        if let Ok(modified) = meta.modified() {
+            if let Ok(age) = modified.elapsed() {
+                if age < TOUCH_INTERVAL {
+                    return Ok(());
+                }
+            }
+        }
+    }
+    // Update the directory's mtime in place — one open + utimensat, no
+    // content write (the old marker-file write never changed the dir mtime
+    // after its first creation, so it was doing nothing for cleanup).
+    let now = SystemTime::now();
+    let file = tokio::fs::File::open(session_dir).await.map_err(|e| {
         HlsError::IoError(format!(
-            "failed to touch session dir {}: {e}",
+            "failed to open session dir {} for touch: {e}",
             session_dir.display()
         ))
     })?;
+    // `set_times` is a std-only API; `into_std` hands the open handle over
+    // for a single utimensat call (sub-microsecond, no content write).
+    file.into_std()
+        .await
+        .set_times(std::fs::FileTimes::new().set_modified(now))
+        .map_err(|e| {
+            HlsError::IoError(format!(
+                "failed to touch session dir {}: {e}",
+                session_dir.display()
+            ))
+        })?;
     Ok(())
 }
 

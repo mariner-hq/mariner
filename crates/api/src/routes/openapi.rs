@@ -9,6 +9,7 @@ use axum::{Json, Router};
 use serde_json::Value;
 use utoipa::OpenApi;
 
+use crate::error::ApiError;
 use crate::ApiDoc;
 
 /// Routes for the raw-spec resource.
@@ -17,9 +18,10 @@ pub fn router() -> Router<crate::AppState> {
 }
 
 /// Returns the full OpenAPI 3.1.0 spec as a JSON document.
-pub async fn serve_spec() -> Json<Value> {
-    Json(
-        serde_json::to_value(ApiDoc::openapi())
-            .expect("OpenAPI spec must serialize to JSON — this is a compile-time invariant"),
-    )
+pub async fn serve_spec() -> Result<Json<Value>, ApiError> {
+    // The spec is a compile-time constant, so serialization is infallible in
+    // practice — mapped to a 500 rather than a panic (ADR-006).
+    serde_json::to_value(ApiDoc::openapi())
+        .map(Json)
+        .map_err(|e| ApiError::Internal(format!("failed to serialize OpenAPI spec: {e}")))
 }

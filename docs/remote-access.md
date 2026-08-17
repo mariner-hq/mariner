@@ -19,8 +19,10 @@ Can you open a port on your router (port forwarding)?
       └─ Use Cloudflare Tunnel → §3
 ```
 
-Or skip all of it: Mariner can serve **HTTPS directly** (no proxy at all)
-by setting `tls_cert_path` / `tls_key_path` -- see §1.
+Or skip all of it: Mariner is designed to serve **HTTPS directly** (no proxy
+at all) via `tls_cert_path` / `tls_key_path` -- see §1. (Direct TLS is not
+implemented yet; the fields are reserved and setting them is currently a
+startup error.)
 
 ---
 
@@ -42,7 +44,7 @@ loopback default):
 
 | Field | Type | Default | Description |
 |---|---|---|---|
-| `tls_cert_path` / `tls_key_path` | `PathBuf?` | `None` | PEM TLS pair. Setting only one is a startup error. Both set → Mariner binds HTTPS (rustls) |
+| `tls_cert_path` / `tls_key_path` | `PathBuf?` | `None` | **Reserved — direct TLS is not implemented yet.** Setting either is a startup error until the rustls path ships; terminate TLS at a reverse proxy (§2) instead |
 | `trusted_proxies` | `[IpAddr]` | `[]` | Proxy IPs whose `X-Forwarded-*` headers are trusted (ignored from anyone else) |
 | `public_url` | `String?` | `None` | Externally-visible base URL for absolute URLs (stream URLs, OIDC redirects) |
 
@@ -50,9 +52,11 @@ Env vars: `MARINER_SERVER__TLS_CERT_PATH`, `MARINER_SERVER__TLS_KEY_PATH`,
 `MARINER_SERVER__TRUSTED_PROXIES` (comma-separated),
 `MARINER_SERVER__PUBLIC_URL`.
 
-**Direct TLS (no proxy):** set both `tls_cert_path` and `tls_key_path`
-to a PEM certificate + key. Mariner binds with rustls and terminates TLS
-itself; `trusted_proxies` stays empty.
+**Direct TLS (no proxy):** not implemented yet (tracked as a future task).
+The `tls_cert_path` / `tls_key_path` fields are reserved for it and currently
+fail startup if set. Until then, terminate TLS at a reverse proxy (§2) or a
+tunnel (§3) — the `Secure` session cookie needs HTTPS to work outside
+localhost.
 
 ---
 

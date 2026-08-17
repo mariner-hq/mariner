@@ -53,15 +53,17 @@ pub async fn get_technical_info(
     );
     let item_id = ItemId::parse_str(&id)?;
     let detail = service
-        .get_technical_info_or_request_probe(item_id, restriction.as_ref(), probe_pool.as_ref())
+        .get_technical_info_or_request_probe(
+            item_id,
+            restriction.as_ref(),
+            Some(auth.id()),
+            auth.is_admin(),
+            probe_pool.as_ref(),
+        )
         .await?;
     match detail {
         Some(detail) => Ok(Json(TechnicalInfoResponse::from_detail(&detail))),
-        None => Ok(Json(TechnicalInfoResponse {
-            summary: None,
-            audio_tracks: Vec::new(),
-            subtitle_tracks: Vec::new(),
-        })),
+        None => Ok(Json(TechnicalInfoResponse::empty())),
     }
 }
 
@@ -69,20 +71,15 @@ pub async fn get_technical_info(
 mod tests {
     use super::*;
     use crate::test_helpers::authenticated_test_state;
+    use crate::test_helpers::body_json;
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
-    use http_body_util::BodyExt;
     use mariner_core::models::library::LibraryType;
     use mariner_core::models::media_item::{self, NewMediaItem};
     use mariner_core::models::technical_info;
     use mariner_core::probe::{ProbedAudioTrack, ProbedSubtitleTrack, ProbedTechnicalInfo};
     use mariner_core::test_support::now_secs;
     use tower::util::ServiceExt;
-
-    async fn body_json(response: axum::response::Response) -> serde_json::Value {
-        let bytes = response.into_body().collect().await.unwrap().to_bytes();
-        serde_json::from_slice(&bytes).unwrap()
-    }
 
     #[tokio::test]
     async fn returns_probed_technical_info() {

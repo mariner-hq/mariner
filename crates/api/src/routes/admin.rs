@@ -100,32 +100,32 @@ async fn get_health(
             .map(|i| HealthItemResponse::from_item(i, "needs_review"))
             .collect(),
     );
-    let missing_metadata = MissingMetadataResponse {
-        items: MetadataHealthGroupResponse {
-            count: health.item_meta_total,
-            items: health
+    let missing_metadata = MissingMetadataResponse::new(
+        MetadataHealthGroupResponse::new(
+            health.item_meta_total,
+            health
                 .item_meta_rows
                 .iter()
                 .map(MetadataHealthItemResponse::from_missing_item)
                 .collect(),
-        },
-        seasons: MetadataHealthGroupResponse {
-            count: health.season_meta_total,
-            items: health
+        ),
+        MetadataHealthGroupResponse::new(
+            health.season_meta_total,
+            health
                 .season_meta_rows
                 .iter()
                 .map(MetadataHealthItemResponse::from_missing_season)
                 .collect(),
-        },
-        shows: MetadataHealthGroupResponse {
-            count: health.show_meta_total,
-            items: health
+        ),
+        MetadataHealthGroupResponse::new(
+            health.show_meta_total,
+            health
                 .show_meta_rows
                 .iter()
                 .map(MetadataHealthItemResponse::from_missing_show)
                 .collect(),
-        },
-    };
+        ),
+    );
 
     let all_clear = missing.count == 0 && needs_review.count == 0;
     Ok(Json(HealthReportResponse::new(
@@ -171,7 +171,7 @@ async fn get_metadata_providers(
         Some(service) => service.provider_names(),
         None => Vec::new(),
     };
-    Ok(Json(MetadataProvidersResponse { names }))
+    Ok(Json(MetadataProvidersResponse::new(names)))
 }
 
 /// Search one named provider for a media item — returns every candidate so
@@ -275,16 +275,11 @@ async fn apply_metadata(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_helpers::body_json;
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
-    use http_body_util::BodyExt;
     use mariner_core::test_support::seed_user;
     use tower::util::ServiceExt;
-
-    async fn body_json(response: axum::response::Response) -> serde_json::Value {
-        let bytes = response.into_body().collect().await.unwrap().to_bytes();
-        serde_json::from_slice(&bytes).unwrap()
-    }
 
     #[tokio::test]
     async fn admin_routes_require_admin() {

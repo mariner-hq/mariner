@@ -187,7 +187,12 @@ pub async fn get_next_up(
     {
         Some(next) => {
             let enriched = browse
-                .get_item(next.id, restriction.as_ref(), Some(auth.id()))
+                .get_item(
+                    next.id,
+                    restriction.as_ref(),
+                    Some(auth.id()),
+                    auth.is_admin(),
+                )
                 .await?;
             Ok(Json(ItemResponse::from_enriched(&enriched)).into_response())
         }
@@ -208,9 +213,9 @@ fn restriction(auth: &AuthUser) -> Option<ContentRestriction> {
 mod tests {
     use super::*;
     use crate::test_helpers::authenticated_test_state;
+    use crate::test_helpers::body_json;
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
-    use http_body_util::BodyExt;
     use mariner_core::domain::ItemId;
     use mariner_core::models::library::LibraryType;
     use mariner_core::models::media_item::{self, NewMediaItem};
@@ -218,11 +223,6 @@ mod tests {
     use mariner_core::write_actor::WriteActorHandle;
     use std::collections::HashMap;
     use tower::util::ServiceExt;
-
-    async fn body_json(response: axum::response::Response) -> serde_json::Value {
-        let bytes = response.into_body().collect().await.unwrap().to_bytes();
-        serde_json::from_slice(&bytes).unwrap()
-    }
 
     async fn seed_item(handle: &WriteActorHandle, name: &str) -> ItemId {
         let lib = mariner_core::test_support::seed_library(

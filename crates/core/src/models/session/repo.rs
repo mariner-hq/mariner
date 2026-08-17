@@ -87,6 +87,44 @@ pub async fn find_by_id(pool: &SqlitePool, id: SessionId) -> Result<Option<Sessi
     .map(|opt| opt.map(Into::into))
 }
 
+/// A validated session JOINed with the user row the middleware needs — the
+/// single-lookup hot path for every authenticated request. `password_hash`
+/// and PIN state are deliberately excluded (see `AuthService::validate_session`).
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct ValidatedSessionRow {
+    pub id: UserId,
+    pub username: String,
+    pub display_name: Option<String>,
+    pub is_admin: bool,
+    pub max_content_rating: Option<String>,
+    pub created_at: i64,
+    pub updated_at: i64,
+    pub pin_override_active: bool,
+}
+
+/// Find the session's user row by bearer token (single JOIN), excluding
+/// expired sessions. `Ok(None)` when the token is unknown or expired —
+/// callers treat both as invalid credentials.
+pub async fn find_valid_with_user(
+    pool: &SqlitePool,
+    token: &str,
+) -> Result<Option<ValidatedSessionRow>, ModelError> {
+    sqlx::query_as::<_, ValidatedSessionRow>(
+        "SELECT u.id, u.username, u.display_name, u.is_admin, \
+                u.max_content_rating, \
+                u.created_at, u.updated_at, \
+                CASE WHEN s.pin_override_expires_at IS NOT NULL \
+                      AND s.pin_override_expires_at > unixepoch() \
+                     THEN 1 ELSE 0 END AS pin_override_active \
+         FROM sessions s JOIN users u ON s.user_id = u.id \
+         WHERE s.token = ?1 AND s.expires_at > unixepoch()",
+    )
+    .bind(token)
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
 /// Delete a session by its opaque id. Idempotent — returns `Ok(())` even if
 /// the session did not exist.
 pub async fn delete_by_id(write_actor: &WriteActorHandle, id: SessionId) -> Result<(), ModelError> {
