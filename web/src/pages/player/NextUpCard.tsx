@@ -8,14 +8,17 @@ import { strings } from "@/lib/strings";
 export interface NextUpCardProps {
   title: string;
   episodeLabel: string;
-  episodeName: string;
-  durationMinutes: number;
-  backdropUrl: string;
+  /** Episode title — shown after the label only when it adds information. */
+  episodeName?: string;
+  /** Runtime in minutes — hidden when unknown. */
+  durationMinutes?: number;
+  backdropUrl: string | null;
   autoplay: boolean;
   countdownSeconds: number;
   onAutoplayChange: (value: boolean) => void;
   onPlay: () => void;
   onClose: () => void;
+  onBackToBrowse?: () => void;
   onCountdownEnd: () => void;
 }
 
@@ -31,6 +34,7 @@ export const NextUpCard = memo(function NextUpCard({
   onAutoplayChange,
   onPlay,
   onClose,
+  onBackToBrowse,
   onCountdownEnd,
 }: NextUpCardProps) {
   const [remaining, setRemaining] = useState(countdownSeconds);
@@ -84,9 +88,11 @@ export const NextUpCard = memo(function NextUpCard({
           <p className="text-label-md uppercase tracking-wider text-accent-sea-glass">{strings.player.upNext}</p>
           <h3 className="mt-1 text-headline-md font-headline-md text-on-surface">{title}</h3>
           <p className="mt-1 text-body-md text-on-surface-variant">
-            {strings.player.episodeMeta(episodeLabel, episodeName)}
+            {episodeLabel && (episodeName ? strings.player.episodeMeta(episodeLabel, episodeName) : episodeLabel)}
           </p>
-          <p className="mt-1 text-label-md text-on-surface-variant">{strings.player.durationMinutes(durationMinutes)}</p>
+          {durationMinutes != null && durationMinutes > 0 && (
+            <p className="mt-1 text-label-md text-on-surface-variant">{strings.player.durationMinutes(durationMinutes)}</p>
+          )}
           <div className="mt-4 flex items-center justify-between gap-3">
             <Button variant="accent" className="gap-2" onClick={onPlay}>
               <Play className="h-4 w-4 fill-current" aria-hidden="true" />
@@ -102,6 +108,15 @@ export const NextUpCard = memo(function NextUpCard({
             <span className="text-sm text-on-surface">{strings.player.autoplayNext}</span>
             <Switch checked={autoplay} onCheckedChange={onAutoplayChange} label={strings.player.autoplayNext} />
           </div>
+          {onBackToBrowse && (
+            <button
+              type="button"
+              onClick={onBackToBrowse}
+              className="mt-4 w-full text-center text-sm text-on-surface-variant transition-colors hover:text-accent-sea-glass"
+            >
+              {strings.player.backToBrowse}
+            </button>
+          )}
         </div>
       </div>
     </div>

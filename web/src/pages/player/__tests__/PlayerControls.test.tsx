@@ -2,6 +2,18 @@ import { describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import { PlayerControls } from "@/pages/player/PlayerControls";
 import { strings } from "@/lib/strings";
+import type { TrickplayManifest } from "@/lib/trickplay";
+
+const trickplay: TrickplayManifest = {
+  sprite_url: "/api/v1/items/item-1/trickplay/sprite.jpg",
+  thumb_width: 320,
+  thumb_height: 180,
+  tile_columns: 2,
+  tile_rows: 1,
+  interval_seconds: 10,
+  frame_count: 2,
+  frames: [],
+};
 
 describe("PlayerControls", () => {
   it("renders the transport controls and seek bar", () => {
@@ -11,7 +23,7 @@ describe("PlayerControls", () => {
         position={754}
         duration={2_590}
         buffered={1_000}
-        previewSeed="expanse-s3e4"
+        trickplay={trickplay}
         volume={80}
         muted={false}
         isFullscreen={false}

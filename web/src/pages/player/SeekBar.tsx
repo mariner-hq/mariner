@@ -1,8 +1,7 @@
 import { useRef, useState } from "react";
 import { formatTime } from "@/lib/format";
-import { TRICKPLAY_INTERVAL_SECONDS, trickplayFrameUrl } from "@/lib/art";
-import { ArtImage } from "@/components/ui/ArtImage";
-import { cssVars } from "@/lib/utils";
+import { trickplayFrameAt, type TrickplayManifest } from "@/lib/trickplay";
+import { cn, cssVars } from "@/lib/utils";
 import { strings } from "@/lib/strings";
 
 export interface SeekBarProps {
@@ -10,19 +9,29 @@ export interface SeekBarProps {
   position: number;
   /** Seconds buffered ahead (render width only). */
   buffered: number;
-  previewSeed: string;
+  /** Trickplay manifest — when null (not generated, still fetching) the
+   *  preview is just the timestamp, never an error state (design 07 P7.3). */
+  trickplay: TrickplayManifest | null;
   onSeek: (seconds: number) => void;
 }
 
+/** Preview height in px — the width follows the manifest's thumb aspect. */
+const PREVIEW_HEIGHT = 56;
+
 /** Player seek bar — buffered segment, progress, thumb, trickplay preview (07). */
-export function SeekBar({ duration, position, buffered, previewSeed, onSeek }: SeekBarProps) {
+export function SeekBar({ duration, position, buffered, trickplay, onSeek }: SeekBarProps) {
   const trackRef = useRef<HTMLDivElement>(null);
   const [hoverTime, setHoverTime] = useState<number | null>(null);
 
   const progressPct = duration > 0 ? (position / duration) * 100 : 0;
   const bufferedPct = duration > 0 ? Math.min(100, (buffered / duration) * 100) : 0;
   const hoverPct = hoverTime != null && duration > 0 ? (hoverTime / duration) * 100 : 0;
-  const frameIndex = hoverTime != null ? Math.floor(hoverTime / TRICKPLAY_INTERVAL_SECONDS) : null;
+
+  const frame = hoverTime != null && trickplay ? trickplayFrameAt(trickplay, hoverTime) : null;
+  // Preserve the thumb aspect ratio: scale the whole sprite to the preview
+  // height, then the frame offsets scale by the same factor.
+  const previewScale = trickplay ? PREVIEW_HEIGHT / trickplay.thumb_height : 0;
+  const previewWidth = trickplay ? Math.round(trickplay.thumb_width * previewScale) : 0;
 
   function ratioFrom(clientX: number): number {
     const rect = trackRef.current?.getBoundingClientRect();
@@ -86,17 +95,26 @@ export function SeekBar({ duration, position, buffered, previewSeed, onSeek }: S
         style={cssVars({ "--fill": `${progressPct}%` })}
       />
 
-      {hoverTime !== null && frameIndex !== null && (
+      {hoverTime !== null && (
         <div
           className="l-fill pointer-events-none absolute -top-24 z-30 -translate-x-1/2 rounded-lg border border-outline-variant bg-surface-container-high p-1.5 shadow-2xl"
           style={cssVars({ "--fill": `${Math.min(96, Math.max(4, hoverPct))}%` })}
         >
-          <ArtImage
-            src={trickplayFrameUrl(previewSeed, frameIndex)}
-            alt=""
-            className="h-14 w-24 rounded-md object-cover"
-          />
-          <p className="mt-1 text-center text-label-md text-on-surface">{formatTime(hoverTime)}</p>
+          {frame && trickplay && (
+            <div
+              className="rounded-md"
+              style={{
+                width: previewWidth,
+                height: PREVIEW_HEIGHT,
+                backgroundImage: `url(${trickplay.sprite_url})`,
+                // The whole sprite is scaled to the preview size; the frame
+                // offsets and grid scale by the same factor.
+                backgroundSize: `${trickplay.tile_columns * previewWidth}px ${trickplay.tile_rows * PREVIEW_HEIGHT}px`,
+                backgroundPosition: `-${frame.x * previewScale}px -${frame.y * previewScale}px`,
+              }}
+            />
+          )}
+          <p className={cn("text-center text-label-md text-on-surface", frame && "mt-1")}>{formatTime(hoverTime)}</p>
         </div>
       )}
     </div>

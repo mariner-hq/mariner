@@ -46,6 +46,10 @@ export function createClientMockShape() {
       getById: { get: vi.fn() },
       technical_info: { get: vi.fn() },
       deleteById: { delete: vi.fn() },
+      trickplay: {
+        get: vi.fn(),
+        "sprite.jpg": { get: vi.fn() },
+      },
     },
     enrichment: {
       items: {
@@ -92,7 +96,34 @@ export function createClientMockShape() {
       deleteById: { delete: vi.fn() },
       items: { get: vi.fn() },
     },
-    playback: { continue_watching: { get: vi.fn() } },
+    playback: {
+      continue_watching: { get: vi.fn() },
+      items: {
+        next_up: { get: vi.fn() },
+        playback_state: {
+          get: vi.fn(),
+          put: vi.fn(),
+        },
+      },
+    },
+    streaming: {
+      items: {
+        hls: { get: vi.fn() },
+        stream: { get: vi.fn() },
+      },
+      hls: {
+        deleteById: { delete: vi.fn() },
+        path: { get: vi.fn() },
+      },
+    },
+    subtitles: {
+      items: {
+        subtitles: {
+          get: vi.fn(),
+          getById: { get: vi.fn() },
+        },
+      },
+    },
     search: { list: { get: vi.fn() } },
     system: {
       info: { get: vi.fn() },

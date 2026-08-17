@@ -17,10 +17,10 @@
 #     file → default, MAR-002) — no Docker-specific config mechanism.
 #
 # ── Stage 1: builder ──────────────────────────────────────────────────────────
-# Debian bookworm base so the produced binary's glibc matches the runtime
+# Debian trixie base so the produced binary's glibc matches the runtime
 # stage. SQLite is statically linked (libsqlite3-sys bundled via sqlx), so
 # no system C libraries are needed to build or run.
-FROM rust:1-slim-bookworm AS builder
+FROM rust:1-slim-trixie AS builder
 
 WORKDIR /build
 
@@ -54,7 +54,7 @@ RUN cargo build --release --locked --bin mariner
 # Node LTS builds the React SPA into static assets that the runtime stage
 # copies into /app/web/dist — the mariner binary serves them at `/` with an
 # index.html fallback. --frozen-lockfile mirrors cargo's --locked.
-FROM node:22-bookworm-slim AS web-builder
+FROM node:22-trixie-slim AS web-builder
 
 WORKDIR /build
 
@@ -65,7 +65,7 @@ COPY web/ ./
 RUN pnpm run build
 
 # ── Stage 3: runtime ─────────────────────────────────────────────────────────
-FROM debian:bookworm-slim AS runtime
+FROM debian:trixie-slim AS runtime
 
 # ffmpeg (which also provides ffprobe) — the required host dependency.
 # ca-certificates — HTTPS to metadata providers (TMDb/TVDb/MusicBrainz/…).

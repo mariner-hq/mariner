@@ -18,7 +18,7 @@
 //!
 //! ```text
 //! {cache_dir}/{session_uuid}/
-//!   master.m3u8          ← generated after ffmpeg finishes
+//!   master.m3u8          ← written once the first segment lands (clients poll until it appears)
 //!   1080p/
 //!     playlist.m3u8      ← ffmpeg variant playlist
 //!     segment_000.ts
@@ -34,6 +34,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use thiserror::Error;
@@ -108,6 +109,21 @@ pub struct HlsTranscodeHandle {
     child: tokio::process::Child,
     /// The session directory (used by cleanup to kill + remove).
     session_dir: PathBuf,
+    /// The retained tail of ffmpeg's stderr plus a completion flag — written
+    /// by the drain task spawned in [`start_hls_transcode`].
+    stderr: Arc<tokio::sync::Mutex<StderrCapture>>,
+}
+
+/// Bounded stderr retention: enough to show the failure reason, small enough
+/// that a verbose long transcode can't accumulate unbounded memory.
+const STDERR_TAIL_CAP: usize = 8 * 1024;
+
+/// Shared stderr capture state — `done` flips once the pipe hits EOF, so
+/// callers can wait for the final failure text deterministically.
+#[derive(Default)]
+struct StderrCapture {
+    tail: String,
+    done: bool,
 }
 
 impl std::fmt::Debug for HlsTranscodeHandle {
@@ -121,13 +137,40 @@ impl std::fmt::Debug for HlsTranscodeHandle {
 
 impl HlsTranscodeHandle {
     /// Wait for the transcode to finish and return its exit status.
-    pub async fn wait(mut self) -> std::io::Result<std::process::ExitStatus> {
+    pub async fn wait(&mut self) -> std::io::Result<std::process::ExitStatus> {
         self.child.wait().await
+    }
+
+    /// Non-blocking exit check — `Some(status)` once the process has exited.
+    pub fn try_wait(&mut self) -> std::io::Result<Option<std::process::ExitStatus>> {
+        self.child.try_wait()
     }
 
     /// The session directory where segments and playlists are written.
     pub fn session_dir(&self) -> &Path {
         &self.session_dir
+    }
+
+    /// The stderr tail captured so far (empty while the process runs).
+    pub async fn stderr_tail(&self) -> String {
+        self.stderr.lock().await.tail.clone()
+    }
+
+    /// The stderr tail once the drain has reached EOF, bounded by `timeout` —
+    /// a just-exited process flushes its pipe immediately, but the drain task
+    /// may not have been scheduled yet, so callers that need the failure text
+    /// wait for it deterministically instead of racing it.
+    pub async fn stderr_tail_settled(&self, timeout: Duration) -> String {
+        let deadline = tokio::time::Instant::now() + timeout;
+        loop {
+            {
+                let capture = self.stderr.lock().await;
+                if capture.done || tokio::time::Instant::now() >= deadline {
+                    return capture.tail.clone();
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
     }
 }
 
@@ -174,6 +217,24 @@ pub enum HlsError {
 // ---------------------------------------------------------------------------
 // ffmpeg HLS command construction
 // ---------------------------------------------------------------------------
+
+/// The x264 preset used for software HLS encoding: fast enough to emit the
+/// first segment in a couple of seconds on a mid-range CPU while three
+/// ladder renditions encode in parallel. x264's `medium` default makes the
+/// first frame of a high-res source take tens of seconds, which stalls
+/// playback start on software-only servers.
+const SOFTWARE_ENCODE_PRESET: &str = "veryfast";
+
+/// Extra per-stream encoder flags for the HLS ladder. Software x264 gets a
+/// fast preset; hardware encoders (e.g. `h264_nvenc`) accept a different
+/// preset vocabulary and keep their defaults.
+fn encoder_preset_args(video_encoder: &str) -> &'static [&'static str] {
+    if video_encoder == "libx264" {
+        &["-preset:v", SOFTWARE_ENCODE_PRESET]
+    } else {
+        &[]
+    }
+}
 
 /// Build and spawn an ffmpeg process that produces HLS segmented output.
 ///
@@ -239,7 +300,12 @@ pub async fn start_hls_transcode(
         .arg("-filter_complex")
         .arg(&filter_complex);
 
-    // Map each scaled video output.
+    // Map each scaled video output with its own encoded audio copy. The
+    // audio is re-encoded per variant because the HLS muxer rejects a single
+    // audio stream referenced by more than one variant definition ("Same
+    // elementary stream found more than once in two different variant
+    // definitions") — the shared-audio form made every multi-tier session
+    // fail on sources above 480p, on every ffmpeg version tested.
     for (i, _tier) in tiers.iter().enumerate() {
         cmd.arg("-map").arg(format!("[v{i}out]"));
         cmd.arg(format!("-c:v:{i}")).arg(video_encoder);
@@ -250,13 +316,16 @@ pub async fn start_hls_transcode(
         cmd.arg(format!("-keyint_min:{i}")).arg("48");
         // Force closed GOPs so segments are independently decodable.
         cmd.arg(format!("-flags:{i}")).arg("+cgop");
+        cmd.arg("-map").arg("0:a:0");
+        cmd.arg(format!("-c:a:{i}")).arg(audio_encoder);
+        cmd.arg(format!("-b:a:{i}")).arg("128k");
     }
 
-    // Map and encode audio once (single stream a:0 shared by all variants).
-    // Each variant references this same audio stream via var_stream_map.
-    cmd.arg("-map").arg("0:a:0");
-    cmd.arg("-c:a").arg(audio_encoder);
-    cmd.arg("-b:a").arg("128k");
+    // Software x264 gets a fast preset so the first segment lands quickly
+    // (the master playlist appears only after it, and playback start waits
+    // on it); the `v` stream specifier applies it to every video output.
+    // Hardware encoders use their own preset vocabulary — left at defaults.
+    cmd.args(encoder_preset_args(video_encoder));
 
     // HLS muxer settings.
     cmd.arg("-f").arg("hls");
@@ -265,8 +334,10 @@ pub async fn start_hls_transcode(
     cmd.arg("-hls_flags").arg("independent_segments");
     cmd.arg("-hls_segment_type").arg("mpegts"); // .ts segments
 
-    // var_stream_map: one variant per video stream, all sharing audio stream 0.
-    let var_stream_parts: Vec<String> = (0..tiers.len()).map(|i| format!("v:{i},a:0")).collect();
+    // var_stream_map: one variant per (video, audio) pair. Per-type indices
+    // line up because the maps are interleaved above — variant i is the i-th
+    // video stream with the i-th audio stream.
+    let var_stream_parts: Vec<String> = (0..tiers.len()).map(|i| format!("v:{i},a:{i}")).collect();
     cmd.arg("-var_stream_map").arg(var_stream_parts.join(" "));
 
     // Master playlist: written by ffmpeg as master.m3u8 in the output dir.
@@ -287,15 +358,65 @@ pub async fn start_hls_transcode(
         .stderr(Stdio::piped())
         .kill_on_drop(true);
 
-    let child = cmd.spawn().map_err(|e| match e.kind() {
+    let mut child = cmd.spawn().map_err(|e| match e.kind() {
         std::io::ErrorKind::NotFound => HlsError::FfmpegNotFound,
         _ => HlsError::SpawnError(e.to_string()),
     })?;
 
+    // Drain stderr into a bounded tail. The pipe must be read continuously
+    // (a full pipe would block ffmpeg mid-transcode) and the tail gives the
+    // failure diagnostics a real error message to log instead of silence.
+    let stderr = Arc::new(tokio::sync::Mutex::new(StderrCapture::default()));
+    if let Some(stderr_pipe) = child.stderr.take() {
+        let capture = stderr.clone();
+        tokio::spawn(async move {
+            use tokio::io::AsyncReadExt;
+            let mut reader = stderr_pipe;
+            let mut buf = [0u8; 4096];
+            let mut bytes: Vec<u8> = Vec::new();
+            loop {
+                match reader.read(&mut buf).await {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => {
+                        bytes.extend_from_slice(&buf[..n]);
+                        if bytes.len() > STDERR_TAIL_CAP {
+                            bytes.drain(..bytes.len() - STDERR_TAIL_CAP);
+                        }
+                    }
+                }
+            }
+            let mut capture = capture.lock().await;
+            capture.tail = String::from_utf8_lossy(&bytes).into_owned();
+            capture.done = true;
+        });
+    }
+
     Ok(HlsTranscodeHandle {
         child,
         session_dir: output_dir.to_path_buf(),
+        stderr,
     })
+}
+
+/// Wait up to `grace` for the transcode process to exit on its own. Returns
+/// `Ok(true)` when it exited (any status) and `Ok(false)` when it was still
+/// running at the deadline. The handle is not consumed, so a healthy process
+/// keeps running untouched — only an early exit (a startup failure) is
+/// reported.
+pub async fn exited_early(
+    handle: &mut HlsTranscodeHandle,
+    grace: Duration,
+) -> std::io::Result<bool> {
+    let deadline = tokio::time::Instant::now() + grace;
+    loop {
+        if handle.try_wait()?.is_some() {
+            return Ok(true);
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return Ok(false);
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -444,6 +565,17 @@ mod tests {
     }
 
     #[test]
+    fn encoder_preset_args_sets_fast_preset_for_software_x264() {
+        assert_eq!(encoder_preset_args("libx264"), &["-preset:v", "veryfast"]);
+    }
+
+    #[test]
+    fn encoder_preset_args_leaves_hardware_encoders_at_defaults() {
+        assert!(encoder_preset_args("h264_nvenc").is_empty());
+        assert!(encoder_preset_args("hevc_nvenc").is_empty());
+    }
+
+    #[test]
     fn active_tiers_caps_at_source_height() {
         // 720p source → only 720p and 480p tiers (no 1080p).
         let tiers = active_tiers(720);
@@ -566,13 +698,15 @@ mod tests {
         let output_dir = tmp.path().join("hls_output");
         tokio::fs::create_dir_all(&output_dir).await.unwrap();
 
-        // Generate a minimal test video (640x480, 2 seconds).
+        // Generate a minimal test video (1280x720, 2 seconds) — a 720p
+        // source yields two active tiers, which is the path that exercises
+        // the per-variant audio mapping.
         let gen_status = tokio::process::Command::new("ffmpeg")
             .args([
                 "-f",
                 "lavfi",
                 "-i",
-                "testsrc=duration=2:size=640x480:rate=30",
+                "testsrc=duration=2:size=1280x720:rate=30",
                 "-f",
                 "lavfi",
                 "-i",
@@ -595,11 +729,15 @@ mod tests {
             return;
         }
 
-        // Run HLS transcode with tiers capped at source height (480p source → 480p tier).
-        let tiers = active_tiers(480);
-        assert!(!tiers.is_empty(), "at least one tier should be active");
+        // Run HLS transcode with tiers capped at source height (720p source
+        // → 720p + 480p tiers).
+        let tiers = active_tiers(720);
+        assert!(
+            tiers.len() >= 2,
+            "a 720p source should produce at least two active tiers"
+        );
 
-        let handle = start_hls_transcode(&input, &output_dir, &tiers, "libx264", "aac")
+        let mut handle = start_hls_transcode(&input, &output_dir, &tiers, "libx264", "aac")
             .await
             .expect("HLS transcode should start");
 
@@ -660,5 +798,141 @@ mod tests {
                 tier_idx
             );
         }
+    }
+
+    /// Generate a short h264+aac test input. Returns `None` when ffmpeg is
+    /// absent or generation fails (test skipped, same policy as the
+    /// integration test above).
+    async fn generate_test_input(
+        tmp: &std::path::Path,
+        seconds: u32,
+    ) -> Option<std::path::PathBuf> {
+        let has_ffmpeg = tokio::process::Command::new("ffmpeg")
+            .arg("-version")
+            .output()
+            .await
+            .map(|o| o.status.success())
+            .unwrap_or(false);
+        if !has_ffmpeg {
+            eprintln!("skipping HLS test: ffmpeg not found");
+            return None;
+        }
+        let input = tmp.join("test_input.mp4");
+        let mut args = vec![
+            "-f".to_string(),
+            "lavfi".to_string(),
+            "-i".to_string(),
+            format!("testsrc=duration={seconds}:size=640x480:rate=30"),
+            "-f".to_string(),
+            "lavfi".to_string(),
+            "-i".to_string(),
+            format!("sine=frequency=440:duration={seconds}"),
+            "-c:v".to_string(),
+            "libx264".to_string(),
+            "-c:a".to_string(),
+            "aac".to_string(),
+            "-t".to_string(),
+            seconds.to_string(),
+            "-y".to_string(),
+        ];
+        args.push(input.to_string_lossy().into_owned());
+        let status = tokio::process::Command::new("ffmpeg")
+            .args(args)
+            .status()
+            .await
+            .expect("failed to spawn ffmpeg for test input");
+        status.success().then_some(input)
+    }
+
+    #[tokio::test]
+    async fn exited_early_detects_a_fast_failing_encoder() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let Some(input) = generate_test_input(tmp.path(), 2).await else {
+            return;
+        };
+
+        let output_dir = tmp.path().join("hls_bad_encoder");
+        tokio::fs::create_dir_all(&output_dir).await.unwrap();
+        let tiers = active_tiers(480);
+
+        // An encoder that exists nowhere deterministically fails at startup
+        // on every machine — the same shape as a container whose NVENC is
+        // listed but unusable.
+        let mut handle = start_hls_transcode(&input, &output_dir, &tiers, "no-such-encoder", "aac")
+            .await
+            .expect("HLS transcode should start");
+
+        assert!(
+            exited_early(&mut handle, Duration::from_secs(10))
+                .await
+                .expect("try_wait"),
+            "a failing encoder must be detected as an early exit"
+        );
+        assert_eq!(
+            handle.try_wait().expect("try_wait").map(|s| s.success()),
+            Some(false),
+            "the failed transcode must have exited non-zero"
+        );
+
+        // The failure reason is captured and surfaced — this is the
+        // diagnostic that makes a broken hardware encoder debuggable.
+        let stderr = handle.stderr_tail_settled(Duration::from_secs(2)).await;
+        assert!(
+            stderr.to_lowercase().contains("no-such-encoder"),
+            "stderr tail should name the failing encoder, got: {stderr}"
+        );
+    }
+
+    #[tokio::test]
+    async fn exited_early_leaves_a_healthy_transcode_alone() {
+        let has_ffmpeg = tokio::process::Command::new("ffmpeg")
+            .arg("-version")
+            .output()
+            .await
+            .map(|o| o.status.success())
+            .unwrap_or(false);
+        if !has_ffmpeg {
+            eprintln!("skipping exited_early_leaves_a_healthy_transcode_alone: ffmpeg not found");
+            return;
+        }
+
+        // A real-time-paced lavfi transcode runs for its full duration: unlike
+        // a file transcode it cannot outpace the wall clock, so it is still
+        // running when the grace expires on any hardware — deterministic where
+        // a short file could encode in milliseconds on a fast machine.
+        let child = tokio::process::Command::new("ffmpeg")
+            .args([
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-re",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc=duration=2:size=640x480:rate=30",
+                "-f",
+                "null",
+                "-",
+            ])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .kill_on_drop(true)
+            .spawn()
+            .expect("spawn ffmpeg");
+        let mut handle = HlsTranscodeHandle {
+            child,
+            session_dir: std::path::PathBuf::from("/tmp"),
+            stderr: Arc::new(tokio::sync::Mutex::new(StderrCapture::default())),
+        };
+
+        assert!(
+            !exited_early(&mut handle, Duration::from_millis(300))
+                .await
+                .expect("try_wait"),
+            "a running transcode must not be treated as an early exit"
+        );
+        // Drop kills the child — no dangling process between tests.
+        drop(handle);
     }
 }

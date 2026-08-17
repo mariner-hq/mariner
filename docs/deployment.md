@@ -25,8 +25,8 @@ One image covers both software and hardware transcoding -- there is no
 - **The `mariner` server binary** -- statically links SQLite.
 - **The built web UI** (MAR-074 / ADR-031) -- the React SPA at `/app/web/dist`,
   served by the binary at `/` (login, home shell; feature pages pending
-  design). Built by a `node:22-bookworm-slim` stage in the Dockerfile.
-- **ffmpeg + ffprobe** (Debian bookworm's `ffmpeg` package -- 5.1.x at
+  design). Built by a `node:22-trixie-slim` stage in the Dockerfile.
+- **ffmpeg + ffprobe** (Debian trixie's `ffmpeg` package -- 7.1.x at
   build time). Mariner resolves both from `PATH` at runtime -- probing,
   software transcoding, subtitle extraction/conversion, and HLS
   segmentation all depend on them. Debian's build includes the
@@ -165,6 +165,17 @@ through -- fix the container runtime, not Mariner. A missing Container
 Toolkit does **not** break the image: `--gpus`/`deploy` fail loudly at
 container start, and Mariner keeps transcoding in software.
 
+Mariner probes for NVENC **once at startup** (`ffmpeg -encoders`) and
+prefers the hardware encoder for HLS sessions and transcodes when it is
+present, falling back to software per codec and per session — so a GPU
+that only supports `h264_nvenc` never breaks an HEVC path. An HLS session
+whose hardware encoder dies at startup (GPU passed through but the driver
+mismatch, encoder listed but unusable) is retried **once with software
+automatically** and the ffmpeg error is logged, so a misconfigured GPU
+degrades to CPU encoding instead of failing playback. No config is
+needed; the startup log reports the result (`hardware video encoding:
+false` means the CPU path is in use).
+
 ### Hardware-accelerated trickplay generation
 
 Trickplay sprite generation can offload video decode to a GPU or iGPU via
@@ -188,13 +199,14 @@ retried in software.
 
 ### Image size
 
-Measured on bookworm-slim, amd64, ffmpeg 5.1.9: **~797 MB total** --
-Debian base ~85 MB, ffmpeg + codec deps ~477 MB, the `mariner` binary
-22 MB, the rest (non-root user, curl, ca-certificates) a few MB. The
-Rust binary is the small part; ffmpeg and its codec library set are the
-price of bundling a real transcode engine, and it is what the runtime
-needs. Other self-hosted servers shipping their own ffmpeg are in the
-same ballpark.
+Measured on the previous base -- bookworm-slim, amd64, ffmpeg 5.1.9 --
+**~797 MB total** (Debian base ~85 MB, ffmpeg + codec deps ~477 MB, the
+`mariner` binary 22 MB, the rest (non-root user, curl, ca-certificates)
+a few MB). The trixie / ffmpeg 7.1 base will differ; re-measure at the
+next release. The Rust binary is the small part; ffmpeg and its codec
+library set are the price of bundling a real transcode engine, and it is
+what the runtime needs. Other self-hosted servers shipping their own
+ffmpeg are in the same ballpark.
 
 ---
 

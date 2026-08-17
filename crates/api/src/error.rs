@@ -77,6 +77,11 @@ pub enum ApiError {
     #[error("{0}")]
     BadRequest(String),
 
+    /// The requested resource does not exist or is not visible to this
+    /// caller — 404 (the message never confirms existence).
+    #[error("{0}")]
+    NotFound(String),
+
     /// A conflict with the current server state (e.g. a duplicate resource, or
     /// a change blocked by a business rule such as the library path lock).
     #[error("{0}")]
@@ -219,6 +224,17 @@ impl From<HlsServiceError> for ApiError {
             HlsServiceError::NoActiveTiers => ApiError::UnprocessableEntity(
                 "source resolution too low for any HLS rendition tier".into(),
             ),
+            // The single transcode slot is held by another active session —
+            // 503 so the client can retry shortly instead of hanging on a
+            // request that would otherwise block until that session ends.
+            HlsServiceError::Busy => ApiError::ServiceUnavailable(
+                "another HLS stream is currently being transcoded; try again shortly".into(),
+            ),
+            // Unknown session, or one owned by another user — 404 either way
+            // so the endpoint never confirms whether a session exists.
+            HlsServiceError::SessionNotFound(id) => {
+                ApiError::NotFound(format!("HLS session not found: {id}"))
+            }
             HlsServiceError::UnsupportedEncoder(msg) => {
                 ApiError::UnprocessableEntity(format!("unsupported encoder for HLS: {msg}"))
             }
@@ -418,6 +434,8 @@ impl IntoResponse for ApiError {
             }
 
             ApiError::BadRequest(_) => (StatusCode::BAD_REQUEST, "bad_request"),
+
+            ApiError::NotFound(_) => (StatusCode::NOT_FOUND, "not_found"),
 
             ApiError::Conflict(_) => (StatusCode::CONFLICT, "conflict"),
 

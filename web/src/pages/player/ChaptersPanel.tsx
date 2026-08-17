@@ -1,7 +1,7 @@
 import { memo, useRef } from "react";
 import { X } from "lucide-react";
 import { useModalFocus } from "@/hooks/use-modal-focus";
-import type { PlayerChapter } from "@/hooks/use-player";
+import type { PlayerChapter } from "@/lib/mock";
 import { TRICKPLAY_INTERVAL_SECONDS, trickplayFrameUrl } from "@/lib/art";
 import { ArtImage } from "@/components/ui/ArtImage";
 import { formatTime } from "@/lib/format";

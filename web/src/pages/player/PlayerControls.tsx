@@ -4,13 +4,15 @@ import { SeekBar } from "@/pages/player/SeekBar";
 import { formatTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { strings } from "@/lib/strings";
+import type { TrickplayManifest } from "@/lib/trickplay";
 
 export interface PlayerControlsProps {
   playing: boolean;
   position: number;
   duration: number;
   buffered: number;
-  previewSeed: string;
+  /** Trickplay manifest for seek-preview thumbnails (null hides them). */
+  trickplay: TrickplayManifest | null;
   volume: number;
   muted: boolean;
   isFullscreen: boolean;
@@ -34,7 +36,7 @@ export const PlayerControls = memo(function PlayerControls({
   position,
   duration,
   buffered,
-  previewSeed,
+  trickplay,
   volume,
   muted,
   isFullscreen,
@@ -52,7 +54,7 @@ export const PlayerControls = memo(function PlayerControls({
 }: PlayerControlsProps) {
   return (
     <div className={cn("flex w-full flex-col gap-3", className)}>
-      <SeekBar duration={duration} position={position} buffered={buffered} previewSeed={previewSeed} onSeek={onSeek} />
+      <SeekBar duration={duration} position={position} buffered={buffered} trickplay={trickplay} onSeek={onSeek} />
 
       <div className="flex h-12 items-center justify-between">
         <div className="flex items-center gap-3">

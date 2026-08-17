@@ -1,76 +1,92 @@
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
-import { SettingsPanel } from "@/pages/player/SettingsPanel";
-import { mockPlayer } from "@/lib/mock";
+import { SettingsPanel, type SubtitleTrackOption } from "@/pages/player/SettingsPanel";
 import { strings } from "@/lib/strings";
+
+const qualities = [
+  { id: "auto", label: strings.player.auto, bitrate: "", description: strings.player.recommended },
+  { id: "0", label: "1080p", bitrate: "5.0 Mbps" },
+  { id: "1", label: "720p", bitrate: "2.8 Mbps" },
+];
+
+const subtitles: SubtitleTrackOption[] = [
+  { id: "sub-1", label: "en", language: "en", forced: false },
+  { id: "sub-2", label: "fr", language: "fr", forced: true },
+];
+
+function renderPanel() {
+  return render(
+    <SettingsPanel
+      open
+      onClose={vi.fn()}
+      initialTab="quality"
+      qualities={qualities}
+      activeQuality="0"
+      onQualityChange={vi.fn()}
+      audioTracks={[]}
+      activeAudio={null}
+      onAudioChange={vi.fn()}
+      subtitleTracks={subtitles}
+      activeSubtitle={null}
+      onSubtitleChange={vi.fn()}
+    />,
+  );
+}
 
 describe("SettingsPanel", () => {
   it("moves focus into the panel on open (useModalFocus)", () => {
-    render(
-      <SettingsPanel
-        open
-        onClose={vi.fn()}
-        initialTab="quality"
-        qualities={mockPlayer.qualities}
-        activeQuality="q-1080"
-        onQualityChange={vi.fn()}
-        audioTracks={mockPlayer.audioTracks}
-        activeAudio="au-1"
-        onAudioChange={vi.fn()}
-        subtitleTracks={mockPlayer.subtitleTracks}
-        activeSubtitle={null}
-        onSubtitleChange={vi.fn()}
-      />,
-    );
+    renderPanel();
 
     expect(document.activeElement).toBe(screen.getByRole("dialog"));
   });
 
   it("renders the quality tab by default with its options", () => {
-    render(
-      <SettingsPanel
-        open
-        onClose={vi.fn()}
-        initialTab="quality"
-        qualities={mockPlayer.qualities}
-        activeQuality="q-1080"
-        onQualityChange={vi.fn()}
-        audioTracks={mockPlayer.audioTracks}
-        activeAudio="au-1"
-        onAudioChange={vi.fn()}
-        subtitleTracks={mockPlayer.subtitleTracks}
-        activeSubtitle={null}
-        onSubtitleChange={vi.fn()}
-      />,
-    );
+    renderPanel();
 
     expect(screen.getByRole("heading", { name: strings.player.settings })).toBeInTheDocument();
-    // Quality is the active tab — its options are visible…
     expect(screen.getByText("1080p")).toBeInTheDocument();
+    expect(screen.getByText("720p")).toBeInTheDocument();
+    expect(screen.getByText(strings.player.transcodeReason)).toBeInTheDocument();
     // …while the other tabs' options are not rendered yet.
     expect(screen.queryByRole("button", { name: strings.player.off })).not.toBeInTheDocument();
   });
 
-  it("switches to the subtitles tab and shows its options", () => {
+  it("shows an honest empty state on the audio tab", () => {
+    renderPanel();
+
+    fireEvent.click(screen.getByRole("tab", { name: strings.player.audio }));
+    expect(screen.getByText(strings.player.noAudioTracks)).toBeInTheDocument();
+  });
+
+  it("switches to the subtitles tab and shows its options with forced badges", () => {
+    renderPanel();
+
+    fireEvent.click(screen.getByRole("tab", { name: strings.player.subtitles }));
+    expect(screen.getByRole("button", { name: strings.player.off })).toBeInTheDocument();
+    expect(screen.getByText("en")).toBeInTheDocument();
+    expect(screen.getByText("fr")).toBeInTheDocument();
+    expect(screen.getByText(strings.player.forced)).toBeInTheDocument();
+    expect(screen.queryByText("1080p")).not.toBeInTheDocument();
+  });
+
+  it("shows the no-subtitles empty state when the track list is empty", () => {
     render(
       <SettingsPanel
         open
         onClose={vi.fn()}
-        initialTab="quality"
-        qualities={mockPlayer.qualities}
-        activeQuality="q-1080"
+        initialTab="subtitles"
+        qualities={qualities}
+        activeQuality="auto"
         onQualityChange={vi.fn()}
-        audioTracks={mockPlayer.audioTracks}
-        activeAudio="au-1"
+        audioTracks={[]}
+        activeAudio={null}
         onAudioChange={vi.fn()}
-        subtitleTracks={mockPlayer.subtitleTracks}
+        subtitleTracks={[]}
         activeSubtitle={null}
         onSubtitleChange={vi.fn()}
       />,
     );
 
-    fireEvent.click(screen.getByRole("tab", { name: strings.player.subtitles }));
-    expect(screen.getByRole("button", { name: strings.player.off })).toBeInTheDocument();
-    expect(screen.queryByText("1080p")).not.toBeInTheDocument();
+    expect(screen.getByText(strings.player.noSubtitles)).toBeInTheDocument();
   });
 });

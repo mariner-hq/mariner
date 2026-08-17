@@ -1,203 +1,279 @@
 import { useCallback } from "react";
 import { useNavigate, useParams } from "@tanstack/react-router";
-import { CastDialog } from "@/pages/player/CastDialog";
-import { ChaptersPanel } from "@/pages/player/ChaptersPanel";
-import { PlayerErrorOverlay } from "@/pages/player/PlayerErrorOverlay";
 import { NextUpCard } from "@/pages/player/NextUpCard";
+import { PlayerErrorOverlay } from "@/pages/player/PlayerErrorOverlay";
 import { PlayerControls } from "@/pages/player/PlayerControls";
 import { PlayerPlayButton } from "@/pages/player/PlayerPlayButton";
 import { PlayerTopBar } from "@/pages/player/PlayerTopBar";
-import { PreviouslyOn } from "@/pages/player/PreviouslyOn";
 import { ResumeDialog } from "@/pages/player/ResumeDialog";
 import { SettingsPanel } from "@/pages/player/SettingsPanel";
-import { SkipIntroPill } from "@/pages/player/SkipIntroPill";
-import { BROWSER_DEVICE_ID, ART_BASE_URL } from "@/lib/constants";
-import { NEXT_UP_COUNTDOWN, usePlayer, type PlayerCastDevice, type PlayerChapter } from "@/hooks/use-player";
-import { ArtImage } from "@/components/ui/ArtImage";
+import { NEXT_UP_COUNTDOWN, usePlayer } from "@/hooks/use-player";
+import { usePlayerShortcuts } from "@/hooks/use-player-shortcuts";
+import { useTechnicalInfo } from "@/hooks/use-items";
 import { cn } from "@/lib/utils";
 import { strings } from "@/lib/strings";
 
 /**
- * Full-bleed player (07). Playback state lives in usePlayer(); the page
- * composes the route-scoped chrome components. Media is dummy (backdrop +
- * simulated clock) — no stream integration yet.
- *
- * Every callback handed to the chrome children is stable (useCallback) so the
- * memoized leaves only re-render when their actual values change — the 1 Hz
- * position tick never re-renders a closed dialog.
+ * Full-bleed player (07). Playback is real: usePlayer() owns the HLS.js
+ * lifecycle, the <video> event wiring, and position persistence; this page
+ * composes the route-scoped chrome around the media element.
  */
 export function PlayerPage() {
   const { id } = useParams({ from: "/auth-guard/player/$id" });
   const navigate = useNavigate();
-  const { ctx, containerRef, nextUpData, state, derived, actions } = usePlayer();
-  // The members of `actions` are referentially stable (useCallback/useState
-  // setters) — destructure them so the wrappers below depend on the stable
-  // functions, not the (fresh each render) actions object.
-  const { setVolume, setMuted, setCastDeviceId, onSeek, closeChapters, startPlayback, setShowRecap, setNextUpVisible } =
-    actions;
+  const {
+    item,
+    season,
+    hlsError,
+    subtitleTracks,
+    trickplay,
+    nextUp,
+    nextUpSeason,
+    playbackState,
+    shouldOfferResume,
+    qualityLevels,
+    activeQuality,
+    videoRef,
+    containerRef,
+    state,
+    derived,
+    actions,
+  } = usePlayer(id);
+
+  const {
+    poke,
+    togglePlay,
+    seek,
+    seekBy,
+    replay,
+    forward,
+    setVolume,
+    changeVolume,
+    toggleMute,
+    toggleFullscreen,
+    togglePip,
+    openSettings,
+    openSubtitles,
+    closeSettings,
+    setSubtitle,
+    setQuality,
+    setNextUpVisible,
+    setAutoplayNext,
+    resumeFromPosition,
+    dismissError,
+  } = actions;
+
+  // Episode labels need the season number, which the item response never
+  // carries — the season query is already cached from the detail page. The
+  // season endpoint returns `{ season, show }`, so the number sits one level
+  // down.
+  const episodeLabel =
+    item?.season_id != null && item.episode_number != null && season
+      ? strings.detail.episodeNumber(season.season.season_number, item.episode_number)
+      : "";
+  const nextUpEpisodeLabel =
+    nextUp?.season_id != null && nextUp.episode_number != null && nextUpSeason
+      ? strings.detail.episodeNumber(nextUpSeason.season.season_number, nextUp.episode_number)
+      : "";
+
+  // Runtime comes from the probe, not the metadata value (the app-wide rule).
+  const { data: nextUpTechnical } = useTechnicalInfo(nextUp?.id ?? "");
+  const nextUpDurationMinutes =
+    nextUpTechnical?.summary?.duration_seconds != null
+      ? Math.round(nextUpTechnical.summary.duration_seconds / 60)
+      : undefined;
 
   const onBack = useCallback(() => void navigate({ to: "/item/$id", params: { id } }), [navigate, id]);
   const onClose = useCallback(() => void navigate({ to: "/" }), [navigate]);
 
-  const handleVolumeChange = useCallback(
-    (value: number) => {
-      setVolume(value);
-      setMuted(false);
+  const handlePlayNext = useCallback(() => {
+    if (nextUp?.id) void navigate({ to: "/player/$id", params: { id: nextUp.id } });
+  }, [navigate, nextUp]);
+  const handleCloseNextUp = useCallback(() => setNextUpVisible(false), [setNextUpVisible]);
+
+  /* Design 07 P7.2: the resume dialog appears on play when a saved position
+     exists; dismissing it without choosing starts from the beginning. */
+  const handleResumeOpenChange = useCallback(
+    (open: boolean) => {
+      if (!open) resumeFromPosition(0);
     },
-    [setVolume, setMuted],
+    [resumeFromPosition],
   );
-  const handleToggleMute = useCallback(() => setMuted((value) => !value), [setMuted]);
-  // PiP needs a real <video> element — the control stays visible but disabled
-  // until the streaming swap wires it.
-  const handleCastSelect = useCallback(
-    (device: PlayerCastDevice) => setCastDeviceId(device.id),
-    [setCastDeviceId],
-  );
-  const handleSelectBrowser = useCallback(() => setCastDeviceId(BROWSER_DEVICE_ID), [setCastDeviceId]);
-  const handleChapterSelect = useCallback(
-    (chapter: PlayerChapter) => {
-      onSeek(chapter.time);
-      closeChapters();
+  const handleResume = useCallback(() => {
+    if (playbackState) resumeFromPosition(playbackState.position_seconds);
+  }, [playbackState, resumeFromPosition]);
+  const handleRestart = useCallback(() => resumeFromPosition(0), [resumeFromPosition]);
+
+  /* Keyboard shortcuts (design 07 P7.1) + Escape fallback. */
+  usePlayerShortcuts({
+    togglePlay,
+    seekBy,
+    changeVolume,
+    toggleMute,
+    toggleFullscreen,
+    togglePip,
+    closeOverlays: () => {
+      if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
     },
-    [onSeek, closeChapters],
-  );
-  const handleResume = useCallback(() => startPlayback(ctx.resumeAt), [startPlayback, ctx.resumeAt]);
-  const handleRestart = useCallback(() => startPlayback(0), [startPlayback]);
-  const handleSkipIntro = useCallback(() => onSeek(ctx.introEndSeconds), [onSeek, ctx.introEndSeconds]);
-  const handlePlayFromStart = useCallback(() => startPlayback(0), [startPlayback]);
-  const handleRecapSkip = useCallback(() => setShowRecap(false), [setShowRecap]);
-  const handleNextUpClose = useCallback(() => setNextUpVisible(false), [setNextUpVisible]);
+  });
+
+  const overlay = (() => {
+    if (state.offline) return <PlayerErrorOverlay variant="offline" />;
+    if (hlsError) {
+      return (
+        <PlayerErrorOverlay variant="failure" message={strings.player.hlsSessionFailed}>
+          <RetryButton onRetry={dismissError} />
+        </PlayerErrorOverlay>
+      );
+    }
+    if (state.videoError) {
+      return (
+        <PlayerErrorOverlay variant="failure" message={state.videoError}>
+          <RetryButton onRetry={dismissError} />
+        </PlayerErrorOverlay>
+      );
+    }
+    if (state.loading || state.buffering) {
+      return (
+        <PlayerErrorOverlay
+          variant="buffering"
+          message={state.preparingStream ? strings.player.startingStream : undefined}
+        />
+      );
+    }
+    return null;
+  })();
+
+  const subtitleOptions = subtitleTracks.map((track) => ({
+    id: track.id,
+    label: track.language ? track.language : strings.player.default,
+    language: track.language ?? "",
+    forced: track.forced,
+  }));
 
   return (
     <div
       ref={containerRef}
       className="group relative h-screen w-screen overflow-hidden bg-black text-on-surface"
-      onMouseMove={actions.poke}
-      onMouseDown={actions.poke}
-      onKeyDown={actions.poke}
+      onMouseMove={poke}
+      onMouseDown={poke}
+      onKeyDown={poke}
     >
-      {/* Video layer (simulated with artwork + scrim) */}
-      <ArtImage
-        src={`${ART_BASE_URL}/${ctx.backdropSeed}-player/1920/1080`}
-        alt=""
-        loading="eager"
-        className="absolute inset-0 h-full w-full object-cover opacity-80"
+      {/* Video layer — clicks toggle playback, double-click fullscreens
+          (design 07 P7.1). */}
+      <video
+        ref={videoRef}
+        className="absolute inset-0 h-full w-full object-contain"
+        playsInline
+        onClick={togglePlay}
+        onDoubleClick={toggleFullscreen}
       />
-      <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-primary-container/80 via-transparent to-primary-container/90" />
 
-      {state.offline ? (
-        <PlayerErrorOverlay variant="offline" />
-      ) : (
-        state.buffering && <PlayerErrorOverlay variant="buffering" />
-      )}
+      {/* Scrim for chrome readability */}
+      <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-black/60 via-transparent to-black/70" />
+
+      {overlay}
 
       {/* Top bar */}
       <PlayerTopBar
-        title={ctx.title}
-        episodeLabel={ctx.episodeLabel}
-        castDeviceName={derived.castDevice?.name ?? strings.player.thisBrowser}
+        title={item?.title ?? ""}
+        episodeLabel={episodeLabel}
         chromeVisible={derived.showChrome}
         onBack={onBack}
         onClose={onClose}
-        onOpenCast={actions.openCast}
-        onOpenChapters={actions.openChapters}
       />
 
       {/* Central play/pause */}
       <PlayerPlayButton
-        visible={!state.playing && !state.nextUpVisible && !state.showRecap}
+        visible={!state.playing && !state.nextUpVisible && !state.videoError && !state.loading && !state.buffering && !state.resumeOpen}
         chromeVisible={derived.showChrome}
-        onPlay={actions.togglePlay}
+        onPlay={togglePlay}
       />
-
-      {/* Skip intro pill */}
-      <SkipIntroPill visible={state.showSkipIntro && derived.showChrome} onSkip={handleSkipIntro} />
 
       {/* Bottom controls — inert when hidden, mirroring the top bar, so the
           invisible seek bar and transport buttons leave the tab order. */}
       <div
         inert={!derived.showChrome}
-        className={cn("absolute bottom-0 left-0 z-20 w-full p-gutter-desktop transition-opacity duration-300", derived.showChrome ? "opacity-100" : "pointer-events-none opacity-0")}
+        className={cn(
+          "absolute bottom-0 left-0 z-20 w-full p-gutter-desktop transition-opacity duration-300",
+          derived.showChrome ? "opacity-100" : "pointer-events-none opacity-0",
+        )}
       >
         <PlayerControls
           playing={state.playing}
           position={state.position}
-          duration={ctx.duration}
+          duration={state.duration}
           buffered={state.buffered}
-          previewSeed={ctx.backdropSeed}
+          trickplay={trickplay}
           volume={state.volume}
           muted={state.muted}
           isFullscreen={state.isFullscreen}
-          onTogglePlay={actions.togglePlay}
-          onSeek={actions.onSeek}
-          onVolumeChange={handleVolumeChange}
-          onToggleMute={handleToggleMute}
-          onOpenSettings={actions.openSettings}
-          onOpenSubtitles={actions.openSubtitles}
-          onToggleFullscreen={actions.toggleFullscreen}
-          onReplay={actions.onReplay}
-          onForward={actions.onForward}
+          onTogglePlay={togglePlay}
+          onSeek={seek}
+          onVolumeChange={setVolume}
+          onToggleMute={toggleMute}
+          onOpenSettings={openSettings}
+          onOpenSubtitles={openSubtitles}
+          onTogglePip={togglePip}
+          onToggleFullscreen={toggleFullscreen}
+          onReplay={replay}
+          onForward={forward}
         />
       </div>
 
       {/* Overlays */}
-      <ResumeDialog
-        open={state.resumeOpen}
-        onOpenChange={actions.setResumeOpen}
-        resumeAt={ctx.resumeAt}
-        onResume={handleResume}
-        onRestart={handleRestart}
-      />
-      {state.showRecap && (
-        <PreviouslyOn
-          title={strings.player.episodeTitle(ctx.title, ctx.episodeLabel)}
-          bullets={ctx.recapBullets}
-          onPlay={handlePlayFromStart}
-          onSkip={handleRecapSkip}
+      {shouldOfferResume && playbackState && (
+        <ResumeDialog
+          open={state.resumeOpen}
+          onOpenChange={handleResumeOpenChange}
+          resumeAt={playbackState.position_seconds}
+          onResume={handleResume}
+          onRestart={handleRestart}
         />
       )}
-      {state.nextUpVisible && (
+      {state.nextUpVisible && nextUp && (
         <NextUpCard
-          {...nextUpData}
-          backdropUrl={`${ART_BASE_URL}/${nextUpData.backdropSeed}-next/640/360`}
+          title={nextUp.title ?? ""}
+          episodeLabel={nextUpEpisodeLabel}
+          episodeName=""
+          durationMinutes={nextUpDurationMinutes}
+          backdropUrl={nextUp.poster_url ?? null}
           autoplay={state.autoplayNext}
           countdownSeconds={NEXT_UP_COUNTDOWN}
-          onAutoplayChange={actions.setAutoplayNext}
-          onPlay={handlePlayFromStart}
-          onClose={handleNextUpClose}
-          onCountdownEnd={handlePlayFromStart}
+          onAutoplayChange={setAutoplayNext}
+          onPlay={handlePlayNext}
+          onClose={handleCloseNextUp}
+          onBackToBrowse={onClose}
+          onCountdownEnd={handlePlayNext}
         />
       )}
-      <CastDialog
-        open={state.castOpen}
-        onOpenChange={actions.setCastOpen}
-        devices={ctx.devices}
-        activeDeviceId={state.castDeviceId}
-        onSelect={handleCastSelect}
-        onSelectBrowser={handleSelectBrowser}
-      />
       <SettingsPanel
         open={state.settingsOpen}
-        onClose={actions.closeSettings}
+        onClose={closeSettings}
         initialTab={state.settingsTab}
-        qualities={ctx.qualities}
-        activeQuality={state.quality}
-        onQualityChange={actions.setQuality}
-        audioTracks={ctx.audioTracks}
-        activeAudio={state.audio}
-        onAudioChange={actions.setAudio}
-        subtitleTracks={ctx.subtitleTracks}
+        qualities={qualityLevels}
+        activeQuality={activeQuality}
+        onQualityChange={setQuality}
+        audioTracks={[]}
+        activeAudio={null}
+        onAudioChange={() => {}}
+        subtitleTracks={subtitleOptions}
         activeSubtitle={state.subtitle}
-        onSubtitleChange={actions.setSubtitle}
-      />
-      <ChaptersPanel
-        open={state.chaptersOpen}
-        onClose={actions.closeChapters}
-        chapters={ctx.chapters}
-        previewSeed={ctx.backdropSeed}
-        activeChapterId={derived.activeChapter.id}
-        onSelect={handleChapterSelect}
+        onSubtitleChange={setSubtitle}
       />
     </div>
+  );
+}
+
+/** Small shared retry affordance for the failure overlays. */
+function RetryButton({ onRetry }: { onRetry: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onRetry}
+      className="pointer-events-auto mt-4 rounded-lg bg-accent-sea-glass px-4 py-2 text-sm font-medium text-on-accent transition-colors hover:opacity-90"
+    >
+      {strings.player.retry}
+    </button>
   );
 }
