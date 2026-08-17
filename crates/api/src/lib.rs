@@ -181,6 +181,7 @@ use utoipa_scalar::{Scalar, Servable};
         routes::downloads::delete_admin_download,
         routes::items::delete_item,
         routes::sessions::list_sessions,
+        routes::sessions::revoke_all_sessions,
         routes::sessions::revoke_session,
         routes::system::get_system_info,
         routes::system::get_system_storage,

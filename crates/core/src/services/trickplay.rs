@@ -217,6 +217,41 @@ impl TrickplayService {
         self
     }
 
+    /// The effective frame interval at this moment — hot DB override wins.
+    /// Used for frame-count, manifest, and ffmpeg geometry so the sprite and
+    /// its manifest always agree on the same values.
+    pub fn effective_interval_seconds(&self) -> u32 {
+        self.effective_u32("trickplay.interval_seconds", self.interval_seconds)
+    }
+
+    /// The effective thumbnail width at this moment — hot DB override wins.
+    pub fn effective_thumb_width(&self) -> u32 {
+        self.effective_u32("trickplay.thumb_width", self.thumb_width)
+    }
+
+    /// The effective thumbnail height at this moment — hot DB override wins.
+    pub fn effective_thumb_height(&self) -> u32 {
+        self.effective_u32("trickplay.thumb_height", self.thumb_height)
+    }
+
+    /// The effective sprite tile-column count at this moment — hot override wins.
+    pub fn effective_tile_columns(&self) -> u32 {
+        self.effective_u32("trickplay.tile_columns", self.tile_columns)
+    }
+
+    /// Read one hot u32 override from the config store, falling back to the
+    /// construction-time value when the store is absent or the key unknown.
+    fn effective_u32(&self, key: &str, fallback: u32) -> u32 {
+        if let Some(store) = &self.config_store {
+            if let Some(def) = crate::config::find_setting_def(key) {
+                if let Some(v) = store.get(def).as_u64() {
+                    return v as u32;
+                }
+            }
+        }
+        fallback
+    }
+
     /// Access the database pool (for content-restriction checks in handlers).
     pub fn pool(&self) -> &SqlitePool {
         &self.pool
@@ -272,9 +307,15 @@ impl TrickplayService {
             return Err(TrickplayServiceError::NoDuration(item_id.to_string()));
         }
 
-        // Compute frame count and tile rows.
-        let frame_count = (duration / self.interval_seconds as f64).ceil() as u32;
-        let tile_rows = trickplay_mod::tile_rows(frame_count, self.tile_columns);
+        // Compute frame count and tile rows. Geometry is hot — read the
+        // effective values so a settings change applies to the next generation
+        // job (the runner reads the same values for the ffmpeg filter graph).
+        let interval_seconds = self.effective_interval_seconds();
+        let thumb_width = self.effective_thumb_width();
+        let thumb_height = self.effective_thumb_height();
+        let tile_columns = self.effective_tile_columns();
+        let frame_count = (duration / interval_seconds as f64).ceil() as u32;
+        let tile_rows = trickplay_mod::tile_rows(frame_count, tile_columns);
 
         // Build the sprite output path.
         let item_dir = self.cache_dir.join(item_id.to_string());
@@ -291,10 +332,10 @@ impl TrickplayService {
         // Build the manifest.
         let frames: Vec<TrickplayFrame> = trickplay_mod::build_manifest(
             frame_count,
-            self.interval_seconds,
-            self.thumb_width,
-            self.thumb_height,
-            self.tile_columns,
+            interval_seconds,
+            thumb_width,
+            thumb_height,
+            tile_columns,
         );
         let manifest_json = trickplay_mod::manifest_to_json(&frames)?;
 
@@ -317,10 +358,10 @@ impl TrickplayService {
         // Store the result.
         let result = TrickplaySpriteResult {
             frame_count: frame_count as i64,
-            interval_seconds: self.interval_seconds as i64,
-            thumb_width: self.thumb_width as i64,
-            thumb_height: self.thumb_height as i64,
-            tile_columns: self.tile_columns as i64,
+            interval_seconds: interval_seconds as i64,
+            thumb_width: thumb_width as i64,
+            thumb_height: thumb_height as i64,
+            tile_columns: tile_columns as i64,
             tile_rows: tile_rows as i64,
             sprite_path: relative_sprite_path,
             manifest_json,

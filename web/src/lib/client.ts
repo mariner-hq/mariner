@@ -358,6 +358,8 @@ export const client = {
     list: {
       get: () =>
         api.GET("/api/v1/sessions", {}),
+      delete: () =>
+        api.DELETE("/api/v1/sessions", {}),
     },
   },
   settings: {

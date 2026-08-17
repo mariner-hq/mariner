@@ -242,6 +242,49 @@ impl FfmpegTrickplayRunner {
         self.jpeg_quality
     }
 
+    /// The effective frame interval at this moment — hot DB override wins.
+    pub fn effective_interval_seconds(&self) -> u32 {
+        self.effective_u32("trickplay.interval_seconds", self.interval_seconds)
+    }
+
+    /// The effective thumbnail width at this moment — hot DB override wins.
+    pub fn effective_thumb_width(&self) -> u32 {
+        self.effective_u32("trickplay.thumb_width", self.thumb_width)
+    }
+
+    /// The effective thumbnail height at this moment — hot DB override wins.
+    pub fn effective_thumb_height(&self) -> u32 {
+        self.effective_u32("trickplay.thumb_height", self.thumb_height)
+    }
+
+    /// The effective sprite tile-column count at this moment — hot override wins.
+    pub fn effective_tile_columns(&self) -> u32 {
+        self.effective_u32("trickplay.tile_columns", self.tile_columns)
+    }
+
+    /// The effective ffmpeg decode-thread count at this moment (0 = auto).
+    pub fn effective_ffmpeg_threads(&self) -> u32 {
+        self.effective_u32("trickplay.ffmpeg_threads", self.ffmpeg_threads)
+    }
+
+    /// The effective ffmpeg filter-thread count at this moment (0 = auto).
+    pub fn effective_filter_threads(&self) -> u32 {
+        self.effective_u32("trickplay.filter_threads", self.filter_threads)
+    }
+
+    /// Read one hot u32 override from the config store, falling back to the
+    /// construction-time value when the store is absent or the key unknown.
+    fn effective_u32(&self, key: &str, fallback: u32) -> u32 {
+        if let Some(store) = &self.config_store {
+            if let Some(def) = crate::config::find_setting_def(key) {
+                if let Some(v) = store.get(def).as_u64() {
+                    return v as u32;
+                }
+            }
+        }
+        fallback
+    }
+
     /// Create a runner using a specific executable (for tests with stubs).
     #[allow(clippy::too_many_arguments)]
     pub fn with_executable(
@@ -332,14 +375,16 @@ async fn generate_sprite_with_ffmpeg(
     output_path: &Path,
     tile_rows: u32,
 ) -> Result<(), TrickplayError> {
-    // Build the filter graph: fps + scale + tile.
+    // Build the filter graph: fps + scale + tile. Geometry is hot — read the
+    // effective values so a settings change applies to the next generation job
+    // (the service computes frame-count/manifest from the same values).
+    let interval = runner.effective_interval_seconds();
+    let width = runner.effective_thumb_width();
+    let height = runner.effective_thumb_height();
+    let columns = runner.effective_tile_columns();
     let vf = format!(
         "fps=1/{},scale={}:{},tile={}x{}",
-        runner.interval_seconds,
-        runner.thumb_width,
-        runner.thumb_height,
-        runner.tile_columns,
-        tile_rows
+        interval, width, height, columns, tile_rows
     );
 
     let mut cmd = tokio::process::Command::new(&runner.ffmpeg);
@@ -363,12 +408,13 @@ async fn generate_sprite_with_ffmpeg(
         .arg("-vsync")
         .arg("vfr");
 
-    if runner.ffmpeg_threads > 0 {
-        cmd.arg("-threads").arg(runner.ffmpeg_threads.to_string());
+    if runner.effective_ffmpeg_threads() > 0 {
+        cmd.arg("-threads")
+            .arg(runner.effective_ffmpeg_threads().to_string());
     }
-    if runner.filter_threads > 0 {
+    if runner.effective_filter_threads() > 0 {
         cmd.arg("-filter_threads")
-            .arg(runner.filter_threads.to_string());
+            .arg(runner.effective_filter_threads().to_string());
     }
 
     cmd.arg(output_path.as_os_str());

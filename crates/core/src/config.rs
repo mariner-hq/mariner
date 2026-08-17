@@ -849,14 +849,17 @@ pub enum SettingKind {
     LogFormat,
 }
 
-/// Which settings-tab an editable setting belongs to.
+/// Which settings-card an editable setting belongs to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingSection {
     General,
+    SignIn,
     Session,
     Logging,
     Downloads,
     Playback,
+    Streaming,
+    Enrichment,
     Events,
 }
 
@@ -879,8 +882,8 @@ pub struct SettingDef {
 
 /// Every setting the admin panel can read/write/reset.
 ///
-/// Order matters — the UI renders tabs in `SettingSection` order and entries
-/// in this order within each section.
+/// Order matters — the UI renders cards in this order (grouped by
+/// `SettingSection`) and entries in this order within each section.
 pub static EDITABLE_SETTINGS: &[SettingDef] = &[
     SettingDef {
         key: "server.name",
@@ -964,7 +967,91 @@ pub static EDITABLE_SETTINGS: &[SettingDef] = &[
         kind: SettingKind::Bool,
         env_var: Some("MARINER_ENRICHMENT__PROBE_ENABLED"),
         hot: false, // probe pool spawned conditionally
+        section: SettingSection::Enrichment,
+    },
+    SettingDef {
+        key: "enrichment.max_concurrent",
+        kind: SettingKind::Usize,
+        env_var: Some("MARINER_ENRICHMENT__MAX_CONCURRENT"),
+        hot: false, // enrichment worker pool sized at startup
+        section: SettingSection::Enrichment,
+    },
+    SettingDef {
+        key: "enrichment.per_item_timeout_seconds",
+        kind: SettingKind::U64,
+        env_var: Some("MARINER_ENRICHMENT__PER_ITEM_TIMEOUT_SECONDS"),
+        hot: false, // enrichment loop built at startup
+        section: SettingSection::Enrichment,
+    },
+    SettingDef {
+        key: "enrichment.probe_max_concurrent",
+        kind: SettingKind::Usize,
+        env_var: Some("MARINER_ENRICHMENT__PROBE_MAX_CONCURRENT"),
+        hot: false, // probe pool spawned conditionally
+        section: SettingSection::Enrichment,
+    },
+    SettingDef {
+        key: "enrichment.probe_timeout_seconds",
+        kind: SettingKind::U64,
+        env_var: Some("MARINER_ENRICHMENT__PROBE_TIMEOUT_SECONDS"),
+        hot: false, // probe runner built at startup
+        section: SettingSection::Enrichment,
+    },
+    SettingDef {
+        key: "trickplay.interval_seconds",
+        kind: SettingKind::U32,
+        env_var: Some("MARINER_TRICKPLAY__INTERVAL_SECONDS"),
+        hot: true, // read per generation job
         section: SettingSection::Playback,
+    },
+    SettingDef {
+        key: "trickplay.thumb_width",
+        kind: SettingKind::U32,
+        env_var: Some("MARINER_TRICKPLAY__THUMB_WIDTH"),
+        hot: true, // read per generation job
+        section: SettingSection::Playback,
+    },
+    SettingDef {
+        key: "trickplay.thumb_height",
+        kind: SettingKind::U32,
+        env_var: Some("MARINER_TRICKPLAY__THUMB_HEIGHT"),
+        hot: true, // read per generation job
+        section: SettingSection::Playback,
+    },
+    SettingDef {
+        key: "trickplay.tile_columns",
+        kind: SettingKind::U32,
+        env_var: Some("MARINER_TRICKPLAY__TILE_COLUMNS"),
+        hot: true, // read per generation job
+        section: SettingSection::Playback,
+    },
+    SettingDef {
+        key: "trickplay.ffmpeg_threads",
+        kind: SettingKind::U32,
+        env_var: Some("MARINER_TRICKPLAY__FFMPEG_THREADS"),
+        hot: true, // read per generation job
+        section: SettingSection::Playback,
+    },
+    SettingDef {
+        key: "trickplay.filter_threads",
+        kind: SettingKind::U32,
+        env_var: Some("MARINER_TRICKPLAY__FILTER_THREADS"),
+        hot: true, // read per generation job
+        section: SettingSection::Playback,
+    },
+    SettingDef {
+        key: "hls.segment_ttl_seconds",
+        kind: SettingKind::U64,
+        env_var: Some("MARINER_HLS__SEGMENT_TTL_SECONDS"),
+        hot: false, // HLS service built at startup
+        section: SettingSection::Streaming,
+    },
+    SettingDef {
+        key: "oidc.auto_provision",
+        kind: SettingKind::Bool,
+        env_var: Some("MARINER_OIDC__AUTO_PROVISION"),
+        hot: false, // OIDC service built at startup
+        section: SettingSection::SignIn,
     },
 ];
 
@@ -1005,6 +1092,17 @@ pub fn validate_setting(def: &SettingDef, value: &serde_json::Value) -> Result<(
                 "downloads.ttl_seconds" => (0, u64::MAX),
                 "trickplay.jpeg_quality" => (2, 31),
                 "trickplay.max_concurrent" => (1, 16),
+                "trickplay.interval_seconds" => (1, 3600),
+                "trickplay.thumb_width" => (80, 1920),
+                "trickplay.thumb_height" => (45, 1080),
+                "trickplay.tile_columns" => (1, 20),
+                "trickplay.ffmpeg_threads" => (0, 64),
+                "trickplay.filter_threads" => (0, 64),
+                "hls.segment_ttl_seconds" => (60, u64::MAX),
+                "enrichment.max_concurrent" => (1, 64),
+                "enrichment.per_item_timeout_seconds" => (5, 3600),
+                "enrichment.probe_max_concurrent" => (1, 64),
+                "enrichment.probe_timeout_seconds" => (1, 3600),
                 _ => (0, u64::MAX),
             };
             if n < min || n > max {
@@ -1269,8 +1367,26 @@ impl Config {
             "trickplay.enabled" => serde_json::json!(self.trickplay.enabled),
             "trickplay.jpeg_quality" => serde_json::json!(self.trickplay.jpeg_quality),
             "trickplay.max_concurrent" => serde_json::json!(self.trickplay.max_concurrent),
+            "trickplay.interval_seconds" => serde_json::json!(self.trickplay.interval_seconds),
+            "trickplay.thumb_width" => serde_json::json!(self.trickplay.thumb_width),
+            "trickplay.thumb_height" => serde_json::json!(self.trickplay.thumb_height),
+            "trickplay.tile_columns" => serde_json::json!(self.trickplay.tile_columns),
+            "trickplay.ffmpeg_threads" => serde_json::json!(self.trickplay.ffmpeg_threads),
+            "trickplay.filter_threads" => serde_json::json!(self.trickplay.filter_threads),
             "enrichment.metadata_language" => serde_json::json!(self.enrichment.metadata_language),
             "enrichment.probe_enabled" => serde_json::json!(self.enrichment.probe_enabled),
+            "enrichment.max_concurrent" => serde_json::json!(self.enrichment.max_concurrent),
+            "enrichment.per_item_timeout_seconds" => {
+                serde_json::json!(self.enrichment.per_item_timeout_seconds)
+            }
+            "enrichment.probe_max_concurrent" => {
+                serde_json::json!(self.enrichment.probe_max_concurrent)
+            }
+            "enrichment.probe_timeout_seconds" => {
+                serde_json::json!(self.enrichment.probe_timeout_seconds)
+            }
+            "hls.segment_ttl_seconds" => serde_json::json!(self.hls.segment_ttl_seconds),
+            "oidc.auto_provision" => serde_json::json!(self.oidc.auto_provision),
             other => {
                 debug_assert!(false, "get_setting called with unknown key: {other}");
                 serde_json::Value::Null
@@ -1319,11 +1435,47 @@ impl Config {
             "trickplay.max_concurrent" => {
                 self.trickplay.max_concurrent = value.as_u64().unwrap_or(2) as usize;
             }
+            "trickplay.interval_seconds" => {
+                self.trickplay.interval_seconds = value.as_u64().unwrap_or(10) as u32;
+            }
+            "trickplay.thumb_width" => {
+                self.trickplay.thumb_width = value.as_u64().unwrap_or(320) as u32;
+            }
+            "trickplay.thumb_height" => {
+                self.trickplay.thumb_height = value.as_u64().unwrap_or(180) as u32;
+            }
+            "trickplay.tile_columns" => {
+                self.trickplay.tile_columns = value.as_u64().unwrap_or(10) as u32;
+            }
+            "trickplay.ffmpeg_threads" => {
+                self.trickplay.ffmpeg_threads = value.as_u64().unwrap_or(0) as u32;
+            }
+            "trickplay.filter_threads" => {
+                self.trickplay.filter_threads = value.as_u64().unwrap_or(0) as u32;
+            }
             "enrichment.metadata_language" => {
                 self.enrichment.metadata_language = value.as_str().unwrap_or("").to_owned();
             }
             "enrichment.probe_enabled" => {
                 self.enrichment.probe_enabled = value.as_bool().unwrap_or(true);
+            }
+            "enrichment.max_concurrent" => {
+                self.enrichment.max_concurrent = value.as_u64().unwrap_or(1) as usize;
+            }
+            "enrichment.per_item_timeout_seconds" => {
+                self.enrichment.per_item_timeout_seconds = value.as_u64().unwrap_or(120);
+            }
+            "enrichment.probe_max_concurrent" => {
+                self.enrichment.probe_max_concurrent = value.as_u64().unwrap_or(8) as usize;
+            }
+            "enrichment.probe_timeout_seconds" => {
+                self.enrichment.probe_timeout_seconds = value.as_u64().unwrap_or(30);
+            }
+            "hls.segment_ttl_seconds" => {
+                self.hls.segment_ttl_seconds = value.as_u64().unwrap_or(3600);
+            }
+            "oidc.auto_provision" => {
+                self.oidc.auto_provision = value.as_bool().unwrap_or(true);
             }
             other => {
                 debug_assert!(false, "set_setting called with unknown key: {other}");
@@ -2700,8 +2852,20 @@ field_enrichers = [{ name = "wikipedia" }]
                 ("trickplay.enabled", serde_json::json!(false)),
                 ("trickplay.jpeg_quality", serde_json::json!(10)),
                 ("trickplay.max_concurrent", serde_json::json!(4)),
+                ("trickplay.interval_seconds", serde_json::json!(20)),
+                ("trickplay.thumb_width", serde_json::json!(640)),
+                ("trickplay.thumb_height", serde_json::json!(360)),
+                ("trickplay.tile_columns", serde_json::json!(12)),
+                ("trickplay.ffmpeg_threads", serde_json::json!(4)),
+                ("trickplay.filter_threads", serde_json::json!(2)),
+                ("hls.segment_ttl_seconds", serde_json::json!(7200)),
+                ("oidc.auto_provision", serde_json::json!(false)),
                 ("enrichment.metadata_language", serde_json::json!("de-DE")),
                 ("enrichment.probe_enabled", serde_json::json!(false)),
+                ("enrichment.max_concurrent", serde_json::json!(4)),
+                ("enrichment.per_item_timeout_seconds", serde_json::json!(60)),
+                ("enrichment.probe_max_concurrent", serde_json::json!(16)),
+                ("enrichment.probe_timeout_seconds", serde_json::json!(10)),
             ];
             for (key, value) in samples {
                 let def = find_setting_def(key).expect("registry contains key");
@@ -2727,6 +2891,16 @@ field_enrichers = [{ name = "wikipedia" }]
             ("downloads.ttl_seconds", serde_json::json!(30)),
             ("trickplay.jpeg_quality", serde_json::json!(40)),
             ("trickplay.max_concurrent", serde_json::json!(0)),
+            ("trickplay.interval_seconds", serde_json::json!(0)),
+            ("trickplay.thumb_width", serde_json::json!(16)),
+            ("trickplay.thumb_height", serde_json::json!(8)),
+            ("trickplay.tile_columns", serde_json::json!(0)),
+            ("hls.segment_ttl_seconds", serde_json::json!(10)),
+            ("enrichment.max_concurrent", serde_json::json!(0)),
+            ("enrichment.per_item_timeout_seconds", serde_json::json!(2)),
+            ("enrichment.probe_max_concurrent", serde_json::json!(0)),
+            ("enrichment.probe_timeout_seconds", serde_json::json!(0)),
+            ("oidc.auto_provision", serde_json::json!("yes")),
             ("log_level", serde_json::json!("loud")),
             ("logging.format", serde_json::json!("yaml")),
             ("trickplay.enabled", serde_json::json!("yes")),

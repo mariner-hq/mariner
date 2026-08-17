@@ -18,7 +18,10 @@ use mariner_core::services::AuthService;
 /// Routes for `/api/v1/sessions`.
 pub fn router() -> Router<crate::AppState> {
     Router::new()
-        .route("/api/v1/sessions", get(list_sessions))
+        .route(
+            "/api/v1/sessions",
+            get(list_sessions).delete(revoke_all_sessions),
+        )
         .route("/api/v1/sessions/:id", delete(revoke_session))
 }
 
@@ -50,6 +53,34 @@ async fn list_sessions(
             .map(|s| SessionResponse::from_session(s, &current_token))
             .collect(),
     ))
+}
+
+/// Revoke every session except the caller's own — the settings page's
+/// "end all other sessions" action. Admin only.
+#[utoipa::path(
+    delete,
+    path = "/api/v1/sessions",
+    tag = "sessions",
+    responses(
+        (status = 204, description = "All other sessions revoked"),
+        (status = 401, description = "Authentication required"),
+        (status = 403, description = "Admin only"),
+    )
+)]
+async fn revoke_all_sessions(
+    State(service): State<AuthService>,
+    State(bus): State<EventBus>,
+    auth: AuthUser,
+) -> Result<StatusCode, ApiError> {
+    require_admin(&auth)?;
+    let revoked = service
+        .revoke_all_sessions_except(&auth.session_token)
+        .await?;
+    tracing::info!(revoked, "revoked every other session");
+    // Payload-minimal on purpose — the public SSE stream must not leak who
+    // was revoked (admin-event visibility rule).
+    bus.publish(&mariner_core::events::SessionRevoked {}).await;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// Revoke a session by its opaque id — the next request using its token is
@@ -189,6 +220,90 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn revoke_all_sessions_keeps_the_callers_own_session() {
+        let (state, token, db) = authenticated_test_state().await;
+        let standard = seed_user(&db.handle, "standard", false).await;
+        let standard_token = state
+            .auth_service
+            .create_session(standard.id)
+            .await
+            .unwrap();
+        let app = router().with_state(state);
+
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("DELETE")
+                    .uri("/api/v1/sessions")
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::NO_CONTENT);
+
+        // The standard user's session is dead…
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/sessions")
+                    .header("cookie", format!("mariner_session={standard_token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+
+        // …while the caller's own session survives the mass sign-out.
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/sessions")
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        assert_eq!(
+            body.as_array().unwrap().len(),
+            1,
+            "only the caller's session remains"
+        );
+    }
+
+    #[tokio::test]
+    async fn revoke_all_sessions_requires_admin() {
+        let (state, _token, db) = authenticated_test_state().await;
+        let standard = seed_user(&db.handle, "standard", false).await;
+        let standard_token = state
+            .auth_service
+            .create_session(standard.id)
+            .await
+            .unwrap();
+        let app = router().with_state(state);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("DELETE")
+                    .uri("/api/v1/sessions")
+                    .header("cookie", format!("mariner_session={standard_token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::FORBIDDEN);
     }
 
     #[tokio::test]

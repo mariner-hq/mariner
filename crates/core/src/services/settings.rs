@@ -176,6 +176,14 @@ impl SettingsService {
                 value: serde_json::json!(config.database.backups_dir.to_string_lossy()),
             },
             ReadOnlySettingInfo {
+                key: "database.events_path",
+                value: serde_json::json!(config.database.events_path.to_string_lossy()),
+            },
+            ReadOnlySettingInfo {
+                key: "logging.file",
+                value: serde_json::json!(config.logging.file),
+            },
+            ReadOnlySettingInfo {
                 key: "downloads.cache_dir",
                 value: serde_json::json!(config.downloads.cache_dir.to_string_lossy()),
             },
@@ -194,6 +202,10 @@ impl SettingsService {
             ReadOnlySettingInfo {
                 key: "oidc.enabled",
                 value: serde_json::json!(config.oidc.issuer_url.is_some()),
+            },
+            ReadOnlySettingInfo {
+                key: "oidc.issuer_url",
+                value: serde_json::json!(config.oidc.issuer_url),
             },
             ReadOnlySettingInfo {
                 key: "providers.configured",

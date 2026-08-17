@@ -219,6 +219,24 @@ pub async fn delete_expired(write_actor: &WriteActorHandle) -> Result<u64, Model
         .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
+/// Revoke every session except the one bearing `keep_token` (the caller's
+/// own device survives a mass sign-out). Returns the number of rows removed.
+pub async fn delete_all_except(
+    write_actor: &WriteActorHandle,
+    keep_token: &str,
+) -> Result<u64, ModelError> {
+    let (tx, rx) = oneshot::channel();
+    write_actor
+        .send_high(WriteCommand::DeleteAllSessionsExcept {
+            keep_token: keep_token.to_owned(),
+            reply: tx,
+        })
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    rx.await
+        .map_err(|_| ModelError::DatabaseError("write actor stopped".to_string()))?
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
 /// Delete all sessions for a given user (e.g. on password change or account
 /// deletion). Returns the number of rows removed.
 pub async fn delete_by_user(

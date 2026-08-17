@@ -20,7 +20,7 @@ management, feature backends, wire-up, new pages, cleanup) — plan at
 | Health | `GET /admin/health`, `GET /admin/metadata/providers`, `POST /admin/metadata/{id}/search`, `POST /admin/metadata/{id}/apply` | needs-review + missing-files buckets, missing-metadata buckets (media items / seasons / shows), manual metadata resolve modal (pick provider → search or provider id → apply) |
 | Share links | `GET/POST /share-tokens`, `DELETE /share-tokens/{token}` (revoke), `DELETE /share-tokens/{token}/purge` (delete) | create share links (guest UI page `/share/{token}`), revoke (keeps row) or delete (removes row) |
 | Webhooks | `/webhooks` CRUD | create/delete, per-webhook test delivery; event names render human-readable |
-| Settings | `GET/PUT/DELETE /settings/{key}` | editable registry with value source + restart badges |
+| Settings | `GET/PUT/DELETE /settings/{key}`, `DELETE /sessions` | card grid with editable registry + value source + restart badges, search, read-only server rows with tooltips, "End all other sessions" |
 | Import / Requests / Sync / Bandwidth / Power | — | honest `ComingSoonPanel` (MAR-061 / MAR-079 / MAR-047) — roadmap opens in a modal |
 
 ## Settings subsystem (config management)
@@ -28,9 +28,12 @@ management, feature backends, wire-up, new pages, cleanup) — plan at
 A registry (`crates/core/src/config.rs`, `EDITABLE_SETTINGS`) defines every
 admin-editable setting: key, `SettingKind` (String/Bool/U64/U32/U8/Usize/
 LogLevel/LogFormat), its env var, whether it is **hot** (applies instantly via
-an injection point) or restart-required, and its settings tab. `validate_setting`
+an injection point) or restart-required, and its settings card. `validate_setting`
 is the single validation site (type + range, e.g. `trickplay.jpeg_quality` 2–31,
-`activity_feed.retention_days` 1–365).
+`activity_feed.retention_days` 1–365). The registry currently has 24 entries —
+besides the originals it covers the trickplay geometry knobs (hot per generation
+job), the HLS cache TTL, OIDC auto-provisioning, and the enrichment pipeline
+concurrency/timeouts (all restart-required).
 
 `ConfigStore` (`crates/core/src/config_store.rs`) layers values: default →
 file → env → **DB** (the `app_settings` table is the top layer, so the admin UI
