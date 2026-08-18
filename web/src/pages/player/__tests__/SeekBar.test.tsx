@@ -20,18 +20,18 @@ const trickplay: TrickplayManifest = {
 
 describe("SeekBar", () => {
   it("renders a slider exposing the current position", () => {
-    render(<SeekBar duration={2_590} position={754} buffered={1_000} trickplay={trickplay} onSeek={vi.fn()} />);
+    render(<SeekBar duration={2_590} position={754} buffered={1_000} sessionStart={0} trickplay={trickplay} onSeek={vi.fn()} />);
 
     expect(screen.getByRole("slider", { name: strings.player.seek })).toHaveAttribute("aria-valuenow", "754");
   });
 
   it("shows a trickplay frame preview while scrubbing", () => {
-    render(<SeekBar duration={100} position={0} buffered={50} trickplay={trickplay} onSeek={vi.fn()} />);
+    render(<SeekBar duration={100} position={0} buffered={50} sessionStart={0} trickplay={trickplay} onSeek={vi.fn()} />);
 
     const slider = screen.getByRole("slider", { name: strings.player.seek });
     // jsdom reports a zero-size rect — pin the geometry the ratio needs.
     vi.spyOn(slider, "getBoundingClientRect").mockReturnValue({ left: 0, width: 100 } as DOMRect);
-    fireEvent.mouseMove(slider, { clientX: 40 });
+    fireEvent.pointerMove(slider, { clientX: 40, pointerId: 1 });
 
     // The preview shows the sprite tile for the hovered second, plus the time.
     expect(screen.getByText("00:40")).toBeInTheDocument();
@@ -40,22 +40,51 @@ describe("SeekBar", () => {
   });
 
   it("shows only the timestamp when trickplay is unavailable", () => {
-    render(<SeekBar duration={100} position={0} buffered={50} trickplay={null} onSeek={vi.fn()} />);
+    render(<SeekBar duration={100} position={0} buffered={50} sessionStart={0} trickplay={null} onSeek={vi.fn()} />);
 
     const slider = screen.getByRole("slider", { name: strings.player.seek });
     vi.spyOn(slider, "getBoundingClientRect").mockReturnValue({ left: 0, width: 100 } as DOMRect);
-    fireEvent.mouseMove(slider, { clientX: 40 });
+    fireEvent.pointerMove(slider, { clientX: 40, pointerId: 1 });
 
     expect(screen.getByText("00:40")).toBeInTheDocument();
     expect(document.querySelector("[style*='background-image']")).toBeNull();
   });
 
-  it("seeks via click", () => {
+  it("seeks via drag-and-release", () => {
     const onSeek = vi.fn();
-    render(<SeekBar duration={100} position={0} buffered={50} trickplay={null} onSeek={onSeek} />);
+    render(<SeekBar duration={100} position={0} buffered={50} sessionStart={0} trickplay={null} onSeek={onSeek} />);
 
-    fireEvent.click(screen.getByRole("slider", { name: strings.player.seek }), { clientX: 50 });
+    const slider = screen.getByRole("slider", { name: strings.player.seek });
+    vi.spyOn(slider, "getBoundingClientRect").mockReturnValue({ left: 0, width: 100 } as DOMRect);
 
-    expect(onSeek).toHaveBeenCalledWith(expect.any(Number));
+    // Pointer down + move + up = one drag gesture; the seek commits on release.
+    fireEvent.pointerDown(slider, { clientX: 50, pointerId: 1 });
+    fireEvent.pointerMove(slider, { clientX: 80, pointerId: 1 });
+    expect(onSeek).not.toHaveBeenCalled();
+    fireEvent.pointerUp(slider, { clientX: 80, pointerId: 1 });
+
+    expect(onSeek).toHaveBeenCalledTimes(1);
+    expect(onSeek).toHaveBeenCalledWith(80);
+  });
+
+  it("starts the buffered fill at the session start", () => {
+    render(<SeekBar duration={100} position={50} buffered={70} sessionStart={40} trickplay={null} onSeek={vi.fn()} />);
+
+    // The buffered region is [40, 70] in content time — its fill must be
+    // offset from the left edge, not cover [0, 70].
+    const bufferedFill = document.querySelector("[style*='--fill-left']");
+    expect(bufferedFill).not.toBeNull();
+    expect((bufferedFill as HTMLElement).style.getPropertyValue("--fill-left")).toBe("40%");
+    expect((bufferedFill as HTMLElement).style.getPropertyValue("--fill-width")).toBe("30%");
+  });
+
+  it("renders the progress fill and thumb with the layout utilities", () => {
+    render(<SeekBar duration={100} position={25} buffered={70} sessionStart={0} trickplay={null} onSeek={vi.fn()} />);
+
+    // The fill/thumb sizes come from the .w-fill/.l-fill utilities consuming
+    // the --fill custom property — without them the bar renders empty (the
+    // regression that made the progress invisible).
+    expect(document.querySelector(".w-fill.bg-accent-sea-glass")).not.toBeNull();
+    expect(document.querySelector(".l-fill.rounded-full.bg-accent-sea-glass")).not.toBeNull();
   });
 });

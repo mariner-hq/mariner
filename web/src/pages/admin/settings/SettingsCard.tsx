@@ -31,6 +31,7 @@ const SETTING_HINTS: Record<string, string> = {
   "trickplay.ffmpeg_threads": strings.settings.settings.trickplayThreadsHint,
   "trickplay.filter_threads": strings.settings.settings.trickplayThreadsHint,
   "hls.segment_ttl_seconds": strings.settings.settings.hlsTtlHint,
+  "hls.max_concurrent_sessions": strings.settings.settings.hlsMaxConcurrentSessionsHint,
   "enrichment.metadata_language": strings.settings.settings.metadataLanguageHint,
   "enrichment.probe_enabled": strings.settings.settings.probeHint,
   "enrichment.max_concurrent": strings.settings.settings.enrichmentMaxConcurrentHint,

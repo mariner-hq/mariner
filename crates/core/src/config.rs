@@ -33,6 +33,7 @@
 //! | `MARINER_PROVIDERS__TVDB__KEY` | TVDb API key, v4 login credential (sets key on all library types using `tvdb` provider) |
 //! | `MARINER_HLS__CACHE_DIR`      | [`HlsConfig::cache_dir`] |
 //! | `MARINER_HLS__SEGMENT_TTL_SECONDS` | [`HlsConfig::segment_ttl_seconds`] |
+//! | `MARINER_HLS__MAX_CONCURRENT_SESSIONS` | [`HlsConfig::max_concurrent_sessions`] |
 //! | `MARINER_TRICKPLAY__JPEG_QUALITY` | [`TrickplayConfig::jpeg_quality`] |
 //! | `MARINER_TRICKPLAY__MAX_CONCURRENT` | [`TrickplayConfig::max_concurrent`] |
 //! | `MARINER_TRICKPLAY__FFMPEG_THREADS` | [`TrickplayConfig::ffmpeg_threads`] |
@@ -449,6 +450,16 @@ pub struct HlsConfig {
     /// Default: `3600` (1 hour).
     #[serde(default = "default_hls_segment_ttl")]
     pub segment_ttl_seconds: u64,
+
+    /// How many HLS transcode sessions may run at once (the single-transcode
+    /// slot). Each session is one ffmpeg process encoding the full rendition
+    /// ladder (1080p/720p/480p), so raising this multiplies CPU load — tune
+    /// for the host. The player keeps one session per tab; extra tabs queue
+    /// until a slot frees (503 `Busy`, which the client retries).
+    ///
+    /// Default: `1`.
+    #[serde(default = "default_hls_max_concurrent_sessions")]
+    pub max_concurrent_sessions: usize,
 }
 
 impl Default for HlsConfig {
@@ -456,6 +467,7 @@ impl Default for HlsConfig {
         Self {
             cache_dir: default_hls_cache_dir(),
             segment_ttl_seconds: default_hls_segment_ttl(),
+            max_concurrent_sessions: default_hls_max_concurrent_sessions(),
         }
     }
 }
@@ -466,6 +478,10 @@ fn default_hls_cache_dir() -> PathBuf {
 
 const fn default_hls_segment_ttl() -> u64 {
     3600
+}
+
+const fn default_hls_max_concurrent_sessions() -> usize {
+    1
 }
 
 /// Trickplay scrubbing thumbnails configuration.
@@ -1047,6 +1063,13 @@ pub static EDITABLE_SETTINGS: &[SettingDef] = &[
         section: SettingSection::Streaming,
     },
     SettingDef {
+        key: "hls.max_concurrent_sessions",
+        kind: SettingKind::U32,
+        env_var: Some("MARINER_HLS__MAX_CONCURRENT_SESSIONS"),
+        hot: false, // HLS service (and its semaphore) built at startup
+        section: SettingSection::Streaming,
+    },
+    SettingDef {
         key: "oidc.auto_provision",
         kind: SettingKind::Bool,
         env_var: Some("MARINER_OIDC__AUTO_PROVISION"),
@@ -1099,6 +1122,7 @@ pub fn validate_setting(def: &SettingDef, value: &serde_json::Value) -> Result<(
                 "trickplay.ffmpeg_threads" => (0, 64),
                 "trickplay.filter_threads" => (0, 64),
                 "hls.segment_ttl_seconds" => (60, u64::MAX),
+                "hls.max_concurrent_sessions" => (1, 64),
                 "enrichment.max_concurrent" => (1, 64),
                 "enrichment.per_item_timeout_seconds" => (5, 3600),
                 "enrichment.probe_max_concurrent" => (1, 64),
@@ -1386,6 +1410,7 @@ impl Config {
                 serde_json::json!(self.enrichment.probe_timeout_seconds)
             }
             "hls.segment_ttl_seconds" => serde_json::json!(self.hls.segment_ttl_seconds),
+            "hls.max_concurrent_sessions" => serde_json::json!(self.hls.max_concurrent_sessions),
             "oidc.auto_provision" => serde_json::json!(self.oidc.auto_provision),
             other => {
                 debug_assert!(false, "get_setting called with unknown key: {other}");
@@ -1473,6 +1498,9 @@ impl Config {
             }
             "hls.segment_ttl_seconds" => {
                 self.hls.segment_ttl_seconds = value.as_u64().unwrap_or(3600);
+            }
+            "hls.max_concurrent_sessions" => {
+                self.hls.max_concurrent_sessions = value.as_u64().unwrap_or(1) as usize;
             }
             "oidc.auto_provision" => {
                 self.oidc.auto_provision = value.as_bool().unwrap_or(true);
@@ -1648,6 +1676,15 @@ impl Config {
                 detail: "expected a non-negative integer (seconds)".into(),
             })?;
             self.hls.segment_ttl_seconds = ttl;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_HLS__MAX_CONCURRENT_SESSIONS") {
+            let n: usize = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_HLS__MAX_CONCURRENT_SESSIONS".into(),
+                value: val,
+                detail: "expected a positive integer".into(),
+            })?;
+            self.hls.max_concurrent_sessions = n;
         }
 
         // ── trickplay ──
@@ -1960,6 +1997,7 @@ mod tests {
         "MARINER_PROVIDERS__TVDB__KEY",
         "MARINER_HLS__CACHE_DIR",
         "MARINER_HLS__SEGMENT_TTL_SECONDS",
+        "MARINER_HLS__MAX_CONCURRENT_SESSIONS",
         "MARINER_TRICKPLAY__CACHE_DIR",
         "MARINER_TRICKPLAY__INTERVAL_SECONDS",
         "MARINER_TRICKPLAY__THUMB_WIDTH",
@@ -2098,6 +2136,10 @@ mod tests {
             assert_eq!(
                 config.hls.segment_ttl_seconds, 3600,
                 "default hls.segment_ttl_seconds should be 3600"
+            );
+            assert_eq!(
+                config.hls.max_concurrent_sessions, 1,
+                "default hls.max_concurrent_sessions should be 1"
             );
         });
     }
@@ -2340,6 +2382,14 @@ port = 8080
                 "MARINER_HLS__SEGMENT_TTL_SECONDS should set hls.segment_ttl_seconds"
             );
         });
+
+        with_env_var("MARINER_HLS__MAX_CONCURRENT_SESSIONS", "3", || {
+            let config = Config::load(None).expect("load should succeed");
+            assert_eq!(
+                config.hls.max_concurrent_sessions, 3,
+                "MARINER_HLS__MAX_CONCURRENT_SESSIONS should set hls.max_concurrent_sessions"
+            );
+        });
     }
 
     // ── 6e. Trickplay env vars ──
@@ -2550,6 +2600,7 @@ cache_dir = "./data/subtitles"
 [hls]
 cache_dir = "./data/hls"
 segment_ttl_seconds = 7200
+max_concurrent_sessions = 2
 
 [trickplay]
 cache_dir = "./data/trickplay"
@@ -2699,6 +2750,10 @@ field_enrichers = [{ name = "wikipedia" }]
             assert_eq!(
                 config.hls.segment_ttl_seconds, 7200,
                 "hls.segment_ttl_seconds should come from the [hls] section"
+            );
+            assert_eq!(
+                config.hls.max_concurrent_sessions, 2,
+                "hls.max_concurrent_sessions should come from the [hls] section"
             );
 
             // [trickplay] fields.
@@ -2859,6 +2914,7 @@ field_enrichers = [{ name = "wikipedia" }]
                 ("trickplay.ffmpeg_threads", serde_json::json!(4)),
                 ("trickplay.filter_threads", serde_json::json!(2)),
                 ("hls.segment_ttl_seconds", serde_json::json!(7200)),
+                ("hls.max_concurrent_sessions", serde_json::json!(3)),
                 ("oidc.auto_provision", serde_json::json!(false)),
                 ("enrichment.metadata_language", serde_json::json!("de-DE")),
                 ("enrichment.probe_enabled", serde_json::json!(false)),
@@ -2896,6 +2952,7 @@ field_enrichers = [{ name = "wikipedia" }]
             ("trickplay.thumb_height", serde_json::json!(8)),
             ("trickplay.tile_columns", serde_json::json!(0)),
             ("hls.segment_ttl_seconds", serde_json::json!(10)),
+            ("hls.max_concurrent_sessions", serde_json::json!(0)),
             ("enrichment.max_concurrent", serde_json::json!(0)),
             ("enrichment.per_item_timeout_seconds", serde_json::json!(2)),
             ("enrichment.probe_max_concurrent", serde_json::json!(0)),

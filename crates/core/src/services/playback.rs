@@ -8,7 +8,7 @@
 use crate::domain::{ItemId, UserId};
 use crate::models::error::ModelError;
 use crate::models::playback_state::{self, PlaybackState, UpsertPlaybackState};
-use crate::models::{media_item, tv_season, MediaItem};
+use crate::models::{media_item, technical_info, tv_season, MediaItem};
 use crate::parental::ContentRestriction;
 use crate::services::parental::{assert_item_viewable, item_is_viewable};
 use crate::services::ServiceError;
@@ -67,7 +67,13 @@ impl PlaybackService {
 
     /// Record a playback position for a (user, item) pair.
     ///
-    /// Applies the ignore floor and completion threshold:
+    /// Applies the ignore floor and completion threshold against the item's
+    /// **probed** duration (from `technical_info`) when one exists — the
+    /// player-sent duration is only a fallback. This matters for lazy HLS
+    /// streams, whose media-element duration grows with the transcode window;
+    /// trusting the client value would mark a 30s-in position of a 2h movie
+    /// as 95% complete.
+    ///
     /// - `position < 5%` of duration → [`PositionUpdate::BelowFloor`]; an
     ///   existing row is left untouched.
     /// - `position >= 95%` of duration → row saved with `completed = true`
@@ -91,10 +97,20 @@ impl PlaybackService {
     ) -> Result<PositionUpdate, ServiceError> {
         assert_item_viewable(&self.pool, restriction, media_item_id.clone()).await?;
 
-        if !duration_seconds.is_finite() {
+        // The authoritative duration is the probed one; the client value is a
+        // fallback for unprobed items. Clamp the position to it so a
+        // stale/over-optimistic client can never write position > duration.
+        let probed_duration =
+            technical_info::find_optional_by_media_item_id(&self.pool, media_item_id.clone())
+                .await?
+                .and_then(|t| t.duration_seconds)
+                .filter(|d| *d > 0.0);
+        let effective_duration = probed_duration.unwrap_or(duration_seconds);
+
+        if !effective_duration.is_finite() {
             return Err(ModelError::InvalidModel("duration must be finite").into());
         }
-        if duration_seconds <= 0.0 {
+        if effective_duration <= 0.0 {
             return Err(ModelError::InvalidModel("duration must be positive").into());
         }
         if !position_seconds.is_finite() {
@@ -104,11 +120,13 @@ impl PlaybackService {
             return Err(ModelError::InvalidModel("position must be non-negative").into());
         }
 
-        if position_seconds < IGNORE_FLOOR * duration_seconds {
+        let position = position_seconds.min(effective_duration);
+
+        if position < IGNORE_FLOOR * effective_duration {
             return Ok(PositionUpdate::BelowFloor);
         }
 
-        let completed = position_seconds >= COMPLETION_THRESHOLD * duration_seconds;
+        let completed = position >= COMPLETION_THRESHOLD * effective_duration;
         let updated_at = util::now_secs()?;
 
         let state = playback_state::upsert(
@@ -117,8 +135,8 @@ impl PlaybackService {
             &UpsertPlaybackState {
                 user_id: user_id.clone(),
                 media_item_id: media_item_id.clone(),
-                position_seconds,
-                duration_seconds,
+                position_seconds: position,
+                duration_seconds: effective_duration,
                 completed,
                 updated_at,
             },
@@ -131,8 +149,8 @@ impl PlaybackService {
         tracing::debug!(
             user_id = %user_id,
             item_id = %media_item_id,
-            position_seconds = position_seconds,
-            duration_seconds = duration_seconds,
+            position_seconds = position,
+            duration_seconds = effective_duration,
             completed = completed,
             "playback position saved"
         );
@@ -159,15 +177,17 @@ impl PlaybackService {
     /// Unlike [`update_position`](Self::update_position), this bypasses the
     /// [`IGNORE_FLOOR`] — the streaming endpoint must create a session row
     /// even at position=0 so the player's subsequent `update_position` calls
-    /// find an existing row to update.
+    /// find an existing row to update. `position_seconds` is where playback
+    /// starts (a resume/seek session starts its row there instead of 0).
     ///
-    /// Repeated calls reset the position to 0 (upsert on the (user, item)
-    /// pair; `created_at` is preserved from the first call). A `restriction`
+    /// Repeated calls reset the position (upsert on the (user, item) pair;
+    /// `created_at` is preserved from the first call). A `restriction`
     /// reports restricted items as not found.
     pub async fn start_session(
         &self,
         user_id: UserId,
         media_item_id: ItemId,
+        position_seconds: f64,
         duration_seconds: f64,
         restriction: Option<&ContentRestriction>,
     ) -> Result<PlaybackState, ServiceError> {
@@ -179,7 +199,7 @@ impl PlaybackService {
             &UpsertPlaybackState {
                 user_id,
                 media_item_id,
-                position_seconds: 0.0,
+                position_seconds,
                 duration_seconds,
                 completed: false,
                 updated_at,
@@ -573,6 +593,63 @@ mod tests {
         assert_eq!(watching.len(), 1);
         assert_eq!(watching[0].media_item_id, item_id);
         assert_eq!(watching[0].position_seconds, 600.0);
+    }
+
+    #[tokio::test]
+    async fn update_position_uses_probed_duration_not_the_client_value() {
+        let ctx = setup().await;
+        let service = PlaybackService::new(ctx.pool.clone()).with_write_actor(ctx.handle.clone());
+        let item_id = insert_movie_item(&ctx.handle, ctx.t, "probed").await;
+
+        // The item's real (probed) duration is 5,000s; a lazy HLS player
+        // reports the growing transcode window (~30s) instead. The floor /
+        // threshold math must use the probed duration — 40s of a 5000s item
+        // is below the 5% floor and must never be treated as 95% of a 30s
+        // "duration" (the old bug that marked long movies completed).
+        let probed = crate::probe::ProbedTechnicalInfo {
+            container: Some("matroska,webm".to_string()),
+            video_codec: Some("h264".to_string()),
+            audio_codec: Some("aac".to_string()),
+            resolution_width: Some(1920),
+            resolution_height: Some(1080),
+            duration_seconds: Some(5000.0),
+            audio_tracks: vec![],
+            subtitle_tracks: vec![],
+        };
+        technical_info::store_probe_result(&ctx.pool, &ctx.handle, item_id.clone(), &probed)
+            .await
+            .expect("store probe");
+
+        let outcome = service
+            .update_position(ctx.user_id.clone(), item_id.clone(), 40.0, 30.0, None)
+            .await
+            .expect("update_position");
+        assert_eq!(
+            outcome,
+            PositionUpdate::BelowFloor,
+            "40s of 5000s must stay below the floor despite the client's 30s duration"
+        );
+
+        // A position beyond the probed duration is clamped to it, and the
+        // row stores the authoritative duration, never the client's.
+        let outcome = service
+            .update_position(ctx.user_id, item_id, 6000.0, 30.0, None)
+            .await
+            .expect("update_position");
+        match outcome {
+            PositionUpdate::Saved(state) => {
+                assert_eq!(
+                    state.position_seconds, 5000.0,
+                    "position clamped to probed duration"
+                );
+                assert_eq!(
+                    state.duration_seconds, 5000.0,
+                    "row stores the probed duration"
+                );
+                assert!(state.completed);
+            }
+            PositionUpdate::BelowFloor => panic!("6000s is far above the floor"),
+        }
     }
 
     #[tokio::test]

@@ -7,7 +7,7 @@
 //!   `.ts` segment files from the HLS cache.
 
 use axum::body::Body;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::{header, StatusCode};
 use axum::response::Response;
 use axum::Router;
@@ -15,9 +15,9 @@ use mariner_core::domain::ItemId;
 use mariner_core::events::{EventBus, StreamStarted};
 use mariner_core::parental::ContentRestriction;
 use mariner_core::services::{
-    HlsService, HlsSessionInfo, PlaybackService, StreamMetadata, StreamService,
+    HlsService, HlsSessionInfo, HlsSessionOptions, PlaybackService, StreamMetadata, StreamService,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use tokio_util::io::ReaderStream;
 use utoipa::ToSchema;
@@ -51,16 +51,40 @@ pub(crate) struct HlsSessionResponse {
     session_id: String,
     master_playlist_url: String,
     active_tiers: Vec<String>,
+    /// Total item duration in seconds (probed) — the player uses this as the
+    /// real seek-bar/timer total instead of the growing transcode window.
+    duration_seconds: f64,
+    /// Where in the source this session's transcode started (resume / far
+    /// seek); 0 = from the beginning.
+    start_seconds: f64,
 }
 
 impl HlsSessionResponse {
-    fn from_info(info: &HlsSessionInfo) -> Self {
+    fn from_info(info: &HlsSessionInfo, duration_seconds: f64, start_seconds: f64) -> Self {
         Self {
             session_id: info.session_id.clone(),
             master_playlist_url: format!("/api/v1/hls/{}/master.m3u8", info.session_id),
             active_tiers: info.tiers.iter().map(|t| t.name.to_string()).collect(),
+            duration_seconds,
+            start_seconds,
         }
     }
+}
+
+/// Query parameters for starting an HLS session.
+#[derive(Debug, Deserialize)]
+struct HlsStartQuery {
+    /// Where in the source the transcode should begin, in seconds. Omitted /
+    /// 0 = from the start. The player sends the resume position (or a far-seek
+    /// target) so the playlist window starts there.
+    #[serde(default)]
+    start_seconds: Option<f64>,
+    /// The client's per-tab/device identity (opaque). A new session from the
+    /// SAME client replaces that client's previous session — quick back/forward
+    /// navigation re-opens the same tab — while sessions from other tabs or
+    /// devices are left running (they hold their own transcode slots).
+    #[serde(default)]
+    client_session_id: Option<String>,
 }
 
 /// Start an HLS adaptive-bitrate transcoding session for a media item.
@@ -72,7 +96,9 @@ impl HlsSessionResponse {
     get,
     path = "/api/v1/items/{id}/hls",
     params(
-        ("id" = String, Path, description = "Media item ID")
+        ("id" = String, Path, description = "Media item ID"),
+        ("start_seconds" = Option<f64>, Query, description = "Where in the source the transcode begins, in seconds (resume/far-seek). Omitted or 0 = from the start."),
+        ("client_session_id" = Option<String>, Query, description = "The client's per-tab/device identity: a new session from the same client replaces its previous session; other clients' sessions are left running.")
     ),
     responses(
         (status = 200, description = "HLS session created", body = HlsSessionResponse),
@@ -90,8 +116,21 @@ async fn start_hls_session(
     State(events): State<EventBus>,
     auth: AuthUser,
     Path(id): Path<String>,
+    Query(query): Query<HlsStartQuery>,
 ) -> Result<Response, ApiError> {
     let item_id = ItemId::parse_str(&id)?;
+
+    // A negative or non-finite start position is a client error — never let
+    // it reach ffmpeg's `-ss`.
+    let start_seconds = match query.start_seconds {
+        Some(s) if s.is_finite() && s >= 0.0 => s,
+        Some(_) => {
+            return Err(ApiError::UnprocessableEntity(
+                "start_seconds must be a non-negative number".into(),
+            ))
+        }
+        None => 0.0,
+    };
 
     // Resolve item metadata (validates the item exists, the file is present,
     // and — for restricted sessions — the item is viewable).
@@ -120,6 +159,10 @@ async fn start_hls_session(
             file_path,
             restriction.as_ref(),
             &auth.id(),
+            HlsSessionOptions {
+                start_seconds,
+                client_id: query.client_session_id,
+            },
         )
         .await?;
 
@@ -127,6 +170,7 @@ async fn start_hls_session(
         .start_session(
             auth.id(),
             item_id.clone(),
+            start_seconds,
             meta.duration_seconds,
             restriction.as_ref(),
         )
@@ -136,11 +180,11 @@ async fn start_hls_session(
         .publish(&StreamStarted {
             user_id: auth.id(),
             item_id: item_id.clone(),
-            position_seconds: 0.0,
+            position_seconds: start_seconds,
         })
         .await;
 
-    let body = HlsSessionResponse::from_info(&info);
+    let body = HlsSessionResponse::from_info(&info, meta.duration_seconds, start_seconds);
     let json = serde_json::to_vec(&body)
         .map_err(|e| ApiError::Internal(format!("failed to serialize response: {e}")))?;
 
@@ -543,7 +587,7 @@ mod tests {
             .expect("store probe");
 
         let cache = tmp.path().join("hls-cache");
-        let hls_service = HlsService::new(cache.clone(), 3600);
+        let hls_service = HlsService::new(cache.clone(), 3600, 1);
         let hls_service = if nvenc {
             hls_service.with_nvenc()
         } else {

@@ -63,7 +63,7 @@ pub use enrichment::{
 pub use error::ServiceError;
 pub use favorite::FavoriteService;
 pub use genre::{GenreService, GenreWithCount};
-pub use hls::{HlsService, HlsServiceError, HlsSessionInfo};
+pub use hls::{HlsService, HlsServiceError, HlsSessionInfo, HlsSessionOptions};
 pub use item::{ItemDeleteResult, ItemService};
 pub use library::guess_library_type;
 pub use library::{DetectedFolder, LibraryService, LibraryWithCount, UpdateLibraryParams};

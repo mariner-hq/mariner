@@ -2407,8 +2407,20 @@ export interface components {
         /** @description Response body for a newly-created HLS session. */
         HlsSessionResponse: {
             active_tiers: string[];
+            /**
+             * Format: double
+             * @description Total item duration in seconds (probed) — the player uses this as the
+             *     real seek-bar/timer total instead of the growing transcode window.
+             */
+            duration_seconds: number;
             master_playlist_url: string;
             session_id: string;
+            /**
+             * Format: double
+             * @description Where in the source this session's transcode started (resume / far
+             *     seek); 0 = from the beginning.
+             */
+            start_seconds: number;
         };
         /** @description A media item with its effective metadata merged in. */
         ItemResponse: {
@@ -5619,7 +5631,12 @@ export interface operations {
     };
     start_hls_session: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Where in the source the transcode begins, in seconds (resume/far-seek). Omitted or 0 = from the start. */
+                start_seconds?: number;
+                /** @description The client's per-tab/device identity: a new session from the same client replaces its previous session; other clients' sessions are left running. */
+                client_session_id?: string;
+            };
             header?: never;
             path: {
                 /** @description Media item ID */

@@ -162,6 +162,15 @@ cache_dir = "./data/hls"
 # Environment variable: MARINER_HLS__SEGMENT_TTL_SECONDS
 segment_ttl_seconds = 3600
 
+# How many HLS transcode sessions may run at once.
+# Each session is one ffmpeg process encoding the full rendition ladder
+# (1080p/720p/480p), so raising this multiplies CPU load — tune for the
+# host. The player keeps one session per browser tab; extra tabs queue until
+# a slot frees (503, retried by the client). Requires a restart to apply.
+# Default: 1
+# Environment variable: MARINER_HLS__MAX_CONCURRENT_SESSIONS
+max_concurrent_sessions = 1
+
 # ── [downloads] ───────────────────────────────────────────────────────────────
 # Offline download configuration (MAR-046).
 # Transcoded download files are cached here and served with

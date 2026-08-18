@@ -167,6 +167,16 @@
   left: var(--fill);
 }
 
+/* Windowed fills that need an explicit left edge AND width (the seek bar's
+   buffered region: [session start, buffered edge] in content time). */
+.l-fill-left {
+  left: var(--fill-left);
+}
+
+.w-fill-width {
+  width: var(--fill-width);
+}
+
 /* Indeterminate progress sweep (scan file-walk — no denominator yet). The
    global prefers-reduced-motion rule collapses the animation. */
 @keyframes progress-sweep {
@@ -180,12 +190,6 @@
 
 .progress-indeterminate {
   animation: progress-sweep 1.2s ease-in-out infinite;
-}
-
-/* Vertical volume slider — no stock Tailwind utility for writing-mode. */
-.volume-slider {
-  writing-mode: vertical-lr;
-  direction: rtl;
 }
 
 :root {

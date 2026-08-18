@@ -1,4 +1,4 @@
-import { memo } from "react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { Captions, Maximize, Minimize, Pause, PictureInPicture, Play, RotateCcw, RotateCw, Settings, Volume2, VolumeX } from "lucide-react";
 import { SeekBar } from "@/pages/player/SeekBar";
 import { formatTime } from "@/lib/format";
@@ -11,6 +11,8 @@ export interface PlayerControlsProps {
   position: number;
   duration: number;
   buffered: number;
+  /** Content-time offset of the session window (0 = from the beginning). */
+  sessionStart: number;
   /** Trickplay manifest for seek-preview thumbnails (null hides them). */
   trickplay: TrickplayManifest | null;
   volume: number;
@@ -22,7 +24,7 @@ export interface PlayerControlsProps {
   onToggleMute: () => void;
   onOpenSettings: () => void;
   onOpenSubtitles: () => void;
-  /** PiP needs a real <video> element — the button renders only once wired. */
+  /** PiP minimizes the whole player — the button renders only once wired. */
   onTogglePip?: () => void;
   onToggleFullscreen: () => void;
   onReplay: () => void;
@@ -30,12 +32,17 @@ export interface PlayerControlsProps {
   className?: string;
 }
 
+/** How long the volume popup stays open after the pointer leaves it, so the
+ *  mouse can cross the gap to the slider without the popup vanishing. */
+const VOLUME_HOVER_GRACE_MS = 350;
+
 /** Bottom player control bar — seek + transport + settings (07 main controls). */
 export const PlayerControls = memo(function PlayerControls({
   playing,
   position,
   duration,
   buffered,
+  sessionStart,
   trickplay,
   volume,
   muted,
@@ -52,9 +59,34 @@ export const PlayerControls = memo(function PlayerControls({
   onForward,
   className,
 }: PlayerControlsProps) {
+  // Hover-intent for the volume popup: opening is instant, closing waits a
+  // grace period (cancelled on re-entry) so the pointer can travel from the
+  // icon to the slider. Keyboard focus opens it too (the input stays in the
+  // tab order).
+  const [volumeOpen, setVolumeOpen] = useState(false);
+  const volumeCloseTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const openVolume = useCallback(() => {
+    if (volumeCloseTimer.current) clearTimeout(volumeCloseTimer.current);
+    setVolumeOpen(true);
+  }, []);
+  const closeVolumeDelayed = useCallback(() => {
+    if (volumeCloseTimer.current) clearTimeout(volumeCloseTimer.current);
+    volumeCloseTimer.current = setTimeout(() => setVolumeOpen(false), VOLUME_HOVER_GRACE_MS);
+  }, []);
+  useEffect(() => () => {
+    if (volumeCloseTimer.current) clearTimeout(volumeCloseTimer.current);
+  }, []);
+
   return (
     <div className={cn("flex w-full flex-col gap-3", className)}>
-      <SeekBar duration={duration} position={position} buffered={buffered} trickplay={trickplay} onSeek={onSeek} />
+      <SeekBar
+        duration={duration}
+        position={position}
+        buffered={buffered}
+        sessionStart={sessionStart}
+        trickplay={trickplay}
+        onSeek={onSeek}
+      />
 
       <div className="flex h-12 items-center justify-between">
         <div className="flex items-center gap-3">
@@ -83,27 +115,43 @@ export const PlayerControls = memo(function PlayerControls({
             <RotateCw className="h-5 w-5" />
           </button>
 
-          <div className="group/vol relative">
+          {/* Volume — a wide popup slider (hover/focus to open) with a
+              hover grace period, so setting a level is a big target instead
+              of a 6px vertical track that vanishes mid-motion. */}
+          <div
+            className="relative"
+            onMouseEnter={openVolume}
+            onMouseLeave={closeVolumeDelayed}
+          >
             <button
               type="button"
               aria-label={muted ? strings.player.unmute : strings.player.mute}
               onClick={onToggleMute}
+              onFocus={openVolume}
+              onBlur={closeVolumeDelayed}
               className="text-on-surface transition-colors hover:text-accent-sea-glass"
             >
               {muted || volume === 0 ? <VolumeX className="h-5 w-5" /> : <Volume2 className="h-5 w-5" />}
             </button>
-            {/* Volume popup — gated by opacity + pointer-events (not display)
-                so the slider stays in the tab order and keyboard users can
-                reach it via focus-within. */}
-            <div className="absolute bottom-full left-1/2 mb-2 flex h-24 w-8 -translate-x-1/2 flex-col items-center justify-end rounded-full bg-surface-container-high p-2 pb-3 opacity-0 shadow-lg transition-opacity duration-100 pointer-events-none group-hover/vol:pointer-events-auto group-hover/vol:opacity-100 group-focus-within/vol:pointer-events-auto group-focus-within/vol:opacity-100">
+            {/* Popup — gated by opacity + pointer-events (not display) so the
+                slider stays in the tab order and keyboard users can reach it
+                via focus. */}
+            <div
+              className={cn(
+                "absolute bottom-full left-1/2 mb-2 w-36 -translate-x-1/2 rounded-xl bg-surface-container-high p-3 shadow-lg transition-opacity duration-100",
+                volumeOpen ? "pointer-events-auto opacity-100" : "pointer-events-none opacity-0",
+              )}
+            >
               <input
                 type="range"
                 min={0}
                 max={100}
                 value={muted ? 0 : volume}
                 onChange={(event) => onVolumeChange(Number(event.target.value))}
+                onFocus={openVolume}
+                onBlur={closeVolumeDelayed}
                 aria-label={strings.player.volume}
-                className="volume-slider h-16 w-1.5 cursor-pointer accent-accent-sea-glass"
+                className="h-8 w-full cursor-pointer accent-accent-sea-glass"
               />
             </div>
           </div>

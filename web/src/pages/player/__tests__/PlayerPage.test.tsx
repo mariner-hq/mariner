@@ -10,6 +10,7 @@ import {
   RouterProvider,
 } from "@tanstack/react-router";
 import { PlayerPage } from "@/pages/player/PlayerPage";
+import { PlayerProvider } from "@/pages/player/PlayerProvider";
 import { renderWithProvider } from "@/test/render-page";
 import { strings } from "@/lib/strings";
 import type { components } from "@/types/api";
@@ -101,6 +102,17 @@ function mockItem(overrides: Partial<ItemResponse> = {}): ItemResponse {
   };
 }
 
+function mockHlsSession(overrides: Partial<components["schemas"]["HlsSessionResponse"]> = {}) {
+  return {
+    session_id: "sess-1",
+    master_playlist_url: "/api/v1/hls/sess-1/master.m3u8",
+    active_tiers: ["1080p"],
+    duration_seconds: 2_590,
+    start_seconds: 0,
+    ...overrides,
+  };
+}
+
 function setupMocks(overrides?: { item?: Partial<ItemResponse> }) {
   const api = createClientMocksFromRef(clientRef);
   api("items.getById.get").mockResolvedValue({
@@ -111,15 +123,26 @@ function setupMocks(overrides?: { item?: Partial<ItemResponse> }) {
     data: { season: { id: "season-1", season_number: 3, show_id: "show-1", created_at: 0, updated_at: 0 }, show: { id: "show-1", title: "The Expanse" } },
     error: undefined,
   });
-  api("streaming.items.hls.get").mockResolvedValue({
-    data: { session_id: "sess-1", master_playlist_url: "/api/v1/hls/sess-1/master.m3u8", active_tiers: ["1080p"] },
-    error: undefined,
-  });
+  api("streaming.items.hls.get").mockResolvedValue({ data: mockHlsSession(), error: undefined });
   api("streaming.hls.deleteById.delete").mockResolvedValue({ data: undefined, error: undefined });
   api("subtitles.items.subtitles.get").mockResolvedValue({ data: [], error: undefined });
   api("items.trickplay.get").mockResolvedValue({ data: undefined, error: { code: "not_found", message: "no trickplay" } });
   api("items.technical_info.get").mockResolvedValue({
-    data: { audio_tracks: [], subtitle_tracks: [], summary: null },
+    data: {
+      audio_tracks: [],
+      subtitle_tracks: [],
+      // jsdom's canPlayType returns "" → not directly playable → HLS path.
+      summary: {
+        container: "matroska,webm",
+        video_codec: "h264",
+        audio_codec: "aac",
+        resolution_width: 1920,
+        resolution_height: 1080,
+        duration_seconds: 2_590,
+        created_at: 0,
+        updated_at: 0,
+      },
+    },
     error: undefined,
   });
   api("playback.items.next_up.get").mockResolvedValue({ data: undefined, error: undefined });
@@ -130,7 +153,17 @@ function setupMocks(overrides?: { item?: Partial<ItemResponse> }) {
 
 function renderPlayerPage(itemId = "item-1") {
   const rootRoute = createRootRoute({ component: Outlet });
-  const authGuardRoute = createRoute({ getParentRoute: () => rootRoute, id: "auth-guard", component: Outlet });
+  const authGuardRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    id: "auth-guard",
+    // The real layout wraps the auth-guard outlet in the player provider,
+    // which owns the video element and chrome.
+    component: () => (
+      <PlayerProvider>
+        <Outlet />
+      </PlayerProvider>
+    ),
+  });
   const playerRoute = createRoute({
     getParentRoute: () => authGuardRoute,
     path: "/player/$id",
@@ -199,7 +232,7 @@ describe("PlayerPage", () => {
     expect(await screen.findByText(strings.player.hlsSessionFailed, {}, { timeout: 4_000 })).toBeInTheDocument();
 
     api("streaming.items.hls.get").mockResolvedValue({
-      data: { session_id: "sess-2", master_playlist_url: "/api/v1/hls/sess-2/master.m3u8", active_tiers: ["1080p"] },
+      data: mockHlsSession({ session_id: "sess-2", master_playlist_url: "/api/v1/hls/sess-2/master.m3u8" }),
       error: undefined,
     });
     fireEvent.click(screen.getByRole("button", { name: strings.player.retry }));
@@ -223,9 +256,18 @@ describe("PlayerPage", () => {
 
     renderPlayerPage();
     expect(await screen.findByText(strings.player.resumeTitle)).toBeInTheDocument();
+    // Nothing transcodes until the choice is made.
+    expect(api("streaming.items.hls.get")).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole("button", { name: strings.player.resumeFrom("12:34") }));
-    expect(videoEl().currentTime).toBe(754);
+    // The session starts at the resume position — the server fast-forwards
+    // the transcode there, so playback begins exactly where it left off.
+    await waitFor(() =>
+      expect(api("streaming.items.hls.get")).toHaveBeenCalledWith(
+        "item-1",
+        expect.objectContaining({ start_seconds: 754 }),
+      ),
+    );
     await waitFor(() => expect(HTMLMediaElement.prototype.play).toHaveBeenCalled());
   });
 
@@ -241,7 +283,12 @@ describe("PlayerPage", () => {
 
     // Escape dismisses the dialog (design 07 P7.2: dismiss = start over).
     fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
-    await waitFor(() => expect(videoEl().currentTime).toBe(0));
+    await waitFor(() =>
+      expect(api("streaming.items.hls.get")).toHaveBeenCalledWith(
+        "item-1",
+        expect.objectContaining({ start_seconds: 0 }),
+      ),
+    );
   });
 
   it("shows the next-up card on ended and plays the next episode on choice", async () => {
@@ -283,7 +330,7 @@ describe("PlayerPage", () => {
     await waitFor(() => expect(screen.queryByText(strings.player.upNext)).not.toBeInTheDocument());
   });
 
-  it("lists the parsed quality tiers and the subtitle tracks in the settings panel", async () => {
+  it("lists the ladder tiers and the subtitle tracks in the settings panel", async () => {
     const api = setupMocks();
     api("subtitles.items.subtitles.get").mockResolvedValue({
       data: [
@@ -294,17 +341,12 @@ describe("PlayerPage", () => {
     });
 
     renderPlayerPage();
-    await waitFor(() => expect(hlsMockRef.current).not.toBeNull());
-    hlsMockRef.current?.emit("hlsLevelsUpdated", {
-      levels: [
-        { height: 1080, bitrate: 5_000_000, name: "" },
-        { height: 720, bitrate: 2_800_000, name: "" },
-      ],
-    });
+    // The tier list comes from the session response immediately (no need to
+    // wait for the manifest to parse).
+    await waitFor(() => expect(api("streaming.items.hls.get")).toHaveBeenCalled());
 
     fireEvent.click(screen.getByRole("button", { name: strings.player.settings }));
     expect(await screen.findByText("1080p")).toBeInTheDocument();
-    expect(screen.getByText("720p")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("tab", { name: strings.player.subtitles }));
     expect(screen.getByText("en")).toBeInTheDocument();
@@ -328,6 +370,22 @@ describe("PlayerPage", () => {
     expect(requestFullscreen).toHaveBeenCalled();
 
     fireEvent.keyDown(window, { key: " " });
+    expect(HTMLMediaElement.prototype.pause).toHaveBeenCalled();
+  });
+
+  it("clicking anywhere on the picture toggles playback", async () => {
+    setupMocks();
+    renderPlayerPage();
+    await waitFor(() => expect(hlsMockRef.current).not.toBeNull());
+
+    // The chrome is pointer-transparent, so clicks land on the video element.
+    Object.defineProperty(videoEl(), "paused", { value: true, configurable: true });
+    fireEvent.click(videoEl());
+    await waitFor(() => expect(HTMLMediaElement.prototype.play).toHaveBeenCalled());
+
+    Object.defineProperty(videoEl(), "paused", { value: false, configurable: true });
+    fireEvent(videoEl(), new Event("play"));
+    fireEvent.click(videoEl());
     expect(HTMLMediaElement.prototype.pause).toHaveBeenCalled();
   });
 });

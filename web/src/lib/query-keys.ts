@@ -94,9 +94,11 @@ export const partyKeys = {
 };
 
 export const playerKeys = {
-  /** HLS session per item — stale immediately: sessions expire server-side,
-   *  so reopening the player must always mint a fresh one. */
-  hls: (itemId: string) => ["player", itemId, "hls"] as const,
+  /** HLS session per item + start position — stale immediately: sessions
+   *  expire server-side, so reopening the player must always mint a fresh
+   *  one, and a far seek re-mints at the new position (new key). */
+  hls: (itemId: string, startSeconds: number | null) =>
+    ["player", itemId, "hls", startSeconds ?? "pending"] as const,
   subtitles: (itemId: string) => ["player", itemId, "subtitles"] as const,
   trickplay: (itemId: string) => ["player", itemId, "trickplay"] as const,
   nextUp: (itemId: string) => ["player", itemId, "next-up"] as const,

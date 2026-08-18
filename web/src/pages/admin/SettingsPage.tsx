@@ -42,7 +42,7 @@ const PLAYBACK_CARD_KEYS = [
   "trickplay.ffmpeg_threads",
   "trickplay.filter_threads",
 ];
-const STREAMING_CARD_KEYS = ["hls.segment_ttl_seconds"];
+const STREAMING_CARD_KEYS = ["hls.segment_ttl_seconds", "hls.max_concurrent_sessions"];
 const ENRICHMENT_CARD_KEYS = [
   "enrichment.metadata_language",
   "enrichment.probe_enabled",
