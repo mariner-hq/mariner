@@ -886,13 +886,18 @@ fn wire_hls_service(config: &Config, nvenc_available: bool) -> HlsService {
         .unwrap_or_else(|_| config.hls.cache_dir.clone());
 
     tracing::info!(
-        "HLS configured: cache_dir={}, ttl={}s, nvenc={}",
+        "HLS configured: cache_dir={}, ttl={}s, max_concurrent_sessions={}, nvenc={}",
         cache_dir.display(),
         config.hls.segment_ttl_seconds,
+        config.hls.max_concurrent_sessions,
         nvenc_available,
     );
 
-    let service = HlsService::new(cache_dir, config.hls.segment_ttl_seconds);
+    let service = HlsService::new(
+        cache_dir,
+        config.hls.segment_ttl_seconds,
+        config.hls.max_concurrent_sessions,
+    );
     if nvenc_available {
         service.with_nvenc()
     } else {

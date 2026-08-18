@@ -23,12 +23,15 @@ function renderPanel() {
       qualities={qualities}
       activeQuality="0"
       onQualityChange={vi.fn()}
+      mode="hls"
       audioTracks={[]}
       activeAudio={null}
       onAudioChange={vi.fn()}
       subtitleTracks={subtitles}
       activeSubtitle={null}
       onSubtitleChange={vi.fn()}
+      subtitleOffset={0}
+      onSubtitleOffsetChange={vi.fn()}
     />,
   );
 }
@@ -58,6 +61,59 @@ describe("SettingsPanel", () => {
     expect(screen.getByText(strings.player.noAudioTracks)).toBeInTheDocument();
   });
 
+  it("describes direct play without exposing the mechanics and hides the ladder", () => {
+    render(
+      <SettingsPanel
+        open
+        onClose={vi.fn()}
+        initialTab="quality"
+        qualities={qualities}
+        activeQuality="0"
+        onQualityChange={vi.fn()}
+        mode="direct"
+        audioTracks={[]}
+        activeAudio={null}
+        onAudioChange={vi.fn()}
+        subtitleTracks={[]}
+        activeSubtitle={null}
+        onSubtitleChange={vi.fn()}
+        subtitleOffset={0}
+        onSubtitleOffsetChange={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText(strings.player.directPlayNote)).toBeInTheDocument();
+    expect(screen.queryByText("1080p")).not.toBeInTheDocument();
+  });
+
+  it("adjusts the manual subtitle sync offset", () => {
+    const onSubtitleOffsetChange = vi.fn();
+    render(
+      <SettingsPanel
+        open
+        onClose={vi.fn()}
+        initialTab="subtitles"
+        qualities={qualities}
+        activeQuality="auto"
+        onQualityChange={vi.fn()}
+        mode="hls"
+        audioTracks={[]}
+        activeAudio={null}
+        onAudioChange={vi.fn()}
+        subtitleTracks={subtitles}
+        activeSubtitle="sub-1"
+        onSubtitleChange={vi.fn()}
+        subtitleOffset={0.5}
+        onSubtitleOffsetChange={onSubtitleOffsetChange}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: strings.player.subtitleSyncForward }));
+    expect(onSubtitleOffsetChange).toHaveBeenCalledWith(1);
+    fireEvent.click(screen.getByRole("button", { name: strings.player.subtitleSyncReset }));
+    expect(onSubtitleOffsetChange).toHaveBeenCalledWith(0);
+  });
+
   it("switches to the subtitles tab and shows its options with forced badges", () => {
     renderPanel();
 
@@ -78,12 +134,15 @@ describe("SettingsPanel", () => {
         qualities={qualities}
         activeQuality="auto"
         onQualityChange={vi.fn()}
+        mode="hls"
         audioTracks={[]}
         activeAudio={null}
         onAudioChange={vi.fn()}
         subtitleTracks={[]}
         activeSubtitle={null}
         onSubtitleChange={vi.fn()}
+        subtitleOffset={0}
+        onSubtitleOffsetChange={vi.fn()}
       />,
     );
 

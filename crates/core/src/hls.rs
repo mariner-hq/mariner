@@ -38,7 +38,6 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use thiserror::Error;
-use tokio::process::Command;
 use tracing;
 
 // ---------------------------------------------------------------------------
@@ -244,6 +243,8 @@ fn encoder_preset_args(video_encoder: &str) -> &'static [&'static str] {
 /// * `tiers` — active rendition tiers (already filtered/capped).
 /// * `video_encoder` — ffmpeg video encoder name (e.g. `"libx264"`, `"h264_nvenc"`).
 /// * `audio_encoder` — ffmpeg audio encoder name (e.g. `"aac"`).
+/// * `start_seconds` — where in the source the transcode begins; a lazy
+///   transcode only emits segments from this point on. `0` = from the start.
 ///
 /// # Returns
 /// A [`HlsTranscodeHandle`] wrapping the running child process.
@@ -253,6 +254,7 @@ pub async fn start_hls_transcode(
     tiers: &[&RenditionTier],
     video_encoder: &str,
     audio_encoder: &str,
+    start_seconds: f64,
 ) -> Result<HlsTranscodeHandle, HlsError> {
     if tiers.is_empty() {
         return Err(HlsError::NoVideoStream);
@@ -290,68 +292,16 @@ pub async fn start_hls_transcode(
     }
     let filter_complex = filter_parts.join(";");
 
-    // Build arguments.
-    let mut cmd = Command::new("ffmpeg");
-    cmd.arg("-hide_banner")
-        .arg("-loglevel")
-        .arg("error")
-        .arg("-i")
-        .arg(input)
-        .arg("-filter_complex")
-        .arg(&filter_complex);
-
-    // Map each scaled video output with its own encoded audio copy. The
-    // audio is re-encoded per variant because the HLS muxer rejects a single
-    // audio stream referenced by more than one variant definition ("Same
-    // elementary stream found more than once in two different variant
-    // definitions") — the shared-audio form made every multi-tier session
-    // fail on sources above 480p, on every ffmpeg version tested.
-    for (i, _tier) in tiers.iter().enumerate() {
-        cmd.arg("-map").arg(format!("[v{i}out]"));
-        cmd.arg(format!("-c:v:{i}")).arg(video_encoder);
-        cmd.arg(format!("-b:v:{i}"))
-            .arg(format!("{}k", _tier.video_bitrate_kbps));
-        // Keyframe interval: 2× segment duration for clean seeking.
-        cmd.arg(format!("-g:{i}")).arg("48");
-        cmd.arg(format!("-keyint_min:{i}")).arg("48");
-        // Force closed GOPs so segments are independently decodable.
-        cmd.arg(format!("-flags:{i}")).arg("+cgop");
-        cmd.arg("-map").arg("0:a:0");
-        cmd.arg(format!("-c:a:{i}")).arg(audio_encoder);
-        cmd.arg(format!("-b:a:{i}")).arg("128k");
-    }
-
-    // Software x264 gets a fast preset so the first segment lands quickly
-    // (the master playlist appears only after it, and playback start waits
-    // on it); the `v` stream specifier applies it to every video output.
-    // Hardware encoders use their own preset vocabulary — left at defaults.
-    cmd.args(encoder_preset_args(video_encoder));
-
-    // HLS muxer settings.
-    cmd.arg("-f").arg("hls");
-    cmd.arg("-hls_time").arg("6");
-    cmd.arg("-hls_list_size").arg("0"); // keep all segments in playlist
-    cmd.arg("-hls_flags").arg("independent_segments");
-    cmd.arg("-hls_segment_type").arg("mpegts"); // .ts segments
-
-    // var_stream_map: one variant per (video, audio) pair. Per-type indices
-    // line up because the maps are interleaved above — variant i is the i-th
-    // video stream with the i-th audio stream.
-    let var_stream_parts: Vec<String> = (0..tiers.len()).map(|i| format!("v:{i},a:{i}")).collect();
-    cmd.arg("-var_stream_map").arg(var_stream_parts.join(" "));
-
-    // Master playlist: written by ffmpeg as master.m3u8 in the output dir.
-    // ffmpeg's auto-generated master playlist uses relative URLs.
-    // Each variant playlist is written as {tier_name}/playlist.m3u8.
-    cmd.arg("-master_pl_name").arg("master.m3u8");
-
-    // Segment filename pattern: %v/segment_%03d.ts
-    cmd.arg("-hls_segment_filename")
-        .arg(format!("{}/%v/segment_%03d.ts", output_dir.display()));
-
-    // Variant playlist paths: %v expands to the variant stream index label.
-    // We use a pattern that puts each variant playlist in its tier subdir.
-    cmd.arg(format!("{}/%v/playlist.m3u8", output_dir.display()));
+    let mut cmd: tokio::process::Command = build_hls_command(
+        input,
+        output_dir,
+        tiers,
+        video_encoder,
+        audio_encoder,
+        start_seconds,
+        &filter_complex,
+    )
+    .into();
 
     cmd.stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -396,6 +346,94 @@ pub async fn start_hls_transcode(
         session_dir: output_dir.to_path_buf(),
         stderr,
     })
+}
+
+/// Build the ffmpeg command for an HLS session without spawning it — split
+/// from [`start_hls_transcode`] so tests can assert the argument vector
+/// (start position, segment settings) deterministically. A `std` command so
+/// the args are inspectable; [`start_hls_transcode`] converts it to a tokio
+/// command for async spawning.
+fn build_hls_command(
+    input: &Path,
+    output_dir: &Path,
+    tiers: &[&RenditionTier],
+    video_encoder: &str,
+    audio_encoder: &str,
+    start_seconds: f64,
+    filter_complex: &str,
+) -> std::process::Command {
+    let mut cmd = std::process::Command::new("ffmpeg");
+
+    // Fast input seek: `-ss` before `-i` seeks the demuxer, so a lazy
+    // transcode starts at the requested position instead of from the file
+    // beginning (resume / far seeks). Keyframe granularity is fine — GOPs
+    // are 48 frames (~2s), well inside a 6s segment.
+    if start_seconds > 0.0 {
+        cmd.arg("-ss").arg(format!("{start_seconds:.3}"));
+    }
+
+    cmd.arg("-hide_banner")
+        .arg("-loglevel")
+        .arg("error")
+        .arg("-i")
+        .arg(input)
+        .arg("-filter_complex")
+        .arg(filter_complex);
+
+    // Map each scaled video output with its own encoded audio copy. The
+    // audio is re-encoded per variant because the HLS muxer rejects a single
+    // audio stream referenced by more than one variant definition ("Same
+    // elementary stream found more than once in two different variant
+    // definitions") — the shared-audio form made every multi-tier session
+    // fail on sources above 480p, on every ffmpeg version tested.
+    for (i, tier) in tiers.iter().enumerate() {
+        cmd.arg("-map").arg(format!("[v{i}out]"));
+        cmd.arg(format!("-c:v:{i}")).arg(video_encoder);
+        cmd.arg(format!("-b:v:{i}"))
+            .arg(format!("{}k", tier.video_bitrate_kbps));
+        // Keyframe interval: 2× segment duration for clean seeking.
+        cmd.arg(format!("-g:{i}")).arg("48");
+        cmd.arg(format!("-keyint_min:{i}")).arg("48");
+        // Force closed GOPs so segments are independently decodable.
+        cmd.arg(format!("-flags:{i}")).arg("+cgop");
+        cmd.arg("-map").arg("0:a:0");
+        cmd.arg(format!("-c:a:{i}")).arg(audio_encoder);
+        cmd.arg(format!("-b:a:{i}")).arg("128k");
+    }
+
+    // Software x264 gets a fast preset so the first segment lands quickly
+    // (the master playlist appears only after it, and playback start waits
+    // on it); the `v` stream specifier applies it to every video output.
+    // Hardware encoders use their own preset vocabulary — left at defaults.
+    cmd.args(encoder_preset_args(video_encoder));
+
+    // HLS muxer settings.
+    cmd.arg("-f").arg("hls");
+    cmd.arg("-hls_time").arg("6");
+    cmd.arg("-hls_list_size").arg("0"); // keep all segments in playlist
+    cmd.arg("-hls_flags").arg("independent_segments");
+    cmd.arg("-hls_segment_type").arg("mpegts"); // .ts segments
+
+    // var_stream_map: one variant per (video, audio) pair. Per-type indices
+    // line up because the maps are interleaved above — variant i is the i-th
+    // video stream with the i-th audio stream.
+    let var_stream_parts: Vec<String> = (0..tiers.len()).map(|i| format!("v:{i},a:{i}")).collect();
+    cmd.arg("-var_stream_map").arg(var_stream_parts.join(" "));
+
+    // Master playlist: written by ffmpeg as master.m3u8 in the output dir.
+    // ffmpeg's auto-generated master playlist uses relative URLs.
+    // Each variant playlist is written as {tier_name}/playlist.m3u8.
+    cmd.arg("-master_pl_name").arg("master.m3u8");
+
+    // Segment filename pattern: %v/segment_%03d.ts
+    cmd.arg("-hls_segment_filename")
+        .arg(format!("{}/%v/segment_%03d.ts", output_dir.display()));
+
+    // Variant playlist paths: %v expands to the variant stream index label.
+    // We use a pattern that puts each variant playlist in its tier subdir.
+    cmd.arg(format!("{}/%v/playlist.m3u8", output_dir.display()));
+
+    cmd
 }
 
 /// Wait up to `grace` for the transcode process to exit on its own. Returns
@@ -737,7 +775,7 @@ mod tests {
             "a 720p source should produce at least two active tiers"
         );
 
-        let mut handle = start_hls_transcode(&input, &output_dir, &tiers, "libx264", "aac")
+        let mut handle = start_hls_transcode(&input, &output_dir, &tiers, "libx264", "aac", 0.0)
             .await
             .expect("HLS transcode should start");
 
@@ -800,6 +838,47 @@ mod tests {
         }
     }
 
+    #[test]
+    fn build_hls_command_omits_ss_at_zero_start() {
+        let args: Vec<String> = build_hls_command(
+            Path::new("/media/in.mkv"),
+            Path::new("/cache/sess"),
+            &[&RENDITION_LADDER[0]],
+            "libx264",
+            "aac",
+            0.0,
+            "[0:v]split=1[v0];[v0]scale=1920:1080[v0out]",
+        )
+        .get_args()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+
+        assert!(!args.iter().any(|a| a == "-ss"), "no -ss at start 0");
+    }
+
+    #[test]
+    fn build_hls_command_seeks_input_when_started_mid_stream() {
+        let args: Vec<String> = build_hls_command(
+            Path::new("/media/in.mkv"),
+            Path::new("/cache/sess"),
+            &[&RENDITION_LADDER[0]],
+            "libx264",
+            "aac",
+            4440.0,
+            "[0:v]split=1[v0];[0:v]scale=1920:1080[v0out]",
+        )
+        .get_args()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+
+        // `-ss` must appear before `-i` (fast input seek) and carry the
+        // requested start position.
+        let ss_index = args.iter().position(|a| a == "-ss").expect("-ss present");
+        assert_eq!(args[ss_index + 1], "4440.000");
+        let i_index = args.iter().position(|a| a == "-i").expect("-i present");
+        assert!(ss_index < i_index, "-ss must precede -i");
+    }
+
     /// Generate a short h264+aac test input. Returns `None` when ffmpeg is
     /// absent or generation fails (test skipped, same policy as the
     /// integration test above).
@@ -858,9 +937,10 @@ mod tests {
         // An encoder that exists nowhere deterministically fails at startup
         // on every machine — the same shape as a container whose NVENC is
         // listed but unusable.
-        let mut handle = start_hls_transcode(&input, &output_dir, &tiers, "no-such-encoder", "aac")
-            .await
-            .expect("HLS transcode should start");
+        let mut handle =
+            start_hls_transcode(&input, &output_dir, &tiers, "no-such-encoder", "aac", 0.0)
+                .await
+                .expect("HLS transcode should start");
 
         assert!(
             exited_early(&mut handle, Duration::from_secs(10))

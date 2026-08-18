@@ -477,8 +477,8 @@ export const client = {
     },
     items: {
       hls: {
-        get: (id: string, init?: Omit<RequestInit, "body">) =>
-          api.GET("/api/v1/items/{id}/hls", { params: { path: { id } }, ...init }),
+        get: (id: string, query: paths["/api/v1/items/{id}/hls"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body">) =>
+          api.GET("/api/v1/items/{id}/hls", { params: { path: { id }, query }, ...init }),
       },
       stream: {
         get: (id: string, query: paths["/api/v1/items/{id}/stream"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body">) =>

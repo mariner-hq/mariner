@@ -74,13 +74,12 @@ pub enum HlsServiceError {
 // HlsService
 // ---------------------------------------------------------------------------
 
-/// Maximum number of concurrent HLS transcode sessions.
-///
-/// Each HLS session is one ffmpeg process encoding multiple renditions —
-/// more expensive than a single-profile transcode. Limit to 1 concurrent
-/// session to avoid resource exhaustion (same semaphore pattern as
-/// `TranscodeService`).
-const MAX_CONCURRENT_HLS: usize = 1;
+/// The default HLS transcode slot count when none is configured (see
+/// `hls.max_concurrent_sessions` in the config). Each HLS session is one
+/// ffmpeg process encoding multiple renditions — more expensive than a
+/// single-profile transcode — so the conservative default is 1; admins raise
+/// it for hardware that can handle concurrent ladder encodes.
+const DEFAULT_MAX_CONCURRENT_HLS: usize = 1;
 
 /// How long an NVENC session gets to prove it can encode before the service
 /// falls back to software. A healthy transcode runs for the whole media
@@ -120,8 +119,27 @@ enum Abort {
 struct SessionEntry {
     /// The user who started the session — only they (or an admin) may end it.
     user_id: String,
+    /// The client's per-tab/device identity: a new session from the SAME
+    /// client replaces (cancels) that client's old session, while sessions
+    /// from other tabs/devices are left alone. `None` for clients that don't
+    /// send one (legacy/third-party) — those never cancel anything.
+    client_id: Option<String>,
     /// Set to `true` to ask the session task to kill the transcode.
     cancel: watch::Sender<bool>,
+}
+
+/// Per-session start options (ADR-020: a cohesive parameter object instead
+/// of a growing argument list).
+#[derive(Debug, Clone, Default)]
+pub struct HlsSessionOptions {
+    /// Where in the source the lazy transcode begins (resume / far seeks):
+    /// the playlist window starts there, so a client that seeks back before
+    /// it must start a new session. `0` = from the beginning.
+    pub start_seconds: f64,
+    /// The client's per-tab/device identity (opaque): a new session cancels
+    /// that client's previous session (quick back/forward navigation replaces
+    /// the same tab's stream) but never touches other tabs/devices.
+    pub client_id: Option<String>,
 }
 
 /// HLS adaptive-bitrate streaming capability.
@@ -133,6 +151,8 @@ pub struct HlsService {
     cache_dir: PathBuf,
     segment_ttl: Duration,
     semaphore: Arc<Semaphore>,
+    /// Configured concurrent-session cap (see `hls.max_concurrent_sessions`).
+    max_concurrent: usize,
     nvenc_available: bool,
     /// Live sessions by id — `end_session` cancels a specific transcode, and
     /// each session task deregisters itself when it exits.
@@ -153,12 +173,16 @@ fn resolve_video_encoder(nvenc_available: bool, sw_encoder: &'static str) -> &'s
 }
 
 impl HlsService {
-    /// Create an HLS service with software-only encoding.
-    pub fn new(cache_dir: PathBuf, segment_ttl_seconds: u64) -> Self {
+    /// Create an HLS service with software-only encoding and `max_concurrent`
+    /// concurrent transcode sessions (each session is one ffmpeg process
+    /// encoding the whole rendition ladder).
+    pub fn new(cache_dir: PathBuf, segment_ttl_seconds: u64, max_concurrent: usize) -> Self {
+        let max_concurrent = max_concurrent.max(DEFAULT_MAX_CONCURRENT_HLS);
         Self {
             cache_dir,
             segment_ttl: Duration::from_secs(segment_ttl_seconds),
-            semaphore: Arc::new(Semaphore::new(MAX_CONCURRENT_HLS)),
+            semaphore: Arc::new(Semaphore::new(max_concurrent)),
+            max_concurrent,
             nvenc_available: false,
             sessions: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
         }
@@ -180,6 +204,11 @@ impl HlsService {
         self.segment_ttl
     }
 
+    /// The configured number of concurrent transcode sessions.
+    pub fn max_concurrent(&self) -> usize {
+        self.max_concurrent
+    }
+
     /// Start an HLS transcoding session for a media item.
     ///
     /// 1. Fetches technical info to determine source resolution and codecs.
@@ -191,7 +220,8 @@ impl HlsService {
     /// The caller should NOT await the handle; it is stored in-memory for
     /// cleanup/lifecycle management. A `restriction` rejects restricted items
     /// (defense in depth — the streaming handler already checks via
-    /// `resolve_metadata`).
+    /// `resolve_metadata`). `options` carries the start position and the
+    /// client identity (see [`HlsSessionOptions`]).
     pub async fn start_session(
         &self,
         pool: &sqlx::SqlitePool,
@@ -199,6 +229,7 @@ impl HlsService {
         file_path: &Path,
         restriction: Option<&ContentRestriction>,
         user_id: &UserId,
+        options: HlsSessionOptions,
     ) -> Result<HlsSessionInfo, HlsServiceError> {
         assert_item_viewable(pool, restriction, item_id.clone())
             .await
@@ -233,6 +264,15 @@ impl HlsService {
         let audio_enc = audio_encoder_for("aac")
             .ok_or_else(|| HlsServiceError::UnsupportedEncoder("aac".into()))?;
 
+        // A new session replaces the same client's previous session (quick
+        // back/forward navigation re-opens the same tab) before waiting for
+        // the slot, so the old transcode shuts down and drops its permit
+        // while this request waits — the wait succeeds in milliseconds
+        // instead of timing out with Busy. Other tabs/devices (different
+        // client ids) are left alone: they hold their own slots.
+        self.cancel_sessions_for_client(user_id.as_str(), options.client_id.as_deref())
+            .await;
+
         let permit =
             tokio::time::timeout(SESSION_SLOT_WAIT, self.semaphore.clone().acquire_owned())
                 .await
@@ -246,8 +286,15 @@ impl HlsService {
             .unwrap_or("unknown")
             .to_string();
 
-        let mut handle =
-            hls::start_hls_transcode(file_path, &session_dir, &tiers, video_enc, audio_enc).await?;
+        let mut handle = hls::start_hls_transcode(
+            file_path,
+            &session_dir,
+            &tiers,
+            video_enc,
+            audio_enc,
+            options.start_seconds,
+        )
+        .await?;
 
         // A hardware encoder can fail at process start even when startup
         // detection listed it (GPU/driver mismatch inside a container). Give
@@ -283,9 +330,15 @@ impl HlsService {
                 .and_then(|n| n.to_str())
                 .unwrap_or("unknown")
                 .to_string();
-            handle =
-                hls::start_hls_transcode(file_path, &session_dir, &tiers, sw_video_enc, audio_enc)
-                    .await?;
+            handle = hls::start_hls_transcode(
+                file_path,
+                &session_dir,
+                &tiers,
+                sw_video_enc,
+                audio_enc,
+                options.start_seconds,
+            )
+            .await?;
         }
 
         // Clone for the background task before the string is consumed by the return value.
@@ -311,6 +364,7 @@ impl HlsService {
                 bg_session_id.clone(),
                 SessionEntry {
                     user_id: user_id.as_str().to_string(),
+                    client_id: options.client_id,
                     cancel: cancel_tx,
                 },
             );
@@ -425,6 +479,21 @@ impl HlsService {
         hls::is_valid_session_id(session_id).then(|| self.cache_dir.join(session_id))
     }
 
+    /// Cancel every live session owned by `user_id` with the same `client_id`
+    /// — the one-live-session-per-client policy, applied before a new session
+    /// starts. A stale session from the same tab (closed and re-opened
+    /// quickly) must not hold the transcode slot while the new one waits;
+    /// sessions from other tabs/devices are untouched.
+    async fn cancel_sessions_for_client(&self, user_id: &str, client_id: Option<&str>) {
+        let Some(client_id) = client_id else { return };
+        let sessions = self.sessions.lock().await;
+        for entry in sessions.values() {
+            if entry.user_id == user_id && entry.client_id.as_deref() == Some(client_id) {
+                let _ = entry.cancel.send(true);
+            }
+        }
+    }
+
     /// End a live HLS session: stop its transcode, remove its session dir,
     /// and release the single transcode slot immediately. Only the session's
     /// owner (or an admin) can end it; an unknown or foreign session reports
@@ -493,15 +562,23 @@ mod tests {
     #[test]
     fn service_creates_with_defaults() {
         let (_tmp, cache) = test_cache_dir();
-        let service = HlsService::new(cache.clone(), 3600);
+        let service = HlsService::new(cache.clone(), 3600, 1);
         assert_eq!(service.cache_dir(), cache.as_path());
         assert_eq!(service.segment_ttl(), Duration::from_secs(3600));
+        assert_eq!(service.max_concurrent(), 1);
+    }
+
+    #[test]
+    fn service_caps_at_the_configured_concurrency() {
+        let (_tmp, cache) = test_cache_dir();
+        let service = HlsService::new(cache, 3600, 3);
+        assert_eq!(service.max_concurrent(), 3);
     }
 
     #[test]
     fn session_dir_resolves_correctly() {
         let (_tmp, cache) = test_cache_dir();
-        let service = HlsService::new(cache.clone(), 3600);
+        let service = HlsService::new(cache.clone(), 3600, 1);
         let id = uuid::Uuid::new_v4().to_string();
         assert_eq!(service.session_dir(&id), Some(cache.join(id)));
     }
@@ -509,7 +586,7 @@ mod tests {
     #[test]
     fn session_dir_rejects_non_uuid_segments() {
         let (_tmp, cache) = test_cache_dir();
-        let service = HlsService::new(cache.clone(), 3600);
+        let service = HlsService::new(cache.clone(), 3600, 1);
         // Path traversal / junk segments must never resolve to a path.
         assert_eq!(service.session_dir(".."), None);
         assert_eq!(service.session_dir("abc123"), None);
@@ -519,7 +596,7 @@ mod tests {
     #[test]
     fn with_nvenc_sets_flag() {
         let (_tmp, cache) = test_cache_dir();
-        let service = HlsService::new(cache, 3600).with_nvenc();
+        let service = HlsService::new(cache, 3600, 1).with_nvenc();
         assert!(service.nvenc_available);
     }
 
@@ -540,7 +617,7 @@ mod tests {
     #[tokio::test]
     async fn cleanup_returns_zero_for_empty_cache() {
         let (_tmp, cache) = test_cache_dir();
-        let service = HlsService::new(cache, 1); // 1-second TTL
+        let service = HlsService::new(cache, 1, 1); // 1-second TTL
         let removed = service
             .cleanup_expired()
             .await
@@ -578,12 +655,14 @@ mod tests {
         service: &HlsService,
         session_id: &str,
         owner: &str,
+        client_id: Option<&str>,
     ) -> watch::Receiver<bool> {
         let (tx, rx) = watch::channel(false);
         service.sessions.lock().await.insert(
             session_id.to_string(),
             SessionEntry {
                 user_id: owner.to_string(),
+                client_id: client_id.map(str::to_string),
                 cancel: tx,
             },
         );
@@ -593,12 +672,13 @@ mod tests {
     #[tokio::test]
     async fn end_session_cancels_an_owned_session() {
         let (_tmp, cache) = test_cache_dir();
-        let service = HlsService::new(cache, 3600);
+        let service = HlsService::new(cache, 3600, 1);
         let session_id = uuid::Uuid::new_v4().to_string();
         let mut rx = register_test_session(
             &service,
             &session_id,
             "550e8400-e29b-41d4-a716-446655440000",
+            Some("tab-1"),
         )
         .await;
 
@@ -618,12 +698,13 @@ mod tests {
     #[tokio::test]
     async fn end_session_denies_other_users() {
         let (_tmp, cache) = test_cache_dir();
-        let service = HlsService::new(cache, 3600);
+        let service = HlsService::new(cache, 3600, 1);
         let session_id = uuid::Uuid::new_v4().to_string();
         let rx = register_test_session(
             &service,
             &session_id,
             "550e8400-e29b-41d4-a716-446655440000",
+            None,
         )
         .await;
 
@@ -642,12 +723,13 @@ mod tests {
     #[tokio::test]
     async fn end_session_admin_can_end_any_session() {
         let (_tmp, cache) = test_cache_dir();
-        let service = HlsService::new(cache, 3600);
+        let service = HlsService::new(cache, 3600, 1);
         let session_id = uuid::Uuid::new_v4().to_string();
         let mut rx = register_test_session(
             &service,
             &session_id,
             "550e8400-e29b-41d4-a716-446655440000",
+            Some("tab-1"),
         )
         .await;
 
@@ -665,16 +747,53 @@ mod tests {
     #[tokio::test]
     async fn end_session_unknown_session_reports_not_found() {
         let (_tmp, cache) = test_cache_dir();
-        let service = HlsService::new(cache, 3600);
+        let service = HlsService::new(cache, 3600, 1);
 
         let err = service
             .end_session(
-                "no-such-session",
+                &uuid::Uuid::new_v4().to_string(),
                 &test_user("550e8400-e29b-41d4-a716-446655440000"),
                 false,
             )
             .await
-            .expect_err("unknown session must be reported");
+            .expect_err("unknown session must be reported not found");
         assert!(matches!(err, HlsServiceError::SessionNotFound(_)));
+    }
+
+    #[tokio::test]
+    async fn starting_a_session_cancels_only_the_same_clients_previous_session() {
+        let (_tmp, cache) = test_cache_dir();
+        let service = HlsService::new(cache, 3600, 1);
+        let alice = "550e8400-e29b-41d4-a716-446655440000";
+        let bob = "550e8400-e29b-41d4-a716-446655440001";
+        let mut alice_tab1_rx =
+            register_test_session(&service, "alice-tab1", alice, Some("tab-1")).await;
+        let alice_tab2_rx =
+            register_test_session(&service, "alice-tab2", alice, Some("tab-2")).await;
+        let bob_rx = register_test_session(&service, "bob-tab1", bob, Some("tab-1")).await;
+
+        // A new session from Alice's tab-1 replaces her tab-1 session (the
+        // quick back/forward case), so its transcode shuts down and frees the
+        // slot — but other tabs and other users are untouched: they may hold
+        // their own slots under a higher concurrency cap.
+        service
+            .cancel_sessions_for_client(alice, Some("tab-1"))
+            .await;
+        assert!(
+            alice_tab1_rx.changed().await.is_ok(),
+            "alice's tab-1 session must be cancelled"
+        );
+        assert!(*alice_tab1_rx.borrow());
+        assert!(
+            !*alice_tab2_rx.borrow(),
+            "alice's other tab must stay alive"
+        );
+        assert!(!*bob_rx.borrow(), "bob's session must stay alive");
+
+        // Clients without an identity never cancel anything.
+        // Clients without an identity never cancel anything.
+        let anonymous_rx = register_test_session(&service, "anonymous", alice, None).await;
+        service.cancel_sessions_for_client(alice, None).await;
+        assert!(!*anonymous_rx.borrow(), "anonymous sessions are left alone");
     }
 }

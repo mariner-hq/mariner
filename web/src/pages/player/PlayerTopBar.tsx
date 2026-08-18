@@ -30,7 +30,7 @@ export const PlayerTopBar = memo(function PlayerTopBar({
       inert={!chromeVisible}
       className={cn(
         "absolute left-0 top-0 z-10 flex w-full items-start justify-between p-gutter-desktop transition-opacity duration-300",
-        chromeVisible ? "opacity-100" : "pointer-events-none opacity-0",
+        chromeVisible ? "pointer-events-auto opacity-100" : "pointer-events-none opacity-0",
       )}
     >
       <div className="flex items-center gap-unit">

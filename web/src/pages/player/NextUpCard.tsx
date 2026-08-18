@@ -70,7 +70,7 @@ export const NextUpCard = memo(function NextUpCard({
   }, [autoplay]);
 
   return (
-    <div className="absolute inset-0 z-30 flex items-center justify-center bg-black/80 p-4">
+    <div className="pointer-events-auto absolute inset-0 z-30 flex items-center justify-center bg-black/80 p-4">
       <div className="w-full max-w-md overflow-hidden rounded-xl border border-outline-variant bg-surface-container-high shadow-2xl">
         <div className="relative h-40">
           <ArtImage src={backdropUrl} alt="" loading="eager" className="h-full w-full object-cover" />

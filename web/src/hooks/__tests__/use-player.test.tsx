@@ -1,15 +1,26 @@
-import { act, fireEvent, screen, waitFor } from "@testing-library/react";
-import { describe, expect, it, vi, beforeEach, type MockInstance } from "vitest";
+import { act, fireEvent, waitFor } from "@testing-library/react";
+import { useEffect, useRef } from "react";
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  Outlet,
+  RouterProvider,
+} from "@tanstack/react-router";
+import { describe, expect, it, vi, afterEach, beforeEach, type MockInstance } from "vitest";
 import { renderWithProvider } from "@/test/render-page";
 import { createClientMocksFromRef, createClientMockShape } from "@/test/mocks/client";
+import { PlayerProvider } from "@/pages/player/PlayerProvider";
 import { strings } from "@/lib/strings";
+import { usePlayer, type PlayerContextValue } from "@/hooks/use-player";
 import type { components } from "@/types/api";
 
 type ItemResponse = components["schemas"]["ItemResponse"];
 type PlaybackStateResponse = components["schemas"]["PlaybackStateResponse"];
 type SubtitleResponse = components["schemas"]["SubtitleResponse"];
 
-/** The mocked hls.js instance the hook creates — the test drives events
+/** The mocked hls.js instance the provider creates — the test drives events
  *  through it (LEVELS_UPDATED, ERROR) and inspects level switching. */
 interface MockHlsInstance {
   loadSource: ReturnType<typeof vi.fn>;
@@ -72,14 +83,13 @@ vi.mock("hls.js", () => {
   return { default: MockHls };
 });
 
-// The server transcodes lazily — the hook polls the master playlist into
+// The server transcodes lazily — the provider polls the master playlist into
 // existence before loading it. Resolve immediately by default; individual
 // tests override the mock to exercise the warm-up and timeout paths.
 vi.mock("@/lib/hls-manifest", () => ({
   waitForManifestReady: vi.fn(async () => true),
 }));
 
-import { usePlayer } from "@/hooks/use-player";
 import { waitForManifestReady } from "@/lib/hls-manifest";
 
 /* ------------------------------------------------------------------ */
@@ -107,11 +117,16 @@ function mockItem(overrides: Partial<ItemResponse> = {}): ItemResponse {
   };
 }
 
-const mockHlsSession = {
-  session_id: "sess-1",
-  master_playlist_url: "/api/v1/hls/sess-1/master.m3u8",
-  active_tiers: ["1080p", "720p"],
-};
+function mockHlsSession(overrides: Partial<components["schemas"]["HlsSessionResponse"]> = {}) {
+  return {
+    session_id: "sess-1",
+    master_playlist_url: "/api/v1/hls/sess-1/master.m3u8",
+    active_tiers: ["1080p", "720p"],
+    duration_seconds: 2_590,
+    start_seconds: 0,
+    ...overrides,
+  };
+}
 
 const mockPlaybackState: PlaybackStateResponse = {
   media_item_id: "item-1",
@@ -138,24 +153,55 @@ function mockSubtitle(overrides: Partial<SubtitleResponse> = {}): SubtitleRespon
 }
 
 /* ------------------------------------------------------------------ */
-/*  Harness: the hook needs a real <video> element in the DOM          */
+/*  Harness: mirrors PlayerPage — opens the item on mount, leaves on     */
+/*  unmount, and exposes the context for assertions. The provider        */
+/*  renders the <video> element itself.                                  */
 /* ------------------------------------------------------------------ */
 
-type PlayerResult = ReturnType<typeof usePlayer>;
+type PlayerResult = PlayerContextValue;
 
 function renderPlayer(itemId: string) {
   const resultRef: { current: PlayerResult | null } = { current: null };
   function Harness() {
-    const player = usePlayer(itemId);
+    const player = usePlayer();
     resultRef.current = player;
-    return <video ref={player.videoRef} data-testid="player-video" />;
+    const actionsRef = useRef(player.actions);
+    useEffect(() => {
+      actionsRef.current = player.actions;
+    });
+    useEffect(() => {
+      actionsRef.current.open(itemId);
+      return () => actionsRef.current.leave();
+      // itemId is fixed per harness render — the effect runs once on mount.
+    }, []);
+    return null;
   }
-  const utils = renderWithProvider(<Harness />);
+  // The provider needs a router context (it navigates for the mini-player);
+  // mirror the real layout: provider above the page, inside the router.
+  const rootRoute = createRootRoute({
+    component: () => (
+      <PlayerProvider>
+        <Outlet />
+      </PlayerProvider>
+    ),
+  });
+  const harnessRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/",
+    component: Harness,
+  });
+  const router = createRouter({
+    routeTree: rootRoute.addChildren([harnessRoute]),
+    history: createMemoryHistory({ initialEntries: ["/"] }),
+  });
+  const utils = renderWithProvider(<RouterProvider router={router} />);
   return { resultRef, unmount: utils.unmount };
 }
 
 function videoEl(): HTMLVideoElement {
-  return screen.getByTestId("player-video");
+  const video = document.querySelector<HTMLVideoElement>('[data-testid="player-video"]');
+  if (!video) throw new Error("no player video element rendered");
+  return video;
 }
 
 /** Drive the video into a known media state (duration + currentTime). */
@@ -170,7 +216,26 @@ function setMediaState(duration: number, currentTime: number) {
 function setupApi() {
   const api = createClientMocksFromRef(clientRef);
   api("items.getById.get").mockResolvedValue({ data: mockItem(), error: undefined });
-  api("streaming.items.hls.get").mockResolvedValue({ data: mockHlsSession, error: undefined });
+  api("items.technical_info.get").mockResolvedValue({
+    data: {
+      audio_tracks: [],
+      subtitle_tracks: [],
+      // jsdom's canPlayType always returns "" → not directly playable → the
+      // player picks the HLS (transcode) path.
+      summary: {
+        container: "matroska,webm",
+        video_codec: "h264",
+        audio_codec: "aac",
+        resolution_width: 1920,
+        resolution_height: 1080,
+        duration_seconds: 2_590,
+        created_at: 0,
+        updated_at: 0,
+      },
+    },
+    error: undefined,
+  });
+  api("streaming.items.hls.get").mockResolvedValue({ data: mockHlsSession(), error: undefined });
   api("streaming.hls.deleteById.delete").mockResolvedValue({ data: undefined, error: undefined });
   api("subtitles.items.subtitles.get").mockResolvedValue({ data: [], error: undefined });
   api("items.trickplay.get").mockResolvedValue({ data: undefined, error: { code: "not_found", message: "no trickplay" } });
@@ -190,14 +255,20 @@ async function waitForHls(resultRef: { current: PlayerResult | null }) {
 /*  Tests                                                              */
 /* ------------------------------------------------------------------ */
 
-describe("usePlayer", () => {
+describe("PlayerProvider", () => {
   let playSpy: MockInstance<() => Promise<void>>;
 
   beforeEach(() => {
-    vi.clearAllMocks();
+    // restoreAllMocks undoes the canPlayType spies the direct-play tests
+    // install (clearAllMocks only clears calls, not implementations).
+    vi.restoreAllMocks();
     hlsMockRef.current = null;
     playSpy = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
     vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
   });
 
   it("fetches item, HLS session, subtitles, trickplay, next-up and playback state on mount", async () => {
@@ -207,21 +278,30 @@ describe("usePlayer", () => {
       data: mockItem({ id: "item-2", title: "Next Episode", season_id: "season-1", episode_number: 2 }),
       error: undefined,
     });
-    api("playback.items.playback_state.get").mockResolvedValue({ data: mockPlaybackState, error: undefined });
 
     const { resultRef } = renderPlayer("item-1");
     await waitFor(() => expect(resultRef.current?.item?.title).toBe("Test Movie"));
 
     expect(api("items.getById.get")).toHaveBeenCalledWith("item-1");
-    expect(api("streaming.items.hls.get")).toHaveBeenCalledWith("item-1");
+    // No saved position → the session starts from the beginning (after the
+    // resume decision settles: the item and playback state both resolve).
+    await waitFor(() =>
+      expect(api("streaming.items.hls.get")).toHaveBeenCalledWith(
+        "item-1",
+        expect.objectContaining({ start_seconds: 0 }),
+      ),
+    );
     expect(api("subtitles.items.subtitles.get")).toHaveBeenCalledWith("item-1");
     expect(api("items.trickplay.get")).toHaveBeenCalledWith("item-1");
     expect(api("playback.items.next_up.get")).toHaveBeenCalledWith("item-1");
     expect(api("playback.items.playback_state.get")).toHaveBeenCalledWith("item-1");
-    expect(resultRef.current?.hlsUrl).toBe("/api/v1/hls/sess-1/master.m3u8");
+    expect(resultRef.current?.sessionStart).toBe(0);
     expect(resultRef.current?.subtitleTracks).toHaveLength(1);
     expect(resultRef.current?.trickplay).toBeNull();
     expect(resultRef.current?.nextUp?.id).toBe("item-2");
+    // The seek-bar/timer total comes from the probed duration in the session
+    // response — never the growing transcode window.
+    expect(resultRef.current?.state.duration).toBe(2_590);
   });
 
   it("does not fetch anything when the item id is empty", () => {
@@ -242,6 +322,9 @@ describe("usePlayer", () => {
     // The manifest retry config covers transient failures after the
     // warm-up poll handed a ready playlist to hls.js.
     expect(hls?.config?.manifestLoadingMaxRetry).toBe(8);
+    // The lazy transcode playlist has no ENDLIST until the file is done;
+    // anchoring to the window start avoids the live-edge skip (~3 segments).
+    expect(hls?.config?.startPosition).toBe(0);
   });
 
   it("waits for the master playlist before handing the URL to hls.js", async () => {
@@ -309,7 +392,125 @@ describe("usePlayer", () => {
     );
   });
 
-  it("offers to resume from a saved in-progress position and parks the video there", async () => {
+  it("direct-plays a compatible source without minting an HLS session", async () => {
+    const api = setupApi();
+    // The browser reports it can play mp4/h264/aac → direct play, no transcode.
+    vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockReturnValue("probably");
+    api("items.technical_info.get").mockResolvedValue({
+      data: {
+        audio_tracks: [],
+        subtitle_tracks: [],
+        summary: {
+          container: "mov,mp4,m4a,3gp,3g2,mj2",
+          video_codec: "h264",
+          audio_codec: "aac",
+          resolution_width: 1920,
+          resolution_height: 1080,
+          duration_seconds: 2_590,
+          created_at: 0,
+          updated_at: 0,
+        },
+      },
+      error: undefined,
+    });
+
+    const { resultRef } = renderPlayer("item-1");
+    await waitFor(() => expect(resultRef.current?.state.mode).toBe("direct"));
+    await waitFor(() => expect(videoEl().src).toContain("/api/v1/items/item-1/stream"));
+
+    expect(api("streaming.items.hls.get")).not.toHaveBeenCalled();
+    // The element starts playing once its metadata is ready (canplay).
+    fireEvent(videoEl(), new Event("canplay"));
+    await waitFor(() => expect(playSpy).toHaveBeenCalled());
+  });
+
+  it("resumes in direct mode by seeking the element once metadata arrives", async () => {
+    const api = setupApi();
+    vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockReturnValue("probably");
+    api("items.technical_info.get").mockResolvedValue({
+      data: {
+        audio_tracks: [],
+        subtitle_tracks: [],
+        summary: {
+          container: "mov,mp4,m4a,3gp,3g2,mj2",
+          video_codec: "h264",
+          audio_codec: "aac",
+          resolution_width: 1920,
+          resolution_height: 1080,
+          duration_seconds: 2_590,
+          created_at: 0,
+          updated_at: 0,
+        },
+      },
+      error: undefined,
+    });
+    api("playback.items.playback_state.get").mockResolvedValue({ data: mockPlaybackState, error: undefined });
+
+    const { resultRef } = renderPlayer("item-1");
+    await waitFor(() => expect(resultRef.current?.state.resumeOpen).toBe(true));
+    // Direct play mints no session before the choice either.
+    expect(api("streaming.items.hls.get")).not.toHaveBeenCalled();
+
+    act(() => {
+      resultRef.current?.actions.resumeFromPosition(754);
+    });
+    await waitFor(() => expect(videoEl().src).toContain("/api/v1/items/item-1/stream"));
+
+    // The position applies once the element can play (native seek).
+    fireEvent(videoEl(), new Event("canplay"));
+    expect(videoEl().currentTime).toBe(754);
+    await waitFor(() => expect(playSpy).toHaveBeenCalled());
+  });
+
+  it("seeks natively in direct mode without re-minting", async () => {
+    const api = setupApi();
+    vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockReturnValue("probably");
+    api("items.technical_info.get").mockResolvedValue({
+      data: {
+        audio_tracks: [],
+        subtitle_tracks: [],
+        summary: {
+          container: "mov,mp4,m4a,3gp,3g2,mj2",
+          video_codec: "h264",
+          audio_codec: "aac",
+          resolution_width: 1920,
+          resolution_height: 1080,
+          duration_seconds: 2_590,
+          created_at: 0,
+          updated_at: 0,
+        },
+      },
+      error: undefined,
+    });
+
+    const { resultRef } = renderPlayer("item-1");
+    await waitFor(() => expect(resultRef.current?.state.mode).toBe("direct"));
+    await waitFor(() => expect(videoEl().src).toContain("/stream"));
+
+    setMediaState(120, 50);
+    act(() => {
+      resultRef.current?.actions.seek(90);
+    });
+    expect(videoEl().currentTime).toBe(90);
+    expect(api("streaming.items.hls.get")).not.toHaveBeenCalled();
+  });
+
+  it("retries the session request when the transcode slot is busy", async () => {
+    const api = setupApi();
+    // A 503 means another session (usually our own just-ended one after a
+    // quick back/forward) still holds the transcode slot — the player waits
+    // it out instead of surfacing a failure overlay.
+    api("streaming.items.hls.get")
+      .mockResolvedValueOnce({ data: undefined, error: { code: "service_unavailable", message: "busy" } })
+      .mockResolvedValueOnce({ data: mockHlsSession(), error: undefined });
+
+    const { resultRef } = renderPlayer("item-1");
+    await waitFor(() => expect(api("streaming.items.hls.get")).toHaveBeenCalledTimes(2), { timeout: 6_000 });
+    await waitForHls(resultRef);
+    expect(resultRef.current?.hlsError).toBe(false);
+  });
+
+  it("offers to resume and mints the session at the saved position on choice", async () => {
     const api = setupApi();
     api("playback.items.playback_state.get").mockResolvedValue({ data: mockPlaybackState, error: undefined });
 
@@ -317,9 +518,42 @@ describe("usePlayer", () => {
     await waitFor(() => expect(resultRef.current?.state.resumeOpen).toBe(true));
     expect(resultRef.current?.shouldOfferResume).toBe(true);
 
-    // The video is parked at the resume frame behind the dialog once ready.
-    fireEvent(videoEl(), new Event("canplay"));
-    expect(videoEl().currentTime).toBe(754);
+    // Nothing is transcoded until the user decides — no session request.
+    expect(api("streaming.items.hls.get")).not.toHaveBeenCalled();
+
+    act(() => {
+      resultRef.current?.actions.resumeFromPosition(754);
+    });
+
+    await waitFor(() =>
+      expect(api("streaming.items.hls.get")).toHaveBeenCalledWith(
+        "item-1",
+        expect.objectContaining({ start_seconds: 754 }),
+      ),
+    );
+    await waitForHls(resultRef);
+    // The session window starts at the resume point; media time 0 = content 754.
+    expect(resultRef.current?.sessionStart).toBe(754);
+  });
+
+  it("restart from the resume dialog starts a session at the beginning", async () => {
+    const api = setupApi();
+    api("playback.items.playback_state.get").mockResolvedValue({ data: mockPlaybackState, error: undefined });
+
+    const { resultRef } = renderPlayer("item-1");
+    await waitFor(() => expect(resultRef.current?.state.resumeOpen).toBe(true));
+
+    act(() => {
+      resultRef.current?.actions.resumeFromPosition(0);
+    });
+
+    await waitFor(() =>
+      expect(api("streaming.items.hls.get")).toHaveBeenCalledWith(
+        "item-1",
+        expect.objectContaining({ start_seconds: 0 }),
+      ),
+    );
+    expect(resultRef.current?.state.resumeOpen).toBe(false);
   });
 
   it("does not offer resume for completed or zero positions, and starts playback", async () => {
@@ -342,6 +576,67 @@ describe("usePlayer", () => {
 
     expect(resultRef.current?.shouldOfferResume).toBe(false);
     await waitFor(() => expect(playSpy).toHaveBeenCalled());
+  });
+
+  it("seeks within the transcoded window directly on the media element", async () => {
+    setupApi();
+    const { resultRef } = renderPlayer("item-1");
+    await waitForHls(resultRef);
+
+    // Transcode window so far: [0, 120]; seek inside it → plain media seek.
+    setMediaState(120, 100);
+    act(() => {
+      resultRef.current?.actions.seek(50);
+    });
+    expect(videoEl().currentTime).toBe(50);
+  });
+
+  it("re-mints the session at the target for a far seek and ends the old session", async () => {
+    const api = setupApi();
+    // First call (start 0) returns sess-1; the far-seek re-mint returns a
+    // fresh session starting at the target.
+    api("streaming.items.hls.get")
+      .mockResolvedValueOnce({ data: mockHlsSession(), error: undefined })
+      .mockResolvedValueOnce({
+        data: mockHlsSession({
+          session_id: "sess-2",
+          start_seconds: 2_000,
+          master_playlist_url: "/api/v1/hls/sess-2/master.m3u8",
+        }),
+        error: undefined,
+      });
+    const { resultRef } = renderPlayer("item-1");
+    await waitForHls(resultRef);
+    expect(api("streaming.items.hls.get")).toHaveBeenCalledWith(
+      "item-1",
+      expect.objectContaining({ start_seconds: 0 }),
+    );
+
+    setMediaState(120, 100); // window edge = 120s
+    act(() => {
+      resultRef.current?.actions.seek(2_000);
+    });
+
+    // A new session is minted at the target (the old one is deleted).
+    await waitFor(() =>
+      expect(api("streaming.items.hls.get")).toHaveBeenCalledWith(
+        "item-1",
+        expect.objectContaining({ start_seconds: 2_000 }),
+      ),
+    );
+    await waitFor(() =>
+      expect(api("streaming.hls.deleteById.delete")).toHaveBeenCalledWith("sess-1", {
+        keepalive: true,
+      }),
+    );
+  });
+
+  it("exposes quality tiers from the session's ladder before the manifest parses", async () => {
+    setupApi();
+    const { resultRef } = renderPlayer("item-1");
+    await waitFor(() => expect(resultRef.current?.qualityLevels.length).toBeGreaterThan(0));
+
+    expect(resultRef.current?.qualityLevels.map((q) => q.label)).toEqual(["Auto", "1080p", "720p"]);
   });
 
   it("exposes quality tiers from the parsed HLS renditions and switches levels", async () => {
@@ -395,19 +690,26 @@ describe("usePlayer", () => {
     expect(resultRef.current?.state.buffering).toBe(true);
   });
 
-  it("saves the position on the playing → paused transition", async () => {
+  it("saves the position on the playing → paused transition in content time", async () => {
     const api = setupApi();
+    api("playback.items.playback_state.get").mockResolvedValue({ data: mockPlaybackState, error: undefined });
     const { resultRef } = renderPlayer("item-1");
+    await waitFor(() => expect(resultRef.current?.state.resumeOpen).toBe(true));
+
+    act(() => {
+      resultRef.current?.actions.resumeFromPosition(754);
+    });
     await waitForHls(resultRef);
 
+    // Media time 100 within a window that starts at 754 → content position 854.
     setMediaState(120, 100);
     fireEvent(videoEl(), new Event("play"));
     fireEvent(videoEl(), new Event("pause"));
 
     await waitFor(() => {
       expect(api("playback.items.playback_state.put")).toHaveBeenCalledWith("item-1", {
-        position_seconds: 100,
-        duration_seconds: 120,
+        position_seconds: 854,
+        duration_seconds: 2_590,
       });
     });
     expect(resultRef.current?.state.playing).toBe(false);
@@ -424,12 +726,12 @@ describe("usePlayer", () => {
     await waitFor(() => {
       expect(api("playback.items.playback_state.put")).toHaveBeenCalledWith("item-1", {
         position_seconds: 42,
-        duration_seconds: 120,
+        duration_seconds: 2_590,
       });
     });
   });
 
-  it("selects the default subtitle track and wires only servable <track> elements", async () => {
+  it("selects the default subtitle track and fetches its WebVTT for the layer", async () => {
     const api = setupApi();
     api("subtitles.items.subtitles.get").mockResolvedValue({
       data: [
@@ -441,18 +743,56 @@ describe("usePlayer", () => {
       error: undefined,
     });
 
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      text: async () =>
+        "WEBVTT\n\n00:00:00.000 --> 00:00:10.000\nHello\n\n00:00:10.000 --> 00:00:20.000\nWorld",
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
     const { resultRef } = renderPlayer("item-1");
     await waitFor(() => expect(resultRef.current?.state.subtitle).toBe("sub-default"));
 
-    const tracks = Array.from(videoEl().querySelectorAll("track"));
-    expect(tracks.map((track) => track.dataset.trackId)).toEqual(["sub-default", "sub-forced"]);
+    // The custom subtitle layer fetches the selected track's WebVTT.
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/v1/items/item-1/subtitles/sub-default",
+        expect.objectContaining({ credentials: "include" }),
+      ),
+    );
 
-    // A forced track stays visible while subtitles are off.
+    // Forced tracks render even when subtitles are off — the layer keeps
+    // fetching the forced track's VTT.
     act(() => {
       resultRef.current?.actions.setSubtitle(null);
     });
-    expect(tracks[1].dataset.trackId).toBe("sub-forced");
-    expect(videoEl().querySelector('track[data-track-id="sub-forced"]')?.getAttribute("data-forced")).toBe("1");
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/v1/items/item-1/subtitles/sub-forced",
+        expect.objectContaining({ credentials: "include" }),
+      ),
+    );
+  });
+
+  it("keeps subtitles off once the user turns them off", async () => {
+    const api = setupApi();
+    api("subtitles.items.subtitles.get").mockResolvedValue({
+      data: [mockSubtitle({ id: "sub-default", is_default: true })],
+      error: undefined,
+    });
+
+    const { resultRef } = renderPlayer("item-1");
+    await waitFor(() => expect(resultRef.current?.state.subtitle).toBe("sub-default"));
+
+    act(() => {
+      resultRef.current?.actions.setSubtitle(null);
+    });
+    expect(resultRef.current?.state.subtitle).toBeNull();
+
+    // The auto-select must not re-pick the default track after an explicit
+    // "Off" — the toggle would otherwise flash back immediately.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(resultRef.current?.state.subtitle).toBeNull();
   });
 
   it("keeps action callbacks referentially stable across re-renders", async () => {

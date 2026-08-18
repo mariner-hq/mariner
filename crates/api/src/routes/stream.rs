@@ -129,6 +129,7 @@ pub async fn stream_item(
             .start_session(
                 auth.id(),
                 item_id.clone(),
+                0.0,
                 meta.duration_seconds,
                 restriction.as_ref(),
             )

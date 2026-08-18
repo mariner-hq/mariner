@@ -243,6 +243,14 @@ export const strings = {
     // HLS always transcodes (fixed rendition ladder, MAR-031) — the note is
     // plain-language, not an apology (design 07 P7.6).
     transcodeReason: "Adaptive streaming — the server transcodes the video so it plays smoothly on any device.",
+    // Direct play streams the source file unchanged — the note is honest
+    // without exposing the mechanics (the user never chooses direct vs HLS).
+    directPlayNote: "Playing in original quality — no conversion needed.",
+    subtitleSync: "Subtitle sync",
+    subtitleSyncHint: (offset: string) => `Cues shifted ${offset} (use if subtitles drift)`,
+    subtitleSyncBack: "Earlier",
+    subtitleSyncForward: "Later",
+    subtitleSyncReset: "Reset",
     resumeTitle: "Resume Playback",
     resumeBody: "Welcome back",
     resumeFrom: (time: string) => `Resume from ${time}`,
@@ -271,6 +279,9 @@ export const strings = {
     noAudioTracks: "No alternate audio tracks for this title",
     backToBrowse: "Back to browse",
     previouslyOn: "Previously on",
+    miniPlayer: "Mini player",
+    miniRestore: "Restore full player",
+    miniClose: "Close player",
     recapPlay: "Start from recap",
     recapSkip: "Skip recap",
     seek: "Seek",
@@ -827,6 +838,8 @@ export const strings = {
       trickplayThreadsHint: "Applies to the next generation job. 0 lets ffmpeg decide.",
       hlsTtl: "HLS cache lifetime (seconds)",
       hlsTtlHint: "Idle HLS session directories are cleaned up after this long. Applies after a restart.",
+      hlsMaxConcurrentSessions: "Max concurrent HLS sessions",
+      hlsMaxConcurrentSessionsHint: "Transcodes that may run at once — each is a full ffmpeg ladder. One per browser tab; extra tabs queue (503) until a slot frees. Applies after a restart.",
       probeEnabled: "Technical probing (ffprobe)",
       probeHint: "Applies after a restart (the probe pool is spawned conditionally).",
       metadataLanguage: "Metadata language",

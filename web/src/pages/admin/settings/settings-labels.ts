@@ -22,6 +22,7 @@ export const SETTING_LABELS: Record<string, string> = {
   "trickplay.ffmpeg_threads": strings.settings.settings.trickplayFfmpegThreads,
   "trickplay.filter_threads": strings.settings.settings.trickplayFilterThreads,
   "hls.segment_ttl_seconds": strings.settings.settings.hlsTtl,
+  "hls.max_concurrent_sessions": strings.settings.settings.hlsMaxConcurrentSessions,
   "enrichment.metadata_language": strings.settings.settings.metadataLanguage,
   "enrichment.probe_enabled": strings.settings.settings.probeEnabled,
   "enrichment.max_concurrent": strings.settings.settings.enrichmentMaxConcurrent,
