@@ -57,11 +57,41 @@ describe("SettingsPanel", () => {
     expect(screen.queryByRole("button", { name: strings.player.off })).not.toBeInTheDocument();
   });
 
-  it("shows an honest empty state on the audio tab", () => {
+  it("hides the audio tab when there are no alternate tracks, and shows it when there are", () => {
     renderPanel();
 
-    fireEvent.click(screen.getByRole("tab", { name: strings.player.audio }));
-    expect(screen.getByText(strings.player.noAudioTracks)).toBeInTheDocument();
+    // No alternate audio tracks today (the HLS ladder muxes one shared
+    // stream) — the tab is hidden instead of a dead "nothing here" surface.
+    expect(screen.queryByRole("tab", { name: strings.player.audio })).not.toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: strings.player.subtitles })).toBeInTheDocument();
+
+    // With tracks present the tab returns and shows the empty-state only for
+    // the case it describes.
+    const { unmount } = renderPanel();
+    unmount();
+    render(
+      <SettingsPanel
+        open
+        onClose={vi.fn()}
+        initialTab="audio"
+        qualities={qualities}
+        activeQuality="0"
+        onQualityChange={vi.fn()}
+        mode="hls"
+        audioTracks={[{ id: "aac", label: "AAC 2.0", channels: "2.0" }]}
+        activeAudio="aac"
+        onAudioChange={vi.fn()}
+        subtitleTracks={subtitles}
+        activeSubtitle={null}
+        onSubtitleChange={vi.fn()}
+        subtitleOffset={0}
+        onSubtitleOffsetChange={vi.fn()}
+        subtitleStyle={DEFAULT_SUBTITLE_STYLE}
+        onSubtitleStyleChange={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole("tab", { name: strings.player.audio })).toBeInTheDocument();
+    expect(screen.getByText("AAC 2.0")).toBeInTheDocument();
   });
 
   it("describes direct play without exposing the mechanics and hides the ladder", () => {
@@ -115,9 +145,14 @@ describe("SettingsPanel", () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: strings.player.subtitleSyncForward }));
+    // The "+" button increases the offset, which shifts cues EARLIER.
+    fireEvent.click(screen.getByRole("button", { name: strings.player.subtitleSyncEarlier }));
     expect(onSubtitleOffsetChange).toHaveBeenCalledWith(1);
     fireEvent.click(screen.getByRole("button", { name: strings.player.subtitleSyncReset }));
+    expect(onSubtitleOffsetChange).toHaveBeenCalledWith(0);
+    // The "−" button decreases the offset (starting from 0.5), which shifts
+    // cues LATER.
+    fireEvent.click(screen.getByRole("button", { name: strings.player.subtitleSyncLater }));
     expect(onSubtitleOffsetChange).toHaveBeenCalledWith(0);
   });
 

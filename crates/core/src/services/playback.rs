@@ -36,6 +36,17 @@ pub enum PositionUpdate {
     Saved(PlaybackState),
 }
 
+/// Per-session start options (ADR-020: a cohesive parameter object instead
+/// of a growing argument list — mirroring [`crate::services::HlsSessionOptions`]).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct PlaybackSessionOptions {
+    /// Where playback starts — a resume/seek session starts its row there
+    /// instead of 0.
+    pub position_seconds: f64,
+    /// The item's probed duration — authoritative for completion.
+    pub duration_seconds: f64,
+}
+
 /// Playback resume capability: positions, continue-watching, and TV
 /// "next up".
 #[derive(Clone)]
@@ -187,8 +198,7 @@ impl PlaybackService {
         &self,
         user_id: UserId,
         media_item_id: ItemId,
-        position_seconds: f64,
-        duration_seconds: f64,
+        options: PlaybackSessionOptions,
         restriction: Option<&ContentRestriction>,
     ) -> Result<PlaybackState, ServiceError> {
         assert_item_viewable(&self.pool, restriction, media_item_id.clone()).await?;
@@ -199,8 +209,8 @@ impl PlaybackService {
             &UpsertPlaybackState {
                 user_id,
                 media_item_id,
-                position_seconds,
-                duration_seconds,
+                position_seconds: options.position_seconds,
+                duration_seconds: options.duration_seconds,
                 completed: false,
                 updated_at,
             },

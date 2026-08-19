@@ -71,7 +71,7 @@ pub use music::MusicService;
 pub use oidc::{OidcCallbackResult, OidcService};
 pub use overrides::{OverrideDetail, OverrideService};
 pub use person::{PersonService, PersonWithCount};
-pub use playback::{PlaybackService, PositionUpdate};
+pub use playback::{PlaybackService, PlaybackSessionOptions, PositionUpdate};
 pub use probe::{
     ProbeBatchReport, ProbeFailure, ProbeInput, ProbeOutcome, ProbeService, ProbeTask,
     ProbeWorkerPool,

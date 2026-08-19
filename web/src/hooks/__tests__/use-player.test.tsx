@@ -240,6 +240,20 @@ function setupApi() {
   });
   api("streaming.items.hls.get").mockResolvedValue({ data: mockHlsSession(), error: undefined });
   api("streaming.hls.deleteById.delete").mockResolvedValue({ data: undefined, error: undefined });
+  // The smooth-quality-switch wait polls the target tier's playlist and the
+  // keepalive requests the master — a ready playlist by default so the wait
+  // resolves immediately; individual tests override as needed.
+  api("streaming.hls.path.get").mockResolvedValue({
+    data: "#EXTM3U\n#EXTINF:6.0,\nsegment_000.ts\n#EXTINF:6.0,\nsegment_001.ts\n#EXTINF:6.0,\nsegment_002.ts\n#EXTINF:6.0,\nsegment_003.ts\n#EXTINF:6.0,\nsegment_004.ts",
+    error: undefined,
+    response: new Response(null, { status: 200 }),
+  });
+  // The custom subtitle layer fetches the selected track's WebVTT through
+  // the generated client (parseAs text).
+  api("subtitles.items.subtitles.getById.get").mockResolvedValue({
+    data: "WEBVTT\n\n00:00:00.000 --> 00:00:10.000\nHello\n\n00:00:10.000 --> 00:00:20.000\nWorld",
+    error: undefined,
+  });
   api("subtitles.items.subtitles.get").mockResolvedValue({ data: [], error: undefined });
   api("items.trickplay.get").mockResolvedValue({ data: undefined, error: { code: "not_found", message: "no trickplay" } });
   api("playback.items.next_up.get").mockResolvedValue({ data: undefined, error: undefined });
@@ -911,10 +925,14 @@ describe("PlayerProvider", () => {
     unmount();
 
     await waitFor(() => {
-      expect(api("playback.items.playback_state.put")).toHaveBeenCalledWith("item-1", {
-        position_seconds: 42,
-        duration_seconds: 2_590,
-      });
+      expect(api("playback.items.playback_state.put")).toHaveBeenCalledWith(
+        "item-1",
+        {
+          position_seconds: 42,
+          duration_seconds: 2_590,
+        },
+        { keepalive: true },
+      );
     });
   });
 
@@ -929,23 +947,17 @@ describe("PlayerProvider", () => {
       ],
       error: undefined,
     });
-
-    const fetchMock = vi.fn().mockResolvedValue({
-      ok: true,
-      text: async () =>
-        "WEBVTT\n\n00:00:00.000 --> 00:00:10.000\nHello\n\n00:00:10.000 --> 00:00:20.000\nWorld",
-    });
-    vi.stubGlobal("fetch", fetchMock);
+    // Override the setupApi default so the layer's exact fetch is observable.
+    const getById = api("subtitles.items.subtitles.getById.get");
+    getById.mockClear();
 
     const { resultRef } = renderPlayer("item-1");
     await waitFor(() => expect(resultRef.current?.state.subtitle).toBe("sub-default"));
 
-    // The custom subtitle layer fetches the selected track's WebVTT.
+    // The custom subtitle layer fetches the selected track's WebVTT through
+    // the generated client.
     await waitFor(() =>
-      expect(fetchMock).toHaveBeenCalledWith(
-        "/api/v1/items/item-1/subtitles/sub-default",
-        expect.objectContaining({ credentials: "include" }),
-      ),
+      expect(getById).toHaveBeenCalledWith("item-1", "sub-default", expect.objectContaining({ parseAs: "text" })),
     );
 
     // Forced tracks render even when subtitles are off — the layer keeps
@@ -954,10 +966,7 @@ describe("PlayerProvider", () => {
       resultRef.current?.actions.setSubtitle(null);
     });
     await waitFor(() =>
-      expect(fetchMock).toHaveBeenCalledWith(
-        "/api/v1/items/item-1/subtitles/sub-forced",
-        expect.objectContaining({ credentials: "include" }),
-      ),
+      expect(getById).toHaveBeenCalledWith("item-1", "sub-forced", expect.objectContaining({ parseAs: "text" })),
     );
   });
 

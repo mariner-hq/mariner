@@ -1,19 +1,44 @@
 import { memo, useEffect, useState } from "react";
+import { client } from "@/lib/client";
 import { usePlayer } from "@/hooks/use-player";
 import { cn } from "@/lib/utils";
 import { parseWebVtt, type VttCue } from "@/lib/webvtt";
 
 export interface SubtitleLayerProps {
-  /** The selected track's WebVTT URL, or null when subtitles are off (no
-   *  forced track). */
-  trackUrl: string | null;
+  /** The item whose subtitles are playing. */
+  itemId: string;
+  /** The effective track's id, or null when subtitles are off (no forced
+   *  track). */
+  trackId: string | null;
   /** Manual sync offset in seconds (positive = subtitles appear earlier). */
   offset: number;
 }
 
 /** The VTT files are cached server-side and immutable per track — memoize
- *  the parsed result per URL so reselecting a track is instant. */
+ *  the parsed result per track so reselecting a track is instant. Bounded so
+ *  a long SPA session never accumulates every track ever watched. */
 const CUE_CACHE = new Map<string, Promise<VttCue[]>>();
+const CUE_CACHE_MAX = 8;
+
+/** Binary search for the cue whose [start, end) contains `t`. The parser
+ *  emits cues in document order, which WebVTT defines as chronological, so
+ *  an O(log N) search replaces a linear scan on every position tick. */
+function findActiveCue(cues: VttCue[], t: number): VttCue | undefined {
+  let lo = 0;
+  let hi = cues.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    const cue = cues[mid];
+    if (t < cue.start) {
+      hi = mid - 1;
+    } else if (t >= cue.end) {
+      lo = mid + 1;
+    } else {
+      return cue;
+    }
+  }
+  return undefined;
+}
 
 /**
  * Custom subtitle renderer — a positioned overlay driven by the player's
@@ -26,24 +51,35 @@ const CUE_CACHE = new Map<string, Promise<VttCue[]>>();
  * ourselves gives full position control and instant seek correctness, and a
  * manual sync offset (settings → subtitles) for mis-timed sources.
  */
-export const SubtitleLayer = memo(function SubtitleLayer({ trackUrl, offset }: SubtitleLayerProps) {
+export const SubtitleLayer = memo(function SubtitleLayer({ itemId, trackId, offset }: SubtitleLayerProps) {
   const { state } = usePlayer();
   const [cues, setCues] = useState<VttCue[] | null>(null);
 
   useEffect(() => {
     setCues(null);
-    if (!trackUrl) return;
+    if (!trackId) return;
     let cancelled = false;
     const load = async () => {
-      let pending = CUE_CACHE.get(trackUrl);
+      const key = `${itemId}/${trackId}`;
+      let pending = CUE_CACHE.get(key);
       if (!pending) {
-        pending = fetch(trackUrl, { credentials: "include" })
+        // Through the generated client (ADR-044); parseAs text — VTT is a
+        // text media format, not JSON.
+        pending = client.subtitles.items.subtitles
+          .getById.get(itemId, trackId, { parseAs: "text" })
           .then((res) => {
-            if (!res.ok) throw new Error(`subtitle fetch failed: ${res.status}`);
-            return res.text();
-          })
-          .then(parseWebVtt);
-        CUE_CACHE.set(trackUrl, pending);
+            // The spec declares the body as `text/vtt: unknown` — narrow it
+            // at the trust boundary instead of casting (ADR-057).
+            if (res.error != null || typeof res.data !== "string") {
+              throw new Error("subtitle fetch failed");
+            }
+            return parseWebVtt(res.data);
+          });
+        if (CUE_CACHE.size >= CUE_CACHE_MAX) {
+          const oldest = CUE_CACHE.keys().next().value;
+          if (oldest) CUE_CACHE.delete(oldest);
+        }
+        CUE_CACHE.set(key, pending);
       }
       try {
         const parsed = await pending;
@@ -57,11 +93,11 @@ export const SubtitleLayer = memo(function SubtitleLayer({ trackUrl, offset }: S
     return () => {
       cancelled = true;
     };
-  }, [trackUrl]);
+  }, [itemId, trackId]);
 
-  if (!trackUrl || !cues) return null;
+  if (!trackId || !cues) return null;
   const t = state.position + offset;
-  const cue = cues.find((c) => t >= c.start && t < c.end);
+  const cue = findActiveCue(cues, t);
   if (!cue) return null;
 
   // The user-chosen appearance (settings → subtitles → style). The ladder
@@ -72,15 +108,17 @@ export const SubtitleLayer = memo(function SubtitleLayer({ trackUrl, offset }: S
   const colorClass = style.color === "yellow" ? "text-yellow-300" : "text-white";
   const bgClass =
     style.background === "solid" ? "bg-black" : style.background === "none" ? "bg-transparent" : "bg-black/60";
-  const bottomClass = style.position === "high" ? "bottom-[30%]" : "bottom-[15%]";
+  // Named utilities (ADR-050) — the anchor heights are design-system values,
+  // not one-off arbitrary classes.
+  const bottomClass = style.position === "high" ? "subtitle-anchor-high" : "subtitle-anchor-low";
   const paddingClass = style.background === "none" ? "px-0 py-0" : "px-3 py-1.5";
 
   const textLines = cue.text.split("\n");
   return (
-    <div className={cn("pointer-events-none absolute inset-x-0 z-[5] flex justify-center px-6", bottomClass)}>
+    <div className={cn("pointer-events-none absolute inset-x-0 z-overlay flex justify-center px-6", bottomClass)}>
       <div
         className={cn(
-          "max-w-[80%] rounded-lg text-center font-medium leading-snug drop-shadow-lg",
+          "max-w-subtitle rounded-lg text-center font-medium leading-snug drop-shadow-lg",
           sizeClass,
           colorClass,
           bgClass,

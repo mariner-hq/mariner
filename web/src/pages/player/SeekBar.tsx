@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent, KeyboardEvent as ReactKeyboardEvent } from "react";
 import { formatTime } from "@/lib/format";
-import { trickplayFrameAt, type TrickplayManifest } from "@/lib/trickplay";
+import { trickplayFrameAt, trickplayPreviewGeometry, type TrickplayManifest } from "@/lib/trickplay";
 import { cn, cssVars } from "@/lib/utils";
 import { strings } from "@/lib/strings";
 
@@ -57,9 +57,12 @@ export function SeekBar({ duration, position, buffered, sessionStart, trickplay,
 
   const frame = trickplay ? trickplayFrameAt(trickplay, displayTime) : null;
   // Preserve the thumb aspect ratio: scale the whole sprite to the preview
-  // height, then the frame offsets scale by the same factor.
-  const previewScale = trickplay ? PREVIEW_HEIGHT / trickplay.thumb_height : 0;
-  const previewWidth = trickplay ? Math.round(trickplay.thumb_width * previewScale) : 0;
+  // height, then the frame offsets scale by the same factor. A corrupt
+  // manifest (non-finite/zero geometry) degrades to a time-only preview
+  // (ADR-057).
+  const geometry = trickplay ? trickplayPreviewGeometry(trickplay) : null;
+  const previewScale = geometry ? PREVIEW_HEIGHT / geometry.thumbHeight : 0;
+  const previewWidth = geometry ? Math.round(geometry.thumbWidth * previewScale) : 0;
 
   function timeFrom(clientX: number): number | null {
     const rect = trackRef.current?.getBoundingClientRect();
@@ -177,18 +180,18 @@ export function SeekBar({ duration, position, buffered, sessionStart, trickplay,
           )}
           style={cssVars({ "--fill": `${Math.min(96, Math.max(4, hoverPct))}%` })}
         >
-          {frame && trickplay && (
+          {frame && geometry && trickplay && (
             <div
-              className="rounded-md"
-              style={{
-                width: previewWidth,
-                height: PREVIEW_HEIGHT,
-                backgroundImage: `url(${trickplay.sprite_url})`,
+              className="trickplay-preview rounded-md"
+              style={cssVars({
+                "--preview-width": `${previewWidth}px`,
+                "--preview-height": `${PREVIEW_HEIGHT}px`,
+                "--sprite-url": `url(${trickplay.sprite_url})`,
                 // The whole sprite is scaled to the preview size; the frame
                 // offsets and grid scale by the same factor.
-                backgroundSize: `${trickplay.tile_columns * previewWidth}px ${trickplay.tile_rows * PREVIEW_HEIGHT}px`,
-                backgroundPosition: `-${frame.x * previewScale}px -${frame.y * previewScale}px`,
-              }}
+                "--sprite-size": `${geometry.tileColumns * previewWidth}px ${geometry.tileRows * PREVIEW_HEIGHT}px`,
+                "--sprite-position": `-${frame.x * previewScale}px -${frame.y * previewScale}px`,
+              })}
             />
           )}
           <p className={cn("text-center text-label-md text-on-surface", frame && "mt-1")}>{formatTime(hoverTime)}</p>

@@ -2,7 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation, useNavigate } from "@tanstack/react-router";
-import Hls, { type Level } from "hls.js";
+import type HlsType from "hls.js";
+import type { Level } from "hls.js";
 import { assertOk, isApiError } from "@/lib/api";
 import { client } from "@/lib/client";
 import { waitForManifestReady } from "@/lib/hls-manifest";
@@ -19,6 +20,7 @@ import {
   type SubtitleStyle,
 } from "@/hooks/use-player";
 import { usePlayerShortcuts } from "@/hooks/use-player-shortcuts";
+import { useTechnicalInfo } from "@/hooks/use-items";
 import { MiniPlayer } from "@/pages/player/MiniPlayer";
 import { PlayerShell } from "@/pages/player/PlayerShell";
 import { SubtitleLayer } from "@/pages/player/SubtitleLayer";
@@ -84,7 +86,9 @@ function clientSessionId(): string {
     return id;
   } catch {
     // sessionStorage unavailable (privacy mode) or randomUUID missing — a
-    // fresh per-load id still isolates this tab.
+    // fresh per-load id still isolates this tab. (Not stable across reloads,
+    // unlike the sessionStorage path — documented, never a security boundary:
+    // the server only uses it to tag the same user's sessions.)
     return Math.random().toString(36).slice(2);
   }
 }
@@ -177,16 +181,6 @@ function usePlaybackState(itemId: string) {
   });
 }
 
-function useTechnicalInfo(itemId: string) {
-  return useQuery({
-    queryKey: itemKeys.technicalInfo(itemId),
-    queryFn: async () => assertOk(await client.items.technical_info.get(itemId)),
-    enabled: itemId.length > 0,
-    // Probing runs server-side on first request; don't refetch aggressively.
-    staleTime: 5 * 60_000,
-  });
-}
-
 /* ------------------------------------------------------------------ */
 /*  Small pure helpers                                                 */
 /* ------------------------------------------------------------------ */
@@ -260,6 +254,22 @@ function qualityOptionsFromTiers(tiers: string[]): QualityOption[] {
  *  in-progress position is meaningful. */
 function isResumable(state: PlaybackStateResponse | null): boolean {
   return Boolean(state && !state.completed && state.position_seconds > 0);
+}
+
+/** Validate a parsed localStorage value against the SubtitleStyle shape — a
+ *  stale app version, a manual edit, or another app's key collision must
+ *  never inject an invalid value. Unknown fields fall back per-field instead
+ *  of casting (ADR-057: no type assertions as a substitute for runtime
+ *  validation). */
+function sanitizeSubtitleStyle(value: unknown): SubtitleStyle {
+  if (typeof value !== "object" || value === null) return DEFAULT_SUBTITLE_STYLE;
+  const v = value as Record<string, unknown>;
+  return {
+    size: v.size === "sm" || v.size === "lg" ? v.size : "md",
+    color: v.color === "yellow" ? "yellow" : "white",
+    background: v.background === "solid" || v.background === "none" ? v.background : "translucent",
+    position: v.position === "high" ? "high" : "low",
+  };
 }
 
 /* ------------------------------------------------------------------ */
@@ -408,6 +418,14 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const { data: subtitleTracks } = useSubtitleTracks(activeItemId);
   const { data: trickplay } = useTrickplayManifest(activeItemId);
   const { data: nextUp } = useNextUp(activeItemId);
+  // The up-next card's runtime comes from the probe, not the metadata value
+  // (the app-wide rule) — fetched by the provider (ADR-034: chrome receives
+  // data via the context, it doesn't fetch it itself).
+  const { data: nextUpTechnical } = useTechnicalInfo(nextUp?.id ?? "");
+  const nextUpDurationMinutes =
+    nextUpTechnical?.summary?.duration_seconds != null
+      ? Math.round(nextUpTechnical.summary.duration_seconds / 60)
+      : undefined;
   const { data: playbackState, isLoading: playbackStateLoading } = usePlaybackState(activeItemId);
 
   // Season number for the current item's episode label (TV only). The item
@@ -438,7 +456,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   /* ---- Refs ---- */
   const videoRef = useRef<HTMLVideoElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
-  const hlsRef = useRef<Hls | null>(null);
+  const hlsRef = useRef<HlsType | null>(null);
   /** The live HLS session (id + ladder order) — the smooth-switch wait reads
    *  the target tier's playlist URL from it. Synced every render. */
   const hlsSessionRef = useRef<{ sessionId: string; tiers: string[] } | null>(null);
@@ -458,6 +476,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const autoPlayRef = useRef(false);
   const recoveriesRef = useRef(0);
   const volumeRef = useRef(70);
+  const mutedRef = useRef(false);
   /** True once the user has explicitly picked a subtitle (including Off) —
    *  suppresses the default-track auto-select so "Off" stays off. */
   const subtitleChosenRef = useRef(false);
@@ -491,6 +510,11 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       duration: totalDurationRef.current,
       startSeconds: offset,
     };
+    // The video event-wiring effect applies the current volume/mute to a
+    // freshly mounted element without subscribing to volume/muted state
+    // changes (those flow through setVolume/onVolumeChange directly).
+    volumeRef.current = volume;
+    mutedRef.current = muted;
   });
 
   /* ---- Playback state (driven by <video> events) ---- */
@@ -529,7 +553,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const [subtitleStyle, setSubtitleStyleState] = useState<SubtitleStyle>(() => {
     try {
       const raw = window.localStorage.getItem(SUBTITLE_STYLE_KEY);
-      if (raw) return { ...DEFAULT_SUBTITLE_STYLE, ...(JSON.parse(raw) as Partial<SubtitleStyle>) };
+      if (raw) return sanitizeSubtitleStyle(JSON.parse(raw));
     } catch {
       // Corrupt or unavailable storage — defaults are fine.
     }
@@ -569,7 +593,11 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     const pos = (videoRef.current?.currentTime ?? positionRef.current) + startSeconds;
     if (itemId.length > 0 && pos > 0 && totalDuration > 0) {
       void client.playback.items.playback_state
-        .put(itemId, { position_seconds: pos, duration_seconds: totalDuration })
+        .put(
+          itemId,
+          { position_seconds: pos, duration_seconds: totalDuration },
+          { keepalive: true },
+        )
         .catch(() => {
           // Position lost for this session — acceptable for v1.
         });
@@ -577,9 +605,10 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     void queryClient.invalidateQueries({ queryKey: itemKeys.continueWatching });
   }, [queryClient]);
 
-  useEffect(() => {
-    endSessionRef.current = endSession;
-  }, [endSession]);
+  // Latest-value ref written during render (same pattern as the refs synced
+  // in the render-pass effect above): the handlers read it without
+  // re-subscribing to `endSession`'s identity.
+  endSessionRef.current = endSession;
 
   // When the session changes (re-mint at a new start, or a new item), the
   // previous session's cleanup ends it. Closing the provider also ends it.
@@ -729,12 +758,36 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     // Aborts the readiness poll on unmount/session change; the poll promise
     // resolves after cleanup and must not touch state or the video element.
     const abort = new AbortController();
-    let hls: Hls | null = null;
+    // hls.js is loaded on demand: its chunk is ~185 kB gzip, and the bundle
+    // must not pay that on every page load for every user — only when an
+    // item actually transcodes (direct play never needs it). The import
+    // starts in parallel with the manifest poll so the chunk fetch doesn't
+    // delay the first frame.
+    const hlsModulePromise = import("hls.js").then((m) => m.default);
+    let hls: HlsType | null = null;
+    let hlsClass: typeof HlsType | null = null;
     let disposed = false;
+    // Read through a function so closures can't be narrowed away: the cleanup
+    // may have run (unmount while the chunk loads) and the state setters must
+    // not fire after it.
+    const isDisposed = () => disposed;
 
-    const startPlayback = () => {
-      if (disposed) return;
+    const startPlayback = async () => {
+      if (isDisposed()) return;
       setPreparingStream(false);
+
+      let Hls: typeof HlsType;
+      try {
+        Hls = (hlsClass ??= await hlsModulePromise);
+      } catch {
+        // The hls.js chunk failed to load — surface the failure overlay
+        // instead of hanging on a black frame.
+        if (!isDisposed()) {
+          setVideoError(strings.player.streamError);
+          setBuffering(false);
+        }
+        return;
+      }
 
       if (Hls.isSupported()) {
         hls = new Hls({
@@ -767,9 +820,9 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
           // manual choice is reapplied so a re-mint doesn't forget it.
           const chosen = manualLevelRef.current;
           if (chosen === null) {
+            const score = (level: Level) => level.height * 100_000 + level.bitrate;
             let top = 0;
             for (let i = 1; i < data.levels.length; i++) {
-              const score = (level: Level) => level.height * 100_000 + level.bitrate;
               if (score(data.levels[i]) > score(data.levels[top])) top = i;
             }
             hlsInstance.currentLevel = top;
@@ -817,24 +870,31 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     };
 
     setPreparingStream(true);
-    void waitForManifestReady(hlsUrl, { signal: abort.signal }).then((ready) => {
-      if (disposed) return;
+    const sessionId = hlsSession?.session_id;
+    if (!sessionId) {
+      return () => {
+        disposed = true;
+        abort.abort();
+      };
+    }
+    void waitForManifestReady(sessionId, "master.m3u8", { signal: abort.signal }).then((ready) => {
+      if (isDisposed()) return;
       if (!ready) {
         setPreparingStream(false);
         setVideoError(strings.player.streamTimeout);
         setBuffering(false);
         return;
       }
-      startPlayback();
+      void startPlayback();
     });
 
     return () => {
       disposed = true;
       abort.abort();
-      if (hls) {
-        hls.off(Hls.Events.LEVELS_UPDATED);
-        hls.off(Hls.Events.LEVEL_SWITCHED);
-        hls.off(Hls.Events.ERROR);
+      if (hls && hlsClass) {
+        hls.off(hlsClass.Events.LEVELS_UPDATED);
+        hls.off(hlsClass.Events.LEVEL_SWITCHED);
+        hls.off(hlsClass.Events.ERROR);
         hls.destroy();
       }
       hlsRef.current = null;
@@ -845,7 +905,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         // jsdom's media element has no load() implementation.
       }
     };
-  }, [activeItemId, mode, startSeconds, hlsUrl]);
+  }, [activeItemId, mode, startSeconds, hlsUrl, hlsSession?.session_id]);
 
   /* ---- Keep the session dir warm while the page is open (also in the
      mini-player). The server kills a transcode whose session dir goes idle;
@@ -854,22 +914,33 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!hlsUrl) return;
     const interval = setInterval(() => {
-      void fetch(hlsUrl, { method: "HEAD", cache: "no-store" }).catch(() => {
-        // Session ended — nothing to keep alive.
-      });
+      // Warm the session dir server-side through the generated client
+      // (ADR-044). The body is irrelevant — the request itself refreshes the
+      // session's idle timer.
+      const session = hlsSessionRef.current;
+      if (!session) return;
+      void client.streaming.hls.path
+        .get(session.sessionId, "master.m3u8", { cache: "no-store", parseAs: "text" })
+        .catch(() => {
+          // Session ended — nothing to keep alive.
+        });
     }, SESSION_KEEPALIVE_MS);
     return () => clearInterval(interval);
   }, [hlsUrl]);
 
   /* ---- <video> event wiring. The element only exists while an item is
      active (it mounts with the stage), so the effect re-runs per item; the
-     handlers read values it needs from refs so they stay fresh. ---- */
+     handlers read values it needs from refs so they stay fresh. The deps are
+     deliberately narrow: `mutate` is identity-stable, and the volume/mute the
+     element starts with are read from refs (synced each render) so changing
+     the volume slider never re-wires the listeners. ---- */
+  const { mutate: persistPosition } = savePosition;
   useEffect(() => {
     const video = videoRef.current;
     if (!video) return;
 
-    video.volume = volume / 100;
-    video.muted = muted;
+    video.volume = volumeRef.current / 100;
+    video.muted = mutedRef.current;
 
     const onPlay = () => setPlaying(true);
     const onPause = () => setPlaying(false);
@@ -922,7 +993,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       // Save the end position so the server marks the item completed.
       const total = totalDurationRef.current;
       if (total > 0) {
-        savePosition.mutate({
+        persistPosition({
           positionSeconds: video.currentTime + liveRef.current.startSeconds || total,
           durationSeconds: total,
         });
@@ -961,8 +1032,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       video.removeEventListener("ended", onEnded);
       video.removeEventListener("error", onError);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeItemId]);
+  }, [activeItemId, persistPosition]);
 
   /* ---- Auto-select the default subtitle track once tracks arrive, unless
      the user has already chosen (including choosing Off). ---- */
@@ -1031,8 +1101,10 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       const { itemId: id, duration: dur, startSeconds: start } = unmountRef.current;
       const pos = (video?.currentTime ?? positionRef.current) + start;
       if (pos > 0 && dur > 0) {
+        // keepalive: the browser cancels plain fetches during pagehide/close;
+        // without it the final position delta is dropped on refresh.
         void client.playback.items.playback_state
-          .put(id, { position_seconds: pos, duration_seconds: dur })
+          .put(id, { position_seconds: pos, duration_seconds: dur }, { keepalive: true })
           .catch(() => {
             // Position lost for this session — acceptable for v1.
           });
@@ -1174,14 +1246,21 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
   /** Sum of a variant playlist's segment durations — the transcoded window's
    *  end in media-time seconds. The lazy transcode appends a segment only
-   *  once it's fully written, so this is also "how far the tier is ready". */
+   *  once it's fully written, so this is also "how far the tier is ready".
+   *  Scans the string instead of splitting it — the poll runs every 500 ms
+   *  during a quality switch. */
   const playlistWindowEndSeconds = useCallback((text: string): number => {
     let total = 0;
-    for (const line of text.split("\n")) {
-      if (line.startsWith("#EXTINF:")) {
-        const seconds = Number(line.slice("#EXTINF:".length).split(",")[0]);
-        if (Number.isFinite(seconds)) total += seconds;
-      }
+    let searchFrom = 0;
+    let start = text.indexOf("#EXTINF:", searchFrom);
+    while (start !== -1) {
+      searchFrom = start + "#EXTINF:".length;
+      const comma = text.indexOf(",", searchFrom);
+      const end = comma === -1 ? text.length : comma;
+      const seconds = Number(text.slice(searchFrom, end));
+      if (Number.isFinite(seconds)) total += seconds;
+      searchFrom = end;
+      start = text.indexOf("#EXTINF:", searchFrom);
     }
     return total;
   }, []);
@@ -1189,8 +1268,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   /** Wait until the target tier has a segment covering the current position,
    *  then switch at the next fragment boundary. The current quality keeps
    *  playing the whole time — no buffer flush, no stall on the transcode.
-   *  Gives up after the deadline (or when the user/session changed) and
-   *  switches anyway, best effort. */
+   *  Gives up after the deadline and switches anyway, best effort (a brief
+   *  stall beats an ignored manual choice). */
   const switchLevelWhenReady = useCallback(
     async (levelIndex: number) => {
       const hls = hlsRef.current;
@@ -1200,20 +1279,34 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         if (hls) hls.nextLevel = levelIndex;
         return;
       }
-      const playlistUrl = `/api/v1/hls/${session.sessionId}/${tier}/playlist.m3u8`;
       const deadline = Date.now() + QUALITY_SWITCH_WAIT_MS;
       for (;;) {
         try {
-          const res = await fetch(playlistUrl, { credentials: "include", cache: "no-store" });
-          if (res.ok) {
-            const windowEnd = playlistWindowEndSeconds(await res.text());
+          // Tier playlist through the generated client (ADR-044); parseAs
+          // text — m3u8 is a text media format, not JSON.
+          const res = await client.streaming.hls.path.get(
+            session.sessionId,
+            `${tier}/playlist.m3u8`,
+            { cache: "no-store", parseAs: "text" },
+          );
+          if (typeof res.data === "string") {
+            const windowEnd = playlistWindowEndSeconds(res.data);
             const position = videoRef.current?.currentTime ?? 0;
             if (windowEnd > position + QUALITY_SWITCH_LOOKAHEAD_S) break;
           }
         } catch {
           // Playlist not ready (or the session died) — poll again below.
         }
-        if (Date.now() >= deadline || hlsRef.current !== hls) return;
+        if (Date.now() >= deadline) {
+          // Deadline reached with the tier still not covering the position —
+          // switch anyway, best effort, when this choice and session are
+          // still current.
+          if (manualLevelRef.current === String(levelIndex) && hlsRef.current === hls) {
+            hls.nextLevel = levelIndex;
+          }
+          return;
+        }
+        if (hlsRef.current !== hls) return;
         await new Promise((resolve) => setTimeout(resolve, QUALITY_SWITCH_POLL_MS));
       }
       // Only commit when this choice is still the user's and the session
@@ -1268,9 +1361,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   }, [persistNow]);
 
   const isMiniRef = useRef(false);
-  useEffect(() => {
-    isMiniRef.current = isMini;
-  });
+  isMiniRef.current = isMini;
 
   const leave = useCallback(() => {
     if (isMiniRef.current) return; // playback continues in the floating card
@@ -1298,18 +1389,23 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     setSubtitleOffsetState(Math.max(-30, Math.min(30, seconds)));
   }, []);
 
-  /* ---- Keyboard shortcuts (design 07 P7.1) + Escape fallback. ---- */
-  usePlayerShortcuts({
-    togglePlay,
-    seekBy,
-    changeVolume,
-    toggleMute,
-    toggleFullscreen,
-    togglePip: enterMini,
-    closeOverlays: () => {
-      if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
+  /* ---- Keyboard shortcuts (design 07 P7.1) + Escape fallback. Active only
+     while an item is open — with nothing playing, Space/arrows must scroll
+     the page natively (the provider is mounted app-wide, ADR-049). ---- */
+  usePlayerShortcuts(
+    {
+      togglePlay,
+      seekBy,
+      changeVolume,
+      toggleMute,
+      toggleFullscreen,
+      togglePip: enterMini,
+      closeOverlays: () => {
+        if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
+      },
     },
-  });
+    activeItemId.length > 0,
+  );
 
   const loading =
     itemLoading ||
@@ -1325,11 +1421,10 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       trickplay: trickplay ?? null,
       nextUp: nextUp ?? null,
       nextUpSeason: nextUpSeason ?? null,
+      nextUpDurationMinutes,
       playbackState: playbackState ?? null,
       hlsError,
       shouldOfferResume,
-      /** The position the resume dialog offers — from a continue-watching
-       *  launch hint or the playback-state fetch. */
       resumePosition,
       qualityLevels,
       activeQuality,
@@ -1404,6 +1499,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     }),
     [
       item, season, subtitleTracks, trickplay, nextUp, nextUpSeason, playbackState,
+      nextUpDurationMinutes,
       hlsError, shouldOfferResume, resumePosition, qualityLevels, activeQuality, startSeconds,
       playing, position, duration, buffered, volume, muted, isFullscreen,
       buffering, preparingStream, offline, idle, videoError, settingsOpen,
@@ -1421,10 +1517,6 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
      while subtitles are off (forced tracks display regardless). ---- */
   const effectiveSubtitleId =
     subtitle ?? subtitleTracks?.find((track) => track.forced)?.id ?? null;
-  const subtitleTrackUrl =
-    effectiveSubtitleId != null
-      ? `/api/v1/items/${activeItemId}/subtitles/${effectiveSubtitleId}`
-      : null;
 
   /* ---- The stage: video + chrome (page mode) or the mini-player card.
      Rendered at the auth-guard level so the element survives navigation. The
@@ -1440,9 +1532,9 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
           ref={stageRef}
           data-testid="player-stage"
           className={cn(
-            "fixed bg-black transition-[right] duration-300",
+            "fixed bg-black transition-right duration-300",
             isMini
-              ? "bottom-4 right-4 z-50 aspect-video w-[22rem] max-w-[92vw] overflow-hidden rounded-xl border border-outline-variant shadow-2xl"
+              ? "bottom-4 right-4 z-50 aspect-video w-mini-player max-w-mini-player overflow-hidden rounded-xl border border-outline-variant shadow-2xl"
               : settingsOpen
                 ? "inset-y-0 left-0 right-80 z-40"
                 : "inset-0 z-40",
@@ -1459,7 +1551,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
             onClick={togglePlay}
             onDoubleClick={toggleFullscreen}
           />
-          <SubtitleLayer trackUrl={subtitleTrackUrl} offset={subtitleOffset} />
+          <SubtitleLayer itemId={activeItemId} trackId={effectiveSubtitleId} offset={subtitleOffset} />
           {isMini ? <MiniPlayer /> : <PlayerShell />}
         </div>
       )}

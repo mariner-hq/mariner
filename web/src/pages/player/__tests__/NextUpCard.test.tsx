@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { act, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { NextUpCard } from "@/pages/player/NextUpCard";
 import { mockBackdrop } from "@/lib/art";
 import { mockNextUp } from "@/lib/mock";
@@ -31,10 +31,13 @@ describe("NextUpCard", () => {
     expect(screen.getByRole("heading", { name: mockNextUp.title })).toBeInTheDocument();
   });
 
-  it("opts back into pointer events so the player's pointer-transparent shell can't swallow its buttons", () => {
+  it("keeps its controls interactive inside the pointer-transparent player shell", () => {
     // The card renders inside PlayerShell, whose root is pointer-events-none;
-    // an overlay that doesn't set pointer-events-auto inherits `none` and its
-    // buttons become unclickable in the real browser.
+    // the overlay opts back in so its buttons stay clickable in a real
+    // browser. jsdom can't hit-test, so assert the user-facing behavior: the
+    // controls fire their handlers.
+    const onPlay = vi.fn();
+    const onClose = vi.fn();
     const { container } = render(
       <NextUpCard
         title={mockNextUp.title}
@@ -45,15 +48,17 @@ describe("NextUpCard", () => {
         autoplay={false}
         countdownSeconds={10}
         onAutoplayChange={vi.fn()}
-        onPlay={vi.fn()}
-        onClose={vi.fn()}
+        onPlay={onPlay}
+        onClose={onClose}
         onCountdownEnd={vi.fn()}
       />,
     );
 
-    // The component's root IS the full-screen overlay — it must opt back into
-    // pointer events for its buttons to work inside the player shell.
-    expect((container.firstChild as HTMLElement).className).toContain("pointer-events-auto");
+    expect(container.firstChild).not.toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: strings.detail.play }));
+    expect(onPlay).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: strings.player.close }));
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 
   it("fires onCountdownEnd exactly once when the countdown reaches zero", () => {

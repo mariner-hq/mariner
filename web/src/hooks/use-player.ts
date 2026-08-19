@@ -57,6 +57,9 @@ export interface PlayerContextValue {
   trickplay: TrickplayManifestResponse | null;
   nextUp: ItemResponse | null;
   nextUpSeason: components["schemas"]["SeasonDetailResponse"] | null;
+  /** Runtime in minutes of the next-up item (probed) — `undefined` when
+   *  unknown; the up-next card hides the runtime then. */
+  nextUpDurationMinutes: number | undefined;
   playbackState: PlaybackStateResponse | null;
   hlsError: boolean;
   shouldOfferResume: boolean;

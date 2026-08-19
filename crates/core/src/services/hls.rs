@@ -377,30 +377,51 @@ impl HlsService {
             // sessions are actually capped at MAX_CONCURRENT_HLS. It is
             // released when the transcode ends or the watchdog kills it.
             let _permit = permit;
-            let mut cancel_rx = cancel_rx;
+            let mut cancel_rx = Some(cancel_rx);
 
             let mut idle_check = tokio::time::interval(IDLE_CHECK_INTERVAL);
             idle_check.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
             // `Err(Abort::…)` marks a watchdog kill; `Ok` carries the wait outcome.
             let outcome = loop {
-                tokio::select! {
+                let cancelled = tokio::select! {
                     status = handle.wait() => break Ok(status),
                     _ = idle_check.tick() => {
                         if session_dir_idle(&bg_session_dir, IDLE_SESSION_TIMEOUT).await {
                             break Err(Abort::Idle);
                         }
+                        continue;
                     }
-                    _ = cancel_rx.changed() => {
-                        if *cancel_rx.borrow() {
-                            break Err(Abort::Cancelled);
+                    changed = async {
+                        match cancel_rx.as_mut() {
+                            Some(rx) => match rx.changed().await {
+                                Ok(()) => Some(*rx.borrow()),
+                                Err(_) => {
+                                    // The sender was dropped without a value
+                                    // (the registry entry vanished) — the
+                                    // channel can never yield again, so
+                                    // disarm the arm: an always-Ready select
+                                    // branch would busy-spin this loop, and
+                                    // `borrow()` on a closed channel panics.
+                                    cancel_rx = None;
+                                    None
+                                }
+                            },
+                            None => std::future::pending().await,
                         }
-                    }
+                    } => changed,
+                };
+                if let Some(true) = cancelled {
+                    break Err(Abort::Cancelled);
                 }
             };
 
-            sessions_registry.lock().await.remove(&bg_session_id);
-
-            match outcome {
+            // The registry entry outlives the task for COMPLETED sessions:
+            // the serving route checks ownership against it while the dir is
+            // still servable (seek-back after the transcode finishes), and
+            // `cleanup_expired` removes dir + entry together when the TTL
+            // passes. Killed sessions (idle/cancelled) drop the entry right
+            // after their dir is gone.
+            let drop_entry = match outcome {
                 Err(Abort::Idle) => {
                     tracing::info!(
                         session_id = %bg_session_id,
@@ -415,6 +436,7 @@ impl HlsService {
                             "failed to clean up idle HLS session dir"
                         );
                     }
+                    true
                 }
                 Err(Abort::Cancelled) => {
                     tracing::info!(
@@ -429,12 +451,14 @@ impl HlsService {
                             "failed to clean up ended HLS session dir"
                         );
                     }
+                    true
                 }
                 Ok(Ok(status)) if status.success() => {
                     tracing::info!(
                         session_id = %bg_session_id,
                         "HLS transcode completed successfully"
                     );
+                    false
                 }
                 Ok(Ok(status)) => {
                     let stderr = handle
@@ -446,6 +470,7 @@ impl HlsService {
                         stderr = %stderr,
                         "HLS transcode exited with non-zero status"
                     );
+                    false
                 }
                 Ok(Err(e)) => {
                     tracing::error!(
@@ -453,7 +478,11 @@ impl HlsService {
                         error = %e,
                         "HLS transcode process error"
                     );
+                    false
                 }
+            };
+            if drop_entry {
+                sessions_registry.lock().await.remove(&bg_session_id);
             }
         });
 
@@ -468,8 +497,6 @@ impl HlsService {
     }
 
     /// Resolve the session directory for a given session ID.
-    ///
-    /// Resolve the directory for a session id.
     ///
     /// Returns `None` when `session_id` is not a well-formed UUID — the
     /// serving route maps that to 404. Never join raw URL input into the
@@ -506,25 +533,77 @@ impl HlsService {
         is_admin: bool,
     ) -> Result<(), HlsServiceError> {
         let mut sessions = self.sessions.lock().await;
+        // Look up WITHOUT removing first: a foreign caller must not drop the
+        // entry, because dropping it closes the session task's cancel channel
+        // — and a closed channel re-arms the task's select as always-Ready,
+        // busy-spinning a core for the rest of the transcode. The endpoint
+        // still 404s so it never confirms whether the session exists.
+        let Some(entry) = sessions.get(session_id) else {
+            return Err(HlsServiceError::SessionNotFound(session_id.to_string()));
+        };
+        if !is_admin && entry.user_id != user_id.as_str() {
+            return Err(HlsServiceError::SessionNotFound(session_id.to_string()));
+        }
+        // Observed by the session task, which kills the transcode, removes
+        // the dir, and drops its permit. (The mutex is held across get and
+        // remove, so the entry cannot vanish in between.)
         match sessions.remove(session_id) {
-            Some(entry) if is_admin || entry.user_id == user_id.as_str() => {
-                // Observed by the session task, which kills the transcode,
-                // removes the dir, and drops its permit.
+            Some(entry) => {
                 let _ = entry.cancel.send(true);
                 Ok(())
             }
-            _ => Err(HlsServiceError::SessionNotFound(session_id.to_string())),
+            None => Err(HlsServiceError::SessionNotFound(session_id.to_string())),
         }
     }
 
-    /// Clean up expired HLS session directories.
+    /// Whether `user_id` may serve files from the session: the session's
+    /// owner or an admin. The serving route binds segment/playlist requests
+    /// to the session's owner so a leaked session UUID alone is not a bearer
+    /// credential for content the requester couldn't watch (defense in depth
+    /// — library grants and content restriction are enforced at session
+    /// start). Also gates the dir touch, so a foreign request can't keep a
+    /// session's idle watchdog from firing.
+    pub async fn session_owner(&self, session_id: &str, user_id: &UserId, is_admin: bool) -> bool {
+        if is_admin {
+            return true;
+        }
+        let sessions = self.sessions.lock().await;
+        sessions
+            .get(session_id)
+            .is_some_and(|entry| entry.user_id == user_id.as_str())
+    }
+
+    /// Clean up expired HLS session directories and registry entries whose
+    /// session dir is already gone.
     ///
-    /// Returns the number of directories removed. Called periodically
-    /// by the background cleanup task in the binary crate.
+    /// Returns the number of resources cleaned up (expired dirs + purged
+    /// registry entries). Called periodically by the background cleanup task
+    /// in the binary crate.
     pub async fn cleanup_expired(&self) -> Result<u64, HlsServiceError> {
-        hls::cleanup_expired(&self.cache_dir, self.segment_ttl)
+        let removed: u64 = hls::cleanup_expired(&self.cache_dir, self.segment_ttl)
             .await
-            .map_err(Into::into)
+            .map_err(HlsServiceError::Hls)?;
+
+        // Completed sessions keep their registry entry until the TTL task
+        // removes the dir (the serving route checks ownership against the
+        // entry while the dir is still servable), so purge the entries whose
+        // dir is already gone in the same pass — otherwise they'd accumulate.
+        let mut sessions = self.sessions.lock().await;
+        let ids: Vec<String> = sessions.keys().cloned().collect();
+        let mut dead = Vec::new();
+        for id in &ids {
+            if !tokio::fs::try_exists(self.cache_dir.join(id))
+                .await
+                .unwrap_or(false)
+            {
+                dead.push(id.clone());
+            }
+        }
+        let purged = dead.len() as u64;
+        for id in &dead {
+            sessions.remove(id);
+        }
+        Ok(removed + purged)
     }
 }
 
@@ -761,6 +840,41 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn end_session_by_foreign_user_leaves_the_entry_registered() {
+        // Regression (F4): a foreign DELETE must NOT remove the registry
+        // entry — dropping it would close the session task's cancel channel,
+        // and a closed channel re-arms the task's select as always-Ready,
+        // busy-spinning a core for the rest of the transcode.
+        let (_tmp, cache) = test_cache_dir();
+        let service = HlsService::new(cache, 3600, 1);
+        let session_id = uuid::Uuid::new_v4().to_string();
+        let owner = "550e8400-e29b-41d4-a716-446655440000";
+        let rx = register_test_session(&service, &session_id, owner, None).await;
+
+        let err = service
+            .end_session(
+                &session_id,
+                &test_user("550e8400-e29b-41d4-a716-446655440001"),
+                false,
+            )
+            .await
+            .expect_err("a foreign user must not end the session");
+        assert!(matches!(err, HlsServiceError::SessionNotFound(_)));
+        assert!(!*rx.borrow(), "cancel flag must stay false");
+        assert!(
+            service.sessions.lock().await.contains_key(&session_id),
+            "foreign DELETE must not deregister the session"
+        );
+
+        // The owner can still end it afterwards.
+        service
+            .end_session(&session_id, &test_user(owner), false)
+            .await
+            .expect("owner can still end the session");
+        assert!(!service.sessions.lock().await.contains_key(&session_id));
+    }
+
+    #[tokio::test]
     async fn starting_a_session_cancels_only_the_same_clients_previous_session() {
         let (_tmp, cache) = test_cache_dir();
         let service = HlsService::new(cache, 3600, 1);
@@ -790,7 +904,6 @@ mod tests {
         );
         assert!(!*bob_rx.borrow(), "bob's session must stay alive");
 
-        // Clients without an identity never cancel anything.
         // Clients without an identity never cancel anything.
         let anonymous_rx = register_test_session(&service, "anonymous", alice, None).await;
         service.cancel_sessions_for_client(alice, None).await;

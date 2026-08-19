@@ -35,7 +35,9 @@ describe("SeekBar", () => {
 
     // The preview shows the sprite tile for the hovered second, plus the time.
     expect(screen.getByText("00:40")).toBeInTheDocument();
-    const preview = screen.getByText("00:40").parentElement?.querySelector("[style*='background-image']");
+    // The sprite is driven through custom properties (cssVars, ADR-050) — the
+    // preview element carries the sprite URL in --sprite-url, not inline styles.
+    const preview = screen.getByText("00:40").parentElement?.querySelector("[style*='--sprite-url']");
     expect(preview).not.toBeNull();
   });
 
@@ -47,7 +49,7 @@ describe("SeekBar", () => {
     fireEvent.pointerMove(slider, { clientX: 40, pointerId: 1 });
 
     expect(screen.getByText("00:40")).toBeInTheDocument();
-    expect(document.querySelector("[style*='background-image']")).toBeNull();
+    expect(document.querySelector("[style*='--sprite-url']")).toBeNull();
   });
 
   it("seeks via drag-and-release", () => {

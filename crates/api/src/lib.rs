@@ -253,7 +253,7 @@ use utoipa_scalar::{Scalar, Servable};
             routes::users::CreateUserRequest,
             routes::users::UpdateUserRequest,
             routes::users::SetLibrariesRequest,
-            routes::hls::HlsSessionResponse,
+            routes::dto::HlsSessionResponse,
             routes::dto::DownloadResponse,
             routes::downloads::DownloadRequest,
             routes::dto::ActivityFeedEntryDto,

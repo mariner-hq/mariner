@@ -10,6 +10,8 @@
  * alive.
  */
 
+import { client } from "@/lib/client";
+
 /** How long to keep polling for a playlist before giving up. Generous: a
  *  4K source on a slow CPU can take a while to emit its first segment. */
 export const MANIFEST_READY_TIMEOUT_MS = 120_000;
@@ -18,13 +20,15 @@ export const MANIFEST_READY_TIMEOUT_MS = 120_000;
 export const MANIFEST_READY_POLL_MS = 2_000;
 
 /**
- * Poll `url` (HEAD) until it responds 200, the deadline passes, or the
- * signal aborts. Returns `true` when the playlist is servable.
- *
- * 401/403 abort early — polling cannot fix an authentication failure.
+ * Poll the session's playlist (HEAD semantics via the generated client)
+ * until it responds 200, the deadline passes, or the signal aborts. Returns
+ * `true` when the playlist is servable. A session-authentication failure
+ * redirects to login via the shared session-expiry middleware, like every
+ * other API call.
  */
 export async function waitForManifestReady(
-  url: string,
+  sessionId: string,
+  path: string,
   options: { timeoutMs?: number; pollMs?: number; signal?: AbortSignal } = {},
 ): Promise<boolean> {
   const timeoutMs = options.timeoutMs ?? MANIFEST_READY_TIMEOUT_MS;
@@ -33,9 +37,18 @@ export async function waitForManifestReady(
 
   while (!options.signal?.aborted) {
     try {
-      const res = await fetch(url, { method: "HEAD", cache: "no-store", signal: options.signal });
-      if (res.ok) return true;
-      if (res.status === 401 || res.status === 403) return false;
+      // parseAs text — an m3u8 is a text media format, not JSON (ADR-044:
+      // media-plane requests still go through the generated client).
+      const res = await client.streaming.hls.path.get(sessionId, path, {
+        cache: "no-store",
+        signal: options.signal,
+        parseAs: "text",
+      });
+      if (res.error == null) return true;
+      // Authentication failures can't be fixed by polling — give up early
+      // (the shared session-expiry middleware also redirects to login).
+      const status = res.response.status;
+      if (status === 401 || status === 403) return false;
     } catch {
       // Aborted or a transient network failure — keep polling until the
       // deadline; the signal is re-checked at the top of the loop.

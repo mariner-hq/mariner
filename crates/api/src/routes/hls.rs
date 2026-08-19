@@ -15,18 +15,16 @@ use mariner_core::domain::ItemId;
 use mariner_core::events::{EventBus, StreamStarted};
 use mariner_core::parental::ContentRestriction;
 use mariner_core::services::{
-    HlsService, HlsSessionInfo, HlsSessionOptions, PlaybackService, StreamMetadata, StreamService,
+    HlsService, HlsSessionOptions, PlaybackService, PlaybackSessionOptions, StreamMetadata,
+    StreamService,
 };
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use std::path::PathBuf;
 use tokio_util::io::ReaderStream;
-use utoipa::ToSchema;
 
 use crate::error::ApiError;
-// Used in #[utoipa::path] — not referenced in non-macro Rust code.
-#[allow(unused_imports)]
-use crate::error::ErrorBody;
 use crate::middleware::AuthUser;
+use crate::routes::dto::HlsSessionResponse;
 
 /// Register HLS routes under `/api/v1`.
 pub fn router() -> Router<crate::AppState> {
@@ -43,32 +41,6 @@ pub fn router() -> Router<crate::AppState> {
             "/api/v1/hls/:session_id/*path",
             axum::routing::get(serve_hls_file).head(serve_hls_file),
         )
-}
-
-/// Response body for a newly-created HLS session.
-#[derive(Debug, Serialize, ToSchema)]
-pub(crate) struct HlsSessionResponse {
-    session_id: String,
-    master_playlist_url: String,
-    active_tiers: Vec<String>,
-    /// Total item duration in seconds (probed) — the player uses this as the
-    /// real seek-bar/timer total instead of the growing transcode window.
-    duration_seconds: f64,
-    /// Where in the source this session's transcode started (resume / far
-    /// seek); 0 = from the beginning.
-    start_seconds: f64,
-}
-
-impl HlsSessionResponse {
-    fn from_info(info: &HlsSessionInfo, duration_seconds: f64, start_seconds: f64) -> Self {
-        Self {
-            session_id: info.session_id.clone(),
-            master_playlist_url: format!("/api/v1/hls/{}/master.m3u8", info.session_id),
-            active_tiers: info.tiers.iter().map(|t| t.name.to_string()).collect(),
-            duration_seconds,
-            start_seconds,
-        }
-    }
 }
 
 /// Query parameters for starting an HLS session.
@@ -122,7 +94,7 @@ async fn start_hls_session(
 
     // A negative or non-finite start position is a client error — never let
     // it reach ffmpeg's `-ss`.
-    let start_seconds = match query.start_seconds {
+    let mut start_seconds = match query.start_seconds {
         Some(s) if s.is_finite() && s >= 0.0 => s,
         Some(_) => {
             return Err(ApiError::UnprocessableEntity(
@@ -131,6 +103,19 @@ async fn start_hls_session(
         }
         None => 0.0,
     };
+
+    // The client identity is opaque, but the registry holds it in memory for
+    // the session's life — cap it at the trust boundary so an unbounded
+    // string can't be stored per live session.
+    if query
+        .client_session_id
+        .as_ref()
+        .is_some_and(|id| id.len() > 128)
+    {
+        return Err(ApiError::UnprocessableEntity(
+            "client_session_id must be at most 128 characters".into(),
+        ));
+    }
 
     // Resolve item metadata (validates the item exists, the file is present,
     // and — for restricted sessions — the item is viewable).
@@ -149,6 +134,16 @@ async fn start_hls_session(
 
     let file_path = std::path::Path::new(&meta.file_path);
 
+    // Clamp the start to the probed duration when known, and to a sane
+    // absolute bound otherwise: seeking past the end would only make ffmpeg
+    // fail fast, and a pathological value (e.g. 1e308) would build a
+    // multi-hundred-character `-ss` argument.
+    const MAX_HLS_START_SECONDS: f64 = 10.0 * 365.25 * 24.0 * 3600.0;
+    start_seconds = start_seconds.min(MAX_HLS_START_SECONDS);
+    if meta.duration_seconds > 0.0 {
+        start_seconds = start_seconds.min(meta.duration_seconds);
+    }
+
     // Start the transcode first: only a session that actually holds the
     // transcode slot publishes a stream-started event / creates a playback
     // session row — a Busy failure must not leave either behind.
@@ -166,15 +161,30 @@ async fn start_hls_session(
         )
         .await?;
 
-    let _session = playback
+    let _session = match playback
         .start_session(
             auth.id(),
             item_id.clone(),
-            start_seconds,
-            meta.duration_seconds,
+            PlaybackSessionOptions {
+                position_seconds: start_seconds,
+                duration_seconds: meta.duration_seconds,
+            },
             restriction.as_ref(),
         )
-        .await?;
+        .await
+    {
+        Ok(session) => session,
+        Err(e) => {
+            // The transcode started first (deliberately: a Busy failure must
+            // leave no playback row). If the row write fails now, end the
+            // session so a DB hiccup can't hold the transcode slot for the
+            // whole idle timeout while the client never learns its id.
+            let _ = hls
+                .end_session(&info.session_id, &auth.id(), auth.is_admin())
+                .await;
+            return Err(e.into());
+        }
+    };
 
     let _ = events
         .publish(&StreamStarted {
@@ -185,8 +195,18 @@ async fn start_hls_session(
         .await;
 
     let body = HlsSessionResponse::from_info(&info, meta.duration_seconds, start_seconds);
-    let json = serde_json::to_vec(&body)
-        .map_err(|e| ApiError::Internal(format!("failed to serialize response: {e}")))?;
+    let json = match serde_json::to_vec(&body) {
+        Ok(json) => json,
+        Err(e) => {
+            // Same slot-hygiene as the playback-row failure above.
+            let _ = hls
+                .end_session(&info.session_id, &auth.id(), auth.is_admin())
+                .await;
+            return Err(ApiError::Internal(format!(
+                "failed to serialize response: {e}"
+            )));
+        }
+    };
 
     Response::builder()
         .status(StatusCode::OK)
@@ -208,8 +228,8 @@ async fn start_hls_session(
     responses(
         (status = 204, description = "Session ended"),
         (status = 401, description = "Authentication required"),
-        (status = 404, description = "Session not found or not owned by the caller", body = ErrorBody),
-        (status = 500, description = "Internal server error", body = ErrorBody)
+        (status = 404, description = "Session not found or not owned by the caller", body = crate::error::ErrorBody),
+        (status = 500, description = "Internal server error", body = crate::error::ErrorBody)
     ),
     tag = "streaming"
 )]
@@ -244,7 +264,7 @@ pub async fn end_hls_session(
 )]
 async fn serve_hls_file(
     State(hls): State<HlsService>,
-    _auth: AuthUser,
+    auth: AuthUser,
     Path((session_id, file_path)): Path<(String, String)>,
 ) -> Result<Response, ApiError> {
     let session_dir = match hls.session_dir(&session_id) {
@@ -252,11 +272,30 @@ async fn serve_hls_file(
         // Not a well-formed UUID — never join the raw segment into the cache
         // path (a `..` session id would escape the cache dir). 404 keeps the
         // session-id format private, same as an expired session.
-        None => return hls_not_found(),
+        None => {
+            return Err(ApiError::NotFound(
+                "HLS file not found (session may not be ready or has expired)".into(),
+            ))
+        }
     };
 
+    // Bind the session to its owner: a valid cookie plus a well-formed UUID
+    // must not bypass the library grants and content restriction that were
+    // checked at session start (the UUID alone is not a bearer credential —
+    // defense in depth). This runs BEFORE the dir touch, so a foreign request
+    // can't keep a session's idle watchdog from firing by bumping its mtime
+    // (transcode-slot pinning).
+    if !hls
+        .session_owner(&session_id, &auth.id(), auth.is_admin())
+        .await
+    {
+        return Err(ApiError::NotFound(
+            "HLS file not found (session may not be ready or has expired)".into(),
+        ));
+    }
+
     // Prevent path traversal: the resolved path must stay within the session dir.
-    let resolved = normalize_hls_path(&session_dir, &file_path)?;
+    let resolved = normalize_hls_path(&session_dir, &file_path).await?;
 
     // Touch the session directory to update its mtime (keeps the session alive).
     if let Err(e) = mariner_core::hls::touch_session_dir(&session_dir).await {
@@ -299,24 +338,11 @@ async fn serve_hls_file(
                 .body(body)
                 .map_err(|e| ApiError::Internal(format!("failed to build response: {e}")))?)
         }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => hls_not_found(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(ApiError::NotFound(
+            "HLS file not found (session may not be ready or has expired)".into(),
+        )),
         Err(e) => Err(ApiError::Internal(format!("failed to open HLS file: {e}"))),
     }
-}
-
-/// 404 response for a missing/invalid HLS session or file — the same shape as
-/// the not-found errors elsewhere in the API (`code: "not_found"`).
-fn hls_not_found() -> Result<Response, ApiError> {
-    let body = serde_json::to_vec(&serde_json::json!({
-        "code": "not_found",
-        "message": "HLS file not found (session may not be ready or has expired)",
-    }))
-    .map_err(|e| ApiError::Internal(format!("failed to serialize 404 body: {e}")))?;
-    Response::builder()
-        .status(StatusCode::NOT_FOUND)
-        .header(header::CONTENT_TYPE, "application/json")
-        .body(Body::from(body))
-        .map_err(|e| ApiError::Internal(format!("failed to build response: {e}")))
 }
 
 /// Resolve an MIME type for an HLS file path.
@@ -337,8 +363,13 @@ fn mime_for_path(path: &str) -> &'static str {
 
 /// Resolve and validate an HLS file path, preventing directory traversal.
 ///
-/// The resolved path must be a descendant of `session_dir`.
-fn normalize_hls_path(session_dir: &std::path::Path, file_path: &str) -> Result<PathBuf, ApiError> {
+/// The resolved path must be a descendant of `session_dir`. Runs on the async
+/// filesystem API so the hot serving path never blocks the runtime on
+/// `std::fs` (ADR-016); the traversal guard itself is unchanged.
+async fn normalize_hls_path(
+    session_dir: &std::path::Path,
+    file_path: &str,
+) -> Result<PathBuf, ApiError> {
     // Strip leading '/' if present (axum's wildcard captures it).
     let relative = file_path.strip_prefix('/').unwrap_or(file_path);
 
@@ -354,10 +385,10 @@ fn normalize_hls_path(session_dir: &std::path::Path, file_path: &str) -> Result<
 
     let resolved = session_dir.join(relative);
 
-    match resolved.canonicalize() {
+    match tokio::fs::canonicalize(&resolved).await {
         Ok(canon) => {
-            let canon_session = session_dir
-                .canonicalize()
+            let canon_session = tokio::fs::canonicalize(session_dir)
+                .await
                 .unwrap_or_else(|_| session_dir.to_path_buf());
             if !canon.starts_with(&canon_session) {
                 return Err(ApiError::BadRequest("path traversal detected".into()));
@@ -398,17 +429,17 @@ mod tests {
         assert_eq!(mime_for_path("something.xyz"), "application/octet-stream");
     }
 
-    #[test]
-    fn normalize_rejects_traversal() {
+    #[tokio::test]
+    async fn normalize_rejects_traversal() {
         let dir = std::path::Path::new("/tmp/hls/abc123");
-        let result = normalize_hls_path(dir, "../other/file.m3u8");
+        let result = normalize_hls_path(dir, "../other/file.m3u8").await;
         assert!(result.is_err());
     }
 
-    #[test]
-    fn normalize_allows_valid_path() {
+    #[tokio::test]
+    async fn normalize_allows_valid_path() {
         let dir = std::path::Path::new("/tmp/hls/abc123");
-        let result = normalize_hls_path(dir, "master.m3u8");
+        let result = normalize_hls_path(dir, "master.m3u8").await;
         assert!(result.is_ok());
     }
 
