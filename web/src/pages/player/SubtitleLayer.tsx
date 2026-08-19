@@ -64,11 +64,11 @@ export const SubtitleLayer = memo(function SubtitleLayer({ trackUrl, offset }: S
   const cue = cues.find((c) => t >= c.start && t < c.end);
   if (!cue) return null;
 
-  // The user-chosen appearance (settings → subtitles → style). Large is the
-  // default feel now (the old large became the normal size) and the new large
-  // doubles it.
+  // The user-chosen appearance (settings → subtitles → style). The ladder
+  // shifted: small = the old normal (24px), normal = the old large (48px),
+  // large = double the old large (96px).
   const style = state.subtitleStyle;
-  const sizeClass = style.size === "sm" ? "text-sm" : style.size === "lg" ? "text-5xl" : "text-2xl";
+  const sizeClass = style.size === "sm" ? "text-2xl" : style.size === "lg" ? "text-8xl" : "text-5xl";
   const colorClass = style.color === "yellow" ? "text-yellow-300" : "text-white";
   const bgClass =
     style.background === "solid" ? "bg-black" : style.background === "none" ? "bg-transparent" : "bg-black/60";
