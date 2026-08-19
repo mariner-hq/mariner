@@ -248,9 +248,18 @@ export const strings = {
     directPlayNote: "Playing in original quality — no conversion needed.",
     subtitleSync: "Subtitle sync",
     subtitleSyncHint: (offset: string) => `Cues shifted ${offset} (use if subtitles drift)`,
-    subtitleSyncBack: "Earlier",
-    subtitleSyncForward: "Later",
+    // The offset semantics: positive = subtitles appear EARLIER (the renderer
+    // computes t = position + offset), so "Earlier"/"Later" label the effect
+    // of INCREASING the offset, and the −/+ buttons move it the other way.
+    subtitleSyncEarlier: "Earlier",
+    subtitleSyncLater: "Later",
     subtitleSyncReset: "Reset",
+    /** "+0.5s" / "−1.0s" / "0.0s" — the manual subtitle sync readout. */
+    subtitleOffsetLabel: (seconds: number) => {
+      if (seconds === 0) return "0.0s";
+      const abs = `${Math.abs(seconds).toFixed(1)}s`;
+      return seconds > 0 ? `+${abs}` : `−${abs}`;
+    },
     subtitleStyle: "Subtitle style",
     subtitleSize: "Size",
     subtitleSizeSmall: "Small",

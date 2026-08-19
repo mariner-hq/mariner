@@ -111,6 +111,10 @@ pub struct HlsTranscodeHandle {
     /// The retained tail of ffmpeg's stderr plus a completion flag — written
     /// by the drain task spawned in [`start_hls_transcode`].
     stderr: Arc<tokio::sync::Mutex<StderrCapture>>,
+    /// True once `wait()`/`try_wait()` observed the process exit. The child
+    /// was reaped, so `drop` must not `start_kill` it — that errors and logs
+    /// a spurious warning on every naturally-completed transcode.
+    reaped: bool,
 }
 
 /// Bounded stderr retention: enough to show the failure reason, small enough
@@ -137,12 +141,18 @@ impl std::fmt::Debug for HlsTranscodeHandle {
 impl HlsTranscodeHandle {
     /// Wait for the transcode to finish and return its exit status.
     pub async fn wait(&mut self) -> std::io::Result<std::process::ExitStatus> {
-        self.child.wait().await
+        let status = self.child.wait().await;
+        self.reaped = true;
+        status
     }
 
     /// Non-blocking exit check — `Some(status)` once the process has exited.
     pub fn try_wait(&mut self) -> std::io::Result<Option<std::process::ExitStatus>> {
-        self.child.try_wait()
+        let status = self.child.try_wait();
+        if matches!(status, Ok(Some(_))) {
+            self.reaped = true;
+        }
+        status
     }
 
     /// The session directory where segments and playlists are written.
@@ -175,6 +185,12 @@ impl HlsTranscodeHandle {
 
 impl Drop for HlsTranscodeHandle {
     fn drop(&mut self) {
+        // A reaped child is already gone — `start_kill` would error and log a
+        // spurious warning on every naturally-completed transcode (the
+        // success path awaited `wait()`, which reaped it).
+        if self.reaped {
+            return;
+        }
         if let Err(e) = self.child.start_kill() {
             tracing::warn!(
                 child_id = self.child.id(),
@@ -329,7 +345,11 @@ pub async fn start_hls_transcode(
                     Ok(0) | Err(_) => break,
                     Ok(n) => {
                         bytes.extend_from_slice(&buf[..n]);
-                        if bytes.len() > STDERR_TAIL_CAP {
+                        // Trim the bounded tail amortized: drain once per cap
+                        // of growth instead of a front-memmove on every 4 KiB
+                        // read (a ring buffer would be constant-time, but
+                        // `-loglevel error` writes almost nothing in practice).
+                        if bytes.len() > STDERR_TAIL_CAP * 2 {
                             bytes.drain(..bytes.len() - STDERR_TAIL_CAP);
                         }
                     }
@@ -345,6 +365,7 @@ pub async fn start_hls_transcode(
         child,
         session_dir: output_dir.to_path_buf(),
         stderr,
+        reaped: false,
     })
 }
 
@@ -576,7 +597,9 @@ pub async fn touch_session_dir(session_dir: &Path) -> Result<(), HlsError> {
         ))
     })?;
     // `set_times` is a std-only API; `into_std` hands the open handle over
-    // for a single utimensat call (sub-microsecond, no content write).
+    // for a single utimensat call (sub-microsecond, no content write). This
+    // is the ADR-016 carve-out for a trivial stateless syscall — no
+    // spawn_blocking wrapper is warranted for one utimensat.
     file.into_std()
         .await
         .set_times(std::fs::FileTimes::new().set_modified(now))
@@ -1004,6 +1027,7 @@ mod tests {
             child,
             session_dir: std::path::PathBuf::from("/tmp"),
             stderr: Arc::new(tokio::sync::Mutex::new(StderrCapture::default())),
+            reaped: false,
         };
 
         assert!(

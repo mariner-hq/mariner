@@ -283,9 +283,14 @@ properties in components. Adding or changing one updates this file **and**
 | Utility | Purpose |
 |---|---|
 | `transition-fade-hide` | Overlay fade-then-hide: visibility flips discretely after the opacity fade so hidden controls never trap focus (poster-card hover actions) |
-| `transition-height` / `transition-width` | One-off property transitions (seek-track hover grow, progress fill) |
+| `transition-height` / `transition-width` / `transition-right` | One-off property transitions (seek-track hover grow, progress fill, player stage right-edge "push" when the settings drawer opens) |
 | `.w-fill` / `.l-fill` | Runtime-percentage widths/lefts driven by a `--fill` custom property — components set only the CSS var (via `cssVars` in `lib/utils.ts`), never `width:`/`left:` inline (progress, seek-bar fills/thumb/tooltip) |
-| `.volume-slider` | Vertical volume slider (`writing-mode: vertical-lr`) — no stock utility exists |
+| `.l-fill-left` / `.w-fill-width` | Windowed fills with an explicit left edge AND width (seek bar's buffered region: `[session start, buffered edge]` in content time) |
+| `.trickplay-preview` | Seek-bar thumbnail preview — sprite geometry (dimensions, offsets) is dynamic per manifest, so the component sets `--preview-width/height`, `--sprite-url/size/position` custom properties and this rule maps them onto the background properties |
+| `subtitle-anchor-high` / `subtitle-anchor-low` | Subtitle overlay anchor heights (30% / 15% from the bottom) — the settings → subtitles → position picker |
+| `z-overlay` | Subtitle overlay z-layer (5) — above the video, below the chrome controls |
+| `max-w-subtitle` | Subtitle cue box width cap (80%) — keeps long lines off the screen edges |
+| `w-mini-player` / `max-w-mini-player` | Mini-player card sizing (22rem wide, capped at 92vw) — the PiP card floats over the app |
 | `h-form-control` | Create-collection button height (42px) matching the input's natural height (`py-2.5` + `text-sm` line-height + border) so the row reads as one control |
 | `max-h-dialog` | Dialog scroll-region cap (roadmap list, tall pickers) — 60vh |
 | `min-h-viewport-remaining` | Full-surface loading state — viewport height minus page chrome (`calc(100vh - 12rem)`) so the centered spinner sits inside the content area |

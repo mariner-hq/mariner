@@ -26,8 +26,8 @@ use mariner_core::domain::ItemId;
 use mariner_core::events::{EventBus, StreamStarted};
 use mariner_core::parental::ContentRestriction;
 use mariner_core::services::{
-    ByteRange, ParseRangeResult, PlaybackService, StreamMetadata, StreamService, TranscodeProfile,
-    TranscodeService,
+    ByteRange, ParseRangeResult, PlaybackService, PlaybackSessionOptions, StreamMetadata,
+    StreamService, TranscodeProfile, TranscodeService,
 };
 use serde::Deserialize;
 use std::path::Path as StdPath;
@@ -129,8 +129,10 @@ pub async fn stream_item(
             .start_session(
                 auth.id(),
                 item_id.clone(),
-                0.0,
-                meta.duration_seconds,
+                PlaybackSessionOptions {
+                    position_seconds: 0.0,
+                    duration_seconds: meta.duration_seconds,
+                },
                 restriction.as_ref(),
             )
             .await?;

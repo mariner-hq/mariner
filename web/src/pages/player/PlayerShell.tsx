@@ -1,4 +1,4 @@
-import { useCallback } from "react";
+import { useCallback, useMemo } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { NextUpCard } from "@/pages/player/NextUpCard";
 import { PlayerErrorOverlay } from "@/pages/player/PlayerErrorOverlay";
@@ -8,7 +8,6 @@ import { PlayerTopBar } from "@/pages/player/PlayerTopBar";
 import { ResumeDialog } from "@/pages/player/ResumeDialog";
 import { SettingsPanel } from "@/pages/player/SettingsPanel";
 import { NEXT_UP_COUNTDOWN, usePlayer } from "@/hooks/use-player";
-import { useTechnicalInfo } from "@/hooks/use-items";
 import { cn } from "@/lib/utils";
 import { strings } from "@/lib/strings";
 
@@ -32,6 +31,7 @@ export function PlayerShell() {
     trickplay,
     nextUp,
     nextUpSeason,
+    nextUpDurationMinutes,
     shouldOfferResume,
     resumePosition,
     qualityLevels,
@@ -77,14 +77,15 @@ export function PlayerShell() {
       ? strings.detail.episodeNumber(nextUpSeason.season.season_number, nextUp.episode_number)
       : "";
 
-  // Runtime comes from the probe, not the metadata value (the app-wide rule).
-  const { data: nextUpTechnical } = useTechnicalInfo(nextUp?.id ?? "");
-  const nextUpDurationMinutes =
-    nextUpTechnical?.summary?.duration_seconds != null
-      ? Math.round(nextUpTechnical.summary.duration_seconds / 60)
-      : undefined;
-
-  const onBack = useCallback(() => void navigate({ to: "/item/$id", params: { id: item?.id ?? "" } }), [navigate, item]);
+  const onBack = useCallback(() => {
+    // Episodes belong to a season page, not an item page — the browse flow's
+    // canonical parent.
+    if (item?.season_id) {
+      void navigate({ to: "/season/$id", params: { id: item.season_id } });
+    } else {
+      void navigate({ to: "/item/$id", params: { id: item?.id ?? "" } });
+    }
+  }, [navigate, item]);
   const onClose = useCallback(() => void navigate({ to: "/" }), [navigate]);
 
   const handlePlayNext = useCallback(() => {
@@ -142,17 +143,23 @@ export function PlayerShell() {
     return null;
   })();
 
-  const subtitleOptions = subtitleTracks.map((track) => ({
-    id: track.id,
-    label: track.language ? track.language : strings.player.default,
-    language: track.language ?? "",
-    forced: track.forced,
-  }));
+  // Stable array identity so the memoized SettingsPanel can bail out of the
+  // 4 Hz position-tick re-renders (the mapping is derived from subtitleTracks).
+  const subtitleOptions = useMemo(
+    () =>
+      subtitleTracks.map((track) => ({
+        id: track.id,
+        label: track.language ? track.language : strings.player.default,
+        language: track.language ?? "",
+        forced: track.forced,
+      })),
+    [subtitleTracks],
+  );
 
   return (
     <div className="pointer-events-none absolute inset-0 overflow-hidden">
       {/* Scrim for chrome readability */}
-      <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-black/60 via-transparent to-black/70" />
+      <div className="pointer-events-none absolute inset-0 bg-linear-to-b from-black/60 via-transparent to-black/70" />
 
       {overlay}
 
@@ -218,7 +225,6 @@ export function PlayerShell() {
         <NextUpCard
           title={nextUp.title ?? ""}
           episodeLabel={nextUpEpisodeLabel}
-          episodeName=""
           durationMinutes={nextUpDurationMinutes}
           backdropUrl={nextUp.poster_url ?? null}
           autoplay={state.autoplayNext}

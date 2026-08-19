@@ -110,7 +110,9 @@ function buildParams(vars, op, fullPath, method) {
   const bt = bodyRef(op);
   if (hasBody(op)) p.push(bt ? `body: components["schemas"]["${bt}"]` : "body: never");
   if (hasQuery(op)) p.push(`query: ${queryRef(fullPath, method)}`);
-  p.push("init?: Omit<RequestInit, \"body\">");
+  // parseAs lets text/media endpoints (VTT, m3u8) go through the same typed
+  // client instead of raw fetch (ADR-044) — the default is JSON.
+  p.push("init?: Omit<RequestInit, \"body\"> & { parseAs?: \"json\" | \"text\" | \"blob\" | \"arrayBuffer\" | \"stream\" }");
   return p.length > 0 ? `(${p.join(", ")})` : "()";
 }
 

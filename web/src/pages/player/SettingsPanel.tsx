@@ -24,13 +24,6 @@ export interface AudioTrackOption {
   channels: string;
 }
 
-/** "+0.5s" / "−1.0s" / "0.0s" — the manual subtitle sync readout. */
-function offsetLabel(seconds: number): string {
-  if (seconds === 0) return "0.0s";
-  const abs = `${Math.abs(seconds).toFixed(1)}s`;
-  return seconds > 0 ? `+${abs}` : `−${abs}`;
-}
-
 export interface SettingsPanelProps {
   open: boolean;
   onClose: () => void;
@@ -149,7 +142,9 @@ export const SettingsPanel = memo(function SettingsPanel({
         value={tab}
         tabs={[
           { id: "quality", label: strings.player.quality },
-          { id: "audio", label: strings.player.audio },
+          // No alternate audio tracks today (the HLS ladder muxes one shared
+          // audio stream) — hide the tab instead of shipping a dead section.
+          ...(audioTracks.length > 0 ? [{ id: "audio" as const, label: strings.player.audio }] : []),
           { id: "subtitles", label: strings.player.subtitles },
         ]}
         onValueChange={setTab}
@@ -281,24 +276,24 @@ export const SettingsPanel = memo(function SettingsPanel({
                   <div className="min-w-0">
                     <p className="text-sm font-medium text-on-surface">{strings.player.subtitleSync}</p>
                     <p className="truncate text-xs text-on-surface-variant">
-                      {strings.player.subtitleSyncHint(offsetLabel(subtitleOffset))}
+                      {strings.player.subtitleSyncHint(strings.player.subtitleOffsetLabel(subtitleOffset))}
                     </p>
                   </div>
                   <div className="flex items-center gap-1">
                     <button
                       type="button"
-                      aria-label={strings.player.subtitleSyncBack}
+                      aria-label={strings.player.subtitleSyncLater}
                       onClick={() => onSubtitleOffsetChange(subtitleOffset - 0.5)}
                       className="rounded-lg px-2.5 py-1 text-sm text-on-surface transition-colors hover:bg-surface-variant/50"
                     >
                       −
                     </button>
                     <span className="w-12 text-center text-numeral-data text-on-surface-variant">
-                      {offsetLabel(subtitleOffset)}
+                      {strings.player.subtitleOffsetLabel(subtitleOffset)}
                     </span>
                     <button
                       type="button"
-                      aria-label={strings.player.subtitleSyncForward}
+                      aria-label={strings.player.subtitleSyncEarlier}
                       onClick={() => onSubtitleOffsetChange(subtitleOffset + 0.5)}
                       className="rounded-lg px-2.5 py-1 text-sm text-on-surface transition-colors hover:bg-surface-variant/50"
                     >

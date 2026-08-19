@@ -125,6 +125,12 @@ function setupMocks(overrides?: { item?: Partial<ItemResponse> }) {
   });
   api("streaming.items.hls.get").mockResolvedValue({ data: mockHlsSession(), error: undefined });
   api("streaming.hls.deleteById.delete").mockResolvedValue({ data: undefined, error: undefined });
+  // The subtitle layer fetches the selected track's WebVTT through the
+  // generated client (parseAs text) — a ready VTT by default.
+  api("subtitles.items.subtitles.getById.get").mockResolvedValue({
+    data: "WEBVTT\n\n00:00:00.000 --> 00:00:10.000\nHello",
+    error: undefined,
+  });
   api("subtitles.items.subtitles.get").mockResolvedValue({ data: [], error: undefined });
   api("items.trickplay.get").mockResolvedValue({ data: undefined, error: { code: "not_found", message: "no trickplay" } });
   api("items.technical_info.get").mockResolvedValue({

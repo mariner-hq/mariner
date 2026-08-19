@@ -157,6 +157,41 @@
   min-height: 70vh;
 }
 
+/* Player chrome one-offs (ADR-050) — documented in design-system.md §8. */
+
+/* Subtitle overlay anchor heights (settings → subtitles → position). */
+@utility subtitle-anchor-high {
+  bottom: 30%;
+}
+
+@utility subtitle-anchor-low {
+  bottom: 15%;
+}
+
+/* Subtitle overlay z-layer — above the video, below the chrome controls. */
+@utility z-overlay {
+  z-index: 5;
+}
+
+/* Subtitle cue box width cap — keeps long lines off the screen edges. */
+@utility max-w-subtitle {
+  max-width: 80%;
+}
+
+/* Player stage right-edge transition (settings drawer "push"). */
+@utility transition-right {
+  transition-property: right;
+}
+
+/* Mini-player card sizing (PiP floats over the app). */
+@utility w-mini-player {
+  width: 22rem;
+}
+
+@utility max-w-mini-player {
+  max-width: 92vw;
+}
+
 /* Runtime-percentage fills: layout rules live here (ADR-050) and components
    only set the --fill custom property (via cssVars in lib/utils.ts). */
 .w-fill {
@@ -175,6 +210,18 @@
 
 .w-fill-width {
   width: var(--fill-width);
+}
+
+/* Trickplay seek preview — the sprite geometry (dimensions, offsets) is
+   dynamic per manifest, so the component sets custom properties and this
+   rule maps them onto the background properties (ADR-050: no inline layout
+   styles). */
+.trickplay-preview {
+  width: var(--preview-width);
+  height: var(--preview-height);
+  background-image: var(--sprite-url);
+  background-size: var(--sprite-size);
+  background-position: var(--sprite-position);
 }
 
 /* Indeterminate progress sweep (scan file-walk — no denominator yet). The

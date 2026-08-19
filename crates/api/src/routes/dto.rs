@@ -22,8 +22,8 @@ use mariner_core::models::Person;
 use mariner_core::models::SmartPlaylist;
 use mariner_core::services::collection::CollectionWithCount;
 use mariner_core::services::{
-    DetectedFolder, EnrichedItem, MixedItemsResult, PaginatedItemsResult, SearchResult,
-    TechnicalInfoDetail,
+    DetectedFolder, EnrichedItem, HlsSessionInfo, MixedItemsResult, PaginatedItemsResult,
+    SearchResult, TechnicalInfoDetail,
 };
 use serde::Deserialize;
 use serde::Serialize;
@@ -2241,6 +2241,39 @@ impl ScanScheduleResponse {
             last_run_at: s.last_run_at,
             created_at: s.created_at,
             updated_at: s.updated_at,
+        }
+    }
+}
+
+// ── HLS ─────────────────────────────────────────────────────────────────────
+
+/// Response body for a newly-created HLS session (the 200 body of
+/// `GET /items/{id}/hls`).
+#[derive(Debug, Serialize, ToSchema)]
+pub(crate) struct HlsSessionResponse {
+    session_id: String,
+    master_playlist_url: String,
+    active_tiers: Vec<String>,
+    /// Total item duration in seconds (probed) — the player uses this as the
+    /// real seek-bar/timer total instead of the growing transcode window.
+    duration_seconds: f64,
+    /// Where in the source this session's transcode started (resume / far
+    /// seek); 0 = from the beginning.
+    start_seconds: f64,
+}
+
+impl HlsSessionResponse {
+    pub(crate) fn from_info(
+        info: &HlsSessionInfo,
+        duration_seconds: f64,
+        start_seconds: f64,
+    ) -> Self {
+        Self {
+            session_id: info.session_id.clone(),
+            master_playlist_url: format!("/api/v1/hls/{}/master.m3u8", info.session_id),
+            active_tiers: info.tiers.iter().map(|t| t.name.to_string()).collect(),
+            duration_seconds,
+            start_seconds,
         }
     }
 }

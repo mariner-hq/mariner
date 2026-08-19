@@ -2404,7 +2404,10 @@ export interface components {
             /** @description Always "ok" when the server is healthy. */
             status: string;
         };
-        /** @description Response body for a newly-created HLS session. */
+        /**
+         * @description Response body for a newly-created HLS session (the 200 body of
+         *     `GET /items/{id}/hls`).
+         */
         HlsSessionResponse: {
             active_tiers: string[];
             /**

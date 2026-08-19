@@ -1684,6 +1684,17 @@ impl Config {
                 value: val,
                 detail: "expected a positive integer".into(),
             })?;
+            // Same 1–64 range the admin-settings path enforces
+            // (`validate_setting`): the semaphore is built from this value, so
+            // an out-of-range override would otherwise create a degenerate
+            // permit pool.
+            if !(1..=64).contains(&n) {
+                return Err(ConfigError::InvalidEnvVar {
+                    key: "MARINER_HLS__MAX_CONCURRENT_SESSIONS".into(),
+                    value: n.to_string(),
+                    detail: "expected an integer between 1 and 64".into(),
+                });
+            }
             self.hls.max_concurrent_sessions = n;
         }
 

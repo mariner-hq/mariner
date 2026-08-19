@@ -1,23 +1,43 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+// Imported BEFORE the component-under-test (which pulls in the mocked
+// client) — vitest hoists vi.mock above imports, so the factory needs this
+// binding initialized before the mock is first requested.
+import { createClientMockShape } from "@/test/mocks/client";
 import { render, screen, waitFor } from "@testing-library/react";
 import { DEFAULT_SUBTITLE_STYLE, PlayerContext, type PlayerContextValue, type SubtitleStyle } from "@/hooks/use-player";
 import { SubtitleLayer } from "@/pages/player/SubtitleLayer";
 import { parseWebVtt } from "@/lib/webvtt";
+
+const { clientRef } = vi.hoisted(() => ({
+  clientRef: { current: null as ReturnType<typeof createClientMockShape> | null },
+}));
+vi.mock("@/lib/client", () => {
+  const shape = createClientMockShape();
+  clientRef.current = shape;
+  return { client: shape };
+});
+
+const VTT = "WEBVTT\n\n00:00:01.000 --> 00:00:04.000\nHello there\n";
+
+function subtitleMock() {
+  const shape = clientRef.current;
+  if (!shape) throw new Error("client mock not initialized");
+  return vi.mocked(shape.subtitles.items.subtitles.getById.get);
+}
 
 /** Minimal context: the layer only reads `state.position` + `state.subtitleStyle`. */
 function renderLayer(position: number, subtitleStyle: SubtitleStyle = DEFAULT_SUBTITLE_STYLE) {
   const value = { state: { position, subtitleStyle } } as unknown as PlayerContextValue;
   return render(
     <PlayerContext.Provider value={value}>
-      <SubtitleLayer trackUrl="/api/v1/items/item-1/subtitles/sub-1" offset={0} />
+      <SubtitleLayer itemId="item-1" trackId="sub-1" offset={0} />
     </PlayerContext.Provider>,
   );
 }
 
-const VTT = "WEBVTT\n\n00:00:01.000 --> 00:00:04.000\nHello there\n";
-
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.clearAllMocks();
 });
 
 describe("parseWebVtt", () => {
@@ -73,7 +93,7 @@ Hi
 
 describe("SubtitleLayer", () => {
   it("renders the active cue with the chosen appearance", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, text: async () => VTT })));
+    subtitleMock().mockResolvedValue({ data: VTT, error: undefined });
     renderLayer(2, { size: "lg", color: "yellow", background: "solid", position: "high" });
 
     const cue = await screen.findByText("Hello there");
@@ -85,11 +105,11 @@ describe("SubtitleLayer", () => {
 
     // High position lifts the overlay off the bottom edge (no crop, no black
     // bar — the cue box floats over the video).
-    await waitFor(() => expect(box?.parentElement?.className).toContain("bottom-[30%]"));
+    await waitFor(() => expect(box?.parentElement?.className).toContain("subtitle-anchor-high"));
   });
 
   it("defaults to normal white-on-translucent at the low position", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, text: async () => VTT })));
+    subtitleMock().mockResolvedValue({ data: VTT, error: undefined });
     renderLayer(2);
 
     const cue = await screen.findByText("Hello there");
@@ -97,17 +117,17 @@ describe("SubtitleLayer", () => {
     expect(box?.className).toContain("text-5xl");
     expect(box?.className).toContain("text-white");
     expect(box?.className).toContain("bg-black/60");
-    expect(box?.parentElement?.className).toContain("bottom-[15%]");
+    expect(box?.parentElement?.className).toContain("subtitle-anchor-low");
   });
 
   it("shows nothing outside the cue window or with no track", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, text: async () => VTT })));
+    subtitleMock().mockResolvedValue({ data: VTT, error: undefined });
     const { rerender } = renderLayer(10);
     expect(screen.queryByText("Hello there")).toBeNull();
 
     rerender(
       <PlayerContext.Provider value={{ state: { position: 2, subtitleStyle: DEFAULT_SUBTITLE_STYLE } } as unknown as PlayerContextValue}>
-        <SubtitleLayer trackUrl={null} offset={0} />
+        <SubtitleLayer itemId="item-1" trackId={null} offset={0} />
       </PlayerContext.Provider>,
     );
     expect(screen.queryByText("Hello there")).toBeNull();

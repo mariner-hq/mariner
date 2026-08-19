@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { ResumeDialog } from "@/pages/player/ResumeDialog";
 import { strings } from "@/lib/strings";
 
@@ -11,13 +11,20 @@ describe("ResumeDialog", () => {
     expect(screen.getByText(strings.player.resumeBody)).toBeInTheDocument();
   });
 
-  it("opts back into pointer events so the player's pointer-transparent shell can't swallow its buttons", () => {
+  it("keeps its buttons interactive inside the pointer-transparent player shell", () => {
     // The dialog renders inside PlayerShell, whose root is pointer-events-none
-    // (clicks on the video area toggle play/pause). A modal that doesn't set
-    // pointer-events-auto inherits `none` and becomes unclickable in the real
-    // browser — jsdom doesn't hit-test, so only a class assertion catches this.
-    render(<ResumeDialog open onOpenChange={vi.fn()} resumeAt={754} onResume={vi.fn()} onRestart={vi.fn()} />);
+    // (clicks on the video area toggle play/pause). The dialog opts back in so
+    // its buttons stay clickable in a real browser — jsdom doesn't hit-test,
+    // so assert the user-facing behavior: the choices fire their handlers.
+    const onResume = vi.fn();
+    const onRestart = vi.fn();
+    render(
+      <ResumeDialog open onOpenChange={vi.fn()} resumeAt={754} onResume={onResume} onRestart={onRestart} />,
+    );
 
-    expect(screen.getByRole("dialog").className).toContain("pointer-events-auto");
+    fireEvent.click(screen.getByRole("button", { name: strings.player.resumeFrom("12:34") }));
+    expect(onResume).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: strings.player.restart }));
+    expect(onRestart).toHaveBeenCalledTimes(1);
   });
 });

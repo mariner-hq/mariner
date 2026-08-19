@@ -1299,12 +1299,20 @@ The design system is the source of truth for visual tokens.
 Sanctioned carve-out — dynamic values no static utility can express:
 
 -   Named rules/`@utility`s in `web/src/index.css` (`transition-fade-hide`,
-    `transition-height`, `transition-width`, `.w-fill`/`.l-fill` driven by a
-    `--fill` custom property, `.volume-slider`). Components set only CSS
-    custom properties via `cssVars` (`lib/utils.ts`) — never inline layout
+    `transition-height`, `transition-width`, `transition-right`,
+    `.w-fill`/`.l-fill`/`.l-fill-left`/`.w-fill-width` driven by `--fill`
+    custom properties, `.trickplay-preview` driven by `--preview-*`/`--sprite-*`
+    custom properties, `subtitle-anchor-high/low`, `z-overlay`, `max-w-subtitle`,
+    `w-mini-player`, `max-w-mini-player`). Components set only CSS custom
+    properties via `cssVars` (`lib/utils.ts`) — never inline layout
     properties and never arbitrary-value utilities.
 -   Every such addition MUST also update `designs/design-system.md` in the
     same change — a code-only carve-out is a silent workaround.
+
+> Amended 2026-08-20: `.volume-slider` removed from the sanctioned list — the
+> volume control became a horizontal slider and the class no longer exists
+> in `index.css` (its row was dropped from `designs/design-system.md` §8).
+> The list above reflects the utilities actually present at this date.
 
 Styling rules should protect consistency without preventing legitimate
 one-off design work.

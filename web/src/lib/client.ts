@@ -6,280 +6,280 @@ import type { components, paths } from "@/types/api";
 export const client = {
   admin: {
     duplicates: {
-      get: (init?: Omit<RequestInit, "body">) =>
+      get: (init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.GET("/api/v1/admin/duplicates", { ...init }),
     },
     health: {
-      get: (init?: Omit<RequestInit, "body">) =>
+      get: (init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.GET("/api/v1/admin/health", { ...init }),
     },
     metadata: {
       apply: {
-        post: (item_id: string, body: components["schemas"]["ProviderApplyRequest"], init?: Omit<RequestInit, "body">) =>
+        post: (item_id: string, body: components["schemas"]["ProviderApplyRequest"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
           api.POST("/api/v1/admin/metadata/{item_id}/apply", { params: { path: { item_id } }, body, ...init }),
       },
       providers: {
-        get: (init?: Omit<RequestInit, "body">) =>
+        get: (init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
           api.GET("/api/v1/admin/metadata/providers", { ...init }),
       },
       search: {
-        post: (item_id: string, body: components["schemas"]["ProviderSearchRequest"], init?: Omit<RequestInit, "body">) =>
+        post: (item_id: string, body: components["schemas"]["ProviderSearchRequest"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
           api.POST("/api/v1/admin/metadata/{item_id}/search", { params: { path: { item_id } }, body, ...init }),
       },
     },
   },
   auth: {
     login: {
-      post: (body: components["schemas"]["LoginRequest"], init?: Omit<RequestInit, "body">) =>
+      post: (body: components["schemas"]["LoginRequest"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.POST("/api/v1/auth/login", { body, ...init }),
     },
     logout: {
-      post: (init?: Omit<RequestInit, "body">) =>
+      post: (init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.POST("/api/v1/auth/logout", { ...init }),
     },
     me: {
-      get: (init?: Omit<RequestInit, "body">) =>
+      get: (init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.GET("/api/v1/auth/me", { ...init }),
     },
     oidc: {
       callback: {
-        get: (query: paths["/api/v1/auth/oidc/callback"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body">) =>
+        get: (query: paths["/api/v1/auth/oidc/callback"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
           api.GET("/api/v1/auth/oidc/callback", { params: { query }, ...init }),
       },
       login: {
-        get: (init?: Omit<RequestInit, "body">) =>
+        get: (init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
           api.GET("/api/v1/auth/oidc/login", { ...init }),
       },
     },
     pin_override: {
-      post: (body: components["schemas"]["PinOverrideRequest"], init?: Omit<RequestInit, "body">) =>
+      post: (body: components["schemas"]["PinOverrideRequest"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.POST("/api/v1/auth/pin-override", { body, ...init }),
     },
     register: {
-      post: (body: components["schemas"]["RegisterRequest"], init?: Omit<RequestInit, "body">) =>
+      post: (body: components["schemas"]["RegisterRequest"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.POST("/api/v1/auth/register", { body, ...init }),
     },
   },
   backups: {
     deleteById: {
-      delete: (id: string, init?: Omit<RequestInit, "body">) =>
+      delete: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.DELETE("/api/v1/backups/{id}", { params: { path: { id } }, ...init }),
     },
     getById: {
-      get: (id: string, init?: Omit<RequestInit, "body">) =>
+      get: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.GET("/api/v1/backups/{id}", { params: { path: { id } }, ...init }),
     },
     list: {
-      get: (init?: Omit<RequestInit, "body">) =>
+      get: (init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.GET("/api/v1/backups", { ...init }),
-      post: (init?: Omit<RequestInit, "body">) =>
+      post: (init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.POST("/api/v1/backups", { ...init }),
     },
     restore: {
-      post: (id: string, init?: Omit<RequestInit, "body">) =>
+      post: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.POST("/api/v1/backups/{id}/restore", { params: { path: { id } }, ...init }),
     },
   },
   collections: {
     deleteById: {
-      delete: (id: string, init?: Omit<RequestInit, "body">) =>
+      delete: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.DELETE("/api/v1/collections/{id}", { params: { path: { id } }, ...init }),
     },
     getById: {
-      get: (id: string, init?: Omit<RequestInit, "body">) =>
+      get: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.GET("/api/v1/collections/{id}", { params: { path: { id } }, ...init }),
     },
     items: {
-      get: (id: string, query: paths["/api/v1/collections/{id}/items"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body">) =>
+      get: (id: string, query: paths["/api/v1/collections/{id}/items"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.GET("/api/v1/collections/{id}/items", { params: { path: { id }, query }, ...init }),
-      post: (id: string, body: components["schemas"]["AddCollectionItemRequest"], init?: Omit<RequestInit, "body">) =>
+      post: (id: string, body: components["schemas"]["AddCollectionItemRequest"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.POST("/api/v1/collections/{id}/items", { params: { path: { id } }, body, ...init }),
       deleteById: {
-        delete: (id: string, itemId: string, init?: Omit<RequestInit, "body">) =>
+        delete: (id: string, itemId: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
           api.DELETE("/api/v1/collections/{id}/items/{itemId}", { params: { path: { id, itemId } }, ...init }),
       },
       order: {
-        put: (id: string, body: components["schemas"]["ReorderRequest"], init?: Omit<RequestInit, "body">) =>
+        put: (id: string, body: components["schemas"]["ReorderRequest"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
           api.PUT("/api/v1/collections/{id}/items/order", { params: { path: { id } }, body, ...init }),
       },
     },
     list: {
-      get: (query: paths["/api/v1/collections"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body">) =>
+      get: (query: paths["/api/v1/collections"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.GET("/api/v1/collections", { params: { query }, ...init }),
-      post: (body: components["schemas"]["CollectionRequest"], init?: Omit<RequestInit, "body">) =>
+      post: (body: components["schemas"]["CollectionRequest"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.POST("/api/v1/collections", { body, ...init }),
     },
     update: {
-      put: (id: string, body: components["schemas"]["CollectionRequest"], init?: Omit<RequestInit, "body">) =>
+      put: (id: string, body: components["schemas"]["CollectionRequest"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.PUT("/api/v1/collections/{id}", { params: { path: { id } }, body, ...init }),
     },
   },
   downloads: {
     admin: {
       deleteById: {
-        delete: (id: string, init?: Omit<RequestInit, "body">) =>
+        delete: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
           api.DELETE("/api/v1/admin/downloads/{id}", { params: { path: { id } }, ...init }),
       },
       list: {
-        get: (init?: Omit<RequestInit, "body">) =>
+        get: (init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
           api.GET("/api/v1/admin/downloads", { ...init }),
       },
     },
     deleteById: {
-      delete: (id: string, init?: Omit<RequestInit, "body">) =>
+      delete: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.DELETE("/api/v1/downloads/{id}", { params: { path: { id } }, ...init }),
     },
     file: {
-      get: (id: string, init?: Omit<RequestInit, "body">) =>
+      get: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.GET("/api/v1/downloads/{id}/file", { params: { path: { id } }, ...init }),
     },
     items: {
       download: {
-        post: (id: string, body: components["schemas"]["DownloadRequest"], init?: Omit<RequestInit, "body">) =>
+        post: (id: string, body: components["schemas"]["DownloadRequest"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
           api.POST("/api/v1/items/{id}/download", { params: { path: { id } }, body, ...init }),
       },
     },
     list: {
-      get: (query: paths["/api/v1/downloads"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body">) =>
+      get: (query: paths["/api/v1/downloads"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.GET("/api/v1/downloads", { params: { query }, ...init }),
     },
   },
   enrichment: {
     items: {
       enrich: {
-        post: (id: string, init?: Omit<RequestInit, "body">) =>
+        post: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
           api.POST("/api/v1/items/{id}/enrich", { params: { path: { id } }, ...init }),
       },
     },
   },
   events: {
     activity_feed: {
-      get: (query: paths["/api/v1/activity-feed"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body">) =>
+      get: (query: paths["/api/v1/activity-feed"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.GET("/api/v1/activity-feed", { params: { query }, ...init }),
     },
     list: {
-      get: (init?: Omit<RequestInit, "body">) =>
+      get: (init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.GET("/api/v1/events", { ...init }),
     },
   },
   favorites: {
     deleteById: {
-      delete: (itemId: string, init?: Omit<RequestInit, "body">) =>
+      delete: (itemId: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.DELETE("/api/v1/favorites/{itemId}", { params: { path: { itemId } }, ...init }),
     },
     list: {
-      get: (query: paths["/api/v1/favorites"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body">) =>
+      get: (query: paths["/api/v1/favorites"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.GET("/api/v1/favorites", { params: { query }, ...init }),
     },
     update: {
-      put: (itemId: string, init?: Omit<RequestInit, "body">) =>
+      put: (itemId: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.PUT("/api/v1/favorites/{itemId}", { params: { path: { itemId } }, ...init }),
     },
   },
   genres: {
     getById: {
-      get: (id: string, init?: Omit<RequestInit, "body">) =>
+      get: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.GET("/api/v1/genres/{id}", { params: { path: { id } }, ...init }),
     },
     items: {
-      get: (id: string, query: paths["/api/v1/genres/{id}/items"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body">) =>
+      get: (id: string, query: paths["/api/v1/genres/{id}/items"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.GET("/api/v1/genres/{id}/items", { params: { path: { id }, query }, ...init }),
     },
     list: {
-      get: (init?: Omit<RequestInit, "body">) =>
+      get: (init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.GET("/api/v1/genres", { ...init }),
     },
   },
   items: {
     deleteById: {
-      delete: (id: string, init?: Omit<RequestInit, "body">) =>
+      delete: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.DELETE("/api/v1/items/{id}", { params: { path: { id } }, ...init }),
     },
     getById: {
-      get: (id: string, init?: Omit<RequestInit, "body">) =>
+      get: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.GET("/api/v1/items/{id}", { params: { path: { id } }, ...init }),
     },
     technical_info: {
-      get: (id: string, init?: Omit<RequestInit, "body">) =>
+      get: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.GET("/api/v1/items/{id}/technical-info", { params: { path: { id } }, ...init }),
     },
     trickplay: {
-      get: (item_id: string, init?: Omit<RequestInit, "body">) =>
+      get: (item_id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.GET("/api/v1/items/{item_id}/trickplay", { params: { path: { item_id } }, ...init }),
       "sprite.jpg": {
-        get: (item_id: string, init?: Omit<RequestInit, "body">) =>
+        get: (item_id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
           api.GET("/api/v1/items/{item_id}/trickplay/sprite.jpg", { params: { path: { item_id } }, ...init }),
       },
     },
   },
   libraries: {
     deleteById: {
-      delete: (id: string, init?: Omit<RequestInit, "body">) =>
+      delete: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.DELETE("/api/v1/libraries/{id}", { params: { path: { id } }, ...init }),
     },
     detect_folders: {
-      get: (query: paths["/api/v1/libraries/detect-folders"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body">) =>
+      get: (query: paths["/api/v1/libraries/detect-folders"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.GET("/api/v1/libraries/detect-folders", { params: { query }, ...init }),
     },
     getById: {
-      get: (id: string, init?: Omit<RequestInit, "body">) =>
+      get: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.GET("/api/v1/libraries/{id}", { params: { path: { id } }, ...init }),
     },
     items: {
-      get: (id: string, query: paths["/api/v1/libraries/{id}/items"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body">) =>
+      get: (id: string, query: paths["/api/v1/libraries/{id}/items"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.GET("/api/v1/libraries/{id}/items", { params: { path: { id }, query }, ...init }),
     },
     list: {
-      get: (init?: Omit<RequestInit, "body">) =>
+      get: (init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.GET("/api/v1/libraries", { ...init }),
-      post: (body: components["schemas"]["CreateLibraryRequest"], init?: Omit<RequestInit, "body">) =>
+      post: (body: components["schemas"]["CreateLibraryRequest"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.POST("/api/v1/libraries", { body, ...init }),
     },
     movies: {
-      get: (id: string, query: paths["/api/v1/libraries/{id}/movies"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body">) =>
+      get: (id: string, query: paths["/api/v1/libraries/{id}/movies"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.GET("/api/v1/libraries/{id}/movies", { params: { path: { id }, query }, ...init }),
     },
     scan: {
-      post: (id: string, init?: Omit<RequestInit, "body">) =>
+      post: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.POST("/api/v1/libraries/{id}/scan", { params: { path: { id } }, ...init }),
       cancel: {
-        post: (id: string, init?: Omit<RequestInit, "body">) =>
+        post: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
           api.POST("/api/v1/libraries/{id}/scan/cancel", { params: { path: { id } }, ...init }),
       },
     },
     scan_schedules: {
-      get: (init?: Omit<RequestInit, "body">) =>
+      get: (init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.GET("/api/v1/scan-schedules", { ...init }),
     },
     schedule: {
-      get: (id: string, init?: Omit<RequestInit, "body">) =>
+      get: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.GET("/api/v1/libraries/{id}/schedule", { params: { path: { id } }, ...init }),
-      put: (id: string, body: components["schemas"]["ScheduleRequest"], init?: Omit<RequestInit, "body">) =>
+      put: (id: string, body: components["schemas"]["ScheduleRequest"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.PUT("/api/v1/libraries/{id}/schedule", { params: { path: { id } }, body, ...init }),
-      delete: (id: string, init?: Omit<RequestInit, "body">) =>
+      delete: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.DELETE("/api/v1/libraries/{id}/schedule", { params: { path: { id } }, ...init }),
     },
     shows: {
-      get: (id: string, query: paths["/api/v1/libraries/{id}/shows"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body">) =>
+      get: (id: string, query: paths["/api/v1/libraries/{id}/shows"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.GET("/api/v1/libraries/{id}/shows", { params: { path: { id }, query }, ...init }),
     },
     trickplay_status: {
-      get: (id: string, init?: Omit<RequestInit, "body">) =>
+      get: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.GET("/api/v1/libraries/{id}/trickplay-status", { params: { path: { id } }, ...init }),
     },
     update: {
-      put: (id: string, body: components["schemas"]["UpdateLibraryRequest"], init?: Omit<RequestInit, "body">) =>
+      put: (id: string, body: components["schemas"]["UpdateLibraryRequest"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.PUT("/api/v1/libraries/{id}", { params: { path: { id } }, body, ...init }),
     },
   },
   metadata: {
     items: {
       metadata: {
-        get: (id: string, init?: Omit<RequestInit, "body">) =>
+        get: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
           api.GET("/api/v1/items/{id}/metadata", { params: { path: { id } }, ...init }),
-        put: (id: string, body: components["schemas"]["ApplyOverrideRequest"], init?: Omit<RequestInit, "body">) =>
+        put: (id: string, body: components["schemas"]["ApplyOverrideRequest"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
           api.PUT("/api/v1/items/{id}/metadata", { params: { path: { id } }, body, ...init }),
-        delete: (id: string, body: components["schemas"]["ClearOverrideRequest"], init?: Omit<RequestInit, "body">) =>
+        delete: (id: string, body: components["schemas"]["ClearOverrideRequest"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
           api.DELETE("/api/v1/items/{id}/metadata", { params: { path: { id } }, body, ...init }),
       },
     },
@@ -287,201 +287,201 @@ export const client = {
   music: {
     albums: {
       getById: {
-        get: (id: string, init?: Omit<RequestInit, "body">) =>
+        get: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
           api.GET("/api/v1/albums/{id}", { params: { path: { id } }, ...init }),
       },
       items: {
-        get: (id: string, query: paths["/api/v1/albums/{id}/items"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body">) =>
+        get: (id: string, query: paths["/api/v1/albums/{id}/items"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
           api.GET("/api/v1/albums/{id}/items", { params: { path: { id }, query }, ...init }),
       },
     },
     artists: {
-      get: (init?: Omit<RequestInit, "body">) =>
+      get: (init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.GET("/api/v1/artists", { ...init }),
       albums: {
-        get: (id: string, init?: Omit<RequestInit, "body">) =>
+        get: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
           api.GET("/api/v1/artists/{id}/albums", { params: { path: { id } }, ...init }),
       },
       getById: {
-        get: (id: string, init?: Omit<RequestInit, "body">) =>
+        get: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
           api.GET("/api/v1/artists/{id}", { params: { path: { id } }, ...init }),
       },
       items: {
-        get: (id: string, query: paths["/api/v1/artists/{id}/items"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body">) =>
+        get: (id: string, query: paths["/api/v1/artists/{id}/items"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
           api.GET("/api/v1/artists/{id}/items", { params: { path: { id }, query }, ...init }),
       },
     },
   },
   people: {
     credits: {
-      get: (id: string, query: paths["/api/v1/people/{id}/credits"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body">) =>
+      get: (id: string, query: paths["/api/v1/people/{id}/credits"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.GET("/api/v1/people/{id}/credits", { params: { path: { id }, query }, ...init }),
     },
     getById: {
-      get: (id: string, init?: Omit<RequestInit, "body">) =>
+      get: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.GET("/api/v1/people/{id}", { params: { path: { id } }, ...init }),
     },
     list: {
-      get: (init?: Omit<RequestInit, "body">) =>
+      get: (init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.GET("/api/v1/people", { ...init }),
     },
   },
   playback: {
     continue_watching: {
-      get: (init?: Omit<RequestInit, "body">) =>
+      get: (init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.GET("/api/v1/continue-watching", { ...init }),
     },
     items: {
       next_up: {
-        get: (id: string, init?: Omit<RequestInit, "body">) =>
+        get: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
           api.GET("/api/v1/items/{id}/next-up", { params: { path: { id } }, ...init }),
       },
       playback_state: {
-        get: (id: string, init?: Omit<RequestInit, "body">) =>
+        get: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
           api.GET("/api/v1/items/{id}/playback-state", { params: { path: { id } }, ...init }),
-        put: (id: string, body: components["schemas"]["PlaybackUpdateRequest"], init?: Omit<RequestInit, "body">) =>
+        put: (id: string, body: components["schemas"]["PlaybackUpdateRequest"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
           api.PUT("/api/v1/items/{id}/playback-state", { params: { path: { id } }, body, ...init }),
       },
     },
   },
   search: {
     list: {
-      get: (query: paths["/api/v1/search"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body">) =>
+      get: (query: paths["/api/v1/search"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.GET("/api/v1/search", { params: { query }, ...init }),
     },
   },
   sessions: {
     deleteById: {
-      delete: (id: string, init?: Omit<RequestInit, "body">) =>
+      delete: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.DELETE("/api/v1/sessions/{id}", { params: { path: { id } }, ...init }),
     },
     list: {
-      get: (init?: Omit<RequestInit, "body">) =>
+      get: (init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.GET("/api/v1/sessions", { ...init }),
-      delete: (init?: Omit<RequestInit, "body">) =>
+      delete: (init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.DELETE("/api/v1/sessions", { ...init }),
     },
   },
   settings: {
     deleteById: {
-      delete: (key: string, init?: Omit<RequestInit, "body">) =>
+      delete: (key: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.DELETE("/api/v1/settings/{key}", { params: { path: { key } }, ...init }),
     },
     list: {
-      get: (init?: Omit<RequestInit, "body">) =>
+      get: (init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.GET("/api/v1/settings", { ...init }),
     },
     update: {
-      put: (key: string, body: components["schemas"]["UpdateSettingRequest"], init?: Omit<RequestInit, "body">) =>
+      put: (key: string, body: components["schemas"]["UpdateSettingRequest"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.PUT("/api/v1/settings/{key}", { params: { path: { key } }, body, ...init }),
     },
   },
   share: {
     getById: {
-      get: (token: string, init?: Omit<RequestInit, "body">) =>
+      get: (token: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.GET("/api/v1/share/{token}", { params: { path: { token } }, ...init }),
     },
     items: {
-      get: (token: string, query: paths["/api/v1/share/{token}/items"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body">) =>
+      get: (token: string, query: paths["/api/v1/share/{token}/items"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.GET("/api/v1/share/{token}/items", { params: { path: { token }, query }, ...init }),
       getById: {
-        get: (token: string, id: string, init?: Omit<RequestInit, "body">) =>
+        get: (token: string, id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
           api.GET("/api/v1/share/{token}/items/{id}", { params: { path: { token, id } }, ...init }),
       },
       stream: {
-        get: (token: string, id: string, query: paths["/api/v1/share/{token}/items/{id}/stream"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body">) =>
+        get: (token: string, id: string, query: paths["/api/v1/share/{token}/items/{id}/stream"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
           api.GET("/api/v1/share/{token}/items/{id}/stream", { params: { path: { token, id }, query }, ...init }),
       },
     },
   },
   share_tokens: {
     deleteById: {
-      delete: (token: string, init?: Omit<RequestInit, "body">) =>
+      delete: (token: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.DELETE("/api/v1/share-tokens/{token}", { params: { path: { token } }, ...init }),
     },
     list: {
-      get: (init?: Omit<RequestInit, "body">) =>
+      get: (init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.GET("/api/v1/share-tokens", { ...init }),
-      post: (body: components["schemas"]["CreateShareTokenRequest"], init?: Omit<RequestInit, "body">) =>
+      post: (body: components["schemas"]["CreateShareTokenRequest"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.POST("/api/v1/share-tokens", { body, ...init }),
     },
     purge: {
-      delete: (token: string, init?: Omit<RequestInit, "body">) =>
+      delete: (token: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.DELETE("/api/v1/share-tokens/{token}/purge", { params: { path: { token } }, ...init }),
     },
   },
   shows: {
     enrich: {
-      post: (id: string, init?: Omit<RequestInit, "body">) =>
+      post: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.POST("/api/v1/shows/{id}/enrich", { params: { path: { id } }, ...init }),
     },
     getById: {
-      get: (id: string, init?: Omit<RequestInit, "body">) =>
+      get: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.GET("/api/v1/shows/{id}", { params: { path: { id } }, ...init }),
     },
     items: {
-      get: (id: string, query: paths["/api/v1/shows/{id}/items"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body">) =>
+      get: (id: string, query: paths["/api/v1/shows/{id}/items"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.GET("/api/v1/shows/{id}/items", { params: { path: { id }, query }, ...init }),
     },
     list: {
-      get: (query: paths["/api/v1/shows"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body">) =>
+      get: (query: paths["/api/v1/shows"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.GET("/api/v1/shows", { params: { query }, ...init }),
     },
     seasons: {
-      get: (id: string, init?: Omit<RequestInit, "body">) =>
+      get: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.GET("/api/v1/shows/{id}/seasons", { params: { path: { id } }, ...init }),
       getById: {
-        get: (id: string, init?: Omit<RequestInit, "body">) =>
+        get: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
           api.GET("/api/v1/seasons/{id}", { params: { path: { id } }, ...init }),
       },
       items: {
-        get: (id: string, query: paths["/api/v1/seasons/{id}/items"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body">) =>
+        get: (id: string, query: paths["/api/v1/seasons/{id}/items"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
           api.GET("/api/v1/seasons/{id}/items", { params: { path: { id }, query }, ...init }),
       },
     },
   },
   smart_playlists: {
     deleteById: {
-      delete: (id: string, init?: Omit<RequestInit, "body">) =>
+      delete: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.DELETE("/api/v1/smart-playlists/{id}", { params: { path: { id } }, ...init }),
     },
     getById: {
-      get: (id: string, init?: Omit<RequestInit, "body">) =>
+      get: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.GET("/api/v1/smart-playlists/{id}", { params: { path: { id } }, ...init }),
     },
     items: {
-      get: (id: string, query: paths["/api/v1/smart-playlists/{id}/items"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body">) =>
+      get: (id: string, query: paths["/api/v1/smart-playlists/{id}/items"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.GET("/api/v1/smart-playlists/{id}/items", { params: { path: { id }, query }, ...init }),
     },
     list: {
-      get: (init?: Omit<RequestInit, "body">) =>
+      get: (init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.GET("/api/v1/smart-playlists", { ...init }),
-      post: (body: components["schemas"]["SmartPlaylistRequest"], init?: Omit<RequestInit, "body">) =>
+      post: (body: components["schemas"]["SmartPlaylistRequest"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.POST("/api/v1/smart-playlists", { body, ...init }),
     },
     update: {
-      put: (id: string, body: components["schemas"]["SmartPlaylistRequest"], init?: Omit<RequestInit, "body">) =>
+      put: (id: string, body: components["schemas"]["SmartPlaylistRequest"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.PUT("/api/v1/smart-playlists/{id}", { params: { path: { id } }, body, ...init }),
     },
   },
   streaming: {
     hls: {
       deleteById: {
-        delete: (session_id: string, init?: Omit<RequestInit, "body">) =>
+        delete: (session_id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
           api.DELETE("/api/v1/hls/{session_id}", { params: { path: { session_id } }, ...init }),
       },
       path: {
-        get: (session_id: string, path: string, init?: Omit<RequestInit, "body">) =>
+        get: (session_id: string, path: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
           api.GET("/api/v1/hls/{session_id}/{path}", { params: { path: { session_id, path } }, ...init }),
       },
     },
     items: {
       hls: {
-        get: (id: string, query: paths["/api/v1/items/{id}/hls"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body">) =>
+        get: (id: string, query: paths["/api/v1/items/{id}/hls"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
           api.GET("/api/v1/items/{id}/hls", { params: { path: { id }, query }, ...init }),
       },
       stream: {
-        get: (id: string, query: paths["/api/v1/items/{id}/stream"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body">) =>
+        get: (id: string, query: paths["/api/v1/items/{id}/stream"]["get"]["parameters"]["query"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
           api.GET("/api/v1/items/{id}/stream", { params: { path: { id }, query }, ...init }),
       },
     },
@@ -489,10 +489,10 @@ export const client = {
   subtitles: {
     items: {
       subtitles: {
-        get: (id: string, init?: Omit<RequestInit, "body">) =>
+        get: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
           api.GET("/api/v1/items/{id}/subtitles", { params: { path: { id } }, ...init }),
         getById: {
-          get: (id: string, track_id: string, init?: Omit<RequestInit, "body">) =>
+          get: (id: string, track_id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
             api.GET("/api/v1/items/{id}/subtitles/{track_id}", { params: { path: { id, track_id } }, ...init }),
         },
       },
@@ -500,61 +500,61 @@ export const client = {
   },
   system: {
     health: {
-      get: (init?: Omit<RequestInit, "body">) =>
+      get: (init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.GET("/api/v1/health", { ...init }),
     },
     info: {
-      get: (init?: Omit<RequestInit, "body">) =>
+      get: (init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.GET("/api/v1/system/info", { ...init }),
     },
     storage: {
-      get: (init?: Omit<RequestInit, "body">) =>
+      get: (init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.GET("/api/v1/system/storage", { ...init }),
     },
   },
   users: {
     deleteById: {
-      delete: (id: string, init?: Omit<RequestInit, "body">) =>
+      delete: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.DELETE("/api/v1/users/{id}", { params: { path: { id } }, ...init }),
     },
     getById: {
-      get: (id: string, init?: Omit<RequestInit, "body">) =>
+      get: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.GET("/api/v1/users/{id}", { params: { path: { id } }, ...init }),
     },
     libraries: {
-      get: (id: string, init?: Omit<RequestInit, "body">) =>
+      get: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.GET("/api/v1/users/{id}/libraries", { params: { path: { id } }, ...init }),
-      put: (id: string, body: components["schemas"]["SetLibrariesRequest"], init?: Omit<RequestInit, "body">) =>
+      put: (id: string, body: components["schemas"]["SetLibrariesRequest"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.PUT("/api/v1/users/{id}/libraries", { params: { path: { id } }, body, ...init }),
     },
     list: {
-      get: (init?: Omit<RequestInit, "body">) =>
+      get: (init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.GET("/api/v1/users", { ...init }),
-      post: (body: components["schemas"]["CreateUserRequest"], init?: Omit<RequestInit, "body">) =>
+      post: (body: components["schemas"]["CreateUserRequest"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.POST("/api/v1/users", { body, ...init }),
     },
     stats: {
-      get: (id: string, init?: Omit<RequestInit, "body">) =>
+      get: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.GET("/api/v1/users/{id}/stats", { params: { path: { id } }, ...init }),
     },
     update: {
-      put: (id: string, body: components["schemas"]["UpdateUserRequest"], init?: Omit<RequestInit, "body">) =>
+      put: (id: string, body: components["schemas"]["UpdateUserRequest"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.PUT("/api/v1/users/{id}", { params: { path: { id } }, body, ...init }),
     },
   },
   webhooks: {
     deleteById: {
-      delete: (id: string, init?: Omit<RequestInit, "body">) =>
+      delete: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.DELETE("/api/v1/webhooks/{id}", { params: { path: { id } }, ...init }),
     },
     list: {
-      get: (init?: Omit<RequestInit, "body">) =>
+      get: (init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.GET("/api/v1/webhooks", { ...init }),
-      post: (body: components["schemas"]["CreateWebhookRequest"], init?: Omit<RequestInit, "body">) =>
+      post: (body: components["schemas"]["CreateWebhookRequest"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.POST("/api/v1/webhooks", { body, ...init }),
     },
     test: {
-      post: (id: string, init?: Omit<RequestInit, "body">) =>
+      post: (id: string, init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
         api.POST("/api/v1/webhooks/{id}/test", { params: { path: { id } }, ...init }),
     },
   }
