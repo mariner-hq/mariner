@@ -21,8 +21,10 @@ export interface SeekBarProps {
   onSeek: (seconds: number) => void;
 }
 
-/** Preview height in px — the width follows the manifest's thumb aspect. */
-const PREVIEW_HEIGHT = 56;
+/** Preview height in px — the width follows the manifest's thumb aspect.
+ *  The preview is roughly twice the frame size so the seek thumbnails are
+ *  actually useful on a TV-sized screen. */
+const PREVIEW_HEIGHT = 112;
 
 /**
  * Player seek bar — buffered segment, progress, thumb, trickplay preview (07).
@@ -167,7 +169,12 @@ export function SeekBar({ duration, position, buffered, sessionStart, trickplay,
 
       {hoverTime !== null && (
         <div
-          className="l-fill pointer-events-none absolute -top-24 z-30 -translate-x-1/2 rounded-lg border border-outline-variant bg-surface-container-high p-1.5 shadow-2xl"
+          className={cn(
+            "l-fill pointer-events-none absolute z-30 -translate-x-1/2 rounded-lg border border-outline-variant bg-surface-container-high p-1.5 shadow-2xl",
+            // The frame preview is tall — clear the bar entirely; the
+            // time-only box (no trickplay) sits closer.
+            frame ? "-top-40" : "-top-24",
+          )}
           style={cssVars({ "--fill": `${Math.min(96, Math.max(4, hoverPct))}%` })}
         >
           {frame && trickplay && (

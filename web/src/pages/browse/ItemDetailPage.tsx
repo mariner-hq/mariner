@@ -7,13 +7,14 @@ import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { AddToCollectionButton } from "@/components/collections/AddToCollectionButton";
 import { usePosterPin } from "@/components/media/PosterHoverProvider";
-import { useItem, useProgressMap, useRelatedItems, useRelatedShows, useSeason, useTechnicalInfo } from "@/hooks/use-items";
+import { useItem, useProgressMap, useRelatedItems, useRelatedShows, useResumeRow, useSeason, useTechnicalInfo } from "@/hooks/use-items";
 import { DetailHero } from "./components/DetailHero";
 import { DetailHeroSkeleton } from "./components/DetailHeroSkeleton";
 import { ItemDetailSidebar } from "./components/ItemDetailSidebar";
 import { CAST_COLLAPSED, CREW_COLLAPSED, ExpandToggle, FavoriteButton, PersonLink } from "./components/ItemDetailShared";
 import { RelatedItems } from "./components/RelatedItems";
 import { extractYear, capitalizeName, titleCase } from "@/lib/format";
+import { setPlaybackLaunch } from "@/lib/playback-launch";
 import { strings } from "@/lib/strings";
 import type { components } from "@/types/api";
 
@@ -65,6 +66,9 @@ export function ItemDetailPage() {
   const [castExpanded, setCastExpanded] = useState(false);
   const [crewExpanded, setCrewExpanded] = useState(false);
   const pinPoster = usePosterPin();
+  // The continue-watching row (if any) — powers the Resume button's launch
+  // hint. Called unconditionally (hooks must not follow early returns).
+  const resume = useResumeRow(item?.id ?? "");
 
   // The item's own art is always the ambient backdrop here — card hovers in
   // the related row must not repaint it.
@@ -140,7 +144,13 @@ export function ItemDetailPage() {
             <Button
               variant="accent"
               className="gap-2"
-              onClick={() => void navigate({ to: "/player/$id", params: { id: item.id } })}
+              onClick={() => {
+                // The Resume button hands the saved position to the player as
+                // a launch hint — opening the player must resume, not depend
+                // on a second round-trip that can disagree with the row.
+                if (resume) setPlaybackLaunch(item.id, resume.positionSeconds, resume.durationSeconds);
+                void navigate({ to: "/player/$id", params: { id: item.id } });
+              }}
             >
               <Play className="h-4 w-4 fill-current" aria-hidden="true" />
               {typeof progress === "number" && progress > 0 ? strings.detail.resume : strings.detail.play}

@@ -79,7 +79,7 @@ describe("SubtitleLayer", () => {
     const cue = await screen.findByText("Hello there");
     // The line text lives in a span — the appearance classes sit on the box.
     const box = cue.parentElement;
-    expect(box?.className).toContain("text-5xl");
+    expect(box?.className).toContain("text-8xl");
     expect(box?.className).toContain("text-yellow-300");
     expect(box?.className).toContain("bg-black");
 
@@ -88,13 +88,13 @@ describe("SubtitleLayer", () => {
     await waitFor(() => expect(box?.parentElement?.className).toContain("bottom-[30%]"));
   });
 
-  it("defaults to medium white-on-translucent at the low position", async () => {
+  it("defaults to normal white-on-translucent at the low position", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, text: async () => VTT })));
     renderLayer(2);
 
     const cue = await screen.findByText("Hello there");
     const box = cue.parentElement;
-    expect(box?.className).toContain("text-2xl");
+    expect(box?.className).toContain("text-5xl");
     expect(box?.className).toContain("text-white");
     expect(box?.className).toContain("bg-black/60");
     expect(box?.parentElement?.className).toContain("bottom-[15%]");
