@@ -49,6 +49,20 @@ const SUBTITLE_STYLE_KEY = "mariner.player.subtitle-style";
  *  segment; anything beyond restarts the session at the target. */
 const SEEK_EDGE_SLACK_S = 30;
 
+/** A manual quality switch waits up to this long for the target tier's
+ *  segment at the current position before switching anyway (best effort —
+ *  the current quality keeps playing meanwhile). */
+const QUALITY_SWITCH_WAIT_MS = 6_000;
+
+/** Poll interval while waiting for the target tier's playlist to cover the
+ *  current position. */
+const QUALITY_SWITCH_POLL_MS = 500;
+
+/** The target tier must have a segment at least this far past the current
+ *  position (a full segment + slack) so the fragment loaded right after the
+ *  switch boundary is already on disk. */
+const QUALITY_SWITCH_LOOKAHEAD_S = 8;
+
 /* ------------------------------------------------------------------ */
 /*  Client identity (per tab/device)                                   */
 /* ------------------------------------------------------------------ */
@@ -269,17 +283,16 @@ const CONTAINER_MIME: Record<string, string> = {
   mpeg: "video/mpeg",
 };
 
-/** A `canPlayType` probe string for the probed source, or null when the
- *  container isn't one the browser <video> element understands. */
+/** Bare container MIME for the probed source, or null when the container
+ *  isn't one the browser <video> element understands. Codecs are appended by
+ *  the caller — never bake them in here or the probe string would carry two
+ *  `codecs=` parameters, which strict media-type parsing rejects. */
 function directPlayMime(summary: TechnicalSummary | null): string | null {
   if (!summary?.container) return null;
-  const mime = summary.container
+  return summary.container
     .split(",")
     .map((part) => CONTAINER_MIME[part.trim()])
-    .find(Boolean);
-  if (!mime) return null;
-  const codecs = [summary.video_codec, summary.audio_codec].filter(Boolean).join(", ");
-  return codecs ? `${mime}; codecs="${codecs}"` : mime;
+    .find(Boolean) ?? null;
 }
 
 /** RFC 6381 codec hints for `canPlayType` probes. Engines reject simple
@@ -426,6 +439,9 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const hlsRef = useRef<Hls | null>(null);
+  /** The live HLS session (id + ladder order) — the smooth-switch wait reads
+   *  the target tier's playlist URL from it. Synced every render. */
+  const hlsSessionRef = useRef<{ sessionId: string; tiers: string[] } | null>(null);
 
   const liveRef = useRef<LiveState>({ ...BASE_LIVE });
   const unmountRef = useRef({ itemId: "", duration: 0, startSeconds: 0 });
@@ -454,6 +470,9 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     playingRef.current = playing;
     modeRef.current = mode;
+    hlsSessionRef.current = hlsSession
+      ? { sessionId: hlsSession.session_id, tiers: hlsSession.active_tiers }
+      : null;
     // The content-time offset only applies to HLS session windows (media
     // time is relative to the window start). Direct play seeks natively —
     // media time IS content time — so the offset is always 0 there;
@@ -1153,19 +1172,75 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     setStartSeconds(Math.max(0, fromSeconds));
   }, []);
 
-  const setQuality = useCallback((id: string) => {
-    manualLevelRef.current = id;
-    // Reflect the CHOICE in the selector immediately — hls.js level events
-    // never drive the highlight.
-    setActiveQuality(id);
-    const hls = hlsRef.current;
-    if (!hls) return;
-    // `nextLevel` switches at the next fragment boundary: the current quality
-    // keeps playing until the target's next segment is available, instead of
-    // an immediate `currentLevel` switch that flushes the buffer and freezes
-    // the video while the transcode catches up.
-    hls.nextLevel = id === AUTO_QUALITY_ID ? -1 : Number(id);
+  /** Sum of a variant playlist's segment durations — the transcoded window's
+   *  end in media-time seconds. The lazy transcode appends a segment only
+   *  once it's fully written, so this is also "how far the tier is ready". */
+  const playlistWindowEndSeconds = useCallback((text: string): number => {
+    let total = 0;
+    for (const line of text.split("\n")) {
+      if (line.startsWith("#EXTINF:")) {
+        const seconds = Number(line.slice("#EXTINF:".length).split(",")[0]);
+        if (Number.isFinite(seconds)) total += seconds;
+      }
+    }
+    return total;
   }, []);
+
+  /** Wait until the target tier has a segment covering the current position,
+   *  then switch at the next fragment boundary. The current quality keeps
+   *  playing the whole time — no buffer flush, no stall on the transcode.
+   *  Gives up after the deadline (or when the user/session changed) and
+   *  switches anyway, best effort. */
+  const switchLevelWhenReady = useCallback(
+    async (levelIndex: number) => {
+      const hls = hlsRef.current;
+      const session = hlsSessionRef.current;
+      const tier = session?.tiers[levelIndex];
+      if (!hls || !session || !tier) {
+        if (hls) hls.nextLevel = levelIndex;
+        return;
+      }
+      const playlistUrl = `/api/v1/hls/${session.sessionId}/${tier}/playlist.m3u8`;
+      const deadline = Date.now() + QUALITY_SWITCH_WAIT_MS;
+      for (;;) {
+        try {
+          const res = await fetch(playlistUrl, { credentials: "include", cache: "no-store" });
+          if (res.ok) {
+            const windowEnd = playlistWindowEndSeconds(await res.text());
+            const position = videoRef.current?.currentTime ?? 0;
+            if (windowEnd > position + QUALITY_SWITCH_LOOKAHEAD_S) break;
+          }
+        } catch {
+          // Playlist not ready (or the session died) — poll again below.
+        }
+        if (Date.now() >= deadline || hlsRef.current !== hls) return;
+        await new Promise((resolve) => setTimeout(resolve, QUALITY_SWITCH_POLL_MS));
+      }
+      // Only commit when this choice is still the user's and the session
+      // didn't change while we waited.
+      if (manualLevelRef.current !== String(levelIndex) || hlsRef.current !== hls) return;
+      hls.nextLevel = levelIndex;
+    },
+    [playlistWindowEndSeconds],
+  );
+
+  const setQuality = useCallback(
+    (id: string) => {
+      manualLevelRef.current = id;
+      // Reflect the CHOICE in the selector immediately — hls.js level events
+      // never drive the highlight.
+      setActiveQuality(id);
+      const hls = hlsRef.current;
+      if (!hls) return;
+      const target = id === AUTO_QUALITY_ID ? -1 : Number(id);
+      if (target === -1) {
+        hls.nextLevel = -1;
+        return;
+      }
+      void switchLevelWhenReady(target);
+    },
+    [switchLevelWhenReady],
+  );
 
   /* Retry after a failure: mint a fresh HLS session (new session id → new
      master URL → the attach effect re-runs) and clear the error. */

@@ -268,6 +268,17 @@ describe("PlayerProvider", () => {
     hlsMockRef.current = null;
     playSpy = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
     vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+    // The smooth-quality-switch wait polls the target tier's playlist (and
+    // the keepalive HEADs the master) — a ready playlist by default so the
+    // wait resolves immediately; individual tests override as needed.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({
+        ok: true,
+        text: async () =>
+          "#EXTM3U\n#EXTINF:6.0,\nsegment_000.ts\n#EXTINF:6.0,\nsegment_001.ts\n#EXTINF:6.0,\nsegment_002.ts\n#EXTINF:6.0,\nsegment_003.ts\n#EXTINF:6.0,\nsegment_004.ts\n",
+      })),
+    );
   });
 
   afterEach(() => {
@@ -393,6 +404,39 @@ describe("PlayerProvider", () => {
         keepalive: true,
       }),
     );
+  });
+
+  it("probes canPlayType with a single codecs parameter (RFC 6381 hints)", async () => {
+    const api = setupApi();
+    const canPlay = vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockReturnValue("probably");
+    api("items.technical_info.get").mockResolvedValue({
+      data: {
+        audio_tracks: [],
+        subtitle_tracks: [],
+        summary: {
+          container: "mov,mp4,m4a,3gp,3g2,mj2",
+          video_codec: "h264",
+          audio_codec: "aac",
+          resolution_width: 1920,
+          resolution_height: 1080,
+          duration_seconds: 2_590,
+          created_at: 0,
+          updated_at: 0,
+        },
+      },
+      error: undefined,
+    });
+
+    const { resultRef } = renderPlayer("item-1");
+    await waitFor(() => expect(resultRef.current?.state.mode).toBe("direct"));
+
+    // The probe must carry EXACTLY one codecs parameter — the old code baked
+    // codecs into directPlayMime AND appended a second codecs= in the probe,
+    // producing a malformed media type that Chrome's strict parser rejected
+    // (the direct play never engaged; the test mock hid it).
+    const probe = canPlay.mock.calls[0]?.[0];
+    expect(probe).toBe('video/mp4; codecs="avc1.64001F, mp4a.40.2"');
+    expect(probe.match(/codecs=/g)).toHaveLength(1);
   });
 
   it("direct-plays a compatible source without minting an HLS session", async () => {
@@ -798,9 +842,10 @@ describe("PlayerProvider", () => {
     act(() => {
       resultRef.current?.actions.setQuality("1");
     });
-    // Manual switches defer to the next fragment boundary (nextLevel) so the
-    // current quality keeps playing until the new one is ready.
-    expect(hlsMockRef.current?.nextLevel).toBe(1);
+    // Manual switches wait for the target tier's segment (playlist poll) then
+    // defer to the next fragment boundary (nextLevel) — the current quality
+    // keeps playing until the new one is ready.
+    await waitFor(() => expect(hlsMockRef.current?.nextLevel).toBe(1));
 
     act(() => {
       resultRef.current?.actions.setQuality("auto");

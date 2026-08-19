@@ -79,7 +79,7 @@ describe("SubtitleLayer", () => {
     const cue = await screen.findByText("Hello there");
     // The line text lives in a span — the appearance classes sit on the box.
     const box = cue.parentElement;
-    expect(box?.className).toContain("text-2xl");
+    expect(box?.className).toContain("text-5xl");
     expect(box?.className).toContain("text-yellow-300");
     expect(box?.className).toContain("bg-black");
 
@@ -94,7 +94,7 @@ describe("SubtitleLayer", () => {
 
     const cue = await screen.findByText("Hello there");
     const box = cue.parentElement;
-    expect(box?.className).toContain("text-lg");
+    expect(box?.className).toContain("text-2xl");
     expect(box?.className).toContain("text-white");
     expect(box?.className).toContain("bg-black/60");
     expect(box?.parentElement?.className).toContain("bottom-[15%]");
