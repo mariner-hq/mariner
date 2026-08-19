@@ -1,5 +1,6 @@
 import { memo, useEffect, useState } from "react";
 import { usePlayer } from "@/hooks/use-player";
+import { cn } from "@/lib/utils";
 import { parseWebVtt, type VttCue } from "@/lib/webvtt";
 
 export interface SubtitleLayerProps {
@@ -63,10 +64,27 @@ export const SubtitleLayer = memo(function SubtitleLayer({ trackUrl, offset }: S
   const cue = cues.find((c) => t >= c.start && t < c.end);
   if (!cue) return null;
 
+  // The user-chosen appearance (settings → subtitles → style).
+  const style = state.subtitleStyle;
+  const sizeClass = style.size === "sm" ? "text-sm" : style.size === "lg" ? "text-2xl" : "text-lg";
+  const colorClass = style.color === "yellow" ? "text-yellow-300" : "text-white";
+  const bgClass =
+    style.background === "solid" ? "bg-black" : style.background === "none" ? "bg-transparent" : "bg-black/60";
+  const bottomClass = style.position === "high" ? "bottom-[30%]" : "bottom-[15%]";
+  const paddingClass = style.background === "none" ? "px-0 py-0" : "px-3 py-1.5";
+
   const textLines = cue.text.split("\n");
   return (
-    <div className="pointer-events-none absolute inset-x-0 bottom-[15%] z-[5] flex justify-center px-6">
-      <div className="max-w-[80%] rounded-lg bg-black/60 px-3 py-1.5 text-center text-lg font-medium leading-snug text-white drop-shadow-lg">
+    <div className={cn("pointer-events-none absolute inset-x-0 z-[5] flex justify-center px-6", bottomClass)}>
+      <div
+        className={cn(
+          "max-w-[80%] rounded-lg text-center font-medium leading-snug drop-shadow-lg",
+          sizeClass,
+          colorClass,
+          bgClass,
+          paddingClass,
+        )}
+      >
         {textLines.map((line, i) => (
           <span key={i}>
             {line}

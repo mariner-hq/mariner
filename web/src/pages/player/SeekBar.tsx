@@ -164,7 +164,7 @@ export function SeekBar({ duration, position, buffered, sessionStart, trickplay,
 
       {hoverTime !== null && (
         <div
-          className="pointer-events-none absolute -top-24 z-30 -translate-x-1/2 rounded-lg border border-outline-variant bg-surface-container-high p-1.5 shadow-2xl"
+          className="l-fill pointer-events-none absolute -top-24 z-30 -translate-x-1/2 rounded-lg border border-outline-variant bg-surface-container-high p-1.5 shadow-2xl"
           style={cssVars({ "--fill": `${Math.min(96, Math.max(4, hoverPct))}%` })}
         >
           {frame && trickplay && (

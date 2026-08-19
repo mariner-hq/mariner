@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { SettingsPanel, type SubtitleTrackOption } from "@/pages/player/SettingsPanel";
+import { DEFAULT_SUBTITLE_STYLE } from "@/hooks/use-player";
 import { strings } from "@/lib/strings";
 
 const qualities = [
@@ -32,6 +33,8 @@ function renderPanel() {
       onSubtitleChange={vi.fn()}
       subtitleOffset={0}
       onSubtitleOffsetChange={vi.fn()}
+      subtitleStyle={DEFAULT_SUBTITLE_STYLE}
+      onSubtitleStyleChange={vi.fn()}
     />,
   );
 }
@@ -79,6 +82,8 @@ describe("SettingsPanel", () => {
         onSubtitleChange={vi.fn()}
         subtitleOffset={0}
         onSubtitleOffsetChange={vi.fn()}
+        subtitleStyle={DEFAULT_SUBTITLE_STYLE}
+        onSubtitleStyleChange={vi.fn()}
       />,
     );
 
@@ -105,6 +110,8 @@ describe("SettingsPanel", () => {
         onSubtitleChange={vi.fn()}
         subtitleOffset={0.5}
         onSubtitleOffsetChange={onSubtitleOffsetChange}
+        subtitleStyle={DEFAULT_SUBTITLE_STYLE}
+        onSubtitleStyleChange={vi.fn()}
       />,
     );
 
@@ -143,9 +150,121 @@ describe("SettingsPanel", () => {
         onSubtitleChange={vi.fn()}
         subtitleOffset={0}
         onSubtitleOffsetChange={vi.fn()}
+        subtitleStyle={DEFAULT_SUBTITLE_STYLE}
+        onSubtitleStyleChange={vi.fn()}
       />,
     );
 
     expect(screen.getByText(strings.player.noSubtitles)).toBeInTheDocument();
+    // No tracks → the sync + style controls are pointless and hidden.
+    expect(screen.queryByText(strings.player.subtitleSync)).not.toBeInTheDocument();
+    expect(screen.queryByText(strings.player.subtitleStyle)).not.toBeInTheDocument();
+  });
+
+  it("reopens on the requested tab even after a previous open (CC button case)", () => {
+    const { rerender } = render(
+      <SettingsPanel
+        open
+        onClose={vi.fn()}
+        initialTab="quality"
+        qualities={qualities}
+        activeQuality="auto"
+        onQualityChange={vi.fn()}
+        mode="hls"
+        audioTracks={[]}
+        activeAudio={null}
+        onAudioChange={vi.fn()}
+        subtitleTracks={subtitles}
+        activeSubtitle={null}
+        onSubtitleChange={vi.fn()}
+        subtitleOffset={0}
+        onSubtitleOffsetChange={vi.fn()}
+        subtitleStyle={DEFAULT_SUBTITLE_STYLE}
+        onSubtitleStyleChange={vi.fn()}
+      />,
+    );
+    // The drawer renders null while closed but stays mounted — local tab state
+    // survives, so the next open must re-sync to its requested tab.
+    rerender(
+      <SettingsPanel
+        open={false}
+        onClose={vi.fn()}
+        initialTab="quality"
+        qualities={qualities}
+        activeQuality="auto"
+        onQualityChange={vi.fn()}
+        mode="hls"
+        audioTracks={[]}
+        activeAudio={null}
+        onAudioChange={vi.fn()}
+        subtitleTracks={subtitles}
+        activeSubtitle={null}
+        onSubtitleChange={vi.fn()}
+        subtitleOffset={0}
+        onSubtitleOffsetChange={vi.fn()}
+        subtitleStyle={DEFAULT_SUBTITLE_STYLE}
+        onSubtitleStyleChange={vi.fn()}
+      />,
+    );
+    rerender(
+      <SettingsPanel
+        open
+        onClose={vi.fn()}
+        initialTab="subtitles"
+        qualities={qualities}
+        activeQuality="auto"
+        onQualityChange={vi.fn()}
+        mode="hls"
+        audioTracks={[]}
+        activeAudio={null}
+        onAudioChange={vi.fn()}
+        subtitleTracks={subtitles}
+        activeSubtitle={null}
+        onSubtitleChange={vi.fn()}
+        subtitleOffset={0}
+        onSubtitleOffsetChange={vi.fn()}
+        subtitleStyle={DEFAULT_SUBTITLE_STYLE}
+        onSubtitleStyleChange={vi.fn()}
+      />,
+    );
+
+    // The subtitles tab is active — not the previously shown quality tab.
+    expect(screen.getByRole("button", { name: strings.player.off })).toBeInTheDocument();
+    expect(screen.queryByText("1080p")).not.toBeInTheDocument();
+  });
+
+  it("adjusts the subtitle appearance through the style controls", () => {
+    const onSubtitleStyleChange = vi.fn();
+    render(
+      <SettingsPanel
+        open
+        onClose={vi.fn()}
+        initialTab="subtitles"
+        qualities={qualities}
+        activeQuality="auto"
+        onQualityChange={vi.fn()}
+        mode="hls"
+        audioTracks={[]}
+        activeAudio={null}
+        onAudioChange={vi.fn()}
+        subtitleTracks={subtitles}
+        activeSubtitle="sub-1"
+        onSubtitleChange={vi.fn()}
+        subtitleOffset={0}
+        onSubtitleOffsetChange={vi.fn()}
+        subtitleStyle={DEFAULT_SUBTITLE_STYLE}
+        onSubtitleStyleChange={onSubtitleStyleChange}
+      />,
+    );
+
+    expect(screen.getByText(strings.player.subtitleStyle)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: strings.player.subtitleSizeLarge }));
+    expect(onSubtitleStyleChange).toHaveBeenCalledWith({ ...DEFAULT_SUBTITLE_STYLE, size: "lg" });
+    fireEvent.click(screen.getByRole("button", { name: strings.player.subtitleColorYellow }));
+    expect(onSubtitleStyleChange).toHaveBeenCalledWith({ ...DEFAULT_SUBTITLE_STYLE, color: "yellow" });
+    fireEvent.click(screen.getByRole("button", { name: strings.player.subtitleBackgroundNone }));
+    expect(onSubtitleStyleChange).toHaveBeenCalledWith({ ...DEFAULT_SUBTITLE_STYLE, background: "none" });
+    fireEvent.click(screen.getByRole("button", { name: strings.player.subtitlePositionHigh }));
+    expect(onSubtitleStyleChange).toHaveBeenCalledWith({ ...DEFAULT_SUBTITLE_STYLE, position: "high" });
   });
 });

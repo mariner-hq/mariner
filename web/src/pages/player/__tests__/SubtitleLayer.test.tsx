@@ -1,5 +1,24 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { render, screen, waitFor } from "@testing-library/react";
+import { DEFAULT_SUBTITLE_STYLE, PlayerContext, type PlayerContextValue, type SubtitleStyle } from "@/hooks/use-player";
+import { SubtitleLayer } from "@/pages/player/SubtitleLayer";
 import { parseWebVtt } from "@/lib/webvtt";
+
+/** Minimal context: the layer only reads `state.position` + `state.subtitleStyle`. */
+function renderLayer(position: number, subtitleStyle: SubtitleStyle = DEFAULT_SUBTITLE_STYLE) {
+  const value = { state: { position, subtitleStyle } } as unknown as PlayerContextValue;
+  return render(
+    <PlayerContext.Provider value={value}>
+      <SubtitleLayer trackUrl="/api/v1/items/item-1/subtitles/sub-1" offset={0} />
+    </PlayerContext.Provider>,
+  );
+}
+
+const VTT = "WEBVTT\n\n00:00:01.000 --> 00:00:04.000\nHello there\n";
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 describe("parseWebVtt", () => {
   it("parses cue timings and multi-line payloads", () => {
@@ -49,5 +68,48 @@ Hi
 `);
     expect(cues).toEqual([{ start: 2, end: 3, text: "Hi" }]);
     expect(parseWebVtt("not a vtt at all")).toEqual([]);
+  });
+});
+
+describe("SubtitleLayer", () => {
+  it("renders the active cue with the chosen appearance", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, text: async () => VTT })));
+    renderLayer(2, { size: "lg", color: "yellow", background: "solid", position: "high" });
+
+    const cue = await screen.findByText("Hello there");
+    // The line text lives in a span — the appearance classes sit on the box.
+    const box = cue.parentElement;
+    expect(box?.className).toContain("text-2xl");
+    expect(box?.className).toContain("text-yellow-300");
+    expect(box?.className).toContain("bg-black");
+
+    // High position lifts the overlay off the bottom edge (no crop, no black
+    // bar — the cue box floats over the video).
+    await waitFor(() => expect(box?.parentElement?.className).toContain("bottom-[30%]"));
+  });
+
+  it("defaults to medium white-on-translucent at the low position", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, text: async () => VTT })));
+    renderLayer(2);
+
+    const cue = await screen.findByText("Hello there");
+    const box = cue.parentElement;
+    expect(box?.className).toContain("text-lg");
+    expect(box?.className).toContain("text-white");
+    expect(box?.className).toContain("bg-black/60");
+    expect(box?.parentElement?.className).toContain("bottom-[15%]");
+  });
+
+  it("shows nothing outside the cue window or with no track", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, text: async () => VTT })));
+    const { rerender } = renderLayer(10);
+    expect(screen.queryByText("Hello there")).toBeNull();
+
+    rerender(
+      <PlayerContext.Provider value={{ state: { position: 2, subtitleStyle: DEFAULT_SUBTITLE_STYLE } } as unknown as PlayerContextValue}>
+        <SubtitleLayer trackUrl={null} offset={0} />
+      </PlayerContext.Provider>,
+    );
+    expect(screen.queryByText("Hello there")).toBeNull();
   });
 });
