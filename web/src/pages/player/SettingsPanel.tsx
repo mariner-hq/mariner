@@ -1,9 +1,9 @@
-import { memo, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { Check, Info, X } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
 import { Tabs } from "@/components/ui/Tabs";
 import { useModalFocus } from "@/hooks/use-modal-focus";
-import type { QualityOption, SettingsTab } from "@/hooks/use-player";
+import type { QualityOption, SettingsTab, SubtitleStyle } from "@/hooks/use-player";
 import { cn } from "@/lib/utils";
 import { strings } from "@/lib/strings";
 
@@ -53,6 +53,45 @@ export interface SettingsPanelProps {
   /** Manual subtitle sync offset in seconds (positive = subtitles early). */
   subtitleOffset: number;
   onSubtitleOffsetChange: (seconds: number) => void;
+  /** Subtitle appearance (settings → subtitles → style). */
+  subtitleStyle: SubtitleStyle;
+  onSubtitleStyleChange: (style: SubtitleStyle) => void;
+}
+
+/** A small segmented picker for the subtitle style options. */
+function StyleGroup({
+  label,
+  options,
+  value,
+  onChange,
+}: {
+  label: string;
+  options: { id: string; label: string }[];
+  value: string;
+  onChange: (id: string) => void;
+}) {
+  return (
+    <div>
+      <p className="mb-1 text-xs uppercase tracking-wider text-on-surface-variant">{label}</p>
+      <div className="flex flex-wrap gap-1">
+        {options.map((option) => (
+          <button
+            key={option.id}
+            type="button"
+            onClick={() => onChange(option.id)}
+            className={cn(
+              "rounded-lg px-2.5 py-1 text-xs transition-colors",
+              value === option.id
+                ? "bg-secondary-container text-on-secondary-container"
+                : "text-on-surface hover:bg-surface-container",
+            )}
+          >
+            {option.label}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
 }
 
 /** Player settings drawer — Quality / Audio / Subtitles tabs (07). */
@@ -72,9 +111,14 @@ export const SettingsPanel = memo(function SettingsPanel({
   onSubtitleChange,
   subtitleOffset,
   onSubtitleOffsetChange,
+  subtitleStyle,
+  onSubtitleStyleChange,
 }: SettingsPanelProps) {
-  // The drawer unmounts on close, so this always starts on the requested tab.
+  // The drawer renders `null` while closed but stays mounted, so local tab
+  // state would otherwise survive close/reopen and the requested tab
+  // (e.g. the CC button's subtitles tab) would never apply. Sync it.
   const [tab, setTab] = useState<SettingsTab>(initialTab);
+  useEffect(() => setTab(initialTab), [initialTab]);
   const panelRef = useRef<HTMLDivElement>(null);
   useModalFocus(open, panelRef, onClose);
 
@@ -228,45 +272,98 @@ export const SettingsPanel = memo(function SettingsPanel({
               </ul>
             )}
 
-            {/* Manual sync offset for mis-timed sources. */}
-            <div className="mt-4 flex items-center justify-between rounded-lg border border-outline-variant/40 bg-surface-container p-3">
-              <div className="min-w-0">
-                <p className="text-sm font-medium text-on-surface">{strings.player.subtitleSync}</p>
-                <p className="truncate text-xs text-on-surface-variant">
-                  {strings.player.subtitleSyncHint(offsetLabel(subtitleOffset))}
-                </p>
-              </div>
-              <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  aria-label={strings.player.subtitleSyncBack}
-                  onClick={() => onSubtitleOffsetChange(subtitleOffset - 0.5)}
-                  className="rounded-lg px-2.5 py-1 text-sm text-on-surface transition-colors hover:bg-surface-variant/50"
-                >
-                  −
-                </button>
-                <span className="w-12 text-center text-numeral-data text-on-surface-variant">
-                  {offsetLabel(subtitleOffset)}
-                </span>
-                <button
-                  type="button"
-                  aria-label={strings.player.subtitleSyncForward}
-                  onClick={() => onSubtitleOffsetChange(subtitleOffset + 0.5)}
-                  className="rounded-lg px-2.5 py-1 text-sm text-on-surface transition-colors hover:bg-surface-variant/50"
-                >
-                  +
-                </button>
-                <button
-                  type="button"
-                  aria-label={strings.player.subtitleSyncReset}
-                  onClick={() => onSubtitleOffsetChange(0)}
-                  disabled={subtitleOffset === 0}
-                  className="ml-1 rounded-lg px-2 py-1 text-xs text-on-surface-variant transition-colors hover:bg-surface-variant/50 disabled:opacity-40"
-                >
-                  {strings.player.subtitleSyncReset}
-                </button>
-              </div>
-            </div>
+            {/* Sync + style only make sense when there is something to
+                display — hide them entirely for tracks-less items. */}
+            {subtitleTracks.length > 0 && (
+              <>
+                {/* Manual sync offset for mis-timed sources. */}
+                <div className="mt-4 flex items-center justify-between rounded-lg border border-outline-variant/40 bg-surface-container p-3">
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium text-on-surface">{strings.player.subtitleSync}</p>
+                    <p className="truncate text-xs text-on-surface-variant">
+                      {strings.player.subtitleSyncHint(offsetLabel(subtitleOffset))}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      aria-label={strings.player.subtitleSyncBack}
+                      onClick={() => onSubtitleOffsetChange(subtitleOffset - 0.5)}
+                      className="rounded-lg px-2.5 py-1 text-sm text-on-surface transition-colors hover:bg-surface-variant/50"
+                    >
+                      −
+                    </button>
+                    <span className="w-12 text-center text-numeral-data text-on-surface-variant">
+                      {offsetLabel(subtitleOffset)}
+                    </span>
+                    <button
+                      type="button"
+                      aria-label={strings.player.subtitleSyncForward}
+                      onClick={() => onSubtitleOffsetChange(subtitleOffset + 0.5)}
+                      className="rounded-lg px-2.5 py-1 text-sm text-on-surface transition-colors hover:bg-surface-variant/50"
+                    >
+                      +
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={strings.player.subtitleSyncReset}
+                      onClick={() => onSubtitleOffsetChange(0)}
+                      disabled={subtitleOffset === 0}
+                      className="ml-1 rounded-lg px-2 py-1 text-xs text-on-surface-variant transition-colors hover:bg-surface-variant/50 disabled:opacity-40"
+                    >
+                      {strings.player.subtitleSyncReset}
+                    </button>
+                  </div>
+                </div>
+
+                {/* Subtitle appearance — size / color / background / height. */}
+                <div className="mt-3 space-y-3 rounded-lg border border-outline-variant/40 bg-surface-container p-3">
+                  <p className="text-sm font-medium text-on-surface">{strings.player.subtitleStyle}</p>
+                  <StyleGroup
+                    label={strings.player.subtitleSize}
+                    value={subtitleStyle.size}
+                    onChange={(id) => onSubtitleStyleChange({ ...subtitleStyle, size: id as SubtitleStyle["size"] })}
+                    options={[
+                      { id: "sm", label: strings.player.subtitleSizeSmall },
+                      { id: "md", label: strings.player.subtitleSizeMedium },
+                      { id: "lg", label: strings.player.subtitleSizeLarge },
+                    ]}
+                  />
+                  <StyleGroup
+                    label={strings.player.subtitleColor}
+                    value={subtitleStyle.color}
+                    onChange={(id) => onSubtitleStyleChange({ ...subtitleStyle, color: id as SubtitleStyle["color"] })}
+                    options={[
+                      { id: "white", label: strings.player.subtitleColorWhite },
+                      { id: "yellow", label: strings.player.subtitleColorYellow },
+                    ]}
+                  />
+                  <StyleGroup
+                    label={strings.player.subtitleBackground}
+                    value={subtitleStyle.background}
+                    onChange={(id) =>
+                      onSubtitleStyleChange({ ...subtitleStyle, background: id as SubtitleStyle["background"] })
+                    }
+                    options={[
+                      { id: "translucent", label: strings.player.subtitleBackgroundTranslucent },
+                      { id: "solid", label: strings.player.subtitleBackgroundSolid },
+                      { id: "none", label: strings.player.subtitleBackgroundNone },
+                    ]}
+                  />
+                  <StyleGroup
+                    label={strings.player.subtitlePosition}
+                    value={subtitleStyle.position}
+                    onChange={(id) =>
+                      onSubtitleStyleChange({ ...subtitleStyle, position: id as SubtitleStyle["position"] })
+                    }
+                    options={[
+                      { id: "low", label: strings.player.subtitlePositionLow },
+                      { id: "high", label: strings.player.subtitlePositionHigh },
+                    ]}
+                  />
+                </div>
+              </>
+            )}
           </section>
         )}
       </div>

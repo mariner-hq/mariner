@@ -6,14 +6,17 @@ import Hls, { type Level } from "hls.js";
 import { assertOk, isApiError } from "@/lib/api";
 import { client } from "@/lib/client";
 import { waitForManifestReady } from "@/lib/hls-manifest";
+import { takePlaybackLaunch } from "@/lib/playback-launch";
 import { itemKeys, playerKeys, showKeys } from "@/lib/query-keys";
 import { strings } from "@/lib/strings";
 import { cn } from "@/lib/utils";
 import {
   AUTO_QUALITY_ID,
+  DEFAULT_SUBTITLE_STYLE,
   PlayerContext,
   type PlayerContextValue,
   type QualityOption,
+  type SubtitleStyle,
 } from "@/hooks/use-player";
 import { usePlayerShortcuts } from "@/hooks/use-player-shortcuts";
 import { MiniPlayer } from "@/pages/player/MiniPlayer";
@@ -35,6 +38,9 @@ const MAX_FATAL_RECOVERIES = 2;
 /** How often the player refreshes the session while the page is open, so the
  *  server's idle watchdog never kills a paused-but-active transcode. */
 const SESSION_KEEPALIVE_MS = 30_000;
+
+/** localStorage key for the per-browser subtitle appearance preferences. */
+const SUBTITLE_STYLE_KEY = "mariner.player.subtitle-style";
 
 /** A seek lands directly on the media element (instead of restarting the
  *  transcode) while it stays within this much of the transcoded edge. The
@@ -88,6 +94,11 @@ function useHlsSession(itemId: string, startSeconds: number | null, mode: "direc
     // playback mode has been decided.
     enabled: itemId.length > 0 && startSeconds !== null && mode === "hls",
     staleTime: 0,
+    // A session is a LIVE server resource: refocusing the tab must NOT
+    // re-mint it. The default refetchOnWindowFocus would fetch a new session
+    // on every return to the tab, re-attaching the video at the session start
+    // and seeking playback back to the resume/seek target.
+    refetchOnWindowFocus: false,
     // A 503 means the transcode slot is momentarily held by another session
     // (e.g. another tab under the concurrency cap) — the server frees it
     // when that session ends, so wait it out instead of surfacing the
@@ -271,13 +282,38 @@ function directPlayMime(summary: TechnicalSummary | null): string | null {
   return codecs ? `${mime}; codecs="${codecs}"` : mime;
 }
 
+/** RFC 6381 codec hints for `canPlayType` probes. Engines reject simple
+ *  names like `"h264"` in the codecs parameter even when they can play the
+ *  stream, so map the probed codec names to canonical tags before probing. */
+const CODEC_HINTS: Record<string, string> = {
+  h264: "avc1.64001F",
+  hevc: "hvc1.1.6.L93.B0",
+  vp9: "vp09.00.10.08",
+  av1: "av01.0.04M.08",
+  aac: "mp4a.40.2",
+  mp3: "mp4a.40.34",
+  opus: "opus",
+  vorbis: "vorbis",
+  flac: "flac",
+};
+
 /** Whether the browser can play the source file directly (no transcode). The
  *  decision is made under the hood — users never choose direct vs HLS. */
 function canDirectPlay(video: HTMLVideoElement | null, summary: TechnicalSummary | null): boolean {
   const mime = directPlayMime(summary);
   if (!video || !mime) return false;
+  const codecs = [summary?.video_codec, summary?.audio_codec].filter(Boolean) as string[];
+  const probes: string[] = [];
+  if (codecs.length > 0) {
+    // RFC 6381-mapped hints first; the raw names as a last resort for codecs
+    // without a mapping that an engine happens to accept by simple name.
+    probes.push(`${mime}; codecs="${codecs.map((c) => CODEC_HINTS[c.toLowerCase()] ?? c).join(", ")}"`);
+    probes.push(`${mime}; codecs="${codecs.join(", ")}"`);
+  } else {
+    probes.push(mime);
+  }
   try {
-    return video.canPlayType(mime) !== "";
+    return probes.some((probe) => video.canPlayType(probe) !== "");
   } catch {
     return false;
   }
@@ -416,9 +452,17 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
   // Keep the latest-value snapshot in sync every render.
   useEffect(() => {
+    playingRef.current = playing;
+    modeRef.current = mode;
+    // The content-time offset only applies to HLS session windows (media
+    // time is relative to the window start). Direct play seeks natively —
+    // media time IS content time — so the offset is always 0 there;
+    // otherwise a direct resume at 754s would double-count every position
+    // and inflate the duration by the resume offset.
+    const offset = modeRef.current === "direct" ? 0 : (startSeconds ?? 0);
     liveRef.current = {
       itemId: activeItemId,
-      startSeconds: startSeconds ?? 0,
+      startSeconds: offset,
       totalDuration: totalDurationRef.current,
       mediaWindowEnd: liveRef.current.mediaWindowEnd,
       nextUp: nextUp ?? null,
@@ -426,10 +470,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     unmountRef.current = {
       itemId: activeItemId,
       duration: totalDurationRef.current,
-      startSeconds: liveRef.current.startSeconds,
+      startSeconds: offset,
     };
-    playingRef.current = playing;
-    modeRef.current = mode;
   });
 
   /* ---- Playback state (driven by <video> events) ---- */
@@ -457,9 +499,31 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const [settingsTab, setSettingsTab] = useState<"quality" | "audio" | "subtitles">("quality");
   const [nextUpVisible, setNextUpVisible] = useState(false);
   const [resumeOpen, setResumeOpen] = useState(false);
+  /** The position the resume dialog offers — from a continue-watching launch
+   *  hint or the playback-state fetch; `null` = nothing to resume. */
+  const [resumePosition, setResumePosition] = useState<number | null>(null);
   const [autoplayNext, setAutoplayNext] = useState(true);
   const [subtitle, setSubtitleState] = useState<string | null>(null);
   const [subtitleOffset, setSubtitleOffsetState] = useState(0);
+  /* ---- Subtitle appearance — a rendering preference, persisted per browser
+     (localStorage), so it survives reloads and applies to every item. ---- */
+  const [subtitleStyle, setSubtitleStyleState] = useState<SubtitleStyle>(() => {
+    try {
+      const raw = window.localStorage.getItem(SUBTITLE_STYLE_KEY);
+      if (raw) return { ...DEFAULT_SUBTITLE_STYLE, ...(JSON.parse(raw) as Partial<SubtitleStyle>) };
+    } catch {
+      // Corrupt or unavailable storage — defaults are fine.
+    }
+    return DEFAULT_SUBTITLE_STYLE;
+  });
+  const setSubtitleStyle = useCallback((style: SubtitleStyle) => {
+    setSubtitleStyleState(style);
+    try {
+      window.localStorage.setItem(SUBTITLE_STYLE_KEY, JSON.stringify(style));
+    } catch {
+      // Storage unavailable (privacy mode) — the change just doesn't persist.
+    }
+  }, []);
 
   /* ---- End the server-side session when the player is closed. The server
      keeps transcoding (and holding a transcode slot) until the session is
@@ -541,6 +605,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     setActiveQuality(AUTO_QUALITY_ID);
     setNextUpVisible(false);
     setResumeOpen(false);
+    setResumePosition(null);
     setSubtitleState(null);
     setSubtitleOffsetState(0);
   }, [activeItemId]);
@@ -561,21 +626,31 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
   /* ---- Resume decision: show the dialog before any playback starts, so the
      server transcodes the right part from the start (or the direct-play
-     element seeks straight to it). ---- */
+     element seeks straight to it). A continue-watching launch carries the
+     position already — prefer it over the separate state fetch, which can
+     disagree with the list (stale cache / row just re-written). ---- */
   useEffect(() => {
     if (!activeItemId || startSeconds !== null) return;
     if (itemLoading || playbackStateLoading) return;
-    if (isResumable(playbackState ?? null)) {
+    const launch = takePlaybackLaunch(activeItemId);
+    if (launch && launch.positionSeconds > 0) {
+      setResumePosition(launch.positionSeconds);
       setResumeOpen(true);
       return;
     }
+    if (isResumable(playbackState ?? null)) {
+      setResumePosition(playbackState?.position_seconds ?? 0);
+      setResumeOpen(true);
+      return;
+    }
+    setResumePosition(null);
     autoPlayRef.current = true;
     setStartSeconds(0);
   }, [activeItemId, startSeconds, itemLoading, playbackStateLoading, playbackState]);
 
   const hlsUrl = hlsSession?.master_playlist_url ?? null;
   const isHlsReady = Boolean(hlsUrl);
-  const shouldOfferResume = isResumable(playbackState ?? null);
+  const shouldOfferResume = resumePosition != null;
 
   /* ---- Quality list: seed it from the session's active tiers the moment
      the session exists — hls.js only reports parsed levels once the master
@@ -589,14 +664,24 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   /* ---- The seek-bar/timer total is the probed duration from the session
      response (never the growing transcode window). Without this the total
      stays 0 and the seek bar is inert (`total <= 0` disables its handlers).
-     Direct play has no session: onDurationChange supplies the real total. */
+     Direct play has no session: onDurationChange supplies the real total.
+     When the session can't report one (item not probed server-side, or the
+     response raced the probe), fall back to the technical summary the player
+     already fetched — without a total, every position save is skipped and
+     the item never reaches continue watching. ---- */
   useEffect(() => {
     const total = hlsSession?.duration_seconds;
     if (total != null && total > 0) {
       totalDurationRef.current = total;
       setDuration(total);
+      return;
     }
-  }, [hlsSession]);
+    const probed = technicalInfo?.summary?.duration_seconds;
+    if (probed != null && probed > 0) {
+      totalDurationRef.current = probed;
+      setDuration(probed);
+    }
+  }, [hlsSession, technicalInfo]);
 
   /* ---- Playback attach: direct play (native element + server Range
      streaming) or HLS (lazy transcode). Only runs once the resume choice has
@@ -655,20 +740,28 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
         hlsInstance.on(Hls.Events.LEVELS_UPDATED, (_event, data) => {
           setQualityLevels(qualityOptions(data.levels));
-          // Start at the top tier unless the user already chose a level: for
+          // Start at the TOP tier unless the user already chose a level: for
           // a just-in-time transcode the ABR self-locks at whatever tier it
-          // starts on, so starting at 480p means "stuck at 480p". A manual
-          // choice is reapplied so a re-mint doesn't forget it.
+          // starts on, and the master lists variants highest-first, so
+          // `levels.length - 1` would be the BOTTOM tier (the old 480p-at-
+          // start bug). Pick the top by resolution/bitrate, not position. A
+          // manual choice is reapplied so a re-mint doesn't forget it.
           const chosen = manualLevelRef.current;
           if (chosen === null) {
-            hlsInstance.currentLevel = data.levels.length - 1;
+            let top = 0;
+            for (let i = 1; i < data.levels.length; i++) {
+              const score = (level: Level) => level.height * 100_000 + level.bitrate;
+              if (score(data.levels[i]) > score(data.levels[top])) top = i;
+            }
+            hlsInstance.currentLevel = top;
           } else if (chosen !== AUTO_QUALITY_ID) {
             hlsInstance.currentLevel = Number(chosen);
           }
         });
-        hlsInstance.on(Hls.Events.LEVEL_SWITCHED, (_event, data) => {
-          setActiveQuality(data.level === -1 ? AUTO_QUALITY_ID : String(data.level));
-        });
+        // The selector reflects the USER's choice (Auto until they pick one) —
+        // LEVEL_SWITCHED is deliberately not wired up: the forced top tier at
+        // start is a playback decision, and ABR's transient picks would only
+        // fight the highlight.
         hlsInstance.on(Hls.Events.ERROR, (_event, data) => {
           if (!data.fatal) return;
           const recoverable =
@@ -1062,9 +1155,16 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
   const setQuality = useCallback((id: string) => {
     manualLevelRef.current = id;
+    // Reflect the CHOICE in the selector immediately — hls.js level events
+    // never drive the highlight.
+    setActiveQuality(id);
     const hls = hlsRef.current;
     if (!hls) return;
-    hls.currentLevel = id === AUTO_QUALITY_ID ? -1 : Number(id);
+    // `nextLevel` switches at the next fragment boundary: the current quality
+    // keeps playing until the target's next segment is available, instead of
+    // an immediate `currentLevel` switch that flushes the buffer and freezes
+    // the video while the transcode catches up.
+    hls.nextLevel = id === AUTO_QUALITY_ID ? -1 : Number(id);
   }, []);
 
   /* Retry after a failure: mint a fresh HLS session (new session id → new
@@ -1153,9 +1253,15 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       playbackState: playbackState ?? null,
       hlsError,
       shouldOfferResume,
+      /** The position the resume dialog offers — from a continue-watching
+       *  launch hint or the playback-state fetch. */
+      resumePosition,
       qualityLevels,
       activeQuality,
-      sessionStart: startSeconds ?? 0,
+      // Direct play seeks natively — its "window" is the whole file, so the
+      // buffered region always starts at 0; HLS windows start at the resume/
+      // far-seek target.
+      sessionStart: mode === "direct" ? 0 : (startSeconds ?? 0),
       videoRef,
       stageRef,
       state: {
@@ -1178,6 +1284,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         autoplayNext,
         subtitle,
         subtitleOffset,
+        subtitleStyle,
         loading,
         isHlsReady,
         isMini,
@@ -1201,6 +1308,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         closeSettings,
         setSubtitle,
         setSubtitleOffset,
+        setSubtitleStyle,
         setQuality,
         setSettingsOpen,
         setSettingsTab,
@@ -1221,14 +1329,14 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     }),
     [
       item, season, subtitleTracks, trickplay, nextUp, nextUpSeason, playbackState,
-      hlsError, shouldOfferResume, qualityLevels, activeQuality, startSeconds,
+      hlsError, shouldOfferResume, resumePosition, qualityLevels, activeQuality, startSeconds,
       playing, position, duration, buffered, volume, muted, isFullscreen,
       buffering, preparingStream, offline, idle, videoError, settingsOpen,
       settingsTab, nextUpVisible, resumeOpen, autoplayNext, subtitle,
-      subtitleOffset, loading, isHlsReady, isMini, mode, showChrome, poke,
+      subtitleOffset, subtitleStyle, loading, isHlsReady, isMini, mode, showChrome, poke,
       togglePlay, seek, seekBy, replay, forward, setVolume, changeVolume,
       toggleMute, toggleFullscreen, enterMini, openSettings, openSubtitles,
-      closeSettings, setSubtitle, setSubtitleOffset, setQuality, setSettingsOpen,
+      closeSettings, setSubtitle, setSubtitleOffset, setSubtitleStyle, setQuality, setSettingsOpen,
       setSettingsTab, setNextUpVisible, setAutoplayNext, setResumeOpen,
       resumeFromPosition, refetchHls, dismissError, open, leave, close, exitMini,
     ],

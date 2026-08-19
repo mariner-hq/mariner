@@ -12,6 +12,7 @@ import { usePresence } from "@/hooks/use-activity";
 import { useContinueWatching, useLatestAdditions, useProgressMap } from "@/hooks/use-items";
 import { useCurrentUser } from "@/hooks/use-auth";
 import { useLibraries } from "@/hooks/use-libraries";
+import { setPlaybackLaunch } from "@/lib/playback-launch";
 import { strings } from "@/lib/strings";
 import type { components } from "@/types/api";
 
@@ -61,6 +62,13 @@ export function HomePage() {
   }
 
   function goToPlayer(id: string) {
+    // The continue-watching row already carries the saved position — hand it
+    // to the player so the resume dialog opens with the RIGHT position instead
+    // of depending on a second round-trip that can disagree with the list.
+    const row = continueWatching.find((item) => item.id === id);
+    if (row?.position_seconds != null && row.position_seconds > 0) {
+      setPlaybackLaunch(id, row.position_seconds, row.duration_seconds ?? 0);
+    }
     void navigate({ to: "/player/$id", params: { id } });
   }
 

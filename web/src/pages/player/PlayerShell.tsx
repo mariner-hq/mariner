@@ -32,8 +32,8 @@ export function PlayerShell() {
     trickplay,
     nextUp,
     nextUpSeason,
-    playbackState,
     shouldOfferResume,
+    resumePosition,
     qualityLevels,
     activeQuality,
     sessionStart,
@@ -56,6 +56,7 @@ export function PlayerShell() {
     closeSettings,
     setSubtitle,
     setSubtitleOffset,
+    setSubtitleStyle,
     setQuality,
     setNextUpVisible,
     setAutoplayNext,
@@ -100,8 +101,8 @@ export function PlayerShell() {
     [resumeFromPosition],
   );
   const handleResume = useCallback(() => {
-    if (playbackState) resumeFromPosition(playbackState.position_seconds);
-  }, [playbackState, resumeFromPosition]);
+    if (resumePosition != null) resumeFromPosition(resumePosition);
+  }, [resumePosition, resumeFromPosition]);
   const handleRestart = useCallback(() => resumeFromPosition(0), [resumeFromPosition]);
 
   // PiP = the whole player minimizes into a floating card while the rest of
@@ -204,11 +205,11 @@ export function PlayerShell() {
       </div>
 
       {/* Overlays */}
-      {shouldOfferResume && playbackState && (
+      {shouldOfferResume && resumePosition != null && (
         <ResumeDialog
           open={state.resumeOpen}
           onOpenChange={handleResumeOpenChange}
-          resumeAt={playbackState.position_seconds}
+          resumeAt={resumePosition}
           onResume={handleResume}
           onRestart={handleRestart}
         />
@@ -245,6 +246,8 @@ export function PlayerShell() {
         onSubtitleChange={setSubtitle}
         subtitleOffset={state.subtitleOffset}
         onSubtitleOffsetChange={setSubtitleOffset}
+        subtitleStyle={state.subtitleStyle}
+        onSubtitleStyleChange={setSubtitleStyle}
       />
     </div>
   );

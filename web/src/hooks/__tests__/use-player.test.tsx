@@ -30,6 +30,7 @@ interface MockHlsInstance {
   recoverMediaError: ReturnType<typeof vi.fn>;
   emit: (event: string, data?: unknown) => void;
   currentLevel: number;
+  nextLevel: number;
   config: Record<string, unknown> | undefined;
 }
 
@@ -60,6 +61,7 @@ vi.mock("hls.js", () => {
     levels: unknown[] = [];
     audioTracks: unknown[] = [];
     currentLevel = -1;
+    nextLevel = -1;
     loadSource = vi.fn();
     attachMedia = vi.fn();
     destroy = vi.fn();
@@ -91,6 +93,7 @@ vi.mock("@/lib/hls-manifest", () => ({
 }));
 
 import { waitForManifestReady } from "@/lib/hls-manifest";
+import { setPlaybackLaunch } from "@/lib/playback-launch";
 
 /* ------------------------------------------------------------------ */
 /*  Fixtures                                                           */
@@ -495,6 +498,140 @@ describe("PlayerProvider", () => {
     expect(api("streaming.items.hls.get")).not.toHaveBeenCalled();
   });
 
+  it("keeps content time in sync for a direct-play resume (no double offset)", async () => {
+    const api = setupApi();
+    vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockReturnValue("probably");
+    api("items.technical_info.get").mockResolvedValue({
+      data: {
+        audio_tracks: [],
+        subtitle_tracks: [],
+        summary: {
+          container: "mov,mp4,m4a,3gp,3g2,mj2",
+          video_codec: "h264",
+          audio_codec: "aac",
+          resolution_width: 1920,
+          resolution_height: 1080,
+          duration_seconds: 2_590,
+          created_at: 0,
+          updated_at: 0,
+        },
+      },
+      error: undefined,
+    });
+    api("playback.items.playback_state.get").mockResolvedValue({ data: mockPlaybackState, error: undefined });
+
+    const { resultRef } = renderPlayer("item-1");
+    await waitFor(() => expect(resultRef.current?.state.resumeOpen).toBe(true));
+    act(() => {
+      resultRef.current?.actions.resumeFromPosition(754);
+    });
+    await waitFor(() => expect(videoEl().src).toContain("/stream"));
+    fireEvent(videoEl(), new Event("canplay"));
+    expect(videoEl().currentTime).toBe(754);
+
+    // Direct play seeks natively — media time IS content time. Driving the
+    // media to 800s must read as 800s (not 754+800) and the total must stay
+    // the real 2,590s (not 2,590+754). The old code double-counted the
+    // resume offset and inflated the duration.
+    setMediaState(2_590, 800);
+    await waitFor(() => expect(resultRef.current?.state.position).toBe(800));
+    expect(resultRef.current?.state.duration).toBe(2_590);
+    expect(resultRef.current?.sessionStart).toBe(0);
+  });
+
+  it("does not re-mint the HLS session when the tab regains focus", async () => {
+    const api = setupApi();
+    const { resultRef } = renderPlayer("item-1");
+    await waitForHls(resultRef);
+    expect(api("streaming.items.hls.get")).toHaveBeenCalledTimes(1);
+
+    // Regaining focus used to refetch the stale session query (TanStack's
+    // refetchOnWindowFocus default), minting a NEW session and re-attaching
+    // the video at the session start — playback jumped back to the resume or
+    // seek target after every tab switch.
+    act(() => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(api("streaming.items.hls.get")).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps Auto selected after the user picks it (ABR switches do not move the highlight)", async () => {
+    setupApi();
+    const { resultRef } = renderPlayer("item-1");
+    await waitForHls(resultRef);
+
+    act(() => {
+      resultRef.current?.actions.setQuality("auto");
+    });
+    expect(resultRef.current?.activeQuality).toBe("auto");
+
+    // hls.js reports its first ABR pick (the bottom tier, typical for a
+    // lazily-paced transcode) — the selector must stay on the user's Auto.
+    act(() => {
+      hlsMockRef.current?.emit("hlsLevelSwitched", { level: 0 });
+    });
+    expect(resultRef.current?.activeQuality).toBe("auto");
+
+    // A manual pick pins the selector to the chosen tier instead.
+    act(() => {
+      resultRef.current?.actions.setQuality("1");
+    });
+    act(() => {
+      hlsMockRef.current?.emit("hlsLevelSwitched", { level: 0 });
+    });
+    expect(resultRef.current?.activeQuality).toBe("1");
+  });
+
+  it("defaults the selector to Auto and keeps it there (hls.js events never move the highlight)", async () => {
+    setupApi();
+    const { resultRef } = renderPlayer("item-1");
+    await waitForHls(resultRef);
+
+    // Auto is selected until the user picks a tier — the forced top tier at
+    // start is a playback decision, not a selector state.
+    expect(resultRef.current?.activeQuality).toBe("auto");
+
+    act(() => {
+      hlsMockRef.current?.emit("hlsLevelSwitched", { level: 0 });
+    });
+    expect(resultRef.current?.activeQuality).toBe("auto");
+
+    // A manual pick pins the selector to the chosen tier instead.
+    act(() => {
+      resultRef.current?.actions.setQuality("1");
+    });
+    act(() => {
+      hlsMockRef.current?.emit("hlsLevelSwitched", { level: 0 });
+    });
+    expect(resultRef.current?.activeQuality).toBe("1");
+  });
+
+  it("resumes from a continue-watching launch hint even when the state fetch misses", async () => {
+    const api = setupApi();
+    // The playback-state fetch disagrees (404 — a stale home list vs the row)
+    // — the launch hint must still open the resume dialog at the right spot.
+    api("playback.items.playback_state.get").mockResolvedValue({
+      data: undefined,
+      error: { code: "not_found", message: "no row" },
+    });
+    setPlaybackLaunch("item-1", 754, 2_590);
+
+    const { resultRef } = renderPlayer("item-1");
+    await waitFor(() => expect(resultRef.current?.state.resumeOpen).toBe(true));
+    expect(resultRef.current?.resumePosition).toBe(754);
+
+    act(() => {
+      resultRef.current?.actions.resumeFromPosition(754);
+    });
+    await waitFor(() =>
+      expect(api("streaming.items.hls.get")).toHaveBeenCalledWith(
+        "item-1",
+        expect.objectContaining({ start_seconds: 754 }),
+      ),
+    );
+  });
+
   it("retries the session request when the transcode slot is busy", async () => {
     const api = setupApi();
     // A 503 means another session (usually our own just-ended one after a
@@ -654,16 +791,21 @@ describe("PlayerProvider", () => {
     });
 
     expect(resultRef.current?.qualityLevels.map((q) => q.label)).toEqual(["Auto", "1080p", "720p"]);
+    // The default starts at the TOP tier (the ladder lists highest-first, so
+    // the top is index 0 — the old `length - 1` forced the bottom tier).
+    expect(hlsMockRef.current?.currentLevel).toBe(0);
 
     act(() => {
       resultRef.current?.actions.setQuality("1");
     });
-    expect(hlsMockRef.current?.currentLevel).toBe(1);
+    // Manual switches defer to the next fragment boundary (nextLevel) so the
+    // current quality keeps playing until the new one is ready.
+    expect(hlsMockRef.current?.nextLevel).toBe(1);
 
     act(() => {
       resultRef.current?.actions.setQuality("auto");
     });
-    expect(hlsMockRef.current?.currentLevel).toBe(-1);
+    expect(hlsMockRef.current?.nextLevel).toBe(-1);
   });
 
   it("recovers from fatal errors twice, then surfaces the failure", async () => {

@@ -87,4 +87,18 @@ describe("SeekBar", () => {
     expect(document.querySelector(".w-fill.bg-accent-sea-glass")).not.toBeNull();
     expect(document.querySelector(".l-fill.rounded-full.bg-accent-sea-glass")).not.toBeNull();
   });
+
+  it("anchors the hover preview at the pointer instead of the left edge", () => {
+    render(<SeekBar duration={100} position={0} buffered={50} sessionStart={0} trickplay={null} onSeek={vi.fn()} />);
+
+    const slider = screen.getByRole("slider", { name: strings.player.seek });
+    vi.spyOn(slider, "getBoundingClientRect").mockReturnValue({ left: 0, width: 100 } as DOMRect);
+    fireEvent.pointerMove(slider, { clientX: 40, pointerId: 1 });
+
+    // The preview carries .l-fill (left: var(--fill)) — without it the box
+    // rendered pinned to the absolute left edge while the dot moved correctly.
+    const preview = screen.getByText("00:40").parentElement;
+    expect(preview?.className).toContain("l-fill");
+    expect((preview as HTMLElement).style.getPropertyValue("--fill")).toBe("40%");
+  });
 });

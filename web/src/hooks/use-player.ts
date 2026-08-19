@@ -24,6 +24,23 @@ export interface QualityOption {
 /** The quality option id that maps to hls.js `currentLevel = -1` (auto). */
 export const AUTO_QUALITY_ID = "auto";
 
+/** Subtitle appearance options (settings → subtitles → style). A rendering
+ *  preference persisted locally per browser — never server state. */
+export interface SubtitleStyle {
+  size: "sm" | "md" | "lg";
+  color: "white" | "yellow";
+  background: "translucent" | "solid" | "none";
+  /** How high above the bottom edge the cues sit. */
+  position: "low" | "high";
+}
+
+export const DEFAULT_SUBTITLE_STYLE: SubtitleStyle = {
+  size: "md",
+  color: "white",
+  background: "translucent",
+  position: "low",
+};
+
 /**
  * Playback context — the whole player engine lives in `PlayerProvider`
  * (mounted at the auth-guard level, so the `<video>` element and the HLS
@@ -43,6 +60,9 @@ export interface PlayerContextValue {
   playbackState: PlaybackStateResponse | null;
   hlsError: boolean;
   shouldOfferResume: boolean;
+  /** The position the resume dialog offers (continue-watching launch hint or
+   *  the playback-state fetch); `null` = nothing to resume. */
+  resumePosition: number | null;
   qualityLevels: QualityOption[];
   activeQuality: string;
   /** The current session's start offset in content seconds (0 = from the
@@ -77,6 +97,8 @@ export interface PlayerContextValue {
     subtitle: string | null;
     /** Manual subtitle sync offset in seconds (positive = subtitles early). */
     subtitleOffset: number;
+    /** Subtitle appearance — size/color/background/height (per-browser pref). */
+    subtitleStyle: SubtitleStyle;
     loading: boolean;
     isHlsReady: boolean;
     /** Mini-player mode: the whole player is a floating card the user can
@@ -110,6 +132,7 @@ export interface PlayerContextValue {
     closeSettings: () => void;
     setSubtitle: (id: string | null) => void;
     setSubtitleOffset: (seconds: number) => void;
+    setSubtitleStyle: (style: SubtitleStyle) => void;
     setQuality: (id: string) => void;
     setSettingsOpen: (open: boolean) => void;
     setSettingsTab: (tab: SettingsTab) => void;
