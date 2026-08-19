@@ -45,7 +45,10 @@ export function SeekBar({ duration, position, buffered, sessionStart, trickplay,
   const total = duration > 0 ? duration : 0;
   const displayTime = scrubTime ?? hoverTime ?? position;
   const progressPct = total > 0 ? (position / total) * 100 : 0;
-  const displayPct = total > 0 ? (displayTime / total) * 100 : 0;
+  // The thumb follows the real playhead — and the drag position while
+  // scrubbing. Hovering must NOT move it (only the preview box follows the
+  // pointer).
+  const thumbPct = total > 0 ? ((scrubTime ?? position) / total) * 100 : 0;
   const bufferedStartPct = total > 0 ? Math.min(100, Math.max(0, (sessionStart / total) * 100)) : 0;
   const bufferedEndPct = total > 0 ? Math.min(100, (buffered / total) * 100) : 0;
   const hoverPct = hoverTime != null && total > 0 ? (hoverTime / total) * 100 : 0;
@@ -158,7 +161,7 @@ export function SeekBar({ duration, position, buffered, sessionStart, trickplay,
         />
         <div
           className="l-fill absolute top-1/2 h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-accent-sea-glass shadow transition-all duration-100 group-hover/seek:h-3.5 group-hover/seek:w-3.5"
-          style={cssVars({ "--fill": `${displayPct}%` })}
+          style={cssVars({ "--fill": `${thumbPct}%` })}
         />
       </div>
 

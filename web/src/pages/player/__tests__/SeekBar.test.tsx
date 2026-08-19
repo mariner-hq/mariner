@@ -101,4 +101,18 @@ describe("SeekBar", () => {
     expect(preview?.className).toContain("l-fill");
     expect((preview as HTMLElement).style.getPropertyValue("--fill")).toBe("40%");
   });
+
+  it("keeps the thumb on the playhead while hovering (only the preview follows)", () => {
+    render(<SeekBar duration={100} position={25} buffered={50} sessionStart={0} trickplay={null} onSeek={vi.fn()} />);
+
+    const slider = screen.getByRole("slider", { name: strings.player.seek });
+    vi.spyOn(slider, "getBoundingClientRect").mockReturnValue({ left: 0, width: 100 } as DOMRect);
+    fireEvent.pointerMove(slider, { clientX: 90, pointerId: 1 });
+
+    // The preview box shows the hovered second…
+    expect(screen.getByText("01:30")).toBeInTheDocument();
+    // …but the thumb stays at the real playhead (25%) — hover never moves it.
+    const thumb = document.querySelector(".l-fill.rounded-full.bg-accent-sea-glass") as HTMLElement;
+    expect(thumb.style.getPropertyValue("--fill")).toBe("25%");
+  });
 });
