@@ -6,8 +6,10 @@
 //! - Shared state ([`AppState`]) is injected via Axum's `State` extractor.
 //! - Internal error types are mapped to consistent HTTP responses in
 //!   [`error`].
-//! - Middleware: CORS (permissive for dev), request tracing/logging, and
-//!   Scalar UI (interactive API docs).
+//! - Middleware: CORS (same-origin only — the SPA is served by the binary
+//!   and the dev server proxies `/api`, so cross-origin reads are never
+//!   needed), request tracing/logging, security headers, and Scalar UI
+//!   (interactive API docs).
 //!
 //! # OpenAPI
 //!
@@ -45,7 +47,7 @@ use mariner_core::services::{
     TranscodeService, TrickplayService, TrickplayWorkerPool, UserService, WebhookService,
 };
 use sqlx::SqlitePool;
-use std::net::{IpAddr, SocketAddr};
+use std::net::IpAddr;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -134,6 +136,7 @@ use utoipa_scalar::{Scalar, Servable};
         routes::trickplay::get_trickplay_status,
         routes::stream::stream_item,
         routes::hls::start_hls_session,
+        routes::hls::end_hls_session,
         routes::hls::serve_hls_file,
         routes::share::create_share_token,
         routes::share::list_share_tokens,
@@ -252,7 +255,7 @@ use utoipa_scalar::{Scalar, Servable};
             routes::users::CreateUserRequest,
             routes::users::UpdateUserRequest,
             routes::users::SetLibrariesRequest,
-            routes::hls::HlsSessionResponse,
+            routes::dto::HlsSessionResponse,
             routes::dto::DownloadResponse,
             routes::downloads::DownloadRequest,
             routes::dto::ActivityFeedEntryDto,
@@ -487,7 +490,7 @@ impl AppState {
             stream_service: StreamService::new(pool.clone()),
             transcode_service: TranscodeService::with_default_runner(),
             subtitle_service: SubtitleService::new(pool.clone()),
-            hls_service: HlsService::new(std::path::PathBuf::from("./data/hls"), 3600),
+            hls_service: HlsService::new(std::path::PathBuf::from("./data/hls"), 3600, 1, 1),
             download_service: DownloadService::new(
                 pool.clone(),
                 std::path::PathBuf::from("./data/downloads"),
@@ -1087,7 +1090,7 @@ pub fn create_router(state: AppState, trusted_proxies: Vec<IpAddr>) -> Router {
                 ),
             ),
         )
-        .layer(CorsLayer::permissive());
+        .layer(CorsLayer::new());
 
     // Serve the built web UI at `/` with an index.html fallback so client-side
     // routes (e.g. `/login`) work on refresh. The API wildcard below runs
@@ -1132,26 +1135,6 @@ async fn api_not_found() -> (StatusCode, Json<ErrorBody>) {
             message: "endpoint not found".into(),
         }),
     )
-}
-
-/// Bind to `addr` and serve the Mariner API over plain HTTP.
-///
-/// Uses `into_make_service_with_connect_info` so the forwarded-headers
-/// middleware can resolve the peer address.
-///
-/// This is a convenience wrapper around `axum::serve`. Callers are
-/// responsible for initialising the database pool and constructing
-/// [`AppState`].  For TLS, construct the router via [`create_router`]
-/// and bind with `axum_server::bind_rustls` directly.
-pub async fn serve(state: AppState, addr: SocketAddr) -> Result<(), anyhow::Error> {
-    let router = create_router(state, Vec::new());
-    let listener = tokio::net::TcpListener::bind(addr).await?;
-    axum::serve(
-        listener,
-        router.into_make_service_with_connect_info::<SocketAddr>(),
-    )
-    .await?;
-    Ok(())
 }
 
 #[cfg(test)]
@@ -1292,6 +1275,7 @@ mod tests {
             "/api/v1/users/{id}/libraries",
             "/api/v1/items/{id}/stream",
             "/api/v1/items/{id}/hls",
+            "/api/v1/hls/{session_id}",
             "/api/v1/hls/{session_id}/{path}",
             "/api/v1/items/{id}/download",
             "/api/v1/downloads/{id}/file",

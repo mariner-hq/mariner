@@ -302,8 +302,29 @@ GET /api/v1/items/a1b2c3d4-0000-7000-8000-000000000010/hls
 Cookie: mariner_session=<token>
 ```
 
-→ Returns a JSON body with `session_id` and `master_playlist_url`.
-The client then requests segments from the returned URL.
+The optional `start_seconds` query parameter starts the lazy transcode at
+that position (resume / mid-movie seek) instead of from the beginning:
+
+```http
+GET /api/v1/items/a1b2c3d4-0000-7000-8000-000000000010/hls?start_seconds=4440
+```
+
+→ Returns a JSON body with `session_id`, `master_playlist_url`, the active
+`active_tiers`, the probed `duration_seconds` (the item's real total — the
+playlist itself grows as the lazy transcode progresses), and `start_seconds`
+(the session's transcode start). The client then requests segments from the
+returned URL. Note the playlist has no `#EXT-X-ENDLIST` until the transcode
+finishes, so players should anchor to the window start (e.g. hls.js
+`startPosition: 0`) rather than syncing to a live edge.
+
+**Concurrency & client identity.** Each client should send a stable
+`client_session_id` (e.g. a UUID persisted per browser tab/device): starting
+a session cancels only that client's previous session — quick back/forward
+navigation re-opening the same tab replaces its stream instantly, while
+other tabs/devices keep their sessions. The number of concurrent transcodes
+is capped by the server's `[hls] max_concurrent_sessions` setting (default
+1); when the cap is reached, new sessions fail with 503 `service_unavailable`
+until a slot frees, and the official client retries with backoff.
 
 **⚠️ HLS segments require authentication.** The segment-serving endpoint
 (`/api/v1/hls/{session_id}/*path`) validates the session on every request.

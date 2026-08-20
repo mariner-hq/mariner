@@ -106,13 +106,13 @@ mod tests {
     use mariner_core::models::download::{self, NewDownload};
     use mariner_core::models::favorite;
     use mariner_core::models::library::LibraryType;
-    use mariner_core::models::media_item::{self, NewMediaItem};
     use mariner_core::models::media_metadata::NewMediaMetadata;
     use mariner_core::models::share_token::{self, NewShareToken, ShareScope};
     use mariner_core::services::ItemService;
     use mariner_core::test_support::{
-        now_secs, seed_collection, seed_library, seed_media_item, seed_media_metadata,
-        seed_metadata_override, seed_playback_state, test_db,
+        now_secs, seed_collection, seed_library, seed_media_item, seed_media_item_with,
+        seed_media_metadata, seed_metadata_override, seed_playback_state, test_db,
+        SeedMediaItemOptions,
     };
     use tower::util::ServiceExt;
 
@@ -335,24 +335,16 @@ mod tests {
                 .await;
 
         let t = now_secs();
-        let item = media_item::insert(
+        let item = seed_media_item_with(
             &_db.handle,
-            &NewMediaItem::builder()
-                .library_id(lib.id.clone())
-                .path("/movies/inception.mkv".to_owned())
-                .size(2_000_000_000)
-                .mtime(t)
-                .season_id(None)
-                .episode_number(None)
-                .album_id(None)
-                .track_number(None)
-                .created_at(t)
-                .updated_at(t)
-                .build()
-                .expect("valid NewMediaItem"),
+            &lib.id,
+            "/movies/inception.mkv",
+            SeedMediaItemOptions {
+                size: 2_000_000_000,
+                ..Default::default()
+            },
         )
-        .await
-        .expect("seed item");
+        .await;
 
         mariner_core::test_support::insert_media_metadata(
             &_db.handle,
@@ -471,25 +463,16 @@ mod tests {
             mariner_core::test_support::seed_library(&_db.handle, "Movies", LibraryType::Movie, "")
                 .await;
 
-        let t = now_secs();
-        let item = media_item::insert(
+        let item = seed_media_item_with(
             &_db.handle,
-            &NewMediaItem::builder()
-                .library_id(lib.id.clone())
-                .path("/movies/unknown.mkv".to_owned())
-                .size(500_000_000)
-                .mtime(t)
-                .season_id(None)
-                .episode_number(None)
-                .album_id(None)
-                .track_number(None)
-                .created_at(t)
-                .updated_at(t)
-                .build()
-                .expect("valid NewMediaItem"),
+            &lib.id,
+            "/movies/unknown.mkv",
+            SeedMediaItemOptions {
+                size: 500_000_000,
+                ..Default::default()
+            },
         )
-        .await
-        .expect("seed item");
+        .await;
         let app = router().with_state(state);
 
         let res = app

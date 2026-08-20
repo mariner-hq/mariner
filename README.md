@@ -207,6 +207,19 @@ one-click "end all other sessions"). Features that aren't built yet
 available in this build" panel instead of fake data. Deep-dive:
 → **[docs/features/admin-panel.md](docs/features/admin-panel.md)**
 
+## Web app
+
+The browser UI is a real, server-backed experience: browse libraries,
+search, item/show/season pages, collections and favorites, activity feed,
+and a full-screen video player — it plays your files directly when the
+browser can handle them and adaptively streams (HLS with auto quality
+selection) otherwise, with subtitle track switching, a manual subtitle
+sync offset, seek-bar previews drawn from trickplay thumbnails,
+resume-from-where-you-left-off, and a "next up" card that rolls straight
+into the next episode. Surfaces that aren't wired yet (cast to devices,
+chapters, skip intro, party mode) stay hidden rather than showing fake
+controls.
+
 ## Benchmarking
 
 Mariner includes a dedicated benchmark harness (`mariner-bench`) that

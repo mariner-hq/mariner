@@ -440,7 +440,6 @@ mod tests {
     use axum::body::Body;
     use axum::http::Request;
     use mariner_core::models::library::LibraryType;
-    use mariner_core::models::media_item::{self, NewMediaItem};
     use mariner_core::models::share_token::{self, NewShareToken};
     use serde_json::json;
     use tower::util::ServiceExt;
@@ -484,19 +483,20 @@ mod tests {
             lib: LibraryId,
             t: i64,
         ) -> ItemId {
-            let item = NewMediaItem::builder()
-                .library_id(lib)
-                .path(path.to_owned())
-                .size(1024)
-                .mtime(t)
-                .created_at(t)
-                .updated_at(t)
-                .build()
-                .expect("valid NewMediaItem");
-            media_item::insert(handle, &item)
-                .await
-                .expect("insert item")
-                .id
+            mariner_core::test_support::seed_media_item_with(
+                handle,
+                &lib,
+                path,
+                mariner_core::test_support::SeedMediaItemOptions {
+                    size: 1024,
+                    mtime: t,
+                    created_at: t,
+                    updated_at: t,
+                    ..Default::default()
+                },
+            )
+            .await
+            .id
         }
 
         let item_a = insert_item(&db.handle, "/media/a.mp4", lib_a.id.clone(), t).await;

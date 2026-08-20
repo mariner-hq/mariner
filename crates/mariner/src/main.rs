@@ -11,7 +11,7 @@ use mariner_core::event_subscribers::{
 };
 use mariner_core::events::EventBus;
 use mariner_core::services::{
-    ActivityFeedService, DownloadService, EnrichmentService, OidcService, ServiceError,
+    ActivityFeedService, DownloadService, EnrichmentService, HlsService, OidcService, ServiceError,
     TrickplayService, TrickplayWorkerPool, WebhookService,
 };
 use mariner_core::write_actor::{WriteActor, WriteActorHandle};
@@ -216,11 +216,19 @@ async fn main() {
         None => (None, None),
     };
 
+    // Detect NVENC once at startup (~1s) and cache the result for the
+    // server's lifetime: the HLS and transcode services prefer the hardware
+    // encoder when available, falling back to software per session (and per
+    // codec — a GPU without an NVENC mapping never breaks a path).
+    let nvenc_available = mariner_core::services::transcode::detect_nvenc().await;
+    tracing::info!(nvenc_available, "hardware video encoding");
+
     let mut state = AppState::new(
         pool.clone(),
         Some(config.auth.session_expiry_hours as i64 * 3600),
     )
-    .with_config_management(config_store.clone(), settings_service);
+    .with_config_management(config_store.clone(), settings_service)
+    .with_nvenc_if(nvenc_available);
     // Inject the WriteActor handle into all migrated services.
     state = state.with_write_actor_all(&write_actor_handle);
     // Attach the runtime config store to the hot-read services.
@@ -324,6 +332,10 @@ async fn main() {
         config_store.clone(),
     ));
 
+    // Wire the HLS service with the configured cache dir + TTL and NVENC
+    // when detected (the AppState default is ./data/hls, software-only).
+    state = state.with_hls(wire_hls_service(&config, nvenc_available));
+
     // Wire the shared webhook + activity-feed services into app state so the
     // route handlers and the subscribers operate on the same instances.
     state.webhook_service = webhook_service;
@@ -350,6 +362,29 @@ async fn main() {
                 Ok(0) => {}
                 Ok(n) => tracing::info!("cleaned up {n} expired download(s)"),
                 Err(e) => tracing::warn!("download cleanup error: {e}"),
+            }
+        }
+    });
+
+    // HLS session dirs accumulate until their TTL expires — without this loop
+    // the cache grows without bound (~8 GB per 2h transcode) and the session
+    // registry fills with dead entries. `hls.segment_ttl_seconds` is not hot
+    // (the service is built at startup), so the interval follows the service's
+    // fixed TTL: half the TTL, clamped to a sane cadence.
+    let hls_service_for_loop = state.hls_service.clone();
+    tokio::spawn(async move {
+        loop {
+            let ttl_secs = hls_service_for_loop.segment_ttl().as_secs();
+            let interval_secs = if ttl_secs == 0 {
+                3600
+            } else {
+                ttl_secs.max(60) / 2
+            };
+            tokio::time::sleep(std::time::Duration::from_secs(interval_secs)).await;
+            match hls_service_for_loop.cleanup_expired().await {
+                Ok(0) => {}
+                Ok(n) => tracing::info!("cleaned up {n} expired HLS session(s)"),
+                Err(e) => tracing::warn!("HLS cleanup error: {e}"),
             }
         }
     });
@@ -505,7 +540,7 @@ async fn main() {
         }
     }
 
-    let router = create_router(state, vec![]);
+    let router = create_router(state, config.server.trusted_proxies.clone());
 
     // Direct TLS is not implemented yet — the config fields exist and are
     // documented, so fail loud (ADR-015) instead of silently serving
@@ -535,7 +570,15 @@ async fn main() {
             std::process::exit(1);
         }
     };
-    if let Err(e) = axum::serve(listener, router).await {
+    if let Err(e) = axum::serve(
+        listener,
+        // ConnectInfo: the auth rate limiter keys on the client IP; without
+        // this the ForwardedHeadersLayer never sees a peer address and every
+        // client falls back to the shared `unknown` bucket.
+        router.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .await
+    {
         tracing::error!("server error: {e}");
         std::process::exit(1);
     }
@@ -857,4 +900,40 @@ fn wire_download_service(
 
     DownloadService::new(pool, cache_dir, config.downloads.ttl_seconds)
         .with_config_store(config_store)
+}
+
+/// HLS service with the configured cache dir + TTL, upgraded to NVENC when
+/// the startup detection found it. Mirrors `wire_download_service` — the
+/// AppState default (`./data/hls`, software-only) is replaced in main.rs.
+fn wire_hls_service(config: &Config, nvenc_available: bool) -> HlsService {
+    if let Err(e) = std::fs::create_dir_all(&config.hls.cache_dir) {
+        tracing::warn!(
+            "cannot create HLS cache dir {}: {e}",
+            config.hls.cache_dir.display()
+        );
+    }
+
+    let cache_dir = std::fs::canonicalize(&config.hls.cache_dir)
+        .unwrap_or_else(|_| config.hls.cache_dir.clone());
+
+    tracing::info!(
+        cache_dir = %cache_dir.display(),
+        ttl_s = config.hls.segment_ttl_seconds,
+        max_concurrent_sessions = config.hls.max_concurrent_sessions,
+        max_sessions_per_user = config.hls.max_sessions_per_user,
+        nvenc_available,
+        "HLS configured"
+    );
+
+    let service = HlsService::new(
+        cache_dir,
+        config.hls.segment_ttl_seconds,
+        config.hls.max_concurrent_sessions,
+        config.hls.max_sessions_per_user,
+    );
+    if nvenc_available {
+        service.with_nvenc()
+    } else {
+        service
+    }
 }

@@ -1,0 +1,206 @@
+import { useMutation, useQuery } from "@tanstack/react-query";
+
+import { assertOk, isApiError } from "@/lib/api";
+import { client } from "@/lib/client";
+import { clientSessionId } from "@/features/player/lib/client-session";
+import { itemKeys, playerKeys, showKeys } from "@/lib/query-keys";
+import { useTechnicalInfo } from "@/hooks/use-items";
+
+/* ------------------------------------------------------------------ */
+/*  Player data-fetching hooks                                         */
+/* ------------------------------------------------------------------ */
+
+/** The player's per-item data fetches — session minting, subtitle tracks,
+ *  trickplay manifests, up-next and playback state. Split out of the provider
+ *  (ADR-033: one concern per module) so the provider owns the playback
+ *  lifecycle, not the fetching. */
+
+/** Every player query is session-scoped: the player owns its session state,
+ *  so tab refocus must not refetch (a refetch is pure waste at best, and for
+ *  the HLS session it re-minted and seeked playback back — the bug this
+ *  rule exists for). Spread into every query below. */
+const SESSION_SCOPED = { refetchOnWindowFocus: false } as const;
+
+export function useHlsSession(
+  itemId: string,
+  startSeconds: number | null,
+  mode: "direct" | "hls" | null,
+) {
+  return useQuery({
+    queryKey: playerKeys.hls(itemId, startSeconds),
+    queryFn: async () =>
+      assertOk(
+        await client.streaming.items.hls.get(itemId, {
+          start_seconds: startSeconds ?? 0,
+          client_session_id: clientSessionId(),
+        }),
+      ),
+    // Sessions expire server-side — reopening the player must re-mint one.
+    // Direct play mints nothing: only run the query in HLS mode once the
+    // playback mode has been decided.
+    enabled: itemId.length > 0 && startSeconds !== null && mode === "hls",
+    staleTime: 0,
+    // A session is a LIVE server resource: refocusing the tab must NOT
+    // re-mint it. The default refetchOnWindowFocus would fetch a new session
+    // on every return to the tab, re-attaching the video at the session start
+    // and seeking playback back to the resume/seek target.
+    ...SESSION_SCOPED,
+    // A 503 means the transcode slot is momentarily held by another session
+    // (e.g. another tab under the concurrency cap) — the server frees it
+    // when that session ends, so wait it out instead of surfacing the
+    // failure overlay. Other errors keep the single retry.
+    retry: (failureCount, error) =>
+      isApiError(error) && error.code === "service_unavailable" ? failureCount < 5 : failureCount < 1,
+    retryDelay: (attempt) => 1_000 + attempt * 1_500,
+  });
+}
+
+export function useSubtitleTracks(itemId: string) {
+  return useQuery({
+    queryKey: playerKeys.subtitles(itemId),
+    queryFn: async () => assertOk(await client.subtitles.items.subtitles.get(itemId)),
+    enabled: itemId.length > 0,
+    // Tracks don't change mid-session; a 5-minute stale window is plenty.
+    staleTime: 5 * 60_000,
+    ...SESSION_SCOPED,
+  });
+}
+
+export function useTrickplayManifest(itemId: string) {
+  return useQuery({
+    queryKey: playerKeys.trickplay(itemId),
+    queryFn: async () => assertOk(await client.items.trickplay.get(itemId)),
+    enabled: itemId.length > 0,
+    // A 404 kicks off on-demand generation server-side — retry once, then give
+    // up quietly (the seek preview simply hides; it's never an error state).
+    staleTime: 5 * 60_000,
+    retry: 1,
+    ...SESSION_SCOPED,
+  });
+}
+
+export function useNextUp(itemId: string) {
+  return useQuery({
+    queryKey: playerKeys.nextUp(itemId),
+    queryFn: async () => {
+      try {
+        return assertOk(await client.playback.items.next_up.get(itemId));
+      } catch {
+        // 204 (no next episode) or 404 — the card simply doesn't render.
+        return null;
+      }
+    },
+    enabled: itemId.length > 0,
+    staleTime: 60_000,
+    ...SESSION_SCOPED,
+  });
+}
+
+export function usePlaybackState(itemId: string) {
+  return useQuery({
+    queryKey: playerKeys.playbackState(itemId),
+    queryFn: async () => {
+      try {
+        return assertOk(await client.playback.items.playback_state.get(itemId));
+      } catch {
+        // No saved row yet — nothing to resume from.
+        return null;
+      }
+    },
+    enabled: itemId.length > 0,
+    staleTime: 0,
+    // The player writes its own position while open — a focus refetch would
+    // race the local saves and is pure waste. The resume decision reads this
+    // once, before playback starts.
+    ...SESSION_SCOPED,
+  });
+}
+
+/**
+ * Every piece of server data the player needs, assembled in one place: the
+ * item + its probe, the HLS session, subtitle tracks, trickplay, up-next
+ * (+ its probe for the runtime), the saved playback position, the season
+ * metadata, and the position-save mutation. Split out of the provider
+ * (ADR-033) so the provider owns the playback lifecycle, not the fetching.
+ */
+export function usePlayerData(
+  activeItemId: string,
+  startSeconds: number | null,
+  mode: "direct" | "hls" | null,
+) {
+  const { data: item, isLoading: itemLoading } = useQuery({
+    queryKey: itemKeys.detail(activeItemId),
+    queryFn: async () => assertOk(await client.items.getById.get(activeItemId)),
+    enabled: activeItemId.length > 0,
+    ...SESSION_SCOPED,
+  });
+  const {
+    data: technicalInfo,
+    isError: technicalInfoError,
+  } = useTechnicalInfo(activeItemId);
+  const {
+    data: hlsSession,
+    isLoading: hlsLoading,
+    isError: hlsError,
+    refetch: refetchHls,
+  } = useHlsSession(activeItemId, startSeconds, mode);
+  const { data: subtitleTracks } = useSubtitleTracks(activeItemId);
+  const { data: trickplay } = useTrickplayManifest(activeItemId);
+  const { data: nextUp } = useNextUp(activeItemId);
+  // The up-next card's runtime comes from the probe, not the metadata value
+  // (the app-wide rule) — fetched here (ADR-034: chrome receives data via
+  // the context, it doesn't fetch it itself).
+  const { data: nextUpTechnical } = useTechnicalInfo(nextUp?.id ?? "");
+  const nextUpDurationMinutes =
+    nextUpTechnical?.summary?.duration_seconds != null
+      ? Math.round(nextUpTechnical.summary.duration_seconds / 60)
+      : undefined;
+  const { data: playbackState, isLoading: playbackStateLoading } = usePlaybackState(activeItemId);
+
+  // Season number for the current item's episode label (TV only). The item
+  // response carries season_id, never the number — one cached fetch.
+  const seasonId = item?.season_id ?? "";
+  const { data: season } = useQuery({
+    queryKey: showKeys.seasonDetail(seasonId),
+    queryFn: async () => assertOk(await client.shows.seasons.getById.get(seasonId)),
+    enabled: seasonId.length > 0,
+    ...SESSION_SCOPED,
+  });
+
+  const nextUpSeasonId = nextUp?.season_id ?? "";
+  const { data: nextUpSeason } = useQuery({
+    queryKey: showKeys.seasonDetail(nextUpSeasonId),
+    queryFn: async () => assertOk(await client.shows.seasons.getById.get(nextUpSeasonId)),
+    enabled: nextUpSeasonId.length > 0,
+    ...SESSION_SCOPED,
+  });
+
+  const savePosition = useMutation({
+    mutationFn: async ({ positionSeconds, durationSeconds }: { positionSeconds: number; durationSeconds: number }) => {
+      await client.playback.items.playback_state.put(activeItemId, {
+        position_seconds: positionSeconds,
+        duration_seconds: durationSeconds,
+      });
+    },
+  });
+
+  return {
+    item,
+    itemLoading,
+    technicalInfo,
+    technicalInfoError,
+    hlsSession,
+    hlsLoading,
+    hlsError,
+    refetchHls,
+    subtitleTracks,
+    trickplay,
+    nextUp,
+    nextUpDurationMinutes,
+    playbackState,
+    playbackStateLoading,
+    season,
+    nextUpSeason,
+    savePosition,
+  };
+}

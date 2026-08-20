@@ -71,6 +71,7 @@ pub async fn update_playback_state(
             ItemId::parse_str(&id)?,
             body.position_seconds,
             body.duration_seconds,
+            auth.is_admin(),
             restriction(&auth).as_ref(),
         )
         .await?
@@ -104,6 +105,7 @@ pub async fn get_playback_state(
         .get_state(
             auth.id(),
             ItemId::parse_str(&id)?,
+            auth.is_admin(),
             restriction(&auth).as_ref(),
         )
         .await?
@@ -134,7 +136,7 @@ pub async fn get_continue_watching(
 ) -> Result<Json<Vec<ItemResponse>>, ApiError> {
     let restriction = restriction(&auth);
     let states = playback
-        .continue_watching(auth.id(), restriction.as_ref())
+        .continue_watching(auth.id(), auth.is_admin(), restriction.as_ref())
         .await?;
     // Join states to items by id, never by position: `get_items_in_order`
     // skips ids that no longer resolve, so a positional zip would silently
@@ -182,7 +184,12 @@ pub async fn get_next_up(
 ) -> Result<impl axum::response::IntoResponse, ApiError> {
     let restriction = restriction(&auth);
     match playback
-        .next_up(ItemId::parse_str(&id)?, restriction.as_ref())
+        .next_up(
+            auth.id(),
+            ItemId::parse_str(&id)?,
+            auth.is_admin(),
+            restriction.as_ref(),
+        )
         .await?
     {
         Some(next) => {
@@ -218,7 +225,6 @@ mod tests {
     use axum::http::{Request, StatusCode};
     use mariner_core::domain::ItemId;
     use mariner_core::models::library::LibraryType;
-    use mariner_core::models::media_item::{self, NewMediaItem};
     use mariner_core::test_support::now_secs;
     use mariner_core::write_actor::WriteActorHandle;
     use std::collections::HashMap;
@@ -460,42 +466,32 @@ mod tests {
             mariner_core::test_support::seed_tv_show(&_db.handle, &lib.id, "Serial", None).await;
         let season = mariner_core::test_support::seed_tv_season(&_db.handle, &show.id, 1).await;
 
-        let ep1 = media_item::insert(
+        let ep1 = mariner_core::test_support::seed_media_item_with(
             &_db.handle,
-            &NewMediaItem::builder()
-                .library_id(lib.id.clone())
-                .path("/tv/serial/s01e01.mkv".to_owned())
-                .size(1_000)
-                .mtime(t)
-                .season_id(Some(season.id.clone()))
-                .episode_number(Some(1))
-                .album_id(None)
-                .track_number(None)
-                .created_at(t)
-                .updated_at(t)
-                .build()
-                .expect("valid episode"),
+            &lib.id,
+            "/tv/serial/s01e01.mkv",
+            mariner_core::test_support::SeedMediaItemOptions {
+                size: 1_000,
+                mtime: t,
+                season_id: Some(season.id.clone()),
+                episode_number: Some(1),
+                ..Default::default()
+            },
         )
-        .await
-        .expect("seed ep1");
-        let ep2 = media_item::insert(
+        .await;
+        let ep2 = mariner_core::test_support::seed_media_item_with(
             &_db.handle,
-            &NewMediaItem::builder()
-                .library_id(lib.id)
-                .path("/tv/serial/s01e02.mkv".to_owned())
-                .size(1_000)
-                .mtime(t)
-                .season_id(Some(season.id))
-                .episode_number(Some(2))
-                .album_id(None)
-                .track_number(None)
-                .created_at(t)
-                .updated_at(t)
-                .build()
-                .expect("valid episode"),
+            &lib.id,
+            "/tv/serial/s01e02.mkv",
+            mariner_core::test_support::SeedMediaItemOptions {
+                size: 1_000,
+                mtime: t,
+                season_id: Some(season.id),
+                episode_number: Some(2),
+                ..Default::default()
+            },
         )
-        .await
-        .expect("seed ep2");
+        .await;
         let app = router().with_state(state);
 
         // Next up after ep1 is ep2.

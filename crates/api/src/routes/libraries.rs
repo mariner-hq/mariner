@@ -606,7 +606,6 @@ mod tests {
     use axum::http::{Request, StatusCode};
     use mariner_core::domain::ItemId;
     use mariner_core::models::library::{Library, LibraryType};
-    use mariner_core::models::media_item::{self, NewMediaItem};
     use mariner_core::models::media_metadata::NewMediaMetadata;
     use mariner_core::test_support::{now_secs, test_db};
     use mariner_core::write_actor::WriteActorHandle;
@@ -623,24 +622,17 @@ mod tests {
         size: i64,
     ) -> mariner_core::models::MediaItem {
         let t = now_secs();
-        media_item::insert(
+        mariner_core::test_support::seed_media_item_with(
             handle,
-            &NewMediaItem::builder()
-                .library_id(library_id)
-                .path(path.to_owned())
-                .size(size)
-                .mtime(t)
-                .season_id(None)
-                .episode_number(None)
-                .album_id(None)
-                .track_number(None)
-                .created_at(t)
-                .updated_at(t)
-                .build()
-                .expect("valid NewMediaItem"),
+            &library_id,
+            path,
+            mariner_core::test_support::SeedMediaItemOptions {
+                size,
+                mtime: t,
+                ..Default::default()
+            },
         )
         .await
-        .expect("seed item")
     }
 
     async fn seed_metadata(
