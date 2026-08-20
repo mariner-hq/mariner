@@ -237,7 +237,6 @@ mod tests {
     use mariner_core::models::album::NewAlbum;
     use mariner_core::models::artist::NewArtist;
     use mariner_core::models::library::LibraryType;
-    use mariner_core::models::media_item::{self, NewMediaItem};
     use mariner_core::test_support::now_secs;
     use mariner_core::write_actor::WriteActorHandle;
     use sqlx::SqlitePool;
@@ -277,24 +276,18 @@ mod tests {
         .expect("seed album");
         let lib =
             mariner_core::test_support::seed_library(handle, "Music", LibraryType::Music, "").await;
-        let track = media_item::insert(
+        let track = mariner_core::test_support::seed_media_item_with(
             handle,
-            &NewMediaItem::builder()
-                .library_id(lib.id)
-                .path("/music/beethoven/symphony9/01-ode-to-joy.flac".to_owned())
-                .size(1_000)
-                .mtime(t)
-                .season_id(None)
-                .episode_number(None)
-                .album_id(Some(album.id.clone()))
-                .track_number(Some(1))
-                .created_at(t)
-                .updated_at(t)
-                .build()
-                .expect("valid NewMediaItem"),
+            &lib.id,
+            "/music/beethoven/symphony9/01-ode-to-joy.flac",
+            mariner_core::test_support::SeedMediaItemOptions {
+                size: 1_000,
+                album_id: Some(album.id.clone()),
+                track_number: Some(1),
+                ..Default::default()
+            },
         )
-        .await
-        .expect("seed track");
+        .await;
         (artist.id.to_string(), album.id.to_string(), track.id)
     }
 

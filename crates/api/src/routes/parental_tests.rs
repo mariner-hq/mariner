@@ -15,7 +15,7 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use mariner_core::domain::{ItemId, LibraryId};
 use mariner_core::models::library::{Library, LibraryType};
-use mariner_core::models::media_item::{self, NewMediaItem};
+use mariner_core::models::media_item;
 use mariner_core::models::media_metadata::NewMediaMetadata;
 use mariner_core::test_support::{now_secs, test_db};
 use mariner_core::write_actor::WriteActorHandle;
@@ -47,24 +47,16 @@ async fn seed_item(
     rating: Option<&str>,
 ) -> String {
     let t = now_secs();
-    let item = media_item::insert(
+    let item = mariner_core::test_support::seed_media_item_with(
         handle,
-        &NewMediaItem::builder()
-            .library_id(library_id)
-            .path(path.to_owned())
-            .size(1024)
-            .mtime(t)
-            .season_id(None)
-            .episode_number(None)
-            .album_id(None)
-            .track_number(None)
-            .created_at(t)
-            .updated_at(t)
-            .build()
-            .expect("valid NewMediaItem"),
+        &library_id,
+        path,
+        mariner_core::test_support::SeedMediaItemOptions {
+            size: 1024,
+            ..Default::default()
+        },
     )
-    .await
-    .expect("seed item");
+    .await;
 
     mariner_core::test_support::insert_media_metadata(
         handle,
@@ -836,13 +828,14 @@ async fn continue_watching_excludes_restricted_items() {
             ItemId::parse_str(&restricted_id).unwrap(),
             100.0,
             1000.0,
+            false,
             None,
         )
         .await
         .expect("seed restricted row");
     state
         .playback_service
-        .update_position(kid.id, allowed.clone(), 200.0, 1000.0, None)
+        .update_position(kid.id, allowed.clone(), 200.0, 1000.0, false, None)
         .await
         .expect("seed allowed row");
 
@@ -924,6 +917,7 @@ async fn next_up_suppresses_restricted_episode() {
         .update_user(kid.id.clone(), None, false, Some("PG-13"), Some("1234"))
         .await
         .expect("set restriction");
+    let kid_id = kid.id.clone();
     let kid_token = state
         .auth_service
         .create_session(kid.id)
@@ -938,46 +932,42 @@ async fn next_up_suppresses_restricted_episode() {
         "",
     )
     .await;
+    // MAR-033: the kid needs an explicit grant before any content surface
+    // serves the library (the test exercises the parental suppression, not
+    // the grant gate).
+    state
+        .user_service
+        .grant_library(kid_id, lib.id.clone())
+        .await
+        .expect("grant library");
     let show = mariner_core::test_support::seed_tv_show(&db.handle, &lib.id, "Show", None).await;
     let season = mariner_core::test_support::seed_tv_season(&db.handle, &show.id, 1).await;
 
     // s01e01 (PG — allowed) then s01e02 (R — restricted next-up).
-    let e1 = media_item::insert(
+    let e1 = mariner_core::test_support::seed_media_item_with(
         &db.handle,
-        &NewMediaItem::builder()
-            .library_id(lib.id.clone())
-            .path("/tv/show/s01e01.mkv".to_owned())
-            .size(1024)
-            .mtime(t)
-            .season_id(Some(season.id.clone()))
-            .episode_number(Some(1))
-            .album_id(None)
-            .track_number(None)
-            .created_at(t)
-            .updated_at(t)
-            .build()
-            .expect("valid NewMediaItem"),
+        &lib.id,
+        "/tv/show/s01e01.mkv",
+        mariner_core::test_support::SeedMediaItemOptions {
+            size: 1024,
+            season_id: Some(season.id.clone()),
+            episode_number: Some(1),
+            ..Default::default()
+        },
     )
-    .await
-    .expect("seed e1");
-    let e2 = media_item::insert(
+    .await;
+    let e2 = mariner_core::test_support::seed_media_item_with(
         &db.handle,
-        &NewMediaItem::builder()
-            .library_id(lib.id.clone())
-            .path("/tv/show/s01e02.mkv".to_owned())
-            .size(1024)
-            .mtime(t)
-            .season_id(Some(season.id.clone()))
-            .episode_number(Some(2))
-            .album_id(None)
-            .track_number(None)
-            .created_at(t)
-            .updated_at(t)
-            .build()
-            .expect("valid NewMediaItem"),
+        &lib.id,
+        "/tv/show/s01e02.mkv",
+        mariner_core::test_support::SeedMediaItemOptions {
+            size: 1024,
+            season_id: Some(season.id.clone()),
+            episode_number: Some(2),
+            ..Default::default()
+        },
     )
-    .await
-    .expect("seed e2");
+    .await;
 
     for (item_id, title, rating) in [
         (e1.id.clone(), "S01E01", Some("PG")),

@@ -54,6 +54,7 @@ const SETTINGS: SettingsResponse = {
     { key: "trickplay.jpeg_quality", value: 3, source: "default", restart_required: false, kind: "u8", section: "playback" },
     { key: "trickplay.interval_seconds", value: 10, source: "default", restart_required: false, kind: "u32", section: "playback" },
     { key: "hls.segment_ttl_seconds", value: 3600, source: "default", restart_required: true, kind: "u64", section: "streaming" },
+    { key: "hls.max_concurrent_sessions", value: 1, source: "default", restart_required: true, kind: "u32", section: "streaming" },
     { key: "enrichment.metadata_language", value: "en-US", source: "default", restart_required: true, kind: "string", section: "enrichment" },
     { key: "enrichment.probe_enabled", value: true, source: "default", restart_required: true, kind: "bool", section: "enrichment" },
     { key: "enrichment.max_concurrent", value: 1, source: "default", restart_required: true, kind: "usize", section: "enrichment" },
@@ -128,6 +129,7 @@ describe("SettingsPage", () => {
     expect(screen.getAllByText(strings.settings.settings.restartRequired).length).toBeGreaterThan(0);
     // Streaming + enrichment cards render their new settings.
     expect(screen.getByLabelText(strings.settings.settings.hlsTtl)).toBeInTheDocument();
+    expect(screen.getByLabelText(strings.settings.settings.hlsMaxConcurrentSessions)).toBeInTheDocument();
     expect(screen.getByLabelText(strings.settings.settings.enrichmentMaxConcurrent)).toBeInTheDocument();
   });
 

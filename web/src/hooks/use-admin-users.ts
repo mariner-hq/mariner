@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { assertOk, type ApiErrorBody } from "@/lib/api";
 import { client } from "@/lib/client";
 import { adminUserKeys } from "@/lib/query-keys";
+import { useSessions } from "@/hooks/use-sessions";
 import type { components } from "@/types/api";
 
 type UserResponse = components["schemas"]["UserResponse"];
@@ -83,4 +84,19 @@ export function useDeleteUser() {
       void queryClient.invalidateQueries({ queryKey: adminUserKeys.all });
     },
   });
+}
+
+/** Most recent session start per user — the admin list's "Last active"
+ *  column. A user with no sessions (or only expired ones) shows a fallback
+ *  in the page. */
+export function useLastActiveByUser(): Map<string, number> {
+  const { data: sessions } = useSessions();
+  const lastActive = new Map<string, number>();
+  for (const session of sessions ?? []) {
+    const previous = lastActive.get(session.user_id);
+    if (previous === undefined || session.created_at > previous) {
+      lastActive.set(session.user_id, session.created_at);
+    }
+  }
+  return lastActive;
 }

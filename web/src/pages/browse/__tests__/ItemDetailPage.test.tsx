@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createClientMockShape, createClientMocks } from "@/test/mocks/client";
 
 const { clientRef } = vi.hoisted(() => ({
@@ -10,6 +11,12 @@ vi.mock("@/lib/client", () => {
   clientRef.current = shape;
   return { client: shape };
 });
+
+const { setPlaybackLaunchMock } = vi.hoisted(() => ({ setPlaybackLaunchMock: vi.fn() }));
+vi.mock("@/features/player/lib/playback-launch", () => ({
+  setPlaybackLaunch: setPlaybackLaunchMock,
+  takePlaybackLaunch: vi.fn(() => null),
+}));
 
 import {
   createMemoryHistory,
@@ -23,6 +30,7 @@ import { ItemDetailPage } from "../ItemDetailPage";
 import { renderWithProvider } from "@/test/render-page";
 import { apiOk } from "@/test/api";
 import { makeItem } from "@/test/factories";
+import { itemKeys } from "@/lib/query-keys";
 import { strings } from "@/lib/strings";
 
 const resolve = createClientMocks(clientRef.current!);
@@ -63,6 +71,10 @@ function renderItemDetailPage(id = "item-1") {
 }
 
 describe("ItemDetailPage", () => {
+  beforeEach(() => {
+    setPlaybackLaunchMock.mockReset();
+  });
+
   it("shows a loading skeleton while the item fetch is in flight", async () => {
     itemGetMock.mockReturnValue(new Promise(() => {}));
 
@@ -79,6 +91,38 @@ describe("ItemDetailPage", () => {
     renderItemDetailPage();
 
     expect(await screen.findByRole("button", { name: strings.collections.addToCollection })).toBeInTheDocument();
+  });
+
+  it("hands the saved position to the player when clicking Resume", async () => {
+    // Seed the continue-watching cache so the button reads as "Resume" and
+    // the launch hint has a position to carry.
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    queryClient.setQueryData(itemKeys.continueWatching, [
+      makeItem({ id: "item-1", position_seconds: 754, duration_seconds: 2_590 }),
+    ]);
+    itemGetMock.mockResolvedValue(apiOk(makeItem({ id: "item-1", title: "Example Title", season_id: null })));
+
+    const rootRoute = createRootRoute({ component: Outlet });
+    const authGuardRoute = createRoute({ getParentRoute: () => rootRoute, id: "auth-guard", component: Outlet });
+    const shellRoute = createRoute({ getParentRoute: () => authGuardRoute, id: "shell", component: Outlet });
+    const itemRoute = createRoute({ getParentRoute: () => shellRoute, path: "/item/$id", component: ItemDetailPage });
+    const router = createRouter({
+      routeTree: rootRoute.addChildren([authGuardRoute.addChildren([shellRoute.addChildren([itemRoute])])]),
+      history: createMemoryHistory({ initialEntries: ["/item/item-1"] }),
+      defaultNotFoundComponent: NotFoundStub,
+    });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
+    );
+
+    const resumeButton = await screen.findByRole("button", { name: strings.detail.resume });
+    fireEvent.click(resumeButton);
+
+    // The player receives the position up front — it must resume, not start
+    // over (the same guarantee the home continue-watching row has).
+    expect(setPlaybackLaunchMock).toHaveBeenCalledWith("item-1", 754, 2_590);
   });
 
   it("hides add-to-collection for episodes", async () => {

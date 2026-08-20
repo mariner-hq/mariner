@@ -141,7 +141,6 @@ mod tests {
     use axum::http::{Request, StatusCode};
     use mariner_core::domain::{ItemId, LibraryId, SeasonId};
     use mariner_core::models::library::{Library, LibraryType};
-    use mariner_core::models::media_item::NewMediaItem;
     use mariner_core::models::media_metadata::NewMediaMetadata;
     use mariner_core::models::person::{NewMediaItemCast, NewMediaItemCrew};
     use mariner_core::test_support::now_secs;
@@ -224,24 +223,18 @@ mod tests {
         path: &str,
     ) -> ItemId {
         let t = now_secs();
-        let ep = mariner_core::models::media_item::insert(
+        let ep = mariner_core::test_support::seed_media_item_with(
             handle,
-            &NewMediaItem::builder()
-                .library_id(library_id)
-                .path(path.to_owned())
-                .size(1_000)
-                .mtime(t)
-                .season_id(Some(season_id))
-                .episode_number(Some(1))
-                .album_id(None)
-                .track_number(None)
-                .created_at(t)
-                .updated_at(t)
-                .build()
-                .expect("valid episode"),
+            &library_id,
+            path,
+            mariner_core::test_support::SeedMediaItemOptions {
+                size: 1_000,
+                season_id: Some(season_id),
+                episode_number: Some(1),
+                ..Default::default()
+            },
         )
-        .await
-        .expect("seed episode");
+        .await;
         mariner_core::test_support::insert_media_metadata(
             handle,
             &NewMediaMetadata::builder()

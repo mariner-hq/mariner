@@ -393,4 +393,3 @@ storage.
 - MAR-044: Trickplay scrubbing thumbnails
 - MAR-046: Offline downloads / mobile sync
 - MAR-048: Webhooks / activity feed (SSE bridge + webhook dispatch + activity feed)
-- MAR-074: Web UI pipeline + scaffold (pipeline-first scope; feature pages deferred — see task section)

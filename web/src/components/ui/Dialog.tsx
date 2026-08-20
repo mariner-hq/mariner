@@ -39,7 +39,7 @@ export function Dialog({ open, onOpenChange, title, description, children, class
       role="dialog"
       aria-modal="true"
       aria-labelledby={title ? titleId : undefined}
-      className="fixed inset-0 z-50 flex items-center justify-center p-4"
+      className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center p-4"
     >
       {/* Scrim: click-to-close but never a tab stop — otherwise Shift+Tab from
           the panel would escape the trap onto the backdrop. */}

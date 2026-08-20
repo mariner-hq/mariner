@@ -270,6 +270,26 @@ export function useProgressMap(): Record<string, number> {
   }, [continueWatching]);
 }
 
+/** The continue-watching row for one item — its raw resume position and
+ *  duration, from the continue-watching cache. The item page's Resume button
+ *  hands this to the player as a launch hint, so opening the player from the
+ *  detail page resumes reliably (the same guarantee the home row has). */
+export function useResumeRow(itemId: string) {
+  const continueWatching = useQueryCacheData<components["schemas"]["ItemResponse"][]>(
+    itemKeys.continueWatching,
+  );
+  return useMemo(() => {
+    const row = continueWatching?.find((item) => item.id === itemId);
+    if (!row) return null;
+    const pos = row.position_seconds;
+    if (typeof pos !== "number" || pos <= 0) return null;
+    return {
+      positionSeconds: pos,
+      durationSeconds: typeof row.duration_seconds === "number" ? row.duration_seconds : 0,
+    };
+  }, [continueWatching, itemId]);
+}
+
 /** Shows for a TV library — paginated, server-sorted.
  *  Uses `GET /libraries/{id}/shows?sort=&limit=&offset=`. */
 export function useShowsForLibrary(libraryId: string, sort: SortMode = "recent") {

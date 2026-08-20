@@ -1299,12 +1299,20 @@ The design system is the source of truth for visual tokens.
 Sanctioned carve-out — dynamic values no static utility can express:
 
 -   Named rules/`@utility`s in `web/src/index.css` (`transition-fade-hide`,
-    `transition-height`, `transition-width`, `.w-fill`/`.l-fill` driven by a
-    `--fill` custom property, `.volume-slider`). Components set only CSS
-    custom properties via `cssVars` (`lib/utils.ts`) — never inline layout
-    properties and never arbitrary-value utilities.
+    `transition-height`, `transition-width`, `transition-right`,
+    `.w-fill`/`.l-fill`/`.l-fill-left`/`.w-fill-width` driven by `--fill`
+    custom properties, `.trickplay-preview` driven by `--preview-*`/`--sprite-*`
+    custom properties, `subtitle-anchor-high/low`, `z-overlay`, `max-w-subtitle`,
+    `w-mini-player`, `max-w-mini-player`, `volume-slider`). Components set
+    only CSS custom properties via `cssVars` (`lib/utils.ts`) — never inline
+    layout properties and never arbitrary-value utilities.
 -   Every such addition MUST also update `designs/design-system.md` in the
     same change — a code-only carve-out is a silent workaround.
+
+> Amended 2026-08-20: `.volume-slider` was dropped from this list when the
+> volume control went horizontal; restored the same day for the vertical
+> layout (`writing-mode: vertical-lr` + `direction: rtl`, min at the bottom,
+> dragging up is louder).
 
 Styling rules should protect consistency without preventing legitimate
 one-off design work.
@@ -1585,3 +1593,31 @@ When two approaches provide comparable correctness and maintainability,
 choose the simpler one.
 
 The ADRs are guardrails, not a substitute for engineering judgment.
+
+------------------------------------------------------------------------
+
+## ADR-065: Large features live in feature folders
+
+A feature that grows beyond a handful of files (components + hooks +
+domain logic) lives under `web/src/features/<name>/` instead of
+scattering across the global `src/hooks/` and `src/lib/` directories.
+
+### Rules
+
+-   The folder mirrors the feature's shape:
+    `features/player/components/`, `features/player/hooks/`,
+    `features/player/lib/`, `features/player/__tests__/`.
+-   Entry points — the provider and the route page — sit at the folder
+    root.
+-   The global `src/hooks/` and `src/lib/` hold only code shared by more
+    than one feature, or genuinely reusable utilities.
+-   File-naming rules from ADR-031 apply unchanged inside the folder.
+
+### Rationale
+
+The player grew to ~35 implementation files held together by
+`use-player-*` / `player-*` prefixes — a naming convention standing in
+for a missing module boundary (ADR-059: a feature is not shared
+infrastructure). A feature folder colocates the implementation, makes
+the feature's footprint visible at a glance, and keeps the global
+directories unambiguous (React colocation guidance).

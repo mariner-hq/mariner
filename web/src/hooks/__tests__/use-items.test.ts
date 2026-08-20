@@ -14,6 +14,7 @@ import {
   useProgressMap,
   useRelatedItems,
   useRelatedShows,
+  useResumeRow,
   useSearchResults,
   useSeason,
   useSeasonItems,
@@ -494,6 +495,33 @@ describe("useProgressMap (derived from continue-watching cache, M3)", () => {
     });
 
     expect(result.current).toEqual({ "item-1": 0.45 });
+  });
+});
+
+describe("useResumeRow (continue-watching launch hint source)", () => {
+  it("returns the row's raw position and duration for a resumable item", () => {
+    const { queryClient, wrapper } = sharedClient();
+    queryClient.setQueryData(itemKeys.continueWatching, [
+      makeItem({ id: "item-1", position_seconds: 754, duration_seconds: 2_590 }),
+    ]);
+
+    const { result } = renderHook(() => useResumeRow("item-1"), { wrapper });
+    expect(result.current).toEqual({ positionSeconds: 754, durationSeconds: 2_590 });
+  });
+
+  it("returns null when the item has no row or a non-positive position", () => {
+    const { queryClient, wrapper } = sharedClient();
+    queryClient.setQueryData(itemKeys.continueWatching, [
+      makeItem({ id: "item-1", position_seconds: 0, duration_seconds: 2_590 }),
+      makeItem({ id: "item-2", position_seconds: 754, duration_seconds: 2_590 }),
+    ]);
+
+    const { result: none } = renderHook(() => useResumeRow("item-unknown"), { wrapper });
+    expect(none.current).toBeNull();
+    const { result: zero } = renderHook(() => useResumeRow("item-1"), { wrapper });
+    expect(zero.current).toBeNull();
+    const { result: ok } = renderHook(() => useResumeRow("item-2"), { wrapper });
+    expect(ok.current).not.toBeNull();
   });
 });
 

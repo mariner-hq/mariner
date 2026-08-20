@@ -36,6 +36,10 @@ export default defineConfig({
           // react check must not swallow them.
           if (id.includes("@tanstack/react-router")) return "router";
           if (id.includes("@tanstack/react-query")) return "query";
+          // hls.js is only imported by the player's lazy chunk — its own
+          // chunk caches long-term (it changes rarely) and keeps the player
+          // bundle under the size warning.
+          if (id.includes("hls.js")) return "hls";
           if (id.includes("/react/") || id.includes("react-dom") || id.includes("react/jsx")) return "react";
           return undefined;
         },

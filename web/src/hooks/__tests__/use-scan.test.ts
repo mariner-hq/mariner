@@ -9,13 +9,10 @@ import {
   INITIAL_SCAN_STATE,
   aggregateScanProgress,
   isBackgroundProcessing,
-  loadScanProgress,
-  saveScanProgress,
   scanReducer,
-  useScanProgress,
-  useScansProgress,
-  useStartScan,
-} from "@/hooks/use-scan";
+} from "@/hooks/scan-state";
+import { loadScanProgress, saveScanProgress } from "@/hooks/scan-persistence";
+import { useScanProgress, useScansProgress, useStartScan } from "@/hooks/use-scan";
 import { libraryKeys } from "@/lib/query-keys";
 import { apiOk } from "@/test/api";
 

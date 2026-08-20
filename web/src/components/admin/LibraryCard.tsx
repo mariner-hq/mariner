@@ -6,10 +6,9 @@ import { DropdownMenu, DropdownMenuItem } from "@/components/ui/DropdownMenu";
 import { Progress } from "@/components/ui/Progress";
 import {
   useStartScan,
-  isBackgroundProcessing,
   useScanProgress,
-  type ScanProgressState,
 } from "@/hooks/use-scan";
+import { isBackgroundProcessing, type ScanProgressState } from "@/hooks/scan-state";
 import { isApiError } from "@/lib/api";
 import { LIBRARY_TYPE_LABELS, asLibraryType } from "@/lib/constants";
 import { formatRelativeTime } from "@/lib/format";

@@ -2,6 +2,7 @@ import { Outlet, useLocation, useNavigate } from "@tanstack/react-router";
 import { useEffect } from "react";
 import { LoadingState } from "@/components/ui/LoadingState";
 import { useCurrentUser } from "@/hooks/use-auth";
+import { PlayerProvider } from "@/features/player/PlayerProvider";
 import { strings } from "@/lib/strings";
 
 /**
@@ -37,5 +38,13 @@ export function AuthGuard() {
     return <LoadingState label={strings.common.loading} className="min-h-screen" />;
   }
 
-  return <Outlet />;
+  // The player engine lives one level above both the app shell and the
+  // player route, so its <video> element and HLS session survive navigation:
+  // the player page is chrome, and the mini-player floats over the app with
+  // the same session.
+  return (
+    <PlayerProvider>
+      <Outlet />
+    </PlayerProvider>
+  );
 }

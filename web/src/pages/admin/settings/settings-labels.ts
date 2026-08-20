@@ -22,6 +22,7 @@ export const SETTING_LABELS: Record<string, string> = {
   "trickplay.ffmpeg_threads": strings.settings.settings.trickplayFfmpegThreads,
   "trickplay.filter_threads": strings.settings.settings.trickplayFilterThreads,
   "hls.segment_ttl_seconds": strings.settings.settings.hlsTtl,
+  "hls.max_concurrent_sessions": strings.settings.settings.hlsMaxConcurrentSessions,
   "enrichment.metadata_language": strings.settings.settings.metadataLanguage,
   "enrichment.probe_enabled": strings.settings.settings.probeEnabled,
   "enrichment.max_concurrent": strings.settings.settings.enrichmentMaxConcurrent,
@@ -34,3 +35,38 @@ export const SETTING_LABELS: Record<string, string> = {
 export function settingLabel(key: string): string {
   return key in SETTING_LABELS ? SETTING_LABELS[key] : key;
 }
+
+/** Per-key hint copy — only registry keys with one appear here. */
+export const SETTING_HINTS: Record<string, string> = {
+  "oidc.auto_provision": strings.settings.settings.autoProvisionHint,
+  "auth.session_expiry_hours": strings.settings.settings.sessionExpiryHint,
+  "log_level": strings.settings.settings.logLevelHint,
+  "logging.format": strings.settings.settings.logFormatHint,
+  "activity_feed.retention_days": strings.settings.settings.activityHint,
+  "activity_feed.max_rows": strings.settings.settings.activityHint,
+  "downloads.ttl_seconds": strings.settings.settings.downloadTtlHint,
+  "trickplay.jpeg_quality": strings.settings.settings.trickplayQualityHint,
+  "trickplay.max_concurrent": strings.settings.settings.trickplayConcurrentHint,
+  "trickplay.interval_seconds": strings.settings.settings.trickplayGeometryHint,
+  "trickplay.thumb_width": strings.settings.settings.trickplayGeometryHint,
+  "trickplay.thumb_height": strings.settings.settings.trickplayGeometryHint,
+  "trickplay.tile_columns": strings.settings.settings.trickplayGeometryHint,
+  "trickplay.ffmpeg_threads": strings.settings.settings.trickplayThreadsHint,
+  "trickplay.filter_threads": strings.settings.settings.trickplayThreadsHint,
+  "hls.segment_ttl_seconds": strings.settings.settings.hlsTtlHint,
+  "hls.max_concurrent_sessions": strings.settings.settings.hlsMaxConcurrentSessionsHint,
+  "enrichment.metadata_language": strings.settings.settings.metadataLanguageHint,
+  "enrichment.probe_enabled": strings.settings.settings.probeHint,
+  "enrichment.max_concurrent": strings.settings.settings.enrichmentMaxConcurrentHint,
+  "enrichment.per_item_timeout_seconds": strings.settings.settings.enrichmentPerItemTimeoutHint,
+  "enrichment.probe_max_concurrent": strings.settings.settings.enrichmentProbeMaxConcurrentHint,
+  "enrichment.probe_timeout_seconds": strings.settings.settings.enrichmentProbeTimeoutHint,
+};
+
+/** Provenance label for the `source` field ("default" | "file" | "env" | "db"). */
+export const SOURCE_LABELS: Record<string, string> = {
+  default: strings.settings.settings.sourceDefault,
+  file: strings.settings.settings.sourceFile,
+  env: strings.settings.settings.sourceEnv,
+  db: strings.settings.settings.sourceDb,
+};

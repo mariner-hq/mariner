@@ -787,6 +787,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/hls/{session_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * End a live HLS session: stop its transcode, remove its session dir, and
+         *     release the single transcode slot. The player calls this when it is left
+         *     (unmount, refresh, tab close) so an abandoned transcode can't block the
+         *     next playback attempt; only the session's owner (or an admin) can end it.
+         */
+        delete: operations["end_hls_session"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/hls/{session_id}/{path}": {
         parameters: {
             query?: never;
@@ -2382,11 +2404,26 @@ export interface components {
             /** @description Always "ok" when the server is healthy. */
             status: string;
         };
-        /** @description Response body for a newly-created HLS session. */
+        /**
+         * @description Response body for a newly-created HLS session (the 200 body of
+         *     `GET /items/{id}/hls`).
+         */
         HlsSessionResponse: {
             active_tiers: string[];
+            /**
+             * Format: double
+             * @description Total item duration in seconds (probed) — the player uses this as the
+             *     real seek-bar/timer total instead of the growing transcode window.
+             */
+            duration_seconds: number;
             master_playlist_url: string;
             session_id: string;
+            /**
+             * Format: double
+             * @description Where in the source this session's transcode started (resume / far
+             *     seek); 0 = from the beginning.
+             */
+            start_seconds: number;
         };
         /** @description A media item with its effective metadata merged in. */
         ItemResponse: {
@@ -5299,6 +5336,52 @@ export interface operations {
             };
         };
     };
+    end_hls_session: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description HLS session ID */
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Session ended */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Session not found or not owned by the caller */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     serve_hls_file: {
         parameters: {
             query?: never;
@@ -5551,7 +5634,12 @@ export interface operations {
     };
     start_hls_session: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Where in the source the transcode begins, in seconds (resume/far-seek). Omitted or 0 = from the start. */
+                start_seconds?: number;
+                /** @description The client's per-tab/device identity: a new session from the same client replaces its previous session; other clients' sessions are left running. */
+                client_session_id?: string;
+            };
             header?: never;
             path: {
                 /** @description Media item ID */

@@ -63,7 +63,10 @@ pub use enrichment::{
 pub use error::ServiceError;
 pub use favorite::FavoriteService;
 pub use genre::{GenreService, GenreWithCount};
-pub use hls::{HlsService, HlsServiceError, HlsSessionInfo};
+pub use hls::{
+    HlsService, HlsServiceError, HlsSessionInfo, HlsSessionOptions, HlsSessionOwner,
+    PlaybackRequest, StartedHlsSession,
+};
 pub use item::{ItemDeleteResult, ItemService};
 pub use library::guess_library_type;
 pub use library::{DetectedFolder, LibraryService, LibraryWithCount, UpdateLibraryParams};
@@ -71,7 +74,7 @@ pub use music::MusicService;
 pub use oidc::{OidcCallbackResult, OidcService};
 pub use overrides::{OverrideDetail, OverrideService};
 pub use person::{PersonService, PersonWithCount};
-pub use playback::{PlaybackService, PositionUpdate};
+pub use playback::{PlaybackService, PlaybackSessionOptions, PositionUpdate};
 pub use probe::{
     ProbeBatchReport, ProbeFailure, ProbeInput, ProbeOutcome, ProbeService, ProbeTask,
     ProbeWorkerPool,
