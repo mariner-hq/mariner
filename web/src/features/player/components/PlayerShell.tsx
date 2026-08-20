@@ -40,6 +40,7 @@ export const PlayerShell = memo(function PlayerShell() {
     resumePosition,
     qualityLevels,
     activeQuality,
+    qualityControllable,
     state,
     derived,
     actions,
@@ -242,6 +243,7 @@ export const PlayerShell = memo(function PlayerShell() {
         qualities={qualityLevels}
         activeQuality={activeQuality}
         onQualityChange={setQuality}
+        qualityControllable={qualityControllable}
         mode={state.mode}
         audioTracks={[]}
         activeAudio={null}

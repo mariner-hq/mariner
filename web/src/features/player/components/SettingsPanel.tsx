@@ -20,6 +20,8 @@ export interface SettingsPanelProps {
   qualities: QualityOption[];
   activeQuality: string;
   onQualityChange: (id: string) => void;
+  /** False on direct and Safari-native HLS — the ladder renders disabled. */
+  qualityControllable: boolean;
   /** How this item is playing — decided under the hood; the quality tab
    *  reads it to describe the experience honestly without exposing the
    *  direct/HLS mechanics. */
@@ -46,6 +48,7 @@ export const SettingsPanel = memo(function SettingsPanel({
   qualities,
   activeQuality,
   onQualityChange,
+  qualityControllable,
   mode,
   audioTracks,
   activeAudio,
@@ -108,6 +111,7 @@ export const SettingsPanel = memo(function SettingsPanel({
             qualities={qualities}
             activeQuality={activeQuality}
             onQualityChange={onQualityChange}
+            controllable={qualityControllable}
           />
         )}
 

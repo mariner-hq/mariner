@@ -244,6 +244,8 @@ export const strings = {
     // Direct play streams the source file unchanged — the note is honest
     // without exposing the mechanics (the user never chooses direct vs HLS).
     directPlayNote: "Playing in original quality — no conversion needed.",
+    // Safari plays HLS natively — the browser (not the UI) picks the rendition.
+    qualityAutoManaged: "Quality is adjusted automatically by your browser.",
     subtitleSync: "Subtitle sync",
     subtitleSyncHint: (offset: string) => `Cues shifted ${offset} (use if subtitles drift)`,
     // The offset semantics: positive = subtitles appear EARLIER (the renderer
