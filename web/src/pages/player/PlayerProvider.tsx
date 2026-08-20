@@ -1,22 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useLocation, useNavigate } from "@tanstack/react-router";
+import { useQueryClient } from "@tanstack/react-query";
 import type HlsType from "hls.js";
-import { assertOk } from "@/lib/api";
 import { client } from "@/lib/client";
 import { canDirectPlay } from "@/lib/direct-play";
-import {
-  QUALITY_SWITCH_LOOKAHEAD_S,
-  QUALITY_SWITCH_POLL_MS,
-  QUALITY_SWITCH_WAIT_MS,
-  SEEK_EDGE_SLACK_S,
-  SESSION_KEEPALIVE_MS,
-} from "@/lib/player-constants";
-import { attemptPlay, BASE_LIVE, isResumable, type LiveState } from "@/lib/player-utils";
+import { SESSION_KEEPALIVE_MS } from "@/lib/player-constants";
+import { BASE_LIVE, isResumable, type LiveState } from "@/lib/player-utils";
 import { takePlaybackLaunch } from "@/lib/playback-launch";
 import { qualityOptionsFromTiers } from "@/lib/quality-options";
-import { itemKeys, showKeys } from "@/lib/query-keys";
 import { cn } from "@/lib/utils";
 import { useChromeState } from "@/hooks/use-chrome-state";
 import {
@@ -26,15 +17,12 @@ import {
   type PlayerContextValue,
   type QualityOption,
 } from "@/hooks/use-player";
-import {
-  useHlsSession,
-  useNextUp,
-  usePlaybackState,
-  useSubtitleTracks,
-  useTrickplayManifest,
-} from "@/hooks/use-player-data";
+import { usePlayerData } from "@/hooks/use-player-data";
+import { usePlayerQuality } from "@/hooks/use-player-quality";
+import { usePlayerSession } from "@/hooks/use-player-session";
 import { usePlayerShortcuts } from "@/hooks/use-player-shortcuts";
-import { useTechnicalInfo } from "@/hooks/use-items";
+import { usePlayerTransport } from "@/hooks/use-player-transport";
+import { usePlayerVolume } from "@/hooks/use-player-volume";
 import { usePlaybackAttach } from "@/hooks/use-playback-attach";
 import { usePositionPersistence } from "@/hooks/use-position-persistence";
 import { useSubtitleState } from "@/hooks/use-subtitle-state";
@@ -66,9 +54,6 @@ import { SubtitleLayer } from "@/pages/player/SubtitleLayer";
  * direct mode the window offset is always 0.
  */
 export function PlayerProvider({ children }: { children: ReactNode }) {
-  /* ---- Active item (set by the player page's `open`). ---- */
-  const location = useLocation();
-  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [activeItemId, setActiveItemId] = useState("");
   /** The session's start offset in content seconds; `null` = not decided yet
@@ -79,58 +64,25 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const [mode, setMode] = useState<"direct" | "hls" | null>(null);
 
   /* ---- Server data ---- */
-  const { data: item, isLoading: itemLoading } = useQuery({
-    queryKey: itemKeys.detail(activeItemId),
-    queryFn: async () => assertOk(await client.items.getById.get(activeItemId)),
-    enabled: activeItemId.length > 0,
-  });
   const {
-    data: technicalInfo,
-    isError: technicalInfoError,
-  } = useTechnicalInfo(activeItemId);
-  const {
-    data: hlsSession,
-    isLoading: hlsLoading,
-    isError: hlsError,
-    refetch: refetchHls,
-  } = useHlsSession(activeItemId, startSeconds, mode);
-  const { data: subtitleTracks } = useSubtitleTracks(activeItemId);
-  const { data: trickplay } = useTrickplayManifest(activeItemId);
-  const { data: nextUp } = useNextUp(activeItemId);
-  // The up-next card's runtime comes from the probe, not the metadata value
-  // (the app-wide rule) — fetched by the provider (ADR-034: chrome receives
-  // data via the context, it doesn't fetch it itself).
-  const { data: nextUpTechnical } = useTechnicalInfo(nextUp?.id ?? "");
-  const nextUpDurationMinutes =
-    nextUpTechnical?.summary?.duration_seconds != null
-      ? Math.round(nextUpTechnical.summary.duration_seconds / 60)
-      : undefined;
-  const { data: playbackState, isLoading: playbackStateLoading } = usePlaybackState(activeItemId);
-
-  // Season number for the current item's episode label (TV only). The item
-  // response carries season_id, never the number — one cached fetch.
-  const seasonId = item?.season_id ?? "";
-  const { data: season } = useQuery({
-    queryKey: showKeys.seasonDetail(seasonId),
-    queryFn: async () => assertOk(await client.shows.seasons.getById.get(seasonId)),
-    enabled: seasonId.length > 0,
-  });
-
-  const nextUpSeasonId = nextUp?.season_id ?? "";
-  const { data: nextUpSeason } = useQuery({
-    queryKey: showKeys.seasonDetail(nextUpSeasonId),
-    queryFn: async () => assertOk(await client.shows.seasons.getById.get(nextUpSeasonId)),
-    enabled: nextUpSeasonId.length > 0,
-  });
-
-  const savePosition = useMutation({
-    mutationFn: async ({ positionSeconds, durationSeconds }: { positionSeconds: number; durationSeconds: number }) => {
-      await client.playback.items.playback_state.put(activeItemId, {
-        position_seconds: positionSeconds,
-        duration_seconds: durationSeconds,
-      });
-    },
-  });
+    item,
+    itemLoading,
+    technicalInfo,
+    technicalInfoError,
+    hlsSession,
+    hlsLoading,
+    hlsError,
+    refetchHls,
+    subtitleTracks,
+    trickplay,
+    nextUp,
+    nextUpDurationMinutes,
+    playbackState,
+    playbackStateLoading,
+    season,
+    nextUpSeason,
+    savePosition,
+  } = usePlayerData(activeItemId, startSeconds, mode);
 
   /* ---- Refs ---- */
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -466,261 +418,47 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     return () => document.removeEventListener("fullscreenchange", onChange);
   }, []);
 
-  /* ---- Actions (wrapping the <video> + hls.js APIs). ---- */
-  const togglePlay = useCallback(() => {
-    const video = videoRef.current;
-    if (!video) return;
-    if (video.paused) {
-      void attemptPlay(video)?.catch(() => {});
-    } else {
-      try {
-        video.pause();
-      } catch {
-        // jsdom's media element has no pause() implementation.
-      }
-    }
-  }, []);
-
-  const seek = useCallback((contentSeconds: number) => {
-    const video = videoRef.current;
-    const { startSeconds: start, totalDuration: total, mediaWindowEnd } = liveRef.current;
-    const target = Math.max(0, Math.min(contentSeconds, total || contentSeconds));
-    const mediaTarget = target - start;
-
-    // Direct play seeks natively — the whole file is on the server.
-    if (modeRef.current === "direct") {
-      if (!video) return;
-      try {
-        video.currentTime = Math.max(0, mediaTarget);
-      } catch {
-        // Pre-metadata seek — nothing to do.
-      }
-      return;
-    }
-
-    // HLS: the segment isn't available yet when the target is before the
-    // session window (the transcode never emitted those segments) or far
-    // past the transcoded edge. Restart the session at the target so the
-    // server fast-forwards the transcode there — the cheap, correct way to
-    // seek anywhere in a lazily-transcoded stream.
-    const edge = start + mediaWindowEnd;
-    if (target < start || mediaTarget > edge + SEEK_EDGE_SLACK_S) {
-      autoPlayRef.current = playingRef.current;
-      endSessionRef.current();
-      setPosition(target);
-      setStartSeconds(target);
-      return;
-    }
-
-    if (!video) return;
-    try {
-      video.currentTime = Math.max(0, mediaTarget);
-    } catch {
-      // Setting currentTime before metadata loads is a no-op in some engines.
-    }
-  }, []);
-
-  const setVolume = useCallback((value: number) => {
-    volumeRef.current = value;
-    const video = videoRef.current;
-    if (video) {
-      video.volume = value / 100;
-      video.muted = false;
-    }
-    setVolumeState(value);
-    setMutedState(false);
-  }, []);
-
-  const toggleMute = useCallback(() => {
-    const video = videoRef.current;
-    if (video) video.muted = !video.muted;
-    setMutedState((prev) => !prev);
-  }, []);
-
-  const toggleFullscreen = useCallback(() => {
-    const element = stageRef.current;
-    if (!element) return;
-    if (document.fullscreenElement) {
-      void document.exitFullscreen().catch(() => {});
-    } else {
-      void element.requestFullscreen().catch(() => {});
-    }
-  }, []);
-
-  const seekBy = useCallback(
-    (delta: number) => {
-      const video = videoRef.current;
-      const { startSeconds: start, totalDuration: total } = liveRef.current;
-      const current = (video?.currentTime ?? 0) + start;
-      // With no probed total yet, don't clamp (the window grows); with one,
-      // keep the target inside the movie.
-      const target = total > 0 ? Math.max(0, Math.min(total, current + delta)) : Math.max(0, current + delta);
-      seek(target);
-    },
-    [seek],
-  );
-
-  const replay = useCallback(() => seekBy(-10), [seekBy]);
-  const forward = useCallback(() => seekBy(10), [seekBy]);
-
-  const changeVolume = useCallback((delta: number) => {
-    const next = Math.max(0, Math.min(100, volumeRef.current + delta));
-    volumeRef.current = next;
-    const video = videoRef.current;
-    if (video) {
-      video.volume = next / 100;
-      video.muted = false;
-    }
-    setVolumeState(next);
-    setMutedState(false);
-  }, []);
-
-  /* Resume dialog: the choice decides where playback starts. Nothing is
-     playing yet — nothing to park or rewind. Direct play parks the position
-     to apply once metadata loads. */
-  const resumeFromPosition = useCallback((fromSeconds: number) => {
-    setResumeOpen(false);
-    autoPlayRef.current = true;
-    endSessionRef.current();
-    pendingSeekRef.current = fromSeconds > 0 ? fromSeconds : null;
-    setStartSeconds(Math.max(0, fromSeconds));
-  }, []);
-
-  /** Sum of a variant playlist's segment durations — the transcoded window's
-   *  end in media-time seconds. The lazy transcode appends a segment only
-   *  once it's fully written, so this is also "how far the tier is ready".
-   *  Scans the string instead of splitting it — the poll runs every 500 ms
-   *  during a quality switch. */
-  const playlistWindowEndSeconds = useCallback((text: string): number => {
-    let total = 0;
-    let searchFrom = 0;
-    let start = text.indexOf("#EXTINF:", searchFrom);
-    while (start !== -1) {
-      searchFrom = start + "#EXTINF:".length;
-      const comma = text.indexOf(",", searchFrom);
-      const end = comma === -1 ? text.length : comma;
-      const seconds = Number(text.slice(searchFrom, end));
-      if (Number.isFinite(seconds)) total += seconds;
-      searchFrom = end;
-      start = text.indexOf("#EXTINF:", searchFrom);
-    }
-    return total;
-  }, []);
-
-  /** Wait until the target tier has a segment covering the current position,
-   *  then switch at the next fragment boundary. The current quality keeps
-   *  playing the whole time — no buffer flush, no stall on the transcode.
-   *  Gives up after the deadline and switches anyway, best effort (a brief
-   *  stall beats an ignored manual choice). */
-  const switchLevelWhenReady = useCallback(
-    async (levelIndex: number) => {
-      const hls = hlsRef.current;
-      const session = hlsSessionRef.current;
-      const tier = session?.tiers[levelIndex];
-      if (!hls || !session || !tier) {
-        if (hls) hls.nextLevel = levelIndex;
-        return;
-      }
-      const deadline = Date.now() + QUALITY_SWITCH_WAIT_MS;
-      for (;;) {
-        try {
-          // Tier playlist through the generated client (ADR-044); parseAs
-          // text — m3u8 is a text media format, not JSON.
-          const res = await client.streaming.hls.path.get(
-            session.sessionId,
-            `${tier}/playlist.m3u8`,
-            { cache: "no-store", parseAs: "text" },
-          );
-          if (typeof res.data === "string") {
-            const windowEnd = playlistWindowEndSeconds(res.data);
-            const position = videoRef.current?.currentTime ?? 0;
-            if (windowEnd > position + QUALITY_SWITCH_LOOKAHEAD_S) break;
-          }
-        } catch {
-          // Playlist not ready (or the session died) — poll again below.
-        }
-        if (Date.now() >= deadline) {
-          // Deadline reached with the tier still not covering the position —
-          // switch anyway, best effort, when this choice and session are
-          // still current.
-          if (manualLevelRef.current === String(levelIndex) && hlsRef.current === hls) {
-            hls.nextLevel = levelIndex;
-          }
-          return;
-        }
-        if (hlsRef.current !== hls) return;
-        await new Promise((resolve) => setTimeout(resolve, QUALITY_SWITCH_POLL_MS));
-      }
-      // Only commit when this choice is still the user's and the session
-      // didn't change while we waited.
-      if (manualLevelRef.current !== String(levelIndex) || hlsRef.current !== hls) return;
-      hls.nextLevel = levelIndex;
-    },
-    [playlistWindowEndSeconds],
-  );
-
-  const setQuality = useCallback(
-    (id: string) => {
-      manualLevelRef.current = id;
-      // Reflect the CHOICE in the selector immediately — hls.js level events
-      // never drive the highlight.
-      setActiveQuality(id);
-      const hls = hlsRef.current;
-      if (!hls) return;
-      const target = id === AUTO_QUALITY_ID ? -1 : Number(id);
-      if (target === -1) {
-        hls.nextLevel = -1;
-        return;
-      }
-      void switchLevelWhenReady(target);
-    },
-    [switchLevelWhenReady],
-  );
-
-  /* Retry after a failure: mint a fresh HLS session (new session id → new
-     master URL → the attach effect re-runs) and clear the error. */
-  const dismissError = useCallback(() => {
-    setVideoError(null);
-    setBuffering(true);
-    void refetchHls();
-  }, [refetchHls]);
-
-  /* ---- Session lifecycle ---- */
-  const open = useCallback((itemId: string) => {
-    setIsMini(false);
-    // Restoring the mini-player for the same item keeps the session; a
-    // different item resets via the activeItemId effect.
-    setActiveItemId((prev) => (prev === itemId ? prev : itemId));
-  }, []);
-
-  const close = useCallback(() => {
-    persistNow();
-    endSessionRef.current();
-    setIsMini(false);
-    setSettingsOpen(false);
-    setResumeOpen(false);
-    setActiveItemId("");
-  }, [persistNow, setSettingsOpen]);
-
-  const isMiniRef = useRef(false);
-  isMiniRef.current = isMini;
-
-  const leave = useCallback(() => {
-    if (isMiniRef.current) return; // playback continues in the floating card
-    close();
-  }, [close]);
-
-  const enterMini = useCallback(() => {
-    // Native PiP and fullscreen can't combine — leave fullscreen first.
-    if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
-    setSettingsOpen(false);
-    setIsMini(true);
-    // The mini-player floats over the rest of the app — leave the player
-    // page (PlayerPage's leave() sees the mini flag and keeps the session).
-    if (location.pathname.startsWith("/player")) void navigate({ to: "/" });
-  }, [location.pathname, navigate, setSettingsOpen]);
-
-  const exitMini = useCallback(() => setIsMini(false), []);
+  /* ---- Actions (wrapping the <video> + hls.js APIs, split by concern —
+     ADR-033). ---- */
+  const { togglePlay, seek, seekBy, replay, forward, toggleFullscreen } = usePlayerTransport({
+    videoRef,
+    stageRef,
+    liveRef,
+    modeRef,
+    endSessionRef,
+    autoPlayRef,
+    playingRef,
+    setStartSeconds,
+    setPosition,
+  });
+  const { setVolume, toggleMute, changeVolume } = usePlayerVolume({
+    videoRef,
+    volumeRef,
+    setVolumeState,
+    setMutedState,
+  });
+  const { setQuality } = usePlayerQuality({
+    hlsRef,
+    hlsSessionRef,
+    manualLevelRef,
+    videoRef,
+    setActiveQuality,
+  });
+  const { resumeFromPosition, dismissError, open, close, leave, enterMini, exitMini } = usePlayerSession({
+    isMini,
+    setIsMini,
+    setActiveItemId,
+    setSettingsOpen,
+    setResumeOpen,
+    setStartSeconds,
+    setVideoError,
+    setBuffering,
+    persistNow,
+    endSessionRef,
+    autoPlayRef,
+    pendingSeekRef,
+    refetchHls,
+  });
 
   /* ---- Keyboard shortcuts (design 07 P7.1) + Escape fallback. Active only
      while an item is open — with nothing playing, Space/arrows must scroll
