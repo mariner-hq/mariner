@@ -14,24 +14,19 @@ async fn seed_media_item(handle: &WriteActorHandle) -> (ItemId, i64) {
     let lib = test_support::seed_library(handle, "Movies", LibraryType::Movie, "").await;
     let t = lib.created_at;
 
-    let item = media_item::insert(
+    let item = test_support::seed_media_item_with(
         handle,
-        &NewMediaItem::builder()
-            .library_id(lib.id)
-            .path("/movies/test.mkv".to_owned())
-            .size(1_000_000_000)
-            .mtime(t)
-            .season_id(None)
-            .episode_number(None)
-            .album_id(None)
-            .track_number(None)
-            .created_at(t)
-            .updated_at(t)
-            .build()
-            .expect("valid NewMediaItem"),
+        &lib.id,
+        "/movies/test.mkv",
+        test_support::SeedMediaItemOptions {
+            size: 1_000_000_000,
+            mtime: t,
+            created_at: t,
+            updated_at: t,
+            ..Default::default()
+        },
     )
-    .await
-    .expect("insert media item");
+    .await;
 
     (item.id, t)
 }

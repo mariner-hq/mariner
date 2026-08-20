@@ -15,7 +15,7 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use mariner_core::domain::{ItemId, LibraryId};
 use mariner_core::models::library::{Library, LibraryType};
-use mariner_core::models::media_item::{self, NewMediaItem};
+use mariner_core::models::media_item;
 use mariner_core::models::media_metadata::NewMediaMetadata;
 use mariner_core::test_support::{now_secs, test_db};
 use mariner_core::write_actor::WriteActorHandle;
@@ -47,24 +47,16 @@ async fn seed_item(
     rating: Option<&str>,
 ) -> String {
     let t = now_secs();
-    let item = media_item::insert(
+    let item = mariner_core::test_support::seed_media_item_with(
         handle,
-        &NewMediaItem::builder()
-            .library_id(library_id)
-            .path(path.to_owned())
-            .size(1024)
-            .mtime(t)
-            .season_id(None)
-            .episode_number(None)
-            .album_id(None)
-            .track_number(None)
-            .created_at(t)
-            .updated_at(t)
-            .build()
-            .expect("valid NewMediaItem"),
+        &library_id,
+        path,
+        mariner_core::test_support::SeedMediaItemOptions {
+            size: 1024,
+            ..Default::default()
+        },
     )
-    .await
-    .expect("seed item");
+    .await;
 
     mariner_core::test_support::insert_media_metadata(
         handle,
@@ -952,42 +944,30 @@ async fn next_up_suppresses_restricted_episode() {
     let season = mariner_core::test_support::seed_tv_season(&db.handle, &show.id, 1).await;
 
     // s01e01 (PG — allowed) then s01e02 (R — restricted next-up).
-    let e1 = media_item::insert(
+    let e1 = mariner_core::test_support::seed_media_item_with(
         &db.handle,
-        &NewMediaItem::builder()
-            .library_id(lib.id.clone())
-            .path("/tv/show/s01e01.mkv".to_owned())
-            .size(1024)
-            .mtime(t)
-            .season_id(Some(season.id.clone()))
-            .episode_number(Some(1))
-            .album_id(None)
-            .track_number(None)
-            .created_at(t)
-            .updated_at(t)
-            .build()
-            .expect("valid NewMediaItem"),
+        &lib.id,
+        "/tv/show/s01e01.mkv",
+        mariner_core::test_support::SeedMediaItemOptions {
+            size: 1024,
+            season_id: Some(season.id.clone()),
+            episode_number: Some(1),
+            ..Default::default()
+        },
     )
-    .await
-    .expect("seed e1");
-    let e2 = media_item::insert(
+    .await;
+    let e2 = mariner_core::test_support::seed_media_item_with(
         &db.handle,
-        &NewMediaItem::builder()
-            .library_id(lib.id.clone())
-            .path("/tv/show/s01e02.mkv".to_owned())
-            .size(1024)
-            .mtime(t)
-            .season_id(Some(season.id.clone()))
-            .episode_number(Some(2))
-            .album_id(None)
-            .track_number(None)
-            .created_at(t)
-            .updated_at(t)
-            .build()
-            .expect("valid NewMediaItem"),
+        &lib.id,
+        "/tv/show/s01e02.mkv",
+        mariner_core::test_support::SeedMediaItemOptions {
+            size: 1024,
+            season_id: Some(season.id.clone()),
+            episode_number: Some(2),
+            ..Default::default()
+        },
     )
-    .await
-    .expect("seed e2");
+    .await;
 
     for (item_id, title, rating) in [
         (e1.id.clone(), "S01E01", Some("PG")),
