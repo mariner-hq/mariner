@@ -1,9 +1,10 @@
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 
 import { assertOk, isApiError } from "@/lib/api";
 import { client } from "@/lib/client";
 import { clientSessionId } from "@/lib/client-session";
-import { playerKeys } from "@/lib/query-keys";
+import { itemKeys, playerKeys, showKeys } from "@/lib/query-keys";
+import { useTechnicalInfo } from "@/hooks/use-items";
 
 /* ------------------------------------------------------------------ */
 /*  Player data-fetching hooks                                         */
@@ -100,4 +101,90 @@ export function usePlaybackState(itemId: string) {
     enabled: itemId.length > 0,
     staleTime: 0,
   });
+}
+
+/**
+ * Every piece of server data the player needs, assembled in one place: the
+ * item + its probe, the HLS session, subtitle tracks, trickplay, up-next
+ * (+ its probe for the runtime), the saved playback position, the season
+ * metadata, and the position-save mutation. Split out of the provider
+ * (ADR-033) so the provider owns the playback lifecycle, not the fetching.
+ */
+export function usePlayerData(
+  activeItemId: string,
+  startSeconds: number | null,
+  mode: "direct" | "hls" | null,
+) {
+  const { data: item, isLoading: itemLoading } = useQuery({
+    queryKey: itemKeys.detail(activeItemId),
+    queryFn: async () => assertOk(await client.items.getById.get(activeItemId)),
+    enabled: activeItemId.length > 0,
+  });
+  const {
+    data: technicalInfo,
+    isError: technicalInfoError,
+  } = useTechnicalInfo(activeItemId);
+  const {
+    data: hlsSession,
+    isLoading: hlsLoading,
+    isError: hlsError,
+    refetch: refetchHls,
+  } = useHlsSession(activeItemId, startSeconds, mode);
+  const { data: subtitleTracks } = useSubtitleTracks(activeItemId);
+  const { data: trickplay } = useTrickplayManifest(activeItemId);
+  const { data: nextUp } = useNextUp(activeItemId);
+  // The up-next card's runtime comes from the probe, not the metadata value
+  // (the app-wide rule) — fetched here (ADR-034: chrome receives data via
+  // the context, it doesn't fetch it itself).
+  const { data: nextUpTechnical } = useTechnicalInfo(nextUp?.id ?? "");
+  const nextUpDurationMinutes =
+    nextUpTechnical?.summary?.duration_seconds != null
+      ? Math.round(nextUpTechnical.summary.duration_seconds / 60)
+      : undefined;
+  const { data: playbackState, isLoading: playbackStateLoading } = usePlaybackState(activeItemId);
+
+  // Season number for the current item's episode label (TV only). The item
+  // response carries season_id, never the number — one cached fetch.
+  const seasonId = item?.season_id ?? "";
+  const { data: season } = useQuery({
+    queryKey: showKeys.seasonDetail(seasonId),
+    queryFn: async () => assertOk(await client.shows.seasons.getById.get(seasonId)),
+    enabled: seasonId.length > 0,
+  });
+
+  const nextUpSeasonId = nextUp?.season_id ?? "";
+  const { data: nextUpSeason } = useQuery({
+    queryKey: showKeys.seasonDetail(nextUpSeasonId),
+    queryFn: async () => assertOk(await client.shows.seasons.getById.get(nextUpSeasonId)),
+    enabled: nextUpSeasonId.length > 0,
+  });
+
+  const savePosition = useMutation({
+    mutationFn: async ({ positionSeconds, durationSeconds }: { positionSeconds: number; durationSeconds: number }) => {
+      await client.playback.items.playback_state.put(activeItemId, {
+        position_seconds: positionSeconds,
+        duration_seconds: durationSeconds,
+      });
+    },
+  });
+
+  return {
+    item,
+    itemLoading,
+    technicalInfo,
+    technicalInfoError,
+    hlsSession,
+    hlsLoading,
+    hlsError,
+    refetchHls,
+    subtitleTracks,
+    trickplay,
+    nextUp,
+    nextUpDurationMinutes,
+    playbackState,
+    playbackStateLoading,
+    season,
+    nextUpSeason,
+    savePosition,
+  };
 }
