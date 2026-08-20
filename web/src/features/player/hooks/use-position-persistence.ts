@@ -17,8 +17,8 @@ interface PositionPersistenceParams {
   /** The provider's playback-state mutation — its `mutate` is identity-stable. */
   savePosition: UseMutationResult<void, Error, { positionSeconds: number; durationSeconds: number }>;
   queryClient: QueryClient;
-  /** True while an HLS session exists — the pagehide save/end only fires then. */
-  sessionActive: boolean;
+  /** True while an item is open (direct or HLS) — the pagehide save/end only fires then. */
+  itemActive: boolean;
   endSession: () => void;
   playing: boolean;
 }
@@ -38,7 +38,7 @@ export function usePositionPersistence({
   unmountRef,
   savePosition,
   queryClient,
-  sessionActive,
+  itemActive,
   endSession,
   playing,
 }: PositionPersistenceParams) {
@@ -64,16 +64,20 @@ export function usePositionPersistence({
     void queryClient.invalidateQueries({ queryKey: itemKeys.continueWatching });
   }, [queryClient, liveRef, positionRef, videoRef]);
 
-  /* ---- Persist + end the session on pagehide (refresh / tab close). ---- */
+  /* ---- Persist + end the session on pagehide (refresh / tab close). Fires
+     for BOTH playback modes: React cleanup does not run on tab close, so a
+     direct-mode tab drop would lose its final position without this listener
+     (the 10s tick is the only other save). `endSession` is a no-op in direct
+     mode (no HLS session exists). ---- */
   useEffect(() => {
-    if (!sessionActive) return;
+    if (!itemActive) return;
     const onPageHide = () => {
       persistNow();
       endSession();
     };
     window.addEventListener("pagehide", onPageHide);
     return () => window.removeEventListener("pagehide", onPageHide);
-  }, [sessionActive, endSession, persistNow]);
+  }, [itemActive, endSession, persistNow]);
 
   /* ---- Persist position every 10s while playing. ---- */
   useEffect(() => {

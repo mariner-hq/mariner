@@ -129,9 +129,14 @@ export const PlayerControls = memo(function PlayerControls({
               {muted || volume === 0 ? <VolumeX className="h-5 w-5" /> : <Volume2 className="h-5 w-5" />}
             </button>
             {/* Popup — gated by opacity + pointer-events (not display) so the
-                slider stays in the tab order and keyboard users can reach it
-                via focus. */}
+                slider stays mounted, but inert + aria-hidden while closed: an
+                invisible control must not be reachable by keyboard or announced
+                by screen readers. Keyboard users open it by tabbing to the mute
+                button (onFocus opens the popup), then one more Tab lands on the
+                now-visible slider. */}
             <div
+              inert={!volumeOpen}
+              aria-hidden={volumeOpen ? undefined : true}
               className={cn(
                 "absolute bottom-full left-1/2 mb-2 w-12 -translate-x-1/2 rounded-xl bg-surface-container-high p-3 shadow-lg transition-opacity duration-100",
                 volumeOpen ? "pointer-events-auto opacity-100" : "pointer-events-none opacity-0",
