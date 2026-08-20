@@ -22,6 +22,7 @@ import { useChromeState } from "@/hooks/use-chrome-state";
 import {
   AUTO_QUALITY_ID,
   PlayerContext,
+  PlayerPositionContext,
   type PlayerContextValue,
   type QualityOption,
 } from "@/hooks/use-player";
@@ -745,6 +746,19 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     (activeItemId.length > 0 && startSeconds === null && playbackStateLoading);
   const showChrome = !idle || !playing;
 
+  // Direct play seeks natively — its "window" is the whole file, so the
+  // buffered region always starts at 0; HLS windows start at the resume/
+  // far-seek target.
+  const sessionStart = mode === "direct" ? 0 : (startSeconds ?? 0);
+
+  /* ---- High-frequency playback telemetry in its own context (ADR-033):
+     the ~4 Hz position ticks re-render only the seek bar and the subtitle
+     layer, never the rest of the chrome. ---- */
+  const positionValue = useMemo(
+    () => ({ position, buffered, duration, sessionStart }),
+    [position, buffered, duration, sessionStart],
+  );
+
   const value = useMemo<PlayerContextValue>(
     () => ({
       item: item ?? null,
@@ -760,17 +774,10 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       resumePosition,
       qualityLevels,
       activeQuality,
-      // Direct play seeks natively — its "window" is the whole file, so the
-      // buffered region always starts at 0; HLS windows start at the resume/
-      // far-seek target.
-      sessionStart: mode === "direct" ? 0 : (startSeconds ?? 0),
       videoRef,
       stageRef,
       state: {
         playing,
-        position,
-        duration,
-        buffered,
         volume,
         muted,
         isFullscreen,
@@ -832,8 +839,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     [
       item, season, subtitleTracks, trickplay, nextUp, nextUpSeason, playbackState,
       nextUpDurationMinutes,
-      hlsError, shouldOfferResume, resumePosition, qualityLevels, activeQuality, startSeconds,
-      playing, position, duration, buffered, volume, muted, isFullscreen,
+      hlsError, shouldOfferResume, resumePosition, qualityLevels, activeQuality,
+      playing, volume, muted, isFullscreen,
       buffering, preparingStream, offline, idle, videoError, settingsOpen,
       settingsTab, nextUpVisible, resumeOpen, autoplayNext, subtitle,
       subtitleOffset, subtitleStyle, loading, isHlsReady, isMini, mode, showChrome, poke,
@@ -857,36 +864,38 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
      vacated strip. `poke` lives here (not the chrome): the chrome root is
      pointer-transparent so clicks pass through to the video. ---- */
   return (
-    <PlayerContext.Provider value={value}>
-      {children}
-      {activeItemId.length > 0 && (
-        <div
-          ref={stageRef}
-          data-testid="player-stage"
-          className={cn(
-            "fixed bg-black transition-right duration-300",
-            isMini
-              ? "bottom-4 right-4 z-50 aspect-video w-mini-player max-w-mini-player overflow-hidden rounded-xl border border-outline-variant shadow-2xl"
-              : settingsOpen
-                ? "inset-y-0 left-0 right-80 z-40"
-                : "inset-0 z-40",
-          )}
-          onMouseMove={poke}
-          onMouseDown={poke}
-          onKeyDown={poke}
-        >
-          <video
-            ref={videoRef}
-            data-testid="player-video"
-            className="h-full w-full object-contain"
-            playsInline
-            onClick={togglePlay}
-            onDoubleClick={toggleFullscreen}
-          />
-          <SubtitleLayer itemId={activeItemId} trackId={effectiveSubtitleId} offset={subtitleOffset} />
-          {isMini ? <MiniPlayer /> : <PlayerShell />}
-        </div>
-      )}
-    </PlayerContext.Provider>
+    <PlayerPositionContext.Provider value={positionValue}>
+      <PlayerContext.Provider value={value}>
+        {children}
+        {activeItemId.length > 0 && (
+          <div
+            ref={stageRef}
+            data-testid="player-stage"
+            className={cn(
+              "fixed bg-black transition-right duration-300",
+              isMini
+                ? "bottom-4 right-4 z-50 aspect-video w-mini-player max-w-mini-player overflow-hidden rounded-xl border border-outline-variant shadow-2xl"
+                : settingsOpen
+                  ? "inset-y-0 left-0 right-80 z-40"
+                  : "inset-0 z-40",
+            )}
+            onMouseMove={poke}
+            onMouseDown={poke}
+            onKeyDown={poke}
+          >
+            <video
+              ref={videoRef}
+              data-testid="player-video"
+              className="h-full w-full object-contain"
+              playsInline
+              onClick={togglePlay}
+              onDoubleClick={toggleFullscreen}
+            />
+            <SubtitleLayer itemId={activeItemId} trackId={effectiveSubtitleId} offset={subtitleOffset} />
+            {isMini ? <MiniPlayer /> : <PlayerShell />}
+          </div>
+        )}
+      </PlayerContext.Provider>
+    </PlayerPositionContext.Provider>
   );
 }

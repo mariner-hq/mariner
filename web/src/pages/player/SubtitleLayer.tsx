@@ -1,6 +1,6 @@
 import { memo, useEffect, useState } from "react";
 import { client } from "@/lib/client";
-import { usePlayer } from "@/hooks/use-player";
+import { usePlayer, usePlayerPosition } from "@/hooks/use-player";
 import { cn } from "@/lib/utils";
 import { parseWebVtt, type VttCue } from "@/lib/webvtt";
 
@@ -53,6 +53,7 @@ function findActiveCue(cues: VttCue[], t: number): VttCue | undefined {
  */
 export const SubtitleLayer = memo(function SubtitleLayer({ itemId, trackId, offset }: SubtitleLayerProps) {
   const { state } = usePlayer();
+  const { position } = usePlayerPosition();
   const [cues, setCues] = useState<VttCue[] | null>(null);
 
   useEffect(() => {
@@ -96,7 +97,7 @@ export const SubtitleLayer = memo(function SubtitleLayer({ itemId, trackId, offs
   }, [itemId, trackId]);
 
   if (!trackId || !cues) return null;
-  const t = state.position + offset;
+  const t = position + offset;
   const cue = findActiveCue(cues, t);
   if (!cue) return null;
 

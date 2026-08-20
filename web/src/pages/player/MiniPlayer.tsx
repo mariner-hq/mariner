@@ -1,4 +1,4 @@
-import { useCallback } from "react";
+import { memo, useCallback } from "react";
 import { Maximize, Pause, Play, X } from "lucide-react";
 import { useNavigate } from "@tanstack/react-router";
 import { usePlayer } from "@/hooks/use-player";
@@ -8,8 +8,11 @@ import { strings } from "@/lib/strings";
  * Floating mini-player bar over the provider-owned video when the whole
  * player is minimized (PiP): restore, transport, close. The video keeps
  * playing; the rest of Mariner stays browsable behind the card.
+ *
+ * Memoized: it reads no per-tick values, so the provider's 4 Hz position
+ * re-renders bail out here — the card only re-renders on real state changes.
  */
-export function MiniPlayer() {
+export const MiniPlayer = memo(function MiniPlayer() {
   const navigate = useNavigate();
   const { item, state, actions } = usePlayer();
   const { togglePlay, closeMini, exitMini } = actions;
@@ -59,4 +62,4 @@ export function MiniPlayer() {
       </div>
     </div>
   );
-}
+});

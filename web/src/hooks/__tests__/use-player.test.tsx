@@ -13,7 +13,7 @@ import { renderWithProvider } from "@/test/render-page";
 import { createClientMocksFromRef, createClientMockShape } from "@/test/mocks/client";
 import { PlayerProvider } from "@/pages/player/PlayerProvider";
 import { strings } from "@/lib/strings";
-import { usePlayer, type PlayerContextValue } from "@/hooks/use-player";
+import { usePlayer, usePlayerPosition, type PlayerContextValue, type PlayerPositionContextValue } from "@/hooks/use-player";
 import type { components } from "@/types/api";
 
 type ItemResponse = components["schemas"]["ItemResponse"];
@@ -161,13 +161,37 @@ function mockSubtitle(overrides: Partial<SubtitleResponse> = {}): SubtitleRespon
 /*  renders the <video> element itself.                                  */
 /* ------------------------------------------------------------------ */
 
-type PlayerResult = PlayerContextValue;
+/** The full observable player state: the harness merges the stable context
+ *  and the high-frequency telemetry context, so assertions read either shape
+ *  (`state.position` and top-level `sessionStart` both resolve). */
+type PlayerResult = Omit<PlayerContextValue, "state"> &
+  PlayerPositionContextValue & {
+    state: PlayerContextValue["state"] & PlayerPositionContextValue;
+  };
 
 function renderPlayer(itemId: string) {
   const resultRef: { current: PlayerResult | null } = { current: null };
+  // Context-split proof: once `armed`, every render must hand out the exact
+  // same main-context objects (state/actions) — the flag flips if a render
+  // ever differs. Position ticks must not re-create them.
+  const split = {
+    armed: false,
+    stable: true,
+    state: null as PlayerContextValue["state"] | null,
+    actions: null as PlayerContextValue["actions"] | null,
+  };
   function Harness() {
     const player = usePlayer();
-    resultRef.current = player;
+    const position = usePlayerPosition();
+    resultRef.current = { ...player, ...position, state: { ...player.state, ...position } };
+    if (split.armed) {
+      if (split.state === null) {
+        split.state = player.state;
+        split.actions = player.actions;
+      } else if (split.state !== player.state || split.actions !== player.actions) {
+        split.stable = false;
+      }
+    }
     const actionsRef = useRef(player.actions);
     useEffect(() => {
       actionsRef.current = player.actions;
@@ -198,7 +222,7 @@ function renderPlayer(itemId: string) {
     history: createMemoryHistory({ initialEntries: ["/"] }),
   });
   const utils = renderWithProvider(<RouterProvider router={router} />);
-  return { resultRef, unmount: utils.unmount };
+  return { resultRef, split, unmount: utils.unmount };
 }
 
 function videoEl(): HTMLVideoElement {
@@ -595,6 +619,28 @@ describe("PlayerProvider", () => {
     await waitFor(() => expect(resultRef.current?.state.position).toBe(800));
     expect(resultRef.current?.state.duration).toBe(2_590);
     expect(resultRef.current?.sessionStart).toBe(0);
+  });
+
+  it("position ticks re-render only the telemetry context, not the chrome", async () => {
+    setupApi();
+    const { resultRef, split } = renderPlayer("item-1");
+    await waitForHls(resultRef);
+
+    // Settle every other state change first — buffering is the last thing
+    // that can flip during attach, so the ticks below are pure position
+    // updates.
+    fireEvent(videoEl(), new Event("canplay"));
+    await waitFor(() => expect(resultRef.current?.state.buffering).toBe(false));
+
+    // Anchor the baseline on the first tick's render, then tick again: the
+    // second tick must hand out the exact same main-context objects — only
+    // usePlayerPosition() subscribers (seek bar, subtitle layer) re-render.
+    split.armed = true;
+    setMediaState(2_590, 500);
+    await waitFor(() => expect(resultRef.current?.state.position).toBe(500));
+    setMediaState(2_590, 600);
+    await waitFor(() => expect(resultRef.current?.state.position).toBe(600));
+    expect(split.stable).toBe(true);
   });
 
   it("does not re-mint the HLS session when the tab regains focus", async () => {
