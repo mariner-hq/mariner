@@ -291,6 +291,7 @@ properties in components. Adding or changing one updates this file **and**
 | `z-overlay` | Subtitle overlay z-layer (5) — above the video, below the chrome controls |
 | `max-w-subtitle` | Subtitle cue box width cap (80%) — keeps long lines off the screen edges |
 | `w-mini-player` / `max-w-mini-player` | Mini-player card sizing (22rem wide, capped at 92vw) — the PiP card floats over the app |
+| `volume-slider` | Vertical volume slider (player controls popup) — `writing-mode: vertical-lr` + `direction: rtl` turns the range axis vertical with min at the bottom (dragging up = louder) |
 | `h-form-control` | Create-collection button height (42px) matching the input's natural height (`py-2.5` + `text-sm` line-height + border) so the row reads as one control |
 | `max-h-dialog` | Dialog scroll-region cap (roadmap list, tall pickers) — 60vh |
 | `min-h-viewport-remaining` | Full-surface loading state — viewport height minus page chrome (`calc(100vh - 12rem)`) so the centered spinner sits inside the content area |

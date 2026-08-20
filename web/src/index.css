@@ -192,6 +192,14 @@
   max-width: 92vw;
 }
 
+/* Vertical volume slider (PlayerControls popup) — range inputs are
+   horizontal by default; writing-mode flips the axis and direction puts
+   min at the bottom, so dragging up is louder. */
+@utility volume-slider {
+  writing-mode: vertical-lr;
+  direction: rtl;
+}
+
 /* Runtime-percentage fills: layout rules live here (ADR-050) and components
    only set the --fill custom property (via cssVars in lib/utils.ts). */
 .w-fill {
