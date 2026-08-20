@@ -10,11 +10,13 @@ use crate::models::error::ModelError;
 use crate::models::playback_state::{self, PlaybackState, UpsertPlaybackState};
 use crate::models::{media_item, technical_info, tv_season, MediaItem};
 use crate::parental::ContentRestriction;
+use crate::services::access;
 use crate::services::parental::{assert_item_viewable, item_is_viewable};
 use crate::services::ServiceError;
 use crate::util;
 use crate::write_actor::WriteActorHandle;
 use sqlx::SqlitePool;
+use std::collections::HashSet;
 
 /// A position update at or above this fraction of the item's duration marks
 /// it `completed` — mirrors the industry-standard credits-skipping convention
@@ -76,6 +78,25 @@ impl PlaybackService {
             .ok_or(ServiceError::WriteActorNotConfigured)
     }
 
+    /// MAR-033 grant + parental gate for an item, mirroring every other
+    /// content surface (browse/stream/subtitle/download): an ungranted or
+    /// restricted item reports as not found so the caller never learns it
+    /// exists. Returns the item so callers reuse the fetch.
+    async fn item_for_user(
+        &self,
+        user_id: &UserId,
+        is_admin: bool,
+        media_item_id: &ItemId,
+        restriction: Option<&ContentRestriction>,
+    ) -> Result<MediaItem, ServiceError> {
+        let item = media_item::find_by_id(&self.pool, media_item_id.clone()).await?;
+        if !access::can_access_library(&self.pool, is_admin, user_id, &item.library_id).await? {
+            return Err(ModelError::MediaItemNotFound(media_item_id.to_string()).into());
+        }
+        assert_item_viewable(&self.pool, restriction, media_item_id.clone()).await?;
+        Ok(item)
+    }
+
     /// Record a playback position for a (user, item) pair.
     ///
     /// Applies the ignore floor and completion threshold against the item's
@@ -97,16 +118,19 @@ impl PlaybackService {
     ///
     /// Rejects a non-positive duration or a negative position (client errors)
     /// before any write. A `restriction` reports restricted items as not
-    /// found.
+    /// found; `is_admin`/the library grant gate ungranted items the same way
+    /// (MAR-033).
     pub async fn update_position(
         &self,
         user_id: UserId,
         media_item_id: ItemId,
         position_seconds: f64,
         duration_seconds: f64,
+        is_admin: bool,
         restriction: Option<&ContentRestriction>,
     ) -> Result<PositionUpdate, ServiceError> {
-        assert_item_viewable(&self.pool, restriction, media_item_id.clone()).await?;
+        self.item_for_user(&user_id, is_admin, &media_item_id, restriction)
+            .await?;
 
         // The authoritative duration is the probed one; the client value is a
         // fallback for unprobed items. Clamp the position to it so a
@@ -172,14 +196,18 @@ impl PlaybackService {
     /// Fetch the saved resume state for a (user, item) pair, if any.
     ///
     /// Streaming tasks call this before playback to tell the player where to
-    /// resume. A `restriction` reports restricted items as not found.
+    /// resume. A `restriction` reports restricted items as not found;
+    /// `is_admin`/the library grant gate ungranted items the same way
+    /// (MAR-033).
     pub async fn get_state(
         &self,
         user_id: UserId,
         media_item_id: ItemId,
+        is_admin: bool,
         restriction: Option<&ContentRestriction>,
     ) -> Result<Option<PlaybackState>, ServiceError> {
-        assert_item_viewable(&self.pool, restriction, media_item_id.clone()).await?;
+        self.item_for_user(&user_id, is_admin, &media_item_id, restriction)
+            .await?;
         Ok(playback_state::find_by_user_and_item(&self.pool, user_id, media_item_id).await?)
     }
 
@@ -193,15 +221,18 @@ impl PlaybackService {
     ///
     /// Repeated calls reset the position (upsert on the (user, item) pair;
     /// `created_at` is preserved from the first call). A `restriction`
-    /// reports restricted items as not found.
+    /// reports restricted items as not found; `is_admin`/the library grant
+    /// gate ungranted items the same way (MAR-033).
     pub async fn start_session(
         &self,
         user_id: UserId,
         media_item_id: ItemId,
         options: PlaybackSessionOptions,
+        is_admin: bool,
         restriction: Option<&ContentRestriction>,
     ) -> Result<PlaybackState, ServiceError> {
-        assert_item_viewable(&self.pool, restriction, media_item_id.clone()).await?;
+        self.item_for_user(&user_id, is_admin, &media_item_id, restriction)
+            .await?;
         let updated_at = util::now_secs()?;
         let state = playback_state::upsert(
             &self.pool,
@@ -224,16 +255,38 @@ impl PlaybackService {
     ///
     /// Completed rows are excluded — they live on the "next up" surface
     /// instead, which is distinct. `restriction` excludes restricted items at
-    /// the query layer.
+    /// the query layer; `is_admin`/the library grant filter out rows for
+    /// libraries the user is no longer granted (MAR-033).
     pub async fn continue_watching(
         &self,
         user_id: UserId,
+        is_admin: bool,
         restriction: Option<&ContentRestriction>,
     ) -> Result<Vec<PlaybackState>, ServiceError> {
-        Ok(
-            playback_state::find_continue_watching(&self.pool, user_id, IGNORE_FLOOR, restriction)
-                .await?,
+        let states = playback_state::find_continue_watching(
+            &self.pool,
+            user_id.clone(),
+            IGNORE_FLOOR,
+            restriction,
         )
+        .await?;
+        if is_admin {
+            return Ok(states);
+        }
+        // A row can outlive its grant (revoked library, or written before the
+        // grant gate existed) — never surface it. Filter to granted libraries.
+        let granted = access::granted_library_ids(&self.pool, &user_id).await?;
+        let ids: Vec<ItemId> = states.iter().map(|s| s.media_item_id.clone()).collect();
+        let allowed: HashSet<ItemId> = media_item::find_by_ids(&self.pool, &ids)
+            .await?
+            .into_iter()
+            .filter(|i| granted.contains(&i.library_id))
+            .map(|i| i.id)
+            .collect();
+        Ok(states
+            .into_iter()
+            .filter(|s| allowed.contains(&s.media_item_id))
+            .collect())
     }
 
     /// Resolve the "next up" episode after a completed episode.
@@ -247,14 +300,18 @@ impl PlaybackService {
     /// completion check is a separate [`PlaybackService::get_state`] call by
     /// the caller). A `restriction` reports a restricted starting item as not
     /// found and suppresses a restricted next episode (returns `None`, as if
-    /// the show had ended).
+    /// the show had ended). `is_admin`/the library grant gate ungranted
+    /// starting items the same way (MAR-033).
     pub async fn next_up(
         &self,
+        user_id: UserId,
         media_item_id: ItemId,
+        is_admin: bool,
         restriction: Option<&ContentRestriction>,
     ) -> Result<Option<MediaItem>, ServiceError> {
-        assert_item_viewable(&self.pool, restriction, media_item_id.clone()).await?;
-        let item = media_item::find_by_id(&self.pool, media_item_id).await?;
+        let item = self
+            .item_for_user(&user_id, is_admin, &media_item_id, restriction)
+            .await?;
         let season_id = match item.season_id {
             Some(season_id) => season_id,
             // Movies and music have no episode sequence.
@@ -499,13 +556,20 @@ mod tests {
 
         // 4% of 1000s = 40s — below the 5% floor.
         let outcome = service
-            .update_position(ctx.user_id.clone(), item_id.clone(), 40.0, DURATION, None)
+            .update_position(
+                ctx.user_id.clone(),
+                item_id.clone(),
+                40.0,
+                DURATION,
+                true,
+                None,
+            )
             .await
             .expect("update_position");
 
         assert_eq!(outcome, PositionUpdate::BelowFloor);
         let state = service
-            .get_state(ctx.user_id, item_id, None)
+            .get_state(ctx.user_id, item_id, true, None)
             .await
             .expect("get_state");
         assert!(state.is_none(), "below-floor update must create no row");
@@ -519,7 +583,7 @@ mod tests {
 
         // Exactly 5% of 1000s = 50s — at/above the floor creates a row.
         let outcome = service
-            .update_position(ctx.user_id, item_id, 50.0, DURATION, None)
+            .update_position(ctx.user_id, item_id, 50.0, DURATION, true, None)
             .await
             .expect("update_position");
 
@@ -540,7 +604,7 @@ mod tests {
 
         // 50% of 1000s = 500s — in progress, not completed.
         let outcome = service
-            .update_position(ctx.user_id, item_id, 500.0, DURATION, None)
+            .update_position(ctx.user_id, item_id, 500.0, DURATION, true, None)
             .await
             .expect("update_position");
 
@@ -559,7 +623,7 @@ mod tests {
 
         // 95% of 1000s = 950s — at/above the completion threshold.
         let outcome = service
-            .update_position(ctx.user_id.clone(), item_id, 950.0, DURATION, None)
+            .update_position(ctx.user_id.clone(), item_id, 950.0, DURATION, true, None)
             .await
             .expect("update_position");
 
@@ -571,7 +635,7 @@ mod tests {
 
         // Completed rows drop out of continue-watching.
         let watching = service
-            .continue_watching(ctx.user_id, None)
+            .continue_watching(ctx.user_id, true, None)
             .await
             .expect("continue_watching");
         assert!(
@@ -587,17 +651,31 @@ mod tests {
         let item_id = insert_movie_item(&ctx.handle, ctx.t, "single_row").await;
 
         service
-            .update_position(ctx.user_id.clone(), item_id.clone(), 100.0, DURATION, None)
+            .update_position(
+                ctx.user_id.clone(),
+                item_id.clone(),
+                100.0,
+                DURATION,
+                true,
+                None,
+            )
             .await
             .expect("first update");
         service
-            .update_position(ctx.user_id.clone(), item_id.clone(), 600.0, DURATION, None)
+            .update_position(
+                ctx.user_id.clone(),
+                item_id.clone(),
+                600.0,
+                DURATION,
+                true,
+                None,
+            )
             .await
             .expect("second update");
 
         // One row per (user, item) pair — latest position wins.
         let watching = service
-            .continue_watching(ctx.user_id, None)
+            .continue_watching(ctx.user_id, true, None)
             .await
             .expect("continue_watching");
         assert_eq!(watching.len(), 1);
@@ -631,7 +709,7 @@ mod tests {
             .expect("store probe");
 
         let outcome = service
-            .update_position(ctx.user_id.clone(), item_id.clone(), 40.0, 30.0, None)
+            .update_position(ctx.user_id.clone(), item_id.clone(), 40.0, 30.0, true, None)
             .await
             .expect("update_position");
         assert_eq!(
@@ -643,7 +721,7 @@ mod tests {
         // A position beyond the probed duration is clamped to it, and the
         // row stores the authoritative duration, never the client's.
         let outcome = service
-            .update_position(ctx.user_id, item_id, 6000.0, 30.0, None)
+            .update_position(ctx.user_id, item_id, 6000.0, 30.0, true, None)
             .await
             .expect("update_position");
         match outcome {
@@ -669,7 +747,14 @@ mod tests {
         let item_id = insert_movie_item(&ctx.handle, ctx.t, "bad_duration_nan").await;
 
         let err = service
-            .update_position(ctx.user_id.clone(), item_id.clone(), 100.0, f64::NAN, None)
+            .update_position(
+                ctx.user_id.clone(),
+                item_id.clone(),
+                100.0,
+                f64::NAN,
+                true,
+                None,
+            )
             .await
             .expect_err("NaN duration must be rejected");
         assert!(matches!(
@@ -678,7 +763,7 @@ mod tests {
         ));
 
         let err = service
-            .update_position(ctx.user_id, item_id, 100.0, f64::INFINITY, None)
+            .update_position(ctx.user_id, item_id, 100.0, f64::INFINITY, true, None)
             .await
             .expect_err("infinite duration must be rejected");
         assert!(matches!(
@@ -694,7 +779,7 @@ mod tests {
         let item_id = insert_movie_item(&ctx.handle, ctx.t, "bad_duration").await;
 
         let err = service
-            .update_position(ctx.user_id.clone(), item_id.clone(), 100.0, 0.0, None)
+            .update_position(ctx.user_id.clone(), item_id.clone(), 100.0, 0.0, true, None)
             .await
             .expect_err("zero duration must be rejected");
         assert!(matches!(
@@ -703,7 +788,7 @@ mod tests {
         ));
 
         let err = service
-            .update_position(ctx.user_id, item_id, 100.0, -1.0, None)
+            .update_position(ctx.user_id, item_id, 100.0, -1.0, true, None)
             .await
             .expect_err("negative duration must be rejected");
         assert!(matches!(
@@ -724,6 +809,7 @@ mod tests {
                 item_id.clone(),
                 f64::NAN,
                 DURATION,
+                true,
                 None,
             )
             .await
@@ -734,7 +820,7 @@ mod tests {
         ));
 
         let err = service
-            .update_position(ctx.user_id, item_id, f64::INFINITY, DURATION, None)
+            .update_position(ctx.user_id, item_id, f64::INFINITY, DURATION, true, None)
             .await
             .expect_err("infinite position must be rejected");
         assert!(matches!(
@@ -750,7 +836,7 @@ mod tests {
         let item_id = insert_movie_item(&ctx.handle, ctx.t, "bad_position").await;
 
         let err = service
-            .update_position(ctx.user_id, item_id, -5.0, DURATION, None)
+            .update_position(ctx.user_id, item_id, -5.0, DURATION, true, None)
             .await
             .expect_err("negative position must be rejected");
         assert!(matches!(
@@ -766,12 +852,19 @@ mod tests {
         let item_id = insert_movie_item(&ctx.handle, ctx.t, "get_state").await;
 
         service
-            .update_position(ctx.user_id.clone(), item_id.clone(), 300.5, DURATION, None)
+            .update_position(
+                ctx.user_id.clone(),
+                item_id.clone(),
+                300.5,
+                DURATION,
+                true,
+                None,
+            )
             .await
             .expect("update_position");
 
         let state = service
-            .get_state(ctx.user_id, item_id, None)
+            .get_state(ctx.user_id, item_id, true, None)
             .await
             .expect("get_state")
             .expect("row exists");
@@ -792,16 +885,30 @@ mod tests {
 
         // A: 10% (in progress). B: 4% (below floor).
         service
-            .update_position(ctx.user_id.clone(), item_a.clone(), 100.0, DURATION, None)
+            .update_position(
+                ctx.user_id.clone(),
+                item_a.clone(),
+                100.0,
+                DURATION,
+                true,
+                None,
+            )
             .await
             .expect("update A");
         service
-            .update_position(ctx.user_id.clone(), item_b.clone(), 40.0, DURATION, None)
+            .update_position(
+                ctx.user_id.clone(),
+                item_b.clone(),
+                40.0,
+                DURATION,
+                true,
+                None,
+            )
             .await
             .expect("update B");
 
         let watching = service
-            .continue_watching(ctx.user_id, None)
+            .continue_watching(ctx.user_id, true, None)
             .await
             .expect("continue_watching");
         assert_eq!(watching.len(), 1);
@@ -827,7 +934,7 @@ mod tests {
             .expect("s01e02 exists");
 
         let next = service
-            .next_up(s1e2.id, None)
+            .next_up(ctx.user_id.clone(), s1e2.id, true, None)
             .await
             .expect("next_up")
             .expect("next exists");
@@ -851,7 +958,7 @@ mod tests {
             .clone();
 
         let next = service
-            .next_up(s1e1, None)
+            .next_up(ctx.user_id.clone(), s1e1, true, None)
             .await
             .expect("next_up")
             .expect("next exists");
@@ -872,7 +979,10 @@ mod tests {
             .id
             .clone();
 
-        let next = service.next_up(s1e1, None).await.expect("next_up");
+        let next = service
+            .next_up(ctx.user_id.clone(), s1e1, true, None)
+            .await
+            .expect("next_up");
         assert!(next.is_none(), "last episode of the show has no next up");
     }
 
@@ -882,7 +992,89 @@ mod tests {
         let service = PlaybackService::new(ctx.pool.clone()).with_write_actor(ctx.handle.clone());
         let item_id = insert_movie_item(&ctx.handle, ctx.t, "movie").await;
 
-        let next = service.next_up(item_id, None).await.expect("next_up");
+        let next = service
+            .next_up(ctx.user_id, item_id, true, None)
+            .await
+            .expect("next_up");
         assert!(next.is_none(), "movies have no episode sequence");
+    }
+
+    // -------------------------------------------------------------------
+    // MAR-033 grants — ungranted items report as not found
+    // -------------------------------------------------------------------
+
+    #[tokio::test]
+    async fn update_position_and_get_state_reject_ungranted_library_items() {
+        let ctx = setup().await;
+        let service = PlaybackService::new(ctx.pool.clone()).with_write_actor(ctx.handle.clone());
+        let lib =
+            test_support::seed_library(&ctx.handle, "Ungranted", LibraryType::Movie, "").await;
+        let item =
+            test_support::seed_media_item(&ctx.handle, &lib.id, "/movies/ungranted.mkv").await;
+
+        // No grant in user_libraries: the item must surface as not found,
+        // exactly like a missing item (no existence leak).
+        let err = service
+            .update_position(
+                ctx.user_id.clone(),
+                item.id.clone(),
+                100.0,
+                DURATION,
+                false,
+                None,
+            )
+            .await
+            .expect_err("ungranted item must be rejected");
+        assert!(matches!(
+            err,
+            ServiceError::Repository(ModelError::MediaItemNotFound(_))
+        ));
+
+        let err = service
+            .get_state(ctx.user_id.clone(), item.id, false, None)
+            .await
+            .expect_err("ungranted item must be rejected");
+        assert!(matches!(
+            err,
+            ServiceError::Repository(ModelError::MediaItemNotFound(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn continue_watching_hides_rows_for_revoked_libraries() {
+        let ctx = setup().await;
+        let service = PlaybackService::new(ctx.pool.clone()).with_write_actor(ctx.handle.clone());
+        let lib =
+            test_support::seed_library(&ctx.handle, "RevokedLib", LibraryType::Movie, "").await;
+        let item = test_support::seed_media_item(&ctx.handle, &lib.id, "/movies/revoked.mkv").await;
+
+        // Grant so the write passes, then revoke: the row still exists in the
+        // table but must vanish from continue-watching.
+        crate::models::user_library::grant(&ctx.handle, ctx.user_id.clone(), lib.id.clone())
+            .await
+            .expect("grant");
+        service
+            .update_position(
+                ctx.user_id.clone(),
+                item.id.clone(),
+                100.0,
+                DURATION,
+                false,
+                None,
+            )
+            .await
+            .expect("granted update");
+        crate::models::user_library::revoke(&ctx.handle, ctx.user_id.clone(), lib.id.clone())
+            .await
+            .expect("revoke");
+
+        let watching = service
+            .continue_watching(ctx.user_id, false, None)
+            .await
+            .expect("continue_watching");
+        assert!(
+            watching.is_empty(),
+            "revoked-library rows must not surface in continue-watching"
+        );
     }
 }

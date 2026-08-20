@@ -71,6 +71,7 @@ pub async fn update_playback_state(
             ItemId::parse_str(&id)?,
             body.position_seconds,
             body.duration_seconds,
+            auth.is_admin(),
             restriction(&auth).as_ref(),
         )
         .await?
@@ -104,6 +105,7 @@ pub async fn get_playback_state(
         .get_state(
             auth.id(),
             ItemId::parse_str(&id)?,
+            auth.is_admin(),
             restriction(&auth).as_ref(),
         )
         .await?
@@ -134,7 +136,7 @@ pub async fn get_continue_watching(
 ) -> Result<Json<Vec<ItemResponse>>, ApiError> {
     let restriction = restriction(&auth);
     let states = playback
-        .continue_watching(auth.id(), restriction.as_ref())
+        .continue_watching(auth.id(), auth.is_admin(), restriction.as_ref())
         .await?;
     // Join states to items by id, never by position: `get_items_in_order`
     // skips ids that no longer resolve, so a positional zip would silently
@@ -182,7 +184,12 @@ pub async fn get_next_up(
 ) -> Result<impl axum::response::IntoResponse, ApiError> {
     let restriction = restriction(&auth);
     match playback
-        .next_up(ItemId::parse_str(&id)?, restriction.as_ref())
+        .next_up(
+            auth.id(),
+            ItemId::parse_str(&id)?,
+            auth.is_admin(),
+            restriction.as_ref(),
+        )
         .await?
     {
         Some(next) => {
