@@ -29,6 +29,20 @@ use thiserror::Error;
 /// The default transcoder binary name resolved from `PATH`.
 pub const TRANSCODER: &str = "ffmpeg";
 
+/// The ffmpeg input argument for `input`: ffmpeg has no end-of-options
+/// marker, so a relative path starting with `-` would be parsed as an option
+/// (a library path like `-media/movies` is legal today). Anchor such paths
+/// with `./`; absolute paths are already unambiguous. Mirrors the HLS
+/// command's `input_arg`.
+fn anchored_input(input: &Path) -> String {
+    let s = input.to_string_lossy();
+    if !input.is_absolute() && s.starts_with('-') {
+        format!("./{s}")
+    } else {
+        s.into_owned()
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Transcode runner abstraction
 // ---------------------------------------------------------------------------
@@ -93,7 +107,9 @@ impl TranscodeRunner for FfmpegRunner {
             .arg("-loglevel")
             .arg("error")
             .arg("-i")
-            .arg(input);
+            // Anchor a relative dash-prefixed path so it can't be parsed as
+            // an ffmpeg option (same hardening as the HLS command).
+            .arg(anchored_input(input));
 
         if !video_encoder.is_empty() {
             cmd.arg("-c:v").arg(video_encoder);
@@ -154,7 +170,7 @@ impl TranscodeRunner for NvencRunner {
             .arg("-loglevel")
             .arg("error")
             .arg("-i")
-            .arg(input);
+            .arg(anchored_input(input));
 
         if !video_encoder.is_empty() {
             cmd.arg("-c:v").arg(video_encoder);
@@ -302,5 +318,25 @@ impl TranscodeRunner for StubTranscodeRunner {
             })?;
 
         Ok(TranscodeSession { child })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn anchored_input_prefixes_only_relative_dash_paths() {
+        assert_eq!(
+            anchored_input(Path::new("/media/movies/in.mkv")),
+            "/media/movies/in.mkv"
+        );
+        assert_eq!(anchored_input(Path::new("movies/in.mkv")), "movies/in.mkv");
+        // A relative path starting with `-` would be parsed as an ffmpeg
+        // option — the `./` anchor is exactly the hardening this helper adds.
+        assert_eq!(
+            anchored_input(Path::new("-media/movies/in.mkv")),
+            "./-media/movies/in.mkv"
+        );
     }
 }

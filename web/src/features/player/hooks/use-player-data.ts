@@ -15,6 +15,12 @@ import { useTechnicalInfo } from "@/hooks/use-items";
  *  (ADR-033: one concern per module) so the provider owns the playback
  *  lifecycle, not the fetching. */
 
+/** Every player query is session-scoped: the player owns its session state,
+ *  so tab refocus must not refetch (a refetch is pure waste at best, and for
+ *  the HLS session it re-minted and seeked playback back — the bug this
+ *  rule exists for). Spread into every query below. */
+const SESSION_SCOPED = { refetchOnWindowFocus: false } as const;
+
 export function useHlsSession(
   itemId: string,
   startSeconds: number | null,
@@ -38,7 +44,7 @@ export function useHlsSession(
     // re-mint it. The default refetchOnWindowFocus would fetch a new session
     // on every return to the tab, re-attaching the video at the session start
     // and seeking playback back to the resume/seek target.
-    refetchOnWindowFocus: false,
+    ...SESSION_SCOPED,
     // A 503 means the transcode slot is momentarily held by another session
     // (e.g. another tab under the concurrency cap) — the server frees it
     // when that session ends, so wait it out instead of surfacing the
@@ -56,9 +62,7 @@ export function useSubtitleTracks(itemId: string) {
     enabled: itemId.length > 0,
     // Tracks don't change mid-session; a 5-minute stale window is plenty.
     staleTime: 5 * 60_000,
-    // Session-scoped data: tab refocus must not refetch (same rule as the
-    // HLS session — nothing here changes while the player is open).
-    refetchOnWindowFocus: false,
+    ...SESSION_SCOPED,
   });
 }
 
@@ -71,7 +75,7 @@ export function useTrickplayManifest(itemId: string) {
     // up quietly (the seek preview simply hides; it's never an error state).
     staleTime: 5 * 60_000,
     retry: 1,
-    refetchOnWindowFocus: false,
+    ...SESSION_SCOPED,
   });
 }
 
@@ -88,7 +92,7 @@ export function useNextUp(itemId: string) {
     },
     enabled: itemId.length > 0,
     staleTime: 60_000,
-    refetchOnWindowFocus: false,
+    ...SESSION_SCOPED,
   });
 }
 
@@ -108,7 +112,7 @@ export function usePlaybackState(itemId: string) {
     // The player writes its own position while open — a focus refetch would
     // race the local saves and is pure waste. The resume decision reads this
     // once, before playback starts.
-    refetchOnWindowFocus: false,
+    ...SESSION_SCOPED,
   });
 }
 
@@ -128,8 +132,7 @@ export function usePlayerData(
     queryKey: itemKeys.detail(activeItemId),
     queryFn: async () => assertOk(await client.items.getById.get(activeItemId)),
     enabled: activeItemId.length > 0,
-    // The player holds its own copy; a focus refetch is pure waste.
-    refetchOnWindowFocus: false,
+    ...SESSION_SCOPED,
   });
   const {
     data: technicalInfo,
@@ -161,7 +164,7 @@ export function usePlayerData(
     queryKey: showKeys.seasonDetail(seasonId),
     queryFn: async () => assertOk(await client.shows.seasons.getById.get(seasonId)),
     enabled: seasonId.length > 0,
-    refetchOnWindowFocus: false,
+    ...SESSION_SCOPED,
   });
 
   const nextUpSeasonId = nextUp?.season_id ?? "";
@@ -169,7 +172,7 @@ export function usePlayerData(
     queryKey: showKeys.seasonDetail(nextUpSeasonId),
     queryFn: async () => assertOk(await client.shows.seasons.getById.get(nextUpSeasonId)),
     enabled: nextUpSeasonId.length > 0,
-    refetchOnWindowFocus: false,
+    ...SESSION_SCOPED,
   });
 
   const savePosition = useMutation({

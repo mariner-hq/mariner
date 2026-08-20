@@ -973,6 +973,15 @@ Nested keys use double-underscore (`__`) as separator. Semicolon (`;`) is the li
 
 **Registry expansion (2026-08-17):** the `EDITABLE_SETTINGS` registry grew from 12 to 24 entries. New hot settings: `trickplay.interval_seconds`, `trickplay.thumb_width`, `trickplay.thumb_height`, `trickplay.tile_columns`, `trickplay.ffmpeg_threads`, `trickplay.filter_threads` -- the runner and service read effective values per generation job, so thumbnail geometry changes apply to the next batch without a restart (sprite and manifest always use the same values). New restart-required settings: `hls.segment_ttl_seconds`, `oidc.auto_provision`, and the enrichment pipeline knobs (`enrichment.max_concurrent`, `per_item_timeout_seconds`, `probe_max_concurrent`, `probe_timeout_seconds`). New session sections `signin` / `streaming` / `enrichment` group the cards. Sessions also gained `DELETE /api/v1/sessions` -- revoke every session except the caller's own (the settings page's "End all other sessions").
 
+**`[hls]` section (MAR-031, expanded 2026-08-20):**
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `cache_dir` | `PathBuf` | `./data/hls` | Session segment cache root; env `MARINER_HLS__CACHE_DIR` |
+| `segment_ttl_seconds` | `u64` | `3600` | Idle-session TTL; the background cleanup task removes expired dirs (interval = half the TTL); env `MARINER_HLS__SEGMENT_TTL_SECONDS` |
+| `max_concurrent_sessions` | `usize` | `1` | Global transcode-slot cap (1–64, restart to apply); env `MARINER_HLS__MAX_CONCURRENT_SESSIONS` |
+| `max_sessions_per_user` | `usize` | `1` | Per-user transcode-slot cap (1–64, restart to apply) — one user's tabs/devices can't hold every global slot; env `MARINER_HLS__MAX_SESSIONS_PER_USER` |
+
 ---
 
 ## 9. Error Architecture
@@ -1059,6 +1068,8 @@ graph TD
 | `HlsServiceError::UnsupportedEncoder` | 422 | `unprocessable_entity` |
 | `HlsServiceError::Busy` (another HLS session holds the single transcode slot) | 503 | `service_unavailable` |
 | `HlsServiceError::SessionNotFound` (unknown session, or one owned by another user) | 404 | `not_found` |
+| `HlsServiceError::Stream` (item/file resolution — same mapping as the direct-stream route: not found/grant/restriction → 404, DB → 500) | 404/500 | `not_found` / `internal` |
+| `HlsServiceError::Playback` (playback-row write after the transcode started; the session is ended before this surfaces) | 404/500 | `not_found` / `internal` |
 | `ScanOrchestratorError::Busy` (background enrichment/probe/trickplay still active) | 409 | `conflict` |
 
 **Startup dependency check (MAR-040):** before the server starts, the

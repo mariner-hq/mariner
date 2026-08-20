@@ -53,7 +53,6 @@ export function SettingsQualitySection({
                   <button
                     type="button"
                     disabled={!controllable}
-                    aria-disabled={!controllable}
                     onClick={() => onQualityChange(quality.id)}
                     className={cn(
                       "flex w-full items-center justify-between rounded-lg px-3 py-2.5 text-left transition-colors",

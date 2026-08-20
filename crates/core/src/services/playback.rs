@@ -519,9 +519,13 @@ mod tests {
             &format!("/tv/test_show/s{}e{episode_number:02}.mkv", season_id),
             test_support::SeedMediaItemOptions {
                 size: 500_000_000,
+                mtime: t,
                 season_id: Some(season_id),
                 episode_number: Some(episode_number),
-                ..Default::default()
+                album_id: None,
+                track_number: None,
+                created_at: t,
+                updated_at: t,
             },
         )
         .await

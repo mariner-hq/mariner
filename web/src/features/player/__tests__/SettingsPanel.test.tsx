@@ -78,7 +78,8 @@ describe("SettingsPanel", () => {
         qualities={qualities}
         activeQuality="0"
         onQualityChange={vi.fn()}
-        mode="hls" qualityControllable
+        mode="hls"
+      qualityControllable
         audioTracks={[{ id: "aac", label: "AAC 2.0", channels: "2.0" }]}
         activeAudio="aac"
         onAudioChange={vi.fn()}
@@ -133,7 +134,8 @@ describe("SettingsPanel", () => {
         qualities={qualities}
         activeQuality="auto"
         onQualityChange={vi.fn()}
-        mode="hls" qualityControllable
+        mode="hls"
+      qualityControllable
         audioTracks={[]}
         activeAudio={null}
         onAudioChange={vi.fn()}
@@ -178,7 +180,8 @@ describe("SettingsPanel", () => {
         qualities={qualities}
         activeQuality="auto"
         onQualityChange={vi.fn()}
-        mode="hls" qualityControllable
+        mode="hls"
+      qualityControllable
         audioTracks={[]}
         activeAudio={null}
         onAudioChange={vi.fn()}
@@ -207,7 +210,8 @@ describe("SettingsPanel", () => {
         qualities={qualities}
         activeQuality="auto"
         onQualityChange={vi.fn()}
-        mode="hls" qualityControllable
+        mode="hls"
+      qualityControllable
         audioTracks={[]}
         activeAudio={null}
         onAudioChange={vi.fn()}
@@ -230,7 +234,8 @@ describe("SettingsPanel", () => {
         qualities={qualities}
         activeQuality="auto"
         onQualityChange={vi.fn()}
-        mode="hls" qualityControllable
+        mode="hls"
+      qualityControllable
         audioTracks={[]}
         activeAudio={null}
         onAudioChange={vi.fn()}
@@ -251,7 +256,8 @@ describe("SettingsPanel", () => {
         qualities={qualities}
         activeQuality="auto"
         onQualityChange={vi.fn()}
-        mode="hls" qualityControllable
+        mode="hls"
+      qualityControllable
         audioTracks={[]}
         activeAudio={null}
         onAudioChange={vi.fn()}
@@ -280,7 +286,8 @@ describe("SettingsPanel", () => {
         qualities={qualities}
         activeQuality="auto"
         onQualityChange={vi.fn()}
-        mode="hls" qualityControllable
+        mode="hls"
+      qualityControllable
         audioTracks={[]}
         activeAudio={null}
         onAudioChange={vi.fn()}

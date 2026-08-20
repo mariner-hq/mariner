@@ -64,8 +64,8 @@ pub use error::ServiceError;
 pub use favorite::FavoriteService;
 pub use genre::{GenreService, GenreWithCount};
 pub use hls::{
-    HlsService, HlsServiceError, HlsSessionInfo, HlsSessionOptions, PlaybackRequest,
-    StartedHlsSession,
+    HlsService, HlsServiceError, HlsSessionInfo, HlsSessionOptions, HlsSessionOwner,
+    PlaybackRequest, StartedHlsSession,
 };
 pub use item::{ItemDeleteResult, ItemService};
 pub use library::guess_library_type;
