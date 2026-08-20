@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from "react";
+import { memo, useCallback, useMemo } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { NextUpCard } from "@/pages/player/NextUpCard";
 import { PlayerErrorOverlay } from "@/pages/player/PlayerErrorOverlay";
@@ -20,8 +20,12 @@ import { strings } from "@/lib/strings";
  * The root is pointer-transparent: clicks on the empty picture area must
  * reach the `<video>` (toggle play/pause); each interactive piece opts back
  * in with `pointer-events-auto`.
+ *
+ * Memoized: the provider re-renders on every position tick, and this chrome
+ * reads no per-tick values (the seek bar subscribes itself via
+ * `usePlayerPosition`) — so the whole shell bails out of the 4 Hz path.
  */
-export function PlayerShell() {
+export const PlayerShell = memo(function PlayerShell() {
   const navigate = useNavigate();
   const {
     item,
@@ -36,7 +40,6 @@ export function PlayerShell() {
     resumePosition,
     qualityLevels,
     activeQuality,
-    sessionStart,
     state,
     derived,
     actions,
@@ -190,10 +193,6 @@ export function PlayerShell() {
       >
         <PlayerControls
           playing={state.playing}
-          position={state.position}
-          duration={state.duration}
-          buffered={state.buffered}
-          sessionStart={sessionStart}
           trickplay={trickplay}
           volume={state.volume}
           muted={state.muted}
@@ -257,7 +256,7 @@ export function PlayerShell() {
       />
     </div>
   );
-}
+});
 
 /** Small shared retry affordance for the failure overlays. */
 function RetryButton({ onRetry }: { onRetry: () => void }) {

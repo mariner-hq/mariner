@@ -4,7 +4,13 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 // binding initialized before the mock is first requested.
 import { createClientMockShape } from "@/test/mocks/client";
 import { render, screen, waitFor } from "@testing-library/react";
-import { DEFAULT_SUBTITLE_STYLE, PlayerContext, type PlayerContextValue, type SubtitleStyle } from "@/hooks/use-player";
+import {
+  DEFAULT_SUBTITLE_STYLE,
+  PlayerContext,
+  PlayerPositionContext,
+  type PlayerContextValue,
+  type SubtitleStyle,
+} from "@/hooks/use-player";
 import { SubtitleLayer } from "@/pages/player/SubtitleLayer";
 import { parseWebVtt } from "@/lib/webvtt";
 
@@ -25,13 +31,17 @@ function subtitleMock() {
   return vi.mocked(shape.subtitles.items.subtitles.getById.get);
 }
 
-/** Minimal context: the layer only reads `state.position` + `state.subtitleStyle`. */
+/** Minimal contexts: the layer reads `state.subtitleStyle` from the player
+ *  context and `position` from the high-frequency telemetry context. */
 function renderLayer(position: number, subtitleStyle: SubtitleStyle = DEFAULT_SUBTITLE_STYLE) {
-  const value = { state: { position, subtitleStyle } } as unknown as PlayerContextValue;
+  const value = { state: { subtitleStyle } } as unknown as PlayerContextValue;
+  const positionValue = { position, buffered: 0, duration: 0, sessionStart: 0 };
   return render(
-    <PlayerContext.Provider value={value}>
-      <SubtitleLayer itemId="item-1" trackId="sub-1" offset={0} />
-    </PlayerContext.Provider>,
+    <PlayerPositionContext.Provider value={positionValue}>
+      <PlayerContext.Provider value={value}>
+        <SubtitleLayer itemId="item-1" trackId="sub-1" offset={0} />
+      </PlayerContext.Provider>
+    </PlayerPositionContext.Provider>,
   );
 }
 
@@ -126,9 +136,13 @@ describe("SubtitleLayer", () => {
     expect(screen.queryByText("Hello there")).toBeNull();
 
     rerender(
-      <PlayerContext.Provider value={{ state: { position: 2, subtitleStyle: DEFAULT_SUBTITLE_STYLE } } as unknown as PlayerContextValue}>
-        <SubtitleLayer itemId="item-1" trackId={null} offset={0} />
-      </PlayerContext.Provider>,
+      <PlayerPositionContext.Provider
+        value={{ position: 2, buffered: 0, duration: 0, sessionStart: 0 }}
+      >
+        <PlayerContext.Provider value={{ state: { subtitleStyle: DEFAULT_SUBTITLE_STYLE } } as unknown as PlayerContextValue}>
+          <SubtitleLayer itemId="item-1" trackId={null} offset={0} />
+        </PlayerContext.Provider>
+      </PlayerPositionContext.Provider>,
     );
     expect(screen.queryByText("Hello there")).toBeNull();
   });

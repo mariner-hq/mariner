@@ -68,22 +68,12 @@ export interface PlayerContextValue {
   resumePosition: number | null;
   qualityLevels: QualityOption[];
   activeQuality: string;
-  /** The current session's start offset in content seconds (0 = from the
-   *  beginning). Media-element time is relative to the session window, so
-   *  every position read/write is offset by this. */
-  sessionStart: number;
   videoRef: RefObject<HTMLVideoElement | null>;
   stageRef: RefObject<HTMLDivElement | null>;
 
   /* ---- State ---- */
   state: {
     playing: boolean;
-    /** Content-time position (media time + session start). */
-    position: number;
-    /** Content-time total (probed duration) — never the growing window. */
-    duration: number;
-    /** Content-time buffered edge (media buffered end + session start). */
-    buffered: number;
     volume: number;
     muted: boolean;
     isFullscreen: boolean;
@@ -160,7 +150,42 @@ export interface PlayerContextValue {
   };
 }
 
+/**
+ * The player's high-frequency playback telemetry, split out of
+ * `PlayerContextValue` so the ~4 Hz position ticks re-render only the seek
+ * bar and the subtitle layer — every other chrome consumer subscribes to
+ * `usePlayer()` and stays out of the tick path (ADR-033).
+ */
+export interface PlayerPositionContextValue {
+  /** Content-time position (media time + session start). */
+  position: number;
+  /** Content-time total (probed duration) — never the growing window. */
+  duration: number;
+  /** Content-time buffered edge (media buffered end + session start). */
+  buffered: number;
+  /** The current session's start offset in content seconds (0 = from the
+   *  beginning). Media-element time is relative to the session window, so
+   *  every position read/write is offset by this. */
+  sessionStart: number;
+}
+
 export const PlayerContext = createContext<PlayerContextValue | null>(null);
+
+export const PlayerPositionContext = createContext<PlayerPositionContextValue | null>(null);
+
+/**
+ * Consume the player's high-frequency playback telemetry. Only components
+ * that need per-tick values (the seek bar via PlayerControls, the subtitle
+ * layer) should call this — everything else uses `usePlayer()` so it never
+ * re-renders on position ticks.
+ */
+export function usePlayerPosition(): PlayerPositionContextValue {
+  const value = useContext(PlayerPositionContext);
+  if (!value) {
+    throw new Error("usePlayerPosition must be used within PlayerProvider");
+  }
+  return value;
+}
 
 /**
  * Consume the player engine. Only valid inside `PlayerProvider` — the

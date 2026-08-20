@@ -1,5 +1,6 @@
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { Captions, Maximize, Minimize, Pause, PictureInPicture, Play, RotateCcw, RotateCw, Settings, Volume2, VolumeX } from "lucide-react";
+import { usePlayerPosition } from "@/hooks/use-player";
 import { SeekBar } from "@/pages/player/SeekBar";
 import { formatTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -8,11 +9,6 @@ import type { TrickplayManifest } from "@/lib/trickplay";
 
 export interface PlayerControlsProps {
   playing: boolean;
-  position: number;
-  duration: number;
-  buffered: number;
-  /** Content-time offset of the session window (0 = from the beginning). */
-  sessionStart: number;
   /** Trickplay manifest for seek-preview thumbnails (null hides them). */
   trickplay: TrickplayManifest | null;
   volume: number;
@@ -36,13 +32,11 @@ export interface PlayerControlsProps {
  *  mouse can cross the gap to the slider without the popup vanishing. */
 const VOLUME_HOVER_GRACE_MS = 350;
 
-/** Bottom player control bar — seek + transport + settings (07 main controls). */
+/** Bottom player control bar — seek + transport + settings (07 main controls).
+ *  Reads position/duration/buffered from the high-frequency telemetry context
+ *  so the seek bar updates at 4 Hz without re-rendering the chrome above it. */
 export const PlayerControls = memo(function PlayerControls({
   playing,
-  position,
-  duration,
-  buffered,
-  sessionStart,
   trickplay,
   volume,
   muted,
@@ -59,6 +53,7 @@ export const PlayerControls = memo(function PlayerControls({
   onForward,
   className,
 }: PlayerControlsProps) {
+  const { position, buffered, duration, sessionStart } = usePlayerPosition();
   // Hover-intent for the volume popup: opening is instant, closing waits a
   // grace period (cancelled on re-entry) so the pointer can travel from the
   // icon to the slider. Keyboard focus opens it too (the input stays in the
