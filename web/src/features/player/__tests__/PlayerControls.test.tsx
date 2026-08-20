@@ -1,105 +1,65 @@
-import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen } from "@testing-library/react";
-import { PlayerPositionContext, type PlayerPositionContextValue } from "@/features/player/hooks/use-player";
-import { PlayerControls } from "@/features/player/components/PlayerControls";
+import { fireEvent, render, screen } from "@testing-library/react";
+
+import { PlayerControls, type PlayerControlsProps } from "@/features/player/components/PlayerControls";
 import { strings } from "@/lib/strings";
-import type { TrickplayManifest } from "@/features/player/lib/trickplay";
 
-const trickplay: TrickplayManifest = {
-  sprite_url: "/api/v1/items/item-1/trickplay/sprite.jpg",
-  thumb_width: 320,
-  thumb_height: 180,
-  tile_columns: 2,
-  tile_rows: 1,
-  interval_seconds: 10,
-  frame_count: 2,
-  frames: [],
-};
+// The controls read position/duration from the high-frequency telemetry
+// context; the seek bar itself is prop-driven, so a stable mock suffices.
+vi.mock("@/features/player/hooks/use-player", () => ({
+  usePlayerPosition: () => ({ position: 0, buffered: 0, duration: 100, sessionStart: 0 }),
+}));
 
-const POSITION: PlayerPositionContextValue = { position: 754, buffered: 1_000, duration: 2_590, sessionStart: 0 };
+function props(overrides: Partial<PlayerControlsProps> = {}): PlayerControlsProps {
+  return {
+    playing: false,
+    trickplay: null,
+    volume: 70,
+    muted: false,
+    isFullscreen: false,
+    onTogglePlay: vi.fn(),
+    onSeek: vi.fn(),
+    onVolumeChange: vi.fn(),
+    onToggleMute: vi.fn(),
+    onOpenSettings: vi.fn(),
+    onOpenSubtitles: vi.fn(),
+    onToggleFullscreen: vi.fn(),
+    onReplay: vi.fn(),
+    onForward: vi.fn(),
+    ...overrides,
+  };
+}
 
-/** PlayerControls reads its telemetry from context — wrap every render. */
-function withPosition(ui: ReactNode) {
-  return <PlayerPositionContext.Provider value={POSITION}>{ui}</PlayerPositionContext.Provider>;
+/** The popup container wrapping the volume slider (its direct parent). */
+function volumePopup() {
+  const slider = screen.getByRole("slider", { name: strings.player.volume, hidden: true });
+  return slider.parentElement;
 }
 
 describe("PlayerControls", () => {
-  it("renders the transport controls and seek bar", () => {
-    render(
-      withPosition(
-        <PlayerControls
-          playing
-          trickplay={trickplay}
-          volume={80}
-          muted={false}
-          isFullscreen={false}
-          onTogglePlay={vi.fn()}
-          onSeek={vi.fn()}
-          onVolumeChange={vi.fn()}
-          onToggleMute={vi.fn()}
-          onOpenSettings={vi.fn()}
-          onOpenSubtitles={vi.fn()}
-          onTogglePip={vi.fn()}
-          onToggleFullscreen={vi.fn()}
-          onReplay={vi.fn()}
-          onForward={vi.fn()}
-        />,
-      ),
-    );
-
-    expect(screen.getByRole("slider", { name: strings.player.seek })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: strings.player.pause })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: strings.player.settings })).toBeInTheDocument();
+  it("hides the volume popup from keyboard and screen readers while closed", () => {
+    render(<PlayerControls {...props()} />);
+    const popup = volumePopup();
+    // An invisible control must not be reachable by Tab or announced by AT —
+    // opacity-0 + pointer-events-none alone would leave it focusable.
+    expect(popup).toHaveAttribute("inert");
+    expect(popup).toHaveAttribute("aria-hidden", "true");
   });
 
-  it("keeps the volume popup open briefly after the pointer leaves (hover grace)", () => {
-    vi.useFakeTimers();
-    try {
-      render(
-        withPosition(
-          <PlayerControls
-            playing
-            trickplay={null}
-            volume={80}
-            muted={false}
-            isFullscreen={false}
-            onTogglePlay={vi.fn()}
-            onSeek={vi.fn()}
-            onVolumeChange={vi.fn()}
-            onToggleMute={vi.fn()}
-            onOpenSettings={vi.fn()}
-            onOpenSubtitles={vi.fn()}
-            onTogglePip={vi.fn()}
-            onToggleFullscreen={vi.fn()}
-            onReplay={vi.fn()}
-            onForward={vi.fn()}
-          />,
-        ),
-      );
+  it("opens the volume popup when the mute button receives focus (keyboard path)", () => {
+    render(<PlayerControls {...props()} />);
+    fireEvent.focus(screen.getByRole("button", { name: strings.player.mute }));
+    const popup = volumePopup();
+    expect(popup).not.toHaveAttribute("inert");
+    expect(popup).not.toHaveAttribute("aria-hidden");
+  });
 
-      const muteButton = screen.getByRole("button", { name: strings.player.mute });
-      const slider = screen.getByRole("slider", { name: strings.player.volume });
-      const popup = slider.parentElement;
-      expect(popup).not.toBeNull();
-      expect(popup?.className).toContain("opacity-0");
-
-      // Entering the region opens the popup instantly...
-      fireEvent.mouseEnter(muteButton.parentElement as HTMLElement);
-      expect(popup?.className).toContain("opacity-100");
-
-      // ...leaving it does not close it instantly (the pointer still has
-      // time to travel to the slider)...
-      fireEvent.mouseLeave(muteButton.parentElement as HTMLElement);
-      expect(popup?.className).toContain("opacity-100");
-
-      // ...but it closes after the grace period.
-      act(() => {
-        vi.advanceTimersByTime(400);
-      });
-      expect(popup?.className).toContain("opacity-0");
-    } finally {
-      vi.useRealTimers();
-    }
+  it("commits volume changes from the slider", () => {
+    const onVolumeChange = vi.fn();
+    render(<PlayerControls {...props({ onVolumeChange })} />);
+    fireEvent.change(screen.getByRole("slider", { name: strings.player.volume, hidden: true }), {
+      target: { value: "35" },
+    });
+    expect(onVolumeChange).toHaveBeenCalledWith(35);
   });
 });

@@ -35,7 +35,7 @@ function makeParts() {
   return { videoRef, liveRef, positionRef, totalDurationRef, wasPlayingRef, unmountRef, queryClient, savePosition, endSession };
 }
 
-function setup(overrides: { playing?: boolean; sessionActive?: boolean } = {}) {
+function setup(overrides: { playing?: boolean; itemActive?: boolean } = {}) {
   const parts = makeParts();
   const view = renderHook(() =>
     usePositionPersistence({
@@ -47,7 +47,7 @@ function setup(overrides: { playing?: boolean; sessionActive?: boolean } = {}) {
       unmountRef: parts.unmountRef,
       savePosition: parts.savePosition,
       queryClient: parts.queryClient,
-      sessionActive: overrides.sessionActive ?? false,
+      itemActive: overrides.itemActive ?? false,
       endSession: parts.endSession,
       playing: overrides.playing ?? false,
     }),
@@ -102,7 +102,7 @@ describe("usePositionPersistence", () => {
         unmountRef: parts.unmountRef,
         savePosition: parts.savePosition,
         queryClient: parts.queryClient,
-        sessionActive: false,
+        itemActive: false,
         endSession: parts.endSession,
         playing: playing.value,
       }),
@@ -126,7 +126,7 @@ describe("usePositionPersistence", () => {
         unmountRef: parts.unmountRef,
         savePosition: parts.savePosition,
         queryClient: parts.queryClient,
-        sessionActive: false,
+        itemActive: false,
         endSession: parts.endSession,
         playing: playing.value,
       }),
@@ -145,8 +145,8 @@ describe("usePositionPersistence", () => {
     );
   });
 
-  it("persists and ends the session on pagehide while a session is active", () => {
-    const { endSession } = setup({ sessionActive: true });
+  it("persists and ends the session on pagehide while an item is open (HLS)", () => {
+    const { endSession } = setup({ itemActive: true });
     act(() => {
       window.dispatchEvent(new Event("pagehide"));
     });
@@ -154,8 +154,19 @@ describe("usePositionPersistence", () => {
     expect(endSession).toHaveBeenCalled();
   });
 
-  it("does not listen for pagehide without an active session", () => {
-    const { endSession } = setup({ sessionActive: false });
+  it("persists on pagehide in direct mode — no session to end, the position must still land", () => {
+    // Direct mode has no HLS session: the provider passes itemActive=true and
+    // an endSession that no-ops. The save itself must still fire — this was
+    // the gap (the listener used to require an HLS session).
+    setup({ itemActive: true });
+    act(() => {
+      window.dispatchEvent(new Event("pagehide"));
+    });
+    expect(playbackStatePutMock).toHaveBeenCalled();
+  });
+
+  it("does not listen for pagehide without an open item", () => {
+    const { endSession } = setup({ itemActive: false });
     act(() => {
       window.dispatchEvent(new Event("pagehide"));
     });

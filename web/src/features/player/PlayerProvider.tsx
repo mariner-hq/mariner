@@ -216,7 +216,9 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     unmountRef,
     savePosition,
     queryClient,
-    sessionActive: Boolean(hlsSession),
+    // Any open item gets the pagehide save — direct mode included (no HLS
+    // session to end; `endSession` no-ops there).
+    itemActive: activeItemId.length > 0,
     endSession,
     playing,
   });
