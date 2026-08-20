@@ -1,6 +1,7 @@
 import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { MediaDispatch } from "@/lib/media-reducer";
 import { usePlayerTransport } from "@/hooks/use-player-transport";
 import type { LiveState } from "@/lib/player-utils";
 
@@ -20,7 +21,7 @@ function setup(overrides: { mode?: "direct" | "hls" | null; mediaWindowEnd?: num
   const autoPlayRef = { current: false };
   const playingRef = { current: true };
   const setStartSeconds = vi.fn();
-  const setPosition = vi.fn();
+  const dispatch = vi.fn() as unknown as MediaDispatch;
   const view = renderHook(() =>
     usePlayerTransport({
       videoRef,
@@ -31,10 +32,10 @@ function setup(overrides: { mode?: "direct" | "hls" | null; mediaWindowEnd?: num
       autoPlayRef,
       playingRef,
       setStartSeconds,
-      setPosition,
+      dispatch,
     }),
   );
-  return { view, videoRef, liveRef, modeRef, endSessionRef, autoPlayRef, playingRef, setStartSeconds, setPosition };
+  return { view, videoRef, liveRef, modeRef, endSessionRef, autoPlayRef, playingRef, setStartSeconds, dispatch };
 }
 
 beforeEach(() => {
@@ -67,12 +68,12 @@ describe("usePlayerTransport", () => {
   });
 
   it("re-mints the session for a far seek past the transcoded edge", () => {
-    const { view, setStartSeconds, setPosition, endSessionRef, autoPlayRef, playingRef } = setup();
+    const { view, setStartSeconds, dispatch, endSessionRef, autoPlayRef, playingRef } = setup();
     // Edge = start(0) + mediaWindowEnd(600); slack 30 → 700 is far.
     act(() => view.result.current.seek(2_000));
     expect(endSessionRef.current).toHaveBeenCalled();
     expect(setStartSeconds).toHaveBeenCalledWith(2_000);
-    expect(setPosition).toHaveBeenCalledWith(2_000);
+    expect(dispatch).toHaveBeenCalledWith({ type: "position", position: 2_000 });
     expect(autoPlayRef.current).toBe(playingRef.current);
   });
 

@@ -1,11 +1,12 @@
 import { useCallback } from "react";
-import type { Dispatch, RefObject, SetStateAction } from "react";
+import type { RefObject } from "react";
+
+import type { MediaDispatch } from "@/lib/media-reducer";
 
 interface VolumeParams {
   videoRef: RefObject<HTMLVideoElement | null>;
   volumeRef: RefObject<number>;
-  setVolumeState: Dispatch<SetStateAction<number>>;
-  setMutedState: Dispatch<SetStateAction<boolean>>;
+  dispatch: MediaDispatch;
 }
 
 /**
@@ -14,7 +15,7 @@ interface VolumeParams {
  * hook, so the reducer stays the single source of truth) and in the ref for
  * the once-bound handlers.
  */
-export function usePlayerVolume({ videoRef, volumeRef, setVolumeState, setMutedState }: VolumeParams) {
+export function usePlayerVolume({ videoRef, volumeRef, dispatch }: VolumeParams) {
   const setVolume = useCallback(
     (value: number) => {
       volumeRef.current = value;
@@ -23,17 +24,16 @@ export function usePlayerVolume({ videoRef, volumeRef, setVolumeState, setMutedS
         video.volume = value / 100;
         video.muted = false;
       }
-      setVolumeState(value);
-      setMutedState(false);
+      dispatch({ type: "volume", volume: value, muted: false });
     },
-    [videoRef, volumeRef, setVolumeState, setMutedState],
+    [videoRef, volumeRef, dispatch],
   );
 
   const toggleMute = useCallback(() => {
     const video = videoRef.current;
     if (video) video.muted = !video.muted;
-    setMutedState((prev) => !prev);
-  }, [videoRef, setMutedState]);
+    dispatch({ type: "toggleMute" });
+  }, [videoRef, dispatch]);
 
   const changeVolume = useCallback(
     (delta: number) => {
@@ -44,10 +44,9 @@ export function usePlayerVolume({ videoRef, volumeRef, setVolumeState, setMutedS
         video.volume = next / 100;
         video.muted = false;
       }
-      setVolumeState(next);
-      setMutedState(false);
+      dispatch({ type: "volume", volume: next, muted: false });
     },
-    [videoRef, volumeRef, setVolumeState, setMutedState],
+    [videoRef, volumeRef, dispatch],
   );
 
   return { setVolume, toggleMute, changeVolume };
