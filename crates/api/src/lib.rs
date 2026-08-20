@@ -488,7 +488,7 @@ impl AppState {
             stream_service: StreamService::new(pool.clone()),
             transcode_service: TranscodeService::with_default_runner(),
             subtitle_service: SubtitleService::new(pool.clone()),
-            hls_service: HlsService::new(std::path::PathBuf::from("./data/hls"), 3600, 1),
+            hls_service: HlsService::new(std::path::PathBuf::from("./data/hls"), 3600, 1, 1),
             download_service: DownloadService::new(
                 pool.clone(),
                 std::path::PathBuf::from("./data/downloads"),

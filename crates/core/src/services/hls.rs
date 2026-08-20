@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 use thiserror::Error;
-use tokio::sync::{watch, Semaphore};
+use tokio::sync::{watch, Mutex, OwnedSemaphorePermit, Semaphore};
 
 // ---------------------------------------------------------------------------
 // Public types
@@ -153,10 +153,18 @@ pub struct HlsService {
     semaphore: Arc<Semaphore>,
     /// Configured concurrent-session cap (see `hls.max_concurrent_sessions`).
     max_concurrent: usize,
+    /// Configured per-user cap (see `hls.max_sessions_per_user`): one user's
+    /// tabs/devices must not be able to hold every transcode slot.
+    max_per_user: usize,
+    /// One semaphore per user with `max_per_user` permits, each held exactly
+    /// as long as the global one (released when the transcode ends or the
+    /// watchdog kills it). Entries with all permits available are pruned by
+    /// `cleanup_expired`.
+    per_user: Arc<Mutex<HashMap<String, Arc<Semaphore>>>>,
     nvenc_available: bool,
     /// Live sessions by id — `end_session` cancels a specific transcode, and
     /// each session task deregisters itself when it exits.
-    sessions: Arc<tokio::sync::Mutex<HashMap<String, SessionEntry>>>,
+    sessions: Arc<Mutex<HashMap<String, SessionEntry>>>,
 }
 
 /// Pick the video encoder for an HLS session: the NVENC equivalent when
@@ -175,16 +183,25 @@ fn resolve_video_encoder(nvenc_available: bool, sw_encoder: &'static str) -> &'s
 impl HlsService {
     /// Create an HLS service with software-only encoding and `max_concurrent`
     /// concurrent transcode sessions (each session is one ffmpeg process
-    /// encoding the whole rendition ladder).
-    pub fn new(cache_dir: PathBuf, segment_ttl_seconds: u64, max_concurrent: usize) -> Self {
+    /// encoding the whole rendition ladder). `max_sessions_per_user` caps how
+    /// many of those sessions a single user may hold at once.
+    pub fn new(
+        cache_dir: PathBuf,
+        segment_ttl_seconds: u64,
+        max_concurrent: usize,
+        max_sessions_per_user: usize,
+    ) -> Self {
         let max_concurrent = max_concurrent.max(DEFAULT_MAX_CONCURRENT_HLS);
+        let max_per_user = max_sessions_per_user.max(1);
         Self {
             cache_dir,
             segment_ttl: Duration::from_secs(segment_ttl_seconds),
             semaphore: Arc::new(Semaphore::new(max_concurrent)),
             max_concurrent,
+            max_per_user,
+            per_user: Arc::new(Mutex::new(HashMap::new())),
             nvenc_available: false,
-            sessions: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
+            sessions: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
@@ -207,6 +224,31 @@ impl HlsService {
     /// The configured number of concurrent transcode sessions.
     pub fn max_concurrent(&self) -> usize {
         self.max_concurrent
+    }
+
+    /// The configured per-user cap on concurrent transcode sessions.
+    pub fn max_per_user(&self) -> usize {
+        self.max_per_user
+    }
+
+    /// Acquire one of `user_id`'s per-user transcode permits (cap
+    /// `hls.max_sessions_per_user`). Same `SESSION_SLOT_WAIT` timeout as the
+    /// global pool — a same-client session was cancelled just before, so its
+    /// permit frees within the window (the quick-reopen path).
+    async fn acquire_per_user(
+        &self,
+        user_id: &str,
+    ) -> Result<OwnedSemaphorePermit, HlsServiceError> {
+        let semaphore = {
+            let mut map = self.per_user.lock().await;
+            map.entry(user_id.to_string())
+                .or_insert_with(|| Arc::new(Semaphore::new(self.max_per_user)))
+                .clone()
+        };
+        tokio::time::timeout(SESSION_SLOT_WAIT, semaphore.acquire_owned())
+            .await
+            .map_err(|_| HlsServiceError::Busy)?
+            .map_err(|_| HlsError::SpawnError("HLS per-user semaphore closed".into()).into())
     }
 
     /// Start an HLS transcoding session for a media item.
@@ -273,11 +315,25 @@ impl HlsService {
         self.cancel_sessions_for_client(user_id.as_str(), options.client_id.as_deref())
             .await;
 
+        // Per-user cap first (the stricter limit): the same-client session
+        // was just cancelled, so its permit frees within the wait window — the
+        // quick-reopen path behaves exactly like the global slot wait.
+        let user_permit = self.acquire_per_user(user_id.as_str()).await?;
+
         let permit =
-            tokio::time::timeout(SESSION_SLOT_WAIT, self.semaphore.clone().acquire_owned())
+            match tokio::time::timeout(SESSION_SLOT_WAIT, self.semaphore.clone().acquire_owned())
                 .await
-                .map_err(|_| HlsServiceError::Busy)?
-                .map_err(|_| HlsError::SpawnError("HLS semaphore closed".into()))?;
+            {
+                Ok(Ok(permit)) => permit,
+                Ok(Err(_)) => {
+                    drop(user_permit);
+                    return Err(HlsError::SpawnError("HLS semaphore closed".into()).into());
+                }
+                Err(_) => {
+                    drop(user_permit);
+                    return Err(HlsServiceError::Busy);
+                }
+            };
 
         let mut session_dir = hls::create_session_dir(&self.cache_dir).await?;
         let mut session_id = session_dir
@@ -373,9 +429,11 @@ impl HlsService {
 
         tokio::spawn(async move {
             // The transcode slot stays held for the session's whole life: the
-            // permit lives here, not in `start_session`, so concurrent
-            // sessions are actually capped at MAX_CONCURRENT_HLS. It is
-            // released when the transcode ends or the watchdog kills it.
+            // permits live here, not in `start_session`, so concurrent
+            // sessions are actually capped at MAX_CONCURRENT_HLS (global) and
+            // at `max_sessions_per_user` (per user). They are released when
+            // the transcode ends or the watchdog kills it.
+            let _user_permit = user_permit;
             let _permit = permit;
             let mut cancel_rx = Some(cancel_rx);
 
@@ -603,6 +661,17 @@ impl HlsService {
         for id in &dead {
             sessions.remove(id);
         }
+
+        // Prune per-user semaphores nobody holds anymore — without this the
+        // map would accumulate one entry per user who ever streamed. All
+        // user semaphores are created with `max_per_user` permits, so a fully
+        // available one means nobody is holding a session.
+        let cap = self.max_per_user;
+        self.per_user
+            .lock()
+            .await
+            .retain(|_, sem| sem.available_permits() < cap);
+
         Ok(removed + purged)
     }
 }
@@ -641,23 +710,78 @@ mod tests {
     #[test]
     fn service_creates_with_defaults() {
         let (_tmp, cache) = test_cache_dir();
-        let service = HlsService::new(cache.clone(), 3600, 1);
+        let service = HlsService::new(cache.clone(), 3600, 1, 1);
         assert_eq!(service.cache_dir(), cache.as_path());
         assert_eq!(service.segment_ttl(), Duration::from_secs(3600));
         assert_eq!(service.max_concurrent(), 1);
+        assert_eq!(service.max_per_user(), 1);
     }
 
     #[test]
     fn service_caps_at_the_configured_concurrency() {
         let (_tmp, cache) = test_cache_dir();
-        let service = HlsService::new(cache, 3600, 3);
+        let service = HlsService::new(cache, 3600, 3, 1);
         assert_eq!(service.max_concurrent(), 3);
+        assert_eq!(service.max_per_user(), 1);
+    }
+
+    #[tokio::test]
+    async fn per_user_cap_limits_one_user_to_max_sessions_per_user() {
+        let (_tmp, cache) = test_cache_dir();
+        let service = HlsService::new(cache, 3600, 4, 1); // 4 global slots, 1 per user
+        let alice = "550e8400-e29b-41d4-a716-446655440000";
+        let bob = "550e8400-e29b-41d4-a716-446655440001";
+
+        let alice_permit = service.acquire_per_user(alice).await.expect("alice 1");
+        // Bob is independent of Alice's cap.
+        let bob_permit = service.acquire_per_user(bob).await.expect("bob 1");
+
+        // Alice's second request must stay blocked while she holds her slot
+        // (the bounded wait would end in Busy) — one user can't hold every
+        // global slot by opening many tabs/devices.
+        let mut alice_second = {
+            let service = service.clone();
+            tokio::spawn(async move { service.acquire_per_user(alice).await })
+        };
+        tokio::select! {
+            _ = tokio::time::sleep(std::time::Duration::from_millis(300)) => {}
+            result = &mut alice_second => {
+                panic!("second session acquired while the cap is held: {result:?}")
+            }
+        }
+
+        // Dropping her permit frees the slot — the queued acquire (the
+        // quick-reopen path) then completes.
+        drop(alice_permit);
+        let retry = tokio::time::timeout(std::time::Duration::from_secs(2), alice_second)
+            .await
+            .expect("acquire completes once the slot frees")
+            .expect("no error");
+        drop((bob_permit, retry));
+    }
+
+    #[tokio::test]
+    async fn cleanup_expired_prunes_unused_per_user_semaphores() {
+        let (_tmp, cache) = test_cache_dir();
+        let service = HlsService::new(cache, 3600, 4, 2);
+        let alice = "550e8400-e29b-41d4-a716-446655440000";
+        {
+            let _permit = service.acquire_per_user(alice).await.expect("alice");
+            assert_eq!(service.per_user.lock().await.len(), 1, "entry while in use");
+        }
+        // Permit dropped — all permits available again, so the entry is pruned
+        // on the next cleanup pass (users don't accumulate in the map).
+        service.cleanup_expired().await.expect("cleanup");
+        assert!(
+            service.per_user.lock().await.is_empty(),
+            "unused per-user semaphores must be pruned"
+        );
     }
 
     #[test]
     fn session_dir_resolves_correctly() {
         let (_tmp, cache) = test_cache_dir();
-        let service = HlsService::new(cache.clone(), 3600, 1);
+        let service = HlsService::new(cache.clone(), 3600, 1, 1);
         let id = uuid::Uuid::new_v4().to_string();
         assert_eq!(service.session_dir(&id), Some(cache.join(id)));
     }
@@ -665,7 +789,7 @@ mod tests {
     #[test]
     fn session_dir_rejects_non_uuid_segments() {
         let (_tmp, cache) = test_cache_dir();
-        let service = HlsService::new(cache.clone(), 3600, 1);
+        let service = HlsService::new(cache.clone(), 3600, 1, 1);
         // Path traversal / junk segments must never resolve to a path.
         assert_eq!(service.session_dir(".."), None);
         assert_eq!(service.session_dir("abc123"), None);
@@ -675,7 +799,7 @@ mod tests {
     #[test]
     fn with_nvenc_sets_flag() {
         let (_tmp, cache) = test_cache_dir();
-        let service = HlsService::new(cache, 3600, 1).with_nvenc();
+        let service = HlsService::new(cache, 3600, 1, 1).with_nvenc();
         assert!(service.nvenc_available);
     }
 
@@ -696,7 +820,7 @@ mod tests {
     #[tokio::test]
     async fn cleanup_returns_zero_for_empty_cache() {
         let (_tmp, cache) = test_cache_dir();
-        let service = HlsService::new(cache, 1, 1); // 1-second TTL
+        let service = HlsService::new(cache, 1, 1, 1); // 1-second TTL
         let removed = service
             .cleanup_expired()
             .await
@@ -751,7 +875,7 @@ mod tests {
     #[tokio::test]
     async fn end_session_cancels_an_owned_session() {
         let (_tmp, cache) = test_cache_dir();
-        let service = HlsService::new(cache, 3600, 1);
+        let service = HlsService::new(cache, 3600, 1, 1);
         let session_id = uuid::Uuid::new_v4().to_string();
         let mut rx = register_test_session(
             &service,
@@ -777,7 +901,7 @@ mod tests {
     #[tokio::test]
     async fn end_session_denies_other_users() {
         let (_tmp, cache) = test_cache_dir();
-        let service = HlsService::new(cache, 3600, 1);
+        let service = HlsService::new(cache, 3600, 1, 1);
         let session_id = uuid::Uuid::new_v4().to_string();
         let rx = register_test_session(
             &service,
@@ -802,7 +926,7 @@ mod tests {
     #[tokio::test]
     async fn end_session_admin_can_end_any_session() {
         let (_tmp, cache) = test_cache_dir();
-        let service = HlsService::new(cache, 3600, 1);
+        let service = HlsService::new(cache, 3600, 1, 1);
         let session_id = uuid::Uuid::new_v4().to_string();
         let mut rx = register_test_session(
             &service,
@@ -826,7 +950,7 @@ mod tests {
     #[tokio::test]
     async fn end_session_unknown_session_reports_not_found() {
         let (_tmp, cache) = test_cache_dir();
-        let service = HlsService::new(cache, 3600, 1);
+        let service = HlsService::new(cache, 3600, 1, 1);
 
         let err = service
             .end_session(
@@ -846,7 +970,7 @@ mod tests {
         // and a closed channel re-arms the task's select as always-Ready,
         // busy-spinning a core for the rest of the transcode.
         let (_tmp, cache) = test_cache_dir();
-        let service = HlsService::new(cache, 3600, 1);
+        let service = HlsService::new(cache, 3600, 1, 1);
         let session_id = uuid::Uuid::new_v4().to_string();
         let owner = "550e8400-e29b-41d4-a716-446655440000";
         let rx = register_test_session(&service, &session_id, owner, None).await;
@@ -877,7 +1001,7 @@ mod tests {
     #[tokio::test]
     async fn starting_a_session_cancels_only_the_same_clients_previous_session() {
         let (_tmp, cache) = test_cache_dir();
-        let service = HlsService::new(cache, 3600, 1);
+        let service = HlsService::new(cache, 3600, 1, 1);
         let alice = "550e8400-e29b-41d4-a716-446655440000";
         let bob = "550e8400-e29b-41d4-a716-446655440001";
         let mut alice_tab1_rx =

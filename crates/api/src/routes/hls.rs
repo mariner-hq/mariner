@@ -619,7 +619,7 @@ mod tests {
             .expect("store probe");
 
         let cache = tmp.path().join("hls-cache");
-        let hls_service = HlsService::new(cache.clone(), 3600, 1);
+        let hls_service = HlsService::new(cache.clone(), 3600, 1, 1);
         let hls_service = if nvenc {
             hls_service.with_nvenc()
         } else {
