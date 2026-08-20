@@ -47,7 +47,7 @@ use mariner_core::services::{
     TranscodeService, TrickplayService, TrickplayWorkerPool, UserService, WebhookService,
 };
 use sqlx::SqlitePool;
-use std::net::{IpAddr, SocketAddr};
+use std::net::IpAddr;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -1135,26 +1135,6 @@ async fn api_not_found() -> (StatusCode, Json<ErrorBody>) {
             message: "endpoint not found".into(),
         }),
     )
-}
-
-/// Bind to `addr` and serve the Mariner API over plain HTTP.
-///
-/// Uses `into_make_service_with_connect_info` so the forwarded-headers
-/// middleware can resolve the peer address.
-///
-/// This is a convenience wrapper around `axum::serve`. Callers are
-/// responsible for initialising the database pool and constructing
-/// [`AppState`].  For TLS, construct the router via [`create_router`]
-/// and bind with `axum_server::bind_rustls` directly.
-pub async fn serve(state: AppState, addr: SocketAddr) -> Result<(), anyhow::Error> {
-    let router = create_router(state, Vec::new());
-    let listener = tokio::net::TcpListener::bind(addr).await?;
-    axum::serve(
-        listener,
-        router.into_make_service_with_connect_info::<SocketAddr>(),
-    )
-    .await?;
-    Ok(())
 }
 
 #[cfg(test)]
