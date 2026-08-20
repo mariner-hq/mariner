@@ -12,6 +12,10 @@ export interface SettingsQualitySectionProps {
   qualities: QualityOption[];
   activeQuality: string;
   onQualityChange: (id: string) => void;
+  /** False when no hls.js instance drives playback (direct, or Safari's
+   *  native HLS where variant selection is the browser's job) — the ladder
+   *  renders disabled rather than presenting dead controls. */
+  controllable?: boolean;
 }
 
 /** The quality tab: a plain-language note about how this item is playing and
@@ -21,6 +25,7 @@ export function SettingsQualitySection({
   qualities,
   activeQuality,
   onQualityChange,
+  controllable = true,
 }: SettingsQualitySectionProps) {
   return (
     <section aria-label={strings.player.quality}>
@@ -32,31 +37,43 @@ export function SettingsQualitySection({
         <span>{mode === "direct" ? strings.player.directPlayNote : strings.player.transcodeReason}</span>
       </div>
       {mode !== "direct" && (
-        <ul className="space-y-1">
-          {qualities.map((quality) => {
-            const selected = quality.id === activeQuality;
-            return (
-              <li key={quality.id}>
-                <button
-                  type="button"
-                  onClick={() => onQualityChange(quality.id)}
-                  className={cn(
-                    "flex w-full items-center justify-between rounded-lg px-3 py-2.5 text-left transition-colors",
-                    selected ? "bg-secondary-container text-on-secondary-container" : "text-on-surface hover:bg-surface-container",
-                  )}
-                >
-                  <span>
-                    <span className="block text-sm font-medium">{quality.label}</span>
-                    <span className="block text-xs text-on-surface-variant">
-                      {quality.description ?? quality.bitrate}
+        <>
+          {/* Safari plays HLS natively — the browser picks the rendition; the
+              ladder below is for transparency, not interaction. */}
+          {!controllable && (
+            <p className="mb-3 rounded-lg border border-outline-variant/40 bg-surface-container p-3 text-xs text-on-surface-variant">
+              {strings.player.qualityAutoManaged}
+            </p>
+          )}
+          <ul className="space-y-1">
+            {qualities.map((quality) => {
+              const selected = quality.id === activeQuality;
+              return (
+                <li key={quality.id}>
+                  <button
+                    type="button"
+                    disabled={!controllable}
+                    aria-disabled={!controllable}
+                    onClick={() => onQualityChange(quality.id)}
+                    className={cn(
+                      "flex w-full items-center justify-between rounded-lg px-3 py-2.5 text-left transition-colors",
+                      selected ? "bg-secondary-container text-on-secondary-container" : "text-on-surface hover:bg-surface-container",
+                      !controllable && "cursor-not-allowed opacity-60",
+                    )}
+                  >
+                    <span>
+                      <span className="block text-sm font-medium">{quality.label}</span>
+                      <span className="block text-xs text-on-surface-variant">
+                        {quality.description ?? quality.bitrate}
+                      </span>
                     </span>
-                  </span>
-                  {selected && <Check className="h-4 w-4 text-accent-sea-glass" aria-hidden="true" />}
-                </button>
-              </li>
-            );
-          })}
-        </ul>
+                    {selected && <Check className="h-4 w-4 text-accent-sea-glass" aria-hidden="true" />}
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </>
       )}
     </section>
   );

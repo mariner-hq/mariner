@@ -164,6 +164,10 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   /* ---- Quality selector (from the parsed HLS renditions) ---- */
   const [qualityLevels, setQualityLevels] = useState<QualityOption[]>([]);
   const [activeQuality, setActiveQuality] = useState(AUTO_QUALITY_ID);
+  /** False when playback isn't hls.js-driven (direct, or Safari's native HLS)
+   *  — the quality tab disables the ladder then instead of showing controls
+   *  that can't act. Set by the attach effect when the playback path decides. */
+  const [qualityControllable, setQualityControllable] = useState(false);
 
   /* ---- UI state ---- */
   const [offline, setOffline] = useState(false);
@@ -252,6 +256,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     dispatch({ type: "reset" });
     setQualityLevels([]);
     setActiveQuality(AUTO_QUALITY_ID);
+    setQualityControllable(false);
     setNextUpVisible(false);
     setResumeOpen(false);
     setResumePosition(null);
@@ -346,6 +351,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     autoPlayRef,
     dispatch,
     setQualityLevels,
+    setQualityControllable,
   });
 
   /* ---- Keep the session dir warm while the page is open (also in the
@@ -501,6 +507,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       resumePosition,
       qualityLevels,
       activeQuality,
+      qualityControllable,
       videoRef,
       stageRef,
       state: {
@@ -567,6 +574,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       item, season, subtitleTracks, trickplay, nextUp, nextUpSeason, playbackState,
       nextUpDurationMinutes,
       hlsError, shouldOfferResume, resumePosition, qualityLevels, activeQuality,
+      qualityControllable,
       playing, volume, muted, isFullscreen,
       buffering, preparingStream, offline, idle, videoError, settingsOpen,
       settingsTab, nextUpVisible, resumeOpen, autoplayNext, subtitle,

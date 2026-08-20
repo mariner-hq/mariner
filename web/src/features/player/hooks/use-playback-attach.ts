@@ -24,6 +24,10 @@ interface PlaybackAttachParams {
   autoPlayRef: RefObject<boolean>;
   dispatch: MediaDispatch;
   setQualityLevels: (value: QualityOption[]) => void;
+  /** Whether hls.js is driving playback (false on Safari's native HLS, where
+   *  manual variant selection is impossible). The quality tab reads it to
+   *  disable the ladder honestly instead of presenting dead controls. */
+  setQualityControllable: (value: boolean) => void;
 }
 
 /**
@@ -44,6 +48,7 @@ export function usePlaybackAttach({
   autoPlayRef,
   dispatch,
   setQualityLevels,
+  setQualityControllable,
 }: PlaybackAttachParams) {
   useEffect(() => {
     const video = videoRef.current;
@@ -51,8 +56,10 @@ export function usePlaybackAttach({
 
     if (mode === "direct") {
       // The native element handles seeking; resume positions apply once the
-      // metadata arrives (pendingSeek consumed in onCanPlay).
+      // metadata arrives (pendingSeek consumed in onCanPlay). Direct play has
+      // no rendition ladder to control.
       dispatch({ type: "preparing", preparing: false });
+      setQualityControllable(false);
       video.src = `/api/v1/items/${activeItemId}/stream`;
       return () => {
         video.removeAttribute("src");
@@ -100,6 +107,7 @@ export function usePlaybackAttach({
       }
 
       if (Hls.isSupported()) {
+        setQualityControllable(true);
         hls = new Hls({
           manifestLoadingMaxRetry: 8,
           manifestLoadingRetryDelay: 1000,
@@ -160,7 +168,9 @@ export function usePlaybackAttach({
         hlsInstance.loadSource(hlsUrl);
         hlsInstance.attachMedia(video);
       } else if (video.canPlayType("application/vnd.apple.mpegurl") !== "") {
-        // Safari's native HLS — no hls.js needed.
+        // Safari's native HLS — no hls.js needed. Variant selection is the
+        // browser's job; the quality ladder is informational, not interactive.
+        setQualityControllable(false);
         video.src = hlsUrl;
       } else {
         dispatch({ type: "error", message: strings.player.streamError });
@@ -224,5 +234,6 @@ export function usePlaybackAttach({
     autoPlayRef,
     dispatch,
     setQualityLevels,
+    setQualityControllable,
   ]);
 }

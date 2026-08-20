@@ -68,6 +68,9 @@ export interface PlayerContextValue {
   resumePosition: number | null;
   qualityLevels: QualityOption[];
   activeQuality: string;
+  /** Whether hls.js drives playback — false on direct and Safari-native HLS,
+   *  where the quality ladder is informational, not interactive. */
+  qualityControllable: boolean;
   videoRef: RefObject<HTMLVideoElement | null>;
   stageRef: RefObject<HTMLDivElement | null>;
 
