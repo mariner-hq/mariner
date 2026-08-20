@@ -5,6 +5,7 @@ import type { Level } from "hls.js";
 
 import { AUTO_QUALITY_ID, type QualityOption } from "@/hooks/use-player";
 import { waitForManifestReady } from "@/lib/hls-manifest";
+import type { MediaDispatch } from "@/lib/media-reducer";
 import { MAX_FATAL_RECOVERIES } from "@/lib/player-constants";
 import { attemptPlay } from "@/lib/player-utils";
 import { qualityOptions } from "@/lib/quality-options";
@@ -21,9 +22,7 @@ interface PlaybackAttachParams {
   manualLevelRef: RefObject<string | null>;
   recoveriesRef: RefObject<number>;
   autoPlayRef: RefObject<boolean>;
-  setPreparingStream: (value: boolean) => void;
-  setVideoError: (value: string | null) => void;
-  setBuffering: (value: boolean) => void;
+  dispatch: MediaDispatch;
   setQualityLevels: (value: QualityOption[]) => void;
 }
 
@@ -43,9 +42,7 @@ export function usePlaybackAttach({
   manualLevelRef,
   recoveriesRef,
   autoPlayRef,
-  setPreparingStream,
-  setVideoError,
-  setBuffering,
+  dispatch,
   setQualityLevels,
 }: PlaybackAttachParams) {
   useEffect(() => {
@@ -55,7 +52,7 @@ export function usePlaybackAttach({
     if (mode === "direct") {
       // The native element handles seeking; resume positions apply once the
       // metadata arrives (pendingSeek consumed in onCanPlay).
-      setPreparingStream(false);
+      dispatch({ type: "preparing", preparing: false });
       video.src = `/api/v1/items/${activeItemId}/stream`;
       return () => {
         video.removeAttribute("src");
@@ -88,7 +85,7 @@ export function usePlaybackAttach({
 
     const startPlayback = async () => {
       if (isDisposed()) return;
-      setPreparingStream(false);
+      dispatch({ type: "preparing", preparing: false });
 
       let Hls: typeof HlsType;
       try {
@@ -97,8 +94,7 @@ export function usePlaybackAttach({
         // The hls.js chunk failed to load — surface the failure overlay
         // instead of hanging on a black frame.
         if (!isDisposed()) {
-          setVideoError(strings.player.streamError);
-          setBuffering(false);
+          dispatch({ type: "error", message: strings.player.streamError });
         }
         return;
       }
@@ -158,8 +154,7 @@ export function usePlaybackAttach({
             hlsInstance.startLoad();
             return;
           }
-          setVideoError(strings.player.streamError);
-          setBuffering(false);
+          dispatch({ type: "error", message: strings.player.streamError });
         });
 
         hlsInstance.loadSource(hlsUrl);
@@ -168,8 +163,7 @@ export function usePlaybackAttach({
         // Safari's native HLS — no hls.js needed.
         video.src = hlsUrl;
       } else {
-        setVideoError(strings.player.streamError);
-        setBuffering(false);
+        dispatch({ type: "error", message: strings.player.streamError });
         return;
       }
 
@@ -183,7 +177,7 @@ export function usePlaybackAttach({
       }
     };
 
-    setPreparingStream(true);
+    dispatch({ type: "preparing", preparing: true });
     if (!sessionId) {
       return () => {
         disposed = true;
@@ -193,9 +187,8 @@ export function usePlaybackAttach({
     void waitForManifestReady(sessionId, "master.m3u8", { signal: abort.signal }).then((ready) => {
       if (isDisposed()) return;
       if (!ready) {
-        setPreparingStream(false);
-        setVideoError(strings.player.streamTimeout);
-        setBuffering(false);
+        dispatch({ type: "preparing", preparing: false });
+        dispatch({ type: "error", message: strings.player.streamTimeout });
         return;
       }
       void startPlayback();
@@ -229,9 +222,7 @@ export function usePlaybackAttach({
     manualLevelRef,
     recoveriesRef,
     autoPlayRef,
-    setPreparingStream,
-    setVideoError,
-    setBuffering,
+    dispatch,
     setQualityLevels,
   ]);
 }

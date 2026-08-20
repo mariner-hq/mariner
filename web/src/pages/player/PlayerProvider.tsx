@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import type HlsType from "hls.js";
 import { client } from "@/lib/client";
 import { canDirectPlay } from "@/lib/direct-play";
+import { INITIAL_MEDIA, mediaReducer } from "@/lib/media-reducer";
 import { SESSION_KEEPALIVE_MS } from "@/lib/player-constants";
 import { BASE_LIVE, isResumable, type LiveState } from "@/lib/player-utils";
 import { takePlaybackLaunch } from "@/lib/playback-launch";
@@ -145,19 +146,20 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     mutedRef.current = muted;
   });
 
-  /* ---- Playback state (driven by <video> events) ---- */
-  const [playing, setPlaying] = useState(false);
-  const [position, setPosition] = useState(0); // content time
-  const [duration, setDuration] = useState(0); // content time (probed total)
-  const [buffered, setBuffered] = useState(0); // content time
-  const [volume, setVolumeState] = useState(70);
-  const [muted, setMutedState] = useState(false);
-  const [isFullscreen, setIsFullscreen] = useState(false);
-  const [buffering, setBuffering] = useState(true);
-  const [videoError, setVideoError] = useState<string | null>(null);
-  // True while the master playlist is being polled into existence (the
-  // server transcodes lazily; a slow software transcode takes seconds).
-  const [preparingStream, setPreparingStream] = useState(false);
+  /* ---- Media state (driven by <video> events via the reducer) ---- */
+  const [media, dispatch] = useReducer(mediaReducer, INITIAL_MEDIA);
+  const {
+    playing,
+    position,
+    duration,
+    buffered,
+    volume,
+    muted,
+    isFullscreen,
+    buffering,
+    videoError,
+    preparingStream,
+  } = media;
 
   /* ---- Quality selector (from the parsed HLS renditions) ---- */
   const [qualityLevels, setQualityLevels] = useState<QualityOption[]>([]);
@@ -245,13 +247,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     liveRef.current = { ...BASE_LIVE, itemId: activeItemId };
     setMode(null);
     setStartSeconds(null);
-    setPlaying(false);
-    setPosition(0);
-    setDuration(0);
-    setBuffered(0);
-    setBuffering(true);
-    setVideoError(null);
-    setPreparingStream(false);
+    dispatch({ type: "reset" });
     setQualityLevels([]);
     setActiveQuality(AUTO_QUALITY_ID);
     setNextUpVisible(false);
@@ -322,13 +318,13 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     const total = hlsSession?.duration_seconds;
     if (total != null && total > 0) {
       totalDurationRef.current = total;
-      setDuration(total);
+      dispatch({ type: "duration", duration: total });
       return;
     }
     const probed = technicalInfo?.summary?.duration_seconds;
     if (probed != null && probed > 0) {
       totalDurationRef.current = probed;
-      setDuration(probed);
+      dispatch({ type: "duration", duration: probed });
     }
   }, [hlsSession, technicalInfo]);
 
@@ -346,9 +342,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     manualLevelRef,
     recoveriesRef,
     autoPlayRef,
-    setPreparingStream,
-    setVideoError,
-    setBuffering,
+    dispatch,
     setQualityLevels,
   });
 
@@ -380,6 +374,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     videoRef,
     activeItemId,
     persistPosition: savePosition.mutate,
+    dispatch,
     volumeRef,
     mutedRef,
     positionRef,
@@ -388,15 +383,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     modeRef,
     pendingSeekRef,
     autoPlayRef,
-    setPlaying,
-    setPosition,
-    setDuration,
-    setBuffered,
-    setBuffering,
-    setVolumeState,
-    setMutedState,
     setNextUpVisible,
-    setVideoError,
   });
 
   /* ---- Real offline detection. ---- */
@@ -413,10 +400,10 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
   /* ---- Fullscreen tracking. ---- */
   useEffect(() => {
-    const onChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    const onChange = () => dispatch({ type: "fullscreen", isFullscreen: Boolean(document.fullscreenElement) });
     document.addEventListener("fullscreenchange", onChange);
     return () => document.removeEventListener("fullscreenchange", onChange);
-  }, []);
+  }, [dispatch]);
 
   /* ---- Actions (wrapping the <video> + hls.js APIs, split by concern —
      ADR-033). ---- */
@@ -429,13 +416,12 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     autoPlayRef,
     playingRef,
     setStartSeconds,
-    setPosition,
+    dispatch,
   });
   const { setVolume, toggleMute, changeVolume } = usePlayerVolume({
     videoRef,
     volumeRef,
-    setVolumeState,
-    setMutedState,
+    dispatch,
   });
   const { setQuality } = usePlayerQuality({
     hlsRef,
@@ -451,8 +437,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     setSettingsOpen,
     setResumeOpen,
     setStartSeconds,
-    setVideoError,
-    setBuffering,
+    dispatch,
     persistNow,
     endSessionRef,
     autoPlayRef,

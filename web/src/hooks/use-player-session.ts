@@ -2,6 +2,8 @@ import { useCallback, useRef } from "react";
 import type { Dispatch, RefObject, SetStateAction } from "react";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 
+import type { MediaDispatch } from "@/lib/media-reducer";
+
 interface SessionParams {
   isMini: boolean;
   setIsMini: Dispatch<SetStateAction<boolean>>;
@@ -9,8 +11,7 @@ interface SessionParams {
   setSettingsOpen: Dispatch<SetStateAction<boolean>>;
   setResumeOpen: Dispatch<SetStateAction<boolean>>;
   setStartSeconds: Dispatch<SetStateAction<number | null>>;
-  setVideoError: Dispatch<SetStateAction<string | null>>;
-  setBuffering: Dispatch<SetStateAction<boolean>>;
+  dispatch: MediaDispatch;
   persistNow: () => void;
   endSessionRef: RefObject<() => void>;
   autoPlayRef: RefObject<boolean>;
@@ -31,8 +32,7 @@ export function usePlayerSession({
   setSettingsOpen,
   setResumeOpen,
   setStartSeconds,
-  setVideoError,
-  setBuffering,
+  dispatch,
   persistNow,
   endSessionRef,
   autoPlayRef,
@@ -64,10 +64,9 @@ export function usePlayerSession({
   /* Retry after a failure: mint a fresh HLS session (new session id → new
      master URL → the attach effect re-runs) and clear the error. */
   const dismissError = useCallback(() => {
-    setVideoError(null);
-    setBuffering(true);
+    dispatch({ type: "dismissError" });
     void refetchHls();
-  }, [refetchHls, setVideoError, setBuffering]);
+  }, [dispatch, refetchHls]);
 
   const open = useCallback(
     (itemId: string) => {

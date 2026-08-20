@@ -1,6 +1,7 @@
 import { useCallback } from "react";
 import type { Dispatch, RefObject, SetStateAction } from "react";
 
+import type { MediaDispatch } from "@/lib/media-reducer";
 import { SEEK_EDGE_SLACK_S } from "@/lib/player-constants";
 import { attemptPlay } from "@/lib/player-utils";
 import type { LiveState } from "@/lib/player-utils";
@@ -14,7 +15,7 @@ interface TransportParams {
   autoPlayRef: RefObject<boolean>;
   playingRef: RefObject<boolean>;
   setStartSeconds: Dispatch<SetStateAction<number | null>>;
-  setPosition: Dispatch<SetStateAction<number>>;
+  dispatch: MediaDispatch;
 }
 
 /**
@@ -31,7 +32,7 @@ export function usePlayerTransport({
   autoPlayRef,
   playingRef,
   setStartSeconds,
-  setPosition,
+  dispatch,
 }: TransportParams) {
   const togglePlay = useCallback(() => {
     const video = videoRef.current;
@@ -74,7 +75,7 @@ export function usePlayerTransport({
       if (target < start || mediaTarget > edge + SEEK_EDGE_SLACK_S) {
         autoPlayRef.current = playingRef.current;
         endSessionRef.current();
-        setPosition(target);
+        dispatch({ type: "position", position: target });
         setStartSeconds(target);
         return;
       }
@@ -86,7 +87,7 @@ export function usePlayerTransport({
         // Setting currentTime before metadata loads is a no-op in some engines.
       }
     },
-    [videoRef, liveRef, modeRef, endSessionRef, autoPlayRef, playingRef, setPosition, setStartSeconds],
+    [videoRef, liveRef, modeRef, endSessionRef, autoPlayRef, playingRef, dispatch, setStartSeconds],
   );
 
   const toggleFullscreen = useCallback(() => {
