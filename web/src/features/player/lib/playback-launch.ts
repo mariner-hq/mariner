@@ -14,8 +14,17 @@ interface PlaybackLaunch {
 
 const launches = new Map<string, PlaybackLaunch>();
 
+/** Cap so an item that is never opened can't grow the map unboundedly — a
+ *  hint is tiny, but the map is app-lifetime and the continue-watching list
+ *  can churn many items. Evict the oldest entry when over. */
+const MAX_LAUNCHES = 16;
+
 /** Record a resume hint for an item about to be opened in the player. */
 export function setPlaybackLaunch(itemId: string, positionSeconds: number, durationSeconds: number): void {
+  if (launches.size >= MAX_LAUNCHES && !launches.has(itemId)) {
+    const oldest = launches.keys().next().value;
+    if (oldest !== undefined) launches.delete(oldest);
+  }
   launches.set(itemId, { positionSeconds, durationSeconds });
 }
 

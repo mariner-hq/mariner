@@ -186,7 +186,9 @@ export function SeekBar({ duration, position, buffered, sessionStart, trickplay,
               style={cssVars({
                 "--preview-width": `${previewWidth}px`,
                 "--preview-height": `${PREVIEW_HEIGHT}px`,
-                "--sprite-url": `url(${trickplay.sprite_url})`,
+                // Quoted: a URL with spaces/quotes would otherwise break the
+                // CSS url() token.
+                "--sprite-url": `url("${trickplay.sprite_url}")`,
                 // The whole sprite is scaled to the preview size; the frame
                 // offsets and grid scale by the same factor.
                 "--sprite-size": `${geometry.tileColumns * previewWidth}px ${geometry.tileRows * PREVIEW_HEIGHT}px`,

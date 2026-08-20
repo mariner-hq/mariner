@@ -369,6 +369,19 @@ pub async fn start_hls_transcode(
     })
 }
 
+/// The ffmpeg input argument for `input`: ffmpeg has no end-of-options
+/// marker, so a relative path starting with `-` would be parsed as an option
+/// (a library path like `-media/movies` is legal today). Anchor such paths
+/// with `./`; absolute paths are already unambiguous.
+fn input_arg(input: &Path) -> String {
+    let s = input.to_string_lossy();
+    if !input.is_absolute() && s.starts_with('-') {
+        format!("./{s}")
+    } else {
+        s.into_owned()
+    }
+}
+
 /// Build the ffmpeg command for an HLS session without spawning it — split
 /// from [`start_hls_transcode`] so tests can assert the argument vector
 /// (start position, segment settings) deterministically. A `std` command so
@@ -397,7 +410,7 @@ fn build_hls_command(
         .arg("-loglevel")
         .arg("error")
         .arg("-i")
-        .arg(input)
+        .arg(input_arg(input))
         .arg("-filter_complex")
         .arg(filter_complex);
 

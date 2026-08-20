@@ -338,12 +338,14 @@ async fn normalize_hls_path(
 
     let resolved = session_dir.join(relative);
 
+    // One canonicalize on the resolved path suffices: `HlsService` canonical-
+    // izes the cache dir at construction, so the session base is already
+    // canonical (no per-request realpath on the base — it can be slow on
+    // network filesystems). Symlinks inside the session dir are still resolved
+    // and the canonical result is checked against the canonical base.
     match tokio::fs::canonicalize(&resolved).await {
         Ok(canon) => {
-            let canon_session = tokio::fs::canonicalize(session_dir)
-                .await
-                .unwrap_or_else(|_| session_dir.to_path_buf());
-            if !canon.starts_with(&canon_session) {
+            if !canon.starts_with(session_dir) {
                 return Err(ApiError::BadRequest("path traversal detected".into()));
             }
             Ok(canon)

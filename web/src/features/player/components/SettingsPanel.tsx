@@ -7,9 +7,9 @@ import { cn } from "@/lib/utils";
 import { strings } from "@/lib/strings";
 import { SettingsQualitySection } from "@/features/player/components/SettingsQualitySection";
 import { SettingsSubtitlesSection } from "@/features/player/components/SettingsSubtitlesSection";
-import type { AudioTrackOption, SubtitleTrackOption } from "@/features/player/components/settings-options";
+import type { AudioTrackOption, SubtitleTrackOption } from "@/features/player/lib/settings-options";
 
-export type { AudioTrackOption, SubtitleTrackOption } from "@/features/player/components/settings-options";
+export type { AudioTrackOption, SubtitleTrackOption } from "@/features/player/lib/settings-options";
 
 export interface SettingsPanelProps {
   open: boolean;

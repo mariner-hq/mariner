@@ -10,6 +10,12 @@ import { SettingsPanel } from "@/features/player/components/SettingsPanel";
 import { NEXT_UP_COUNTDOWN, usePlayer } from "@/features/player/hooks/use-player";
 import { cn } from "@/lib/utils";
 import { strings } from "@/lib/strings";
+import type { AudioTrackOption } from "@/features/player/lib/settings-options";
+
+/** The HLS ladder muxes one shared audio stream — no alternate tracks today.
+ *  Module-level so the memoized SettingsPanel doesn't see a fresh array
+ *  identity every render (a literal would defeat the memo). */
+const NO_AUDIO_TRACKS: AudioTrackOption[] = [];
 
 /**
  * Full-bleed player chrome (07): the top bar, transport, seek bar, overlays,
@@ -245,7 +251,7 @@ export const PlayerShell = memo(function PlayerShell() {
         onQualityChange={setQuality}
         qualityControllable={qualityControllable}
         mode={state.mode}
-        audioTracks={[]}
+        audioTracks={NO_AUDIO_TRACKS}
         activeAudio={null}
         onAudioChange={() => {}}
         subtitleTracks={subtitleOptions}

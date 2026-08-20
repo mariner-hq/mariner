@@ -6,8 +6,10 @@
 //! - Shared state ([`AppState`]) is injected via Axum's `State` extractor.
 //! - Internal error types are mapped to consistent HTTP responses in
 //!   [`error`].
-//! - Middleware: CORS (permissive for dev), request tracing/logging, and
-//!   Scalar UI (interactive API docs).
+//! - Middleware: CORS (same-origin only — the SPA is served by the binary
+//!   and the dev server proxies `/api`, so cross-origin reads are never
+//!   needed), request tracing/logging, security headers, and Scalar UI
+//!   (interactive API docs).
 //!
 //! # OpenAPI
 //!
@@ -1088,7 +1090,7 @@ pub fn create_router(state: AppState, trusted_proxies: Vec<IpAddr>) -> Router {
                 ),
             ),
         )
-        .layer(CorsLayer::permissive());
+        .layer(CorsLayer::new());
 
     // Serve the built web UI at `/` with an index.html fallback so client-side
     // routes (e.g. `/login`) work on refresh. The API wildcard below runs
