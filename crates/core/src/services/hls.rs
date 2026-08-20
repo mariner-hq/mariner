@@ -584,7 +584,7 @@ impl HlsService {
             .await
             .map_err(HlsServiceError::Hls)?;
 
-        // Completed sessions keep their registry entry until the TTL task
+        // Completed sessions keep their registry entry until the cleanup task
         // removes the dir (the serving route checks ownership against the
         // entry while the dir is still servable), so purge the entries whose
         // dir is already gone in the same pass — otherwise they'd accumulate.
@@ -610,7 +610,7 @@ impl HlsService {
 /// Whether a session directory's mtime is older than `idle` — the serving
 /// route refreshes it on every playlist/segment request, so an mtime past
 /// the threshold means no client has touched the session. A missing
-/// directory (cleaned up by the TTL task) counts as idle so the orphaned
+/// directory (cleaned up by the background cleanup task) counts as idle so the orphaned
 /// transcode is reaped rather than left encoding to the end of the file.
 async fn session_dir_idle(session_dir: &Path, idle: Duration) -> bool {
     match tokio::fs::metadata(session_dir).await {

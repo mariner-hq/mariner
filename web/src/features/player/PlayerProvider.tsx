@@ -442,6 +442,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     endSessionRef,
     autoPlayRef,
     pendingSeekRef,
+    mode,
+    setMode,
     refetchHls,
   });
 

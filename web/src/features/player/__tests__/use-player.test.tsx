@@ -937,6 +937,37 @@ describe("PlayerProvider", () => {
     expect(resultRef.current?.state.buffering).toBe(true);
   });
 
+  it("falls back to HLS when direct play errors and the user retries", async () => {
+    // Direct mode engages when the codec probe accepts the container — same
+    // spy the other direct-play tests install.
+    vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockReturnValue("probably");
+    const api = setupApi();
+    const { resultRef } = renderPlayer("item-1");
+
+    // Direct mode: no HLS session minted, the element points at the range
+    // stream. (Asserting the src proves the direct branch engaged.)
+    await waitFor(() => {
+      expect(videoEl().getAttribute("src")).toBe("/api/v1/items/item-1/stream");
+    });
+    expect(api("streaming.items.hls.get")).not.toHaveBeenCalled();
+
+    // The range stream fails → the failure overlay with Retry.
+    fireEvent(videoEl(), new Event("error"));
+    await waitFor(() => expect(resultRef.current?.state.videoError).toBe(strings.player.streamError));
+
+    // Retry in direct mode: there is no HLS session to re-mint, so the
+    // player falls back to the transcode pipeline (the mode decision's own
+    // fallback) and the attach effect re-runs on the fresh session.
+    act(() => {
+      resultRef.current?.actions.dismissError();
+    });
+
+    await waitFor(() => expect(api("streaming.items.hls.get")).toHaveBeenCalled());
+    await waitForHls(resultRef);
+    expect(resultRef.current?.state.videoError).toBeNull();
+    expect(hlsMockRef.current?.loadSource).toHaveBeenCalled();
+  });
+
   it("saves the position on the playing → paused transition in content time", async () => {
     const api = setupApi();
     api("playback.items.playback_state.get").mockResolvedValue({ data: mockPlaybackState, error: undefined });
