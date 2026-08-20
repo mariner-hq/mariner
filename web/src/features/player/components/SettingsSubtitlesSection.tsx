@@ -3,7 +3,7 @@ import { Badge } from "@/components/ui/Badge";
 import { cn } from "@/lib/utils";
 import { strings } from "@/lib/strings";
 import type { SubtitleStyle } from "@/features/player/hooks/use-player";
-import type { SubtitleTrackOption } from "@/features/player/components/settings-options";
+import type { SubtitleTrackOption } from "@/features/player/lib/settings-options";
 
 export interface SettingsSubtitlesSectionProps {
   subtitleTracks: SubtitleTrackOption[];

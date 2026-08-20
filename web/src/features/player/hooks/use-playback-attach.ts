@@ -209,7 +209,6 @@ export function usePlaybackAttach({
       abort.abort();
       if (hls && hlsClass) {
         hls.off(hlsClass.Events.LEVELS_UPDATED);
-        hls.off(hlsClass.Events.LEVEL_SWITCHED);
         hls.off(hlsClass.Events.ERROR);
         hls.destroy();
       }

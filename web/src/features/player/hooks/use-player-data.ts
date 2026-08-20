@@ -56,6 +56,9 @@ export function useSubtitleTracks(itemId: string) {
     enabled: itemId.length > 0,
     // Tracks don't change mid-session; a 5-minute stale window is plenty.
     staleTime: 5 * 60_000,
+    // Session-scoped data: tab refocus must not refetch (same rule as the
+    // HLS session — nothing here changes while the player is open).
+    refetchOnWindowFocus: false,
   });
 }
 
@@ -68,6 +71,7 @@ export function useTrickplayManifest(itemId: string) {
     // up quietly (the seek preview simply hides; it's never an error state).
     staleTime: 5 * 60_000,
     retry: 1,
+    refetchOnWindowFocus: false,
   });
 }
 
@@ -84,6 +88,7 @@ export function useNextUp(itemId: string) {
     },
     enabled: itemId.length > 0,
     staleTime: 60_000,
+    refetchOnWindowFocus: false,
   });
 }
 
@@ -100,6 +105,10 @@ export function usePlaybackState(itemId: string) {
     },
     enabled: itemId.length > 0,
     staleTime: 0,
+    // The player writes its own position while open — a focus refetch would
+    // race the local saves and is pure waste. The resume decision reads this
+    // once, before playback starts.
+    refetchOnWindowFocus: false,
   });
 }
 
@@ -119,6 +128,8 @@ export function usePlayerData(
     queryKey: itemKeys.detail(activeItemId),
     queryFn: async () => assertOk(await client.items.getById.get(activeItemId)),
     enabled: activeItemId.length > 0,
+    // The player holds its own copy; a focus refetch is pure waste.
+    refetchOnWindowFocus: false,
   });
   const {
     data: technicalInfo,
@@ -150,6 +161,7 @@ export function usePlayerData(
     queryKey: showKeys.seasonDetail(seasonId),
     queryFn: async () => assertOk(await client.shows.seasons.getById.get(seasonId)),
     enabled: seasonId.length > 0,
+    refetchOnWindowFocus: false,
   });
 
   const nextUpSeasonId = nextUp?.season_id ?? "";
@@ -157,6 +169,7 @@ export function usePlayerData(
     queryKey: showKeys.seasonDetail(nextUpSeasonId),
     queryFn: async () => assertOk(await client.shows.seasons.getById.get(nextUpSeasonId)),
     enabled: nextUpSeasonId.length > 0,
+    refetchOnWindowFocus: false,
   });
 
   const savePosition = useMutation({

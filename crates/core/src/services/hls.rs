@@ -236,8 +236,13 @@ impl HlsService {
         max_concurrent: usize,
         max_sessions_per_user: usize,
     ) -> Self {
-        let max_concurrent = max_concurrent.max(DEFAULT_MAX_CONCURRENT_HLS);
-        let max_per_user = max_sessions_per_user.max(1);
+        // Same 1–64 bounds the config validation enforces — the constructor
+        // clamps defensively for non-config callers (tests, embedded use).
+        let max_concurrent = max_concurrent.max(DEFAULT_MAX_CONCURRENT_HLS).min(64);
+        let max_per_user = max_sessions_per_user.max(1).min(64);
+        // Canonical base so the serving route's traversal guard can compare
+        // canonical paths without re-realpath'ing the session dir per request.
+        let cache_dir = std::fs::canonicalize(&cache_dir).unwrap_or(cache_dir);
         Self {
             cache_dir,
             segment_ttl: Duration::from_secs(segment_ttl_seconds),
