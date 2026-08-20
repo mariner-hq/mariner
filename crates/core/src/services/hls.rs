@@ -8,12 +8,17 @@
 //! NVENC hardware-acceleration fallback.
 
 use crate::domain::{ItemId, UserId};
+use crate::events::{EventBus, StreamStarted};
 use crate::hls::{self, HlsError, RenditionTier};
 use crate::models::error::ModelError;
 use crate::models::technical_info;
 use crate::parental::ContentRestriction;
 use crate::services::parental::assert_item_viewable;
 use crate::services::transcode::{audio_encoder_for, nvenc_video_encoder_for, video_encoder_for};
+use crate::services::{
+    PlaybackService, PlaybackSessionOptions, ServiceError, StreamError, StreamMetadata,
+    StreamService,
+};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -36,6 +41,36 @@ pub struct HlsSessionInfo {
     pub master_playlist_path: PathBuf,
     /// The active rendition tiers for this session (capped at source resolution).
     pub tiers: Vec<&'static RenditionTier>,
+}
+
+/// Who wants to play what — the request context for
+/// [`HlsService::start_playback_session`] (ADR-020: a cohesive object instead
+/// of a growing argument list, mirroring how browse/stream take viewer+admin).
+#[derive(Debug, Clone)]
+pub struct PlaybackRequest {
+    /// The media item to stream.
+    pub item_id: ItemId,
+    /// The authenticated user starting playback.
+    pub user_id: UserId,
+    /// Admin bypass for the MAR-033 library-grant check.
+    pub is_admin: bool,
+    /// Parental-content restriction for this session (restricted items report
+    /// as not found).
+    pub restriction: Option<ContentRestriction>,
+}
+
+/// Outcome of a full playback-session start
+/// ([`HlsService::start_playback_session`]) — everything the API layer needs
+/// to build the response, plus the effective start/duration the client must
+/// report to the seek bar.
+#[derive(Debug, Clone)]
+pub struct StartedHlsSession {
+    /// The running HLS session.
+    pub info: HlsSessionInfo,
+    /// The clamped start offset actually used for the transcode.
+    pub start_seconds: f64,
+    /// The item's probed duration (0 when not probed yet).
+    pub duration_seconds: f64,
 }
 
 /// Errors from the HLS service layer.
@@ -68,6 +103,16 @@ pub enum HlsServiceError {
     /// The encoder for the requested codec is not supported.
     #[error("unsupported encoder: {0}")]
     UnsupportedEncoder(String),
+
+    /// Item metadata resolution failed (missing item, missing file, or a
+    /// database error) — maps to the same status codes as the streaming route.
+    #[error(transparent)]
+    Stream(#[from] StreamError),
+
+    /// Recording the playback row failed after the transcode started (the
+    /// session is compensated/ended before this surfaces).
+    #[error(transparent)]
+    Playback(#[from] ServiceError),
 }
 
 // ---------------------------------------------------------------------------
@@ -551,6 +596,108 @@ impl HlsService {
             session_dir,
             master_playlist_path,
             tiers,
+        })
+    }
+
+    /// Orchestrate a full playback-session start (ADR-022: the use case lives
+    /// in the service, not the handler): resolve the item metadata, clamp the
+    /// start position, start the transcode (holding the slot), record the
+    /// playback row, and publish the stream event — compensating by ending the
+    /// session when a later step fails so a Busy failure never leaves a
+    /// playback row and a DB hiccup never holds the transcode slot.
+    ///
+    /// `options.start_seconds` must already be validated by the caller
+    /// (finite, non-negative) — the clamp against the probed duration and the
+    /// absolute bound is applied here.
+    pub async fn start_playback_session(
+        &self,
+        stream: &StreamService,
+        playback: &PlaybackService,
+        events: &EventBus,
+        request: PlaybackRequest,
+        options: HlsSessionOptions,
+    ) -> Result<StartedHlsSession, HlsServiceError> {
+        let PlaybackRequest {
+            item_id,
+            user_id,
+            is_admin,
+            restriction,
+        } = request;
+
+        // Resolve item metadata (validates the item exists, the file is
+        // present, and — for restricted sessions — the item is viewable; the
+        // grant check is part of resolve_metadata's viewer path).
+        let meta: StreamMetadata = stream
+            .resolve_metadata(
+                item_id.clone(),
+                restriction.as_ref(),
+                Some((&user_id, is_admin)),
+            )
+            .await?;
+
+        let file_path = Path::new(&meta.file_path);
+
+        // Clamp the start to the probed duration when known, and to a sane
+        // absolute bound otherwise: seeking past the end would only make
+        // ffmpeg fail fast, and a pathological value (e.g. 1e308) would build
+        // a multi-hundred-character `-ss` argument.
+        const MAX_HLS_START_SECONDS: f64 = 10.0 * 365.25 * 24.0 * 3600.0;
+        let start_seconds = options.start_seconds.min(MAX_HLS_START_SECONDS);
+        let start_seconds = if meta.duration_seconds > 0.0 {
+            start_seconds.min(meta.duration_seconds)
+        } else {
+            start_seconds
+        };
+
+        // Start the transcode first: only a session that actually holds the
+        // transcode slot publishes a stream-started event / creates a playback
+        // session row — a Busy failure must not leave either behind.
+        let info = self
+            .start_session(
+                &stream.pool(),
+                item_id.clone(),
+                file_path,
+                restriction.as_ref(),
+                &user_id,
+                HlsSessionOptions {
+                    start_seconds,
+                    client_id: options.client_id,
+                },
+            )
+            .await?;
+
+        // If the row write fails now, end the session so a DB hiccup can't
+        // hold the transcode slot for the whole idle timeout while the client
+        // never learns its id.
+        if let Err(e) = playback
+            .start_session(
+                user_id.clone(),
+                item_id.clone(),
+                PlaybackSessionOptions {
+                    position_seconds: start_seconds,
+                    duration_seconds: meta.duration_seconds,
+                },
+                is_admin,
+                restriction.as_ref(),
+            )
+            .await
+        {
+            let _ = self.end_session(&info.session_id, &user_id, is_admin).await;
+            return Err(e.into());
+        }
+
+        let _ = events
+            .publish(&StreamStarted {
+                user_id: user_id.clone(),
+                item_id,
+                position_seconds: start_seconds,
+            })
+            .await;
+
+        Ok(StartedHlsSession {
+            info,
+            start_seconds,
+            duration_seconds: meta.duration_seconds,
         })
     }
 

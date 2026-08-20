@@ -12,11 +12,10 @@ use axum::http::{header, StatusCode};
 use axum::response::Response;
 use axum::Router;
 use mariner_core::domain::ItemId;
-use mariner_core::events::{EventBus, StreamStarted};
+use mariner_core::events::EventBus;
 use mariner_core::parental::ContentRestriction;
 use mariner_core::services::{
-    HlsService, HlsSessionOptions, PlaybackService, PlaybackSessionOptions, StreamMetadata,
-    StreamService,
+    HlsService, HlsSessionOptions, PlaybackRequest, PlaybackService, StreamService,
 };
 use serde::Deserialize;
 use std::path::PathBuf;
@@ -93,8 +92,8 @@ async fn start_hls_session(
     let item_id = ItemId::parse_str(&id)?;
 
     // A negative or non-finite start position is a client error — never let
-    // it reach ffmpeg's `-ss`.
-    let mut start_seconds = match query.start_seconds {
+    // it reach ffmpeg's `-ss` (the service clamps the valid range further).
+    let start_seconds = match query.start_seconds {
         Some(s) if s.is_finite() && s >= 0.0 => s,
         Some(_) => {
             return Err(ApiError::UnprocessableEntity(
@@ -117,43 +116,25 @@ async fn start_hls_session(
         ));
     }
 
-    // Resolve item metadata (validates the item exists, the file is present,
-    // and — for restricted sessions — the item is viewable).
     let restriction = ContentRestriction::for_session(
         auth.is_admin(),
         auth.user.max_content_rating.as_deref(),
         auth.pin_override_active,
     );
-    let meta: StreamMetadata = stream
-        .resolve_metadata(
-            item_id.clone(),
-            restriction.as_ref(),
-            Some((&auth.id(), auth.is_admin())),
-        )
-        .await?;
 
-    let file_path = std::path::Path::new(&meta.file_path);
-
-    // Clamp the start to the probed duration when known, and to a sane
-    // absolute bound otherwise: seeking past the end would only make ffmpeg
-    // fail fast, and a pathological value (e.g. 1e308) would build a
-    // multi-hundred-character `-ss` argument.
-    const MAX_HLS_START_SECONDS: f64 = 10.0 * 365.25 * 24.0 * 3600.0;
-    start_seconds = start_seconds.min(MAX_HLS_START_SECONDS);
-    if meta.duration_seconds > 0.0 {
-        start_seconds = start_seconds.min(meta.duration_seconds);
-    }
-
-    // Start the transcode first: only a session that actually holds the
-    // transcode slot publishes a stream-started event / creates a playback
-    // session row — a Busy failure must not leave either behind.
-    let info = hls
-        .start_session(
-            &stream.pool(),
-            item_id.clone(),
-            file_path,
-            restriction.as_ref(),
-            &auth.id(),
+    // The use case (resolve → clamp → transcode → playback row → event,
+    // with slot compensation) lives in the service (ADR-022).
+    let started = hls
+        .start_playback_session(
+            &stream,
+            &playback,
+            &events,
+            PlaybackRequest {
+                item_id,
+                user_id: auth.id(),
+                is_admin: auth.is_admin(),
+                restriction: restriction.clone(),
+            },
             HlsSessionOptions {
                 start_seconds,
                 client_id: query.client_session_id,
@@ -161,54 +142,25 @@ async fn start_hls_session(
         )
         .await?;
 
-    let _session = match playback
-        .start_session(
-            auth.id(),
-            item_id.clone(),
-            PlaybackSessionOptions {
-                position_seconds: start_seconds,
-                duration_seconds: meta.duration_seconds,
-            },
-            auth.is_admin(),
-            restriction.as_ref(),
-        )
-        .await
-    {
-        Ok(session) => session,
-        Err(e) => {
-            // The transcode started first (deliberately: a Busy failure must
-            // leave no playback row). If the row write fails now, end the
-            // session so a DB hiccup can't hold the transcode slot for the
-            // whole idle timeout while the client never learns its id.
-            let _ = hls
-                .end_session(&info.session_id, &auth.id(), auth.is_admin())
-                .await;
-            return Err(e.into());
-        }
-    };
-
-    let _ = events
-        .publish(&StreamStarted {
-            user_id: auth.id(),
-            item_id: item_id.clone(),
-            position_seconds: start_seconds,
-        })
-        .await;
-
-    let body = HlsSessionResponse::from_info(&info, meta.duration_seconds, start_seconds);
+    let body = HlsSessionResponse::from_info(
+        &started.info,
+        started.duration_seconds,
+        started.start_seconds,
+    );
     let json = match serde_json::to_vec(&body) {
         Ok(json) => json,
         Err(e) => {
-            // Same slot-hygiene as the playback-row failure above.
+            // Same slot-hygiene as the playback-row failure: a serialization
+            // failure must not hold the transcode slot for the whole idle
+            // timeout while the client never learns its id.
             let _ = hls
-                .end_session(&info.session_id, &auth.id(), auth.is_admin())
+                .end_session(&started.info.session_id, &auth.id(), auth.is_admin())
                 .await;
             return Err(ApiError::Internal(format!(
                 "failed to serialize response: {e}"
             )));
         }
     };
-
     Response::builder()
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, "application/json")
