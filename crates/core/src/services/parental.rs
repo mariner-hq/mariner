@@ -87,7 +87,6 @@ pub async fn assert_item_viewable(
 mod tests {
     use super::*;
     use crate::models::library::LibraryType;
-    use crate::models::media_item::{self, NewMediaItem};
     use crate::models::media_metadata::NewMediaMetadata;
     use crate::test_support;
 
@@ -111,24 +110,16 @@ mod tests {
             "",
         )
         .await;
-        let item = media_item::insert(
+        let item = test_support::seed_media_item_with(
             handle,
-            &NewMediaItem::builder()
-                .library_id(lib.id)
-                .path(path.to_owned())
-                .size(1024)
-                .mtime(t)
-                .season_id(None)
-                .episode_number(None)
-                .album_id(None)
-                .track_number(None)
-                .created_at(t)
-                .updated_at(t)
-                .build()
-                .expect("valid NewMediaItem"),
+            &lib.id,
+            path,
+            test_support::SeedMediaItemOptions {
+                size: 1024,
+                ..Default::default()
+            },
         )
-        .await
-        .expect("insert item");
+        .await;
         test_support::insert_media_metadata(
             handle,
             &NewMediaMetadata::builder()

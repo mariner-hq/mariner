@@ -356,7 +356,7 @@ mod tests {
     use super::*;
     use crate::domain::ShowId;
     use crate::models::library::LibraryType;
-    use crate::models::media_item::{self, NewMediaItem};
+    use crate::models::media_item;
     use crate::models::tv_season::NewTvSeason;
     use crate::models::tv_show::NewTvShow;
     use crate::models::user;
@@ -424,24 +424,17 @@ mod tests {
         )
         .await;
 
-        media_item::insert(
+        test_support::seed_media_item_with(
             handle,
-            &NewMediaItem::builder()
-                .library_id(lib.id)
-                .path(format!("/movies/{suffix}.mkv"))
-                .size(1_000_000_000)
-                .mtime(t)
-                .season_id(None)
-                .episode_number(None)
-                .album_id(None)
-                .track_number(None)
-                .created_at(t)
-                .updated_at(t)
-                .build()
-                .expect("valid NewMediaItem"),
+            &lib.id,
+            &format!("/movies/{suffix}.mkv"),
+            test_support::SeedMediaItemOptions {
+                size: 1_000_000_000,
+                mtime: t,
+                ..Default::default()
+            },
         )
         .await
-        .expect("insert movie")
         .id
     }
 
@@ -518,29 +511,20 @@ mod tests {
         episode_number: i64,
         t: i64,
     ) -> ItemId {
-        media_item::insert(
+        test_support::seed_media_item_with(
             handle,
-            &NewMediaItem::builder()
-                .library_id(library_id)
-                // season id in the path keeps rows unique across seasons
-                // (UNIQUE(library_id, path)).
-                .path(format!(
-                    "/tv/test_show/s{}e{episode_number:02}.mkv",
-                    season_id
-                ))
-                .size(500_000_000)
-                .mtime(t)
-                .season_id(Some(season_id))
-                .episode_number(Some(episode_number))
-                .album_id(None)
-                .track_number(None)
-                .created_at(t)
-                .updated_at(t)
-                .build()
-                .expect("valid NewMediaItem"),
+            &library_id,
+            // season id in the path keeps rows unique across seasons
+            // (UNIQUE(library_id, path)).
+            &format!("/tv/test_show/s{}e{episode_number:02}.mkv", season_id),
+            test_support::SeedMediaItemOptions {
+                size: 500_000_000,
+                season_id: Some(season_id),
+                episode_number: Some(episode_number),
+                ..Default::default()
+            },
         )
         .await
-        .expect("insert episode")
         .id
     }
 

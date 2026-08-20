@@ -484,7 +484,6 @@ mod tests {
         mariner_core::test_support::TestDb,
     )> {
         use mariner_core::models::library::LibraryType;
-        use mariner_core::models::media_item::NewMediaItem;
         use mariner_core::models::technical_info::store_probe_result;
         use mariner_core::probe::ProbedTechnicalInfo;
         use mariner_core::services::HlsService;
@@ -541,20 +540,19 @@ mod tests {
         }
 
         let lib = test_support::seed_library(&db.handle, "hls-lib", LibraryType::Movie, "").await;
-        let item = mariner_core::models::media_item::insert(
+        let item = test_support::seed_media_item_with(
             &db.handle,
-            &NewMediaItem::builder()
-                .library_id(lib.id)
-                .path(input.to_string_lossy().to_string())
-                .size(1)
-                .mtime(1)
-                .created_at(1)
-                .updated_at(1)
-                .build()
-                .expect("build item"),
+            &lib.id,
+            &input.to_string_lossy(),
+            test_support::SeedMediaItemOptions {
+                size: 1,
+                mtime: 1,
+                created_at: 1,
+                updated_at: 1,
+                ..Default::default()
+            },
         )
-        .await
-        .expect("insert item");
+        .await;
 
         let probe = ProbedTechnicalInfo {
             container: Some("mov,mp4".into()),

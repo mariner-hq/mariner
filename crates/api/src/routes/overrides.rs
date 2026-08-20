@@ -157,7 +157,6 @@ mod tests {
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
     use mariner_core::models::library::LibraryType;
-    use mariner_core::models::media_item::{self, NewMediaItem};
     use mariner_core::models::media_metadata::NewMediaMetadata;
     use mariner_core::test_support::now_secs;
     use mariner_core::write_actor::WriteActorHandle;
@@ -172,24 +171,16 @@ mod tests {
         let lib =
             mariner_core::test_support::seed_library(handle, "Movies", LibraryType::Movie, "")
                 .await;
-        let item = media_item::insert(
+        let item = mariner_core::test_support::seed_media_item_with(
             handle,
-            &NewMediaItem::builder()
-                .library_id(lib.id.clone())
-                .path("/movies/inception.mkv".to_owned())
-                .size(1_000)
-                .mtime(t)
-                .season_id(None)
-                .episode_number(None)
-                .album_id(None)
-                .track_number(None)
-                .created_at(t)
-                .updated_at(t)
-                .build()
-                .expect("valid NewMediaItem"),
+            &lib.id,
+            "/movies/inception.mkv",
+            mariner_core::test_support::SeedMediaItemOptions {
+                size: 1_000,
+                ..Default::default()
+            },
         )
-        .await
-        .expect("seed item");
+        .await;
         mariner_core::test_support::insert_media_metadata(
             handle,
             &NewMediaMetadata::builder()

@@ -106,11 +106,11 @@ mod tests {
     use axum::http::{Request, StatusCode};
     use mariner_core::domain::LibraryId;
     use mariner_core::models::library::LibraryType;
-    use mariner_core::models::media_item::{self, NewMediaItem};
     use mariner_core::models::media_metadata::NewMediaMetadata;
     use mariner_core::models::person::{NewMediaItemCast, NewMediaItemCrew};
     use mariner_core::test_support::{
-        credit_as_cast, credit_as_crew, now_secs, seed_person, test_db,
+        credit_as_cast, credit_as_crew, now_secs, seed_media_item_with, seed_person, test_db,
+        SeedMediaItemOptions,
     };
     use mariner_core::write_actor::WriteActorHandle;
     use sqlx::SqlitePool;
@@ -127,24 +127,16 @@ mod tests {
     ) -> mariner_core::models::MediaItem {
         let t = now_secs();
 
-        let item = media_item::insert(
+        let item = seed_media_item_with(
             handle,
-            &NewMediaItem::builder()
-                .library_id(lib_id)
-                .path(path.to_owned())
-                .size(1_000_000_000)
-                .mtime(t)
-                .season_id(None)
-                .episode_number(None)
-                .album_id(None)
-                .track_number(None)
-                .created_at(t)
-                .updated_at(t)
-                .build()
-                .expect("valid NewMediaItem"),
+            &lib_id,
+            path,
+            SeedMediaItemOptions {
+                size: 1_000_000_000,
+                ..Default::default()
+            },
         )
-        .await
-        .expect("seed item");
+        .await;
 
         mariner_core::test_support::insert_media_metadata(
             handle,
@@ -367,24 +359,16 @@ mod tests {
             mariner_core::test_support::seed_library(&db.handle, "TV Shows", LibraryType::Tv, "")
                 .await;
 
-        let tv_item = media_item::insert(
+        let tv_item = seed_media_item_with(
             &db.handle,
-            &NewMediaItem::builder()
-                .library_id(tv_lib.id)
-                .path("/tv/inception_ep1.mkv".to_owned())
-                .size(500_000_000)
-                .mtime(t)
-                .season_id(None)
-                .episode_number(None)
-                .album_id(None)
-                .track_number(None)
-                .created_at(t)
-                .updated_at(t)
-                .build()
-                .expect("valid NewMediaItem"),
+            &tv_lib.id,
+            "/tv/inception_ep1.mkv",
+            SeedMediaItemOptions {
+                size: 500_000_000,
+                ..Default::default()
+            },
         )
-        .await
-        .expect("seed tv item");
+        .await;
 
         mariner_core::test_support::insert_media_metadata(
             &db.handle,
@@ -654,24 +638,16 @@ mod tests {
         let lib = seed_movie_library(&db.handle).await;
         let t = now_secs();
 
-        let item = media_item::insert(
+        let item = seed_media_item_with(
             &db.handle,
-            &NewMediaItem::builder()
-                .library_id(lib.id)
-                .path("/movies/inception.mkv".to_owned())
-                .size(2_000_000_000)
-                .mtime(t)
-                .season_id(None)
-                .episode_number(None)
-                .album_id(None)
-                .track_number(None)
-                .created_at(t)
-                .updated_at(t)
-                .build()
-                .expect("valid NewMediaItem"),
+            &lib.id,
+            "/movies/inception.mkv",
+            SeedMediaItemOptions {
+                size: 2_000_000_000,
+                ..Default::default()
+            },
         )
-        .await
-        .expect("seed item");
+        .await;
 
         mariner_core::test_support::insert_media_metadata(
             &db.handle,
@@ -1065,24 +1041,18 @@ mod tests {
         let season = mariner_core::test_support::seed_tv_season(&db.handle, &show.id, 1).await;
 
         // Episode title does NOT contain the query — the match comes from cast.
-        let ep = media_item::insert(
+        let ep = seed_media_item_with(
             &db.handle,
-            &NewMediaItem::builder()
-                .library_id(tv_lib.id)
-                .path("/tv/desert_storm/s01e01.mkv".to_owned())
-                .size(1_000)
-                .mtime(t)
-                .season_id(Some(season.id))
-                .episode_number(Some(1))
-                .album_id(None)
-                .track_number(None)
-                .created_at(t)
-                .updated_at(t)
-                .build()
-                .expect("valid episode"),
+            &tv_lib.id,
+            "/tv/desert_storm/s01e01.mkv",
+            SeedMediaItemOptions {
+                size: 1_000,
+                season_id: Some(season.id),
+                episode_number: Some(1),
+                ..Default::default()
+            },
         )
-        .await
-        .expect("seed episode");
+        .await;
         mariner_core::test_support::insert_media_metadata(
             &db.handle,
             &NewMediaMetadata::builder()
@@ -1185,24 +1155,18 @@ mod tests {
         )
         .await;
         let season = mariner_core::test_support::seed_tv_season(&db.handle, &show.id, 1).await;
-        let ep = media_item::insert(
+        let ep = seed_media_item_with(
             &db.handle,
-            &NewMediaItem::builder()
-                .library_id(tv_lib.id)
-                .path("/tv/series/s01e01.mkv".to_owned())
-                .size(1_000)
-                .mtime(t)
-                .season_id(Some(season.id))
-                .episode_number(Some(1))
-                .album_id(None)
-                .track_number(None)
-                .created_at(t)
-                .updated_at(t)
-                .build()
-                .expect("valid episode"),
+            &tv_lib.id,
+            "/tv/series/s01e01.mkv",
+            SeedMediaItemOptions {
+                size: 1_000,
+                season_id: Some(season.id),
+                episode_number: Some(1),
+                ..Default::default()
+            },
         )
-        .await
-        .expect("seed episode");
+        .await;
         mariner_core::test_support::insert_media_metadata(
             &db.handle,
             &NewMediaMetadata::builder()
