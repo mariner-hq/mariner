@@ -6,77 +6,38 @@ import { Avatar } from "@/components/ui/Avatar";
 import { Badge } from "@/components/ui/Badge";
 import { PageSkeleton } from "@/components/ui/PageSkeleton";
 import { Button } from "@/components/ui/Button";
-import { Dialog } from "@/components/ui/Dialog";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { ErrorState } from "@/components/ui/ErrorState";
-import { Input } from "@/components/ui/Input";
-import { Label } from "@/components/ui/Label";
-import { Switch } from "@/components/ui/Switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/Table";
-import { useAdminUsers, useCreateUser, useDeleteUser } from "@/hooks/use-admin-users";
+import { useAdminUsers, useDeleteUser, useLastActiveByUser } from "@/hooks/use-admin-users";
 import { useCurrentUser } from "@/hooks/use-auth";
-import { useSessions } from "@/hooks/use-sessions";
-import { isApiError } from "@/lib/api";
 import { formatDate, formatRelativeTime } from "@/lib/format";
 import { strings } from "@/lib/strings";
+import { AddUserDialog } from "@/pages/admin/users/AddUserDialog";
 import type { components } from "@/types/api";
 
 type UserResponse = components["schemas"]["UserResponse"];
-
-/** Most recent session start per user — the "Last active" column's source.
- *  A user with no sessions (or only expired ones) shows the fallback below. */
-function useLastActiveByUser() {
-  const { data: sessions } = useSessions();
-  const lastActive = new Map<string, number>();
-  for (const session of sessions ?? []) {
-    const previous = lastActive.get(session.user_id);
-    if (previous === undefined || session.created_at > previous) {
-      lastActive.set(session.user_id, session.created_at);
-    }
-  }
-  return lastActive;
-}
 
 /** Admin user list — roles, content limits, edit/delete (MAR-033). */
 export function AdminUsersPage() {
   const { data: users = [], isPending, isError, refetch } = useAdminUsers();
   const { data: currentUser } = useCurrentUser();
   const lastActiveByUser = useLastActiveByUser();
-  const createUser = useCreateUser();
   const deleteUser = useDeleteUser();
   const [addOpen, setAddOpen] = useState(false);
+  const [addFormKey, setAddFormKey] = useState(0);
   const [deleteTarget, setDeleteTarget] = useState<UserResponse | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState(false);
 
-  const [username, setUsername] = useState("");
-  const [password, setPassword] = useState("");
-  const [displayName, setDisplayName] = useState("");
-  const [isAdmin, setIsAdmin] = useState(false);
-
   // Fresh form whenever the Add button is clicked — a dismissed draft must
-  // not stick. The reset lives in the click handler, not an [open]-driven
-  // effect (ADR-043: user intent belongs in event handlers).
+  // not stick. The reset is user intent, so it lives in the click handler, not
+  // an [open]-driven effect (ADR-043); a key bump remounts the dialog's form
+  // state with the same effect.
   function openAddDialog() {
-    setUsername("");
-    setPassword("");
-    setDisplayName("");
-    setIsAdmin(false);
+    setAddFormKey((key) => key + 1);
     setAddOpen(true);
-  }
-
-  async function addUser() {
-    try {
-      await createUser.mutateAsync({
-        username: username.trim(),
-        password,
-        display_name: displayName.trim() || null,
-        is_admin: isAdmin,
-      });
-      setAddOpen(false);
-    } catch {
-      // Inline error below the form; the dialog stays open so the draft survives.
-    }
   }
 
   async function confirmDelete() {
@@ -193,83 +154,22 @@ export function AdminUsersPage() {
         </Table>
       )}
 
-      <Dialog
-        open={addOpen}
-        onOpenChange={setAddOpen}
-        title={strings.admin.users.newUserTitle}
-      >
-        <form
-          className="space-y-4"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void addUser();
-          }}
-        >
-          <div className="space-y-2">
-            <Label htmlFor="new-username">{strings.auth.username}</Label>
-            <Input id="new-username" value={username} onChange={(event) => setUsername(event.target.value)} required />
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="new-password">{strings.admin.users.password}</Label>
-            <Input
-              id="new-password"
-              type="password"
-              value={password}
-              onChange={(event) => setPassword(event.target.value)}
-              minLength={8}
-              required
-            />
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="new-display">{strings.admin.users.displayName}</Label>
-            <Input id="new-display" value={displayName} onChange={(event) => setDisplayName(event.target.value)} />
-          </div>
-          <div className="flex items-center justify-between">
-            <span className="text-sm font-medium text-on-surface">{strings.admin.users.isAdmin}</span>
-            <Switch checked={isAdmin} onCheckedChange={setIsAdmin} label={strings.admin.users.isAdmin} />
-          </div>
-          {createUser.isError && (
-            <p role="alert" className="text-sm text-error">
-              {isApiError(createUser.error)
-                ? createUser.error.message
-                : strings.admin.users.errorSaving}
-            </p>
-          )}
-          <Button
-            type="submit"
-            variant="accent"
-            className="w-full"
-            disabled={!username.trim() || password.length < 8 || createUser.isPending}
-          >
-            {createUser.isPending ? strings.admin.users.creating : strings.admin.users.create}
-          </Button>
-        </form>
-      </Dialog>
+      <AddUserDialog key={addFormKey} open={addOpen} onOpenChange={setAddOpen} />
 
-      <Dialog
+      <ConfirmDialog
         open={deleteTarget !== null}
         onOpenChange={(open) => {
           if (!open) setDeleteTarget(null);
         }}
         title={strings.admin.users.deleteUserTitle}
         description={strings.admin.users.deleteUserBody}
-      >
-        <div className="space-y-4">
-          {deleteError && (
-            <p role="alert" className="text-sm text-error">
-              {strings.admin.users.errorSaving}
-            </p>
-          )}
-          <div className="flex justify-end gap-3">
-            <Button variant="ghost" onClick={() => setDeleteTarget(null)}>
-              {strings.common.cancel}
-            </Button>
-            <Button variant="destructive" onClick={() => void confirmDelete()} disabled={deleting}>
-              {deleting ? strings.admin.users.deleting : strings.admin.users.delete}
-            </Button>
-          </div>
-        </div>
-      </Dialog>
+        confirmLabel={strings.admin.users.delete}
+        busyLabel={strings.admin.users.deleting}
+        busy={deleting}
+        error={deleteError}
+        errorMessage={strings.admin.users.errorSaving}
+        onConfirm={() => void confirmDelete()}
+      />
     </AdminPageLayout>
   );
 }

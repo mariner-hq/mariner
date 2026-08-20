@@ -1,72 +1,19 @@
 import { useEffect, useState, type ReactNode } from "react";
 import type { LucideIcon } from "lucide-react";
-import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
-import { Input } from "@/components/ui/Input";
-import { Select } from "@/components/ui/Select";
-import { Switch } from "@/components/ui/Switch";
 import { isApiError } from "@/lib/api";
 import { strings } from "@/lib/strings";
 import { useResetSetting, useUpdateSetting } from "@/hooks/use-settings";
-import { settingLabel } from "@/pages/admin/settings/settings-labels";
+import {
+  SETTING_HINTS,
+  SOURCE_LABELS,
+  settingLabel,
+} from "@/pages/admin/settings/settings-labels";
+import { SettingField } from "@/pages/admin/settings/SettingField";
+import { NUMERIC_KINDS, payloadValue, valueString } from "@/pages/admin/settings/setting-values";
 import type { components } from "@/types/api";
 
 type SettingValueResponse = components["schemas"]["SettingValueResponse"];
-
-/** Per-key hint copy — only registry keys with one appear here. */
-const SETTING_HINTS: Record<string, string> = {
-  "oidc.auto_provision": strings.settings.settings.autoProvisionHint,
-  "auth.session_expiry_hours": strings.settings.settings.sessionExpiryHint,
-  "log_level": strings.settings.settings.logLevelHint,
-  "logging.format": strings.settings.settings.logFormatHint,
-  "activity_feed.retention_days": strings.settings.settings.activityHint,
-  "activity_feed.max_rows": strings.settings.settings.activityHint,
-  "downloads.ttl_seconds": strings.settings.settings.downloadTtlHint,
-  "trickplay.jpeg_quality": strings.settings.settings.trickplayQualityHint,
-  "trickplay.max_concurrent": strings.settings.settings.trickplayConcurrentHint,
-  "trickplay.interval_seconds": strings.settings.settings.trickplayGeometryHint,
-  "trickplay.thumb_width": strings.settings.settings.trickplayGeometryHint,
-  "trickplay.thumb_height": strings.settings.settings.trickplayGeometryHint,
-  "trickplay.tile_columns": strings.settings.settings.trickplayGeometryHint,
-  "trickplay.ffmpeg_threads": strings.settings.settings.trickplayThreadsHint,
-  "trickplay.filter_threads": strings.settings.settings.trickplayThreadsHint,
-  "hls.segment_ttl_seconds": strings.settings.settings.hlsTtlHint,
-  "hls.max_concurrent_sessions": strings.settings.settings.hlsMaxConcurrentSessionsHint,
-  "enrichment.metadata_language": strings.settings.settings.metadataLanguageHint,
-  "enrichment.probe_enabled": strings.settings.settings.probeHint,
-  "enrichment.max_concurrent": strings.settings.settings.enrichmentMaxConcurrentHint,
-  "enrichment.per_item_timeout_seconds": strings.settings.settings.enrichmentPerItemTimeoutHint,
-  "enrichment.probe_max_concurrent": strings.settings.settings.enrichmentProbeMaxConcurrentHint,
-  "enrichment.probe_timeout_seconds": strings.settings.settings.enrichmentProbeTimeoutHint,
-};
-
-/** Provenance label for the `source` field ("default" | "file" | "env" | "db"). */
-const SOURCE_LABELS: Record<string, string> = {
-  default: strings.settings.settings.sourceDefault,
-  file: strings.settings.settings.sourceFile,
-  env: strings.settings.settings.sourceEnv,
-  db: strings.settings.settings.sourceDb,
-};
-
-const NUMERIC_KINDS = ["u64", "u32", "u8", "usize"] as const;
-
-const LOG_LEVEL_OPTIONS = ["trace", "debug", "info", "warn", "error"] as const;
-
-const LOG_FORMAT_OPTIONS = ["text", "json"] as const;
-
-/** The value as an editable string — the source of truth for inputs/selects. */
-function valueString(value: unknown): string {
-  if (typeof value === "string") return value;
-  if (typeof value === "number" || typeof value === "boolean") return String(value);
-  return "";
-}
-
-/** The payload sent to `PUT /settings/{key}` — numbers become JSON numbers. */
-function payloadValue(kind: string, draft: unknown): unknown {
-  if (kind === "bool") return draft;
-  if (NUMERIC_KINDS.some((numeric) => numeric === kind)) return Number(valueString(draft));
-  return valueString(draft);
-}
 
 function errorMessage(error: unknown): string {
   return isApiError(error) ? error.message : strings.common.unknownError;
@@ -185,85 +132,21 @@ export function SettingsCard({ title, icon: Icon, settings, children }: Settings
             const key = setting.key;
             const label = settingLabel(key);
             const hint = key in SETTING_HINTS ? SETTING_HINTS[key] : null;
-            const error = errors[key];
-            const sourceText = `${strings.settings.settings.source}: ${SOURCE_LABELS[setting.source]}`;
             return (
-              <div key={key} className="space-y-1.5">
-                <div className="flex items-center justify-between gap-3">
-                  <label className="text-label-md font-label-md uppercase tracking-wider text-on-surface-variant" htmlFor={`setting-${key}`}>
-                    {label}
-                  </label>
-                  <div className="flex items-center gap-1.5">
-                    <Badge variant="muted">{sourceText}</Badge>
-                    {setting.restart_required && <Badge variant="default">{strings.settings.settings.restartRequired}</Badge>}
-                  </div>
-                </div>
-                {setting.kind === "bool" ? (
-                  <div className="flex justify-start">
-                    <Switch
-                      checked={draft(key) === true}
-                      onCheckedChange={(value) => {
-                        setDrafts((prev) => ({ ...prev, [key]: value }));
-                        setTouched((prev) => ({ ...prev, [key]: true }));
-                      }}
-                      label={label}
-                    />
-                  </div>
-                ) : setting.kind === "loglevel" ? (
-                  <Select
-                    id={`setting-${key}`}
-                    aria-label={label}
-                    className="w-full"
-                    value={valueString(draft(key))}
-                    onChange={(event) => {
-                      setDrafts((prev) => ({ ...prev, [key]: event.target.value }));
-                      setTouched((prev) => ({ ...prev, [key]: true }));
-                    }}
-                    options={LOG_LEVEL_OPTIONS}
-                  />
-                ) : setting.kind === "logformat" ? (
-                  <Select
-                    id={`setting-${key}`}
-                    aria-label={label}
-                    className="w-full"
-                    value={valueString(draft(key))}
-                    onChange={(event) => {
-                      setDrafts((prev) => ({ ...prev, [key]: event.target.value }));
-                      setTouched((prev) => ({ ...prev, [key]: true }));
-                    }}
-                    options={LOG_FORMAT_OPTIONS}
-                  />
-                ) : NUMERIC_KINDS.some((numeric) => numeric === setting.kind) ? (
-                  <Input
-                    id={`setting-${key}`}
-                    aria-label={label}
-                    type="number"
-                    className="w-full"
-                    value={valueString(draft(key))}
-                    onChange={(event) => {
-                      setDrafts((prev) => ({ ...prev, [key]: event.target.value }));
-                      setTouched((prev) => ({ ...prev, [key]: true }));
-                    }}
-                  />
-                ) : (
-                  <Input
-                    id={`setting-${key}`}
-                    aria-label={label}
-                    className="w-full"
-                    value={valueString(draft(key))}
-                    onChange={(event) => {
-                      setDrafts((prev) => ({ ...prev, [key]: event.target.value }));
-                      setTouched((prev) => ({ ...prev, [key]: true }));
-                    }}
-                  />
-                )}
-                {hint !== null && <p className="text-xs text-on-surface-variant">{hint}</p>}
-                {error ? (
-                  <p role="alert" className="text-xs text-error">
-                    {error}
-                  </p>
-                ) : null}
-              </div>
+              <SettingField
+                key={key}
+                setting={setting}
+                draft={draft(key)}
+                onDraftChange={(value) => {
+                  setDrafts((prev) => ({ ...prev, [key]: value }));
+                  setTouched((prev) => ({ ...prev, [key]: true }));
+                }}
+                label={label}
+                hint={hint}
+                error={errors[key]}
+                sourceText={`${strings.settings.settings.source}: ${SOURCE_LABELS[setting.source]}`}
+                restartRequired={setting.restart_required}
+              />
             );
           })}
         </div>

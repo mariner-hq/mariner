@@ -2,7 +2,7 @@ import { AlertCircle, Check, HelpCircle, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Progress } from "@/components/ui/Progress";
 import { Tooltip } from "@/components/ui/Tooltip";
-import { type AggregateScanProgress } from "@/hooks/use-scan";
+import { type AggregateScanProgress } from "@/hooks/scan-state";
 import { strings } from "@/lib/strings";
 
 export function ScanStep({
