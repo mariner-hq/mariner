@@ -169,6 +169,7 @@ async fn start_hls_session(
                 position_seconds: start_seconds,
                 duration_seconds: meta.duration_seconds,
             },
+            auth.is_admin(),
             restriction.as_ref(),
         )
         .await

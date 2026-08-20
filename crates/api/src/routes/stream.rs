@@ -133,6 +133,7 @@ pub async fn stream_item(
                     position_seconds: 0.0,
                     duration_seconds: meta.duration_seconds,
                 },
+                auth.is_admin(),
                 restriction.as_ref(),
             )
             .await?;

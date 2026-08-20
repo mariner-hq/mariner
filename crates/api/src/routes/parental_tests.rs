@@ -836,13 +836,14 @@ async fn continue_watching_excludes_restricted_items() {
             ItemId::parse_str(&restricted_id).unwrap(),
             100.0,
             1000.0,
+            false,
             None,
         )
         .await
         .expect("seed restricted row");
     state
         .playback_service
-        .update_position(kid.id, allowed.clone(), 200.0, 1000.0, None)
+        .update_position(kid.id, allowed.clone(), 200.0, 1000.0, false, None)
         .await
         .expect("seed allowed row");
 
@@ -924,6 +925,7 @@ async fn next_up_suppresses_restricted_episode() {
         .update_user(kid.id.clone(), None, false, Some("PG-13"), Some("1234"))
         .await
         .expect("set restriction");
+    let kid_id = kid.id.clone();
     let kid_token = state
         .auth_service
         .create_session(kid.id)
@@ -938,6 +940,14 @@ async fn next_up_suppresses_restricted_episode() {
         "",
     )
     .await;
+    // MAR-033: the kid needs an explicit grant before any content surface
+    // serves the library (the test exercises the parental suppression, not
+    // the grant gate).
+    state
+        .user_service
+        .grant_library(kid_id, lib.id.clone())
+        .await
+        .expect("grant library");
     let show = mariner_core::test_support::seed_tv_show(&db.handle, &lib.id, "Show", None).await;
     let season = mariner_core::test_support::seed_tv_season(&db.handle, &show.id, 1).await;
 
