@@ -38,13 +38,15 @@ export async function waitForManifestReady(
   while (!options.signal?.aborted) {
     try {
       // parseAs text — an m3u8 is a text media format, not JSON (ADR-044:
-      // media-plane requests still go through the generated client).
+      // media-plane requests still go through the generated client). The
+      // endpoint declares no error schema for text bodies, so readiness is
+      // judged by the HTTP status, not an error member.
       const res = await client.streaming.hls.path.get(sessionId, path, {
         cache: "no-store",
         signal: options.signal,
         parseAs: "text",
       });
-      if (res.error == null) return true;
+      if (res.response.ok) return true;
       // Authentication failures can't be fixed by polling — give up early
       // (the shared session-expiry middleware also redirects to login).
       const status = res.response.status;

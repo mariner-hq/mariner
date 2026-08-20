@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent, KeyboardEvent as ReactKeyboardEvent } from "react";
 import { formatTime } from "@/lib/format";
-import { trickplayFrameAt, trickplayPreviewGeometry, type TrickplayManifest } from "@/lib/trickplay";
+import { trickplayFrameAt, trickplayPreviewGeometry, type TrickplayManifest } from "@/features/player/lib/trickplay";
 import { cn, cssVars } from "@/lib/utils";
 import { strings } from "@/lib/strings";
 

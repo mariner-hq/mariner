@@ -75,11 +75,11 @@ vi.mock("hls.js", () => {
 // The server transcodes lazily — the page shows a warm-up state until the
 // master playlist exists. Resolve immediately by default; the warm-up test
 // overrides the mock to hold the stream in its starting state.
-vi.mock("@/lib/hls-manifest", () => ({
+vi.mock("@/features/player/lib/hls-manifest", () => ({
   waitForManifestReady: vi.fn(async () => true),
 }));
 
-import { waitForManifestReady } from "@/lib/hls-manifest";
+import { waitForManifestReady } from "@/features/player/lib/hls-manifest";
 
 function mockItem(overrides: Partial<ItemResponse> = {}): ItemResponse {
   return {

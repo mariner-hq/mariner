@@ -88,12 +88,12 @@ vi.mock("hls.js", () => {
 // The server transcodes lazily — the provider polls the master playlist into
 // existence before loading it. Resolve immediately by default; individual
 // tests override the mock to exercise the warm-up and timeout paths.
-vi.mock("@/lib/hls-manifest", () => ({
+vi.mock("@/features/player/lib/hls-manifest", () => ({
   waitForManifestReady: vi.fn(async () => true),
 }));
 
-import { waitForManifestReady } from "@/lib/hls-manifest";
-import { setPlaybackLaunch } from "@/lib/playback-launch";
+import { waitForManifestReady } from "@/features/player/lib/hls-manifest";
+import { setPlaybackLaunch } from "@/features/player/lib/playback-launch";
 
 /* ------------------------------------------------------------------ */
 /*  Fixtures                                                           */

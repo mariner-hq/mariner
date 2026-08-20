@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import { CastDialog } from "@/features/player/components/CastDialog";
-import { mockPlayer } from "@/lib/mock";
 import { strings } from "@/lib/strings";
 
 describe("CastDialog", () => {
@@ -10,7 +9,10 @@ describe("CastDialog", () => {
       <CastDialog
         open
         onOpenChange={vi.fn()}
-        devices={mockPlayer.devices}
+        devices={[
+          { id: "dev-browser", name: "This Browser", kind: "browser", status: "playing" },
+          { id: "dev-tv", name: "Living Room TV", kind: "tv", status: "ready" },
+        ]}
         activeDeviceId="dev-browser"
         onSelect={vi.fn()}
         onSelectBrowser={vi.fn()}

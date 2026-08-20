@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 // vitest hoists vi.mock above imports, so the factory needs this binding
 // initialized before the mock is first requested.
 import { createClientMockShape } from "@/test/mocks/client";
-import { waitForManifestReady } from "@/lib/hls-manifest";
+import { waitForManifestReady } from "@/features/player/lib/hls-manifest";
 
 const { clientRef } = vi.hoisted(() => ({
   clientRef: { current: null as ReturnType<typeof createClientMockShape> | null },
@@ -28,7 +28,7 @@ afterEach(() => {
 
 describe("waitForManifestReady", () => {
   it("returns true immediately when the playlist already exists", async () => {
-    pathMock().mockResolvedValue({ data: "#EXTM3U", error: undefined });
+    pathMock().mockResolvedValue({ data: "#EXTM3U", error: undefined, response: new Response(null, { status: 200 }) });
     await expect(waitForManifestReady("sess-1", "master.m3u8", { timeoutMs: 1_000, pollMs: 50 })).resolves.toBe(true);
     expect(pathMock()).toHaveBeenCalledTimes(1);
   });
@@ -39,8 +39,8 @@ describe("waitForManifestReady", () => {
     pathMock().mockImplementation(async () => {
       calls += 1;
       return calls >= 3
-        ? { data: "#EXTM3U", error: undefined }
-        : { data: undefined, error: { code: "not_found", message: "not ready" } };
+        ? { data: "#EXTM3U", error: undefined, response: new Response(null, { status: 200 }) }
+        : { data: undefined, error: { code: "not_found", message: "not ready" }, response: new Response(null, { status: 404 }) };
     });
     const promise = waitForManifestReady("sess-1", "master.m3u8", { timeoutMs: 1_000, pollMs: 50 });
     await vi.advanceTimersByTimeAsync(200);
@@ -50,7 +50,11 @@ describe("waitForManifestReady", () => {
 
   it("gives up when the playlist never appears before the deadline", async () => {
     vi.useFakeTimers();
-    pathMock().mockResolvedValue({ data: undefined, error: { code: "not_found", message: "not ready" } });
+    pathMock().mockResolvedValue({
+      data: undefined,
+      error: { code: "not_found", message: "not ready" },
+      response: new Response(null, { status: 404 }),
+    });
     const promise = waitForManifestReady("sess-1", "master.m3u8", { timeoutMs: 120, pollMs: 50 });
     await vi.advanceTimersByTimeAsync(500);
     await expect(promise).resolves.toBe(false);
@@ -71,7 +75,11 @@ describe("waitForManifestReady", () => {
 
   it("stops polling when aborted", async () => {
     vi.useFakeTimers();
-    pathMock().mockResolvedValue({ data: undefined, error: { code: "not_found", message: "not ready" } });
+    pathMock().mockResolvedValue({
+      data: undefined,
+      error: { code: "not_found", message: "not ready" },
+      response: new Response(null, { status: 404 }),
+    });
     const abort = new AbortController();
     const promise = waitForManifestReady("sess-1", "master.m3u8", {
       timeoutMs: 10_000,

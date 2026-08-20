@@ -2,7 +2,7 @@ import { memo, useEffect, useState } from "react";
 import { client } from "@/lib/client";
 import { usePlayer, usePlayerPosition } from "@/features/player/hooks/use-player";
 import { cn } from "@/lib/utils";
-import { parseWebVtt, type VttCue } from "@/lib/webvtt";
+import { parseWebVtt, type VttCue } from "@/features/player/lib/webvtt";
 
 export interface SubtitleLayerProps {
   /** The item whose subtitles are playing. */

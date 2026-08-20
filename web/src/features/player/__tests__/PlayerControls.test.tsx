@@ -4,7 +4,7 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import { PlayerPositionContext, type PlayerPositionContextValue } from "@/features/player/hooks/use-player";
 import { PlayerControls } from "@/features/player/components/PlayerControls";
 import { strings } from "@/lib/strings";
-import type { TrickplayManifest } from "@/lib/trickplay";
+import type { TrickplayManifest } from "@/features/player/lib/trickplay";
 
 const trickplay: TrickplayManifest = {
   sprite_url: "/api/v1/items/item-1/trickplay/sprite.jpg",

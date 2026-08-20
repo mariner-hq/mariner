@@ -4,7 +4,7 @@ import type HlsType from "hls.js";
 import type { Level } from "hls.js";
 
 import { AUTO_QUALITY_ID, type QualityOption } from "@/features/player/hooks/use-player";
-import { waitForManifestReady } from "@/lib/hls-manifest";
+import { waitForManifestReady } from "@/features/player/lib/hls-manifest";
 import type { MediaDispatch } from "@/features/player/lib/media-reducer";
 import { MAX_FATAL_RECOVERIES } from "@/features/player/lib/player-constants";
 import { attemptPlay } from "@/features/player/lib/player-utils";

@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { SeekBar } from "@/features/player/components/SeekBar";
 import { strings } from "@/lib/strings";
-import type { TrickplayManifest } from "@/lib/trickplay";
+import type { TrickplayManifest } from "@/features/player/lib/trickplay";
 
 const trickplay: TrickplayManifest = {
   sprite_url: "/api/v1/items/item-1/trickplay/sprite.jpg",

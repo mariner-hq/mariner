@@ -68,7 +68,7 @@ vi.mock("hls.js", () => {
   return { default: MockHls };
 });
 
-vi.mock("@/lib/hls-manifest", () => ({
+vi.mock("@/features/player/lib/hls-manifest", () => ({
   waitForManifestReady: vi.fn(async () => true),
 }));
 

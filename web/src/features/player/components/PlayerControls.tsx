@@ -5,7 +5,7 @@ import { SeekBar } from "@/features/player/components/SeekBar";
 import { formatTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { strings } from "@/lib/strings";
-import type { TrickplayManifest } from "@/lib/trickplay";
+import type { TrickplayManifest } from "@/features/player/lib/trickplay";
 
 export interface PlayerControlsProps {
   playing: boolean;
