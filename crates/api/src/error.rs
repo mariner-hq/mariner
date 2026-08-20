@@ -238,6 +238,12 @@ impl From<HlsServiceError> for ApiError {
             HlsServiceError::UnsupportedEncoder(msg) => {
                 ApiError::UnprocessableEntity(format!("unsupported encoder for HLS: {msg}"))
             }
+            // Item-metadata resolution (missing item/file, DB error) — same
+            // mapping as the direct-stream route.
+            HlsServiceError::Stream(inner) => ApiError::from(inner),
+            // The playback-row write failed after the transcode started (the
+            // session is compensated/ended before this surfaces).
+            HlsServiceError::Playback(inner) => ApiError::from(inner),
         }
     }
 }
