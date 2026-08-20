@@ -898,6 +898,27 @@ mod tests {
     }
 
     #[test]
+    fn build_hls_command_anchors_relative_dash_prefixed_input() {
+        // A library path starting with `-` must not be parsed as an ffmpeg
+        // option — the `./` anchor makes it an explicit input path.
+        let args: Vec<String> = build_hls_command(
+            Path::new("-media/movies/in.mkv"),
+            Path::new("/cache/sess"),
+            &[&RENDITION_LADDER[0]],
+            "libx264",
+            "aac",
+            0.0,
+            "[0:v]split=1[v0];[v0]scale=1920:1080[v0out]",
+        )
+        .get_args()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+
+        let i = args.iter().position(|a| a == "-i").expect("-i present");
+        assert_eq!(args[i + 1], "./-media/movies/in.mkv");
+    }
+
+    #[test]
     fn build_hls_command_seeks_input_when_started_mid_stream() {
         let args: Vec<String> = build_hls_command(
             Path::new("/media/in.mkv"),

@@ -7,12 +7,13 @@
 //! Reuses the shared encoder mappings for video/audio codec selection and
 //! NVENC hardware-acceleration fallback.
 
-use crate::domain::{ItemId, UserId};
+use crate::domain::{ItemId, LibraryId, UserId};
 use crate::events::{EventBus, StreamStarted};
 use crate::hls::{self, HlsError, RenditionTier};
 use crate::models::error::ModelError;
-use crate::models::technical_info;
+use crate::models::{media_item, technical_info};
 use crate::parental::ContentRestriction;
+use crate::services::access;
 use crate::services::parental::assert_item_viewable;
 use crate::services::transcode::{audio_encoder_for, nvenc_video_encoder_for, video_encoder_for};
 use crate::services::{
@@ -71,6 +72,17 @@ pub struct StartedHlsSession {
     pub start_seconds: f64,
     /// The item's probed duration (0 when not probed yet).
     pub duration_seconds: f64,
+}
+
+/// Who an HLS session belongs to — the owner plus the item's library (the
+/// serving route re-checks the MAR-033 grant against it on every request).
+/// ADR-020: keeps [`HlsService::start_session`]'s signature readable.
+#[derive(Debug, Clone)]
+pub struct HlsSessionOwner {
+    /// The user who started the session.
+    pub user_id: UserId,
+    /// The library the session's item belongs to.
+    pub library_id: LibraryId,
 }
 
 /// Errors from the HLS service layer.
@@ -164,6 +176,10 @@ enum Abort {
 struct SessionEntry {
     /// The user who started the session — only they (or an admin) may end it.
     user_id: String,
+    /// The library the session's item belongs to — re-checked against the
+    /// user's grants on every serve, so a revoked grant cuts the session off
+    /// immediately instead of after the transcode finishes.
+    library_id: LibraryId,
     /// The client's per-tab/device identity: a new session from the SAME
     /// client replaces (cancels) that client's old session, while sessions
     /// from other tabs/devices are left alone. `None` for clients that don't
@@ -238,11 +254,26 @@ impl HlsService {
     ) -> Self {
         // Same 1–64 bounds the config validation enforces — the constructor
         // clamps defensively for non-config callers (tests, embedded use).
-        let max_concurrent = max_concurrent.max(DEFAULT_MAX_CONCURRENT_HLS).min(64);
-        let max_per_user = max_sessions_per_user.max(1).min(64);
+        let max_concurrent = max_concurrent.clamp(DEFAULT_MAX_CONCURRENT_HLS, 64);
+        let max_per_user = max_sessions_per_user.clamp(1, 64);
         // Canonical base so the serving route's traversal guard can compare
         // canonical paths without re-realpath'ing the session dir per request.
-        let cache_dir = std::fs::canonicalize(&cache_dir).unwrap_or(cache_dir);
+        // The binary creates the dir before constructing the service, so this
+        // succeeds in production; a failure here would leave a relative base
+        // that breaks the guard's starts_with check — warn loudly instead of
+        // failing silently.
+        let cache_dir = match std::fs::canonicalize(&cache_dir) {
+            Ok(canon) => canon,
+            Err(e) => {
+                tracing::warn!(
+                    "cannot canonicalize HLS cache dir {}: {e} — the session \
+                     traversal guard needs a canonical base; HLS requests will \
+                     be rejected until the directory exists",
+                    cache_dir.display()
+                );
+                cache_dir
+            }
+        };
         Self {
             cache_dir,
             segment_ttl: Duration::from_secs(segment_ttl_seconds),
@@ -320,7 +351,7 @@ impl HlsService {
         item_id: ItemId,
         file_path: &Path,
         restriction: Option<&ContentRestriction>,
-        user_id: &UserId,
+        owner: HlsSessionOwner,
         options: HlsSessionOptions,
     ) -> Result<HlsSessionInfo, HlsServiceError> {
         assert_item_viewable(pool, restriction, item_id.clone())
@@ -362,13 +393,13 @@ impl HlsService {
         // while this request waits — the wait succeeds in milliseconds
         // instead of timing out with Busy. Other tabs/devices (different
         // client ids) are left alone: they hold their own slots.
-        self.cancel_sessions_for_client(user_id.as_str(), options.client_id.as_deref())
+        self.cancel_sessions_for_client(owner.user_id.as_str(), options.client_id.as_deref())
             .await;
 
         // Per-user cap first (the stricter limit): the same-client session
         // was just cancelled, so its permit frees within the wait window — the
         // quick-reopen path behaves exactly like the global slot wait.
-        let user_permit = self.acquire_per_user(user_id.as_str()).await?;
+        let user_permit = self.acquire_per_user(owner.user_id.as_str()).await?;
 
         let permit =
             match tokio::time::timeout(SESSION_SLOT_WAIT, self.semaphore.clone().acquire_owned())
@@ -462,14 +493,16 @@ impl HlsService {
         }
 
         // Register the session so `end_session` can cancel it; the task
-        // deregisters itself on any exit path.
+        // deregisters itself on any exit path. `library_id` is stored so the
+        // serving route can re-check the MAR-033 grant on every request.
         let (cancel_tx, cancel_rx) = watch::channel(false);
         {
             let mut sessions = self.sessions.lock().await;
             sessions.insert(
                 bg_session_id.clone(),
                 SessionEntry {
-                    user_id: user_id.as_str().to_string(),
+                    user_id: owner.user_id.as_str().to_string(),
+                    library_id: owner.library_id,
                     client_id: options.client_id,
                     cancel: cancel_tx,
                 },
@@ -640,6 +673,16 @@ impl HlsService {
             )
             .await?;
 
+        // The library id is stored on the session so the serving route can
+        // re-check the MAR-033 grant on every segment/playlist request (a
+        // revoked grant must cut an ongoing session off, not just block new
+        // ones). The item was just resolved above, so a failure here is a DB
+        // race, not a missing row.
+        let library_id = media_item::find_by_id(&stream.pool(), item_id.clone())
+            .await
+            .map_err(|e| HlsServiceError::Database(e.to_string()))?
+            .library_id;
+
         let file_path = Path::new(&meta.file_path);
 
         // Clamp the start to the probed duration when known, and to a sane
@@ -663,7 +706,10 @@ impl HlsService {
                 item_id.clone(),
                 file_path,
                 restriction.as_ref(),
-                &user_id,
+                HlsSessionOwner {
+                    user_id: user_id.clone(),
+                    library_id,
+                },
                 HlsSessionOptions {
                     start_seconds,
                     client_id: options.client_id,
@@ -767,20 +813,37 @@ impl HlsService {
     }
 
     /// Whether `user_id` may serve files from the session: the session's
-    /// owner or an admin. The serving route binds segment/playlist requests
-    /// to the session's owner so a leaked session UUID alone is not a bearer
+    /// owner or an admin, AND — for non-admins — the library grant is still
+    /// in force. The serving route binds segment/playlist requests to the
+    /// session's owner so a leaked session UUID alone is not a bearer
     /// credential for content the requester couldn't watch (defense in depth
-    /// — library grants and content restriction are enforced at session
-    /// start). Also gates the dir touch, so a foreign request can't keep a
-    /// session's idle watchdog from firing.
-    pub async fn session_owner(&self, session_id: &str, user_id: &UserId, is_admin: bool) -> bool {
+    /// — content restriction is enforced at session start, and the MAR-033
+    /// library grant is re-checked here on every request so a revoked grant
+    /// cuts an ongoing session off immediately). Also gates the dir touch, so
+    /// a foreign request can't keep a session's idle watchdog from firing.
+    pub async fn session_owner(
+        &self,
+        pool: &sqlx::SqlitePool,
+        session_id: &str,
+        user_id: &UserId,
+        is_admin: bool,
+    ) -> bool {
         if is_admin {
             return true;
         }
         let sessions = self.sessions.lock().await;
-        sessions
-            .get(session_id)
-            .is_some_and(|entry| entry.user_id == user_id.as_str())
+        let Some(entry) = sessions.get(session_id) else {
+            return false;
+        };
+        if entry.user_id != user_id.as_str() {
+            return false;
+        }
+        // MAR-033: the grant can be revoked mid-session (admin UI) — a
+        // revoked user must not keep pulling segments for the rest of the
+        // transcode. The lookup is indexed and bounded per request.
+        access::can_access_library(pool, false, user_id, &entry.library_id)
+            .await
+            .unwrap_or(false)
     }
 
     /// Clean up expired HLS session directories and registry entries whose
@@ -814,15 +877,11 @@ impl HlsService {
             sessions.remove(id);
         }
 
-        // Prune per-user semaphores nobody holds anymore — without this the
-        // map would accumulate one entry per user who ever streamed. All
-        // user semaphores are created with `max_per_user` permits, so a fully
-        // available one means nobody is holding a session.
-        let cap = self.max_per_user;
-        self.per_user
-            .lock()
-            .await
-            .retain(|_, sem| sem.available_permits() < cap);
+        // The per-user semaphore map is deliberately NOT pruned here: entries
+        // are one per user who ever streamed (bounded by the user table,
+        // ~64 B each), and pruning on "all permits available" races an
+        // in-flight acquire — the pending permit would land on an orphaned
+        // semaphore and the user's cap could be exceeded by one.
 
         Ok(removed + purged)
     }
@@ -913,7 +972,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn cleanup_expired_prunes_unused_per_user_semaphores() {
+    async fn per_user_semaphores_survive_cleanup() {
+        // Entries are one per user who ever streamed (bounded by the user
+        // table) — cleanup must NOT prune them: pruning on "all permits
+        // available" races an in-flight acquire and could let the per-user
+        // cap be exceeded by one.
         let (_tmp, cache) = test_cache_dir();
         let service = HlsService::new(cache, 3600, 4, 2);
         let alice = "550e8400-e29b-41d4-a716-446655440000";
@@ -921,12 +984,12 @@ mod tests {
             let _permit = service.acquire_per_user(alice).await.expect("alice");
             assert_eq!(service.per_user.lock().await.len(), 1, "entry while in use");
         }
-        // Permit dropped — all permits available again, so the entry is pruned
-        // on the next cleanup pass (users don't accumulate in the map).
+        // Permit dropped — cleanup still keeps the entry (see above).
         service.cleanup_expired().await.expect("cleanup");
-        assert!(
-            service.per_user.lock().await.is_empty(),
-            "unused per-user semaphores must be pruned"
+        assert_eq!(
+            service.per_user.lock().await.len(),
+            1,
+            "per-user semaphores must survive cleanup"
         );
     }
 
@@ -1006,10 +1069,15 @@ mod tests {
         UserId::parse_str(id).expect("valid user id")
     }
 
+    fn test_library_id() -> LibraryId {
+        LibraryId::parse_str("11111111-2222-4333-8444-555555555555").expect("valid library id")
+    }
+
     async fn register_test_session(
         service: &HlsService,
         session_id: &str,
         owner: &str,
+        library_id: &LibraryId,
         client_id: Option<&str>,
     ) -> watch::Receiver<bool> {
         let (tx, rx) = watch::channel(false);
@@ -1017,6 +1085,7 @@ mod tests {
             session_id.to_string(),
             SessionEntry {
                 user_id: owner.to_string(),
+                library_id: library_id.clone(),
                 client_id: client_id.map(str::to_string),
                 cancel: tx,
             },
@@ -1033,6 +1102,7 @@ mod tests {
             &service,
             &session_id,
             "550e8400-e29b-41d4-a716-446655440000",
+            &test_library_id(),
             Some("tab-1"),
         )
         .await;
@@ -1059,6 +1129,7 @@ mod tests {
             &service,
             &session_id,
             "550e8400-e29b-41d4-a716-446655440000",
+            &test_library_id(),
             None,
         )
         .await;
@@ -1084,6 +1155,7 @@ mod tests {
             &service,
             &session_id,
             "550e8400-e29b-41d4-a716-446655440000",
+            &test_library_id(),
             Some("tab-1"),
         )
         .await;
@@ -1125,7 +1197,8 @@ mod tests {
         let service = HlsService::new(cache, 3600, 1, 1);
         let session_id = uuid::Uuid::new_v4().to_string();
         let owner = "550e8400-e29b-41d4-a716-446655440000";
-        let rx = register_test_session(&service, &session_id, owner, None).await;
+        let rx =
+            register_test_session(&service, &session_id, owner, &test_library_id(), None).await;
 
         let err = service
             .end_session(
@@ -1156,11 +1229,25 @@ mod tests {
         let service = HlsService::new(cache, 3600, 1, 1);
         let alice = "550e8400-e29b-41d4-a716-446655440000";
         let bob = "550e8400-e29b-41d4-a716-446655440001";
-        let mut alice_tab1_rx =
-            register_test_session(&service, "alice-tab1", alice, Some("tab-1")).await;
-        let alice_tab2_rx =
-            register_test_session(&service, "alice-tab2", alice, Some("tab-2")).await;
-        let bob_rx = register_test_session(&service, "bob-tab1", bob, Some("tab-1")).await;
+        let mut alice_tab1_rx = register_test_session(
+            &service,
+            "alice-tab1",
+            alice,
+            &test_library_id(),
+            Some("tab-1"),
+        )
+        .await;
+        let alice_tab2_rx = register_test_session(
+            &service,
+            "alice-tab2",
+            alice,
+            &test_library_id(),
+            Some("tab-2"),
+        )
+        .await;
+        let bob_rx =
+            register_test_session(&service, "bob-tab1", bob, &test_library_id(), Some("tab-1"))
+                .await;
 
         // A new session from Alice's tab-1 replaces her tab-1 session (the
         // quick back/forward case), so its transcode shuts down and frees the
@@ -1181,8 +1268,68 @@ mod tests {
         assert!(!*bob_rx.borrow(), "bob's session must stay alive");
 
         // Clients without an identity never cancel anything.
-        let anonymous_rx = register_test_session(&service, "anonymous", alice, None).await;
+        let anonymous_rx =
+            register_test_session(&service, "anonymous", alice, &test_library_id(), None).await;
         service.cancel_sessions_for_client(alice, None).await;
         assert!(!*anonymous_rx.borrow(), "anonymous sessions are left alone");
+    }
+
+    #[tokio::test]
+    async fn session_owner_rechecks_the_library_grant_after_revocation() {
+        // MAR-033 on the serving path: a revoked grant must cut an ongoing
+        // session off — the session UUID alone must not keep serving content
+        // the user can no longer watch.
+        let db = crate::test_support::test_db().await;
+        let (_tmp, cache) = test_cache_dir();
+        let service = HlsService::new(cache, 3600, 1, 1);
+        let user = crate::test_support::seed_user(&db.handle, "viewer", false).await;
+        let lib = crate::test_support::seed_library(
+            &db.handle,
+            "RevocableLib",
+            crate::models::library::LibraryType::Movie,
+            "",
+        )
+        .await;
+        let session_id = uuid::Uuid::new_v4().to_string();
+        let _rx =
+            register_test_session(&service, &session_id, user.id.as_str(), &lib.id, None).await;
+
+        // No grant yet → denied.
+        assert!(
+            !service
+                .session_owner(&db.pool, &session_id, &user.id, false)
+                .await,
+            "no grant means no serving"
+        );
+
+        // Grant → serving allowed.
+        crate::models::user_library::grant(&db.handle, user.id.clone(), lib.id.clone())
+            .await
+            .expect("grant");
+        assert!(
+            service
+                .session_owner(&db.pool, &session_id, &user.id, false)
+                .await,
+            "granted user may serve the session"
+        );
+
+        // Revoke mid-session → serving denied again, immediately.
+        crate::models::user_library::revoke(&db.handle, user.id.clone(), lib.id)
+            .await
+            .expect("revoke");
+        assert!(
+            !service
+                .session_owner(&db.pool, &session_id, &user.id, false)
+                .await,
+            "revoked grant must cut the session off"
+        );
+
+        // Admins always serve.
+        assert!(
+            service
+                .session_owner(&db.pool, &session_id, &user.id, true)
+                .await,
+            "admins bypass the grant check"
+        );
     }
 }

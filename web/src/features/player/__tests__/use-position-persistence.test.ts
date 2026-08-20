@@ -145,7 +145,7 @@ describe("usePositionPersistence", () => {
     );
   });
 
-  it("persists and ends the session on pagehide while an item is open (HLS)", () => {
+  it("persists and ends the session on pagehide while an item is open", () => {
     const { endSession } = setup({ itemActive: true });
     act(() => {
       window.dispatchEvent(new Event("pagehide"));

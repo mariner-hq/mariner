@@ -29,8 +29,9 @@ describe("SettingsQualitySection", () => {
     const buttons = screen.getAllByRole("button");
     expect(buttons.length).toBeGreaterThan(0);
     for (const button of buttons) {
+      // Natively disabled — the native state conveys it to AT (aria-disabled
+      // would be redundant on a real disabled button).
       expect(button).toBeDisabled();
-      expect(button).toHaveAttribute("aria-disabled", "true");
     }
     fireEvent.click(buttons[0]);
     expect(onQualityChange).not.toHaveBeenCalled();

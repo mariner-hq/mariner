@@ -540,7 +540,7 @@ async fn main() {
         }
     }
 
-    let router = create_router(state, vec![]);
+    let router = create_router(state, config.server.trusted_proxies.clone());
 
     // Direct TLS is not implemented yet — the config fields exist and are
     // documented, so fail loud (ADR-015) instead of silently serving
@@ -570,7 +570,15 @@ async fn main() {
             std::process::exit(1);
         }
     };
-    if let Err(e) = axum::serve(listener, router).await {
+    if let Err(e) = axum::serve(
+        listener,
+        // ConnectInfo: the auth rate limiter keys on the client IP; without
+        // this the ForwardedHeadersLayer never sees a peer address and every
+        // client falls back to the shared `unknown` bucket.
+        router.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .await
+    {
         tracing::error!("server error: {e}");
         std::process::exit(1);
     }

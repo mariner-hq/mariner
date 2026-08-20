@@ -217,6 +217,7 @@ pub async fn end_hls_session(
 )]
 async fn serve_hls_file(
     State(hls): State<HlsService>,
+    State(stream): State<StreamService>,
     auth: AuthUser,
     Path((session_id, file_path)): Path<(String, String)>,
 ) -> Result<Response, ApiError> {
@@ -239,7 +240,7 @@ async fn serve_hls_file(
     // can't keep a session's idle watchdog from firing by bumping its mtime
     // (transcode-slot pinning).
     if !hls
-        .session_owner(&session_id, &auth.id(), auth.is_admin())
+        .session_owner(&stream.pool(), &session_id, &auth.id(), auth.is_admin())
         .await
     {
         return Err(ApiError::NotFound(
