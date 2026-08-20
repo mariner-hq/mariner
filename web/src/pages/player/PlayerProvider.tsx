@@ -4,11 +4,24 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import type HlsType from "hls.js";
 import type { Level } from "hls.js";
-import { assertOk, isApiError } from "@/lib/api";
+import { assertOk } from "@/lib/api";
 import { client } from "@/lib/client";
+import { canDirectPlay } from "@/lib/direct-play";
 import { waitForManifestReady } from "@/lib/hls-manifest";
+import {
+  MAX_FATAL_RECOVERIES,
+  POSITION_SAVE_INTERVAL_MS,
+  QUALITY_SWITCH_LOOKAHEAD_S,
+  QUALITY_SWITCH_POLL_MS,
+  QUALITY_SWITCH_WAIT_MS,
+  SEEK_EDGE_SLACK_S,
+  SESSION_KEEPALIVE_MS,
+  SUBTITLE_STYLE_KEY,
+} from "@/lib/player-constants";
+import { attemptPlay, BASE_LIVE, isResumable, sanitizeSubtitleStyle, type LiveState } from "@/lib/player-utils";
 import { takePlaybackLaunch } from "@/lib/playback-launch";
-import { itemKeys, playerKeys, showKeys } from "@/lib/query-keys";
+import { qualityOptions, qualityOptionsFromTiers } from "@/lib/quality-options";
+import { itemKeys, showKeys } from "@/lib/query-keys";
 import { strings } from "@/lib/strings";
 import { cn } from "@/lib/utils";
 import {
@@ -19,350 +32,18 @@ import {
   type QualityOption,
   type SubtitleStyle,
 } from "@/hooks/use-player";
+import {
+  useHlsSession,
+  useNextUp,
+  usePlaybackState,
+  useSubtitleTracks,
+  useTrickplayManifest,
+} from "@/hooks/use-player-data";
 import { usePlayerShortcuts } from "@/hooks/use-player-shortcuts";
 import { useTechnicalInfo } from "@/hooks/use-items";
 import { MiniPlayer } from "@/pages/player/MiniPlayer";
 import { PlayerShell } from "@/pages/player/PlayerShell";
 import { SubtitleLayer } from "@/pages/player/SubtitleLayer";
-import type { components } from "@/types/api";
-
-type ItemResponse = components["schemas"]["ItemResponse"];
-type PlaybackStateResponse = components["schemas"]["PlaybackStateResponse"];
-type TechnicalSummary = components["schemas"]["TechnicalSummaryResponse"];
-
-/** How often the playing position is persisted to the server. */
-const POSITION_SAVE_INTERVAL_MS = 10_000;
-
-/** Fatal hls.js errors get this many in-place recovery attempts before the
- *  failure overlay takes over. */
-const MAX_FATAL_RECOVERIES = 2;
-
-/** How often the player refreshes the session while the page is open, so the
- *  server's idle watchdog never kills a paused-but-active transcode. */
-const SESSION_KEEPALIVE_MS = 30_000;
-
-/** localStorage key for the per-browser subtitle appearance preferences. */
-const SUBTITLE_STYLE_KEY = "mariner.player.subtitle-style";
-
-/** A seek lands directly on the media element (instead of restarting the
- *  transcode) while it stays within this much of the transcoded edge. The
- *  edge estimate (media window end) lags the real one by a couple of
- *  segments, and a small forward seek tolerates a brief wait for the next
- *  segment; anything beyond restarts the session at the target. */
-const SEEK_EDGE_SLACK_S = 30;
-
-/** A manual quality switch waits up to this long for the target tier's
- *  segment at the current position before switching anyway (best effort —
- *  the current quality keeps playing meanwhile). */
-const QUALITY_SWITCH_WAIT_MS = 6_000;
-
-/** Poll interval while waiting for the target tier's playlist to cover the
- *  current position. */
-const QUALITY_SWITCH_POLL_MS = 500;
-
-/** The target tier must have a segment at least this far past the current
- *  position (a full segment + slack) so the fragment loaded right after the
- *  switch boundary is already on disk. */
-const QUALITY_SWITCH_LOOKAHEAD_S = 8;
-
-/* ------------------------------------------------------------------ */
-/*  Client identity (per tab/device)                                   */
-/* ------------------------------------------------------------------ */
-
-/**
- * A stable per-tab identity, persisted in sessionStorage so a refresh in the
- * same tab keeps it. The server uses it to tell "the same tab re-opening"
- * (replace its HLS session — quick back/forward) from "a new tab or device"
- * (keep both sessions, subject to the configured concurrency cap). Phone/TV
- * apps will send their own stable device ids here later.
- */
-function clientSessionId(): string {
-  const KEY = "mariner.player.client-id";
-  try {
-    const existing = window.sessionStorage.getItem(KEY);
-    if (existing) return existing;
-    const id = crypto.randomUUID();
-    window.sessionStorage.setItem(KEY, id);
-    return id;
-  } catch {
-    // sessionStorage unavailable (privacy mode) or randomUUID missing — a
-    // fresh per-load id still isolates this tab. (Not stable across reloads,
-    // unlike the sessionStorage path — documented, never a security boundary:
-    // the server only uses it to tag the same user's sessions.)
-    return Math.random().toString(36).slice(2);
-  }
-}
-
-/* ------------------------------------------------------------------ */
-/*  Internal data-fetching hooks                                       */
-/* ------------------------------------------------------------------ */
-
-function useHlsSession(itemId: string, startSeconds: number | null, mode: "direct" | "hls" | null) {
-  return useQuery({
-    queryKey: playerKeys.hls(itemId, startSeconds),
-    queryFn: async () =>
-      assertOk(
-        await client.streaming.items.hls.get(itemId, {
-          start_seconds: startSeconds ?? 0,
-          client_session_id: clientSessionId(),
-        }),
-      ),
-    // Sessions expire server-side — reopening the player must re-mint one.
-    // Direct play mints nothing: only run the query in HLS mode once the
-    // playback mode has been decided.
-    enabled: itemId.length > 0 && startSeconds !== null && mode === "hls",
-    staleTime: 0,
-    // A session is a LIVE server resource: refocusing the tab must NOT
-    // re-mint it. The default refetchOnWindowFocus would fetch a new session
-    // on every return to the tab, re-attaching the video at the session start
-    // and seeking playback back to the resume/seek target.
-    refetchOnWindowFocus: false,
-    // A 503 means the transcode slot is momentarily held by another session
-    // (e.g. another tab under the concurrency cap) — the server frees it
-    // when that session ends, so wait it out instead of surfacing the
-    // failure overlay. Other errors keep the single retry.
-    retry: (failureCount, error) =>
-      isApiError(error) && error.code === "service_unavailable" ? failureCount < 5 : failureCount < 1,
-    retryDelay: (attempt) => 1_000 + attempt * 1_500,
-  });
-}
-
-function useSubtitleTracks(itemId: string) {
-  return useQuery({
-    queryKey: playerKeys.subtitles(itemId),
-    queryFn: async () => assertOk(await client.subtitles.items.subtitles.get(itemId)),
-    enabled: itemId.length > 0,
-    // Tracks don't change mid-session; a 5-minute stale window is plenty.
-    staleTime: 5 * 60_000,
-  });
-}
-
-function useTrickplayManifest(itemId: string) {
-  return useQuery({
-    queryKey: playerKeys.trickplay(itemId),
-    queryFn: async () => assertOk(await client.items.trickplay.get(itemId)),
-    enabled: itemId.length > 0,
-    // A 404 kicks off on-demand generation server-side — retry once, then give
-    // up quietly (the seek preview simply hides; it's never an error state).
-    staleTime: 5 * 60_000,
-    retry: 1,
-  });
-}
-
-function useNextUp(itemId: string) {
-  return useQuery({
-    queryKey: playerKeys.nextUp(itemId),
-    queryFn: async () => {
-      try {
-        return assertOk(await client.playback.items.next_up.get(itemId));
-      } catch {
-        // 204 (no next episode) or 404 — the card simply doesn't render.
-        return null;
-      }
-    },
-    enabled: itemId.length > 0,
-    staleTime: 60_000,
-  });
-}
-
-function usePlaybackState(itemId: string) {
-  return useQuery({
-    queryKey: playerKeys.playbackState(itemId),
-    queryFn: async () => {
-      try {
-        return assertOk(await client.playback.items.playback_state.get(itemId));
-      } catch {
-        // No saved row yet — nothing to resume from.
-        return null;
-      }
-    },
-    enabled: itemId.length > 0,
-    staleTime: 0,
-  });
-}
-
-/* ------------------------------------------------------------------ */
-/*  Small pure helpers                                                 */
-/* ------------------------------------------------------------------ */
-
-/** Play a media element, tolerating environments without playback support
- *  (jsdom) and autoplay-policy rejections — the caller decides what failure
- *  means (usually: keep the play button visible). */
-function attemptPlay(video: HTMLVideoElement): Promise<void> | undefined {
-  try {
-    return video.play();
-  } catch {
-    return undefined;
-  }
-}
-
-/** One option per HLS rendition, prefixed by Auto. Labels come from the
- *  rendition's height when the playlist carries one. */
-function qualityOptions(levels: Level[]): QualityOption[] {
-  const options: QualityOption[] = [
-    {
-      id: AUTO_QUALITY_ID,
-      label: strings.player.auto,
-      description: strings.player.recommended,
-      bitrate: "",
-    },
-  ];
-  for (let i = 0; i < levels.length; i++) {
-    const level = levels[i];
-    const label = level.height > 0 ? `${level.height}p` : level.name || strings.player.auto;
-    const bitrate = level.bitrate > 0 ? `${(level.bitrate / 1_000_000).toFixed(1)} Mbps` : "";
-    options.push({ id: String(i), label, bitrate });
-  }
-  return options;
-}
-
-/** Bitrate labels for the fixed rendition ladder (MAR-031: 1080p/720p/480p
- *  at 5000/2800/1400 kbps). Only used before hls.js parses the master
- *  playlist — LEVELS_UPDATED replaces the list with the real measured
- *  values. */
-const TIER_BITRATES: Record<string, string> = {
-  "1080p": "5.0 Mbps",
-  "720p": "2.8 Mbps",
-  "480p": "1.4 Mbps",
-};
-
-/** Quality options straight from the session response's active tiers, so the
- *  quality tab has a real list before the manifest finishes parsing. Ids are
- *  the ladder indices — the same ids hls.js reports, since the master
- *  playlist variant order matches the ladder order. */
-function qualityOptionsFromTiers(tiers: string[]): QualityOption[] {
-  const options: QualityOption[] = [
-    {
-      id: AUTO_QUALITY_ID,
-      label: strings.player.auto,
-      description: strings.player.recommended,
-      bitrate: "",
-    },
-  ];
-  tiers.forEach((tier, i) => {
-    options.push({
-      id: String(i),
-      label: tier,
-      bitrate: TIER_BITRATES[tier] ?? "",
-    });
-  });
-  return options;
-}
-
-/** Whether a saved position is worth offering to resume from. The server
- *  already applies the 5% floor and marks ≥95% positions completed, so any
- *  in-progress position is meaningful. */
-function isResumable(state: PlaybackStateResponse | null): boolean {
-  return Boolean(state && !state.completed && state.position_seconds > 0);
-}
-
-/** Validate a parsed localStorage value against the SubtitleStyle shape — a
- *  stale app version, a manual edit, or another app's key collision must
- *  never inject an invalid value. Unknown fields fall back per-field instead
- *  of casting (ADR-057: no type assertions as a substitute for runtime
- *  validation). */
-function sanitizeSubtitleStyle(value: unknown): SubtitleStyle {
-  if (typeof value !== "object" || value === null) return DEFAULT_SUBTITLE_STYLE;
-  const v = value as Record<string, unknown>;
-  return {
-    size: v.size === "sm" || v.size === "lg" ? v.size : "md",
-    color: v.color === "yellow" ? "yellow" : "white",
-    background: v.background === "solid" || v.background === "none" ? v.background : "translucent",
-    position: v.position === "high" ? "high" : "low",
-  };
-}
-
-/* ------------------------------------------------------------------ */
-/*  Direct-play decision                                               */
-/* ------------------------------------------------------------------ */
-
-/** Container → MIME base for the browser's `canPlayType` probe. ffprobe
- *  reports `format.format_name` (comma-joined aliases), so each part is
- *  checked. */
-const CONTAINER_MIME: Record<string, string> = {
-  mp4: "video/mp4",
-  m4v: "video/mp4",
-  mov: "video/mp4",
-  webm: "video/webm",
-  mkv: "video/x-matroska",
-  matroska: "video/x-matroska",
-  ts: "video/mp2t",
-  mpegts: "video/mp2t",
-  avi: "video/x-msvideo",
-  mpg: "video/mpeg",
-  mpeg: "video/mpeg",
-};
-
-/** Bare container MIME for the probed source, or null when the container
- *  isn't one the browser <video> element understands. Codecs are appended by
- *  the caller — never bake them in here or the probe string would carry two
- *  `codecs=` parameters, which strict media-type parsing rejects. */
-function directPlayMime(summary: TechnicalSummary | null): string | null {
-  if (!summary?.container) return null;
-  return summary.container
-    .split(",")
-    .map((part) => CONTAINER_MIME[part.trim()])
-    .find(Boolean) ?? null;
-}
-
-/** RFC 6381 codec hints for `canPlayType` probes. Engines reject simple
- *  names like `"h264"` in the codecs parameter even when they can play the
- *  stream, so map the probed codec names to canonical tags before probing. */
-const CODEC_HINTS: Record<string, string> = {
-  h264: "avc1.64001F",
-  hevc: "hvc1.1.6.L93.B0",
-  vp9: "vp09.00.10.08",
-  av1: "av01.0.04M.08",
-  aac: "mp4a.40.2",
-  mp3: "mp4a.40.34",
-  opus: "opus",
-  vorbis: "vorbis",
-  flac: "flac",
-};
-
-/** Whether the browser can play the source file directly (no transcode). The
- *  decision is made under the hood — users never choose direct vs HLS. */
-function canDirectPlay(video: HTMLVideoElement | null, summary: TechnicalSummary | null): boolean {
-  const mime = directPlayMime(summary);
-  if (!video || !mime) return false;
-  const codecs = [summary?.video_codec, summary?.audio_codec].filter(Boolean) as string[];
-  const probes: string[] = [];
-  if (codecs.length > 0) {
-    // RFC 6381-mapped hints first; the raw names as a last resort for codecs
-    // without a mapping that an engine happens to accept by simple name.
-    probes.push(`${mime}; codecs="${codecs.map((c) => CODEC_HINTS[c.toLowerCase()] ?? c).join(", ")}"`);
-    probes.push(`${mime}; codecs="${codecs.join(", ")}"`);
-  } else {
-    probes.push(mime);
-  }
-  try {
-    return probes.some((probe) => video.canPlayType(probe) !== "");
-  } catch {
-    return false;
-  }
-}
-
-/** Latest-value snapshot shared by the once-bound media handlers and save
- *  intervals, so they never close over a stale itemId/offset. */
-interface LiveState {
-  itemId: string;
-  /** Content-time offset of the current session window (0 = direct play). */
-  startSeconds: number;
-  /** Total duration in content seconds (probed); 0 while unknown. */
-  totalDuration: number;
-  /** Media-time length of the transcode window so far (grows); for direct
-   *  play this is the full duration once metadata loads. */
-  mediaWindowEnd: number;
-  nextUp: ItemResponse | null;
-}
-
-const BASE_LIVE: LiveState = {
-  itemId: "",
-  startSeconds: 0,
-  totalDuration: 0,
-  mediaWindowEnd: 0,
-  nextUp: null,
-};
 
 /* ------------------------------------------------------------------ */
 /*  Provider                                                           */
