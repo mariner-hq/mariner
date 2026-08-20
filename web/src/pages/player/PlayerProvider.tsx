@@ -3,34 +3,27 @@ import type { ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import type HlsType from "hls.js";
-import type { Level } from "hls.js";
 import { assertOk } from "@/lib/api";
 import { client } from "@/lib/client";
 import { canDirectPlay } from "@/lib/direct-play";
-import { waitForManifestReady } from "@/lib/hls-manifest";
 import {
-  MAX_FATAL_RECOVERIES,
-  POSITION_SAVE_INTERVAL_MS,
   QUALITY_SWITCH_LOOKAHEAD_S,
   QUALITY_SWITCH_POLL_MS,
   QUALITY_SWITCH_WAIT_MS,
   SEEK_EDGE_SLACK_S,
   SESSION_KEEPALIVE_MS,
-  SUBTITLE_STYLE_KEY,
 } from "@/lib/player-constants";
-import { attemptPlay, BASE_LIVE, isResumable, sanitizeSubtitleStyle, type LiveState } from "@/lib/player-utils";
+import { attemptPlay, BASE_LIVE, isResumable, type LiveState } from "@/lib/player-utils";
 import { takePlaybackLaunch } from "@/lib/playback-launch";
-import { qualityOptions, qualityOptionsFromTiers } from "@/lib/quality-options";
+import { qualityOptionsFromTiers } from "@/lib/quality-options";
 import { itemKeys, showKeys } from "@/lib/query-keys";
-import { strings } from "@/lib/strings";
 import { cn } from "@/lib/utils";
+import { useChromeState } from "@/hooks/use-chrome-state";
 import {
   AUTO_QUALITY_ID,
-  DEFAULT_SUBTITLE_STYLE,
   PlayerContext,
   type PlayerContextValue,
   type QualityOption,
-  type SubtitleStyle,
 } from "@/hooks/use-player";
 import {
   useHlsSession,
@@ -41,6 +34,10 @@ import {
 } from "@/hooks/use-player-data";
 import { usePlayerShortcuts } from "@/hooks/use-player-shortcuts";
 import { useTechnicalInfo } from "@/hooks/use-items";
+import { usePlaybackAttach } from "@/hooks/use-playback-attach";
+import { usePositionPersistence } from "@/hooks/use-position-persistence";
+import { useSubtitleState } from "@/hooks/use-subtitle-state";
+import { useVideoEvents } from "@/hooks/use-video-events";
 import { MiniPlayer } from "@/pages/player/MiniPlayer";
 import { PlayerShell } from "@/pages/player/PlayerShell";
 import { SubtitleLayer } from "@/pages/player/SubtitleLayer";
@@ -158,9 +155,6 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const recoveriesRef = useRef(0);
   const volumeRef = useRef(70);
   const mutedRef = useRef(false);
-  /** True once the user has explicitly picked a subtitle (including Off) —
-   *  suppresses the default-track auto-select so "Off" stays off. */
-  const subtitleChosenRef = useRef(false);
   /** The user's manual quality choice, or null when none (start at max). */
   const manualLevelRef = useRef<string | null>(null);
   const endSessionRef = useRef<() => void>(() => {});
@@ -218,36 +212,30 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
   /* ---- UI state ---- */
   const [offline, setOffline] = useState(false);
-  const [idle, setIdle] = useState(true);
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settingsTab, setSettingsTab] = useState<"quality" | "audio" | "subtitles">("quality");
-  const [nextUpVisible, setNextUpVisible] = useState(false);
   const [resumeOpen, setResumeOpen] = useState(false);
   /** The position the resume dialog offers — from a continue-watching launch
    *  hint or the playback-state fetch; `null` = nothing to resume. */
   const [resumePosition, setResumePosition] = useState<number | null>(null);
-  const [autoplayNext, setAutoplayNext] = useState(true);
-  const [subtitle, setSubtitleState] = useState<string | null>(null);
-  const [subtitleOffset, setSubtitleOffsetState] = useState(0);
-  /* ---- Subtitle appearance — a rendering preference, persisted per browser
-     (localStorage), so it survives reloads and applies to every item. ---- */
-  const [subtitleStyle, setSubtitleStyleState] = useState<SubtitleStyle>(() => {
-    try {
-      const raw = window.localStorage.getItem(SUBTITLE_STYLE_KEY);
-      if (raw) return sanitizeSubtitleStyle(JSON.parse(raw));
-    } catch {
-      // Corrupt or unavailable storage — defaults are fine.
-    }
-    return DEFAULT_SUBTITLE_STYLE;
-  });
-  const setSubtitleStyle = useCallback((style: SubtitleStyle) => {
-    setSubtitleStyleState(style);
-    try {
-      window.localStorage.setItem(SUBTITLE_STYLE_KEY, JSON.stringify(style));
-    } catch {
-      // Storage unavailable (privacy mode) — the change just doesn't persist.
-    }
-  }, []);
+
+  /* ---- Sub-hooks: chrome overlay UI, subtitles, position persistence,
+     media wiring and playback attach (ADR-033 — one concern per module). ---- */
+  const {
+    idle,
+    settingsOpen,
+    settingsTab,
+    nextUpVisible,
+    autoplayNext,
+    setSettingsOpen,
+    setSettingsTab,
+    setNextUpVisible,
+    setAutoplayNext,
+    openSettings,
+    openSubtitles,
+    closeSettings,
+    poke,
+  } = useChromeState();
+  const { subtitle, subtitleOffset, subtitleStyle, setSubtitle, setSubtitleOffset, setSubtitleStyle } =
+    useSubtitleState(activeItemId, subtitleTracks);
 
   /* ---- End the server-side session when the player is closed. The server
      keeps transcoding (and holding a transcode slot) until the session is
@@ -264,27 +252,19 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       });
   }, [hlsSession]);
 
-  /* ---- Save the current position immediately — used when the player
-     closes (mini-player close, leaving the page without pausing) or the tab
-     hides, so the resume point is never older than the last 10s tick. Also
-     invalidates continue-watching so the home screen picks up the new
-     position without a manual refresh. ---- */
-  const persistNow = useCallback(() => {
-    const { itemId, totalDuration, startSeconds } = liveRef.current;
-    const pos = (videoRef.current?.currentTime ?? positionRef.current) + startSeconds;
-    if (itemId.length > 0 && pos > 0 && totalDuration > 0) {
-      void client.playback.items.playback_state
-        .put(
-          itemId,
-          { position_seconds: pos, duration_seconds: totalDuration },
-          { keepalive: true },
-        )
-        .catch(() => {
-          // Position lost for this session — acceptable for v1.
-        });
-    }
-    void queryClient.invalidateQueries({ queryKey: itemKeys.continueWatching });
-  }, [queryClient]);
+  const { persistNow } = usePositionPersistence({
+    videoRef,
+    liveRef,
+    positionRef,
+    totalDurationRef,
+    wasPlayingRef,
+    unmountRef,
+    savePosition,
+    queryClient,
+    sessionActive: Boolean(hlsSession),
+    endSession,
+    playing,
+  });
 
   // Latest-value ref written during render (same pattern as the refs synced
   // in the render-pass effect above): the handlers read it without
@@ -298,21 +278,10 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     return () => endSession();
   }, [hlsSession, endSession]);
 
-  useEffect(() => {
-    if (!hlsSession) return;
-    const onPageHide = () => {
-      persistNow();
-      endSession();
-    };
-    window.addEventListener("pagehide", onPageHide);
-    return () => window.removeEventListener("pagehide", onPageHide);
-  }, [hlsSession, endSession, persistNow]);
-
   /* ---- Reset per item (navigating /player/A → /player/B keeps the same
      provider instance — stale media state must not leak across items). ---- */
   useEffect(() => {
     autoPlayRef.current = false;
-    subtitleChosenRef.current = false;
     playingRef.current = false;
     wasPlayingRef.current = false;
     positionRef.current = 0;
@@ -335,9 +304,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     setNextUpVisible(false);
     setResumeOpen(false);
     setResumePosition(null);
-    setSubtitleState(null);
-    setSubtitleOffsetState(0);
-  }, [activeItemId]);
+  }, [activeItemId, setNextUpVisible]);
 
   /* ---- Playback-mode decision: direct play when the browser supports the
      source's container+codecs, HLS (transcode) otherwise. Under the hood —
@@ -415,178 +382,22 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   /* ---- Playback attach: direct play (native element + server Range
      streaming) or HLS (lazy transcode). Only runs once the resume choice has
      been made (startSeconds != null) and the mode is decided. ---- */
-  useEffect(() => {
-    const video = videoRef.current;
-    if (!video || !activeItemId || mode === null || startSeconds === null) return;
-
-    if (mode === "direct") {
-      // The native element handles seeking; resume positions apply once the
-      // metadata arrives (pendingSeek consumed in onCanPlay).
-      setPreparingStream(false);
-      video.src = `/api/v1/items/${activeItemId}/stream`;
-      return () => {
-        video.removeAttribute("src");
-        try {
-          video.load();
-        } catch {
-          // jsdom's media element has no load() implementation.
-        }
-      };
-    }
-
-    if (!hlsUrl) return;
-
-    // Aborts the readiness poll on unmount/session change; the poll promise
-    // resolves after cleanup and must not touch state or the video element.
-    const abort = new AbortController();
-    // hls.js is loaded on demand: its chunk is ~185 kB gzip, and the bundle
-    // must not pay that on every page load for every user — only when an
-    // item actually transcodes (direct play never needs it). The import
-    // starts in parallel with the manifest poll so the chunk fetch doesn't
-    // delay the first frame.
-    const hlsModulePromise = import("hls.js").then((m) => m.default);
-    let hls: HlsType | null = null;
-    let hlsClass: typeof HlsType | null = null;
-    let disposed = false;
-    // Read through a function so closures can't be narrowed away: the cleanup
-    // may have run (unmount while the chunk loads) and the state setters must
-    // not fire after it.
-    const isDisposed = () => disposed;
-
-    const startPlayback = async () => {
-      if (isDisposed()) return;
-      setPreparingStream(false);
-
-      let Hls: typeof HlsType;
-      try {
-        Hls = (hlsClass ??= await hlsModulePromise);
-      } catch {
-        // The hls.js chunk failed to load — surface the failure overlay
-        // instead of hanging on a black frame.
-        if (!isDisposed()) {
-          setVideoError(strings.player.streamError);
-          setBuffering(false);
-        }
-        return;
-      }
-
-      if (Hls.isSupported()) {
-        hls = new Hls({
-          manifestLoadingMaxRetry: 8,
-          manifestLoadingRetryDelay: 1000,
-          levelLoadingMaxRetry: 4,
-          fragLoadingMaxRetry: 4,
-          // Keep a back-buffer so scrubbing back doesn't refetch segments.
-          backBufferLength: 60,
-          // The lazy transcode playlist has no ENDLIST until the file is
-          // done, so hls.js treats it as live; anchoring to the window start
-          // gives VOD behavior (start at 0 / at the resume point).
-          startPosition: 0,
-          // The transcode paces segment delivery, so hls.js's ABR measures
-          // ≈ each tier's own bitrate and would self-lock at the bottom.
-          // Seed a realistic LAN estimate so the initial pick is sane; the
-          // LEVELS_UPDATED handler forces the top tier by default anyway.
-          abrEwmaDefaultEstimate: 10_000_000,
-        });
-        const hlsInstance = hls;
-        hlsRef.current = hlsInstance;
-
-        hlsInstance.on(Hls.Events.LEVELS_UPDATED, (_event, data) => {
-          setQualityLevels(qualityOptions(data.levels));
-          // Start at the TOP tier unless the user already chose a level: for
-          // a just-in-time transcode the ABR self-locks at whatever tier it
-          // starts on, and the master lists variants highest-first, so
-          // `levels.length - 1` would be the BOTTOM tier (the old 480p-at-
-          // start bug). Pick the top by resolution/bitrate, not position. A
-          // manual choice is reapplied so a re-mint doesn't forget it.
-          const chosen = manualLevelRef.current;
-          if (chosen === null) {
-            const score = (level: Level) => level.height * 100_000 + level.bitrate;
-            let top = 0;
-            for (let i = 1; i < data.levels.length; i++) {
-              if (score(data.levels[i]) > score(data.levels[top])) top = i;
-            }
-            hlsInstance.currentLevel = top;
-          } else if (chosen !== AUTO_QUALITY_ID) {
-            hlsInstance.currentLevel = Number(chosen);
-          }
-        });
-        // The selector reflects the USER's choice (Auto until they pick one) —
-        // LEVEL_SWITCHED is deliberately not wired up: the forced top tier at
-        // start is a playback decision, and ABR's transient picks would only
-        // fight the highlight.
-        hlsInstance.on(Hls.Events.ERROR, (_event, data) => {
-          if (!data.fatal) return;
-          const recoverable =
-            data.type === Hls.ErrorTypes.NETWORK_ERROR || data.type === Hls.ErrorTypes.MEDIA_ERROR;
-          if (recoverable && recoveriesRef.current < MAX_FATAL_RECOVERIES) {
-            recoveriesRef.current += 1;
-            if (data.type === Hls.ErrorTypes.MEDIA_ERROR) hlsInstance.recoverMediaError();
-            hlsInstance.startLoad();
-            return;
-          }
-          setVideoError(strings.player.streamError);
-          setBuffering(false);
-        });
-
-        hlsInstance.loadSource(hlsUrl);
-        hlsInstance.attachMedia(video);
-      } else if (video.canPlayType("application/vnd.apple.mpegurl") !== "") {
-        // Safari's native HLS — no hls.js needed.
-        video.src = hlsUrl;
-      } else {
-        setVideoError(strings.player.streamError);
-        setBuffering(false);
-        return;
-      }
-
-      // Start playing from the window start once the stream is attachable —
-      // either because the user chose resume/restart, or because there was
-      // nothing to resume. Skipped when a far-seek re-minted while paused.
-      if (autoPlayRef.current) {
-        void attemptPlay(video)?.catch(() => {
-          // Autoplay blocked (or not ready yet) — the play button stays visible.
-        });
-      }
-    };
-
-    setPreparingStream(true);
-    const sessionId = hlsSession?.session_id;
-    if (!sessionId) {
-      return () => {
-        disposed = true;
-        abort.abort();
-      };
-    }
-    void waitForManifestReady(sessionId, "master.m3u8", { signal: abort.signal }).then((ready) => {
-      if (isDisposed()) return;
-      if (!ready) {
-        setPreparingStream(false);
-        setVideoError(strings.player.streamTimeout);
-        setBuffering(false);
-        return;
-      }
-      void startPlayback();
-    });
-
-    return () => {
-      disposed = true;
-      abort.abort();
-      if (hls && hlsClass) {
-        hls.off(hlsClass.Events.LEVELS_UPDATED);
-        hls.off(hlsClass.Events.LEVEL_SWITCHED);
-        hls.off(hlsClass.Events.ERROR);
-        hls.destroy();
-      }
-      hlsRef.current = null;
-      video.removeAttribute("src");
-      try {
-        video.load();
-      } catch {
-        // jsdom's media element has no load() implementation.
-      }
-    };
-  }, [activeItemId, mode, startSeconds, hlsUrl, hlsSession?.session_id]);
+  usePlaybackAttach({
+    videoRef,
+    hlsRef,
+    activeItemId,
+    mode,
+    startSeconds,
+    hlsUrl,
+    sessionId: hlsSession?.session_id,
+    manualLevelRef,
+    recoveriesRef,
+    autoPlayRef,
+    setPreparingStream,
+    setVideoError,
+    setBuffering,
+    setQualityLevels,
+  });
 
   /* ---- Keep the session dir warm while the page is open (also in the
      mini-player). The server kills a transcode whose session dir goes idle;
@@ -609,127 +420,31 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     return () => clearInterval(interval);
   }, [hlsUrl]);
 
-  /* ---- <video> event wiring. The element only exists while an item is
-     active (it mounts with the stage), so the effect re-runs per item; the
-     handlers read values it needs from refs so they stay fresh. The deps are
-     deliberately narrow: `mutate` is identity-stable, and the volume/mute the
-     element starts with are read from refs (synced each render) so changing
-     the volume slider never re-wires the listeners. ---- */
-  const { mutate: persistPosition } = savePosition;
-  useEffect(() => {
-    const video = videoRef.current;
-    if (!video) return;
-
-    video.volume = volumeRef.current / 100;
-    video.muted = mutedRef.current;
-
-    const onPlay = () => setPlaying(true);
-    const onPause = () => setPlaying(false);
-    const onTimeUpdate = () => {
-      positionRef.current = video.currentTime;
-      setPosition(video.currentTime + liveRef.current.startSeconds);
-    };
-    const onDurationChange = () => {
-      const d = video.duration;
-      if (Number.isFinite(d) && d > 0) {
-        liveRef.current.mediaWindowEnd = d;
-        // No probed total (direct play, or an unprobed item) → the real
-        // duration comes from the element itself.
-        if (totalDurationRef.current <= 0) {
-          totalDurationRef.current = d;
-          setDuration(liveRef.current.startSeconds + d);
-        }
-      }
-    };
-    const onProgress = () => {
-      if (video.buffered.length > 0) {
-        setBuffered(video.buffered.end(video.buffered.length - 1) + liveRef.current.startSeconds);
-      }
-    };
-    const onWaiting = () => setBuffering(true);
-    const onSeeked = () => setBuffering(false);
-    const onCanPlay = () => {
-      setBuffering(false);
-      // Direct play: apply the resume position once metadata is here (HLS
-      // sessions already start at the right place) and start playback.
-      if (modeRef.current === "direct") {
-        if (pendingSeekRef.current != null) {
-          video.currentTime = pendingSeekRef.current;
-          pendingSeekRef.current = null;
-        }
-        if (autoPlayRef.current) {
-          void attemptPlay(video)?.catch(() => {
-            // Autoplay blocked (or not ready yet) — the play button stays visible.
-          });
-        }
-      }
-    };
-    const onPlaying = () => setBuffering(false);
-    const onVolumeChange = () => {
-      setVolumeState(Math.round(video.volume * 100));
-      setMutedState(video.muted);
-    };
-    const onEnded = () => {
-      setPlaying(false);
-      // Save the end position so the server marks the item completed.
-      const total = totalDurationRef.current;
-      if (total > 0) {
-        persistPosition({
-          positionSeconds: video.currentTime + liveRef.current.startSeconds || total,
-          durationSeconds: total,
-        });
-      }
-      setNextUpVisible(Boolean(liveRef.current.nextUp));
-    };
-    const onError = () => {
-      setVideoError(strings.player.streamError);
-      setBuffering(false);
-    };
-
-    video.addEventListener("play", onPlay);
-    video.addEventListener("pause", onPause);
-    video.addEventListener("timeupdate", onTimeUpdate);
-    video.addEventListener("durationchange", onDurationChange);
-    video.addEventListener("progress", onProgress);
-    video.addEventListener("waiting", onWaiting);
-    video.addEventListener("seeked", onSeeked);
-    video.addEventListener("canplay", onCanPlay);
-    video.addEventListener("playing", onPlaying);
-    video.addEventListener("volumechange", onVolumeChange);
-    video.addEventListener("ended", onEnded);
-    video.addEventListener("error", onError);
-
-    return () => {
-      video.removeEventListener("play", onPlay);
-      video.removeEventListener("pause", onPause);
-      video.removeEventListener("timeupdate", onTimeUpdate);
-      video.removeEventListener("durationchange", onDurationChange);
-      video.removeEventListener("progress", onProgress);
-      video.removeEventListener("waiting", onWaiting);
-      video.removeEventListener("seeked", onSeeked);
-      video.removeEventListener("canplay", onCanPlay);
-      video.removeEventListener("playing", onPlaying);
-      video.removeEventListener("volumechange", onVolumeChange);
-      video.removeEventListener("ended", onEnded);
-      video.removeEventListener("error", onError);
-    };
-  }, [activeItemId, persistPosition]);
-
-  /* ---- Auto-select the default subtitle track once tracks arrive, unless
-     the user has already chosen (including choosing Off). ---- */
-  useEffect(() => {
-    if (subtitleChosenRef.current || subtitle !== null) return;
-    const defaultTrack = subtitleTracks?.find((track) => track.is_default);
-    if (defaultTrack) setSubtitleState(defaultTrack.id);
-  }, [subtitleTracks, subtitle]);
-
-  /* ---- Chrome auto-hide after 2.5s idle (design 07 main controls). ---- */
-  const poke = useCallback(() => setIdle(false), []);
-  useEffect(() => {
-    if (idle) return;
-    const timeout = setTimeout(() => setIdle(true), 2_500);
-    return () => clearTimeout(timeout);
-  }, [idle]);
+  /* ---- <video> event wiring: media events drive the playback state. The
+     element only exists while an item is active, so the wiring re-runs per
+     item; handlers read values from refs so they stay fresh. ---- */
+  useVideoEvents({
+    videoRef,
+    activeItemId,
+    persistPosition: savePosition.mutate,
+    volumeRef,
+    mutedRef,
+    positionRef,
+    liveRef,
+    totalDurationRef,
+    modeRef,
+    pendingSeekRef,
+    autoPlayRef,
+    setPlaying,
+    setPosition,
+    setDuration,
+    setBuffered,
+    setBuffering,
+    setVolumeState,
+    setMutedState,
+    setNextUpVisible,
+    setVideoError,
+  });
 
   /* ---- Real offline detection. ---- */
   useEffect(() => {
@@ -748,49 +463,6 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     const onChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
     document.addEventListener("fullscreenchange", onChange);
     return () => document.removeEventListener("fullscreenchange", onChange);
-  }, []);
-
-  /* ---- Persist position every 10s while playing. ---- */
-  useEffect(() => {
-    if (!playing || totalDurationRef.current <= 0) return;
-    const interval = setInterval(() => {
-      savePosition.mutate({
-        positionSeconds: positionRef.current + liveRef.current.startSeconds,
-        durationSeconds: totalDurationRef.current,
-      });
-    }, POSITION_SAVE_INTERVAL_MS);
-    return () => clearInterval(interval);
-  }, [playing, savePosition]);
-
-  /* ---- Persist on pause / ended (playing → paused transition only). ---- */
-  useEffect(() => {
-    if (wasPlayingRef.current && !playing && positionRef.current + liveRef.current.startSeconds > 0 && totalDurationRef.current > 0) {
-      savePosition.mutate({
-        positionSeconds: positionRef.current + liveRef.current.startSeconds,
-        durationSeconds: totalDurationRef.current,
-      });
-    }
-    wasPlayingRef.current = playing;
-  }, [playing, savePosition]);
-
-  /* ---- Persist on real unmount (refresh/close — fire-and-forget, cleanup
-     can't await). Values are read from refs so the latest position and the
-     correct content-time offset are used. ---- */
-  useEffect(() => {
-    const video = videoRef.current;
-    return () => {
-      const { itemId: id, duration: dur, startSeconds: start } = unmountRef.current;
-      const pos = (video?.currentTime ?? positionRef.current) + start;
-      if (pos > 0 && dur > 0) {
-        // keepalive: the browser cancels plain fetches during pagehide/close;
-        // without it the final position delta is dropped on refresh.
-        void client.playback.items.playback_state
-          .put(id, { position_seconds: pos, duration_seconds: dur }, { keepalive: true })
-          .catch(() => {
-            // Position lost for this session — acceptable for v1.
-          });
-      }
-    };
   }, []);
 
   /* ---- Actions (wrapping the <video> + hls.js APIs). ---- */
@@ -901,18 +573,6 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     setVolumeState(next);
     setMutedState(false);
   }, []);
-
-  /* Chrome toggles — stable no-arg wrappers so memoized children can pass
-     them without recreating closures on every render. */
-  const openSettings = useCallback(() => {
-    setSettingsTab("quality");
-    setSettingsOpen(true);
-  }, []);
-  const openSubtitles = useCallback(() => {
-    setSettingsTab("subtitles");
-    setSettingsOpen(true);
-  }, []);
-  const closeSettings = useCallback(() => setSettingsOpen(false), []);
 
   /* Resume dialog: the choice decides where playback starts. Nothing is
      playing yet — nothing to park or rewind. Direct play parks the position
@@ -1039,7 +699,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     setSettingsOpen(false);
     setResumeOpen(false);
     setActiveItemId("");
-  }, [persistNow]);
+  }, [persistNow, setSettingsOpen]);
 
   const isMiniRef = useRef(false);
   isMiniRef.current = isMini;
@@ -1057,18 +717,9 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     // The mini-player floats over the rest of the app — leave the player
     // page (PlayerPage's leave() sees the mini flag and keeps the session).
     if (location.pathname.startsWith("/player")) void navigate({ to: "/" });
-  }, [location.pathname, navigate]);
+  }, [location.pathname, navigate, setSettingsOpen]);
 
   const exitMini = useCallback(() => setIsMini(false), []);
-
-  const setSubtitle = useCallback((id: string | null) => {
-    subtitleChosenRef.current = true;
-    setSubtitleState(id);
-  }, []);
-
-  const setSubtitleOffset = useCallback((seconds: number) => {
-    setSubtitleOffsetState(Math.max(-30, Math.min(30, seconds)));
-  }, []);
 
   /* ---- Keyboard shortcuts (design 07 P7.1) + Escape fallback. Active only
      while an item is open — with nothing playing, Space/arrows must scroll
