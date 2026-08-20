@@ -2,7 +2,7 @@ import { Outlet, useLocation, useNavigate } from "@tanstack/react-router";
 import { useEffect } from "react";
 import { LoadingState } from "@/components/ui/LoadingState";
 import { useCurrentUser } from "@/hooks/use-auth";
-import { PlayerProvider } from "@/pages/player/PlayerProvider";
+import { PlayerProvider } from "@/features/player/PlayerProvider";
 import { strings } from "@/lib/strings";
 
 /**

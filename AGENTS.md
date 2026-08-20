@@ -9,7 +9,9 @@ crates/
   mariner/      -- the binary crate; wires core + api into one executable
   mariner-bench/  benchmark harness for scanner throughput (ADR-009)
 web/            -- React SPA (MAR-074, ADR-031): Vite + TypeScript + Tailwind;
-                  built to web/dist, served by the binary at /
+                  built to web/dist, served by the binary at /. Large
+                  features live in web/src/features/<name>/ (ADR-065) with
+                  their components/, hooks/, lib/ and __tests__/ inside.
 bin/
   gen-openapi.sh  -- regenerates openapi/spec.json from the binary (ADR-028/031)
 openapi/
@@ -123,7 +125,8 @@ Every metadata provider (TMDb, TVDb, MusicBrainz, ...) implements one
   disable a rule to silence a warning; fix the violation.
 - Code organisation (component shape, state ownership, hooks vs context,
   theme tokens, i18n strings module) is ADR-033 — read it before building
-  any screen.
+  any screen. Large features live in `web/src/features/<name>/` (ADR-065):
+  the global `src/hooks/` and `src/lib/` hold only shared code.
 - Styling: Tailwind v4 utilities via `cn()`. No CSS modules, no inline
   style objects for layout.
 - File naming: every page and component file is `PascalCase.tsx` matching
