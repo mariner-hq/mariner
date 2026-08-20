@@ -3,16 +3,23 @@ import { Laptop, Phone, Play, Speaker, Tv } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
 import { Dialog } from "@/components/ui/Dialog";
 import { BROWSER_DEVICE_ID } from "@/lib/constants";
-import type { PlayerCastDevice } from "@/lib/mock";
 import { cn } from "@/lib/utils";
 import { strings } from "@/lib/strings";
+
+/** A cast target on the network (the local browser or a TV/speaker/phone). */
+export interface CastDevice {
+  id: string;
+  name: string;
+  kind: "browser" | "tv" | "speaker" | "phone";
+  status: "playing" | "ready";
+}
 
 export interface CastDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  devices: PlayerCastDevice[];
+  devices: CastDevice[];
   activeDeviceId: string;
-  onSelect: (device: PlayerCastDevice) => void;
+  onSelect: (device: CastDevice) => void;
   /** Switch playback back to the local browser (no device row exists for it). */
   onSelectBrowser: () => void;
 }

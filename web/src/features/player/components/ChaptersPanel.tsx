@@ -1,20 +1,27 @@
 import { memo, useRef } from "react";
 import { X } from "lucide-react";
 import { useModalFocus } from "@/hooks/use-modal-focus";
-import type { PlayerChapter } from "@/lib/mock";
 import { TRICKPLAY_INTERVAL_SECONDS, trickplayFrameUrl } from "@/lib/art";
 import { ArtImage } from "@/components/ui/ArtImage";
 import { formatTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { strings } from "@/lib/strings";
 
+/** A chapter marker in the seek preview (chapter title + start time). */
+export interface Chapter {
+  id: string;
+  title: string;
+  /** Start time in seconds. */
+  time: number;
+}
+
 export interface ChaptersPanelProps {
   open: boolean;
   onClose: () => void;
-  chapters: PlayerChapter[];
+  chapters: Chapter[];
   previewSeed: string;
   activeChapterId: string | null;
-  onSelect: (chapter: PlayerChapter) => void;
+  onSelect: (chapter: Chapter) => void;
 }
 
 /** Chapter jump list — thumbnail + time per chapter (07 chapter list). */

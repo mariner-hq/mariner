@@ -12,7 +12,7 @@ import { usePresence } from "@/hooks/use-activity";
 import { useContinueWatching, useLatestAdditions, useProgressMap } from "@/hooks/use-items";
 import { useCurrentUser } from "@/hooks/use-auth";
 import { useLibraries } from "@/hooks/use-libraries";
-import { setPlaybackLaunch } from "@/lib/playback-launch";
+import { setPlaybackLaunch } from "@/features/player/lib/playback-launch";
 import { strings } from "@/lib/strings";
 import type { components } from "@/types/api";
 

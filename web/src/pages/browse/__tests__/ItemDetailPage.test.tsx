@@ -13,7 +13,7 @@ vi.mock("@/lib/client", () => {
 });
 
 const { setPlaybackLaunchMock } = vi.hoisted(() => ({ setPlaybackLaunchMock: vi.fn() }));
-vi.mock("@/lib/playback-launch", () => ({
+vi.mock("@/features/player/lib/playback-launch", () => ({
   setPlaybackLaunch: setPlaybackLaunchMock,
   takePlaybackLaunch: vi.fn(() => null),
 }));

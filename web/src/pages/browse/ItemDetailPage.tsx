@@ -14,7 +14,7 @@ import { ItemDetailSidebar } from "./components/ItemDetailSidebar";
 import { CAST_COLLAPSED, CREW_COLLAPSED, ExpandToggle, FavoriteButton, PersonLink } from "./components/ItemDetailShared";
 import { RelatedItems } from "./components/RelatedItems";
 import { extractYear, capitalizeName, titleCase } from "@/lib/format";
-import { setPlaybackLaunch } from "@/lib/playback-launch";
+import { setPlaybackLaunch } from "@/features/player/lib/playback-launch";
 import { strings } from "@/lib/strings";
 import type { components } from "@/types/api";
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseTrickplayFrames, trickplayFrameAt, type TrickplayManifest } from "@/lib/trickplay";
+import { parseTrickplayFrames, trickplayFrameAt, type TrickplayManifest } from "@/features/player/lib/trickplay";
 
 function manifest(frames: unknown, intervalSeconds = 10, frameCount = 2): TrickplayManifest {
   return {

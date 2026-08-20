@@ -12,7 +12,7 @@ import {
   type SubtitleStyle,
 } from "@/features/player/hooks/use-player";
 import { SubtitleLayer } from "@/features/player/components/SubtitleLayer";
-import { parseWebVtt } from "@/lib/webvtt";
+import { parseWebVtt } from "@/features/player/lib/webvtt";
 
 const { clientRef } = vi.hoisted(() => ({
   clientRef: { current: null as ReturnType<typeof createClientMockShape> | null },

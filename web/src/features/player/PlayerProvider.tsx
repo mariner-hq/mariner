@@ -7,7 +7,7 @@ import { canDirectPlay } from "@/features/player/lib/direct-play";
 import { INITIAL_MEDIA, mediaReducer } from "@/features/player/lib/media-reducer";
 import { SESSION_KEEPALIVE_MS } from "@/features/player/lib/player-constants";
 import { BASE_LIVE, isResumable, type LiveState } from "@/features/player/lib/player-utils";
-import { takePlaybackLaunch } from "@/lib/playback-launch";
+import { takePlaybackLaunch } from "@/features/player/lib/playback-launch";
 import { qualityOptionsFromTiers } from "@/features/player/lib/quality-options";
 import { cn } from "@/lib/utils";
 import { useChromeState } from "@/features/player/hooks/use-chrome-state";
