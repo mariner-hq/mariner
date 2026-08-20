@@ -912,6 +912,7 @@ fn wire_hls_service(config: &Config, nvenc_available: bool) -> HlsService {
         cache_dir = %cache_dir.display(),
         ttl_s = config.hls.segment_ttl_seconds,
         max_concurrent_sessions = config.hls.max_concurrent_sessions,
+        max_sessions_per_user = config.hls.max_sessions_per_user,
         nvenc_available,
         "HLS configured"
     );
@@ -920,6 +921,7 @@ fn wire_hls_service(config: &Config, nvenc_available: bool) -> HlsService {
         cache_dir,
         config.hls.segment_ttl_seconds,
         config.hls.max_concurrent_sessions,
+        config.hls.max_sessions_per_user,
     );
     if nvenc_available {
         service.with_nvenc()

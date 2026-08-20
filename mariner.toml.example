@@ -171,6 +171,16 @@ segment_ttl_seconds = 3600
 # Environment variable: MARINER_HLS__MAX_CONCURRENT_SESSIONS
 max_concurrent_sessions = 1
 
+# Per-user cap on concurrent HLS transcode sessions, independent of
+# max_concurrent_sessions above. Without it a single user could open many
+# tabs/devices (each with its own client id) and hold every global slot,
+# starving other users of the transcode pool. Completed sessions release
+# their slot, so this counts live transcodes only. Requires a restart to
+# apply.
+# Default: 1
+# Environment variable: MARINER_HLS__MAX_SESSIONS_PER_USER
+max_sessions_per_user = 1
+
 # ── [downloads] ───────────────────────────────────────────────────────────────
 # Offline download configuration (MAR-046).
 # Transcoded download files are cached here and served with
