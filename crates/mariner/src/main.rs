@@ -366,6 +366,29 @@ async fn main() {
         }
     });
 
+    // HLS session dirs accumulate until their TTL expires — without this loop
+    // the cache grows without bound (~8 GB per 2h transcode) and the session
+    // registry fills with dead entries. `hls.segment_ttl_seconds` is not hot
+    // (the service is built at startup), so the interval follows the service's
+    // fixed TTL: half the TTL, clamped to a sane cadence.
+    let hls_service_for_loop = state.hls_service.clone();
+    tokio::spawn(async move {
+        loop {
+            let ttl_secs = hls_service_for_loop.segment_ttl().as_secs();
+            let interval_secs = if ttl_secs == 0 {
+                3600
+            } else {
+                ttl_secs.max(60) / 2
+            };
+            tokio::time::sleep(std::time::Duration::from_secs(interval_secs)).await;
+            match hls_service_for_loop.cleanup_expired().await {
+                Ok(0) => {}
+                Ok(n) => tracing::info!("cleaned up {n} expired HLS session(s)"),
+                Err(e) => tracing::warn!("HLS cleanup error: {e}"),
+            }
+        }
+    });
+
     // Start the background activity-feed cleanup task: hourly prune of entries
     // past the retention window or the row cap.
     let feed_service = state.activity_feed_service.clone();

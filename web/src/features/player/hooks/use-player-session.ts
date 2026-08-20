@@ -4,6 +4,8 @@ import { useLocation, useNavigate } from "@tanstack/react-router";
 
 import type { MediaDispatch } from "@/features/player/lib/media-reducer";
 
+type PlaybackMode = "direct" | "hls" | null;
+
 interface SessionParams {
   isMini: boolean;
   setIsMini: Dispatch<SetStateAction<boolean>>;
@@ -16,6 +18,9 @@ interface SessionParams {
   endSessionRef: RefObject<() => void>;
   autoPlayRef: RefObject<boolean>;
   pendingSeekRef: RefObject<number | null>;
+  /** The decided playback mode — read by `dismissError` to pick the retry path. */
+  mode: PlaybackMode;
+  setMode: (mode: PlaybackMode) => void;
   refetchHls: () => Promise<unknown>;
 }
 
@@ -37,6 +42,8 @@ export function usePlayerSession({
   endSessionRef,
   autoPlayRef,
   pendingSeekRef,
+  mode,
+  setMode,
   refetchHls,
 }: SessionParams) {
   const navigate = useNavigate();
@@ -61,12 +68,21 @@ export function usePlayerSession({
     [setResumeOpen, autoPlayRef, endSessionRef, pendingSeekRef, setStartSeconds],
   );
 
-  /* Retry after a failure: mint a fresh HLS session (new session id → new
-     master URL → the attach effect re-runs) and clear the error. */
+  /* Retry after a failure. The retry path depends on the playback mode:
+     - HLS: mint a fresh session (new session id → new master URL → the
+       attach effect re-runs).
+     - Direct: `refetchHls` is a no-op (no HLS session exists — the query is
+       disabled in direct mode), so re-attaching the same src would just fail
+       again. Fall back to the transcode pipeline — the same fallback the
+       mode decision uses when probing fails — which always works. */
   const dismissError = useCallback(() => {
     dispatch({ type: "dismissError" });
+    if (mode === "direct") {
+      setMode("hls");
+      return;
+    }
     void refetchHls();
-  }, [dispatch, refetchHls]);
+  }, [dispatch, mode, setMode, refetchHls]);
 
   const open = useCallback(
     (itemId: string) => {

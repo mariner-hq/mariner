@@ -532,8 +532,12 @@ pub async fn cleanup_expired(cache_dir: &Path, ttl: Duration) -> Result<u64, Hls
         .await
         .map_err(|e| HlsError::IoError(format!("failed to read dir entry: {e}")))?
     {
-        let path = entry.path();
-        if !path.is_dir() {
+        // Async file-type probe (never a blocking std::fs stat on the executor).
+        let is_dir = match entry.file_type().await {
+            Ok(ft) => ft.is_dir(),
+            Err(_) => continue,
+        };
+        if !is_dir {
             continue;
         }
 
@@ -546,6 +550,7 @@ pub async fn cleanup_expired(cache_dir: &Path, ttl: Duration) -> Result<u64, Hls
         };
 
         if modified < cutoff {
+            let path = entry.path();
             if let Err(e) = tokio::fs::remove_dir_all(&path).await {
                 tracing::warn!(
                     path = %path.display(),
