@@ -17,7 +17,8 @@ use sqlx::SqlitePool;
 use std::collections::HashSet;
 
 /// Whether `user_id` may access `library_id`. Admins always may; standard
-/// users need an explicit grant in `user_libraries`.
+/// users need an explicit grant in `user_libraries`. An indexed point lookup
+/// (never the user's whole grant set — this runs on the HLS serving path).
 pub async fn can_access_library(
     pool: &SqlitePool,
     is_admin: bool,
@@ -27,9 +28,7 @@ pub async fn can_access_library(
     if is_admin {
         return Ok(true);
     }
-    Ok(granted_library_ids(pool, user_id)
-        .await?
-        .contains(library_id))
+    Ok(user_library::exists(pool, user_id.clone(), library_id.clone()).await?)
 }
 
 /// The set of libraries `user_id` is explicitly granted access to.
