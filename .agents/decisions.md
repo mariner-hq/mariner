@@ -1303,16 +1303,16 @@ Sanctioned carve-out — dynamic values no static utility can express:
     `.w-fill`/`.l-fill`/`.l-fill-left`/`.w-fill-width` driven by `--fill`
     custom properties, `.trickplay-preview` driven by `--preview-*`/`--sprite-*`
     custom properties, `subtitle-anchor-high/low`, `z-overlay`, `max-w-subtitle`,
-    `w-mini-player`, `max-w-mini-player`). Components set only CSS custom
-    properties via `cssVars` (`lib/utils.ts`) — never inline layout
-    properties and never arbitrary-value utilities.
+    `w-mini-player`, `max-w-mini-player`, `volume-slider`). Components set
+    only CSS custom properties via `cssVars` (`lib/utils.ts`) — never inline
+    layout properties and never arbitrary-value utilities.
 -   Every such addition MUST also update `designs/design-system.md` in the
     same change — a code-only carve-out is a silent workaround.
 
-> Amended 2026-08-20: `.volume-slider` removed from the sanctioned list — the
-> volume control became a horizontal slider and the class no longer exists
-> in `index.css` (its row was dropped from `designs/design-system.md` §8).
-> The list above reflects the utilities actually present at this date.
+> Amended 2026-08-20: `.volume-slider` was dropped from this list when the
+> volume control went horizontal; restored the same day for the vertical
+> layout (`writing-mode: vertical-lr` + `direction: rtl`, min at the bottom,
+> dragging up is louder).
 
 Styling rules should protect consistency without preventing legitimate
 one-off design work.

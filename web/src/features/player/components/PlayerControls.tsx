@@ -110,9 +110,9 @@ export const PlayerControls = memo(function PlayerControls({
             <RotateCw className="h-5 w-5" />
           </button>
 
-          {/* Volume — a wide popup slider (hover/focus to open) with a
-              hover grace period, so setting a level is a big target instead
-              of a 6px vertical track that vanishes mid-motion. */}
+          {/* Volume — a vertical popup slider (hover/focus to open) with a
+              hover grace period, so the mouse can cross the gap to the track
+              without the popup vanishing. Min at the bottom, louder upward. */}
           <div
             className="relative"
             onMouseEnter={openVolume}
@@ -133,7 +133,7 @@ export const PlayerControls = memo(function PlayerControls({
                 via focus. */}
             <div
               className={cn(
-                "absolute bottom-full left-1/2 mb-2 w-36 -translate-x-1/2 rounded-xl bg-surface-container-high p-3 shadow-lg transition-opacity duration-100",
+                "absolute bottom-full left-1/2 mb-2 w-12 -translate-x-1/2 rounded-xl bg-surface-container-high p-3 shadow-lg transition-opacity duration-100",
                 volumeOpen ? "pointer-events-auto opacity-100" : "pointer-events-none opacity-0",
               )}
             >
@@ -146,7 +146,7 @@ export const PlayerControls = memo(function PlayerControls({
                 onFocus={openVolume}
                 onBlur={closeVolumeDelayed}
                 aria-label={strings.player.volume}
-                className="h-8 w-full cursor-pointer accent-accent-sea-glass"
+                className="volume-slider h-36 w-full cursor-pointer accent-accent-sea-glass"
               />
             </div>
           </div>
