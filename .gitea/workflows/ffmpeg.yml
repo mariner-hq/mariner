@@ -1,0 +1,57 @@
+# Mariner — Gitea Actions FFmpeg artifact build.
+#
+# Compiles static ffmpeg + ffprobe from upstream source (docker/ffmpeg/
+# Dockerfile, ffmpeg.org tarball sha256-pinned) and publishes them as the
+# `mariner-ffmpeg:<version>` image in the Gitea registry.
+#
+# This runs RARELY — manually, or whenever the ffmpeg pin is bumped. The
+# deploy workflow (.gitea/workflows/deploy.yml) does NOT depend on this
+# workflow running; it only requires the artifact image to exist (run this
+# once before the first deploy). The app's Dockerfile pulls the binaries
+# from the artifact image via `COPY --from`, so deploys never recompile
+# ffmpeg. The same artifact later feeds the single-binary tarball (MAR-040).
+#
+# Required Gitea secrets (same as deploy.yml):
+#   REGISTRY_USERNAME   Gitea registry account (docker login)
+#   REGISTRY_PASSWORD   Gitea registry password/token
+
+name: Build FFmpeg Artifact
+
+on:
+  workflow_dispatch:
+    inputs:
+      ffmpeg_version:
+        description: "FFmpeg version to build (e.g. 9.0.1)"
+        required: true
+        default: "9.0.1"
+
+jobs:
+  build-ffmpeg:
+    runs-on: docker
+    env:
+      REGISTRY_USERNAME: ${{ secrets.REGISTRY_USERNAME }}
+      REGISTRY_PASSWORD: ${{ secrets.REGISTRY_PASSWORD }}
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v3
+
+      - name: Log in to Gitea Registry
+        run: |
+          echo "$REGISTRY_PASSWORD" | docker login code.nouralhadi.com -u "$REGISTRY_USERNAME" --password-stdin
+
+      - name: Build & Push FFmpeg Image
+        run: |
+          VERSION="${{ github.event.inputs.ffmpeg_version }}"
+          DOCKER_USER_LOWER=$(echo "$REGISTRY_USERNAME" | tr '[:upper:]' '[:lower:]')
+          IMAGE="code.nouralhadi.com/$DOCKER_USER_LOWER/mariner-ffmpeg:$VERSION"
+
+          docker build -f docker/ffmpeg/Dockerfile \
+            --build-arg FFMPEG_VERSION="$VERSION" \
+            -t "$IMAGE" .
+          docker push "$IMAGE"
+
+      - name: Clean up Docker resources
+        run: |
+          docker image prune -a -f --filter "until=24h"
+          docker builder prune -f --filter "until=24h"

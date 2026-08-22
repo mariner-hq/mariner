@@ -6,16 +6,26 @@
 #   • One image, no variant matrix — software transcoding always available,
 #     hardware transcoding (NVENC, MAR-029) opt-in via GPU passthrough at
 #     runtime (NVIDIA Container Toolkit). Documented in docs/deployment.md.
-#   • The runtime stage bundles ffmpeg/ffprobe — Mariner shells out to them
-#     from PATH (MAR-021/028/029/030). They are external binaries the image
-#     must carry, never assumed on the host.
-#   • Slim Debian base, not distroless: distroless images have no package
-#     manager to install ffmpeg, and hand-copying ffmpeg's dynamic-library
-#     closure into distroless is more fragile than a slim base. ffmpeg
-#     dominates the image size either way (docs/deployment.md §Image size).
+#   • The runtime stage bundles static ffmpeg/ffprobe built from upstream
+#     source (docker/ffmpeg/Dockerfile, published by
+#     .gitea/workflows/ffmpeg.yml) — Mariner shells out to them from PATH
+#     (MAR-021/028/029/030). They are external binaries the image must
+#     carry, never assumed on the host.
+#   • Slim Debian base, not distroless: keeps curl + ca-certificates
+#     installable and the HEALTHCHECK simple. The static ffmpeg binaries
+#     come from the mariner-ffmpeg artifact image as two small COPY layers —
+#     Debian's apt ffmpeg was ~430MB of codec libraries, a single layer the
+#     Cloudflare proxy in front of the Gitea registry rejects (413).
 #   • Configuration is the standard MARINER_* env-var surface (env var →
 #     file → default, MAR-002) — no Docker-specific config mechanism.
-#
+
+# The mariner-ffmpeg artifact image (docker/ffmpeg/Dockerfile, built by
+# .gitea/workflows/ffmpeg.yml). Declared at global scope so the pass-through
+# stage below can use it in FROM — COPY --from cannot expand variables, so
+# the artifact is pulled via a named stage instead. Override per build with
+# `--build-arg MARINER_FFMPEG_IMAGE=...`.
+ARG MARINER_FFMPEG_IMAGE=code.nouralhadi.com/nouralhadi/mariner-ffmpeg:9.0.1
+
 # ── Stage 1: builder ──────────────────────────────────────────────────────────
 # Debian trixie base so the produced binary's glibc matches the runtime
 # stage. SQLite is statically linked (libsqlite3-sys bundled via sqlx), so
@@ -65,20 +75,31 @@ COPY web/ ./
 RUN pnpm run build
 
 # ── Stage 3: runtime ─────────────────────────────────────────────────────────
+# The static ffmpeg/ffprobe artifact — pulled via a pass-through stage (COPY
+# --from cannot expand ARGs; FROM at global scope can).
+FROM ${MARINER_FFMPEG_IMAGE} AS mariner-ffmpeg
+
 FROM debian:trixie-slim AS runtime
 
-# ffmpeg (which also provides ffprobe) — the required host dependency.
 # ca-certificates — HTTPS to metadata providers (TMDb/TVDb/MusicBrainz/…).
 # curl — HEALTHCHECK below + operator debugging.
-# The `ffmpeg -version` sanity check fails the build early if apt ever ships
-# a broken package set.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
-        ffmpeg \
         ca-certificates \
         curl \
-    && rm -rf /var/lib/apt/lists/* \
-    && ffmpeg -version >/dev/null \
+    && rm -rf /var/lib/apt/lists/*
+
+# The three COPY steps are separate layers on purpose: keeping every layer
+# under 100MB is what lets the Gitea registry accept the push — the
+# Cloudflare proxy in front of it rejects larger uploads (413). The artifact
+# must exist before the first deploy; run the ffmpeg workflow once.
+COPY --from=mariner-ffmpeg /usr/local/bin/ffmpeg /usr/local/bin/ffmpeg
+COPY --from=mariner-ffmpeg /usr/local/bin/ffprobe /usr/local/bin/ffprobe
+COPY --from=mariner-ffmpeg /usr/local/share/licenses/ffmpeg/COPYING.GPLv3 /usr/local/share/licenses/ffmpeg/COPYING.GPLv3
+
+# Sanity-check the bundled binaries — fails the build early if the artifact
+# image is ever wrong.
+RUN ffmpeg -version >/dev/null \
     && ffprobe -version >/dev/null
 
 # Data root. The config defaults already point every writable path here:

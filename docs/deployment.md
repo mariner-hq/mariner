@@ -26,12 +26,13 @@ One image covers both software and hardware transcoding -- there is no
 - **The built web UI** (MAR-074 / ADR-031) -- the React SPA at `/app/web/dist`,
   served by the binary at `/` (login, home shell; feature pages pending
   design). Built by a `node:22-trixie-slim` stage in the Dockerfile.
-- **ffmpeg + ffprobe** (Debian trixie's `ffmpeg` package -- 7.1.x at
-  build time). Mariner resolves both from `PATH` at runtime -- probing,
-  software transcoding, subtitle extraction/conversion, and HLS
-  segmentation all depend on them. Debian's build includes the
-  `h264_nvenc`/`hevc_nvenc` encoders, so GPU passthrough works when the
-  host provides it.
+- **ffmpeg + ffprobe** -- statically linked binaries built from upstream
+  source (`docker/ffmpeg/Dockerfile`, published as the `mariner-ffmpeg`
+  artifact image by `.gitea/workflows/ffmpeg.yml`). Mariner resolves both
+  from `PATH` at runtime -- probing, software transcoding, subtitle
+  extraction/conversion, and HLS segmentation all depend on them. The build
+  includes `libx264`, the `h264_nvenc`/`hevc_nvenc` encoders, and
+  vaapi/vdpau, so GPU passthrough works when the host provides it.
 - **ca-certificates** -- HTTPS to metadata providers.
 - **A non-root user** (`mariner`, uid 1000).
 - **A `HEALTHCHECK`** -- `curl -fsS http://127.0.0.1:7797/api/v1/health`.
@@ -259,14 +260,23 @@ retried in software.
 
 ### Image size
 
-Measured on the previous base -- bookworm-slim, amd64, ffmpeg 5.1.9 --
-**~797 MB total** (Debian base ~85 MB, ffmpeg + codec deps ~477 MB, the
-`mariner` binary 22 MB, the rest (non-root user, curl, ca-certificates)
-a few MB). The trixie / ffmpeg 7.1 base will differ; re-measure at the
-next release. The Rust binary is the small part; ffmpeg and its codec
-library set are the price of bundling a real transcode engine, and it is
-what the runtime needs. Other self-hosted servers shipping their own
-ffmpeg are in the same ballpark.
+The runtime deliberately keeps every image layer under 100MB: the Gitea
+registry sits behind a Cloudflare proxy whose upload cap is 100MB per
+request (layer), so larger blobs are rejected with `413 Payload Too Large`
+-- the failure that motivated the static ffmpeg swap. Measured on the
+current image (trixie-slim, amd64, ffmpeg 9.0.1):
+
+- **ffmpeg + ffprobe** (static, source-built via `docker/ffmpeg/`) --
+  **~42MB compressed total** in two layers (21MB + 21MB), each a separate
+  COPY so every layer stays well under the cap. Debian's apt ffmpeg was
+  ~453MB in a single layer -- the 413 trigger.
+- **Whole image: roughly ~140MB compressed** vs ~570MB with apt ffmpeg
+  (and ~797MB on the old bookworm base).
+
+The static ffmpeg is built once by `.gitea/workflows/ffmpeg.yml` and pulled
+into the image via a `COPY --from` pass-through stage; the app deploy never
+recompiles it. The artifact image must exist before the first deploy (run
+the ffmpeg workflow once manually).
 
 ---
 
@@ -382,9 +392,11 @@ deliberate:
    real, ongoing maintenance burden (security releases, build matrix
    upkeep, feature drift). Both are costs the project chose not to take
    on.
-2. **It already exists elsewhere.** The Docker image bundles Debian's
-   ffmpeg -- that is the "batteries included" path. The single binary is
-   explicitly the "you manage your own system dependencies" path.
+2. **It already exists elsewhere.** The Docker image bundles a static
+   ffmpeg built from upstream source (`docker/ffmpeg/Dockerfile`, published
+   by `.gitea/workflows/ffmpeg.yml`) -- that is the "batteries included"
+   path. The single binary is explicitly the "you manage your own system
+   dependencies" path.
 
 If you want the ffmpeg install handled for you, use the Docker image.
 
