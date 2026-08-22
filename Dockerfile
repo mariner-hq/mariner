@@ -35,7 +35,9 @@ WORKDIR /build
 
 # Toolchain pin + manifests first so `cargo fetch` (the registry download —
 # the bulk of build-time network I/O) is cached by Docker even when crate
-# sources change.
+# sources change. The registry cache mount persists downloaded crates across
+# builds (BuildKit cache, exported via `type=gha` in the publish workflow),
+# so a lockfile-unchanged rebuild skips the download entirely.
 COPY rust-toolchain.toml Cargo.toml Cargo.lock ./
 COPY crates/core/Cargo.toml crates/core/Cargo.toml
 COPY crates/api/Cargo.toml crates/api/Cargo.toml
@@ -48,7 +50,8 @@ RUN mkdir -p crates/core/src crates/api/src crates/mariner/src crates/mariner-be
     && touch crates/core/src/lib.rs crates/api/src/lib.rs \
            crates/mariner/src/main.rs crates/mariner-bench/src/main.rs
 
-RUN cargo fetch --locked
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    cargo fetch --locked
 
 # Full sources. `migrations/` is required: sqlx::migrate!() embeds the
 # migration files into the binary at compile time (crates/mariner/src/db.rs).
@@ -57,7 +60,15 @@ COPY migrations/ ./migrations/
 
 # --locked: Cargo.lock is committed — reproducible builds.
 # --bin mariner: only the server binary, not the bench harness.
-RUN cargo build --release --locked --bin mariner
+# The /build/target cache mount is the big one: cargo only recompiles the
+# workspace crates (core/api/mariner) on a source change — the ~200
+# dependency crates stay compiled across builds. Without it, every commit
+# triggers a full cold rebuild (~7 min in the publish workflow). The binary
+# is copied to a non-mounted path so COPY --from always sees it.
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/build/target \
+    cargo build --release --locked --bin mariner \
+    && cp /build/target/release/mariner /build/mariner
 
 # ── Stage 2: web builder (MAR-074) ────────────────────────────────────────────
 # Node LTS builds the React SPA into static assets that the runtime stage
@@ -68,7 +79,10 @@ FROM node:22-trixie-slim AS web-builder
 WORKDIR /build
 
 COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml ./
-RUN corepack enable && pnpm install --frozen-lockfile
+# pnpm global store cache mount: downloaded tarballs persist across builds,
+# so a lockfile change doesn't re-download the whole dependency set.
+RUN --mount=type=cache,target=/root/.local/share/pnpm/store \
+    corepack enable && pnpm install --frozen-lockfile
 
 COPY web/ ./
 RUN pnpm run build
@@ -110,7 +124,7 @@ RUN ffmpeg -version >/dev/null \
 # §Volume conventions.
 WORKDIR /app
 
-COPY --from=builder /build/target/release/mariner /usr/local/bin/mariner
+COPY --from=builder /build/mariner /usr/local/bin/mariner
 # Built SPA (MAR-074): served at `/`; relative to /app so web/dist resolves.
 COPY --from=web-builder /build/dist /app/web/dist
 
