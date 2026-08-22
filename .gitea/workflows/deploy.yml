@@ -1,0 +1,59 @@
+# Mariner — Gitea Actions build & deploy.
+#
+# Follows the house pattern used across every project in this workspace
+# (Pigeon, Malqa, Booking, ...): `runs-on: docker` runner, build the Docker
+# image, push to the Gitea container registry, then trigger the Dokploy
+# deployment via webhook. Mariner's branch is `main` (not `master`).
+#
+# Required Gitea secrets:
+#   REGISTRY_USERNAME           Gitea registry account (docker login)
+#   REGISTRY_PASSWORD           Gitea registry password/token
+#   DOKPLOY_MARINER_WEBHOOK_URL Dokploy deploy webhook for the Mariner service
+#
+# Test CI (fmt/clippy/test, typecheck/lint/test/build) runs on GitHub Actions
+# (`.github/workflows/ci.yml`) on hosted runners; this workflow is deploy-only,
+# matching the rest of the projects.
+
+name: Build & Deploy Mariner App
+
+on:
+  push:
+    branches: ["main"]
+  workflow_dispatch:
+
+jobs:
+  build-and-deploy:
+    runs-on: docker
+    env:
+      REGISTRY_USERNAME: ${{ secrets.REGISTRY_USERNAME }}
+      REGISTRY_PASSWORD: ${{ secrets.REGISTRY_PASSWORD }}
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v3
+
+      - name: Log in to Gitea Registry
+        run: |
+          echo "$REGISTRY_PASSWORD" | docker login code.nouralhadi.com -u "$REGISTRY_USERNAME" --password-stdin
+
+      - name: Build & Push Docker Image
+        run: |
+          COMMIT_SHA=$(git rev-parse --short HEAD)
+          DOCKER_USER_LOWER=$(echo $REGISTRY_USERNAME | tr '[:upper:]' '[:lower:]')
+          BASE_IMAGE="code.nouralhadi.com/$DOCKER_USER_LOWER/mariner-app"
+
+          docker build -t "$BASE_IMAGE:$COMMIT_SHA" -t "$BASE_IMAGE:latest" .
+          docker push "$BASE_IMAGE:$COMMIT_SHA"
+          docker push "$BASE_IMAGE:latest"
+
+      - name: Trigger Dokploy Deployment
+        run: |
+          curl -X POST "${{ secrets.DOKPLOY_MARINER_WEBHOOK_URL }}" \
+            -H "x-gitlab-event: Push Hook" \
+            -H "Content-Type: application/json" \
+            -d '{"ref": "refs/heads/main"}'
+
+      - name: Clean up Docker resources
+        run: |
+          docker image prune -a -f --filter "until=24h"
+          docker builder prune -f --filter "until=24h"
