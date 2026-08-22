@@ -7,6 +7,7 @@ pub mod event_subscribers;
 pub mod events;
 pub mod external;
 pub mod filename_parser;
+pub mod hardware;
 pub mod hls;
 pub mod metadata;
 pub mod models;

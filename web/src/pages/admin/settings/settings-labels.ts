@@ -29,6 +29,9 @@ export const SETTING_LABELS: Record<string, string> = {
   "enrichment.per_item_timeout_seconds": strings.settings.settings.enrichmentPerItemTimeout,
   "enrichment.probe_max_concurrent": strings.settings.settings.enrichmentProbeMaxConcurrent,
   "enrichment.probe_timeout_seconds": strings.settings.settings.enrichmentProbeTimeout,
+  "hardware.enabled": strings.settings.settings.hardwareEnabled,
+  "hardware.accel": strings.settings.settings.hardwareAccel,
+  "hardware.device": strings.settings.settings.hardwareDevice,
 };
 
 /** The human label for an editable setting key (search + field headings). */
@@ -61,6 +64,7 @@ export const SETTING_HINTS: Record<string, string> = {
   "enrichment.per_item_timeout_seconds": strings.settings.settings.enrichmentPerItemTimeoutHint,
   "enrichment.probe_max_concurrent": strings.settings.settings.enrichmentProbeMaxConcurrentHint,
   "enrichment.probe_timeout_seconds": strings.settings.settings.enrichmentProbeTimeoutHint,
+  "hardware.enabled": strings.settings.settings.hardwareHint,
 };
 
 /** Provenance label for the `source` field ("default" | "file" | "env" | "db"). */

@@ -212,12 +212,26 @@ mod tests {
 
     #[test]
     fn source_is_default_when_nothing_set() {
+        // source() checks the setting's env var; hold the lock and clear the
+        // relevant vars so a concurrent config test can't pollute this read
+        // (Env has priority over File/Default in the provenance order).
+        let _guard = crate::config::ENV_LOCK.lock().unwrap();
+        unsafe {
+            std::env::remove_var("MARINER_SERVER__NAME");
+            std::env::remove_var("MARINER_HARDWARE__ENABLED");
+        }
         let store = store_from(Config::default());
         assert_eq!(store.source(def("server.name")), Source::Default);
     }
 
     #[test]
     fn source_is_file_when_base_differs_from_default() {
+        let _guard = crate::config::ENV_LOCK.lock().unwrap();
+        // Clear the env var for the key under test so the passive env read in
+        // source() can't report a concurrent test's value as Env over File.
+        unsafe {
+            std::env::remove_var("MARINER_LOGGING__FORMAT");
+        }
         let mut config = Config::default();
         config.logging.format = crate::config::LogFormat::Json;
         let store = store_from(config);
@@ -261,6 +275,10 @@ mod tests {
 
     #[test]
     fn reset_restores_file_value() {
+        let _guard = crate::config::ENV_LOCK.lock().unwrap();
+        unsafe {
+            std::env::remove_var("MARINER_SERVER__NAME");
+        }
         let mut base = Config::default();
         base.server.name = "From File".to_owned();
         let store = ConfigStore::new(base.clone(), base, Config::default(), HashMap::new());

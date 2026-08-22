@@ -1,6 +1,6 @@
 import { createRouter } from "@tanstack/react-router";
 import { activityRoute } from "@/routes/activity.routes";
-import { adminRequestsRoute, adminRoute, adminScanRoute, adminSharesRoute, adminStorageRoute, adminSyncRoute, adminUserDetailRoute, adminUsersRoute, adminBackupRoute, adminDevicesRoute, adminDuplicatesRoute, adminHealthRoute, adminImportRoute, adminLibrariesRoute, adminLibraryFormRoute, adminWebhooksRoute, settingsRoute } from "@/routes/admin.routes";
+import { adminRequestsRoute, adminRoute, adminScanRoute, adminSharesRoute, adminStorageRoute, adminSyncRoute, adminUserDetailRoute, adminUsersRoute, adminBackupRoute, adminDevicesRoute, adminDuplicatesRoute, adminHealthRoute, adminImportRoute, adminLibrariesRoute, adminLibraryFormRoute, adminWebhooksRoute, settingsRoute, settingsSimpleRoute } from "@/routes/admin.routes";
 import { loginRoute, registerRoute } from "@/routes/auth.routes";
 import { collectionDetailRoute, collectionsRoute, playlistBuilderRoute, smartPlaylistDetailRoute } from "@/routes/collections.routes";
 import { downloadsRoute } from "@/routes/downloads.routes";
@@ -45,6 +45,7 @@ const routeTree = rootRoute.addChildren([
       adminDuplicatesRoute,
       adminImportRoute,
       settingsRoute,
+      settingsSimpleRoute,
       adminWebhooksRoute,
       adminDevicesRoute,
       adminHealthRoute,

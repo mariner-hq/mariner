@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import type { LucideIcon } from "lucide-react";
+import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { isApiError } from "@/lib/api";
 import { strings } from "@/lib/strings";
@@ -40,6 +41,10 @@ export function SettingsCard({ title, icon: Icon, settings, children }: Settings
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
   const [resetting, setResetting] = useState(false);
+  // True after a successful save that included at least one restart-required
+  // field — the card footer shows a single "Restart required" badge next to
+  // "All changes are saved" until the user edits or resets something.
+  const [justSavedRestartRequired, setJustSavedRestartRequired] = useState(false);
 
   // The drafts track the effective values: after a save/reset the snapshot
   // refetches and untouched drafts re-sync. A touched draft is never
@@ -81,18 +86,23 @@ export function SettingsCard({ title, icon: Icon, settings, children }: Settings
     setErrors({});
     const nextErrors: Record<string, string> = {};
     let ok = true;
+    let savedRestartRequired = false;
     for (const setting of dirty) {
       try {
         await updateSetting.mutateAsync({
           key: setting.key,
           value: payloadValue(setting.kind, draft(setting.key)),
         });
+        if (setting.restart_required) savedRestartRequired = true;
       } catch (err) {
         ok = false;
         nextErrors[setting.key] = errorMessage(err);
       }
     }
-    if (ok) setTouched({});
+    if (ok) {
+      setTouched({});
+      setJustSavedRestartRequired(savedRestartRequired);
+    }
     setErrors(nextErrors);
     setSaving(false);
   }
@@ -114,7 +124,11 @@ export function SettingsCard({ title, icon: Icon, settings, children }: Settings
         nextErrors[setting.key] = errorMessage(err);
       }
     }
-    if (ok) setTouched({});
+    if (ok) {
+      setTouched({});
+      // Reset clears the just-saved restart badge (values reverted).
+      setJustSavedRestartRequired(false);
+    }
     setErrors(nextErrors);
     setResetting(false);
   }
@@ -138,6 +152,8 @@ export function SettingsCard({ title, icon: Icon, settings, children }: Settings
                 setting={setting}
                 draft={draft(key)}
                 onDraftChange={(value) => {
+                  // Editing any field drops the card's just-saved restart badge.
+                  setJustSavedRestartRequired(false);
                   setDrafts((prev) => ({ ...prev, [key]: value }));
                   setTouched((prev) => ({ ...prev, [key]: true }));
                 }}
@@ -145,7 +161,6 @@ export function SettingsCard({ title, icon: Icon, settings, children }: Settings
                 hint={hint}
                 error={errors[key]}
                 sourceText={`${strings.settings.settings.source}: ${SOURCE_LABELS[setting.source]}`}
-                restartRequired={setting.restart_required}
               />
             );
           })}
@@ -155,9 +170,14 @@ export function SettingsCard({ title, icon: Icon, settings, children }: Settings
 
       {settings.length > 0 && (
         <footer className="flex items-center justify-between gap-3 rounded-b-xl border-t border-outline-variant/30 bg-surface-container-low px-5 py-3.5">
-          <p className="text-xs text-on-surface-variant">
-            {dirty.length > 0 ? strings.settings.changesToApply(dirty.length) : strings.settings.allSaved}
-          </p>
+          <div className="flex items-center gap-2">
+            <p className="text-xs text-on-surface-variant">
+              {dirty.length > 0 ? strings.settings.changesToApply(dirty.length) : strings.settings.allSaved}
+            </p>
+            {justSavedRestartRequired && dirty.length === 0 && (
+              <Badge variant="default">{strings.settings.settings.restartRequired}</Badge>
+            )}
+          </div>
           <div className="flex shrink-0 items-center gap-2">
             <Button variant="outline" size="sm" onClick={() => void reset()} disabled={busy}>
               {resetting ? strings.settings.settings.resetting : strings.settings.settings.reset}

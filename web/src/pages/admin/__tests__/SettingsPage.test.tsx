@@ -12,6 +12,7 @@ import { createClientMockShape, createClientMocks } from "@/test/mocks/client";
 import { renderWithProvider } from "@/test/render-page";
 import { apiOk } from "@/test/api";
 import { SettingsPage } from "@/pages/admin/SettingsPage";
+import { SettingsSimplePage } from "@/pages/admin/SettingsSimplePage";
 import { strings } from "@/lib/strings";
 import type { components } from "@/types/api";
 
@@ -38,6 +39,7 @@ const CARD_SESSION = strings.settings.settings.session;
 const CARD_LOGGING = strings.settings.settings.logging;
 const CARD_DOWNLOADS = strings.settings.downloads;
 const CARD_PLAYBACK = strings.settings.playback;
+const CARD_HARDWARE = strings.settings.hardware;
 const CARD_STREAMING = strings.settings.settings.streamingCard;
 const CARD_ENRICHMENT = strings.settings.settings.enrichmentCard;
 const CARD_EVENTS = strings.settings.settings.events;
@@ -58,6 +60,9 @@ const SETTINGS: SettingsResponse = {
     { key: "enrichment.metadata_language", value: "en-US", source: "default", restart_required: true, kind: "string", section: "enrichment" },
     { key: "enrichment.probe_enabled", value: true, source: "default", restart_required: true, kind: "bool", section: "enrichment" },
     { key: "enrichment.max_concurrent", value: 1, source: "default", restart_required: true, kind: "usize", section: "enrichment" },
+    { key: "hardware.enabled", value: true, source: "file", restart_required: true, kind: "bool", section: "hardware" },
+    { key: "hardware.accel", value: "nvenc", source: "file", restart_required: true, kind: "string", section: "hardware" },
+    { key: "hardware.device", value: 0, source: "file", restart_required: true, kind: "u8", section: "hardware" },
     { key: "activity_feed.retention_days", value: 30, source: "default", restart_required: false, kind: "u32", section: "events" },
   ],
   read_only: [
@@ -78,8 +83,9 @@ function renderSettings() {
   const authGuardRoute = createRoute({ getParentRoute: () => rootRoute, id: "auth-guard", component: Outlet });
   const shellRoute = createRoute({ getParentRoute: () => authGuardRoute, id: "shell", component: Outlet });
   const settingsRoute = createRoute({ getParentRoute: () => shellRoute, path: "/admin/settings", component: SettingsPage });
+  const simpleRoute = createRoute({ getParentRoute: () => shellRoute, path: "/admin/settings/simple", component: SettingsSimplePage });
   const router = createRouter({
-    routeTree: rootRoute.addChildren([authGuardRoute.addChildren([shellRoute.addChildren([settingsRoute])])]),
+    routeTree: rootRoute.addChildren([authGuardRoute.addChildren([shellRoute.addChildren([settingsRoute, simpleRoute])])]),
     history: createMemoryHistory({ initialEntries: ["/admin/settings"] }),
   });
   return renderWithProvider(<RouterProvider router={router} />);
@@ -111,6 +117,7 @@ describe("SettingsPage", () => {
       CARD_LOGGING,
       CARD_DOWNLOADS,
       CARD_PLAYBACK,
+      CARD_HARDWARE,
       CARD_STREAMING,
       CARD_ENRICHMENT,
       CARD_EVENTS,
@@ -119,18 +126,71 @@ describe("SettingsPage", () => {
     }
   });
 
-  it("renders the editable settings with provenance and restart badges", async () => {
+  it("renders the editable settings with provenance but no restart badges before any save", async () => {
     listGetMock.mockResolvedValue(apiOk(SETTINGS));
     renderSettings();
 
     expect(await screen.findByLabelText(strings.settings.serverName)).toBeInTheDocument();
     expect(screen.getByText(`${strings.settings.settings.source}: ${strings.settings.settings.sourceDb}`)).toBeInTheDocument();
     expect(screen.getByText(`${strings.settings.settings.source}: ${strings.settings.settings.sourceEnv}`)).toBeInTheDocument();
-    expect(screen.getAllByText(strings.settings.settings.restartRequired).length).toBeGreaterThan(0);
+    // Restart badges only appear after a save — none should show on mount.
+    expect(screen.queryByText(strings.settings.settings.restartRequired)).not.toBeInTheDocument();
     // Streaming + enrichment cards render their new settings.
     expect(screen.getByLabelText(strings.settings.settings.hlsTtl)).toBeInTheDocument();
     expect(screen.getByLabelText(strings.settings.settings.hlsMaxConcurrentSessions)).toBeInTheDocument();
     expect(screen.getByLabelText(strings.settings.settings.enrichmentMaxConcurrent)).toBeInTheDocument();
+  });
+
+  it("shows field descriptions in a tooltip next to the label, not under the field", async () => {
+    listGetMock.mockResolvedValue(apiOk(SETTINGS));
+    renderSettings();
+
+    const sessionCard = await screen.findByRole("region", { name: CARD_SESSION });
+    const hint = strings.settings.settings.sessionExpiryHint;
+    // The hint copy is hidden until the label's explainer icon is hovered.
+    expect(within(sessionCard).queryByText(hint)).not.toBeInTheDocument();
+
+    const label = within(sessionCard).getByText(strings.settings.settings.sessionExpiry);
+    const tooltipTarget = label.nextElementSibling;
+    expect(tooltipTarget).not.toBeNull();
+    fireEvent.mouseEnter(tooltipTarget!);
+    expect(await within(sessionCard).findByText(hint)).toBeInTheDocument();
+  });
+
+  it("shows a restart badge only after saving a restart-required field", async () => {
+    listGetMock.mockResolvedValue(apiOk(SETTINGS));
+    updatePutMock.mockResolvedValue(
+      apiOk({ key: "hardware.accel", value: "none", source: "db", restart_required: true, applied: true }),
+    );
+    renderSettings();
+
+    const hardwareCard = await screen.findByRole("region", { name: CARD_HARDWARE });
+    expect(within(hardwareCard).queryByText(strings.settings.settings.restartRequired)).not.toBeInTheDocument();
+
+    const accelSelect = within(hardwareCard).getByLabelText(strings.settings.settings.hardwareAccel);
+    fireEvent.change(accelSelect, { target: { value: "none" } });
+    fireEvent.click(within(hardwareCard).getByRole("button", { name: strings.settings.save }));
+
+    await waitFor(() => expect(updatePutMock).toHaveBeenCalledWith("hardware.accel", { value: "none" }));
+    expect(within(hardwareCard).getByText(strings.settings.settings.restartRequired)).toBeInTheDocument();
+  });
+
+  it("clears a restart badge when the saved field is edited again", async () => {
+    listGetMock.mockResolvedValue(apiOk(SETTINGS));
+    updatePutMock.mockResolvedValue(
+      apiOk({ key: "hardware.accel", value: "none", source: "db", restart_required: true, applied: true }),
+    );
+    renderSettings();
+
+    const hardwareCard = await screen.findByRole("region", { name: CARD_HARDWARE });
+    const accelSelect = within(hardwareCard).getByLabelText(strings.settings.settings.hardwareAccel);
+
+    fireEvent.change(accelSelect, { target: { value: "none" } });
+    fireEvent.click(within(hardwareCard).getByRole("button", { name: strings.settings.save }));
+    await waitFor(() => expect(within(hardwareCard).getByText(strings.settings.settings.restartRequired)).toBeInTheDocument());
+
+    fireEvent.change(accelSelect, { target: { value: "none" } });
+    expect(within(hardwareCard).queryByText(strings.settings.settings.restartRequired)).not.toBeInTheDocument();
   });
 
   it("saves a changed setting through its card footer", async () => {
@@ -204,6 +264,19 @@ describe("SettingsPage", () => {
 
     fireEvent.change(search, { target: { value: "zzz-none" } });
     expect(screen.getByText(strings.settings.searchNoResults("zzz-none"))).toBeInTheDocument();
+  });
+
+  it("navigates to the simple settings page through the header toggle", async () => {
+    listGetMock.mockResolvedValue(apiOk(SETTINGS));
+    renderSettings();
+
+    const toggle = await screen.findByRole("switch", { name: strings.settings.simple.mode });
+    expect(toggle).not.toBeChecked();
+    fireEvent.click(toggle);
+
+    // The simple page swaps the card grid + search box for plain sections.
+    expect(await screen.findByRole("heading", { name: strings.settings.simple.movies })).toBeInTheDocument();
+    expect(screen.queryByLabelText(strings.settings.searchPlaceholder)).not.toBeInTheDocument();
   });
 
   it("surfaces a save failure inline on the card via an alert", async () => {

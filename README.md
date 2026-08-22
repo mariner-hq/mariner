@@ -200,9 +200,19 @@ real, server-backed screen: user management + watch stats, library
 cards + scan schedules, storage usage, database backups (with
 restore-on-next-boot), duplicate detection, media health, active
 sessions (per-session revoke), webhooks (with test delivery), and a
-settings page that edits the live configuration (card grid with a
-search box, value source + restart badges, per-card save/reset, and
-one-click "end all other sessions"). Features that aren't built yet
+settings page that edits the live configuration (a card grid that leads with
+Hardware, then runs Server → Session → Sign-in → Playback → Streaming →
+Downloads → Enrichment → Logging → Events, with a search box, value source
+badges, per-card save/reset, one-click "end all other sessions" — and a
+"Restart required" badge in the card footer that appears only after you save
+that option). A header switch toggles a non-technical view
+(`/admin/settings/simple`) with plain-language sections — server name,
+progress-bar pictures, hardware acceleration, and friendly day-based inputs
+for downloads, sign-in, and activity history — and every field's explainer
+copy (both views) lives in a hover tooltip next to its label rather than
+under the field. Hardware acceleration across HLS encoding and trickplay is
+a single Hardware card (toggle + mechanism + device index, applied on
+restart). Features that aren't built yet
 (import, server sync, requests, bandwidth/power) show an honest "not
 available in this build" panel instead of fake data. Deep-dive:
 → **[docs/features/admin-panel.md](docs/features/admin-panel.md)**

@@ -967,6 +967,29 @@ Nested keys use double-underscore (`__`) as separator. Semicolon (`;`) is the li
 | `hwaccel` | `String` | `"none"` | `none` \| `nvenc` \| `vaapi` \| `videotoolbox` \| `qsv` \| `vulkan`; env `MARINER_TRICKPLAY__HWACCEL` |
 | `hwaccel_device` | `u32` | `0` | Device index for multi-GPU; env `MARINER_TRICKPLAY__HWACCEL_DEVICE` |
 
+**`[hardware]` section (unified acceleration, 2026-08-22):** one selector
+drives hardware encoding (HLS ladder) AND the trickplay decode fallback, so
+one admin knob controls every accelerated operation. `[trickplay] hwaccel`
+still overrides the global mechanism for trickplay only; `[hardware] enabled`
+gates everything.
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `enabled` | `bool` | `true` | Master switch — `false` forces software everywhere; env `MARINER_HARDWARE__ENABLED` |
+| `accel` | `String` | `"none"` | `none` \| `nvenc` \| `vaapi` \| `qsv` \| `videotoolbox` \| `vulkan`; env `MARINER_HARDWARE__ACCEL` (alias `hwaccel`) |
+| `device` | `u32` | `0` | Device index — maps to ffmpeg `-gpu` (NVENC) / `-vaapi_device /dev/dri/renderD{N}` (VAAPI); env `MARINER_HARDWARE__DEVICE` |
+| `probe` | `bool` | `true` | Run an init probe (one `testsrc → null` encode) of the selected mechanism at startup; fail-closed to software on error, with a clear log; env `MARINER_HARDWARE__PROBE` |
+
+Hardware selection lives in `crates/core/src/hardware.rs`: `Mechanism`
+parses `accel`, `h264_encoder` maps it to the H.264 encoder + device flags
+(`h264_nvenc`/`h264_vaapi`/`h264_qsv`/`h264_videotoolbox`/`libx264`), and
+`probe_h264_encoder` verifies the encoder initializes. The HLS service
+carries the resolved `H264Encoder` (name + flags) instead of a bare
+`nvenc_available` bool; the transcode/download service keys off the same
+resolved NVENC status. `hardware.enabled`/`accel`/`device` are registered in
+`EDITABLE_SETTINGS` (restart to apply) and exposed on the admin settings
+Hardware card.
+
 **Admin-panel additions (2026-08-15):** `server.name` (default `"Mariner"`, shown in the admin header/settings), `database.backups_dir` (default `./data/backups`, auto-created on first backup), and the `[activity_feed]` section (`retention_days` default 30, `max_rows` default 10 000 -- same values the prune task always used, now configurable).
 
 **Fourth layer: runtime settings (admin panel, 2026-08-15).** On top of the three static layers sits the DB `app_settings` table, edited via `PUT /settings/{key}`. Precedence is default → file → env → **DB** -- the admin UI controls the *effective* value. Provenance is per-setting (`source: default|file|env|db` from `GET /settings`); settings marked hot in the `EDITABLE_SETTINGS` registry are applied at their injection points immediately, the rest show a restart badge. See `docs/features/admin-panel.md`.
@@ -1248,7 +1271,7 @@ build order.
 | Library path migration / move | MAR-072 | P11.9; paths lock once a library has content (409, MAR-101) |
 | Path scrubbing for scan events | Not yet assigned | SSE walk-progress carries raw filesystem paths — no PII scrubbing yet |
 | FTS5 full-text search | MAR-015 | v1 uses `LIKE '%query%'` substring matching |
-| Transcoding | MAR-028 (shipped) | Software transcoding (ffmpeg) with capability-decision layer -- direct play when compatible, transcode when not; NVENC auto-detected at startup and preferred when present, try-hardware-then-software per session (wired 2026-08-17) |
+| Transcoding | MAR-028 (shipped) | Software transcoding (ffmpeg) with capability-decision layer -- direct play when compatible, transcode when not; the `[hardware]` config selects the mechanism + device, an init probe verifies it at startup (fail-closed to software), and the ladder tries hardware-then-software per session (wired 2026-08-17, unified `[hardware]` section 2026-08-22) |
 | HLS adaptive-bitrate | MAR-031 (shipped) | Fixed 1080p/720p/480p ladder, TTL-based segment cleanup, single-ffmpeg multi-rendition transcode. Software x264 encodes at the `veryfast` preset so the first segment lands in seconds; the client polls the master playlist until it appears (hls.js never retries 4xx), shows a warm-up state meanwhile, and sends a 30s keepalive. Sessions are reaped when idle (180s) and the single transcode slot is held for the session's life; the client explicitly ends its session on leave (`DELETE /api/v1/hls/{session_id}`, sent on unmount and pagehide with `keepalive`) so an abandoned transcode can't block the next playback attempt — the slot frees instantly instead of waiting out the idle window. **Position-aware transcoding (2026-08-18):** `GET /items/{id}/hls?start_seconds=N` starts the lazy transcode at N (ffmpeg `-ss` input seek), so resume and far seeks begin at the right part of the file instead of clamping to the live edge; the session response carries the probed `duration_seconds` (the UI's real seek-bar/timer total, never the growing window) and `start_seconds`. The player treats the growing playlist as VOD (`startPosition: 0`), re-mints the session at the target when a seek lands beyond the transcoded window, and keeps playback alive in a mini-player while the rest of the app is browsed. Subtitle track selection + "Off" persist without re-selecting the default. **Direct play by default + concurrency (2026-08-18):** the player probes the browser's `canPlayType` against the probed container/codecs and streams the file natively via `/api/v1/items/{id}/stream` (Range) when supported — HLS only when the browser can't play the source, decided entirely under the hood (one play path, no user choice). HLS sessions are capped by `[hls] max_concurrent_sessions` (default 1, admin-settable) **and** per user by `[hls] max_sessions_per_user` (default 1) — a single user's tabs/devices can't hold every global transcode slot (each client sends a `client_session_id` per-tab/device identity): starting a session cancels only that client's previous session before waiting for the slot (quick back/forward navigation can't stall on its own teardown; other tabs/devices keep theirs under the cap), and the client retries a 503 `service_unavailable` with backoff instead of failing outright |
 | Subtitle extraction | MAR-030 (shipped) / MAR-031 | Discovery + on-demand extraction + WebVTT conversion shipped (MAR-030); HLS track-selection UI shipped with the player (M10, 2026-08-17) |
 | Idle RAM measurement | MAR-043 (descoped) | Scanner throughput measured; RSS deferred. Benchmark-suite task descoped -- revisit when a production workload exists |

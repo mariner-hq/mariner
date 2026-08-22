@@ -9,13 +9,14 @@
 
 use crate::domain::{ItemId, LibraryId, UserId};
 use crate::events::{EventBus, StreamStarted};
+use crate::hardware::H264Encoder;
 use crate::hls::{self, HlsError, RenditionTier};
 use crate::models::error::ModelError;
 use crate::models::{media_item, technical_info};
 use crate::parental::ContentRestriction;
 use crate::services::access;
 use crate::services::parental::assert_item_viewable;
-use crate::services::transcode::{audio_encoder_for, nvenc_video_encoder_for, video_encoder_for};
+use crate::services::transcode::{audio_encoder_for, video_encoder_for};
 use crate::services::{
     PlaybackService, PlaybackSessionOptions, ServiceError, StreamError, StreamMetadata,
     StreamService,
@@ -222,23 +223,13 @@ pub struct HlsService {
     /// watchdog kills it). Entries with all permits available are pruned by
     /// `cleanup_expired`.
     per_user: Arc<Mutex<HashMap<String, Arc<Semaphore>>>>,
-    nvenc_available: bool,
+    /// The resolved video encoder for the HLS ladder (software `libx264` by
+    /// default, or a hardware mechanism from `[hardware]`), including its
+    /// per-mechanism device flags.
+    encoder: H264Encoder,
     /// Live sessions by id — `end_session` cancels a specific transcode, and
     /// each session task deregisters itself when it exits.
     sessions: Arc<Mutex<HashMap<String, SessionEntry>>>,
-}
-
-/// Pick the video encoder for an HLS session: the NVENC equivalent when
-/// hardware encoding is available and the codec maps, otherwise the
-/// software encoder. The ladder is fixed H.264, so in practice this is
-/// `h264_nvenc` vs `libx264`; the fallback also covers GPUs whose NVENC
-/// lacks a codec mapping (vp8/vp9).
-fn resolve_video_encoder(nvenc_available: bool, sw_encoder: &'static str) -> &'static str {
-    if nvenc_available {
-        nvenc_video_encoder_for(sw_encoder).unwrap_or(sw_encoder)
-    } else {
-        sw_encoder
-    }
 }
 
 impl HlsService {
@@ -281,14 +272,28 @@ impl HlsService {
             max_concurrent,
             max_per_user,
             per_user: Arc::new(Mutex::new(HashMap::new())),
-            nvenc_available: false,
+            encoder: H264Encoder::software(),
             sessions: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
-    /// Mark NVENC as available (called after startup detection).
+    /// Select the video encoder for the HLS ladder from a resolved hardware
+    /// profile (called after startup detection).
+    pub fn with_encoder(mut self, encoder: H264Encoder) -> Self {
+        self.encoder = encoder;
+        self
+    }
+
+    /// Mark NVENC as available with the default H.264 NVENC encoder (used by
+    /// tests that want the hardware path without constructing a profile).
     pub fn with_nvenc(mut self) -> Self {
-        self.nvenc_available = true;
+        use crate::config::HardwareConfig;
+        self.encoder = crate::hardware::h264_encoder(&HardwareConfig {
+            enabled: true,
+            accel: "nvenc".into(),
+            device: 0,
+            probe: true,
+        });
         self
     }
 
@@ -376,12 +381,14 @@ impl HlsService {
             return Err(HlsServiceError::NoActiveTiers);
         }
 
-        // Resolve video encoder: prefer NVENC if available and codec-compatible.
-        // Default to h264 software encoder for HLS (widest client compatibility).
-        let sw_video_enc = video_encoder_for("h264")
+        // Resolve the H.264 encoder for the ladder from the configured
+        // `[hardware]` profile (software `libx264` unless a hardware mechanism
+        // was selected and probed at startup). The fallback below re-checks
+        // per session in case a hardware encoder dies at spawn.
+        let sw_video_enc: &str = video_encoder_for("h264")
             .ok_or_else(|| HlsServiceError::UnsupportedEncoder("h264".into()))?;
-
-        let video_enc = resolve_video_encoder(self.nvenc_available, sw_video_enc);
+        let encoder = self.encoder.clone();
+        let video_enc = encoder.name;
 
         // Audio encoder: AAC for HLS (required by the spec for wide compatibility).
         let audio_enc = audio_encoder_for("aac")
@@ -427,7 +434,7 @@ impl HlsService {
             file_path,
             &session_dir,
             &tiers,
-            video_enc,
+            &encoder,
             audio_enc,
             options.start_seconds,
         )
@@ -471,7 +478,7 @@ impl HlsService {
                 file_path,
                 &session_dir,
                 &tiers,
-                sw_video_enc,
+                &crate::hardware::H264Encoder::software(),
                 audio_enc,
                 options.start_seconds,
             )
@@ -1012,24 +1019,26 @@ mod tests {
     }
 
     #[test]
-    fn with_nvenc_sets_flag() {
+    fn with_nvenc_selects_hardware_encoder() {
         let (_tmp, cache) = test_cache_dir();
         let service = HlsService::new(cache, 3600, 1, 1).with_nvenc();
-        assert!(service.nvenc_available);
+        assert!(
+            service.encoder.is_hardware(),
+            "nvenc should select a hardware encoder"
+        );
+        assert_eq!(service.encoder.name, "h264_nvenc");
+        assert_eq!(
+            service.encoder.flags,
+            vec!["-gpu".to_string(), "0".to_string()]
+        );
     }
 
     #[test]
-    fn resolve_encoder_prefers_nvenc_when_available() {
-        assert_eq!(resolve_video_encoder(true, "libx264"), "h264_nvenc");
-        assert_eq!(resolve_video_encoder(true, "libx265"), "hevc_nvenc");
-    }
-
-    #[test]
-    fn resolve_encoder_keeps_software_when_unavailable_or_unmapped() {
-        assert_eq!(resolve_video_encoder(false, "libx264"), "libx264");
-        // Codecs NVENC doesn't map (vp9) keep the software encoder even when
-        // hardware is present — the runtime never crashes on a missing mapping.
-        assert_eq!(resolve_video_encoder(true, "libvpx-vp9"), "libvpx-vp9");
+    fn default_service_uses_software_encoder() {
+        let (_tmp, cache) = test_cache_dir();
+        let service = HlsService::new(cache, 3600, 1, 1);
+        assert!(!service.encoder.is_hardware());
+        assert_eq!(service.encoder.name, "libx264");
     }
 
     #[tokio::test]

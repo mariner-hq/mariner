@@ -240,6 +240,37 @@ hwaccel = "none"
 # Environment variable: MARINER_TRICKPLAY__HWACCEL_DEVICE
 hwaccel_device = 0
 
+# ── [hardware] ───────────────────────────────────────────────────────────────
+# Unified hardware acceleration for ALL operations (HLS transcode encode +
+# trickplay decode). One toggle + one mechanism selector so a single admin
+# setting controls every accelerated path. Per-feature settings (e.g.
+# [trickplay] hwaccel) still override these for that feature only.
+# Environment variables: MARINER_HARDWARE__ENABLED, ...ACCEL, ...DEVICE, ...PROBE
+[hardware]
+# Master switch. When false, every accelerated operation falls back to
+# software (encoding AND trickplay decode).
+# Default: true (auto-detect — the historical behaviour)
+enabled = true
+# The acceleration mechanism to prefer. One of:
+#   none, nvenc (or nvidia/cuda), vaapi, videotoolbox, qsv, vulkan
+# "none" forces software. Any mechanism that fails its startup probe degrades
+# to software for that operation.
+# Default: none (software)
+# Environment variable: MARINER_HARDWARE__ACCEL
+accel = "none"
+# Device index for multi-GPU / multi-card setups (0 = first device). Maps to
+# ffmpeg -gpu for NVENC and /dev/dri/renderD{N} for VAAPI.
+# Default: 0
+# Environment variable: MARINER_HARDWARE__DEVICE
+device = 0
+# When true, Mariner probes the selected mechanism ONCE at startup (an init
+# probe, not just "is it compiled in") and only enables it if the probe
+# passes. A broken GPU/driver shows up as a clear boot-time warning instead
+# of silent per-session CPU fallback.
+# Default: true
+# Environment variable: MARINER_HARDWARE__PROBE
+probe = true
+
 # ── [enrichment] ────────────────────────────────────────────────────────────
 # Metadata enrichment pipeline configuration.
 # Controls concurrency, timeouts, technical probing, and provider language

@@ -20,7 +20,7 @@ management, feature backends, wire-up, new pages, cleanup) — plan at
 | Health | `GET /admin/health`, `GET /admin/metadata/providers`, `POST /admin/metadata/{id}/search`, `POST /admin/metadata/{id}/apply` | needs-review + missing-files buckets, missing-metadata buckets (media items / seasons / shows), manual metadata resolve modal (pick provider → search or provider id → apply) |
 | Share links | `GET/POST /share-tokens`, `DELETE /share-tokens/{token}` (revoke), `DELETE /share-tokens/{token}/purge` (delete) | create share links (guest UI page `/share/{token}`), revoke (keeps row) or delete (removes row) |
 | Webhooks | `/webhooks` CRUD | create/delete, per-webhook test delivery; event names render human-readable |
-| Settings | `GET/PUT/DELETE /settings/{key}`, `DELETE /sessions` | card grid with editable registry + value source + restart badges, search, read-only server rows with tooltips, "End all other sessions" |
+| Settings | `GET/PUT/DELETE /settings/{key}`, `DELETE /sessions` | card grid with editable registry + value source, search, read-only server rows with tooltips, late "restart required" badges (shown only after saving that option), "End all other sessions" |
 | Import / Requests / Sync / Bandwidth / Power | — | honest `ComingSoonPanel` (MAR-061 / MAR-079 / MAR-047) — roadmap opens in a modal |
 
 ## Settings subsystem (config management)
@@ -30,10 +30,12 @@ admin-editable setting: key, `SettingKind` (String/Bool/U64/U32/U8/Usize/
 LogLevel/LogFormat), its env var, whether it is **hot** (applies instantly via
 an injection point) or restart-required, and its settings card. `validate_setting`
 is the single validation site (type + range, e.g. `trickplay.jpeg_quality` 2–31,
-`activity_feed.retention_days` 1–365). The registry currently has 24 entries —
+`activity_feed.retention_days` 1–365). The registry currently has 27 entries —
 besides the originals it covers the trickplay geometry knobs (hot per generation
-job), the HLS cache TTL, OIDC auto-provisioning, and the enrichment pipeline
-concurrency/timeouts (all restart-required).
+job), the HLS cache TTL, OIDC auto-provisioning, the enrichment pipeline
+concurrency/timeouts, and the unified `[hardware]` acceleration trio
+(`hardware.enabled`/`accel`/`device`, all restart-required — the acceleration
+mechanism is resolved and probed once at startup).
 
 `ConfigStore` (`crates/core/src/config_store.rs`) layers values: default →
 file → env → **DB** (the `app_settings` table is the top layer, so the admin UI
@@ -56,6 +58,9 @@ Registry (current):
 | `trickplay.enabled` | Bool | yes | Playback |
 | `trickplay.jpeg_quality` | U8 | yes | Playback |
 | `trickplay.max_concurrent` | Usize | no | Playback |
+| `hardware.enabled` | Bool | no | Hardware |
+| `hardware.accel` | String | no | Hardware |
+| `hardware.device` | U32 | no | Hardware |
 | `enrichment.metadata_language` | String | no | Playback |
 | `enrichment.probe_enabled` | Bool | no | Playback |
 
@@ -64,6 +69,12 @@ API: `GET /settings` lists every entry with `source`
 with `{value: any}` returns `SettingAppliedResponse {key, value, source,
 restart_required, applied}`; `DELETE /settings/{key}` resets to the default
 (idempotent). Unknown key or invalid value → 422.
+
+The settings cards lead with Hardware, then run in a logical UX order
+(Hardware → Server → Session → Sign-in → Playback → Streaming → Downloads →
+Enrichment → Logging → Events). A single "Restart required" badge appears in
+a card's footer, next to "All changes are saved", only after you save one of
+that card's restart-required options — fields themselves never show it.
 
 ## New backend features
 

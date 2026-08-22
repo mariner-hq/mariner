@@ -152,34 +152,94 @@ With `docker run` instead:
 docker run -d --gpus all --env NVIDIA_DRIVER_CAPABILITIES=video ...
 ```
 
-Then verify the GPU path works from inside the container before blaming
-Mariner:
+Then verify the GPU path actually works from inside the container before
+blaming Mariner. The right health check is a real encode — a compile-in
+`-encoders` grep passes even when the GPU/driver mismatch makes every
+encode fail:
 
 ```bash
+# Listing the encoder proves it's *compiled in*, not that it works:
 docker exec mariner ffmpeg -hide_banner -encoders | grep -i nvenc
-# → h264_nvenc, hevc_nvenc … (present in the shipped image)
+
+# A real init probe — this is the check that matters on a Blackwell GPU
+# with an older ffmpeg build. Use 320×180 + `-pix_fmt yuv420p`: smaller
+# frames (below NVENC's ~145×45 minimum) and 10-bit inputs fail a *healthy*
+# GPU, exactly the false negative Mariner's own probe avoids:
+docker exec mariner ffmpeg -f lavfi -i testsrc=duration=0.2:size=320x180:rate=30 \
+  -pix_fmt yuv420p -c:v h264_nvenc -frames:v 1 -f null -
 ```
 
 If the encoders don't appear at runtime, the GPU is not being passed
-through -- fix the container runtime, not Mariner. A missing Container
+through -- fix the container runtime, not Mariner. If the **encoders
+appear but the encode probe fails** (`CreateInputBuffer failed: invalid
+param`), the installed ffmpeg was built against older NVENC headers than
+your GPU/driver expects (common on Blackwell) — upgrade the container's
+ffmpeg and the host NVIDIA driver, not Mariner. A missing Container
 Toolkit does **not** break the image: `--gpus`/`deploy` fail loudly at
 container start, and Mariner keeps transcoding in software.
 
-Mariner probes for NVENC **once at startup** (`ffmpeg -encoders`) and
-prefers the hardware encoder for HLS sessions and transcodes when it is
-present, falling back to software per codec and per session — so a GPU
-that only supports `h264_nvenc` never breaks an HEVC path. An HLS session
-whose hardware encoder dies at startup (GPU passed through but the driver
-mismatch, encoder listed but unusable) is retried **once with software
-automatically** and the ffmpeg error is logged, so a misconfigured GPU
-degrades to CPU encoding instead of failing playback. No config is
-needed; the startup log reports the result (`hardware video encoding:
-false` means the CPU path is in use).
+Mariner resolves hardware acceleration from the `[hardware]` config
+section at startup and runs an **init probe** on the selected mechanism
+(one real `testsrc → null` encode, not just an `-encoders` grep) before
+trusting it. When the probe passes, `[hardware] accel` selects the
+encoder for HLS sessions and transcodes; when it fails, Mariner logs a
+clear warning (`hardware encoding unavailable: <reason>`) and fails
+**closed** to software — a broken encoder shows up at boot instead of a
+silent per-session CPU fallback. Each HLS session additionally keeps its
+grace-period fallback, so a hardware encoder that dies *at session start*
+retries once with software and keeps playing.
+
+> **Black video with sound on a transcoded file?** The root cause is a
+> **pixel-format mismatch**. Mariner now forces 8-bit 4:2:0 two ways: `format=yuv420p`
+> at the end of each HLS tier's filter chain (the strong guarantee — a 10-bit
+> source can't reach the encoder as `p010le`, which is what makes ffmpeg's
+> NVENC fail `CreateInputBuffer failed: invalid param (8)`, per WebmGenerator#121 /
+> gyroflow#1029) plus `-pix_fmt yuv420p` on the encoder. That fixes both the
+> black-video-with-sound fallback and the NVENC format rejection.
+> **GPU fans still idle?** First: that is **normal** for NVENC — it is a
+> dedicated encoder block that runs well below the GPU's fan curve, so a single
+> HLS encode leaves the fans off even while it works. Do **not** use the fans as
+> the "is it working" signal. Mariner no longer passes x264-only options
+> (`-keyint_min`, `-flags +cgop`) to `h264_nvenc`; NVENC keeps `-g 48` and
+> nothing it rejects. Confirm NVENC is *actually* encoding with
+> `docker exec mariner nvidia-smi dmon -s u -d 2` while playing — the `enc`
+> column going above 0% during playback is proof NVENC is doing the encode
+> (a healthy 1080p session shows ~15&#8211;30% `enc` with low `gpu`/`sm`). A single
+> idle-but-successful health check looks like:
+> `docker exec mariner ffmpeg -f lavfi -i testsrc=duration=0.2:size=320x180:rate=30
+> -pix_fmt yuv420p -c:v h264_nvenc -frames:v 1 -f null -` (exit 0 = healthy).
+> If the `enc` column stays 0% even during playback, that's when to suspect a
+> real failure — check the container's ffmpeg was built against nv-codec-headers
+> current enough for the host driver (Blackwell).
+> **Optimal NVENC quality/speed params (community-verified):** prefer NVENC's
+> own vocabulary over x264's: `-preset p1…p7` (p7 = best), `-rc:v vbr`, `-cq:v 23`
+> (or `-rc constqp -qp` on old SDKs), `-tune hq`, `-spatial_aq 1 -aq-strength 8`.
+> A `-b:v`-only control with x264-style GOP flags is NVENC's least-compatible
+> path — the main reason to keep the init probe simple and build quality via
+> `-preset`/`-rc` when tuning.
+
+Two knobs make this `[hardware]`-only for most users:
+
+```toml
+[hardware]
+enabled = true           # master switch — false forces software everywhere
+accel = "nvenc"          # none | nvenc | vaapi | qsv | videotoolbox | vulkan
+device = 0                # multi-GPU index
+probe = true             # init probe on startup
+```
+
+These are runtime-editable in the admin settings UI (applied on restart).
+The startup log reports the result (`hardware encoding unavailable:` means
+the CPU path is in use).
 
 ### Hardware-accelerated trickplay generation
 
-Trickplay sprite generation can offload video decode to a GPU or iGPU via
-`[trickplay] hwaccel` configuration. Available backends:
+Trickplay sprite generation can offload video decode to a GPU or iGPU.
+The decode mechanism follows the same unified `[hardware]` config: when
+`[trickplay] hwaccel` is left at its default (`none`), trickplay inherits
+`[hardware] accel`, and the `[hardware] enabled` master switch also gates
+it. Set `[trickplay] hwaccel` explicitly to override the global default
+for trickplay only. Available backends:
 
 | Backend | Notes |
 |---------|-------|

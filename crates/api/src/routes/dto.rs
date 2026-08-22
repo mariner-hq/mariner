@@ -1744,6 +1744,7 @@ impl SettingValueResponse {
                 mariner_core::config::SettingSection::Logging => "logging",
                 mariner_core::config::SettingSection::Downloads => "downloads",
                 mariner_core::config::SettingSection::Playback => "playback",
+                mariner_core::config::SettingSection::Hardware => "hardware",
                 mariner_core::config::SettingSection::Streaming => "streaming",
                 mariner_core::config::SettingSection::Enrichment => "enrichment",
                 mariner_core::config::SettingSection::Events => "events",

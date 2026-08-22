@@ -10,6 +10,7 @@ use mariner_core::event_subscribers::{
     ActivityFeedSubscriber, SseSubscriber, WebhookSubscriber, SSE_CHANNEL_CAPACITY,
 };
 use mariner_core::events::EventBus;
+use mariner_core::hardware::H264Encoder;
 use mariner_core::services::{
     ActivityFeedService, DownloadService, EnrichmentService, HlsService, OidcService, ServiceError,
     TrickplayService, TrickplayWorkerPool, WebhookService,
@@ -200,6 +201,48 @@ async fn main() {
         );
     }
 
+    // Resolve hardware acceleration from `[hardware]` config: the master
+    // `enabled` switch, the chosen mechanism (`accel`), the device index, and
+    // an init-level probe that actually encodes one frame — so a GPU/driver/
+    // ffmpeg-build mismatch that `-encoders` would miss surfaces here as a
+    // clear warning and fails CLOSED (software) instead of silently degrading
+    // every session. This runs before the trickplay build below so the same
+    // probe result can gate decode as well as encode.
+    let hw_encoder = mariner_core::hardware::h264_encoder(&config.hardware);
+    let hw_reason = match mariner_core::hardware::probe_h264_encoder(
+        &hw_encoder,
+        config.hardware.probe,
+    )
+    .await
+    {
+        Ok(()) => None,
+        Err(reason) => {
+            tracing::warn!(
+                mechanism = config.hardware.accel,
+                error = %reason,
+                "hardware encoding unavailable; falling back to software"
+            );
+            Some(reason)
+        }
+    };
+    // The transcode/download service still keys off whether NVENC works; drive
+    // that from the same probe result so one resolution controls both paths.
+    let nvenc_available = hw_reason.is_none() && hw_encoder.name == "h264_nvenc";
+    tracing::info!(
+        enabled = config.hardware.enabled,
+        mechanism = config.hardware.accel,
+        probe_error = ?hw_reason,
+        nvenc_available,
+        "hardware acceleration"
+    );
+    // Fail CLOSED: when the selected mechanism didn't probe, drop to software
+    // so HLS encode uses libx264 with no device flags at all.
+    let hls_encoder = if hw_reason.is_none() {
+        hw_encoder
+    } else {
+        H264Encoder::software()
+    };
+
     // Build trickplay service and background worker pool. The pool lives for
     // the lifetime of the server — workers pull from an unbounded channel and
     // exit when the pool is dropped.
@@ -209,19 +252,13 @@ async fn main() {
         &events,
         &write_actor_handle,
         config_store.clone(),
+        hw_reason.as_deref(),
     )
     .await
     {
         Some((svc, pool)) => (Some(svc), Some(pool)),
         None => (None, None),
     };
-
-    // Detect NVENC once at startup (~1s) and cache the result for the
-    // server's lifetime: the HLS and transcode services prefer the hardware
-    // encoder when available, falling back to software per session (and per
-    // codec — a GPU without an NVENC mapping never breaks a path).
-    let nvenc_available = mariner_core::services::transcode::detect_nvenc().await;
-    tracing::info!(nvenc_available, "hardware video encoding");
 
     let mut state = AppState::new(
         pool.clone(),
@@ -332,9 +369,10 @@ async fn main() {
         config_store.clone(),
     ));
 
-    // Wire the HLS service with the configured cache dir + TTL and NVENC
-    // when detected (the AppState default is ./data/hls, software-only).
-    state = state.with_hls(wire_hls_service(&config, nvenc_available));
+    // Wire the HLS service with the configured cache dir + TTL and the
+    // resolved `[hardware]` encoder (the AppState default is ./data/hls,
+    // software-only).
+    state = state.with_hls(wire_hls_service(&config, hls_encoder));
 
     // Wire the shared webhook + activity-feed services into app state so the
     // route handlers and the subscribers operate on the same instances.
@@ -773,6 +811,7 @@ async fn build_trickplay_service(
     events: &EventBus,
     write_actor: &WriteActorHandle,
     config_store: std::sync::Arc<mariner_core::config_store::ConfigStore>,
+    hw_probe_reason: Option<&str>,
 ) -> Option<(TrickplayService, TrickplayWorkerPool)> {
     use mariner_core::trickplay::{FfmpegTrickplayRunner, HwAccel};
 
@@ -781,10 +820,30 @@ async fn build_trickplay_service(
         return None;
     }
 
-    // Parse and validate hwaccel at startup. When validation fails (e.g.
-    // Docker without GPU passthrough), fall back to software decode instead
-    // of disabling trickplay entirely — the plan calls for graceful fallback.
-    let mut hwaccel = HwAccel::from_config(&config.trickplay.hwaccel);
+    // Parse and validate hwaccel at startup. The unified `[hardware]` section
+    // gates every acceleration path: the master `enabled` switch forces
+    // software decode here too, and when `[trickplay] hwaccel` is left at its
+    // default (`none`) it falls back to `[hardware] accel` so one selector
+    // drives both HLS encode and trickplay decode. Per-feature explicit
+    // settings still win. When validation fails (e.g. Docker without GPU
+    // passthrough), fall back to software decode instead of disabling
+    // trickplay entirely — the plan calls for graceful fallback.
+    let effective_hwaccel = if config.trickplay.hwaccel.trim().is_empty()
+        || config.trickplay.hwaccel.eq_ignore_ascii_case("none")
+    {
+        // Trickplay defaulted; inherit the global mechanism.
+        config.hardware.accel.clone()
+    } else {
+        config.trickplay.hwaccel.clone()
+    };
+    // A failed `[hardware]` probe gates decode too: the same GPU/driver/
+    // ffmpeg mismatch that broke the encoder would fail hardware decode per
+    // job (each retried with a warn), so fail CLOSED to software here as well.
+    let mut hwaccel = if config.hardware.enabled && hw_probe_reason.is_none() {
+        HwAccel::from_config(&effective_hwaccel)
+    } else {
+        HwAccel::None
+    };
     let hwaccel_device = config.trickplay.hwaccel_device;
 
     if hwaccel.is_active() {
@@ -902,10 +961,11 @@ fn wire_download_service(
         .with_config_store(config_store)
 }
 
-/// HLS service with the configured cache dir + TTL, upgraded to NVENC when
-/// the startup detection found it. Mirrors `wire_download_service` — the
-/// AppState default (`./data/hls`, software-only) is replaced in main.rs.
-fn wire_hls_service(config: &Config, nvenc_available: bool) -> HlsService {
+/// HLS service with the configured cache dir + TTL, upgraded to the
+/// `[hardware]` encoder profile when the startup detection Enabled it.
+/// Mirrors `wire_download_service` — the AppState default (`./data/hls`,
+/// software-only) is replaced in main.rs.
+fn wire_hls_service(config: &Config, encoder: H264Encoder) -> HlsService {
     if let Err(e) = std::fs::create_dir_all(&config.hls.cache_dir) {
         tracing::warn!(
             "cannot create HLS cache dir {}: {e}",
@@ -921,19 +981,15 @@ fn wire_hls_service(config: &Config, nvenc_available: bool) -> HlsService {
         ttl_s = config.hls.segment_ttl_seconds,
         max_concurrent_sessions = config.hls.max_concurrent_sessions,
         max_sessions_per_user = config.hls.max_sessions_per_user,
-        nvenc_available,
+        encoder = encoder.name,
         "HLS configured"
     );
 
-    let service = HlsService::new(
+    HlsService::new(
         cache_dir,
         config.hls.segment_ttl_seconds,
         config.hls.max_concurrent_sessions,
         config.hls.max_sessions_per_user,
-    );
-    if nvenc_available {
-        service.with_nvenc()
-    } else {
-        service
-    }
+    )
+    .with_encoder(encoder)
 }

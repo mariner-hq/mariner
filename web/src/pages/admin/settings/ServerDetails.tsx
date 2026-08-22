@@ -76,7 +76,13 @@ function ReadOnlyRow({ label, hint, value }: { label: string; hint?: string; val
         <span className="truncate">{label}</span>
         {hint !== undefined && (
           <Tooltip content={hint} side="top">
-            <Info className="h-3.5 w-3.5 shrink-0 text-on-surface-variant/60" aria-hidden="true" />
+            <button
+              type="button"
+              aria-label={strings.common.moreInfo}
+              className="shrink-0 text-on-surface-variant/60 transition-colors hover:text-on-surface"
+            >
+              <Info className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
           </Tooltip>
         )}
       </span>
