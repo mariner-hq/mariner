@@ -367,7 +367,21 @@ async fn main() {
         pool.clone(),
         &config,
         config_store.clone(),
+        write_actor_handle.clone(),
     ));
+
+    // Wire the subtitle service with the configured cache dir — the AppState
+    // default hardcodes `./data/subtitles` and would silently ignore
+    // `config.subtitles.cache_dir` (and thus MARINER_SUBTITLES__CACHE_DIR).
+    // Re-attach the write actor: with_write_actor_all ran on the AppState
+    // default, which this replacement discards.
+    {
+        use mariner_core::services::SubtitleService;
+        state = state.with_subtitles(
+            SubtitleService::with_cache_dir(pool.clone(), config.subtitles.cache_dir.clone())
+                .with_write_actor(write_actor_handle.clone()),
+        );
+    }
 
     // Wire the HLS service with the configured cache dir + TTL and the
     // resolved `[hardware]` encoder (the AppState default is ./data/hls,
@@ -940,6 +954,7 @@ fn wire_download_service(
     pool: sqlx::SqlitePool,
     config: &Config,
     config_store: std::sync::Arc<mariner_core::config_store::ConfigStore>,
+    write_actor: mariner_core::write_actor::WriteActorHandle,
 ) -> DownloadService {
     if let Err(e) = std::fs::create_dir_all(&config.downloads.cache_dir) {
         tracing::warn!(
@@ -957,8 +972,12 @@ fn wire_download_service(
         config.downloads.ttl_seconds,
     );
 
+    // Attach the write actor here — with_write_actor_all ran on the AppState
+    // default, which this replacement discards; a fresh DownloadService starts
+    // with write_actor: None and request_download would 500 without it.
     DownloadService::new(pool, cache_dir, config.downloads.ttl_seconds)
         .with_config_store(config_store)
+        .with_write_actor(write_actor)
 }
 
 /// HLS service with the configured cache dir + TTL, upgraded to the
@@ -966,30 +985,25 @@ fn wire_download_service(
 /// Mirrors `wire_download_service` — the AppState default (`./data/hls`,
 /// software-only) is replaced in main.rs.
 fn wire_hls_service(config: &Config, encoder: H264Encoder) -> HlsService {
-    if let Err(e) = std::fs::create_dir_all(&config.hls.cache_dir) {
-        tracing::warn!(
-            "cannot create HLS cache dir {}: {e}",
-            config.hls.cache_dir.display()
-        );
-    }
-
-    let cache_dir = std::fs::canonicalize(&config.hls.cache_dir)
-        .unwrap_or_else(|_| config.hls.cache_dir.clone());
-
-    tracing::info!(
-        cache_dir = %cache_dir.display(),
-        ttl_s = config.hls.segment_ttl_seconds,
-        max_concurrent_sessions = config.hls.max_concurrent_sessions,
-        max_sessions_per_user = config.hls.max_sessions_per_user,
-        encoder = encoder.name,
-        "HLS configured"
-    );
-
-    HlsService::new(
-        cache_dir,
+    // The constructor creates the cache dir (idempotent) and canonicalizes it
+    // for the session traversal guard — no need to duplicate that here.
+    let encoder_name = encoder.name;
+    let service = HlsService::new(
+        config.hls.cache_dir.clone(),
         config.hls.segment_ttl_seconds,
         config.hls.max_concurrent_sessions,
         config.hls.max_sessions_per_user,
     )
-    .with_encoder(encoder)
+    .with_encoder(encoder);
+
+    tracing::info!(
+        cache_dir = %service.cache_dir().display(),
+        ttl_s = config.hls.segment_ttl_seconds,
+        max_concurrent_sessions = config.hls.max_concurrent_sessions,
+        max_sessions_per_user = config.hls.max_sessions_per_user,
+        encoder = encoder_name,
+        "HLS configured"
+    );
+
+    service
 }
