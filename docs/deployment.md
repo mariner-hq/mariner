@@ -27,8 +27,9 @@ One image covers both software and hardware transcoding -- there is no
   served by the binary at `/` (login, home shell; feature pages pending
   design). Built by a `node:22-trixie-slim` stage in the Dockerfile.
 - **ffmpeg + ffprobe** -- statically linked binaries built from upstream
-  source (`docker/ffmpeg/Dockerfile`, published as the `mariner-ffmpeg`
-  artifact image by `.gitea/workflows/ffmpeg.yml`). Mariner resolves both
+  source in the separate
+  [`mariner-ffmpeg`](https://github.com/mariner-hq/mariner-ffmpeg) repo
+  (published to GHCR as `mariner-ffmpeg:<version>`). Mariner resolves both
   from `PATH` at runtime -- probing, software transcoding, subtitle
   extraction/conversion, and HLS segmentation all depend on them. The build
   includes `libx264`, the `h264_nvenc`/`hevc_nvenc` encoders, and
@@ -45,8 +46,8 @@ upstream tools (Jellyfin, Navidrome, Immich) are handled:
 
 | Who | What | Where |
 |---|---|---|
-| Producer (this repo) | `.gitea/workflows/publish.yml` — builds `mariner-app`, pushes `:<sha>` + `:latest` on `main`, `:vX.Y.Z` on semver tags | `code.nouralhadi.com/<user>/mariner-app` |
-| Producer (this repo) | `.gitea/workflows/ffmpeg.yml` — builds the static ffmpeg artifact image (manual, per ffmpeg version) | `code.nouralhadi.com/<user>/mariner-ffmpeg` |
+| Producer (this repo) | `.github/workflows/publish.yml` — builds `mariner-app`, pushes `:<sha>` + `:latest` on `main`, `:vX.Y.Z` on semver tags | `ghcr.io/mariner-hq/mariner-app` |
+| Producer (separate repo) | [`mariner-ffmpeg`](https://github.com/mariner-hq/mariner-ffmpeg) — builds the static ffmpeg artifact image (manual, per ffmpeg version) | `ghcr.io/mariner-hq/mariner-ffmpeg` |
 | Consumer (separate repo) | a `docker-compose.yml` pinning an image tag (e.g. `mariner-app:v0.4.0`), plus the `MARINER_*` env block and the Dokploy webhook | your own repo, like the compose files in `~/Desktop/projects` |
 
 Upgrading Mariner = bumping the pinned tag in the consumer repo, exactly
@@ -277,23 +278,22 @@ retried in software.
 
 ### Image size
 
-The runtime deliberately keeps every image layer under 100MB: the Gitea
-registry sits behind a Cloudflare proxy whose upload cap is 100MB per
-request (layer), so larger blobs are rejected with `413 Payload Too Large`
--- the failure that motivated the static ffmpeg swap. Measured on the
-current image (trixie-slim, amd64, ffmpeg 9.0.1):
+The runtime deliberately keeps every image layer small: GHCR accepts large
+blobs, but the static-ffmpeg swap was originally motivated by the 100MB
+per-layer upload cap of the Cloudflare proxy in front of the old Gitea
+registry (`413 Payload Too Large`), and staying lean keeps pull times
+short. Measured on the current image (trixie-slim, amd64, ffmpeg 9.0.1):
 
-- **ffmpeg + ffprobe** (static, source-built via `docker/ffmpeg/`) --
+- **ffmpeg + ffprobe** (static, source-built in the `mariner-ffmpeg` repo) --
   **~42MB compressed total** in two layers (21MB + 21MB), each a separate
-  COPY so every layer stays well under the cap. Debian's apt ffmpeg was
-  ~453MB in a single layer -- the 413 trigger.
+  COPY. Debian's apt ffmpeg was ~453MB in a single layer.
 - **Whole image: roughly ~140MB compressed** vs ~570MB with apt ffmpeg
   (and ~797MB on the old bookworm base).
 
-The static ffmpeg is built once by `.gitea/workflows/ffmpeg.yml` and pulled
-into the image via a `COPY --from` pass-through stage; the app publish never
-recompiles it. The artifact image must exist before the first publish (run
-the ffmpeg workflow once manually).
+The static ffmpeg is built once by the `mariner-ffmpeg` repo's publish
+workflow and pulled into the image via a `COPY --from` pass-through stage;
+the app publish never recompiles it. The artifact image must exist before
+the first publish (run the ffmpeg repo's workflow once manually).
 
 ---
 
@@ -410,10 +410,10 @@ deliberate:
    upkeep, feature drift). Both are costs the project chose not to take
    on.
 2. **It already exists elsewhere.** The Docker image bundles a static
-   ffmpeg built from upstream source (`docker/ffmpeg/Dockerfile`, published
-   by `.gitea/workflows/ffmpeg.yml`) -- that is the "batteries included"
-   path. The single binary is explicitly the "you manage your own system
-   dependencies" path.
+   ffmpeg built from upstream source (in the separate
+   [`mariner-ffmpeg`](https://github.com/mariner-hq/mariner-ffmpeg) repo,
+   published to GHCR) -- that is the "batteries included" path. The single
+   binary is explicitly the "you manage your own system dependencies" path.
 
 If you want the ffmpeg install handled for you, use the Docker image.
 
