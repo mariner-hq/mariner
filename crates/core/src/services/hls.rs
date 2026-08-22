@@ -249,17 +249,25 @@ impl HlsService {
         let max_per_user = max_sessions_per_user.clamp(1, 64);
         // Canonical base so the serving route's traversal guard can compare
         // canonical paths without re-realpath'ing the session dir per request.
-        // The binary creates the dir before constructing the service, so this
-        // succeeds in production; a failure here would leave a relative base
-        // that breaks the guard's starts_with check — warn loudly instead of
-        // failing silently.
+        // Create the dir first (idempotent) so every caller — including the
+        // AppState default, which passes a hardcoded `./data/hls` — gets a
+        // working canonical base instead of a warning + a relative base that
+        // breaks the guard's starts_with check. Warn only if creation itself
+        // fails (e.g. unwritable mount), which is a genuine problem.
+        if let Err(e) = std::fs::create_dir_all(&cache_dir) {
+            tracing::warn!(
+                "cannot create HLS cache dir {}: {e} — HLS requests will be \
+                 rejected until the directory exists",
+                cache_dir.display()
+            );
+        }
         let cache_dir = match std::fs::canonicalize(&cache_dir) {
             Ok(canon) => canon,
             Err(e) => {
                 tracing::warn!(
                     "cannot canonicalize HLS cache dir {}: {e} — the session \
                      traversal guard needs a canonical base; HLS requests will \
-                     be rejected until the directory exists",
+                     be rejected",
                     cache_dir.display()
                 );
                 cache_dir
@@ -933,6 +941,22 @@ mod tests {
         assert_eq!(service.segment_ttl(), Duration::from_secs(3600));
         assert_eq!(service.max_concurrent(), 1);
         assert_eq!(service.max_per_user(), 1);
+    }
+
+    #[test]
+    fn constructor_creates_a_missing_cache_dir() {
+        // Regression: the AppState default passes a hardcoded `./data/hls`
+        // that does not exist on a fresh container. The constructor must
+        // create it before canonicalizing — otherwise the session traversal
+        // guard gets a relative base and HLS requests are rejected.
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let cache = tmp.path().join("hls"); // deliberately NOT created
+        assert!(!cache.exists(), "precondition: dir missing");
+
+        let service = HlsService::new(cache.clone(), 3600, 1, 1);
+
+        assert!(cache.is_dir(), "constructor must create the cache dir");
+        assert_eq!(service.cache_dir(), cache.canonicalize().unwrap().as_path());
     }
 
     #[test]
