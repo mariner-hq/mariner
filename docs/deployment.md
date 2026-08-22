@@ -37,6 +37,23 @@ One image covers both software and hardware transcoding -- there is no
 - **A non-root user** (`mariner`, uid 1000).
 - **A `HEALTHCHECK`** -- `curl -fsS http://127.0.0.1:7797/api/v1/health`.
 
+### Distribution (producer / consumer split)
+
+This repo is a **pure artifact producer** — its CI only builds and publishes
+images. Deployment is a **separate consumer repo's** job, mirroring how
+upstream tools (Jellyfin, Navidrome, Immich) are handled:
+
+| Who | What | Where |
+|---|---|---|
+| Producer (this repo) | `.gitea/workflows/publish.yml` — builds `mariner-app`, pushes `:<sha>` + `:latest` on `main`, `:vX.Y.Z` on semver tags | `code.nouralhadi.com/<user>/mariner-app` |
+| Producer (this repo) | `.gitea/workflows/ffmpeg.yml` — builds the static ffmpeg artifact image (manual, per ffmpeg version) | `code.nouralhadi.com/<user>/mariner-ffmpeg` |
+| Consumer (separate repo) | a `docker-compose.yml` pinning an image tag (e.g. `mariner-app:v0.4.0`), plus the `MARINER_*` env block and the Dokploy webhook | your own repo, like the compose files in `~/Desktop/projects` |
+
+Upgrading Mariner = bumping the pinned tag in the consumer repo, exactly
+like upgrading Jellyfin — deployments stay deliberate, and no deploy
+secrets live in the source repo. The `dokploy.env.example` at the repo root
+documents the full `MARINER_*` env surface to paste into Dokploy.
+
 ### Quick start
 
 ```bash
@@ -274,8 +291,8 @@ current image (trixie-slim, amd64, ffmpeg 9.0.1):
   (and ~797MB on the old bookworm base).
 
 The static ffmpeg is built once by `.gitea/workflows/ffmpeg.yml` and pulled
-into the image via a `COPY --from` pass-through stage; the app deploy never
-recompiles it. The artifact image must exist before the first deploy (run
+into the image via a `COPY --from` pass-through stage; the app publish never
+recompiles it. The artifact image must exist before the first publish (run
 the ffmpeg workflow once manually).
 
 ---
