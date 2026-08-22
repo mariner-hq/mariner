@@ -366,7 +366,7 @@ impl TrickplayRunner for FfmpegTrickplayRunner {
 /// ffmpeg -hide_banner -loglevel error \
 ///   -i "$INPUT" \
 ///   -vf "fps=1/$INTERVAL,scale=${W}:${H},tile=${COLS}x${ROWS}" \
-///   -q:v $QUALITY -an -vsync vfr \
+///   -q:v $QUALITY -an -fps_mode vfr \
 ///   "$OUTPUT"
 /// ```
 async fn generate_sprite_with_ffmpeg(
@@ -405,7 +405,7 @@ async fn generate_sprite_with_ffmpeg(
         .arg("-q:v")
         .arg(runner.effective_jpeg_quality().to_string())
         .arg("-an")
-        .arg("-vsync")
+        .arg("-fps_mode")
         .arg("vfr");
 
     if runner.effective_ffmpeg_threads() > 0 {
