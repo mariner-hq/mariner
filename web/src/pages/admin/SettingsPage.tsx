@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Activity, Download, Gauge, KeyRound, Play, Radio, Server, Sparkles, Terminal, Timer, Zap } from "lucide-react";
+import { Activity, Cpu, Download, Gauge, KeyRound, Play, Radio, Server, Sparkles, Terminal, Timer, Zap } from "lucide-react";
 import { AdminPageLayout } from "@/components/admin/AdminPageLayout";
 import { Button } from "@/components/ui/Button";
 import { ComingSoonPanel } from "@/components/admin/ComingSoonPanel";
@@ -12,6 +12,7 @@ import { strings } from "@/lib/strings";
 import { EndSessionsButton } from "@/pages/admin/settings/EndSessionsButton";
 import { OidcPanel } from "@/pages/admin/settings/OidcPanel";
 import { ServerDetails } from "@/pages/admin/settings/ServerDetails";
+import { SettingsModeToggle } from "@/pages/admin/settings/SettingsModeToggle";
 import { settingLabel } from "@/pages/admin/settings/settings-labels";
 import { SettingsCard } from "@/pages/admin/settings/SettingsCard";
 import type { components } from "@/types/api";
@@ -43,6 +44,7 @@ const PLAYBACK_CARD_KEYS = [
   "trickplay.filter_threads",
 ];
 const STREAMING_CARD_KEYS = ["hls.segment_ttl_seconds", "hls.max_concurrent_sessions"];
+const HARDWARE_CARD_KEYS = ["hardware.enabled", "hardware.accel", "hardware.device"];
 const ENRICHMENT_CARD_KEYS = [
   "enrichment.metadata_language",
   "enrichment.probe_enabled",
@@ -66,14 +68,15 @@ function pickSettings(editable: SettingValueResponse[], keys: readonly string[])
 
 /** The `keys` for every card, in display order — powers the search filter. */
 const CARD_DEFINITIONS = [
+  { titleKey: "hardware", icon: Cpu, keys: HARDWARE_CARD_KEYS },
   { titleKey: "serverCard", icon: Server, keys: SERVER_CARD_KEYS },
-  { titleKey: "signInCard", icon: KeyRound, keys: SIGNIN_CARD_KEYS },
   { titleKey: "session", icon: Timer, keys: SESSION_CARD_KEYS },
-  { titleKey: "logging", icon: Terminal, keys: LOGGING_CARD_KEYS },
-  { titleKey: "downloads", icon: Download, keys: DOWNLOADS_CARD_KEYS },
+  { titleKey: "signInCard", icon: KeyRound, keys: SIGNIN_CARD_KEYS },
   { titleKey: "playback", icon: Play, keys: PLAYBACK_CARD_KEYS },
   { titleKey: "streamingCard", icon: Radio, keys: STREAMING_CARD_KEYS },
   { titleKey: "enrichmentCard", icon: Sparkles, keys: ENRICHMENT_CARD_KEYS },
+  { titleKey: "downloads", icon: Download, keys: DOWNLOADS_CARD_KEYS },
+  { titleKey: "logging", icon: Terminal, keys: LOGGING_CARD_KEYS },
   { titleKey: "events", icon: Activity, keys: EVENTS_CARD_KEYS },
 ] as const;
 
@@ -86,6 +89,7 @@ const CARD_TITLES: Record<CardTitleKey, string> = {
   logging: strings.settings.settings.logging,
   downloads: strings.settings.downloads,
   playback: strings.settings.playback,
+  hardware: strings.settings.hardware,
   streamingCard: strings.settings.settings.streamingCard,
   enrichmentCard: strings.settings.settings.enrichmentCard,
   events: strings.settings.settings.events,
@@ -119,7 +123,7 @@ export function SettingsPage() {
   );
 
   return (
-    <AdminPageLayout title={strings.settings.title} body={strings.settings.body}>
+    <AdminPageLayout title={strings.settings.title} body={strings.settings.body} actions={<SettingsModeToggle simple={false} />}>
       {isPending ? (
         <PageSkeleton shape="settings" />
       ) : isError ? (

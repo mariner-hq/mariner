@@ -134,7 +134,13 @@ export function ScanStep({
             {strings.setup.continue}
           </Button>
           <Tooltip content={strings.scan.backgroundTooltip} side="top">
-            <HelpCircle className="h-4 w-4 shrink-0 cursor-help text-on-surface-variant" />
+            <button
+              type="button"
+              aria-label={strings.common.moreInfo}
+              className="shrink-0 cursor-help text-on-surface-variant transition-colors hover:text-on-surface"
+            >
+              <HelpCircle className="h-4 w-4" aria-hidden="true" />
+            </button>
           </Tooltip>
         </div>
       ) : (

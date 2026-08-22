@@ -257,7 +257,8 @@ fn encoder_preset_args(video_encoder: &str) -> &'static [&'static str] {
 /// * `input` — path to the source media file.
 /// * `output_dir` — session directory; tier subdirs are created inside it.
 /// * `tiers` — active rendition tiers (already filtered/capped).
-/// * `video_encoder` — ffmpeg video encoder name (e.g. `"libx264"`, `"h264_nvenc"`).
+/// * `video_enc` — the resolved video encoder for the ladder (name + device
+///   flags), e.g. `h264_nvenc` with `-gpu 0` or software `libx264` with none.
 /// * `audio_encoder` — ffmpeg audio encoder name (e.g. `"aac"`).
 /// * `start_seconds` — where in the source the transcode begins; a lazy
 ///   transcode only emits segments from this point on. `0` = from the start.
@@ -268,7 +269,7 @@ pub async fn start_hls_transcode(
     input: &Path,
     output_dir: &Path,
     tiers: &[&RenditionTier],
-    video_encoder: &str,
+    video_enc: &crate::hardware::H264Encoder,
     audio_encoder: &str,
     start_seconds: f64,
 ) -> Result<HlsTranscodeHandle, HlsError> {
@@ -300,8 +301,16 @@ pub async fn start_hls_transcode(
             .join("")
     ));
     for (i, tier) in tiers.iter().enumerate() {
+        // Force an explicit 8-bit 4:2:0 `format` at the END of each tier's
+        // filter chain. This is stronger than `-pix_fmt` on the encoder: a
+        // high-bit-depth source (10-bit HEVC/H.264, HDR) survives `scale`
+        // unchanged, and ffmpeg's NVENC wrapper can auto-select a 10-bit
+        // format (p010le) that fails `CreateInputBuffer: invalid param (8)`
+        // (see WebmGenerator#121 / gyroflow#1029). Forcing format=yuv420p in
+        // the graph makes the encoder's input unambiguously NV12, which also
+        // keeps libx264 and every HLS player non-black.
         filter_parts.push(format!(
-            "[v{i}]scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2[v{i}out]",
+            "[v{i}]scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,format=yuv420p[v{i}out]",
             w = tier.width,
             h = tier.height,
         ));
@@ -312,7 +321,7 @@ pub async fn start_hls_transcode(
         input,
         output_dir,
         tiers,
-        video_encoder,
+        video_enc,
         audio_encoder,
         start_seconds,
         &filter_complex,
@@ -391,7 +400,7 @@ fn build_hls_command(
     input: &Path,
     output_dir: &Path,
     tiers: &[&RenditionTier],
-    video_encoder: &str,
+    video_enc: &crate::hardware::H264Encoder,
     audio_encoder: &str,
     start_seconds: f64,
     filter_complex: &str,
@@ -422,14 +431,44 @@ fn build_hls_command(
     // fail on sources above 480p, on every ffmpeg version tested.
     for (i, tier) in tiers.iter().enumerate() {
         cmd.arg("-map").arg(format!("[v{i}out]"));
-        cmd.arg(format!("-c:v:{i}")).arg(video_encoder);
+        cmd.arg(format!("-c:v:{i}")).arg(video_enc.name);
+        // Force 8-bit 4:2:0. Both h264_nvenc (NVENC requires NV12/limited
+        // input unless it can negotiate otherwise) and libx264 fall apart on
+        // high-bit-depth / unusual source formats: h264_nvenc's
+        // `CreateInputBuffer` fails with `invalid param` and the libx264
+        // fallback can yield a black video track. This also matches what
+        // every HLS player (hls.js / MSE) expects, so forcing it keeps the
+        // ladder decodable and non-black on any source.
+        // `-pix_fmt:v:{i}` — the `v:` prefix targets the i-th *video* output.
+        // A bare numeric specifier (`-pix_fmt:1`) resolves to the output
+        // stream index, which is an audio stream here (maps interleave
+        // `[v0]`, `a:0`, `[v1]`, `a:1`), so ffmpeg silently drops it on every
+        // tier past the first.
+        cmd.arg(format!("-pix_fmt:v:{i}")).arg("yuv420p");
+        // Per-mechanism device flags (e.g. `-gpu 0`, `-vaapi_device …`). These
+        // are mechanism-global options — passed bare, ffmpeg applies them to
+        // every encoder instance of that mechanism.
+        for flag in &video_enc.flags {
+            cmd.arg(flag);
+        }
         cmd.arg(format!("-b:v:{i}"))
             .arg(format!("{}k", tier.video_bitrate_kbps));
-        // Keyframe interval: 2× segment duration for clean seeking.
-        cmd.arg(format!("-g:{i}")).arg("48");
-        cmd.arg(format!("-keyint_min:{i}")).arg("48");
-        // Force closed GOPs so segments are independently decodable.
-        cmd.arg(format!("-flags:{i}")).arg("+cgop");
+        // GOP control. `-g` (gop_size) is a generic option both libx264 and
+        // h264_nvenc accept. `-keyint_min` and `-flags:+cgop` are libx264/
+        // x264-targeted and NOT part of the h264_nvenc option set — passing
+        // them to NVENC makes its ValidateSettings reject the encoder config
+        // (`CreateInputBuffer failed: invalid param (8)`), which is why the
+        // init probe (no such flags) passes while the real session fails and
+        // falls back to software. NVENC preserves clean seeking via `-g`.
+        // Same `v:`-prefix reasoning as `-pix_fmt` above — `-g:1` would land
+        // on the tier-0 audio stream and be dropped ("has not been used for
+        // any stream"), leaving the lower tiers on default GOPs.
+        cmd.arg(format!("-g:v:{i}")).arg("48");
+        if video_enc.name == "libx264" {
+            cmd.arg(format!("-keyint_min:v:{i}")).arg("48");
+            // Force closed GOPs so segments are independently decodable.
+            cmd.arg(format!("-flags:v:{i}")).arg("+cgop");
+        }
         cmd.arg("-map").arg("0:a:0");
         cmd.arg(format!("-c:a:{i}")).arg(audio_encoder);
         cmd.arg(format!("-b:a:{i}")).arg("128k");
@@ -439,7 +478,7 @@ fn build_hls_command(
     // (the master playlist appears only after it, and playback start waits
     // on it); the `v` stream specifier applies it to every video output.
     // Hardware encoders use their own preset vocabulary — left at defaults.
-    cmd.args(encoder_preset_args(video_encoder));
+    cmd.args(encoder_preset_args(video_enc.name));
 
     // HLS muxer settings.
     cmd.arg("-f").arg("hls");
@@ -816,9 +855,16 @@ mod tests {
             "a 720p source should produce at least two active tiers"
         );
 
-        let mut handle = start_hls_transcode(&input, &output_dir, &tiers, "libx264", "aac", 0.0)
-            .await
-            .expect("HLS transcode should start");
+        let mut handle = start_hls_transcode(
+            &input,
+            &output_dir,
+            &tiers,
+            &crate::hardware::H264Encoder::software(),
+            "aac",
+            0.0,
+        )
+        .await
+        .expect("HLS transcode should start");
 
         // Wait for ffmpeg to finish.
         let status = handle.wait().await.expect("ffmpeg should finish");
@@ -885,7 +931,7 @@ mod tests {
             Path::new("/media/in.mkv"),
             Path::new("/cache/sess"),
             &[&RENDITION_LADDER[0]],
-            "libx264",
+            &crate::hardware::H264Encoder::software(),
             "aac",
             0.0,
             "[0:v]split=1[v0];[v0]scale=1920:1080[v0out]",
@@ -905,7 +951,7 @@ mod tests {
             Path::new("-media/movies/in.mkv"),
             Path::new("/cache/sess"),
             &[&RENDITION_LADDER[0]],
-            "libx264",
+            &crate::hardware::H264Encoder::software(),
             "aac",
             0.0,
             "[0:v]split=1[v0];[v0]scale=1920:1080[v0out]",
@@ -924,7 +970,7 @@ mod tests {
             Path::new("/media/in.mkv"),
             Path::new("/cache/sess"),
             &[&RENDITION_LADDER[0]],
-            "libx264",
+            &crate::hardware::H264Encoder::software(),
             "aac",
             4440.0,
             "[0:v]split=1[v0];[0:v]scale=1920:1080[v0out]",
@@ -939,6 +985,98 @@ mod tests {
         assert_eq!(args[ss_index + 1], "4440.000");
         let i_index = args.iter().position(|a| a == "-i").expect("-i present");
         assert!(ss_index < i_index, "-ss must precede -i");
+    }
+
+    #[test]
+    fn build_hls_command_forces_yuv420p_pixel_format() {
+        // Force 8-bit 4:2:0 on every video output — h264_nvenc requires it
+        // (its `CreateInputBuffer` fails `invalid param` on high-bit-depth /
+        // unusual source formats) and it keeps the libx264 fallback and every
+        // HLS player non-black.
+        let args: Vec<String> = build_hls_command(
+            Path::new("/media/in.mkv"),
+            Path::new("/cache/sess"),
+            &[&RENDITION_LADDER[0], &RENDITION_LADDER[1]],
+            &crate::hardware::H264Encoder::software(),
+            "aac",
+            0.0,
+            "[0:v]split=2[v0][v1];[v0]scale=1920:1080[v0out];[v1]scale=1280:720[v1out]",
+        )
+        .get_args()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+
+        assert_eq!(
+            args[args
+                .iter()
+                .position(|a| a == "-pix_fmt:v:0")
+                .expect("-pix_fmt:v:0 present")
+                + 1],
+            "yuv420p"
+        );
+        assert_eq!(
+            args[args
+                .iter()
+                .position(|a| a == "-pix_fmt:v:1")
+                .expect("-pix_fmt:v:1 present")
+                + 1],
+            "yuv420p"
+        );
+        // Software libx264 keeps its x264-targeted GOP flags. The `v:` prefix
+        // is load-bearing: a bare numeric specifier would resolve to an audio
+        // stream (maps interleave video/audio) and ffmpeg would drop it.
+        assert!(args.iter().any(|a| a == "-flags:v:0"), "libx264 gets +cgop");
+        assert!(
+            args.iter().any(|a| a == "-keyint_min:v:1"),
+            "libx264 gets -keyint_min"
+        );
+    }
+
+    #[test]
+    fn build_hls_command_omits_x264_only_flags_for_hardware_encoder() {
+        // `-keyint_min` and `-flags:+cgop` are x264-only and not part of the
+        // h264_nvenc option set — passing them makes NVENC's ValidateSettings
+        // reject the config (`CreateInputBuffer failed: invalid param (8)`),
+        // so the machinery that caused the init probe to pass while the real
+        // session fell back to software must never reach the NVENC path.
+        let enc = crate::hardware::H264Encoder {
+            name: "h264_nvenc",
+            flags: vec!["-gpu".to_string(), "0".to_string()],
+        };
+        let args: Vec<String> = build_hls_command(
+            Path::new("/media/in.mkv"),
+            Path::new("/cache/sess"),
+            &[&RENDITION_LADDER[0], &RENDITION_LADDER[1]],
+            &enc,
+            "aac",
+            0.0,
+            "[0:v]split=2[v0][v1];[v0]scale=1920:1080[v0out];[v1]scale=1280:720[v1out]",
+        )
+        .get_args()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+
+        assert!(
+            !args
+                .iter()
+                .any(|a| a.ends_with("-flags:v:0") || a.ends_with("-flags:v:1")),
+            "NVENC must not receive -flags:+cgop"
+        );
+        assert!(
+            !args
+                .iter()
+                .any(|a| a.ends_with("-keyint_min:v:0") || a.ends_with("-keyint_min:v:1")),
+            "NVENC must not receive -keyint_min"
+        );
+        assert_eq!(
+            args[args
+                .iter()
+                .position(|a| a == "-g:v:0")
+                .expect("-g:v:0 present")
+                + 1],
+            "48",
+            "NVENC still gets the GOP for clean HLS seeking"
+        );
     }
 
     /// Generate a short h264+aac test input. Returns `None` when ffmpeg is
@@ -999,10 +1137,15 @@ mod tests {
         // An encoder that exists nowhere deterministically fails at startup
         // on every machine — the same shape as a container whose NVENC is
         // listed but unusable.
-        let mut handle =
-            start_hls_transcode(&input, &output_dir, &tiers, "no-such-encoder", "aac", 0.0)
-                .await
-                .expect("HLS transcode should start");
+        // A nonexistent encoder name fails fast at spawn, exercising the
+        // early-exit fallback path.
+        let broken = crate::hardware::H264Encoder {
+            name: "no-such-encoder",
+            flags: Vec::new(),
+        };
+        let mut handle = start_hls_transcode(&input, &output_dir, &tiers, &broken, "aac", 0.0)
+            .await
+            .expect("HLS transcode should start");
 
         assert!(
             exited_early(&mut handle, Duration::from_secs(10))

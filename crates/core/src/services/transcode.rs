@@ -307,35 +307,6 @@ fn build_extra_flags<'a>(base_flags: &[&'a str], video_enc: &str, audio_enc: &st
 }
 
 // ---------------------------------------------------------------------------
-// NVENC detection
-// ---------------------------------------------------------------------------
-
-/// Check whether NVENC is available by probing ffmpeg's encoder list.
-/// Called once at startup (~1s). Acceptable for home-server use.
-pub async fn detect_nvenc() -> bool {
-    detect_nvenc_with_ffmpeg("ffmpeg").await
-}
-
-/// Same as [`detect_nvenc`] but with an explicit ffmpeg path (for testing
-/// — pass a nonexistent path to assert NVENC-unavailable behavior).
-pub async fn detect_nvenc_with_ffmpeg(ffmpeg_path: &str) -> bool {
-    let output = tokio::process::Command::new(ffmpeg_path)
-        .args(["-hide_banner", "-encoders"])
-        .output()
-        .await;
-    match output {
-        Ok(out) => {
-            let stdout = String::from_utf8_lossy(&out.stdout);
-            stdout.contains("h264_nvenc")
-            // FUTURE: per-codec detection (h264/hevc/av1) to avoid
-            // repeated runtime fallback on GPUs that support h264
-            // but not hevc NVENC (GTX 600-series — nearly extinct).
-        }
-        Err(_) => false,
-    }
-}
-
-// ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
 
@@ -683,15 +654,6 @@ mod tests {
     #[test]
     fn nvenc_encoder_unsupported() {
         assert_eq!(nvenc_video_encoder_for("libvpx-vp9"), None);
-    }
-
-    // ------------------------------------------------------------------
-    // NVENC detection
-    // ------------------------------------------------------------------
-
-    #[tokio::test]
-    async fn detect_nvenc_returns_false_when_ffmpeg_absent() {
-        assert!(!detect_nvenc_with_ffmpeg("/nonexistent/ffmpeg").await);
     }
 
     // ------------------------------------------------------------------

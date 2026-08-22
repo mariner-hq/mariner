@@ -12,6 +12,7 @@ import { AdminBackupPage } from "@/pages/admin/AdminBackupPage";
 import { AdminDuplicatesPage } from "@/pages/admin/AdminDuplicatesPage";
 import { AdminImportPage } from "@/pages/admin/AdminImportPage";
 import { SettingsPage } from "@/pages/admin/SettingsPage";
+import { SettingsSimplePage } from "@/pages/admin/SettingsSimplePage";
 import { AdminWebhooksPage } from "@/pages/admin/AdminWebhooksPage";
 import { AdminDevicesPage } from "@/pages/admin/AdminDevicesPage";
 import { AdminHealthPage } from "@/pages/admin/AdminHealthPage";
@@ -102,6 +103,12 @@ export const settingsRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: "/admin/settings",
   component: SettingsPage,
+});
+
+export const settingsSimpleRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: "/admin/settings/simple",
+  component: SettingsSimplePage,
 });
 
 export const adminWebhooksRoute = createRoute({

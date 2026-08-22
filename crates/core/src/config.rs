@@ -502,6 +502,64 @@ const fn default_hls_max_sessions_per_user() -> usize {
     1
 }
 
+/// Unified hardware-acceleration configuration (the `[hardware]` section).
+///
+/// One selector drives both hardware encoding (HLS/transcode) and hardware
+/// decoding (trickplay) so a single admin toggle controls every accelerated
+/// operation. Each feature may still override its own mechanism (e.g.
+/// `[trickplay] hwaccel`) — `[hardware]` is the global default.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct HardwareConfig {
+    /// Master switch. When false every accelerated operation falls back to
+    /// software. This is the single "hardware encoding" toggle the admin UI
+    /// exposes.
+    ///
+    /// Default: `true` (auto-detect — the historical behaviour).
+    #[serde(default = "default_hardware_enabled")]
+    pub enabled: bool,
+
+    /// The acceleration mechanism to prefer. One of:
+    /// `none`, `nvenc` (or `nvidia`/`cuda`), `vaapi`, `videotoolbox`, `qsv`,
+    /// `vulkan`. `none` forces software. Any mechanism that fails its startup
+    /// probe degrades gracefully to software for that operation.
+    ///
+    /// Default: `none` (software) — matching today's no-GPU default while the
+    /// master `enabled` switch decides whether to attempt hardware at all.
+    #[serde(default = "default_hardware_accel", alias = "hwaccel")]
+    pub accel: String,
+
+    /// Device index for multi-GPU / multi-card setups (default: 0). Only used
+    /// when `accel` is not `none`. Maps to ffmpeg `-gpu` for NVENC and to
+    /// `/dev/dri/renderD{N}` for VAAPI.
+    #[serde(default)]
+    pub device: u32,
+
+    /// When true Mariner probes the selected mechanism once at startup and
+    /// only enables it if the probe passes (init-level, not just "compiled
+    /// in"). Default: `true`.
+    #[serde(default = "default_true")]
+    pub probe: bool,
+}
+
+fn default_hardware_enabled() -> bool {
+    true
+}
+
+fn default_hardware_accel() -> String {
+    "none".into()
+}
+
+impl Default for HardwareConfig {
+    fn default() -> Self {
+        Self {
+            enabled: default_hardware_enabled(),
+            accel: default_hardware_accel(),
+            device: 0,
+            probe: default_true(),
+        }
+    }
+}
+
 /// Trickplay scrubbing thumbnails configuration.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct TrickplayConfig {
@@ -844,6 +902,11 @@ pub struct Config {
     #[serde(default)]
     pub trickplay: TrickplayConfig,
 
+    /// Unified hardware acceleration (HLS encode + trickplay decode)
+    /// configuration.
+    #[serde(default)]
+    pub hardware: HardwareConfig,
+
     /// Authentication configuration: session policy.
     #[serde(default)]
     pub auth: AuthConfig,
@@ -892,6 +955,7 @@ pub enum SettingSection {
     Logging,
     Downloads,
     Playback,
+    Hardware,
     Streaming,
     Enrichment,
     Events,
@@ -1074,6 +1138,27 @@ pub static EDITABLE_SETTINGS: &[SettingDef] = &[
         section: SettingSection::Playback,
     },
     SettingDef {
+        key: "hardware.enabled",
+        kind: SettingKind::Bool,
+        env_var: Some("MARINER_HARDWARE__ENABLED"),
+        hot: false, // HLS/trickplay services resolved at startup
+        section: SettingSection::Hardware,
+    },
+    SettingDef {
+        key: "hardware.accel",
+        kind: SettingKind::String,
+        env_var: Some("MARINER_HARDWARE__ACCEL"),
+        hot: false, // accel mechanism resolved/probed at startup
+        section: SettingSection::Hardware,
+    },
+    SettingDef {
+        key: "hardware.device",
+        kind: SettingKind::U32,
+        env_var: Some("MARINER_HARDWARE__DEVICE"),
+        hot: false, // threaded into the ffmpeg encoders configured at startup
+        section: SettingSection::Hardware,
+    },
+    SettingDef {
         key: "hls.segment_ttl_seconds",
         kind: SettingKind::U64,
         env_var: Some("MARINER_HLS__SEGMENT_TTL_SECONDS"),
@@ -1115,6 +1200,11 @@ pub fn validate_setting(def: &SettingDef, value: &serde_json::Value) -> Result<(
             if s.trim().is_empty() {
                 return Err(err("must not be empty"));
             }
+            if def.key == "hardware.accel" && !valid_accel(s) {
+                return Err(err(
+                    "must be one of: none, nvenc, vaapi, videotoolbox, qsv, vulkan",
+                ));
+            }
             Ok(())
         }
         SettingKind::Bool => value
@@ -1146,6 +1236,7 @@ pub fn validate_setting(def: &SettingDef, value: &serde_json::Value) -> Result<(
                 "trickplay.tile_columns" => (1, 20),
                 "trickplay.ffmpeg_threads" => (0, 64),
                 "trickplay.filter_threads" => (0, 64),
+                "hardware.device" => (0, 15),
                 "hls.segment_ttl_seconds" => (60, u64::MAX),
                 "hls.max_concurrent_sessions" => (1, 64),
                 "hls.max_sessions_per_user" => (1, 64),
@@ -1165,6 +1256,13 @@ pub fn validate_setting(def: &SettingDef, value: &serde_json::Value) -> Result<(
             Ok(())
         }
     }
+}
+
+/// Whether a `hardware.accel` string names a supported acceleration
+/// mechanism (the same set `hardware::Mechanism::from_config` accepts, so
+/// validation and runtime parsing can never drift apart).
+pub fn valid_accel(value: &str) -> bool {
+    crate::hardware::Mechanism::from_config(value).is_some()
 }
 
 /// Look up an editable setting definition by its dotted key.
@@ -1423,6 +1521,9 @@ impl Config {
             "trickplay.tile_columns" => serde_json::json!(self.trickplay.tile_columns),
             "trickplay.ffmpeg_threads" => serde_json::json!(self.trickplay.ffmpeg_threads),
             "trickplay.filter_threads" => serde_json::json!(self.trickplay.filter_threads),
+            "hardware.enabled" => serde_json::json!(self.hardware.enabled),
+            "hardware.accel" => serde_json::json!(self.hardware.accel),
+            "hardware.device" => serde_json::json!(self.hardware.device),
             "enrichment.metadata_language" => serde_json::json!(self.enrichment.metadata_language),
             "enrichment.probe_enabled" => serde_json::json!(self.enrichment.probe_enabled),
             "enrichment.max_concurrent" => serde_json::json!(self.enrichment.max_concurrent),
@@ -1504,6 +1605,15 @@ impl Config {
             }
             "trickplay.filter_threads" => {
                 self.trickplay.filter_threads = value.as_u64().unwrap_or(0) as u32;
+            }
+            "hardware.enabled" => {
+                self.hardware.enabled = value.as_bool().unwrap_or(true);
+            }
+            "hardware.accel" => {
+                self.hardware.accel = value.as_str().unwrap_or("").to_owned();
+            }
+            "hardware.device" => {
+                self.hardware.device = value.as_u64().unwrap_or(0) as u32;
             }
             "enrichment.metadata_language" => {
                 self.enrichment.metadata_language = value.as_str().unwrap_or("").to_owned();
@@ -1869,6 +1979,38 @@ impl Config {
             self.trickplay.hwaccel_device = n;
         }
 
+        // ── hardware (unified acceleration) ──
+        if let Ok(val) = std::env::var("MARINER_HARDWARE__ENABLED") {
+            let b: bool = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_HARDWARE__ENABLED".into(),
+                value: val,
+                detail: "expected true or false".into(),
+            })?;
+            self.hardware.enabled = b;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_HARDWARE__ACCEL") {
+            self.hardware.accel = val;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_HARDWARE__DEVICE") {
+            let n: u32 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_HARDWARE__DEVICE".into(),
+                value: val,
+                detail: "expected non-negative integer".into(),
+            })?;
+            self.hardware.device = n;
+        }
+
+        if let Ok(val) = std::env::var("MARINER_HARDWARE__PROBE") {
+            let b: bool = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_HARDWARE__PROBE".into(),
+                value: val,
+                detail: "expected true or false".into(),
+            })?;
+            self.hardware.probe = b;
+        }
+
         // auth
         if let Ok(val) = std::env::var("MARINER_AUTH__SESSION_EXPIRY_HOURS") {
             let hours: u64 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
@@ -2072,6 +2214,10 @@ mod tests {
         "MARINER_TRICKPLAY__ENABLED",
         "MARINER_TRICKPLAY__HWACCEL",
         "MARINER_TRICKPLAY__HWACCEL_DEVICE",
+        "MARINER_HARDWARE__ENABLED",
+        "MARINER_HARDWARE__ACCEL",
+        "MARINER_HARDWARE__DEVICE",
+        "MARINER_HARDWARE__PROBE",
         "MARINER_AUTH__SESSION_EXPIRY_HOURS",
         "MARINER_OIDC__ISSUER_URL",
         "MARINER_OIDC__CLIENT_ID",
@@ -2206,6 +2352,24 @@ mod tests {
             assert_eq!(
                 config.hls.max_sessions_per_user, 1,
                 "default hls.max_sessions_per_user should be 1"
+            );
+
+            // [hardware] defaults.
+            assert!(
+                config.hardware.enabled,
+                "default hardware.enabled should be true (auto-detect)"
+            );
+            assert_eq!(
+                config.hardware.accel, "none",
+                "default hardware.accel should be none (software unless overridden)"
+            );
+            assert_eq!(
+                config.hardware.device, 0,
+                "default hardware.device should be 0"
+            );
+            assert!(
+                config.hardware.probe,
+                "default hardware.probe should be true"
             );
         });
     }
@@ -2572,6 +2736,41 @@ port = 8080
         });
     }
 
+    #[test]
+    fn test_hardware_env_vars() {
+        with_env_var("MARINER_HARDWARE__ENABLED", "false", || {
+            let config = Config::load(None).expect("load should succeed");
+            assert!(
+                !config.hardware.enabled,
+                "MARINER_HARDWARE__ENABLED should disable hardware acceleration"
+            );
+        });
+
+        with_env_var("MARINER_HARDWARE__ACCEL", "vaapi", || {
+            let config = Config::load(None).expect("load should succeed");
+            assert_eq!(
+                config.hardware.accel, "vaapi",
+                "MARINER_HARDWARE__ACCEL should set hardware.accel"
+            );
+        });
+
+        with_env_var("MARINER_HARDWARE__DEVICE", "2", || {
+            let config = Config::load(None).expect("load should succeed");
+            assert_eq!(
+                config.hardware.device, 2,
+                "MARINER_HARDWARE__DEVICE should set hardware.device"
+            );
+        });
+
+        with_env_var("MARINER_HARDWARE__PROBE", "false", || {
+            let config = Config::load(None).expect("load should succeed");
+            assert!(
+                !config.hardware.probe,
+                "MARINER_HARDWARE__PROBE should disable the startup probe"
+            );
+        });
+    }
+
     // ── 7. No explicit path and no default file → no error ──
 
     #[test]
@@ -2690,6 +2889,12 @@ filter_threads = 2
 enabled = false
 hwaccel = "nvenc"
 hwaccel_device = 1
+
+[hardware]
+enabled = true
+accel = "vaapi"
+device = 2
+probe = false
 
 [auth]
 session_expiry_hours = 168
@@ -2886,6 +3091,24 @@ field_enrichers = [{ name = "wikipedia" }]
                 "trickplay.hwaccel_device should come from the [trickplay] section"
             );
 
+            // [hardware] fields.
+            assert!(
+                config.hardware.enabled,
+                "hardware.enabled should come from the [hardware] section"
+            );
+            assert_eq!(
+                config.hardware.accel, "vaapi",
+                "hardware.accel should come from the [hardware] section"
+            );
+            assert_eq!(
+                config.hardware.device, 2,
+                "hardware.device should come from the [hardware] section"
+            );
+            assert!(
+                !config.hardware.probe,
+                "hardware.probe should come from the [hardware] section"
+            );
+
             // [auth] fields.
             assert_eq!(
                 config.auth.session_expiry_hours, 168,
@@ -2992,6 +3215,9 @@ field_enrichers = [{ name = "wikipedia" }]
                 ("trickplay.tile_columns", serde_json::json!(12)),
                 ("trickplay.ffmpeg_threads", serde_json::json!(4)),
                 ("trickplay.filter_threads", serde_json::json!(2)),
+                ("hardware.enabled", serde_json::json!(false)),
+                ("hardware.accel", serde_json::json!("vaapi")),
+                ("hardware.device", serde_json::json!(2)),
                 ("hls.segment_ttl_seconds", serde_json::json!(7200)),
                 ("hls.max_concurrent_sessions", serde_json::json!(3)),
                 ("hls.max_sessions_per_user", serde_json::json!(2)),

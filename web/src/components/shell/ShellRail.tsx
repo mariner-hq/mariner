@@ -16,13 +16,16 @@ export const ShellRail = memo(function ShellRail({ isAdmin }: { isAdmin: boolean
 
   return (
     <nav className="fixed bottom-0 left-0 top-16 z-40 hidden w-64 flex-col border-r border-outline-variant bg-surface-container-high py-margin-main lg:flex">
-      <div className="mb-8 px-gutter-desktop">
+      <Link
+        to="/"
+        className="mb-8 block rounded-lg px-gutter-desktop transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
         <h1 className="flex items-center gap-2 text-headline-md font-headline-md text-accent-sea-glass">
           <MarinerLogo size={32} aria-hidden="true" />
           {strings.brand.name}
         </h1>
         <p className="mt-1 text-label-md opacity-70 text-on-surface-variant">{strings.brand.tagline}</p>
-      </div>
+      </Link>
       {inAdmin ? (
         <AdminSidebarNav />
       ) : (

@@ -1,8 +1,10 @@
+import { Info } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
 import { Input } from "@/components/ui/Input";
 import { Select } from "@/components/ui/Select";
 import { Switch } from "@/components/ui/Switch";
 import { strings } from "@/lib/strings";
+import { Tooltip } from "@/components/ui/Tooltip";
 import { NUMERIC_KINDS, valueString } from "@/pages/admin/settings/setting-values";
 import type { components } from "@/types/api";
 
@@ -11,6 +13,8 @@ type SettingValueResponse = components["schemas"]["SettingValueResponse"];
 const LOG_LEVEL_OPTIONS = ["trace", "debug", "info", "warn", "error"] as const;
 
 const LOG_FORMAT_OPTIONS = ["text", "json"] as const;
+
+const ACCEL_OPTIONS = ["none", "nvenc"] as const;
 
 export interface SettingFieldProps {
   setting: SettingValueResponse;
@@ -24,11 +28,11 @@ export interface SettingFieldProps {
   error?: string;
   /** "Source: default/file/env/db" provenance badge copy. */
   sourceText: string;
-  restartRequired: boolean;
 }
 
-/** One setting row: label + provenance badges, the kind-matched control
- *  (switch / select / number / text input), hint, and inline error. */
+/** One setting row: label + source badge (hint on an explainer tooltip next
+ *  to the label, matching the server card's read-only rows), the kind-matched
+ *  control (switch / select / number / text input), and inline error. */
 export function SettingField({
   setting,
   draft,
@@ -37,20 +41,29 @@ export function SettingField({
   hint,
   error,
   sourceText,
-  restartRequired,
 }: SettingFieldProps) {
   const key = setting.key;
   const value = valueString(draft);
   return (
     <div className="space-y-1.5">
       <div className="flex items-center justify-between gap-3">
-        <label className="text-label-md font-label-md uppercase tracking-wider text-on-surface-variant" htmlFor={`setting-${key}`}>
-          {label}
-        </label>
-        <div className="flex items-center gap-1.5">
-          <Badge variant="muted">{sourceText}</Badge>
-          {restartRequired && <Badge variant="default">{strings.settings.settings.restartRequired}</Badge>}
+        <div className="flex min-w-0 items-center gap-1.5">
+          <label className="text-label-md font-label-md uppercase tracking-wider text-on-surface-variant" htmlFor={`setting-${key}`}>
+            {label}
+          </label>
+          {hint !== null && (
+            <Tooltip content={hint} side="top">
+              <button
+                type="button"
+                aria-label={strings.common.moreInfo}
+                className="shrink-0 text-on-surface-variant/60 transition-colors hover:text-on-surface"
+              >
+                <Info className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </Tooltip>
+          )}
         </div>
+        <Badge variant="muted">{sourceText}</Badge>
       </div>
       {setting.kind === "bool" ? (
         <div className="flex justify-start">
@@ -74,6 +87,15 @@ export function SettingField({
           onChange={(event) => onDraftChange(event.target.value)}
           options={LOG_FORMAT_OPTIONS}
         />
+      ) : key === "hardware.accel" ? (
+        <Select
+          id={`setting-${key}`}
+          aria-label={label}
+          className="w-full"
+          value={value}
+          onChange={(event) => onDraftChange(event.target.value)}
+          options={ACCEL_OPTIONS}
+        />
       ) : NUMERIC_KINDS.some((numeric) => numeric === setting.kind) ? (
         <Input
           id={`setting-${key}`}
@@ -92,7 +114,6 @@ export function SettingField({
           onChange={(event) => onDraftChange(event.target.value)}
         />
       )}
-      {hint !== null && <p className="text-xs text-on-surface-variant">{hint}</p>}
       {error ? (
         <p role="alert" className="text-xs text-error">
           {error}
