@@ -5,13 +5,13 @@
 # `mariner-ffmpeg:<version>` image in the Gitea registry.
 #
 # This runs RARELY — manually, or whenever the ffmpeg pin is bumped. The
-# deploy workflow (.gitea/workflows/deploy.yml) does NOT depend on this
+# publish workflow (.gitea/workflows/publish.yml) does NOT depend on this
 # workflow running; it only requires the artifact image to exist (run this
-# once before the first deploy). The app's Dockerfile pulls the binaries
-# from the artifact image via `COPY --from`, so deploys never recompile
+# once before the first publish). The app's Dockerfile pulls the binaries
+# from the artifact image via `COPY --from`, so publishes never recompile
 # ffmpeg. The same artifact later feeds the single-binary tarball (MAR-040).
 #
-# Required Gitea secrets (same as deploy.yml):
+# Required Gitea secrets (same as publish.yml):
 #   REGISTRY_USERNAME   Gitea registry account (docker login)
 #   REGISTRY_PASSWORD   Gitea registry password/token
 

@@ -8,8 +8,9 @@
 #     other project (Pigeon, Malqa, Booking, ...). Unlike GitHub's hosted
 #     runners, the runner image is a bare container, so the toolchains are
 #     installed here (rustup, ffmpeg best-effort, node + pnpm).
-#   • Deployment is a separate workflow: `.gitea/workflows/deploy.yml`
-#     (docker build → registry → Dokploy) on push to main.
+#   • Publishing is a separate workflow: `.gitea/workflows/publish.yml`
+#     (docker build → registry) on push to main / `v*` tags. Deployment is
+#     the consumer repo's job (producer/consumer split, docs/deployment.md).
 #
 # The Rust gate needs cargo deps from crates.io and the web gate needs the
 # pnpm registry; the runner must have outbound network access.
