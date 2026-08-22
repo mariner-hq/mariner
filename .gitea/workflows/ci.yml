@@ -1,17 +1,25 @@
-# Mariner CI — Gitea Actions (act_runner).
+# Mariner — Gitea Actions CI gate.
 #
-# Identical gate set to `.github/workflows/ci.yml` (GitHub) and to
-# `scripts/verify.sh --all` (ADR-032): the full Rust + web gate runs on every
-# push to main and every pull request. act_runner is GitHub-Actions-compatible;
-# if you self-host, register a runner with an `ubuntu-latest` label (the
-# default for gitea/act_runner).
+# Runs the full verification gate on every pull request to `main` (and
+# manually via workflow_dispatch). Mirrors `.github/workflows/ci.yml` and
+# `scripts/verify.sh --all` (ADR-032), retargeted for Gitea:
+#
+#   • runs-on: docker — matches the workspace act_runner label used by every
+#     other project (Pigeon, Malqa, Booking, ...). Unlike GitHub's hosted
+#     runners, the runner image is a bare container, so the toolchains are
+#     installed here (rustup, ffmpeg best-effort, node + pnpm).
+#   • Deployment is a separate workflow: `.gitea/workflows/deploy.yml`
+#     (docker build → registry → Dokploy) on push to main.
+#
+# The Rust gate needs cargo deps from crates.io and the web gate needs the
+# pnpm registry; the runner must have outbound network access.
 
 name: CI
 
 on:
-  push:
-    branches: [main]
   pull_request:
+    branches: ["main"]
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -27,15 +35,29 @@ env:
 jobs:
   rust:
     name: Rust — fmt, clippy, test
-    runs-on: ubuntu-latest
+    runs-on: docker
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v3
 
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
+      - name: Install Rust toolchain
+        run: |
+          if ! command -v cargo >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          fi
+          rustup component add rustfmt clippy
 
-      - uses: Swatinem/rust-cache@v2
+      - name: Install ffmpeg (integration tests, best-effort)
+        run: |
+          if command -v ffmpeg >/dev/null 2>&1; then
+            echo "ffmpeg already present"
+          elif (apt-get update -qq && apt-get install -y -qq ffmpeg) >/dev/null 2>&1; then
+            echo "installed ffmpeg via apt"
+          elif (apk add --no-cache ffmpeg) >/dev/null 2>&1; then
+            echo "installed ffmpeg via apk"
+          else
+            echo "ffmpeg unavailable — ffmpeg-dependent tests will skip"
+          fi
 
       - name: Format
         run: cargo fmt --all -- --check
@@ -66,34 +88,33 @@ jobs:
 
   web:
     name: Web — typecheck, lint, test, build
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: web
+    runs-on: docker
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 11.7.0
+      - uses: actions/checkout@v3
 
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: pnpm
-          cache-dependency-path: web/pnpm-lock.yaml
 
-      - name: Install
+      - name: Install pnpm
+        run: npm install -g pnpm@11.7.0
+
+      - name: Install dependencies
+        working-directory: web
         run: pnpm install --frozen-lockfile
 
       - name: Typecheck
+        working-directory: web
         run: pnpm run typecheck
 
       - name: Lint
+        working-directory: web
         run: pnpm run lint
 
       - name: Test
+        working-directory: web
         run: pnpm run test
 
       - name: Build
+        working-directory: web
         run: pnpm run build
