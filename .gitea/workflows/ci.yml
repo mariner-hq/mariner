@@ -30,8 +30,9 @@ env:
   # The webhook-delivery tests bind loopback (wiremock); reqwest honors
   # HTTP_PROXY, so a proxy env var would intercept the request and fail
   # them (see `webhook_test_tests`).
+  # (Gitea/act lowercases env keys, so a duplicate no_proxy line would be
+  # rejected — keep a single casing, matching .github/workflows/ci.yml.)
   NO_PROXY: 127.0.0.1,localhost
-  no_proxy: 127.0.0.1,localhost
 
 jobs:
   rust:

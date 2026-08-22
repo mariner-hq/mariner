@@ -20,9 +20,9 @@ env:
   # The webhook-delivery tests bind loopback (wiremock); reqwest honors
   # HTTP_PROXY, so a proxy env var would intercept the request and fail
   # them (see `webhook_test_tests`). GitHub-hosted runners are clean, but
-  # self-hosted runners often aren't.
+  # self-hosted runners often aren't. (GitHub lowercases env keys, so a
+  # duplicate no_proxy line is rejected — keep a single casing.)
   NO_PROXY: 127.0.0.1,localhost
-  no_proxy: 127.0.0.1,localhost
 
 jobs:
   rust:
