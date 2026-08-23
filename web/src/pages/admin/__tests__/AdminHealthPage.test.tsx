@@ -37,6 +37,10 @@ const REPORT: HealthReportResponse = {
     items: [{ id: "item-1", path: "/media/movies/Gone.mkv", title: "Gone", reason: "missing" }],
   },
   needs_review: { count: 0, items: [] },
+  fallback: {
+    count: 1,
+    items: [{ id: "fb-1", path: "/media/movies/stuck.mkv", title: "Stuck (2010)", reason: "fallback" }],
+  },
   missing_metadata: {
     items: { count: 0, items: [] },
     seasons: { count: 1, items: [{ id: "season-1", title: "Show — Season 2" }] },
@@ -84,6 +88,8 @@ describe("AdminHealthPage", () => {
     expect(await screen.findByText(strings.admin.healthReal.attention)).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: strings.admin.healthReal.missing })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: strings.admin.healthReal.needsReview })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: strings.admin.healthReal.fallback })).toBeInTheDocument();
+    expect(screen.getByText("Stuck (2010)")).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: strings.admin.healthReal.missingMetadata })).toBeInTheDocument();
     expect(screen.getByText(strings.admin.healthReal.metadataSeasons)).toBeInTheDocument();
     expect(screen.getByText("Show — Season 2")).toBeInTheDocument();
@@ -102,6 +108,7 @@ describe("AdminHealthPage", () => {
         ...REPORT,
         summary: "ok",
         missing: { count: 0, items: [] },
+        fallback: { count: 0, items: [] },
         missing_metadata: {
           items: { count: 0, items: [] },
           seasons: { count: 0, items: [] },
@@ -112,6 +119,6 @@ describe("AdminHealthPage", () => {
     renderAdminHealth();
 
     expect(await screen.findByText(strings.admin.healthReal.ok)).toBeInTheDocument();
-    expect(screen.getAllByText(strings.admin.healthReal.empty).length).toBe(5);
+    expect(screen.getAllByText(strings.admin.healthReal.empty).length).toBe(6);
   });
 });

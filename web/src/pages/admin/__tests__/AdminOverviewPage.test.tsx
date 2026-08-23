@@ -55,6 +55,7 @@ const INFO: SystemInfoResponse = {
     total_media_bytes: 1_000,
     missing_metadata: 6,
     needs_review: 2,
+    fallback_items: 1,
   },
 };
 

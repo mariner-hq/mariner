@@ -39,6 +39,7 @@
 //! | `MARINER_TRICKPLAY__MAX_CONCURRENT` | [`TrickplayConfig::max_concurrent`] |
 //! | `MARINER_TRICKPLAY__FFMPEG_THREADS` | [`TrickplayConfig::ffmpeg_threads`] |
 //! | `MARINER_TRICKPLAY__FILTER_THREADS` | [`TrickplayConfig::filter_threads`] |
+//! | `MARINER_TRICKPLAY__HWACCEL_TIME_BUDGET_SECS` | [`TrickplayConfig::hwaccel_time_budget_secs`] |
 //! | `MARINER_TRICKPLAY__ENABLED` | [`TrickplayConfig::enabled`] |
 //!
 //! # Example
@@ -598,6 +599,14 @@ pub struct TrickplayConfig {
     /// hwaccel is not "none".
     #[serde(default)]
     pub hwaccel_device: u32,
+    /// Wall-clock budget (seconds) for one hardware-accelerated generation
+    /// job. A hwaccel job that takes this long or longer is treated as
+    /// pathologically slow: the circuit-breaker degrades the trickplay
+    /// pipeline to software decode for the rest of the run (until restart or
+    /// device change). `0` disables the slowness guard (hard failures still
+    /// degrade). Applied at startup — changes need a restart.
+    #[serde(default = "default_trickplay_hwaccel_time_budget")]
+    pub hwaccel_time_budget_secs: u64,
 }
 
 impl Default for TrickplayConfig {
@@ -615,6 +624,7 @@ impl Default for TrickplayConfig {
             enabled: default_true(),
             hwaccel: default_trickplay_hwaccel(),
             hwaccel_device: 0,
+            hwaccel_time_budget_secs: default_trickplay_hwaccel_time_budget(),
         }
     }
 }
@@ -661,6 +671,10 @@ const fn default_true() -> bool {
 
 fn default_trickplay_hwaccel() -> String {
     "none".into()
+}
+
+fn default_trickplay_hwaccel_time_budget() -> u64 {
+    60
 }
 
 // ---------------------------------------------------------------------------
@@ -1141,6 +1155,13 @@ pub static EDITABLE_SETTINGS: &[SettingDef] = &[
         section: SettingSection::Playback,
     },
     SettingDef {
+        key: "trickplay.hwaccel_time_budget_secs",
+        kind: SettingKind::U64,
+        env_var: Some("MARINER_TRICKPLAY__HWACCEL_TIME_BUDGET_SECS"),
+        hot: false, // runner resolver built at startup; 0 disables the slowness guard
+        section: SettingSection::Playback,
+    },
+    SettingDef {
         key: "hardware.enabled",
         kind: SettingKind::Bool,
         env_var: Some("MARINER_HARDWARE__ENABLED"),
@@ -1539,6 +1560,9 @@ impl Config {
             "trickplay.tile_columns" => serde_json::json!(self.trickplay.tile_columns),
             "trickplay.ffmpeg_threads" => serde_json::json!(self.trickplay.ffmpeg_threads),
             "trickplay.filter_threads" => serde_json::json!(self.trickplay.filter_threads),
+            "trickplay.hwaccel_time_budget_secs" => {
+                serde_json::json!(self.trickplay.hwaccel_time_budget_secs)
+            }
             "hardware.enabled" => serde_json::json!(self.hardware.enabled),
             "hardware.accel" => serde_json::json!(self.hardware.accel),
             "hardware.device" => serde_json::json!(self.hardware.device),
@@ -1623,6 +1647,9 @@ impl Config {
             }
             "trickplay.filter_threads" => {
                 self.trickplay.filter_threads = value.as_u64().unwrap_or(0) as u32;
+            }
+            "trickplay.hwaccel_time_budget_secs" => {
+                self.trickplay.hwaccel_time_budget_secs = value.as_u64().unwrap_or(60);
             }
             "hardware.enabled" => {
                 self.hardware.enabled = value.as_bool().unwrap_or(true);
@@ -1975,6 +2002,15 @@ impl Config {
             self.trickplay.filter_threads = n;
         }
 
+        if let Ok(val) = std::env::var("MARINER_TRICKPLAY__HWACCEL_TIME_BUDGET_SECS") {
+            let n: u64 = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
+                key: "MARINER_TRICKPLAY__HWACCEL_TIME_BUDGET_SECS".into(),
+                value: val,
+                detail: "expected non-negative integer (seconds; 0 disables)".into(),
+            })?;
+            self.trickplay.hwaccel_time_budget_secs = n;
+        }
+
         if let Ok(val) = std::env::var("MARINER_TRICKPLAY__ENABLED") {
             let b: bool = val.parse().map_err(|_| ConfigError::InvalidEnvVar {
                 key: "MARINER_TRICKPLAY__ENABLED".into(),
@@ -2229,6 +2265,7 @@ mod tests {
         "MARINER_TRICKPLAY__MAX_CONCURRENT",
         "MARINER_TRICKPLAY__FFMPEG_THREADS",
         "MARINER_TRICKPLAY__FILTER_THREADS",
+        "MARINER_TRICKPLAY__HWACCEL_TIME_BUDGET_SECS",
         "MARINER_TRICKPLAY__ENABLED",
         "MARINER_TRICKPLAY__HWACCEL",
         "MARINER_TRICKPLAY__HWACCEL_DEVICE",
@@ -2752,6 +2789,14 @@ port = 8080
                 "MARINER_TRICKPLAY__HWACCEL_DEVICE should set trickplay.hwaccel_device"
             );
         });
+
+        with_env_var("MARINER_TRICKPLAY__HWACCEL_TIME_BUDGET_SECS", "42", || {
+            let config = Config::load(None).expect("load should succeed");
+            assert_eq!(
+                config.trickplay.hwaccel_time_budget_secs, 42,
+                "MARINER_TRICKPLAY__HWACCEL_TIME_BUDGET_SECS should set trickplay.hwaccel_time_budget_secs"
+            );
+        });
     }
 
     #[test]
@@ -2931,6 +2976,7 @@ filter_threads = 2
 enabled = false
 hwaccel = "nvenc"
 hwaccel_device = 1
+hwaccel_time_budget_secs = 45
 
 [hardware]
 enabled = true
@@ -3131,6 +3177,10 @@ field_enrichers = [{ name = "wikipedia" }]
             assert_eq!(
                 config.trickplay.hwaccel_device, 1,
                 "trickplay.hwaccel_device should come from the [trickplay] section"
+            );
+            assert_eq!(
+                config.trickplay.hwaccel_time_budget_secs, 45,
+                "trickplay.hwaccel_time_budget_secs should come from the [trickplay] section"
             );
 
             // [hardware] fields.

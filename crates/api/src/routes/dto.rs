@@ -1445,6 +1445,8 @@ pub struct SystemCountsResponse {
     /// Present items with no provider-metadata row.
     pub missing_metadata: i64,
     pub needs_review: i64,
+    /// Items stuck with a filename-title fallback (`provider = 'fallback'`).
+    pub fallback_items: i64,
 }
 
 impl SystemCountsResponse {
@@ -1461,6 +1463,7 @@ impl SystemCountsResponse {
             total_media_bytes: c.total_media_bytes,
             missing_metadata: c.missing_metadata,
             needs_review: c.needs_review,
+            fallback_items: c.fallback_items,
         }
     }
 }
@@ -1868,14 +1871,29 @@ impl DuplicateGroupResponse {
 
 // ── Admin: health ───────────────────────────────────────────────────────────
 
+/// The machine reason a media item sits in a health bucket. A structured enum
+/// (not a free string) so the OpenAPI schema enumerates every value and a new
+/// bucket can't ship without its reason type also being registered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum HealthReason {
+    /// The file disappeared from disk (`missing_since` set).
+    Missing,
+    /// Enrichment flagged the match for manual review.
+    NeedsReview,
+    /// The item is stuck with a filename-title fallback (`provider='fallback'`)
+    /// awaiting a manual re-match.
+    Fallback,
+}
+
 /// One item in a health bucket.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct HealthItemResponse {
     pub id: String,
     pub title: Option<String>,
     pub path: String,
-    /// Machine reason: "missing" | "needs_review".
-    pub reason: String,
+    /// Machine reason. One of `missing` | `needs_review` | `fallback`.
+    pub reason: HealthReason,
 }
 
 /// A health bucket (missing / needs_review / missing-metadata subgroup).
@@ -1894,12 +1912,15 @@ impl HealthGroupResponse {
 }
 
 impl HealthItemResponse {
-    pub fn from_item(i: &mariner_core::models::media_item::HealthItem, reason: &str) -> Self {
+    pub fn from_item(
+        i: &mariner_core::models::media_item::HealthItem,
+        reason: HealthReason,
+    ) -> Self {
         HealthItemResponse {
             id: i.id.to_string(),
             title: i.title.clone(),
             path: i.path.clone(),
-            reason: reason.to_owned(),
+            reason,
         }
     }
 }
@@ -2022,6 +2043,9 @@ pub struct HealthReportResponse {
     pub summary: String,
     pub missing: HealthGroupResponse,
     pub needs_review: HealthGroupResponse,
+    /// Items stuck with a filename-title fallback (`provider = 'fallback'`)
+    /// awaiting a manual re-match.
+    pub fallback: HealthGroupResponse,
     pub missing_metadata: MissingMetadataResponse,
     pub libraries: Vec<LibraryPipelineStatusResponse>,
 }
@@ -2033,6 +2057,7 @@ impl HealthReportResponse {
         summary: String,
         missing: HealthGroupResponse,
         needs_review: HealthGroupResponse,
+        fallback: HealthGroupResponse,
         missing_metadata: MissingMetadataResponse,
         libraries: Vec<LibraryPipelineStatusResponse>,
     ) -> Self {
@@ -2041,6 +2066,7 @@ impl HealthReportResponse {
             summary,
             missing,
             needs_review,
+            fallback,
             missing_metadata,
             libraries,
         }

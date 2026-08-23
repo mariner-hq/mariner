@@ -47,6 +47,7 @@ const REPORT: HealthReportResponse = {
     count: 1,
     items: [{ id: "item-2", path: "/media/movies/odd.mkv", reason: "needs_review", title: "Odd" }],
   },
+  fallback: { count: 0, items: [] },
   missing_metadata: {
     items: { count: 0, items: [] },
     seasons: { count: 0, items: [] },

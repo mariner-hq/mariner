@@ -2379,14 +2379,26 @@ export interface components {
         HealthItemResponse: {
             id: string;
             path: string;
-            /** @description Machine reason: "missing" | "needs_review". */
-            reason: string;
+            /** @description Machine reason. One of `missing` | `needs_review` | `fallback`. */
+            reason: components["schemas"]["HealthReason"];
             title?: string | null;
         };
+        /**
+         * @description The machine reason a media item sits in a health bucket. A structured enum
+         *     (not a free string) so the OpenAPI schema enumerates every value and a new
+         *     bucket can't ship without its reason type also being registered.
+         * @enum {string}
+         */
+        HealthReason: "missing" | "needs_review" | "fallback";
         /** @description The aggregate media health report. */
         HealthReportResponse: {
             /** Format: int64 */
             checked_at: number;
+            /**
+             * @description Items stuck with a filename-title fallback (`provider = 'fallback'`)
+             *     awaiting a manual re-match.
+             */
+            fallback: components["schemas"]["HealthGroupResponse"];
             libraries: components["schemas"]["LibraryPipelineStatusResponse"][];
             missing: components["schemas"]["HealthGroupResponse"];
             missing_metadata: components["schemas"]["MissingMetadataResponse"];
@@ -3070,6 +3082,11 @@ export interface components {
             active_downloads: number;
             /** Format: int64 */
             active_sessions: number;
+            /**
+             * Format: int64
+             * @description Items stuck with a filename-title fallback (`provider = 'fallback'`).
+             */
+            fallback_items: number;
             /** Format: int64 */
             items: number;
             /** Format: int64 */

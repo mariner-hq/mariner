@@ -23,6 +23,11 @@ export interface ScanProgressState {
   enrichFailed?: number;
   /** Wall-clock pipeline duration in seconds (complete phase). */
   durationSecs?: number;
+  /** Epoch-ms when each background phase first reported activity — used to
+   *  show honest per-phase elapsed time instead of a single opaque bar. */
+  enrichStartedAt?: number;
+  probeStartedAt?: number;
+  trickplayStartedAt?: number;
   /** Files that couldn't be read during the walk. */
   issues?: number;
   /** Items that failed enrichment. */
@@ -54,6 +59,41 @@ export function isScanProgressState(value: unknown): value is ScanProgressState 
   if (typeof value !== "object" || value === null) return false;
   const candidate = value as Record<string, unknown>;
   return candidate.phase === "idle" || candidate.phase === "walk" || candidate.phase === "complete";
+}
+
+/** Live elapsed wall-clock seconds for a phase, from its first reported
+ *  activity (`Date.now()` when `startedAt` is missing). Returns `0` when the
+ *  phase never started. */
+export function phaseElapsedSeconds(startedAt: number | undefined): number {
+  if (startedAt === undefined) return 0;
+  return Math.max(0, Math.round((Date.now() - startedAt) / 1000));
+}
+
+/** Compact "1m 5s"-style label for a seconds value (no zero-padding). */
+export function formatElapsed(seconds: number): string {
+  if (seconds < 60) return `${seconds}s`;
+  return `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
+}
+
+/** The three per-phase elapsed labels for a scan-progress state, each only
+ *  shown once the phase has actually begun (elapsed > 0) so a fresh "0s"
+ *  suffix never renders. Pure + memo-friendly; shared by the admin library
+ *  card and the setup wizard so the elapsed logic lives in one place.
+ *  Returns `undefined` per-phase until that phase starts. */
+export function phasesElapsed(state: {
+  enrichStartedAt?: number;
+  probeStartedAt?: number;
+  trickplayStartedAt?: number;
+}): { enrichElapsed?: string; probeElapsed?: string; trickplayElapsed?: string } {
+  const each = (startedAt: number | undefined): string | undefined => {
+    const secs = phaseElapsedSeconds(startedAt);
+    return secs > 0 ? formatElapsed(secs) : undefined;
+  };
+  return {
+    enrichElapsed: each(state.enrichStartedAt),
+    probeElapsed: each(state.probeStartedAt),
+    trickplayElapsed: each(state.trickplayStartedAt),
+  };
 }
 
 function num(value: unknown): number | undefined {
@@ -107,6 +147,7 @@ export function scanReducer(state: ScanProgressState, payload: SsePayload): Scan
     case "probe.batch_progress":
       return {
         ...state,
+        probeStartedAt: state.probeStartedAt ?? Date.now(),
         probeDone: num(payload.done),
         probeTotal: num(payload.total),
         probeFailed: num(payload.failed),
@@ -114,6 +155,7 @@ export function scanReducer(state: ScanProgressState, payload: SsePayload): Scan
     case "enrichment.progress":
       return {
         ...state,
+        enrichStartedAt: state.enrichStartedAt ?? Date.now(),
         enrichDone: num(payload.done),
         enrichTotal: num(payload.total),
         enrichFailed: num(payload.failed),
@@ -124,6 +166,7 @@ export function scanReducer(state: ScanProgressState, payload: SsePayload): Scan
     case "trickplay.batch_progress":
       return {
         ...state,
+        trickplayStartedAt: state.trickplayStartedAt ?? Date.now(),
         trickplayDone: num(payload.done),
         // Blend the live batch_progress total with any prior anchors so
         // the counter never regresses. trickplayQueued is included
@@ -169,6 +212,16 @@ function sumValues(
   return values.length > 0 ? values.reduce((a, b) => a + b, 0) : undefined;
 }
 
+/** Earliest (smallest) epoch-ms across states, so an aggregate phase reports
+ *  its true start (the first library that entered it). */
+function minEpoch(
+  states: readonly ScanProgressState[],
+  pick: (state: ScanProgressState) => number | undefined,
+): number | undefined {
+  const values = states.map(pick).filter((value): value is number => value !== undefined);
+  return values.length > 0 ? Math.min(...values) : undefined;
+}
+
 export function aggregateScanProgress(states: readonly ScanProgressState[]): AggregateScanProgress {
   if (states.length === 0) return { ...INITIAL_SCAN_STATE };
   const allComplete = states.every((state) => state.phase === "complete");
@@ -198,6 +251,9 @@ export function aggregateScanProgress(states: readonly ScanProgressState[]): Agg
     trickplayDone: sumValues(states, (state) => state.trickplayDone),
     trickplayTotal: sumValues(states, (state) => state.trickplayTotal),
     trickplayFailed: sumValues(states, (state) => state.trickplayFailed),
+    enrichStartedAt: minEpoch(states, (s) => s.enrichStartedAt),
+    probeStartedAt: minEpoch(states, (s) => s.probeStartedAt),
+    trickplayStartedAt: minEpoch(states, (s) => s.trickplayStartedAt),
     enrichmentFailedPaths: (() => {
       const paths = states.flatMap((state) => state.enrichmentFailedPaths ?? []);
       return paths.length > 0 ? paths : undefined;

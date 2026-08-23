@@ -7,20 +7,6 @@
 
 ## Active
 
-## Freeform task (no MAR-XXX): HW auto-detection + AMD/VAAPI end-to-end
-- Scope: mixed (backend + frontend) + sibling `mariner-ffmpeg` repo + real-GPU verify
-- Backend done: `/dev/dri` render-node detection + correct VAAPI device
-  resolution (encode + trickplay decode), `H264Encoder.input_flags` +
-  `filter_suffix()` for the `-vaapi_device`/`hwupload` encode path, probe
-  mirror, direct-transcode generalized to a mechanism (NVENC-only today;
-  VAAPI falls back to software).
-- Web done: `acca_options` now `none|nvenc|vaapi|qsv|videotoolbox|vulkan`;
-  hint copy updated.
-- **Remaining / blocked**: publish a VAAPI-capable mariner-ffmpeg artifact
-  (source-build libva — hash not verifiable from this sandbox); run the
-  hardware init probe + an HLS encode + trickplay on a real AMD iGPU to
-  confirm end-to-end (no /dev/dri in the dev sandbox).
-
 ## Backlog
  
 ## Phase 1 -- Pure backend (no UI surface)

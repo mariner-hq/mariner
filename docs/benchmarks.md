@@ -86,6 +86,19 @@ instance exists (see `docs/plans/api-endpoint-roadmap.md`).
 
 ## Recorded runs
 
+### Hardware guardrail — software-only keyframe trickplay (2026-08-23, pending real-NAS measurement)
+
+Part 2 (`docs/plans/hardware-guardrail-and-reporting.md`) is a perf change the
+bench must quantify. **Not yet measured** — it requires a real scan on the NAS
+with a VAAPI artifact (no `/dev/dri` in the dev sandbox). Expected magnitude
+(documented in the plan): a 93-item scan at ~7 min dominated by failed/useless
+hwaccel generations (~100–200 s/item) plus a software retry per item should drop
+to well under a minute once trickplay runs software-only keyframe decode from
+the first item (boot fail-closed for stable breaks, runtime circuit-breaker for
+sporadic ones). **TODO (human + NAS):** redeploy an image with Parts 1+2, time
+`POST /libraries/{id}/scan` on the AV1/H.264 library before vs after, and record
+both here per ADR-009.
+
 ### Run 1 -- Cold start (full insert)
 
 ```

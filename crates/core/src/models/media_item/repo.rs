@@ -1263,6 +1263,27 @@ pub async fn find_needs_review(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
+/// Items currently stuck with a filename-title fallback row
+/// (`provider = 'fallback'`) — enrichment failed and they were given a bare
+/// title until a later successful enrich replaces it. The admin health page
+/// surfaces these so an admin can manually re-match them.
+pub async fn find_fallback_metadata(
+    pool: &SqlitePool,
+    limit: i64,
+) -> Result<Vec<HealthItem>, ModelError> {
+    sqlx::query_as::<_, HealthItem>(
+        "SELECT mi.id AS id, mm.title AS title, mi.path AS path \
+         FROM media_metadata mm \
+         JOIN media_items mi ON mi.id = mm.media_item_id \
+         WHERE mm.provider = 'fallback' \
+         ORDER BY mm.updated_at DESC LIMIT ?1",
+    )
+    .bind(limit)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
 /// Count present media items in movie-type libraries (the overview's "Movies"
 /// tile). Movies are defined by their library type, not by row shape — music
 /// items also have `season_id`/`album_id` NULL, so a shape-based query would

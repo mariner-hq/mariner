@@ -8,7 +8,10 @@ import { renderHookWithProvider } from "@/test/render-page";
 import {
   INITIAL_SCAN_STATE,
   aggregateScanProgress,
+  formatElapsed,
   isBackgroundProcessing,
+  phaseElapsedSeconds,
+  phasesElapsed,
   scanReducer,
 } from "@/hooks/scan-state";
 import { loadScanProgress, saveScanProgress } from "@/hooks/scan-persistence";
@@ -256,6 +259,81 @@ describe("scanReducer", () => {
     });
     expect(state.enrichFailed).toBe(0);
     expect(state.enrichmentFailedPaths).toBeUndefined();
+  });
+
+  it("latches each phase's start timestamp on its first event (Part 3 elapsed)", () => {
+    // First probe event captures the start; a later one must NOT move it.
+    const firstProbe = scanReducer(INITIAL_SCAN_STATE, {
+      event: "probe.batch_progress",
+      done: 1,
+      total: 10,
+      failed: 0,
+    });
+    expect(firstProbe.probeStartedAt).toBeTypeOf("number");
+    const probeStart = firstProbe.probeStartedAt;
+    const secondProbe = scanReducer(firstProbe, {
+      event: "probe.batch_progress",
+      done: 5,
+      total: 10,
+      failed: 0,
+    });
+    expect(secondProbe.probeStartedAt).toBe(probeStart);
+
+    // Enrichment and trickplay each get their own independent start.
+    const withEnrich = scanReducer(INITIAL_SCAN_STATE, {
+      event: "enrichment.progress",
+      done: 1,
+      total: 10,
+      failed: 0,
+    });
+    expect(withEnrich.enrichStartedAt).toBeTypeOf("number");
+    const withTrick = scanReducer(INITIAL_SCAN_STATE, {
+      event: "trickplay.batch_progress",
+      done: 1,
+      total: 10,
+      generated: 1,
+      already_fresh: 0,
+      failed: 0,
+    });
+    expect(withTrick.trickplayStartedAt).toBeTypeOf("number");
+  });
+});
+
+describe("phase elapsed helpers (Part 3)", () => {
+  it("phaseElapsedSeconds returns 0 when a phase never started", () => {
+    expect(phaseElapsedSeconds(undefined)).toBe(0);
+  });
+
+  it("phaseElapsedSeconds reports the seconds since the start epoch", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(5_000);
+    expect(phaseElapsedSeconds(4_000)).toBe(1);
+    expect(phaseElapsedSeconds(5_000)).toBe(0);
+    vi.useRealTimers();
+  });
+
+  it("formatElapsed renders minutes + seconds, never zero-padded", () => {
+    expect(formatElapsed(0)).toBe("0s");
+    expect(formatElapsed(59)).toBe("59s");
+    expect(formatElapsed(60)).toBe("1m 0s");
+    expect(formatElapsed(125)).toBe("2m 5s");
+    expect(formatElapsed(3_600)).toBe("60m 0s");
+  });
+
+  it("phasesElapsed omits phases that have not begun", () => {
+    expect(phasesElapsed({})).toEqual({
+      enrichElapsed: undefined,
+      probeElapsed: undefined,
+      trickplayElapsed: undefined,
+    });
+    vi.useFakeTimers();
+    vi.setSystemTime(10_000);
+    expect(phasesElapsed({ enrichStartedAt: 9_000 })).toEqual({
+      enrichElapsed: "1s",
+      probeElapsed: undefined,
+      trickplayElapsed: undefined,
+    });
+    vi.useRealTimers();
   });
 });
 

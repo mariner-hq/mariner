@@ -12,6 +12,7 @@ import {
   Star,
   Tv,
   Users,
+  Wrench,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { AdminPageLayout } from "@/components/admin/AdminPageLayout";
@@ -44,6 +45,7 @@ const STAT_TILES: { key: keyof SystemCountsResponse; label: string; icon: Lucide
   { key: "active_sessions", label: strings.admin.overviewReal.statSessions, icon: MonitorPlay },
   { key: "missing_metadata", label: strings.admin.overviewReal.statMissingMetadata, icon: FolderX },
   { key: "needs_review", label: strings.admin.overviewReal.statNeedsReview, icon: Star },
+  { key: "fallback_items", label: strings.admin.overviewReal.statFallbackItems, icon: Wrench },
 ];
 
 /** Server identity card — name/version/uptime/host/os/arch from the API. The

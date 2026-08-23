@@ -86,6 +86,16 @@ export function AdminHealthPage() {
           />
 
           <HealthBucket
+            title={strings.admin.healthReal.fallback}
+            body={strings.admin.healthReal.fallbackBody}
+            items={data.fallback.items}
+            actionLabel={strings.admin.healthReal.fixMetadata}
+            actionIcon="fix"
+            busy={false}
+            onAction={(item) => setResolveTarget({ id: item.id, label: item.title ?? item.path })}
+          />
+
+          <HealthBucket
             title={strings.admin.healthReal.missing}
             body={strings.admin.healthReal.missingBody}
             items={data.missing.items}
