@@ -356,6 +356,14 @@ pub(crate) fn hardware_encoder_for(
             ],
             vec!["-vf".into(), "format=nv12,hwupload".into()],
         ),
+        // V4L2 M2M takes CPU frames directly (no hwupload / no device flag);
+        // ffmpeg auto-selects the right /dev/video* node. Only wired for H.264
+        // — the most common Pi/ARM target — other codecs fall back to software.
+        Mechanism::V4L2M2M => (
+            v4l2_m2m_video_encoder_for(sw_encoder)?,
+            Vec::new(),
+            Vec::new(),
+        ),
         _ => return None,
     };
     Some((name.to_string(), input_flags, flags))
@@ -367,6 +375,17 @@ pub(crate) fn vaapi_video_encoder_for(sw_encoder: &str) -> Option<&'static str> 
         "libx264" => Some("h264_vaapi"),
         "libx265" => Some("hevc_vaapi"),
         "libaom-av1" => Some("av1_vaapi"),
+        _ => None,
+    }
+}
+
+/// Map a resolved software encoder to its V4L2 memory-to-memory equivalent
+/// (Raspberry Pi / ARM SoCs). ffmpeg's `h264_v4l2m2m` is the widely-supported
+/// path; H.265/VT-`hevc_v4l2m2m` exists but is less universally available, so
+/// we wire only H.264 for now (others fall back to software).
+pub(crate) fn v4l2_m2m_video_encoder_for(sw_encoder: &str) -> Option<&'static str> {
+    match sw_encoder {
+        "libx264" => Some("h264_v4l2m2m"),
         _ => None,
     }
 }
@@ -775,6 +794,24 @@ mod tests {
     fn software_mechanism_has_no_hardware_encoder() {
         assert!(hardware_encoder_for("libx264", Mechanism::None, 0).is_none());
         assert!(hardware_encoder_for("libx264", Mechanism::Qsv, 0).is_none());
+    }
+
+    #[test]
+    fn v4l2_m2m_encoder_h264() {
+        assert_eq!(v4l2_m2m_video_encoder_for("libx264"), Some("h264_v4l2m2m"));
+        // Only H.264 is wired for V4L2 M2M; other codecs fall back to software.
+        assert_eq!(v4l2_m2m_video_encoder_for("libx265"), None);
+    }
+
+    #[test]
+    fn hardware_encoder_for_v4l2_m2m_cpu_frames_no_device_flags() {
+        // V4L2 M2M feeds CPU frames directly: no pre-input device init and no
+        // hwupload filter (unlike VAAPI). ffmpeg auto-selects the /dev/video* node.
+        let (name, input_flags, flags) =
+            hardware_encoder_for("libx264", Mechanism::V4L2M2M, 1).unwrap();
+        assert_eq!(name, "h264_v4l2m2m");
+        assert!(input_flags.is_empty());
+        assert!(flags.is_empty());
     }
 
     // ------------------------------------------------------------------

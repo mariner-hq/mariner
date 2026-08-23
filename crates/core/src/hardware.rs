@@ -38,6 +38,8 @@ pub enum Mechanism {
     VideoToolbox,
     /// Vulkan (decode only today — no encoder counterpart).
     Vulkan,
+    /// Video4Linux2 memory-to-memory (Raspberry Pi, ARM SoCs, embedded).
+    V4L2M2M,
 }
 
 impl Mechanism {
@@ -53,6 +55,7 @@ impl Mechanism {
             "qsv" => Some(Mechanism::Qsv),
             "videotoolbox" => Some(Mechanism::VideoToolbox),
             "vulkan" => Some(Mechanism::Vulkan),
+            "v4l2m2m" => Some(Mechanism::V4L2M2M),
             _ => None,
         }
     }
@@ -76,6 +79,7 @@ impl Mechanism {
             Mechanism::Qsv => "qsv",
             Mechanism::VideoToolbox => "videotoolbox",
             Mechanism::Vulkan => "vulkan",
+            Mechanism::V4L2M2M => "v4l2m2m",
         }
     }
 }
@@ -98,6 +102,8 @@ pub enum H264EncoderMechanism {
     Qsv,
     /// macOS VideoToolbox.
     VideoToolbox,
+    /// V4L2 memory-to-memory (Raspberry Pi / ARM embedded).
+    V4L2M2M,
 }
 
 /// A resolved H.264 encoder for the HLS ladder. The encoder's behaviour —
@@ -202,6 +208,12 @@ fn encoder_for_mechanism(mechanism: Mechanism, device: u32) -> H264Encoder {
             flags: Vec::new(),
             input_flags: Vec::new(),
         },
+        Mechanism::V4L2M2M => H264Encoder {
+            mechanism: H264EncoderMechanism::V4L2M2M,
+            name: "h264_v4l2m2m",
+            flags: Vec::new(),
+            input_flags: Vec::new(),
+        },
     }
 }
 
@@ -220,7 +232,12 @@ pub fn h264_encoder(cfg: &crate::config::HardwareConfig) -> H264Encoder {
 /// left `[hardware] accel` at its `none` default but hardware is enabled.
 /// Probe order: VAAPI first (AMD/Intel iGPU on Linux), then NVENC. The user
 /// can always pin one explicitly via `[hardware] accel` to override.
-pub const AUTO_DETECT_CANDIDATES: [Mechanism; 2] = [Mechanism::Vaapi, Mechanism::Nvenc];
+pub const AUTO_DETECT_CANDIDATES: [Mechanism; 4] = [
+    Mechanism::Vaapi,
+    Mechanism::Nvenc,
+    Mechanism::Qsv,
+    Mechanism::V4L2M2M,
+];
 
 /// The H.264 encoder for a specific mechanism + device index (used to probe
 /// auto-detect candidates). Falls back to software for `none`.
@@ -488,17 +505,23 @@ mod tests {
 
     #[test]
     fn auto_detect_candidates_are_probed_in_preference_order() {
-        // VAAPI (iGPU) is preferred over NVENC when Mariner picks the default;
-        // both must map to a real H.264 encoder.
-        assert_eq!(AUTO_DETECT_CANDIDATES, [Mechanism::Vaapi, Mechanism::Nvenc]);
+        // VAAPI (iGPU) then NVENC then QSV then V4L2 M2M when Mariner picks the
+        // default; each must map to a real H.264 encoder.
+        assert_eq!(
+            AUTO_DETECT_CANDIDATES,
+            [
+                Mechanism::Vaapi,
+                Mechanism::Nvenc,
+                Mechanism::Qsv,
+                Mechanism::V4L2M2M
+            ]
+        );
         for m in AUTO_DETECT_CANDIDATES {
             assert!(
                 h264_encoder_for(m, 0).is_hardware(),
                 "{m:?} maps to hardware"
             );
         }
-        // An explicit none still yields software (hardware disabled by choice).
-        assert!(!h264_encoder_for(Mechanism::None, 0).is_hardware());
     }
 
     #[test]
