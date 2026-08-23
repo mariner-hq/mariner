@@ -436,6 +436,16 @@ async fn generate_sprite_with_ffmpeg(
     let mut cmd = tokio::process::Command::new(&runner.ffmpeg);
     cmd.arg("-hide_banner").arg("-loglevel").arg("error");
 
+    // Decode only keyframes. `fps=1/N` in the filter graph discards most
+    // decoded frames, but ffmpeg still decodes and scales EVERY input frame to
+    // find them — for a 2h film that's ~200k frames just to keep ~600. That
+    // full pass is the dominant cost (a single sprite took ~284s). Skipping
+    // non-keyframes (~1-2/sec of encoded video) cuts the decode set by 20-30x
+    // while still sampling one thumbnail per interval, so sprite generation
+    // drops to a few seconds. (Note: `-skip_frame nokey` needs software
+    // decode — hardware hwaccel below degrades to this faster keyframe path.)
+    cmd.arg("-skip_frame").arg("nokey");
+
     // Inject hwaccel flags before `-i` when hardware decode is active.
     if runner.hwaccel.is_active() {
         cmd.arg("-hwaccel").arg(runner.hwaccel.ffmpeg_flag());
