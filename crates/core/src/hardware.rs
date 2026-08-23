@@ -341,10 +341,10 @@ pub async fn probe_h264_encoder(encoder: &H264Encoder, probe: bool) -> Result<()
     // Surface-fed encoders (VAAPI) need the CPU frame uploaded into the
     // device and must NOT also get a `-pix_fmt` override (it would fight the
     // graph's format). Both facts derive from the mechanism in one place.
-    if encoder.filter_suffix().is_empty() {
-        cmd.arg("-pix_fmt").arg("yuv420p");
+    if let Some(graph) = probe_upload_graph(encoder) {
+        cmd.arg("-vf").arg(graph);
     } else {
-        cmd.arg("-vf").arg(encoder.filter_suffix());
+        cmd.arg("-pix_fmt").arg("yuv420p");
     }
     cmd.arg("-c:v")
         .arg(encoder.name)
@@ -375,6 +375,20 @@ pub async fn probe_h264_encoder(encoder: &H264Encoder, probe: bool) -> Result<()
             encoder.name,
             stderr.trim()
         ))
+    }
+}
+
+/// The `-vf` filter graph for the startup probe, or `None` when the encoder
+/// takes CPU frames directly (then a `-pix_fmt yuv420p` override is applied).
+/// `filter_suffix()` is comma-led because it appends to the HLS ladder's
+/// scale/format chain; a standalone `-vf` needs its own base filter, else the
+/// leading comma creates an empty filter (`No such filter: ''`).
+fn probe_upload_graph(encoder: &H264Encoder) -> Option<String> {
+    let suffix = encoder.filter_suffix();
+    if suffix.is_empty() {
+        None
+    } else {
+        Some(format!("scale=320:180,format=yuv420p{suffix}"))
     }
 }
 
@@ -501,6 +515,21 @@ mod tests {
             "NVENC keeps the yuv420p override"
         );
         assert_eq!(H264Encoder::software().filter_suffix(), "");
+    }
+
+    #[test]
+    fn probe_upload_graph_is_standalone_graph_for_surface_encoders() {
+        // VAAPI's suffix is comma-led (it appends to the ladder); standalone it
+        // must get a base filter, else `No such filter: ''`.
+        let va = h264_encoder(&cfg("vaapi", 0, true));
+        assert_eq!(
+            probe_upload_graph(&va),
+            Some("scale=320:180,format=yuv420p,format=nv12,hwupload".to_string())
+        );
+        // CPU-fed encoders skip the graph and use -pix_fmt instead.
+        let nv = h264_encoder(&cfg("nvenc", 0, true));
+        assert_eq!(probe_upload_graph(&nv), None);
+        assert_eq!(probe_upload_graph(&H264Encoder::software()), None);
     }
 
     #[test]
