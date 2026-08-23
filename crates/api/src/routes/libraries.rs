@@ -1505,57 +1505,67 @@ mod tests {
             let sprite_dir = trickplay_dir.path().join(item.id.to_string());
             std::fs::create_dir_all(&sprite_dir).unwrap();
             std::fs::write(sprite_dir.join("sprite.jpg"), b"jpg").unwrap();
-            sqlx::query(
-                "INSERT INTO trickplay_data \
-                 (id, media_item_id, frame_count, interval_seconds, thumb_width, \
-                  thumb_height, tile_columns, tile_rows, sprite_path, manifest_json, \
-                  source_mtime, created_at, updated_at) \
-                 VALUES (?1, ?2, 72, 10, 320, 180, 10, 8, ?3, ?4, ?5, ?5, ?5)",
+            mariner_core::models::trickplay::store_trickplay_data(
+                &db.pool,
+                &db.handle,
+                item.id.clone(),
+                &mariner_core::models::TrickplaySpriteResult {
+                    frame_count: 72,
+                    interval_seconds: 10,
+                    thumb_width: 320,
+                    thumb_height: 180,
+                    tile_columns: 10,
+                    tile_rows: 8,
+                    sprite_path: format!("{}/sprite.jpg", item.id),
+                    manifest_json: r#"[{"t":0,"x":0,"y":0}]"#.to_string(),
+                },
+                now_secs(),
             )
-            .bind(format!("tp-{}", item.id))
-            .bind(item.id.to_string())
-            .bind(format!("{}/sprite.jpg", item.id))
-            .bind(r#"[{"t":0,"x":0,"y":0}]"#)
-            .bind(now_secs())
-            .execute(&db.pool)
             .await
             .expect("store trickplay row");
 
             let subtitle_cache = subtitle_dir.path().join(item.id.to_string());
             std::fs::create_dir_all(&subtitle_cache).unwrap();
             std::fs::write(subtitle_cache.join("track.vtt"), b"WEBVTT").unwrap();
-            sqlx::query(
-                "INSERT INTO subtitles \
-                 (id, media_item_id, format, source, converted_path, created_at, updated_at) \
-                 VALUES (?1, ?2, 'vtt', 'external', ?3, ?4, ?4)",
+            mariner_core::models::subtitle::insert_or_ignore(
+                &db.handle,
+                &mariner_core::models::NewSubtitle {
+                    media_item_id: item.id.clone(),
+                    language: None,
+                    format: "vtt".to_string(),
+                    source: mariner_core::models::SubtitleSource::External,
+                    forced: false,
+                    is_default: false,
+                    track_index: None,
+                    file_path: None,
+                    converted_path: Some(
+                        subtitle_cache
+                            .join("track.vtt")
+                            .to_string_lossy()
+                            .to_string(),
+                    ),
+                    created_at: now_secs(),
+                    updated_at: now_secs(),
+                },
             )
-            .bind(mariner_core::domain::ItemId::new().to_string())
-            .bind(item.id.to_string())
-            .bind(
-                subtitle_cache
-                    .join("track.vtt")
-                    .to_string_lossy()
-                    .to_string(),
-            )
-            .bind(now_secs())
-            .execute(&db.pool)
             .await
             .expect("store subtitle row");
 
             let download_file = download_dir.path().join(format!("dl-{}", item.id));
             std::fs::write(&download_file, b"mp4").unwrap();
-            sqlx::query(
-                "INSERT INTO downloads \
-                 (id, user_id, media_item_id, device_id, file_path, file_size, \
-                  created_at, expires_at) \
-                 VALUES (?1, ?2, ?3, 'test', ?4, 4, ?5, ?5)",
+            mariner_core::models::download::insert(
+                &db.handle,
+                mariner_core::DownloadId::new(),
+                &mariner_core::models::download::NewDownload {
+                    user_id: user_id.clone(),
+                    media_item_id: item.id.clone(),
+                    device_id: "test".to_string(),
+                    file_path: download_file.to_string_lossy().to_string(),
+                    file_size: 4,
+                    created_at: now_secs(),
+                    expires_at: now_secs(),
+                },
             )
-            .bind(mariner_core::domain::ItemId::new().to_string())
-            .bind(user_id.to_string())
-            .bind(item.id.to_string())
-            .bind(download_file.to_string_lossy().to_string())
-            .bind(now_secs())
-            .execute(&db.pool)
             .await
             .expect("store download row");
         }
