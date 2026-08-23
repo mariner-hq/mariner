@@ -329,10 +329,7 @@ mod tests {
 
     async fn mock_setup() -> (MockServer, WikipediaEnricher) {
         let server = MockServer::start().await;
-        let client = reqwest::Client::builder()
-            .timeout(std::time::Duration::from_secs(5))
-            .build()
-            .expect("test client should build");
+        let client = crate::metadata::http_client::build_test_http_client();
         let enricher = WikipediaEnricher::with_mock_base(client, server.uri());
         (server, enricher)
     }

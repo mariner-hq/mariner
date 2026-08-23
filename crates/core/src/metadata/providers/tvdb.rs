@@ -725,7 +725,6 @@ impl MatchProvider for TvdbProvider {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
     use wiremock::matchers::{body_json, header, method, path, query_param};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -820,10 +819,7 @@ mod tests {
     /// lazy-login step does not issue a real HTTP request.
     async fn mock_setup() -> (MockServer, TvdbProvider) {
         let server = MockServer::start().await;
-        let client = reqwest::Client::builder()
-            .timeout(Duration::from_secs(5))
-            .build()
-            .expect("test client should build");
+        let client = crate::metadata::http_client::build_test_http_client();
         let base = format!("{}/v4", server.uri());
         let provider = TvdbProvider::with_mock_base(TvdbMockBaseConfig {
             api_key: "test-api-key".into(),
@@ -838,10 +834,7 @@ mod tests {
     /// login (no pre-set token) — used for login-related tests.
     async fn mock_setup_unauthenticated() -> (MockServer, TvdbProvider) {
         let server = MockServer::start().await;
-        let client = reqwest::Client::builder()
-            .timeout(Duration::from_secs(5))
-            .build()
-            .expect("test client should build");
+        let client = crate::metadata::http_client::build_test_http_client();
         let base = format!("{}/v4", server.uri());
         // Use a provider with no token to trigger lazy login.
         let provider = TvdbProvider {

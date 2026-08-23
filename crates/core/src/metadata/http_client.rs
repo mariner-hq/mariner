@@ -49,3 +49,18 @@ pub fn build_http_client() -> Result<HttpClient, ProviderError> {
         .build()
         .map_err(|e| ProviderError::ProviderFailure(format!("failed to build HTTP client: {e}")))
 }
+
+/// Build an HTTP client for tests that talk to a local wiremock server.
+///
+/// This deliberately disables proxying: `reqwest` honors `HTTP(S)_PROXY` by
+/// default, so on machines with those env vars set a loopback wiremock request
+/// is routed through the proxy and fails (e.g. HTTP 511) instead of reaching
+/// the mock. Tests mock network calls — they must never go through a proxy.
+#[cfg(test)]
+pub fn build_test_http_client() -> HttpClient {
+    reqwest::Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(10))
+        .build()
+        .expect("test HTTP client should build")
+}
