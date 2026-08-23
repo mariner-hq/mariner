@@ -79,6 +79,12 @@ vi.mock("hls.js", () => {
       hlsMockRef.current = this;
     }
     emit(event: string, data?: unknown) {
+      if (event === "hlsLevelsUpdated") {
+        // hls.js sets its `levels` array before emitting LEVELS_UPDATED —
+        // mirror that so the height-based level resolution reads it.
+        const levels = (data as { levels?: unknown[] } | undefined)?.levels;
+        if (Array.isArray(levels)) this.levels = levels;
+      }
       for (const listener of this.listeners[event] ?? []) listener(event, data);
     }
   }

@@ -9,6 +9,7 @@ import type { MediaDispatch } from "@/features/player/lib/media-reducer";
 import { MAX_FATAL_RECOVERIES } from "@/features/player/lib/player-constants";
 import { attemptPlay } from "@/features/player/lib/player-utils";
 import { qualityOptions } from "@/features/player/lib/quality-options";
+import { resolveHlsLevelIndex } from "@/features/player/lib/hls-level-resolve";
 import { strings } from "@/lib/strings";
 
 interface PlaybackAttachParams {
@@ -19,6 +20,9 @@ interface PlaybackAttachParams {
   startSeconds: number | null;
   hlsUrl: string | null;
   sessionId: string | undefined;
+  /** The ladder-order active tiers from the session response — manual quality
+   *  choices are ladder indices into it, resolved to an hls.js level by height. */
+  tiers: string[] | undefined;
   manualLevelRef: RefObject<string | null>;
   recoveriesRef: RefObject<number>;
   autoPlayRef: RefObject<boolean>;
@@ -43,6 +47,7 @@ export function usePlaybackAttach({
   startSeconds,
   hlsUrl,
   sessionId,
+  tiers,
   manualLevelRef,
   recoveriesRef,
   autoPlayRef,
@@ -145,7 +150,11 @@ export function usePlaybackAttach({
             }
             hlsInstance.currentLevel = top;
           } else if (chosen !== AUTO_QUALITY_ID) {
-            hlsInstance.currentLevel = Number(chosen);
+            // Reapply a manual choice. The quality id is a ladder index, but
+            // hls.js reorders levels, so resolve the level index by matching
+            // the chosen tier's height instead of trusting `Number(chosen)`.
+            const resolved = resolveHlsLevelIndex(data.levels, tiers, chosen);
+            if (resolved !== null) hlsInstance.currentLevel = resolved;
           }
         });
         // The selector reflects the USER's choice (Auto until they pick one) —
@@ -226,6 +235,7 @@ export function usePlaybackAttach({
     startSeconds,
     hlsUrl,
     sessionId,
+    tiers,
     videoRef,
     hlsRef,
     manualLevelRef,
