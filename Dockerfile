@@ -99,12 +99,13 @@ FROM debian:trixie-slim AS runtime
 # ca-certificates — HTTPS to metadata providers (TMDb/TVDb/MusicBrainz/…).
 # curl — HEALTHCHECK below + operator debugging.
 # libva2/mesa-va-drivers + codec libs — the distro runtime deps of the
-# (dynamically-linked) ffmpeg artifact: VAAPI stack + x264/x265/lame/opus/….
+# (dynamically-linked) ffmpeg artifact: VAAPI stack, oneVPL (QSV) runtime,
+# and x264/x265/lame/opus/….
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         ca-certificates \
         curl \
-        libva2 libva-drm2 mesa-va-drivers libdrm2 \
+        libva2 libva-drm2 mesa-va-drivers libdrm2 libvpl2 \
         libmp3lame0 libopus0 libvorbis0a libvorbisenc2 libx264-164 libx265-215 \
     && rm -rf /var/lib/apt/lists/*
 
