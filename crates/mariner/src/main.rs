@@ -355,6 +355,12 @@ async fn main() {
         )
         .with_write_actor(write_actor_handle.clone());
         state = state.with_item_service(item_svc);
+        // Both the item and library services clean the same per-item caches;
+        // applied once from config so there is no stale delegation between them.
+        state = state.with_cleaners(mariner_core::services::CacheCleaner::new(
+            config.subtitles.cache_dir.clone(),
+            config.trickplay.cache_dir.clone(),
+        ));
     }
     if let Some(svc) = enrichment {
         state = state.with_enrichment(svc);

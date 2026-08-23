@@ -228,6 +228,32 @@ pub async fn find_by_item_id(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
+/// All download rows for many media items — used by the library-delete path to
+/// collect every item's cache files in one query before the rows cascade away.
+pub async fn find_by_item_ids(
+    executor: impl sqlx::Executor<'_, Database = Sqlite>,
+    item_ids: &[ItemId],
+) -> Result<Vec<Download>, ModelError> {
+    if item_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut builder = sqlx::QueryBuilder::<Sqlite>::new(
+        "SELECT id, user_id, media_item_id, device_id, file_path, \
+                file_size, created_at, expires_at \
+         FROM downloads WHERE media_item_id IN (",
+    );
+    let mut separated = builder.separated(", ");
+    for id in item_ids {
+        separated.push_bind(id.clone());
+    }
+    separated.push_unseparated(")");
+    builder
+        .build_query_as::<Download>()
+        .fetch_all(executor)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
 /// All download rows for a user — used by the user-delete path to remove
 /// cached files before the FK cascade removes the rows.
 pub async fn find_by_user_id(

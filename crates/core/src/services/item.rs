@@ -3,31 +3,25 @@
 //! One business capability: removing a media item from the library. The DB
 //! rows go through the WriteActor's `DeleteItem` command (RESTRICT rows are
 //! deleted in FK order); server-owned caches (downloads, subtitles, trickplay)
-//! are collected for the caller to remove — media files on disk are never
-//! touched.
+//! are collected and removed by a DETACHED background task. Media files on disk
+//! are never touched. The background cleanup never shapes the public method
+//! signatures (`Result<(), ServiceError>`) — it runs fire-and-forget after the
+//! DB commit so a slow/unavailable filesystem can't block the delete request.
 
 use crate::domain::ItemId;
 use crate::models::error::ModelError;
 use crate::models::{download, media_item};
-use crate::services::ServiceError;
+use crate::services::{CacheCleaner, ServiceError};
 use crate::write_actor::WriteActorHandle;
 use sqlx::SqlitePool;
 use std::path::PathBuf;
 
-/// Result of a deletion: the server-owned cache paths the caller should
-/// remove (in one `spawn_blocking` pass, ADR-016) after the DB commit.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ItemDeleteResult {
-    pub cache_paths: Vec<PathBuf>,
-}
-
-/// Media item deletion — DB teardown plus cache-path collection.
-#[derive(Debug, Clone)]
+/// A media-item deletion service.
+#[derive(Clone)]
 pub struct ItemService {
     pool: SqlitePool,
     write_actor: Option<WriteActorHandle>,
-    subtitles_cache_dir: PathBuf,
-    trickplay_cache_dir: PathBuf,
+    cache_cleaner: CacheCleaner,
 }
 
 impl ItemService {
@@ -39,14 +33,20 @@ impl ItemService {
         Self {
             pool,
             write_actor: None,
-            subtitles_cache_dir,
-            trickplay_cache_dir,
+            cache_cleaner: CacheCleaner::new(subtitles_cache_dir, trickplay_cache_dir),
         }
     }
 
     /// Attach the write actor. Called after construction in the binary crate.
     pub fn with_write_actor(mut self, handle: WriteActorHandle) -> Self {
         self.write_actor = Some(handle);
+        self
+    }
+
+    /// Replace the cache dirs this service cleans. Configured once at startup;
+    /// there is no pointer shared with another service to keep in sync.
+    pub fn with_cache_cleaner(mut self, cleaner: CacheCleaner) -> Self {
+        self.cache_cleaner = cleaner;
         self
     }
 
@@ -58,27 +58,23 @@ impl ItemService {
 
     /// Delete a media item and everything that references it.
     ///
-    /// Returns the cache paths to clean up (download files, the per-item
-    /// subtitle dir, the per-item trickplay dir). `MediaItemNotFound` when the
-    /// item does not exist. A later rescan re-imports the file.
-    pub async fn delete(&self, item_id: ItemId) -> Result<ItemDeleteResult, ServiceError> {
+    /// The DB teardown is synchronous; the server-owned cache files (download
+    /// files, the per-item subtitle dir, the per-item trickplay dir) are
+    /// removed by a background task. `MediaItemNotFound` when the item does not
+    /// exist. A later rescan re-imports the file.
+    pub async fn delete(&self, item_id: ItemId) -> Result<(), ServiceError> {
         // Existence check first — 404 for unknown ids, and the download rows
         // must be read before the cascade removes them.
         media_item::find_by_id(&self.pool, item_id.clone()).await?;
         let downloads = download::find_by_item_id(&self.pool, item_id.clone()).await?;
-
-        let mut cache_paths: Vec<PathBuf> = downloads
-            .iter()
-            .map(|d| PathBuf::from(&d.file_path))
-            .collect();
-        cache_paths.push(self.subtitles_cache_dir.join(item_id.to_string()));
-        cache_paths.push(self.trickplay_cache_dir.join(item_id.to_string()));
+        let cache_paths = self.cache_cleaner.item_paths(&item_id, &downloads);
 
         self.wa()?
             .delete_item(item_id)
             .await
             .map_err(|e| ServiceError::Repository(ModelError::DatabaseError(e.to_string())))?;
 
-        Ok(ItemDeleteResult { cache_paths })
+        self.cache_cleaner.spawn_cleanup(cache_paths);
+        Ok(())
     }
 }

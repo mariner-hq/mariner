@@ -1456,6 +1456,163 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn delete_library_cleans_up_items_trickplay_files_and_rows() {
+        use mariner_core::services::CacheCleaner;
+
+        let db = test_db().await;
+        let lib = seed_library(&db.handle, "Movies", LibraryType::Movie).await;
+
+        // Temp cache dirs: per-item sprite/subtitle dirs live under them and
+        // must be removed when the library (and its items) are deleted.
+        let trickplay_dir = tempfile::tempdir().expect("trickplay tempdir");
+        let subtitle_dir = tempfile::tempdir().expect("subtitle tempdir");
+        let download_dir = tempfile::tempdir().expect("download tempdir");
+
+        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
+        // Both the item and library services clean these temp cache dirs.
+        let state = state.with_cleaners(CacheCleaner::new(
+            subtitle_dir.path().to_path_buf(),
+            trickplay_dir.path().to_path_buf(),
+        ));
+
+        let user = state
+            .user_service
+            .register_first_admin("admin", "password", None)
+            .await
+            .expect("register admin");
+        let user_id = user.id.clone();
+        let token = state
+            .auth_service
+            .create_session(user.id)
+            .await
+            .expect("create session");
+
+        // Two items in the library, each with a trickplay row + sprite file, a
+        // subtitle cache row + file, and a download row + file on disk. The
+        // rows are seeded directly (the repos are private to core); the IDs are
+        // opaque to this test.
+        let mut item_ids = Vec::new();
+        for n in 0..2 {
+            let item = seed_item(
+                &db.handle,
+                lib.id.clone(),
+                &format!("/tmp/movies/lib{}.mkv", n),
+                1024,
+            )
+            .await;
+            item_ids.push(item.id.clone());
+
+            let sprite_dir = trickplay_dir.path().join(item.id.to_string());
+            std::fs::create_dir_all(&sprite_dir).unwrap();
+            std::fs::write(sprite_dir.join("sprite.jpg"), b"jpg").unwrap();
+            sqlx::query(
+                "INSERT INTO trickplay_data \
+                 (id, media_item_id, frame_count, interval_seconds, thumb_width, \
+                  thumb_height, tile_columns, tile_rows, sprite_path, manifest_json, \
+                  source_mtime, created_at, updated_at) \
+                 VALUES (?1, ?2, 72, 10, 320, 180, 10, 8, ?3, ?4, ?5, ?5, ?5)",
+            )
+            .bind(format!("tp-{}", item.id))
+            .bind(item.id.to_string())
+            .bind(format!("{}/sprite.jpg", item.id))
+            .bind(r#"[{"t":0,"x":0,"y":0}]"#)
+            .bind(now_secs())
+            .execute(&db.pool)
+            .await
+            .expect("store trickplay row");
+
+            let subtitle_cache = subtitle_dir.path().join(item.id.to_string());
+            std::fs::create_dir_all(&subtitle_cache).unwrap();
+            std::fs::write(subtitle_cache.join("track.vtt"), b"WEBVTT").unwrap();
+            sqlx::query(
+                "INSERT INTO subtitles \
+                 (id, media_item_id, format, source, converted_path, created_at, updated_at) \
+                 VALUES (?1, ?2, 'vtt', 'external', ?3, ?4, ?4)",
+            )
+            .bind(mariner_core::domain::ItemId::new().to_string())
+            .bind(item.id.to_string())
+            .bind(
+                subtitle_cache
+                    .join("track.vtt")
+                    .to_string_lossy()
+                    .to_string(),
+            )
+            .bind(now_secs())
+            .execute(&db.pool)
+            .await
+            .expect("store subtitle row");
+
+            let download_file = download_dir.path().join(format!("dl-{}", item.id));
+            std::fs::write(&download_file, b"mp4").unwrap();
+            sqlx::query(
+                "INSERT INTO downloads \
+                 (id, user_id, media_item_id, device_id, file_path, file_size, \
+                  created_at, expires_at) \
+                 VALUES (?1, ?2, ?3, 'test', ?4, 4, ?5, ?5)",
+            )
+            .bind(mariner_core::domain::ItemId::new().to_string())
+            .bind(user_id.to_string())
+            .bind(item.id.to_string())
+            .bind(download_file.to_string_lossy().to_string())
+            .bind(now_secs())
+            .execute(&db.pool)
+            .await
+            .expect("store download row");
+        }
+
+        let app = router().with_state(state);
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("DELETE")
+                    .uri(format!("/api/v1/libraries/{}", lib.id))
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::NO_CONTENT);
+
+        // The library's media_items and their dependent rows are gone.
+        for query in [
+            "SELECT COUNT(*) FROM media_items",
+            "SELECT COUNT(*) FROM trickplay_data",
+            "SELECT COUNT(*) FROM subtitles",
+            "SELECT COUNT(*) FROM downloads",
+        ] {
+            let count: (i64,) = sqlx::query_as(query).fetch_one(&db.pool).await.unwrap();
+            assert_eq!(
+                count.0, 0,
+                "{query} must be empty after deleting the library"
+            );
+        }
+
+        // The per-item cache dirs and the download files are removed by the
+        // background cleanup task — poll briefly, the 204 already returned.
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let all_gone = item_ids.iter().all(|id| {
+                !trickplay_dir.path().join(id.to_string()).exists()
+                    && !subtitle_dir.path().join(id.to_string()).exists()
+            }) && download_dir
+                .path()
+                .read_dir()
+                .expect("read download dir")
+                .next()
+                .is_none();
+            if all_gone {
+                break;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "per-item cache dirs + download files should be cleaned up (background task)"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    }
+
+    #[tokio::test]
     async fn delete_missing_library_returns_404() {
         let (state, token, _db) = authenticated_test_state().await;
         let app = router().with_state(state);

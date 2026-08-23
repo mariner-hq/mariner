@@ -79,19 +79,7 @@ pub async fn delete_item(
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
     require_admin(&auth)?;
-    let result = service.delete(ItemId::parse_str(&id)?).await?;
-    // Server-owned caches only — download files, the per-item subtitle dir,
-    // the per-item trickplay dir. Media files are never touched. The DB
-    // commit already happened; a cache-cleanup failure is logged, never a
-    // 500 for a completed deletion (a rescan re-creates the caches).
-    tokio::task::spawn_blocking(move || {
-        for path in &result.cache_paths {
-            let _ = std::fs::remove_dir_all(path);
-            let _ = std::fs::remove_file(path);
-        }
-    })
-    .await
-    .unwrap_or_else(|e| tracing::warn!(error = %e, "item cache cleanup task failed"));
+    service.delete(ItemId::parse_str(&id)?).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -290,7 +278,20 @@ mod tests {
         );
         assert_eq!(count(&db.pool, "SELECT COUNT(*) FROM downloads").await, 0);
 
-        // Server-owned caches are gone; the media file is untouched.
+        // Server-owned caches are gone; the media file is untouched. Removal is
+        // a detached background task (non-blocking deletion), so poll briefly
+        // for teardown instead of asserting immediately after the 204.
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            if !dl_path.exists() && !subtitle_file.exists() && !trickplay_file.exists() {
+                break;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "server-owned caches should be cleaned up (background task)"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
         assert!(!dl_path.exists(), "download cache removed");
         assert!(!subtitle_file.exists(), "subtitle cache removed");
         assert!(!trickplay_file.exists(), "trickplay cache removed");

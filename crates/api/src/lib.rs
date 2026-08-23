@@ -507,7 +507,8 @@ impl AppState {
             pool: pool.clone(),
             browse_service: BrowseService::new(pool.clone()),
             genre_service: GenreService::new(pool.clone()),
-            library_service: LibraryService::new(pool.clone()),
+            library_service: LibraryService::new(pool.clone())
+                .with_cache_cleaner(mariner_core::services::CacheCleaner::default_dirs()),
             person_service: PersonService::new(pool.clone()),
             search_service: SearchService::new(pool.clone()),
             smart_playlist_service: SmartPlaylistService::new(pool.clone()),
@@ -614,9 +615,20 @@ impl AppState {
     }
 
     /// Replace the item service — called from `main.rs` so cache directories
-    /// come from config.
+    /// come from config. The library service is NOT touched here: it owns its
+    /// own cache cleaner, set once via [`Self::with_cleaners`] — so there is no
+    /// cross-service delegation that can go stale.
     pub fn with_item_service(mut self, service: ItemService) -> Self {
         self.item_service = service;
+        self
+    }
+
+    /// Set the shared server-owned cache cleaner on both the item and library
+    /// services so a delete in either place removes the same per-item files.
+    /// Configured once at startup — value data, no lockstep to keep in sync.
+    pub fn with_cleaners(mut self, cleaner: mariner_core::services::CacheCleaner) -> Self {
+        self.item_service = self.item_service.with_cache_cleaner(cleaner.clone());
+        self.library_service = self.library_service.with_cache_cleaner(cleaner);
         self
     }
 
@@ -657,6 +669,7 @@ impl AppState {
         handle: &mariner_core::write_actor::WriteActorHandle,
     ) -> Self {
         let h = handle.clone();
+        self.item_service = self.item_service.with_write_actor(h.clone());
         self.library_service = self.library_service.with_write_actor(h.clone());
         self.scan_orchestrator = self.scan_orchestrator.clone().with_write_actor(h.clone());
         self.webhook_service = self.webhook_service.with_write_actor(h.clone());
@@ -670,7 +683,6 @@ impl AppState {
         self.download_service = self.download_service.with_write_actor(h.clone());
         self.override_service = self.override_service.with_write_actor(h.clone());
         self.subtitle_service = self.subtitle_service.with_write_actor(h.clone());
-        self.item_service = self.item_service.with_write_actor(h.clone());
         self
     }
 
