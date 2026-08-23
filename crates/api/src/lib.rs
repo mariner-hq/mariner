@@ -37,6 +37,7 @@ use axum::Json;
 use axum::Router;
 use mariner_core::config_store::ConfigStore;
 use mariner_core::events::EventBus;
+use mariner_core::hardware::Mechanism;
 use mariner_core::scanner::ScanOrchestratorService;
 use mariner_core::services::{
     ActivityFeedService, AuthService, BackupService, BrowseService, CollectionService,
@@ -722,15 +723,20 @@ impl AppState {
         self
     }
 
-    /// Upgrade the transcode service to use NVENC (hardware encoding) when
-    /// NVENC was detected. Takes the already-resolved probe result so the
-    /// hardware check runs only once at startup.
-    pub fn with_nvenc_if(self, available: bool) -> Self {
-        if available {
+    /// Upgrade the transcode service to use hardware encoding for the given
+    /// mechanism when it passed its startup probe. `None` keeps software.
+    /// Takes the already-resolved probe result so the hardware check runs
+    /// only once at startup. The hardware runner is a plain ffmpeg runner —
+    /// the encoder name and device flags are resolved from the mechanism per
+    /// transcode, so this slot is mechanism-agnostic (NVENC, VAAPI, …).
+    pub fn with_hardware_if(self, mechanism: Option<Mechanism>, device: u32) -> Self {
+        if let Some(mech) = mechanism {
             Self {
-                transcode_service: TranscodeService::with_nvenc(
+                transcode_service: TranscodeService::with_hardware(
                     Arc::new(mariner_core::transcode::FfmpegRunner::new()),
-                    Arc::new(mariner_core::transcode::NvencRunner),
+                    Arc::new(mariner_core::transcode::FfmpegRunner::new()),
+                    mech,
+                    device,
                 ),
                 ..self
             }

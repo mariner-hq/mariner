@@ -135,7 +135,10 @@ impl HwAccel {
             | HwAccel::VideoToolbox
             | HwAccel::Qsv
             | HwAccel::Vulkan => vec![],
-            HwAccel::Vaapi => vec!["-vaapi_device".into(), format!("/dev/dri/renderD{device}")],
+            HwAccel::Vaapi => vec![
+                "-vaapi_device".into(),
+                crate::hardware::vaapi_device(device),
+            ],
         }
     }
 }

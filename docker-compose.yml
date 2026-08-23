@@ -76,3 +76,16 @@ services:
     #         - driver: nvidia
     #           count: all
     #           capabilities: [gpu, video]
+
+    # ── Optional: hardware transcoding (VAAPI — AMD/Intel iGPU) ────────────
+    # Pass through the DRI render nodes AND put the container's uid-1000
+    # process in the `render`/`video` groups so it can open them (Mariner is
+    # non-root). The startup probe auto-detects the node, so `device = 0` is
+    # the first one. See docs/deployment.md §Hardware transcoding (VAAPI).
+    # devices:
+    #   - /dev/dri:/dev/dri
+    # group_add:
+    #   - "44"   # video
+    #   - "993"  # render — the one VAAPI actually needs
+    # environment:
+    #   - MARINER_HARDWARE__ACCEL=vaapi

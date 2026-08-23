@@ -529,8 +529,10 @@ pub struct HardwareConfig {
     pub accel: String,
 
     /// Device index for multi-GPU / multi-card setups (default: 0). Only used
-    /// when `accel` is not `none`. Maps to ffmpeg `-gpu` for NVENC and to
-    /// `/dev/dri/renderD{N}` for VAAPI.
+    /// when `accel` is not `none`. Maps to ffmpeg `-gpu` for NVENC; for VAAPI
+    /// it indexes the sorted set of detected `/dev/dri/renderD*` nodes
+    /// (device 0 = first detected node, `renderD128`+ on real machines) — see
+    /// [`crate::hardware::vaapi_device`].
     #[serde(default)]
     pub device: u32,
 

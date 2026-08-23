@@ -7,6 +7,7 @@
 //! The runner is injectable so tests can substitute a stub without a real
 //! ffmpeg on `PATH` — the same pattern as `ProbeService` / `ProbeRunner`.
 
+use crate::hardware::Mechanism;
 use crate::models::technical_info::MediaTechnicalInfo;
 use crate::transcode::{TranscodeError, TranscodeRunner, TranscodeSession};
 use std::path::Path;
@@ -96,39 +97,48 @@ pub(crate) fn container_args(container: &str) -> Option<(&'static str, &'static 
 /// uses a semaphore of 8 for ffprobe).
 const MAX_CONCURRENT_TRANSCODES: usize = 2;
 
-/// Transcoding capability — software + optional hardware (NVENC).
+/// Transcoding capability — software + optional hardware acceleration.
 ///
 /// Owns the decision logic, ffmpeg flag construction, and a
 /// try-hardware-then-software fallback chain. The software runner is always
-/// present. The hardware runner is `None` when NVENC is unavailable at startup.
+/// present. The hardware runner is `None` when no mechanism passed its
+/// startup probe.
 #[derive(Clone)]
 pub struct TranscodeService {
     software_runner: Arc<dyn TranscodeRunner>,
     hardware_runner: Option<Arc<dyn TranscodeRunner>>,
+    /// The active hardware mechanism + device index, used to resolve encoder
+    /// names and device flags at transcode time. `None` when software-only.
+    hardware: Option<(Mechanism, u32)>,
     semaphore: Arc<Semaphore>,
 }
 
 impl TranscodeService {
-    /// Create a software-only transcode service (used when NVENC is
-    /// unavailable or for testing).
+    /// Create a software-only transcode service (used when hardware
+    /// acceleration is unavailable or for testing).
     pub fn new(runner: Arc<dyn TranscodeRunner>) -> Self {
         Self {
             software_runner: runner,
             hardware_runner: None,
+            hardware: None,
             semaphore: Arc::new(Semaphore::new(MAX_CONCURRENT_TRANSCODES)),
         }
     }
 
-    /// Create a service with both software and NVENC runners.
+    /// Create a service with both software and a hardware runner for the
+    /// given mechanism.
     /// `start_transcode` tries the hardware runner first, falling back
     /// to software on failure.
-    pub fn with_nvenc(
+    pub fn with_hardware(
         software: Arc<dyn TranscodeRunner>,
         hardware: Arc<dyn TranscodeRunner>,
+        mechanism: Mechanism,
+        device: u32,
     ) -> Self {
         Self {
             software_runner: software,
             hardware_runner: Some(hardware),
+            hardware: Some((mechanism, device)),
             semaphore: Arc::new(Semaphore::new(MAX_CONCURRENT_TRANSCODES)),
         }
     }
@@ -242,34 +252,62 @@ impl TranscodeService {
 
         let extra_flags = build_extra_flags(base_flags, sw_video_enc, audio_enc);
 
-        // Try hardware path if available and codec-compatible.
-        if let Some(ref hw) = self.hardware_runner {
-            if let Some(hw_video) = nvenc_video_encoder_for(sw_video_enc) {
+        // Try hardware path if available and codec-compatible. `hardware` is
+        // always set whenever `hardware_runner` is (they're built together),
+        // so resolve both in one match.
+        if let (Some(hw), Some((mechanism, device))) =
+            (self.hardware_runner.as_ref(), self.hardware)
+        {
+            if let Some((hw_video, hw_input_flags, hw_flags)) =
+                hardware_encoder_for(sw_video_enc, mechanism, device)
+            {
+                // Device paths/flags are runtime strings (e.g. the resolved
+                // `-vaapi_device` path) that must outlive the ffmpeg run —
+                // build owned values here and borrow them into the runner call.
+                let input_refs: Vec<&str> = hw_input_flags.iter().map(|s| s.as_str()).collect();
+                let mut flags: Vec<String> = extra_flags.iter().map(|s| s.to_string()).collect();
+                flags.extend(hw_flags);
+                let flag_refs: Vec<&str> = flags.iter().map(|s| s.as_str()).collect();
                 match hw
-                    .run(input, hw_video, audio_enc, container_fmt, &extra_flags)
+                    .run(
+                        input,
+                        &input_refs,
+                        &hw_video,
+                        audio_enc,
+                        container_fmt,
+                        &flag_refs,
+                    )
                     .await
                 {
                     Ok(session) => return Ok(session),
                     Err(e) => {
                         tracing::warn!(
+                            mechanism = mechanism.label(),
                             error = %e,
-                            "NVENC transcode failed, falling back to software"
+                            "hardware transcode failed, falling back to software"
                         );
                     }
                 }
             }
         }
 
-        // Software path (also the fallback).
+        // Software path (also the fallback). No pre-input device flags.
         self.software_runner
-            .run(input, sw_video_enc, audio_enc, container_fmt, &extra_flags)
+            .run(
+                input,
+                &[],
+                sw_video_enc,
+                audio_enc,
+                container_fmt,
+                &extra_flags,
+            )
             .await
             .map_err(Into::into)
     }
 }
 
 // ---------------------------------------------------------------------------
-// NVENC encoder mapping
+// Hardware encoder mapping
 // ---------------------------------------------------------------------------
 
 /// Map a resolved software encoder name to its NVENC equivalent.
@@ -283,6 +321,52 @@ pub(crate) fn nvenc_video_encoder_for(sw_encoder: &str) -> Option<&'static str> 
         "libx264" => Some("h264_nvenc"),
         "libx265" => Some("hevc_nvenc"),
         "libaom-av1" => Some("av1_nvenc"),
+        _ => None,
+    }
+}
+
+/// Resolve the hardware encoder identity for the direct-transcode path from
+/// the software encoder name, the active mechanism, and the device index.
+///
+/// Returns `(encoder_name, pre_input_flags, extra_flags)`:
+/// - `pre_input_flags` are emitted before `-i` (device init) — VAAPI's
+///   `-vaapi_device`; empty for NVENC.
+/// - `extra_flags` ride the output section — NVENC's `-gpu`, and VAAPI's
+///   `format=nv12,hwupload` filter so the encoder gets hardware surfaces.
+///
+/// Returns `None` when the mechanism/codec has no direct-transcode wiring
+/// (the caller falls back to software). Mirrors `hardware::h264_encoder`'s
+/// VAAPI device resolution so the path matches the HLS encode.
+pub(crate) fn hardware_encoder_for(
+    sw_encoder: &str,
+    mechanism: Mechanism,
+    device: u32,
+) -> Option<(String, Vec<String>, Vec<String>)> {
+    let (name, input_flags, flags) = match mechanism {
+        Mechanism::Nvenc => (
+            nvenc_video_encoder_for(sw_encoder)?,
+            Vec::new(),
+            vec!["-gpu".into(), device.to_string()],
+        ),
+        Mechanism::Vaapi => (
+            vaapi_video_encoder_for(sw_encoder)?,
+            vec![
+                "-vaapi_device".into(),
+                crate::hardware::vaapi_device(device),
+            ],
+            vec!["-vf".into(), "format=nv12,hwupload".into()],
+        ),
+        _ => return None,
+    };
+    Some((name.to_string(), input_flags, flags))
+}
+
+/// Map a resolved software encoder name to its VAAPI equivalent.
+pub(crate) fn vaapi_video_encoder_for(sw_encoder: &str) -> Option<&'static str> {
+    match sw_encoder {
+        "libx264" => Some("h264_vaapi"),
+        "libx265" => Some("hevc_vaapi"),
+        "libaom-av1" => Some("av1_vaapi"),
         _ => None,
     }
 }
@@ -656,6 +740,43 @@ mod tests {
         assert_eq!(nvenc_video_encoder_for("libvpx-vp9"), None);
     }
 
+    #[test]
+    fn hardware_encoder_for_returns_name_and_device_flags_for_nvenc() {
+        // NVENC: encoder name + `-gpu <device>` in the output flags, no
+        // pre-input flags.
+        let (name, input_flags, flags) =
+            hardware_encoder_for("libx264", Mechanism::Nvenc, 2).unwrap();
+        assert_eq!(name, "h264_nvenc");
+        assert!(input_flags.is_empty());
+        assert_eq!(flags, vec!["-gpu".to_string(), "2".to_string()]);
+    }
+
+    #[test]
+    fn hardware_encoder_for_vaapi_uploads_and_init_device() {
+        // VAAPI: `-vaapi_device` must precede `-i`, and the encoder needs a
+        // `format=nv12,hwupload` graph (it only consumes hardware surfaces).
+        let (name, input_flags, flags) =
+            hardware_encoder_for("libx264", Mechanism::Vaapi, 3).unwrap();
+        assert_eq!(name, "h264_vaapi");
+        assert_eq!(
+            input_flags,
+            vec![
+                "-vaapi_device".to_string(),
+                crate::hardware::vaapi_device(3)
+            ]
+        );
+        assert_eq!(
+            flags,
+            vec!["-vf".to_string(), "format=nv12,hwupload".to_string()]
+        );
+    }
+
+    #[test]
+    fn software_mechanism_has_no_hardware_encoder() {
+        assert!(hardware_encoder_for("libx264", Mechanism::None, 0).is_none());
+        assert!(hardware_encoder_for("libx264", Mechanism::Qsv, 0).is_none());
+    }
+
     // ------------------------------------------------------------------
     // Hardware/software routing
     // ------------------------------------------------------------------
@@ -693,6 +814,7 @@ mod tests {
         async fn run(
             &self,
             _input: &Path,
+            _pre_input_flags: &[&str],
             _video_encoder: &str,
             _audio_encoder: &str,
             _container_format: &str,
@@ -721,7 +843,7 @@ mod tests {
     async fn nvenc_available_routes_to_hardware() {
         let sw = Arc::new(RecordingRunner::new_success());
         let hw = Arc::new(RecordingRunner::new_success());
-        let service = TranscodeService::with_nvenc(sw.clone(), hw.clone());
+        let service = TranscodeService::with_hardware(sw.clone(), hw.clone(), Mechanism::Nvenc, 0);
 
         let result = service
             .start_transcode(
@@ -736,6 +858,31 @@ mod tests {
 
         assert!(result.is_ok(), "transcode should succeed");
         assert_eq!(hw.call_count(), 1, "hardware runner should be called once");
+        assert_eq!(sw.call_count(), 0, "software runner should not be called");
+    }
+
+    #[tokio::test]
+    async fn vaapi_routes_to_hardware_with_upload_graph() {
+        // VAAPI is wired into direct transcode: even the recording runner is
+        // a hardware runner, so with a VAAPI mechanism the hardware path is
+        // taken.
+        let sw = Arc::new(RecordingRunner::new_success());
+        let hw = Arc::new(RecordingRunner::new_success());
+        let service = TranscodeService::with_hardware(sw.clone(), hw.clone(), Mechanism::Vaapi, 0);
+
+        let result = service
+            .start_transcode(
+                Path::new("/dev/null"),
+                &TranscodeProfile {
+                    container: "mp4".into(),
+                    video_codec: Some("h264".into()),
+                    audio_codec: Some("aac".into()),
+                },
+            )
+            .await;
+
+        assert!(result.is_ok(), "transcode should succeed");
+        assert_eq!(hw.call_count(), 1, "hardware runner should be called");
         assert_eq!(sw.call_count(), 0, "software runner should not be called");
     }
 
@@ -763,7 +910,7 @@ mod tests {
     async fn nvenc_runtime_failure_falls_back_to_software() {
         let sw = Arc::new(RecordingRunner::new_success());
         let hw = Arc::new(RecordingRunner::new_failure());
-        let service = TranscodeService::with_nvenc(sw.clone(), hw.clone());
+        let service = TranscodeService::with_hardware(sw.clone(), hw.clone(), Mechanism::Nvenc, 0);
 
         let result = service
             .start_transcode(
@@ -776,7 +923,7 @@ mod tests {
             )
             .await;
 
-        assert!(result.is_ok(), "transcode should succeed via fallback");
+        assert!(result.is_ok(), "transcode should succeed");
         assert_eq!(hw.call_count(), 1, "hardware runner should be called once");
         assert_eq!(
             sw.call_count(),
@@ -789,7 +936,7 @@ mod tests {
     async fn nvenc_unsupported_codec_falls_back_to_software() {
         let sw = Arc::new(RecordingRunner::new_success());
         let hw = Arc::new(RecordingRunner::new_success());
-        let service = TranscodeService::with_nvenc(sw.clone(), hw.clone());
+        let service = TranscodeService::with_hardware(sw.clone(), hw.clone(), Mechanism::Nvenc, 0);
 
         let result = service
             .start_transcode(
