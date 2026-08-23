@@ -88,18 +88,24 @@ COPY web/ ./
 RUN pnpm run build
 
 # ── Stage 3: runtime ─────────────────────────────────────────────────────────
-# The static ffmpeg/ffprobe artifact — pulled via a pass-through stage (COPY
-# --from cannot expand ARGs; FROM at global scope can).
+# The ffmpeg/ffprobe artifact — pulled via a pass-through stage (COPY --from
+# cannot expand ARGs; FROM at global scope can). VAAPI uses Debian's matched
+# libva + Mesa VA driver, installed directly here (same source as the
+# artifact's builder), so ffmpeg finds them at the standard /usr/lib path.
 FROM ${MARINER_FFMPEG_IMAGE} AS mariner-ffmpeg
 
 FROM debian:trixie-slim AS runtime
 
 # ca-certificates — HTTPS to metadata providers (TMDb/TVDb/MusicBrainz/…).
 # curl — HEALTHCHECK below + operator debugging.
+# libva2/mesa-va-drivers + codec libs — the distro runtime deps of the
+# (dynamically-linked) ffmpeg artifact: VAAPI stack + x264/x265/lame/opus/….
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         ca-certificates \
         curl \
+        libva2 libva-drm2 mesa-va-drivers libdrm2 \
+        libmp3lame0 libopus0 libvorbis0a libvorbisenc2 libx264-164 libx265-215 \
     && rm -rf /var/lib/apt/lists/*
 
 # The three COPY steps are separate layers on purpose: keeping every layer
