@@ -53,6 +53,11 @@ services:
       # Your media — mounted read-only; Mariner never writes into libraries.
       - /path/to/your/media:/media:ro
 
+      # Persistent config — the container's CWD is /app, so Config::load
+      # picks up /app/mariner.toml automatically (read-only; Mariner never
+      # writes it). uid 1000 must be able to read it (repo files already are).
+      - ./mariner.toml:/app/mariner.toml:ro
+
       # Persistent data — one mount covers all three writable defaults:
       #   /app/data/mariner.db   → SQLite database
       #   /app/data/subtitles    → subtitle cache (MAR-030)
@@ -62,13 +67,38 @@ services:
       # (A named volume needs no chown — Docker seeds ownership from the image.)
       - ./data:/app/data
 
-    # ── Optional: hardware transcoding (NVENC — MAR-029) ──────────────────
-    # Requires the NVIDIA Container Toolkit installed on the host
-    # (https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html)
-    # and an NVIDIA driver with NVENC support. Uncomment this block to pass
-    # the GPU through. Without it the image still works — software
-    # transcoding is always available. The `video` capability is what exposes
-    # the NVENC/NVDEC APIs to ffmpeg inside the container.
+    # ── Hardware transcoding ──────────────────────────────────────────────
+    # Two mutually-exclusive paths. Pick ONE, never both:
+    #
+    #   A) VAAPI (AMD/Intel iGPU) — the default, active below.
+    #   B) NVIDIA (NVENC/NVDEC) — via the NVIDIA Container Toolkit; replace
+    #      the VAAPI devices/group_add with the commented deploy: block.
+    #
+    # They conflict: the NVIDIA toolkit's CDI injection and an explicit
+    # /dev/dri mount fight over /dev and cannot coexist.
+    #
+    # A) VAAPI — AMD Radeon / Intel iGPU on Linux.
+    #    Pass the DRI render nodes AND put the container's uid-1000 process in
+    #    the `render`/`video` groups so it can open them (Mariner is non-root).
+    #    The startup probe auto-detects the node; the `device` index in
+    #    mariner.toml picks which node (see the [hardware] section there).
+    #    This does NOT work for NVIDIA GPUs — see B).
+    devices:
+      - /dev/dri:/dev/dri
+    group_add:
+      - "44"   # video — the card nodes
+      # render — the node VAAPI actually needs. The GID is NOT the same on
+      # every distro: Ubuntu/Debian use 993, this box (and several others)
+      # use 990. Match this to YOUR host: `getent group render`.
+      - "990"
+    #
+    # B) NVIDIA NVENC/NVDEC — requires the NVIDIA Container Toolkit installed
+    #    on the host (https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html)
+    #    plus an NVIDIA driver with NVENC/NVDEC support. It injects the
+    #    /dev/nvidia* nodes ffmpeg's h264_nvenc/hevc_nvenc talk to — a plain
+    #    /dev/dri mount cannot reach them. To use it: delete the VAAPI
+    #    devices/group_add above and uncomment this block, then set
+    #    accel = "nvenc" (+ device = 0) in mariner.toml.
     # deploy:
     #   resources:
     #     reservations:
@@ -76,16 +106,3 @@ services:
     #         - driver: nvidia
     #           count: all
     #           capabilities: [gpu, video]
-
-    # ── Optional: hardware transcoding (VAAPI — AMD/Intel iGPU) ────────────
-    # Pass through the DRI render nodes AND put the container's uid-1000
-    # process in the `render`/`video` groups so it can open them (Mariner is
-    # non-root). The startup probe auto-detects the node, so `device = 0` is
-    # the first one. See docs/deployment.md §Hardware transcoding (VAAPI).
-    # devices:
-    #   - /dev/dri:/dev/dri
-    # group_add:
-    #   - "44"   # video
-    #   - "993"  # render — the one VAAPI actually needs
-    # environment:
-    #   - MARINER_HARDWARE__ACCEL=vaapi
