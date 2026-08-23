@@ -411,10 +411,15 @@ impl TrickplayRunner for FfmpegTrickplayRunner {
 /// ```text
 /// ffmpeg -hide_banner -loglevel error \
 ///   -i "$INPUT" \
-///   -vf "fps=1/$INTERVAL,scale=${W}:${H},tile=${COLS}x${ROWS}" \
+///   -vf "fps=1/$INTERVAL,scale=${W}:${H},tile=${COLS}x${ROWS},format=yuvj420p" \
 ///   -q:v $QUALITY -an -fps_mode vfr \
 ///   "$OUTPUT"
 /// ```
+///
+/// `format=yuvj420p` forces a full-range JPEG pixel format: JPEG is full-range,
+/// and a limited-range source (e.g. AV1 decodes to `yuv420p`/`tv` range) trips
+/// the static ffmpeg artifact's mjpeg encoder with "Non full-range YUV is
+/// non-standard" / `strict_std_compliance`, leaving a zero-frame sprite.
 async fn generate_sprite_with_ffmpeg(
     runner: &FfmpegTrickplayRunner,
     input: &Path,
@@ -429,7 +434,7 @@ async fn generate_sprite_with_ffmpeg(
     let height = runner.effective_thumb_height();
     let columns = runner.effective_tile_columns();
     let vf = format!(
-        "fps=1/{},scale={}:{},tile={}x{}",
+        "fps=1/{},scale={}:{},tile={}x{},format=yuvj420p",
         interval, width, height, columns, tile_rows
     );
 
