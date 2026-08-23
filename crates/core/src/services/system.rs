@@ -7,9 +7,7 @@
 use crate::config::find_setting_def;
 use crate::config_store::ConfigStore;
 use crate::domain::LibraryId;
-use crate::models::{
-    download, library, media_item, media_metadata, session, tv_season, tv_show, user,
-};
+use crate::models::{download, library, media_item, media_metadata, session, tv_show, user};
 use crate::services::ServiceError;
 use sqlx::SqlitePool;
 use std::path::{Path, PathBuf};
@@ -78,15 +76,13 @@ pub struct MediaHealth {
     pub fallback_total: i64,
     /// Newest fallback items (capped at the admin UI's row limit).
     pub fallback_rows: Vec<media_item::HealthItem>,
-    /// Seasons with no metadata row (uncapped count).
-    pub season_meta_total: i64,
-    /// Shows with no metadata row (uncapped count).
+    /// TV shows missing enrichment (uncapped count). Season + episode
+    /// incompleteness roll up into the show, so the admin manages TV at the
+    /// show level.
     pub show_meta_total: i64,
     /// Newest present items missing metadata (capped).
     pub item_meta_rows: Vec<media_item::HealthItem>,
-    /// Newest seasons missing metadata (capped).
-    pub season_meta_rows: Vec<tv_season::SeasonHealthItem>,
-    /// Newest shows missing metadata (capped).
+    /// Newest TV shows missing enrichment (capped).
     pub show_meta_rows: Vec<tv_show::ShowHealthItem>,
     /// Every configured library, for the per-library pipeline status list.
     pub libraries: Vec<library::Library>,
@@ -307,10 +303,8 @@ impl SystemService {
             missing_rows,
             needs_review_rows,
             item_meta_total,
-            season_meta_total,
             show_meta_total,
             item_meta_rows,
-            season_meta_rows,
             show_meta_rows,
             fallback_total,
             fallback_rows,
@@ -321,10 +315,8 @@ impl SystemService {
             media_item::find_missing(&self.pool, 50),
             media_item::find_needs_review(&self.pool, 50),
             media_item::count_missing_metadata(&self.pool),
-            tv_season::count_missing_metadata(&self.pool),
             tv_show::count_missing_metadata(&self.pool),
             media_item::find_missing_metadata(&self.pool, 50),
-            tv_season::find_missing_metadata(&self.pool, 50),
             tv_show::find_missing_metadata(&self.pool, 50),
             media_metadata::count_fallback_metadata(&self.pool),
             media_item::find_fallback_metadata(&self.pool, 50),
@@ -336,10 +328,8 @@ impl SystemService {
             missing_rows: missing_rows?,
             needs_review_rows: needs_review_rows?,
             item_meta_total: item_meta_total?,
-            season_meta_total: season_meta_total?,
             show_meta_total: show_meta_total?,
             item_meta_rows: item_meta_rows?,
-            season_meta_rows: season_meta_rows?,
             show_meta_rows: show_meta_rows?,
             fallback_total: fallback_total?,
             fallback_rows: fallback_rows?,

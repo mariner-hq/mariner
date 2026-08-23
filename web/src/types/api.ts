@@ -1774,8 +1774,10 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Admin-triggered show enrichment — re-fetches provider metadata for a show
-         *     and its seasons without checking the deduplication set.
+         * Admin-triggered show enrichment — enqueues the show (and its seasons)
+         *     plus every episode still missing enrichment, through the background
+         *     enrichment pool. Re-fetches provider metadata without checking the
+         *     deduplication set.
          */
         post: operations["enrich_show"];
         delete?: never;
@@ -2606,19 +2608,23 @@ export interface components {
             overrides: components["schemas"]["OverrideResponse"][];
             provider?: null | components["schemas"]["ProviderMetadataResponse"];
         };
-        /** @description A missing-metadata subgroup (media items / seasons / shows). */
+        /**
+         * @description A missing-metadata subgroup (media items / TV shows), with its true total
+         *     and a capped list of members.
+         */
         MetadataHealthGroupResponse: {
             /** Format: int64 */
             count: number;
             items: components["schemas"]["MetadataHealthItemResponse"][];
         };
         /**
-         * @description A metadata health entry — a season or show that lacks provider metadata.
-         *     These have no file path, so the title carries the display label.
+         * @description A missing-metadata health entry — a media item path or a TV show label.
+         *     These have no resolved richer title, so the `title` carries the display
+         *     label (the file path for items, the show title for shows).
          */
         MetadataHealthItemResponse: {
             id: string;
-            /** @description Display label — the show title for shows; "Show — Season N" for seasons. */
+            /** @description Display label — the file path for media items, the show title for shows. */
             title: string;
         };
         /** @description The configured match providers (the modal's provider picker). */
@@ -2627,15 +2633,19 @@ export interface components {
             names: string[];
         };
         /**
-         * @description The health report's missing-metadata section — items, seasons, and shows
-         *     that have not been enriched yet, each with its own count + capped list.
+         * @description The health report's missing-metadata section — media items and TV shows
+         *     that have not been enriched yet. TV seasons/episodes are not surfaced
+         *     separately: a show's incomplete seasons and episodes roll up into the
+         *     show-level "missing enrichment" entry, so the admin manages TV enrichment
+         *     at the show level.
          */
         MissingMetadataResponse: {
-            /** @description Media items (movies + episodes) with no provider-metadata row. */
+            /** @description Media items (movies + tracks; non-TV) with no provider-metadata row. */
             items: components["schemas"]["MetadataHealthGroupResponse"];
-            /** @description TV seasons without a provider name. */
-            seasons: components["schemas"]["MetadataHealthGroupResponse"];
-            /** @description TV shows without a poster (the not-yet-enriched state). */
+            /**
+             * @description TV shows missing enrichment (no show metadata, an incomplete season, or
+             *     an incomplete episode).
+             */
             shows: components["schemas"]["MetadataHealthGroupResponse"];
         };
         /** @description One calendar month of watched seconds. */

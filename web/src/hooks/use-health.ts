@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { assertOk } from "@/lib/api";
 import { client } from "@/lib/client";
-import { healthKeys } from "@/lib/query-keys";
+import { healthKeys, libraryKeys } from "@/lib/query-keys";
 import { useRemoveItem } from "@/hooks/use-remove-item";
 
 /** The aggregate media health report (missing items, needs-review items,
@@ -26,6 +26,24 @@ export function useMetadataProviders() {
   return useQuery({
     queryKey: healthKeys.providers,
     queryFn: async () => assertOk(await client.admin.metadata.providers.get()).names,
+  });
+}
+
+/** Enrich a TV show (and its seasons + missing episodes) through the
+ *  background enrichment pool — the health page's per-show action. Refetches
+ *  the health report and the library counters once the run completes.
+ *  Expects `202 Accepted`; the actual enrichment runs asynchronously. */
+export function useEnrichShow() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (showId: string) => {
+      const result = await client.shows.enrich.post(showId);
+      if (result.error) throw result.error;
+    },
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: healthKeys.all });
+      void queryClient.invalidateQueries({ queryKey: libraryKeys.all });
+    },
   });
 }
 

@@ -5,6 +5,7 @@ import { renderHookWithProvider } from "@/test/render-page";
 import { useEnrichItem } from "@/hooks/use-enrich-item";
 import {
   useApplyProviderMetadata,
+  useEnrichShow,
   useHealth,
   useMetadataProviders,
   useRemoveHealthItem,
@@ -35,6 +36,7 @@ const librariesMock = mocks("libraries.list.get");
 const itemMock = mocks("items.getById.get");
 const deleteItemMock = mocks("items.deleteById.delete");
 const enrichMock = mocks("enrichment.items.enrich.post");
+const showsEnrichMock = mocks("shows.enrich.post");
 
 const REPORT: HealthReportResponse = {
   checked_at: 1_700_000_000,
@@ -50,7 +52,6 @@ const REPORT: HealthReportResponse = {
   fallback: { count: 0, items: [] },
   missing_metadata: {
     items: { count: 0, items: [] },
-    seasons: { count: 0, items: [] },
     shows: { count: 0, items: [] },
   },
   libraries: [
@@ -79,6 +80,7 @@ beforeEach(() => {
   itemMock.mockReset();
   deleteItemMock.mockReset();
   enrichMock.mockReset();
+  showsEnrichMock.mockReset();
 });
 
 describe("use-health hooks", () => {
@@ -161,6 +163,23 @@ describe("use-health hooks", () => {
     await result.current.enrich.mutateAsync("item-2");
 
     expect(enrichMock).toHaveBeenCalledWith("item-2");
+    await vi.waitFor(() => expect(healthMock.mock.calls.length).toBeGreaterThan(healthCalls));
+  });
+
+  it("useEnrichShow posts to /shows/{id}/enrich and refetches health", async () => {
+    healthMock.mockResolvedValue(apiOk(REPORT));
+    showsEnrichMock.mockResolvedValue(apiOk({ status: 202 }));
+
+    const { result } = renderHookWithProvider(() => ({
+      health: useHealth(),
+      enrich: useEnrichShow(),
+    }));
+    await vi.waitFor(() => expect(result.current.health.isSuccess).toBe(true));
+    const healthCalls = healthMock.mock.calls.length;
+
+    await result.current.enrich.mutateAsync("show-1");
+
+    expect(showsEnrichMock).toHaveBeenCalledWith("show-1");
     await vi.waitFor(() => expect(healthMock.mock.calls.length).toBeGreaterThan(healthCalls));
   });
 

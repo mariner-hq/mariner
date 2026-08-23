@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { screen } from "@testing-library/react";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
 import {
   createMemoryHistory,
   createRootRoute,
@@ -28,6 +28,7 @@ vi.mock("@/lib/client", () => {
 const mocks = createClientMocks(clientRef.current!);
 
 const healthGetMock = mocks("admin.health.get");
+const showsEnrichMock = mocks("shows.enrich.post");
 
 const REPORT: HealthReportResponse = {
   summary: "attention",
@@ -43,7 +44,6 @@ const REPORT: HealthReportResponse = {
   },
   missing_metadata: {
     items: { count: 0, items: [] },
-    seasons: { count: 1, items: [{ id: "season-1", title: "Show — Season 2" }] },
     shows: { count: 1, items: [{ id: "show-1", title: "New Show" }] },
   },
   libraries: [
@@ -75,8 +75,20 @@ function renderAdminHealth() {
   return renderWithProvider(<RouterProvider router={router} />);
 }
 
+/** Every show "Enrich"/"Enriching…" button currently mounted. */
+function getEnrichButtons(): HTMLElement[] {
+  const labels = new Set<string>([
+    strings.admin.healthReal.enrichShow,
+    strings.admin.healthReal.enrichingShow,
+  ]);
+  return screen.getAllByRole("button").filter((b) =>
+    labels.has((b.textContent ?? "").trim()),
+  );
+}
+
 beforeEach(() => {
   healthGetMock.mockReset();
+  showsEnrichMock.mockReset();
 });
 
 describe("AdminHealthPage", () => {
@@ -91,15 +103,71 @@ describe("AdminHealthPage", () => {
     expect(screen.getByRole("heading", { name: strings.admin.healthReal.fallback })).toBeInTheDocument();
     expect(screen.getByText("Stuck (2010)")).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: strings.admin.healthReal.missingMetadata })).toBeInTheDocument();
-    expect(screen.getByText(strings.admin.healthReal.metadataSeasons)).toBeInTheDocument();
-    expect(screen.getByText("Show — Season 2")).toBeInTheDocument();
     expect(screen.getByText(strings.admin.healthReal.metadataShows)).toBeInTheDocument();
     expect(screen.getByText("New Show")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: strings.admin.healthReal.enrichShow })).toBeInTheDocument();
     expect(screen.getByText("Gone")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: strings.admin.healthReal.runCheck })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: strings.admin.healthReal.remove })).toBeInTheDocument();
     // The pipeline section is gone — the library page covers scan status.
     expect(screen.queryByRole("heading", { name: strings.admin.healthReal.pipeline })).not.toBeInTheDocument();
+  });
+
+  it("enriches a TV show via the shows.enrich endpoint when Enrich is clicked", async () => {
+    healthGetMock.mockResolvedValue(apiOk(REPORT));
+    showsEnrichMock.mockResolvedValue(apiOk({ status: 202 }));
+    renderAdminHealth();
+
+    const enrichButton = await screen.findByRole("button", { name: strings.admin.healthReal.enrichShow });
+    fireEvent.click(enrichButton);
+
+    await waitFor(() => expect(showsEnrichMock).toHaveBeenCalledWith("show-1"));
+  });
+
+  it("shows an Enriching… busy state on the enriched show while in flight", async () => {
+    // Two missing shows so we can assert the second is blocked while the first
+    // is mid-enrich (the mutation is single-flight — no overlapping fires).
+    healthGetMock.mockResolvedValue(
+      apiOk({
+        ...REPORT,
+        missing_metadata: {
+          ...REPORT.missing_metadata,
+          shows: {
+            count: 2,
+            items: [
+              { id: "show-1", title: "New Show" },
+              { id: "show-2", title: "Other Show" },
+            ],
+          },
+        },
+      }),
+    );
+    let resolve!: (v: unknown) => void;
+    showsEnrichMock.mockImplementation(
+      () => new Promise((res) => (resolve = res)),
+    );
+    renderAdminHealth();
+
+    const enrichButtons = await screen.findAllByRole("button", { name: strings.admin.healthReal.enrichShow });
+    expect(enrichButtons).toHaveLength(2);
+    fireEvent.click(enrichButtons[0]);
+
+    // While the mutation is in flight, the clicked row flips to a disabled
+    // "Enriching…" button and the OTHER show's button is also disabled (no
+    // overlapping fires).
+    await waitFor(() => expect(showsEnrichMock).toHaveBeenCalledWith("show-1"));
+    const busyButton = await screen.findByRole("button", { name: strings.admin.healthReal.enrichingShow });
+    expect(busyButton).toBeDisabled();
+    expect(getEnrichButtons().every((b) => b.hasAttribute("disabled"))).toBe(true);
+
+    // Once the run lands (202), the busy state clears and buttons re-enable.
+    resolve(apiOk({ status: 202 }));
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("button", { name: strings.admin.healthReal.enrichingShow }),
+      ).not.toBeInTheDocument(),
+    );
+    expect(getEnrichButtons().every((b) => !b.hasAttribute("disabled"))).toBe(true);
   });
 
   it("shows the all-good summary and empty buckets when there are no issues", async () => {
@@ -111,7 +179,6 @@ describe("AdminHealthPage", () => {
         fallback: { count: 0, items: [] },
         missing_metadata: {
           items: { count: 0, items: [] },
-          seasons: { count: 0, items: [] },
           shows: { count: 0, items: [] },
         },
       }),
@@ -119,6 +186,6 @@ describe("AdminHealthPage", () => {
     renderAdminHealth();
 
     expect(await screen.findByText(strings.admin.healthReal.ok)).toBeInTheDocument();
-    expect(screen.getAllByText(strings.admin.healthReal.empty).length).toBe(6);
+    expect(screen.getAllByText(strings.admin.healthReal.empty).length).toBe(5);
   });
 });

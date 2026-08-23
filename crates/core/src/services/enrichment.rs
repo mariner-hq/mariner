@@ -244,6 +244,10 @@ pub struct EnrichmentWorkerPool {
     /// (the service can be configured with `max_concurrent = 0`).
     max_concurrent: usize,
     counters: Arc<Mutex<HashMap<LibraryId, Arc<EnrichmentCounters>>>>,
+    /// Per-library start locks: serialize the "is a run active?" check + counter
+    /// reset + first enqueue so two concurrent admin triggers on the same
+    /// library can't clobber each other's run accounting.
+    start_locks: Arc<Mutex<HashMap<LibraryId, Arc<tokio::sync::Mutex<()>>>>>,
 }
 
 /// Shared completion write for enrichment runs. Called after every item task,
@@ -409,6 +413,35 @@ impl EnrichmentWorkerPool {
         c.run_active.store(true, Ordering::Relaxed);
     }
 
+    /// Abort a run that was started but could not be enqueued (e.g. the worker
+    /// channel closed). Drops the active flag so the library is not left busy;
+    /// the DB `running` stamp is reverted by the caller. Callers MUST hold the
+    /// per-library [`start_lock`](Self::run_start_lock) while calling this.
+    pub fn note_run_aborted(&self, library_id: &LibraryId) {
+        let c = enrichment_counters_for(&self.counters, library_id);
+        c.run_active.store(false, Ordering::Relaxed);
+    }
+
+    /// The per-library mutex that serializes run-start sequences (the
+    /// `active()`-check → counter reset → first enqueue). Returns the same
+    /// lock for a library on every call, so concurrent callers contend on it.
+    pub fn run_start_lock(&self, library_id: &LibraryId) -> Arc<tokio::sync::Mutex<()>> {
+        let mut map = self.start_locks.lock().unwrap_or_else(|e| e.into_inner());
+        map.entry(library_id.clone())
+            .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
+            .clone()
+    }
+
+    /// The in-memory item total currently enqueued for a library's run. Used
+    /// to keep the persisted `running` total aligned with the pool counter so
+    /// [`maybe_finalize`]'s idempotency guard (`WHERE enrichment_total = ?`)
+    /// matches once a run is finalized.
+    pub fn enqueued_total(&self, library_id: &LibraryId) -> u64 {
+        enrichment_counters_for(&self.counters, library_id)
+            .enqueued_total
+            .load(Ordering::Relaxed)
+    }
+
     /// A show task finished (success, failure, or panic) — decrement
     /// `pending_shows` (floored at 0) and finalize if the run is done.
     pub fn note_show_finished(&self, library_id: &LibraryId) {
@@ -553,6 +586,9 @@ impl EnrichmentService {
         let counters: Arc<Mutex<HashMap<LibraryId, Arc<EnrichmentCounters>>>> =
             Arc::new(Mutex::new(HashMap::new()));
 
+        let start_locks: Arc<Mutex<HashMap<LibraryId, Arc<tokio::sync::Mutex<()>>>>> =
+            Arc::new(Mutex::new(HashMap::new()));
+
         let events = self.events.clone();
         let sem = Arc::new(tokio::sync::Semaphore::new(self.max_concurrent));
         let max_concurrent = self.max_concurrent;
@@ -570,6 +606,7 @@ impl EnrichmentService {
             tx: tx.clone(),
             max_concurrent,
             counters: Arc::clone(&counters),
+            start_locks,
         };
         *self.worker_pool.lock().unwrap_or_else(|e| e.into_inner()) = Some(pool.clone());
 
@@ -756,19 +793,25 @@ impl EnrichmentService {
         pool
     }
 
-    /// Enqueue a show for enrichment through the worker pool.
+    /// Enqueue a show — and every episode of it still missing enrichment — for
+    /// enrichment through the worker pool.
     ///
-    /// Looks up the show's library for the task payload, then routes a
-    /// [`EnrichmentTask::Show`] through the same [`enqueue`]
-    /// (EnrichmentWorkerPool::enqueue) route as scan batches — never a direct
-    /// channel send — so `pending_shows` accounting stays symmetric regardless
-    /// of task origin. Returns immediately; the actual enrichment runs
-    /// asynchronously in a background worker. Used by the `POST /shows/{id}/enrich`
-    /// admin endpoint.
+    /// This is the admin's "enrich this TV show" flow (the health page action
+    /// and `POST /shows/{id}/enrich`). It builds a **batch**: one
+    /// [`EnrichmentTask::Show`] (show-level + season metadata, first-class) plus
+    /// one [`EnrichmentTask::Item`] per present episode that lacks metadata, has
+    /// a bare fallback title, or is flagged `needs_review`. The batch is routed
+    /// through the same [`enqueue`](EnrichmentWorkerPool::enqueue) path as scan
+    /// batches — never a direct channel send — so `pending_shows`/item counter
+    /// accounting stays symmetric.
     ///
-    /// Show tasks are deliberately excluded from the progress counters — they
-    /// are show-level background work, not item enrichment, so they never
-    /// inflate the [`BulkEnrichmentProgress`] the UI reports.
+    /// Run lifecycle: if no enrichment run is already active for the show's
+    /// library (i.e. this is a standalone admin trigger rather than an append to
+    /// an in-flight scan), a tracked run is started and stamped `running` so the
+    /// batch shows progress, marks the library busy (a concurrent scan is
+    /// rejected 409), and is finalized once both the show and its episodes are
+    /// done. If a run IS active, the tasks simply append to it. The cold-scan
+    /// pipeline (`enrich_library` / the orchestrator) is untouched.
     pub async fn enqueue_show(&self, show_id: ShowId) -> Result<(), EnrichmentError> {
         let pool = self
             .worker_pool
@@ -781,15 +824,150 @@ impl EnrichmentService {
                 ))
             })?;
 
-        let show = tv_show::find_by_id(&self.pool, show_id).await?;
+        let show = tv_show::find_by_id(&self.pool, show_id.clone()).await?;
         let library_id = show.library_id;
 
-        let task = EnrichmentTask::Show {
-            show_id: show.id,
-            library_id,
-        };
+        // Episodes of the show still needing enrichment (missing / fallback /
+        // needs_review). Present only — missing_since rows are excluded.
+        let episodes = media_item::find_enrichable_by_show_id(&self.pool, show_id.clone()).await?;
 
-        pool.enqueue(vec![task]).await
+        // The batch: show (+ its seasons) first, then every incomplete episode.
+        let mut tasks: Vec<EnrichmentTask> = Vec::with_capacity(episodes.len() + 1);
+        tasks.push(EnrichmentTask::Show {
+            show_id: show.id.clone(),
+            library_id: library_id.clone(),
+        });
+        for ep in &episodes {
+            tasks.push(EnrichmentTask::Item {
+                item_id: ep.id.clone(),
+                library_id: library_id.clone(),
+                path: ep.path.clone(),
+                mtime: ep.mtime,
+                // `enqueue` re-stamps the current generation on Item tasks.
+                generation: 0,
+            });
+        }
+
+        // Start a tracked run for a standalone admin trigger; if a run is
+        // already active (an in-flight scan), just append — do not reset its
+        // counters (that would clobber the scan). Serialize the whole start
+        // sequence per library so two concurrent triggers can't both read
+        // `!active()` and reset each other's counters.
+        let start_lock = pool.run_start_lock(&library_id);
+        let _start_guard = start_lock.lock().await;
+        if !pool.active(&library_id) {
+            pool.note_run_started(&library_id);
+            self.write_enrichment_running(&library_id, episodes.len() as i64)
+                .await;
+
+            // Enqueue after starting the run. If enqueue fails (worker channel
+            // closed), nothing was queued — revert the run so the library isn't
+            // left stuck `running`/busy with no way to finalize.
+            if let Err(e) = pool.enqueue(tasks).await {
+                pool.note_run_aborted(&library_id);
+                self.write_enrichment_idle(&library_id).await;
+                return Err(e);
+            }
+            tracing::info!(
+                %library_id,
+                show_id = %show.id,
+                episodes = episodes.len(),
+                "admin: enqueued show + {} episodes for enrichment (started run)",
+                episodes.len()
+            );
+            Ok(())
+        } else {
+            // Appending to an active run. Re-align the persisted `running`
+            // total to the pool's in-memory item counter so `maybe_finalize`'s
+            // idempotency guard (`WHERE enrichment_total = ?`) matches when the
+            // run finalizes — the originating stamp only carried this batch's
+            // item count, which understates the combined run. Update only the
+            // total here, not done/failed, so an appended-to scan's progress
+            // isn't backtracked to 0.
+            pool.enqueue(tasks).await?;
+            self.write_enrichment_total(&library_id, pool.enqueued_total(&library_id) as i64)
+                .await;
+            tracing::info!(
+                %library_id,
+                show_id = %show.id,
+                episodes = episodes.len(),
+                "admin: enqueued show + {} episodes for enrichment (appended to active run)",
+                episodes.len()
+            );
+            Ok(())
+        }
+    }
+
+    /// Update only the persisted `enrichment_total` for an active run (used
+    /// when a batch appends to an in-flight run), leaving `enrichment_done` /
+    /// `enrichment_failed` untouched so progress already reported by a scan is
+    /// not regressed. Fire-and-forget; the finalize write overwrites all four
+    /// with their true values.
+    async fn write_enrichment_total(&self, library_id: &LibraryId, item_total: i64) {
+        let (tx, rx) = oneshot::channel();
+        let Ok(_) = self.write_actor.send_low(WriteCommand::GenericUpdate {
+            table: TableName::Libraries,
+            set_columns: vec!["enrichment_status", "enrichment_total"],
+            set_values: vec![SqlValue::text("running"), SqlValue::integer(item_total)],
+            filter_columns: vec!["id"],
+            filter_values: vec![SqlValue::text(library_id.as_str())],
+            reply: tx,
+        }) else {
+            tracing::error!(%library_id, "failed to update enrichment total (show flow)");
+            return;
+        };
+        let _ = rx.await;
+    }
+
+    /// Stamp the library's enrichment pipeline as `running` with an enqueue-
+    /// snapshot total (the number of episode items being enqueued via the
+    /// show flow). Fire-and-forget write through the WriteActor; mirrors the
+    /// orchestrator's `write_pipeline_status` for the enrichment pool. Show
+    /// tasks ride on the in-memory `pending_shows` counter, so the persisted
+    /// `enrichment_total` is the item count (progress-event-consistent).
+    async fn write_enrichment_running(&self, library_id: &LibraryId, item_total: i64) {
+        let (tx, rx) = oneshot::channel();
+        let Ok(_) = self.write_actor.send_low(WriteCommand::GenericUpdate {
+            table: TableName::Libraries,
+            set_columns: vec![
+                "enrichment_status",
+                "enrichment_done",
+                "enrichment_total",
+                "enrichment_failed",
+            ],
+            set_values: vec![
+                SqlValue::text("running"),
+                SqlValue::integer(0),
+                SqlValue::integer(item_total),
+                SqlValue::integer(0),
+            ],
+            filter_columns: vec!["id"],
+            filter_values: vec![SqlValue::text(library_id.as_str())],
+            reply: tx,
+        }) else {
+            tracing::error!(%library_id, "failed to stamp enrichment running (show flow)");
+            return;
+        };
+        let _ = rx.await;
+    }
+
+    /// Revert a `running` stamp to `idle` after a run-start enqueue failed
+    /// (nothing is queued, so the pool never finalizes it). Fire-and-forget;
+    /// the boot-time reconciliation would also clear a leftover `running` row.
+    async fn write_enrichment_idle(&self, library_id: &LibraryId) {
+        let (tx, rx) = oneshot::channel();
+        let Ok(_) = self.write_actor.send_low(WriteCommand::GenericUpdate {
+            table: TableName::Libraries,
+            set_columns: vec!["enrichment_status", "enrichment_total"],
+            set_values: vec![SqlValue::text("idle"), SqlValue::integer(0)],
+            filter_columns: vec!["id"],
+            filter_values: vec![SqlValue::text(library_id.as_str())],
+            reply: tx,
+        }) else {
+            tracing::error!(%library_id, "failed to revert enrichment to idle (show flow)");
+            return;
+        };
+        let _ = rx.await;
     }
 
     /// Enrich a single media item by its ID.
@@ -1059,7 +1237,11 @@ impl EnrichmentService {
         let show = tv_show::find_by_id(&self.pool, show_id.clone()).await?;
 
         // Early-exit: if the show already has poster metadata AND every
-        // season has a name, there's nothing to do.
+        // season has a name, there's nothing to do. (Season `poster_url` is NOT
+        // part of completeness — providers routinely omit per-season posters,
+        // so requiring it would leave a show perpetually "missing" and
+        // un-enrichable. `execute_enrich_show` still writes a season poster
+        // when the provider supplies one.)
         if show.poster_url.is_some() {
             let seasons = tv_season::find_by_show_id(&self.pool, show.id.clone()).await?;
             if seasons.iter().all(|s| s.name.is_some()) {
@@ -3809,5 +3991,274 @@ mod tests {
             .await
             .expect("find");
         assert_eq!(stored.enrichment_status, PipelineStatus::Done);
+    }
+
+    /// A standalone admin trigger (no scan run in flight) enqueues the show's
+    /// missing episodes too, starts its own tracked run (`running` stamp + busy
+    /// gate), and finalizes to `done` once both the show and its episodes are
+    /// processed. Verifies the `enqueue_show` batch = 1 show + N items path.
+    #[tokio::test]
+    async fn enqueue_show_with_episodes_starts_and_finalizes_a_standalone_run() {
+        use std::time::Duration;
+
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
+        let dir = TempDir::new().unwrap();
+
+        // TV library + show that matches StubProvider's "Full Test Show" record.
+        let lib = test_support::seed_library(&handle, "enrich-show", LibraryType::Tv, "").await;
+        let t = test_support::now_secs();
+        let show = test_support::insert_tv_show(
+            &handle,
+            &tv_show::NewTvShow {
+                library_id: lib.id.clone(),
+                title: "Full Test Show".to_owned(),
+                provider_id: None,
+                provider: None,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert show");
+        let season = test_support::insert_tv_season(
+            &handle,
+            &tv_season::NewTvSeason {
+                show_id: show.id.clone(),
+                season_number: 1,
+                provider_id: None,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert season");
+
+        // A present, real episode file linked to the season, with no metadata
+        // row yet — so `find_enrichable_by_show_id` flags it for enrichment.
+        let file_path = dir.path().join("Full Test Show.S01E01.mkv");
+        std::fs::write(&file_path, b"episode content").expect("write episode file");
+        let meta = std::fs::metadata(&file_path).expect("metadata");
+        let episode = media_item::insert(
+            &handle,
+            &models::NewMediaItem::builder()
+                .library_id(lib.id.clone())
+                .path(file_path.to_string_lossy().to_string())
+                .size(meta.len() as i64)
+                .mtime(
+                    meta.modified()
+                        .unwrap()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .unwrap()
+                        .as_secs() as i64,
+                )
+                .season_id(Some(season.id.clone()))
+                .episode_number(Some(1))
+                .album_id(None)
+                .track_number(None)
+                .created_at(t)
+                .updated_at(t)
+                .build()
+                .unwrap(),
+        )
+        .await
+        .expect("insert episode");
+
+        let service = enrichment_service(pool.clone(), handle.clone()).await;
+        let worker_pool = service.spawn_pool();
+
+        // No run is active yet — this must be a standalone admin trigger.
+        assert!(
+            !worker_pool.active(&lib.id),
+            "no scan run should be in flight before enqueue_show"
+        );
+
+        // The predicate sees exactly the present un-enriched episode.
+        let enrichable = media_item::find_enrichable_by_show_id(&pool, show.id.clone())
+            .await
+            .expect("find_enrichable_by_show_id");
+        assert_eq!(enrichable.len(), 1, "one present un-enriched episode");
+        assert_eq!(enrichable[0].id, episode.id);
+
+        // Standalone trigger: enqueue_show builds the show + episode batch and
+        // starts its own tracked run.
+        service
+            .enqueue_show(show.id.clone())
+            .await
+            .expect("enqueue show with episodes");
+        assert!(
+            worker_pool.active(&lib.id),
+            "enqueue_show should have started a tracked run"
+        );
+
+        // The run must show live progress then finalize to `done` — both the
+        // show (poster written) and its episode (metadata written) are done.
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        loop {
+            if library::find_by_id(&pool, lib.id.clone())
+                .await
+                .expect("find")
+                .enrichment_status
+                == PipelineStatus::Done
+            {
+                break;
+            }
+            if tokio::time::Instant::now() > deadline {
+                panic!("enrichment run did not finalize");
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+
+        let stored = library::find_by_id(&pool, lib.id.clone())
+            .await
+            .expect("find");
+        assert_eq!(stored.enrichment_status, PipelineStatus::Done);
+        assert!(!worker_pool.active(&lib.id), "run should be finalized");
+
+        // The Show task enriched the show (poster set); the Item task enriched
+        // the episode (metadata row written, no longer flagged/fallback).
+        let enriched_show = tv_show::find_by_id(&pool, show.id)
+            .await
+            .expect("find show");
+        assert!(
+            enriched_show.poster_url.is_some(),
+            "Show task should have written show metadata"
+        );
+        let ep_metadata = crate::models::media_metadata::find_by_media_item_id(&pool, episode.id)
+            .await
+            .expect("Item task should have written episode metadata");
+        assert!(
+            !ep_metadata.needs_review && ep_metadata.provider.as_deref() != Some("fallback"),
+            "episode should be successfully enriched (not flagged/fallback)"
+        );
+    }
+
+    /// Two concurrent standalone admin triggers on the SAME library must not
+    /// clobber each other's run accounting: the per-library start lock ensures
+    /// exactly one starts the run and the other appends, and the run finalizes
+    /// `done` only once BOTH shows' episodes are enriched (not prematurely
+    /// after the first).
+    #[tokio::test]
+    async fn concurrent_enqueue_show_on_same_library_does_not_clobber_run() {
+        use std::time::Duration;
+
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
+        let dir = TempDir::new().unwrap();
+
+        let lib =
+            test_support::seed_library(&handle, "concurrent-enrich", LibraryType::Tv, "").await;
+
+        async fn seed_show_with_episode(
+            handle: &WriteActorHandle,
+            dir: &TempDir,
+            lib: &models::Library,
+            title: &str,
+        ) -> (ShowId, ItemId) {
+            let t = test_support::now_secs();
+            let show = test_support::insert_tv_show(
+                handle,
+                &tv_show::NewTvShow {
+                    library_id: lib.id.clone(),
+                    title: title.to_owned(),
+                    provider_id: None,
+                    provider: None,
+                    created_at: t,
+                    updated_at: t,
+                },
+            )
+            .await
+            .expect("insert show");
+            let season = test_support::insert_tv_season(
+                handle,
+                &tv_season::NewTvSeason {
+                    show_id: show.id.clone(),
+                    season_number: 1,
+                    provider_id: None,
+                    created_at: t,
+                    updated_at: t,
+                },
+            )
+            .await
+            .expect("insert season");
+
+            // Distinct paths per show (stub shows share the title prefix but
+            // the paths must be unique across the library).
+            let slug = title.to_lowercase().replace(' ', "_");
+            let file_path = dir.path().join(format!("{slug}.S01E01.mkv"));
+            std::fs::write(&file_path, b"episode content").expect("write episode file");
+            let meta = std::fs::metadata(&file_path).expect("metadata");
+            let episode = media_item::insert(
+                handle,
+                &models::NewMediaItem::builder()
+                    .library_id(lib.id.clone())
+                    .path(file_path.to_string_lossy().to_string())
+                    .size(meta.len() as i64)
+                    .mtime(
+                        meta.modified()
+                            .unwrap()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .unwrap()
+                            .as_secs() as i64,
+                    )
+                    .season_id(Some(season.id.clone()))
+                    .episode_number(Some(1))
+                    .album_id(None)
+                    .track_number(None)
+                    .created_at(t)
+                    .updated_at(t)
+                    .build()
+                    .unwrap(),
+            )
+            .await
+            .expect("insert episode");
+            (show.id, episode.id)
+        }
+
+        // Two distinct shows that both match the stub provider (or fall back), so
+        // each has exactly one present un-enriched episode.
+        let (show_a, ep_a) = seed_show_with_episode(&handle, &dir, &lib, "Full Test Show").await;
+        let (show_b, ep_b) = seed_show_with_episode(&handle, &dir, &lib, "Second Show").await;
+
+        let service = enrichment_service(pool.clone(), handle.clone()).await;
+        let worker_pool = service.spawn_pool();
+
+        // Fire both standalone triggers concurrently.
+        let (a, b) = tokio::join!(service.enqueue_show(show_a), service.enqueue_show(show_b),);
+        a.expect("enqueue show A");
+        b.expect("enqueue show B");
+
+        // Wait for the run to finalize.
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        loop {
+            if library::find_by_id(&pool, lib.id.clone())
+                .await
+                .expect("find")
+                .enrichment_status
+                == PipelineStatus::Done
+            {
+                break;
+            }
+            if tokio::time::Instant::now() > deadline {
+                panic!("enrichment run did not finalize");
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+
+        let stored = library::find_by_id(&pool, lib.id.clone())
+            .await
+            .expect("find");
+        assert_eq!(stored.enrichment_status, PipelineStatus::Done);
+        assert!(!worker_pool.active(&lib.id), "run should be finalized");
+
+        // Both episodes must be enriched — if the run had finalized early (the
+        // race this lock prevents), one of these would still lack metadata.
+        for ep_id in [ep_a, ep_b] {
+            crate::models::media_metadata::find_by_media_item_id(&pool, ep_id)
+                .await
+                .expect("episode should have been enriched before the run finalized");
+        }
     }
 }

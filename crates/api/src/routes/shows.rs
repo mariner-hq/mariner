@@ -288,8 +288,10 @@ pub async fn get_season_items(
     Ok(Json(PaginatedItemsResponse::from_result(result)))
 }
 
-/// Admin-triggered show enrichment — re-fetches provider metadata for a show
-/// and its seasons without checking the deduplication set.
+/// Admin-triggered show enrichment — enqueues the show (and its seasons)
+/// plus every episode still missing enrichment, through the background
+/// enrichment pool. Re-fetches provider metadata without checking the
+/// deduplication set.
 #[utoipa::path(
     post,
     path = "/api/v1/shows/{id}/enrich",

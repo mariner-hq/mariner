@@ -118,14 +118,6 @@ async fn get_health(
                 .collect(),
         ),
         MetadataHealthGroupResponse::new(
-            health.season_meta_total,
-            health
-                .season_meta_rows
-                .iter()
-                .map(MetadataHealthItemResponse::from_missing_season)
-                .collect(),
-        ),
-        MetadataHealthGroupResponse::new(
             health.show_meta_total,
             health
                 .show_meta_rows
@@ -141,7 +133,6 @@ async fn get_health(
         if all_clear
             && fallback.count == 0
             && missing_metadata.items.count == 0
-            && missing_metadata.seasons.count == 0
             && missing_metadata.shows.count == 0
         {
             "ok".to_owned()
@@ -352,6 +343,81 @@ mod tests {
         assert_eq!(body["needs_review"]["count"], 0);
         assert_eq!(body["fallback"]["count"], 0);
         assert!(body["checked_at"].as_i64().is_some());
+    }
+
+    #[tokio::test]
+    async fn health_missing_metadata_has_no_seasons_bucket_and_rolls_shows_up() {
+        use mariner_core::models::library::LibraryType;
+        use mariner_core::models::tv_season::NewTvSeason;
+        use mariner_core::models::tv_show::NewTvShow;
+
+        let db = mariner_core::test_support::test_db().await;
+        let handle = db.handle.clone();
+        let tv_lib =
+            mariner_core::test_support::seed_library(&handle, "TV", LibraryType::Tv, "").await;
+        let t = mariner_core::test_support::now_secs();
+        let show = mariner_core::test_support::insert_tv_show(
+            &handle,
+            &NewTvShow {
+                library_id: tv_lib.id.clone(),
+                title: "Incomplete Show".to_owned(),
+                provider_id: None,
+                provider: None,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert show");
+        // A season with no `name` — the show-level predicate rolls this up so
+        // the admin manages TV enrichment at the show (not season) level.
+        mariner_core::test_support::insert_tv_season(
+            &handle,
+            &NewTvSeason {
+                show_id: show.id.clone(),
+                season_number: 1,
+                provider_id: None,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert season");
+
+        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
+        let admin = state
+            .user_service
+            .register_first_admin("admin", "password", None)
+            .await
+            .unwrap();
+        let token = state.auth_service.create_session(admin.id).await.unwrap();
+        let app = router().with_state(state);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/admin/health")
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+
+        // The standalone `seasons` bucket is gone — the response DTO only has
+        // `items` and `shows`.
+        assert!(
+            body["missing_metadata"].get("seasons").is_none(),
+            "health response must not include a seasons bucket"
+        );
+        // An incomplete season rolls its show into the shows bucket.
+        assert_eq!(body["missing_metadata"]["shows"]["count"], 1);
+        assert_eq!(
+            body["missing_metadata"]["shows"]["items"][0]["title"],
+            "Incomplete Show"
+        );
     }
 
     #[tokio::test]
