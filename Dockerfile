@@ -136,10 +136,16 @@ COPY --from=web-builder /build/dist /app/web/dist
 
 # Non-root runtime user (uid 1000). /app is writable so the relative ./data
 # defaults work out of the box; bind-mounted data dirs must be writable by
-# this uid (docs/deployment.md §Volume conventions).
+# this uid (docs/deployment.md §Volume conventions). Home/XDG cache point at a
+# writable dir so Mesa's radeonsi shader cache and friends don't try to create
+# /home/mariner (which doesn't exist / isn't writable) and spam "Permission
+# denied" shutdowns.
 RUN useradd --uid 1000 --no-create-home mariner \
-    && mkdir -p /app/data \
-    && chown -R mariner:mariner /app
+    && mkdir -p /app/data /tmp/mariner-cache \
+    && chown -R mariner:mariner /app /tmp/mariner-cache
+
+ENV HOME=/tmp/mariner-cache
+ENV XDG_CACHE_HOME=/tmp/mariner-cache/.cache
 
 USER mariner
 

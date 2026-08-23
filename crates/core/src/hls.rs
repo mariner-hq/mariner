@@ -497,10 +497,18 @@ fn build_hls_command(
     cmd.arg("-hls_flags").arg("independent_segments");
     cmd.arg("-hls_segment_type").arg("mpegts"); // .ts segments
 
-    // var_stream_map: one variant per (video, audio) pair. Per-type indices
-    // line up because the maps are interleaved above — variant i is the i-th
-    // video stream with the i-th audio stream.
-    let var_stream_parts: Vec<String> = (0..tiers.len()).map(|i| format!("v:{i},a:{i}")).collect();
+    // var_stream_map: one variant per (video, audio) pair, each NAMED after
+    // its tier so that ffmpeg's `%v` in the segment/playlist filename patterns
+    // expands to the resolution label (1080p/720p/480p) instead of the numeric
+    // variant index (0/1/2). Per-type indices line up because the maps are
+    // interleaved above — variant i is the i-th video with the i-th audio.
+    // Naming matters: the code creates tier dirs by `tier.name`, and the client
+    // (and master playlist) reference playlists by those labels — a numeric
+    // `%v` would point every tier at 0/1/2 and the player's 720p/480p quality
+    // switch would 404.
+    let var_stream_parts: Vec<String> = (0..tiers.len())
+        .map(|i| format!("v:{i},a:{i},name:{}", tiers[i].name))
+        .collect();
     cmd.arg("-var_stream_map").arg(var_stream_parts.join(" "));
 
     // Master playlist: written by ffmpeg as master.m3u8 in the output dir.
@@ -900,11 +908,12 @@ mod tests {
             "master playlist should reference variant streams"
         );
 
-        // Verify variant playlists and segments exist.
-        // ffmpeg's %v expands to the variant stream index (0, 1, 2, ...),
-        // not the tier name. For a single-tier transcode, %v = "0".
-        for (tier_idx, _tier) in tiers.iter().enumerate() {
-            let vdir = output_dir.join(tier_idx.to_string());
+        // Verify variant playlists and segments exist, each under its tier
+        // label dir. `-var_stream_map` names variants after `tier.name`, so
+        // ffmpeg's `%v` expands to 1080p/720p/480p — matching the dirs the
+        // code creates and what the player requests for a quality switch.
+        for tier in tiers {
+            let vdir = output_dir.join(tier.name);
             let variant_pl = vdir.join("playlist.m3u8");
             assert!(
                 variant_pl.exists(),
@@ -930,7 +939,7 @@ mod tests {
             assert!(
                 has_segments,
                 "variant {} should have at least one .ts segment",
-                tier_idx
+                tier.name
             );
         }
     }
@@ -1040,6 +1049,39 @@ mod tests {
             args.iter().any(|a| a == "-keyint_min:v:1"),
             "libx264 gets -keyint_min"
         );
+    }
+
+    #[test]
+    fn build_hls_command_names_variants_after_tier_labels() {
+        // The `-var_stream_map` must name each variant after its tier so that
+        // ffmpeg's `%v` expands to `1080p`/`720p` (matching the code-created
+        // tier dirs). A numeric map (`v:0,a:0`) puts playlists in `0/1` and the
+        // player's 720p/480p quality switch 404s.
+        let args: Vec<String> = build_hls_command(
+            Path::new("/media/in.mkv"),
+            Path::new("/cache/sess"),
+            &[&RENDITION_LADDER[0], &RENDITION_LADDER[1]],
+            &crate::hardware::H264Encoder::software(),
+            "aac",
+            0.0,
+            "[0:v]split=2[v0][v1];[v0]scale=1920:1080[v0out];[v1]scale=1280:720[v1out]",
+        )
+        .get_args()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+
+        let vmap_idx = args
+            .iter()
+            .position(|a| a == "-var_stream_map")
+            .expect("-var_stream_map present");
+        let vmap = &args[vmap_idx + 1];
+        assert_eq!(vmap, "v:0,a:0,name:1080p v:1,a:1,name:720p");
+        assert!(vmap.contains("name:1080p"), "1020p variant named");
+        assert!(vmap.contains("name:720p"), "720p variant named");
+
+        // The playlist path pattern uses %v, which now resolves to the name.
+        let pl_idx = args.len() - 1;
+        assert!(args[pl_idx].ends_with("/%v/playlist.m3u8"));
     }
 
     #[test]
