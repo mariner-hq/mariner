@@ -882,6 +882,18 @@ async fn build_trickplay_service(
         }
     }
 
+    // Heads-up for wide software-decode pools: every generation job decodes
+    // the whole file, so N concurrent jobs are N full software decodes. Auto
+    // threading now divides the cores across jobs, but for large libraries
+    // hardware decode is the difference between minutes and hours.
+    if !hwaccel.is_active() && config.trickplay.max_concurrent > 2 {
+        tracing::warn!(
+            "trickplay: software decode with {} concurrent jobs — each job's auto thread budget is cores ÷ {} (capped at 4); consider [trickplay] hwaccel or a smaller max_concurrent for large libraries",
+            config.trickplay.max_concurrent,
+            config.trickplay.max_concurrent,
+        );
+    }
+
     // Create the cache directory on startup so the first generation doesn't
     // fail on a missing parent. std::fs is fine here — we're in main(), not
     // an async handler.
@@ -910,6 +922,7 @@ async fn build_trickplay_service(
             config.trickplay.filter_threads,
             hwaccel,
             hwaccel_device,
+            config.trickplay.max_concurrent,
         )
         .with_config_store(config_store.clone()),
     );

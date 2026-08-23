@@ -961,8 +961,8 @@ Nested keys use double-underscore (`__`) as separator. Semicolon (`;`) is the li
 | `tile_columns` | `u32` | `10` | Thumbnails per row in the sprite grid; env `MARINER_TRICKPLAY__TILE_COLUMNS` |
 | `jpeg_quality` | `u32` | `3` | ffmpeg `-q:v` value (2–31, lower = better); env `MARINER_TRICKPLAY__JPEG_QUALITY` |
 | `max_concurrent` | `usize` | `2` | Parallel ffmpeg jobs in the worker pool; env `MARINER_TRICKPLAY__MAX_CONCURRENT` |
-| `ffmpeg_threads` | `u32` | `0` | ffmpeg `-threads` (0 = auto); env `MARINER_TRICKPLAY__FFMPEG_THREADS` |
-| `filter_threads` | `u32` | `0` | ffmpeg `-filter_threads` (0 = auto); env `MARINER_TRICKPLAY__FILTER_THREADS` |
+| `ffmpeg_threads` | `u32` | `0` | ffmpeg `-threads` per job; 0 = auto = cores ÷ max_concurrent capped at 4, so a wide pool can't oversubscribe the CPU; env `MARINER_TRICKPLAY__FFMPEG_THREADS` |
+| `filter_threads` | `u32` | `0` | ffmpeg `-filter_threads` per job; 0 = auto (same division); env `MARINER_TRICKPLAY__FILTER_THREADS` |
 | `enabled` | `bool` | `true` | Global trickplay on/off; env `MARINER_TRICKPLAY__ENABLED` |
 | `hwaccel` | `String` | `"none"` | `none` \| `nvenc` \| `vaapi` \| `videotoolbox` \| `qsv` \| `vulkan`; env `MARINER_TRICKPLAY__HWACCEL` |
 | `hwaccel_device` | `u32` | `0` | Device index for multi-GPU; env `MARINER_TRICKPLAY__HWACCEL_DEVICE` |

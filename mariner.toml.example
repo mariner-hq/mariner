@@ -218,11 +218,14 @@ jpeg_quality = 3
 # Default: 2
 # Environment variable: MARINER_TRICKPLAY__MAX_CONCURRENT
 max_concurrent = 2
-# Number of threads for ffmpeg decode. 0 = auto-detect.
+# Number of threads for ffmpeg decode per job. 0 = auto: available cores are
+# divided across max_concurrent jobs (capped at 4 per job) so a wide pool
+# cannot oversubscribe the CPU. Set an explicit value to raise the ceiling.
 # Default: 0
 # Environment variable: MARINER_TRICKPLAY__FFMPEG_THREADS
 ffmpeg_threads = 0
-# Number of threads for ffmpeg filter graph. 0 = auto-detect.
+# Number of threads for ffmpeg filter graph per job. 0 = auto (same division
+# as ffmpeg_threads; the fps/scale/tile chain is tiny, so this rarely matters).
 # Default: 0
 # Environment variable: MARINER_TRICKPLAY__FILTER_THREADS
 filter_threads = 0
