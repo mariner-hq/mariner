@@ -262,7 +262,10 @@ enabled = true
 # Environment variable: MARINER_HARDWARE__ACCEL
 accel = "none"
 # Device index for multi-GPU / multi-card setups (0 = first device). Maps to
-# ffmpeg -gpu for NVENC and /dev/dri/renderD{N} for VAAPI.
+# ffmpeg -gpu for NVENC; for VAAPI it indexes the sorted set of detected
+# /dev/dri/renderD* nodes (device 0 = the first detected node, e.g.
+# renderD128 on real machines — not a literal renderD0). Auto-detected on
+# Linux via /dev/dri, so a single-GPU AMD/NAS box usually needs device = 0.
 # Default: 0
 # Environment variable: MARINER_HARDWARE__DEVICE
 device = 0

@@ -14,7 +14,7 @@ const LOG_LEVEL_OPTIONS = ["trace", "debug", "info", "warn", "error"] as const;
 
 const LOG_FORMAT_OPTIONS = ["text", "json"] as const;
 
-const ACCEL_OPTIONS = ["none", "nvenc"] as const;
+const ACCEL_OPTIONS = ["none", "nvenc", "vaapi", "qsv", "videotoolbox", "vulkan"] as const;
 
 export interface SettingFieldProps {
   setting: SettingValueResponse;

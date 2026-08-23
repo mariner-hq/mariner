@@ -58,10 +58,15 @@ pub trait TranscodeRunner: Send + Sync {
     /// Spawn a transcode for `input` targeting `profile`.
     ///
     /// `profile` carries the target container and codec names — the
-    /// caller (service) has already validated they are supported.
+    /// caller (service) has already validated they are supported. `pre_input_flags`
+    /// are emitted BEFORE `-i` (ffmpeg global/device init) — VAAPI needs its
+    /// `-vaapi_device` up front so the filter graph's `hwupload` has a device;
+    /// the per-mechanism `extra_flags` (e.g. `-gpu`, a `-vf` upload graph) ride
+    /// the output section.
     async fn run(
         &self,
         input: &Path,
+        pre_input_flags: &[&str],
         video_encoder: &str,
         audio_encoder: &str,
         container_format: &str,
@@ -97,6 +102,7 @@ impl TranscodeRunner for FfmpegRunner {
     async fn run(
         &self,
         input: &Path,
+        pre_input_flags: &[&str],
         video_encoder: &str,
         audio_encoder: &str,
         container_format: &str,
@@ -106,6 +112,8 @@ impl TranscodeRunner for FfmpegRunner {
         cmd.arg("-hide_banner")
             .arg("-loglevel")
             .arg("error")
+            // Device-init flags (e.g. VAAPI `-vaapi_device`) must precede `-i`.
+            .args(pre_input_flags)
             .arg("-i")
             // Anchor a relative dash-prefixed path so it can't be parsed as
             // an ffmpeg option (same hardening as the HLS command).
@@ -144,65 +152,7 @@ impl TranscodeRunner for FfmpegRunner {
     }
 }
 
-/// Hardware-accelerated transcoding via NVIDIA NVENC.
-///
-/// Structurally identical to [`FfmpegRunner`] — both spawn the same
-/// `ffmpeg` binary with the same command construction. The only
-/// difference is the video encoder name (`h264_nvenc` vs `libx264`),
-/// which is passed in by the caller. The separate struct exists for
-/// testability (a `RecordingTranscodeRunner` pattern needs two distinct
-/// runner slots to verify which path was taken).
-#[derive(Debug, Clone, Default)]
-pub struct NvencRunner;
-
-#[async_trait]
-impl TranscodeRunner for NvencRunner {
-    async fn run(
-        &self,
-        input: &Path,
-        video_encoder: &str,
-        audio_encoder: &str,
-        container_format: &str,
-        extra_flags: &[&str],
-    ) -> Result<TranscodeSession, TranscodeError> {
-        let mut cmd = tokio::process::Command::new(TRANSCODER);
-        cmd.arg("-hide_banner")
-            .arg("-loglevel")
-            .arg("error")
-            .arg("-i")
-            .arg(anchored_input(input));
-
-        if !video_encoder.is_empty() {
-            cmd.arg("-c:v").arg(video_encoder);
-        }
-        if !audio_encoder.is_empty() {
-            cmd.arg("-c:a").arg(audio_encoder);
-        }
-
-        cmd.arg("-f").arg(container_format);
-
-        for flag in extra_flags {
-            cmd.arg(flag);
-        }
-
-        cmd.arg("pipe:1")
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped())
-            .kill_on_drop(true);
-
-        let child = cmd.spawn().map_err(|e| match e.kind() {
-            std::io::ErrorKind::NotFound => {
-                TranscodeError::TranscoderNotFound(TRANSCODER.to_owned())
-            }
-            _ => TranscodeError::SpawnError(e.to_string()),
-        })?;
-
-        Ok(TranscodeSession { child })
-    }
-}
-
-// ---------------------------------------------------------------------------
+// -------------------------------------------------------------------------
 // Transcode session
 // ---------------------------------------------------------------------------
 
@@ -298,6 +248,7 @@ impl TranscodeRunner for StubTranscodeRunner {
     async fn run(
         &self,
         input: &Path,
+        _pre_input_flags: &[&str],
         _video_encoder: &str,
         _audio_encoder: &str,
         _container_format: &str,

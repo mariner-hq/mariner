@@ -833,7 +833,7 @@ export const strings = {
       hardwareEnabled: "Hardware encoding",
       hardwareAccel: "Acceleration",
       hardwareDevice: "Device index",
-      hardwareHint: "Controls hardware acceleration across HLS encoding and trickplay. Applies after a restart.",
+      hardwareHint: "Controls hardware acceleration across HLS encoding, trickplay, and direct transcode. VAAPI is auto-detected from /dev/dri — device 0 is the first detected GPU. Applies after a restart.",
       sessionExpiry: "Session expiry (hours)",
       sessionExpiryHint: "New sessions only — existing sessions keep their expiry.",
       logFormat: "Log format",

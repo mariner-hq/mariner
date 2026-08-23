@@ -310,9 +310,10 @@ pub async fn start_hls_transcode(
         // the graph makes the encoder's input unambiguously NV12, which also
         // keeps libx264 and every HLS player non-black.
         filter_parts.push(format!(
-            "[v{i}]scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,format=yuv420p[v{i}out]",
+            "[v{i}]scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,format=yuv420p{upload}[v{i}out]",
             w = tier.width,
             h = tier.height,
+            upload = video_enc.filter_suffix(),
         ));
     }
     let filter_complex = filter_parts.join(";");
@@ -418,6 +419,9 @@ fn build_hls_command(
     cmd.arg("-hide_banner")
         .arg("-loglevel")
         .arg("error")
+        // Device-init flags (VAAPI `-vaapi_device`) must precede `-i` so the
+        // filter graph's `hwupload` has a device to upload into.
+        .args(&video_enc.input_flags)
         .arg("-i")
         .arg(input_arg(input))
         .arg("-filter_complex")
@@ -444,7 +448,13 @@ fn build_hls_command(
         // stream index, which is an audio stream here (maps interleave
         // `[v0]`, `a:0`, `[v1]`, `a:1`), so ffmpeg silently drops it on every
         // tier past the first.
-        cmd.arg(format!("-pix_fmt:v:{i}")).arg("yuv420p");
+        // Skipped for surface-fed encoders (VAAPI): the graph's
+        // `format=nv12,hwupload` owns the input format, and a separate
+        // `-pix_fmt` on the output would fight it. See
+        // `H264Encoder::allows_pixel_format_override`.
+        if video_enc.allows_pixel_format_override() {
+            cmd.arg(format!("-pix_fmt:v:{i}")).arg("yuv420p");
+        }
         // Per-mechanism device flags (e.g. `-gpu 0`, `-vaapi_device …`). These
         // are mechanism-global options — passed bare, ffmpeg applies them to
         // every encoder instance of that mechanism.
@@ -1040,8 +1050,10 @@ mod tests {
         // so the machinery that caused the init probe to pass while the real
         // session fell back to software must never reach the NVENC path.
         let enc = crate::hardware::H264Encoder {
+            mechanism: crate::hardware::H264EncoderMechanism::Nvenc,
             name: "h264_nvenc",
             flags: vec!["-gpu".to_string(), "0".to_string()],
+            input_flags: Vec::new(),
         };
         let args: Vec<String> = build_hls_command(
             Path::new("/media/in.mkv"),
@@ -1077,6 +1089,57 @@ mod tests {
             "48",
             "NVENC still gets the GOP for clean HLS seeking"
         );
+    }
+
+    #[test]
+    fn build_hls_command_places_vaapi_device_before_input_and_uploads() {
+        // h264_vaapi only consumes VAAPI hardware surfaces, so the device
+        // flag must precede `-i` (device init) and the ladder's CPU-side
+        // frames must be uploaded via `format=nv12,hwupload` in the graph.
+        let enc = crate::hardware::H264Encoder {
+            mechanism: crate::hardware::H264EncoderMechanism::Vaapi,
+            name: "h264_vaapi",
+            flags: Vec::new(),
+            input_flags: vec!["-vaapi_device".into(), "/dev/dri/renderD128".into()],
+        };
+        let args: Vec<String> = build_hls_command(
+            Path::new("/media/in.mkv"),
+            Path::new("/cache/sess"),
+            &[&RENDITION_LADDER[0]],
+            &enc,
+            "aac",
+            0.0,
+            "[0:v]split=1[v0];[v0]scale=1920:1080,format=yuv420p[v0out]",
+        )
+        .get_args()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+
+        // -vaapi_device must appear before -i.
+        let input_pos = args.iter().position(|a| a == "-i").expect("-i present");
+        let dev_pos = args
+            .iter()
+            .position(|a| a == "/dev/dri/renderD128")
+            .expect("device path present");
+        assert!(
+            dev_pos < input_pos,
+            "-vaapi_device precedes -i (got dev at {dev_pos}, -i at {input_pos})"
+        );
+        // The device flag's keyword immediately precedes the path.
+        assert_eq!(
+            args[dev_pos - 1],
+            "-vaapi_device",
+            "device path is paired with -vaapi_device"
+        );
+        // No `-pix_fmt` is emitted for VAAPI (the graph's hwupload owns the
+        // format; a separate -pix_fmt would fight it).
+        assert!(
+            !args.iter().any(|a| a.starts_with("-pix_fmt")),
+            "VAAPI must not emit per-output -pix_fmt"
+        );
+        // The CPU->GPU upload suffix is applied by the tier-chain builder
+        // (start_hls_transcode) via `H264Encoder::filter_suffix`; that wiring
+        // is pinned separately in hardware.rs.
     }
 
     /// Generate a short h264+aac test input. Returns `None` when ffmpeg is
@@ -1140,8 +1203,10 @@ mod tests {
         // A nonexistent encoder name fails fast at spawn, exercising the
         // early-exit fallback path.
         let broken = crate::hardware::H264Encoder {
+            mechanism: crate::hardware::H264EncoderMechanism::Software,
             name: "no-such-encoder",
             flags: Vec::new(),
+            input_flags: Vec::new(),
         };
         let mut handle = start_hls_transcode(&input, &output_dir, &tiers, &broken, "aac", 0.0)
             .await

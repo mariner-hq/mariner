@@ -32,8 +32,10 @@ One image covers both software and hardware transcoding -- there is no
   (published to GHCR as `mariner-ffmpeg:<version>`). Mariner resolves both
   from `PATH` at runtime -- probing, software transcoding, subtitle
   extraction/conversion, and HLS segmentation all depend on them. The build
-  includes `libx264`, the `h264_nvenc`/`hevc_nvenc` encoders, and
-  vaapi/vdpau, so GPU passthrough works when the host provides it.
+  includes `libx264`, the `h264_nvenc`/`hevc_nvenc` encoders (NVENC), and
+  NVENC decode; VAAPI is added by source-building `libva` in the artifact
+  (see "Hardware transcoding (NVENC)" → the VAAPI note below), so GPU
+  passthrough works when the host provides it.
 - **ca-certificates** -- HTTPS to metadata providers.
 - **A non-root user** (`mariner`, uid 1000).
 - **A `HEALTHCHECK`** -- `curl -fsS http://127.0.0.1:7797/api/v1/health`.
@@ -243,13 +245,74 @@ Two knobs make this `[hardware]`-only for most users:
 [hardware]
 enabled = true           # master switch — false forces software everywhere
 accel = "nvenc"          # none | nvenc | vaapi | qsv | videotoolbox | vulkan
-device = 0                # multi-GPU index
+device = 0                # NVENC: -gpu index; VAAPI: index into detected /dev/dri/renderD* nodes
 probe = true             # init probe on startup
 ```
 
 These are runtime-editable in the admin settings UI (applied on restart).
 The startup log reports the result (`hardware encoding unavailable:` means
-the CPU path is in use).
+whatever is selected wasn't usable and the CPU path is in use). `device` is
+**auto-detected** on Linux: for VAAPI it picks the actual `/dev/dri/renderD*`
+node for the configured index — real machines expose `renderD128`+, not
+`renderD0` — so `device = 0` on a single-GPU NAS wants no tweaking.
+
+**Choosing the mechanism is Mariner's job unless you say otherwise.** Leave
+`accel` unset (or at its `none` default) with `enabled = true` and Mariner
+probes the auto-detect candidates at startup — VAAPI first (AMD/Intel iGPU),
+then NVENC — and uses the first that actually encodes a frame. An explicit
+`accel` always overrides that. Hardware applies everywhere it can: HLS
+playback encode, trickplay decode, AND the direct-transcode/download path.
+
+### Hardware transcoding (VAAPI / AMD or Intel iGPU)
+
+VAAPI covers AMD (Radeon iGPU/APU, e.g. your NAS) and Intel iGPUs on Linux.
+The make-or-break pieces, in order:
+
+1. **The container must mount the render node AND belong to its group.**
+   Unlike NVENC (Container Toolkit), VAAPI just needs the device node passed
+   through. Mariner runs as a non-root user (uid 1000), so `devices` alone is
+   not enough — the render node (`/dev/dri/renderD*`) is group-writable
+   (`crw-rw----`), so the process must also be a member of the owning group
+   (`render`, usually gid 993; `video`, gid 44, covers the card node):
+
+   ```yaml
+   # docker-compose.yml
+   services:
+     mariner:
+       image: ghcr.io/mariner-hq/mariner:latest
+       devices:
+         - /dev/dri:/dev/dri
+       group_add:
+         - "44"   # video
+         - "993"  # render — the one VAAPI actually needs
+       environment:
+         - MARINER_HARDWARE__ACCEL=vaapi
+   ```
+
+   or `docker run --group-add 993 --device /dev/dri:/dev/dri …`. Mariner scans
+   `/dev/dri` for `renderD*` nodes at startup and resolves `device` against
+   them, so the host node number (`renderD128`) never leaks into config —
+   `device = 0` is the first detected node. (`group_add` is Linux-only; on
+   Docker Desktop / macOS it is a no-op and there is no iGPU passthrough
+   anyway.)
+2. **The ffmpeg build must include VAAPI.** The shipped static artifact links
+   NVENC today; VAAPI is added by source-building `libva` in the
+   `mariner-ffmpeg` repo and re-publishing `mariner-ffmpeg:<version>` (see
+   that repo's Dockerfile). Until an artifact with VAAPI is published, the
+   startup probe fails closed and transcoding runs in software even though the
+   UI offers `vaapi`.
+3. Verify with a real encode from inside the container:
+
+   ```
+   docker exec mariner ffmpeg -hide_banner -loglevel error \
+     -vaapi_device /dev/dri/renderD128 \
+     -f lavfi -i testsrc=duration=0.2:size=320x180:rate=30 \
+     -vf format=nv12,hwupload -c:v h264_vaapi -frames:v 1 -f null -
+   ```
+
+   This mirrors Mariner's own init probe (device flag before `-i` + the
+   `format=nv12,hwupload` surface upload that `h264_vaapi` requires — it only
+   accepts VAAPI hardware surfaces).
 
 ### Hardware-accelerated trickplay generation
 
@@ -268,8 +331,10 @@ for trickplay only. Available backends:
 | `qsv` | Intel Quick Sync Video |
 | `vulkan` | Cross-platform Vulkan acceleration |
 
-Docker: GPU passthrough requires the NVIDIA Container Toolkit (same setup as
-hardware transcoding — see [above](#hardware-transcoding-nvenc)).
+Docker: NVIDIA decode needs the NVIDIA Container Toolkit (same setup as
+hardware transcoding). AMD/Intel iGPU decode uses VAAPI — mount the render
+node with `devices: [/dev/dri:/dev/dri]` in compose (see VAAPI section
+above).
 
 On startup, Mariner validates the configured backend against ffmpeg and falls
 back to software decode with a warning if validation fails. Per-file fallback
