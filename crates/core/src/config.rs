@@ -520,8 +520,9 @@ pub struct HardwareConfig {
 
     /// The acceleration mechanism to prefer. One of:
     /// `none`, `nvenc` (or `nvidia`/`cuda`), `vaapi`, `videotoolbox`, `qsv`,
-    /// `vulkan`. `none` forces software. Any mechanism that fails its startup
-    /// probe degrades gracefully to software for that operation.
+    /// `vulkan`, `v4l2m2m` (Raspberry Pi / ARM SoCs). `none` forces software.
+    /// Any mechanism that fails its startup probe degrades gracefully to
+    /// software for that operation.
     ///
     /// Default: `none` (software) — matching today's no-GPU default while the
     /// master `enabled` switch decides whether to attempt hardware at all.
@@ -589,8 +590,8 @@ pub struct TrickplayConfig {
     ///
     /// "none" = software decode (default). Other values map to ffmpeg's
     /// `-hwaccel` flag: "nvenc" (or "nvidia", "cuda") → cuda, "vaapi" → vaapi,
-    /// "videotoolbox", "qsv" → qsv, "vulkan". Validation at startup ensures
-    /// the selected hwaccel is available on this machine.
+    /// "videotoolbox", "qsv" → qsv, "vulkan", "v4l2m2m". Validation at startup
+    /// ensures the selected hwaccel is available on this machine.
     #[serde(default = "default_trickplay_hwaccel")]
     pub hwaccel: String,
     /// Device index for multi-GPU setups (default: 0). Only used when
@@ -1204,7 +1205,7 @@ pub fn validate_setting(def: &SettingDef, value: &serde_json::Value) -> Result<(
             }
             if def.key == "hardware.accel" && !valid_accel(s) {
                 return Err(err(
-                    "must be one of: none, nvenc, vaapi, videotoolbox, qsv, vulkan",
+                    "must be one of: none, nvenc, vaapi, videotoolbox, qsv, vulkan, v4l2m2m",
                 ));
             }
             Ok(())

@@ -48,6 +48,8 @@ pub enum HwAccel {
     Qsv,
     /// Vulkan (cross-platform): `-hwaccel vulkan`
     Vulkan,
+    /// V4L2 memory-to-memory (Raspberry Pi / ARM): `-hwaccel v4l2m2m`
+    V4L2M2M,
 }
 
 impl HwAccel {
@@ -60,6 +62,7 @@ impl HwAccel {
             "videotoolbox" => HwAccel::VideoToolbox,
             "qsv" => HwAccel::Qsv,
             "vulkan" => HwAccel::Vulkan,
+            "v4l2m2m" => HwAccel::V4L2M2M,
             _ => {
                 tracing::warn!("unknown hwaccel '{hwaccel}' — falling back to software decode");
                 HwAccel::None
@@ -118,6 +121,7 @@ impl HwAccel {
             HwAccel::VideoToolbox => "videotoolbox",
             HwAccel::Qsv => "qsv",
             HwAccel::Vulkan => "vulkan",
+            HwAccel::V4L2M2M => "v4l2m2m",
         }
     }
 
@@ -134,7 +138,8 @@ impl HwAccel {
             | HwAccel::Nvenc
             | HwAccel::VideoToolbox
             | HwAccel::Qsv
-            | HwAccel::Vulkan => vec![],
+            | HwAccel::Vulkan
+            | HwAccel::V4L2M2M => vec![],
             HwAccel::Vaapi => vec![
                 "-vaapi_device".into(),
                 crate::hardware::vaapi_device(device),
