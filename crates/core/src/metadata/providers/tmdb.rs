@@ -791,7 +791,6 @@ impl MatchProvider for TmdbProvider {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
     use wiremock::matchers::{header, method, path, query_param};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -948,10 +947,7 @@ mod tests {
     /// produces a path of `/3/search/movie`, matching wiremock's path matchers.
     async fn mock_setup() -> (MockServer, TmdbProvider) {
         let server = MockServer::start().await;
-        let client = reqwest::Client::builder()
-            .timeout(Duration::from_secs(5))
-            .build()
-            .expect("test client should build");
+        let client = crate::metadata::http_client::build_test_http_client();
         let base = format!("{}/3", server.uri());
         let provider = TmdbProvider::with_mock_base(MockBaseConfig {
             access_token: "test-token".into(),

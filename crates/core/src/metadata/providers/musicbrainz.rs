@@ -594,10 +594,7 @@ mod tests {
             .mount(&mock_server)
             .await;
 
-        let client = reqwest::Client::builder()
-            .timeout(Duration::from_secs(10))
-            .build()
-            .expect("build test client");
+        let client = crate::metadata::http_client::build_test_http_client();
 
         let provider = MusicBrainzProvider::with_mock_base(client, mock_server.uri());
 
@@ -622,10 +619,7 @@ mod tests {
             .mount(&mock_server)
             .await;
 
-        let client = reqwest::Client::builder()
-            .timeout(Duration::from_secs(10))
-            .build()
-            .expect("build test client");
+        let client = crate::metadata::http_client::build_test_http_client();
 
         let provider = MusicBrainzProvider::with_mock_base(client, mock_server.uri());
 
@@ -696,10 +690,7 @@ mod tests {
             .mount(&mock_server)
             .await;
 
-        let client = reqwest::Client::builder()
-            .timeout(Duration::from_secs(10))
-            .build()
-            .expect("build test client");
+        let client = crate::metadata::http_client::build_test_http_client();
 
         let provider = MusicBrainzProvider::with_mock_base(client, mock_server.uri());
 
@@ -724,10 +715,7 @@ mod tests {
             .mount(&mock_server)
             .await;
 
-        let client = reqwest::Client::builder()
-            .timeout(Duration::from_secs(10))
-            .build()
-            .expect("build test client");
+        let client = crate::metadata::http_client::build_test_http_client();
 
         let provider = MusicBrainzProvider::with_mock_base(client, mock_server.uri());
 
@@ -752,10 +740,7 @@ mod tests {
             .mount(&mock_server)
             .await;
 
-        let client = reqwest::Client::builder()
-            .timeout(Duration::from_secs(10))
-            .build()
-            .expect("build test client");
+        let client = crate::metadata::http_client::build_test_http_client();
 
         let provider = MusicBrainzProvider::with_mock_base(client, mock_server.uri());
 
@@ -825,10 +810,7 @@ mod tests {
             .mount(&mock_server)
             .await;
 
-        let client = reqwest::Client::builder()
-            .timeout(Duration::from_secs(10))
-            .build()
-            .expect("build test client");
+        let client = crate::metadata::http_client::build_test_http_client();
 
         let provider = MusicBrainzProvider::with_mock_base(client, mock_server.uri());
 
@@ -884,10 +866,7 @@ mod tests {
             .mount_as_scoped(&mock_server)
             .await;
 
-        let client = reqwest::Client::builder()
-            .timeout(Duration::from_secs(10))
-            .build()
-            .expect("build test client");
+        let client = crate::metadata::http_client::build_test_http_client();
 
         let provider = MusicBrainzProvider::with_mock_base(client, mock_server.uri());
 

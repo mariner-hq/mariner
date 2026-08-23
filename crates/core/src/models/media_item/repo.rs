@@ -864,9 +864,12 @@ pub async fn count_person_shows(
     Ok(row.0)
 }
 
-/// Find items in a library that need enrichment (no metadata, or metadata
-/// flagged `needs_review`). Pushes the filter into SQL with a LEFT JOIN so
-/// large libraries (50k+ items) don't materialise in memory.
+/// Find items in a library that need enrichment: no metadata row, or a bare
+/// filename-title fallback (`provider = 'fallback'`) that is still awaiting a
+/// real provider match. A fallback item is deliberately re-enqueued when its
+/// file changes (`_since`), and on full catch-up passes, so a failed item is
+/// never left as a bare id forever. Pushes the filter into SQL with a LEFT
+/// JOIN so large libraries (50k+ items) don't materialise in memory.
 pub async fn find_enrichable_by_library_id(
     pool: &SqlitePool,
     library_id: LibraryId,
@@ -879,7 +882,7 @@ pub async fn find_enrichable_by_library_id(
              LEFT JOIN media_metadata mm ON mm.media_item_id = mi.id \
              WHERE mi.library_id = ?1 \
                AND mi.missing_since IS NULL \
-               AND mm.media_item_id IS NULL",
+               AND (mm.media_item_id IS NULL OR mm.provider = 'fallback')",
     )
     .bind(library_id)
     .fetch_all(pool)
@@ -908,7 +911,7 @@ pub async fn find_enrichable_by_library_id_since(
              LEFT JOIN media_metadata mm ON mm.media_item_id = mi.id \
              WHERE mi.library_id = ?1 \
                AND mi.missing_since IS NULL \
-               AND mm.media_item_id IS NULL \
+               AND (mm.media_item_id IS NULL OR mm.provider = 'fallback') \
                AND (mi.created_at >= ?2 OR mi.updated_at >= ?2)",
     )
     .bind(library_id)

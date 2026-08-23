@@ -105,6 +105,18 @@ impl WebhookService {
             })
     }
 
+    /// Test-only client: no proxy (so wiremock loopback isn't proxied) and a
+    /// short timeout. Mirrors `build_client`'s redirect/TLS hardening.
+    #[cfg(any(test, feature = "test-utils"))]
+    fn build_test_client() -> reqwest::Client {
+        reqwest::Client::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(std::time::Duration::from_secs(10))
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new())
+    }
+
     /// Attach a WriteActor handle — all writes route through the actor.
     /// Called from `main.rs` after the actor is spawned.
     pub fn with_write_actor(mut self, handle: WriteActorHandle) -> Self {
@@ -120,10 +132,14 @@ impl WebhookService {
     }
 
     /// Disable the delivery SSRF guard — test-only (wiremock binds loopback).
-    /// Production construction never calls this; the guard is always on.
+    /// Production construction never calls this; the guard is always on. Also
+    /// swaps in a no-proxy client so wiremock loopback delivery isn't routed
+    /// through any ambient `HTTP(S)_PROXY` (reqwest honors those by default,
+    /// which breaks loopback mocks with an HTTP 511 on proxied hosts).
     #[cfg(any(test, feature = "test-utils"))]
     pub fn with_ssrf_guard_disabled_for_tests(mut self) -> Self {
         self.ssrf_guard = false;
+        self.client = Self::build_test_client();
         self
     }
 

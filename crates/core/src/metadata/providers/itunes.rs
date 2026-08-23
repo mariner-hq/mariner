@@ -311,10 +311,7 @@ mod tests {
 
     async fn mock_setup() -> (MockServer, ItunesProvider) {
         let server = MockServer::start().await;
-        let client = reqwest::Client::builder()
-            .timeout(std::time::Duration::from_secs(5))
-            .build()
-            .expect("test client should build");
+        let client = crate::metadata::http_client::build_test_http_client();
         let provider = ItunesProvider::with_mock_base(client, server.uri());
         (server, provider)
     }
