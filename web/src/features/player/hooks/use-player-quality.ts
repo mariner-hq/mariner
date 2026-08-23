@@ -3,6 +3,7 @@ import type { Dispatch, RefObject, SetStateAction } from "react";
 import type HlsType from "hls.js";
 
 import { AUTO_QUALITY_ID } from "@/features/player/hooks/use-player";
+import { resolveHlsLevelIndex } from "@/features/player/lib/hls-level-resolve";
 import { client } from "@/lib/client";
 import { QUALITY_SWITCH_LOOKAHEAD_S, QUALITY_SWITCH_POLL_MS, QUALITY_SWITCH_WAIT_MS } from "@/features/player/lib/player-constants";
 
@@ -54,11 +55,14 @@ export function usePlayerQuality({
     async (levelIndex: number) => {
       const hls = hlsRef.current;
       const session = hlsSessionRef.current;
+      // `levelIndex` is the ladder index the poll URL is derived from. The
+      // hls.js level index may differ (hls.js reorders levels), so resolve it
+      // by height once and reuse it for the real switch.
+      const targetHlsIndex = resolveHlsLevelIndex(hls?.levels, session?.tiers, String(levelIndex));
       const tier = session?.tiers[levelIndex];
-      if (!hls || !session || !tier) {
-        if (hls) hls.nextLevel = levelIndex;
-        return;
-      }
+      // No session/tier yet, or the parsed levels don't cover the choice —
+      // skip rather than set a wrong index.
+      if (!hls || !session || !tier || targetHlsIndex === null) return;
       const deadline = Date.now() + QUALITY_SWITCH_WAIT_MS;
       for (;;) {
         try {
@@ -82,7 +86,7 @@ export function usePlayerQuality({
           // switch anyway, best effort, when this choice and session are
           // still current.
           if (manualLevelRef.current === String(levelIndex) && hlsRef.current === hls) {
-            hls.nextLevel = levelIndex;
+            hls.nextLevel = targetHlsIndex;
           }
           return;
         }
@@ -92,7 +96,7 @@ export function usePlayerQuality({
       // Only commit when this choice is still the user's and the session
       // didn't change while we waited.
       if (manualLevelRef.current !== String(levelIndex) || hlsRef.current !== hls) return;
-      hls.nextLevel = levelIndex;
+      hls.nextLevel = targetHlsIndex;
     },
     [hlsRef, hlsSessionRef, manualLevelRef, videoRef],
   );
@@ -105,12 +109,13 @@ export function usePlayerQuality({
       setActiveQuality(id);
       const hls = hlsRef.current;
       if (!hls) return;
-      const target = id === AUTO_QUALITY_ID ? -1 : Number(id);
-      if (target === -1) {
+      if (id === AUTO_QUALITY_ID) {
         hls.nextLevel = -1;
         return;
       }
-      void switchLevelWhenReady(target);
+      // The quality id is the ladder index — switchLevelWhenReady resolves the
+      // real hls.js level index from it by height.
+      void switchLevelWhenReady(Number(id));
     },
     [switchLevelWhenReady, hlsRef, manualLevelRef, setActiveQuality],
   );

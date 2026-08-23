@@ -346,6 +346,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     startSeconds,
     hlsUrl,
     sessionId: hlsSession?.session_id,
+    tiers: hlsSession?.active_tiers,
     manualLevelRef,
     recoveriesRef,
     autoPlayRef,
