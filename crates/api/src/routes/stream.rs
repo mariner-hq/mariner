@@ -463,6 +463,17 @@ mod tests {
         (app, item.id, token, dir, db)
     }
 
+    /// These transcode tests spawn real `ffmpeg`; on runners without it the
+    /// transcode fails (HTTP 500) even though the handler logic is fine.
+    /// Mirror `hls.rs`: probe `ffmpeg` once and skip when it's not on PATH.
+    async fn ffmpeg_available() -> bool {
+        tokio::process::Command::new("ffmpeg")
+            .arg("-version")
+            .output()
+            .await
+            .map(|o| o.status.success())
+            .unwrap_or(false)
+    }
     #[tokio::test]
     async fn full_file_200_with_content_length() {
         let (app, item_id, token, _dir, _db) = test_app().await;
@@ -641,6 +652,10 @@ mod tests {
 
     #[tokio::test]
     async fn incompatible_profile_transcodes() {
+        if !ffmpeg_available().await {
+            eprintln!("skipping incompatible_profile_transcodes: ffmpeg not found");
+            return;
+        }
         let db = test_support::test_db().await;
         let dir = tempfile::tempdir().expect("tempdir");
 
@@ -729,6 +744,10 @@ mod tests {
 
     #[tokio::test]
     async fn transcode_creates_playback_session() {
+        if !ffmpeg_available().await {
+            eprintln!("skipping transcode_creates_playback_session: ffmpeg not found");
+            return;
+        }
         let db = test_support::test_db().await;
         let dir = tempfile::tempdir().expect("tempdir");
         let file_path = dir.path().join("session_transcode.mkv");
@@ -811,6 +830,10 @@ mod tests {
 
     #[tokio::test]
     async fn transcode_head_returns_headers_no_body() {
+        if !ffmpeg_available().await {
+            eprintln!("skipping transcode_head_returns_headers_no_body: ffmpeg not found");
+            return;
+        }
         let db = test_support::test_db().await;
         let dir = tempfile::tempdir().expect("tempdir");
         let file_path = dir.path().join("head_transcode.mkv");
