@@ -344,6 +344,15 @@ impl TrickplayService {
         // (same pattern as probe/subtitle/transcode subprocess calls).
         let runner = Arc::clone(&self.runner);
 
+        tracing::debug!(
+            item_id = %item_id,
+            path = %source_path.display(),
+            duration_secs = duration,
+            frame_count,
+            tile_rows,
+            "trickplay generation started — the sprite file appears only when the full decode pass completes"
+        );
+
         let hwaccel_used = runner
             .generate_sprite(source_path, &sprite_path, tile_rows)
             .await?;

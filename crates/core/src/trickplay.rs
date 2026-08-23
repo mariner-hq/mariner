@@ -185,6 +185,12 @@ pub struct FfmpegTrickplayRunner {
     filter_threads: u32,
     hwaccel: HwAccel,
     hwaccel_device: u32,
+    /// Number of concurrent sprite-generation jobs this runner participates
+    /// in (`trickplay.max_concurrent`). Used only to divide available CPU
+    /// cores when thread counts are left at auto (0) — prevents N concurrent
+    /// software decodes from each spawning a thread per core and thrashing
+    /// the host.
+    pool_parallelism: usize,
     /// Runtime config store — when present, the hot `trickplay.jpeg_quality`
     /// override is read for every generation job.
     config_store: Option<std::sync::Arc<crate::config_store::ConfigStore>>,
@@ -203,6 +209,7 @@ impl FfmpegTrickplayRunner {
         filter_threads: u32,
         hwaccel: HwAccel,
         hwaccel_device: u32,
+        pool_parallelism: usize,
     ) -> Self {
         Self {
             ffmpeg: FFMPEG.to_owned(),
@@ -215,6 +222,7 @@ impl FfmpegTrickplayRunner {
             filter_threads,
             hwaccel,
             hwaccel_device,
+            pool_parallelism,
             config_store: None,
         }
     }
@@ -262,14 +270,41 @@ impl FfmpegTrickplayRunner {
         self.effective_u32("trickplay.tile_columns", self.tile_columns)
     }
 
-    /// The effective ffmpeg decode-thread count at this moment (0 = auto).
+    /// The effective ffmpeg decode-thread count at this moment. When the
+    /// config leaves it at 0 (auto), the host's cores are divided across the
+    /// concurrent generation jobs instead of letting every ffmpeg process
+    /// claim every core.
     pub fn effective_ffmpeg_threads(&self) -> u32 {
-        self.effective_u32("trickplay.ffmpeg_threads", self.ffmpeg_threads)
+        let explicit = self.effective_u32("trickplay.ffmpeg_threads", self.ffmpeg_threads);
+        if explicit > 0 {
+            explicit
+        } else {
+            self.effective_auto_threads()
+        }
     }
 
-    /// The effective ffmpeg filter-thread count at this moment (0 = auto).
+    /// The effective ffmpeg filter-thread count at this moment. Same auto
+    /// resolution as [`effective_ffmpeg_threads`](Self::effective_ffmpeg_threads)
+    /// — the fps/scale/tile chain is tiny, so auto never exceeds the per-job
+    /// decode budget.
     pub fn effective_filter_threads(&self) -> u32 {
-        self.effective_u32("trickplay.filter_threads", self.filter_threads)
+        let explicit = self.effective_u32("trickplay.filter_threads", self.filter_threads);
+        if explicit > 0 {
+            explicit
+        } else {
+            self.effective_auto_threads()
+        }
+    }
+
+    /// Auto thread budget for one generation job: host cores divided across
+    /// the jobs that may run concurrently, floored at 1 and capped at 4.
+    /// Keeping the total (`jobs × per-job`) at or below the core count is
+    /// what stops a wide software-decode pool from thrashing the host.
+    fn effective_auto_threads(&self) -> u32 {
+        let cores = std::thread::available_parallelism()
+            .map(|n| n.get() as u32)
+            .unwrap_or(1);
+        auto_threads_for(cores, self.pool_parallelism)
     }
 
     /// Read one hot u32 override from the config store, falling back to the
@@ -310,6 +345,9 @@ impl FfmpegTrickplayRunner {
             filter_threads,
             hwaccel,
             hwaccel_device,
+            // Test constructor: no call sites size a pool, so auto threading
+            // assumes a single job (full core budget, capped at 4).
+            pool_parallelism: 1,
             config_store: None,
         }
     }
@@ -524,6 +562,15 @@ pub fn tile_rows(frame_count: u32, tile_columns: u32) -> u32 {
     frame_count.div_ceil(tile_columns)
 }
 
+/// Per-job thread budget when threading is left at auto (0): host `cores`
+/// divided across the `jobs` that may run concurrently, floored at 1 and
+/// capped at 4. The cap keeps a single wide job from monopolizing the host
+/// and bounds memory (each decode thread carries frame buffers); users who
+/// want a higher per-job ceiling set `trickplay.ffmpeg_threads` explicitly.
+pub fn auto_threads_for(cores: u32, jobs: usize) -> u32 {
+    (cores / jobs.max(1) as u32).clamp(1, 4)
+}
+
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
@@ -553,6 +600,28 @@ mod tests {
     #[test]
     fn tile_rows_zero_frames() {
         assert_eq!(tile_rows(0, 10), 0);
+    }
+
+    // ── auto_threads_for ───────────────────────────────────────────────────
+
+    #[test]
+    fn auto_threads_divides_cores_across_jobs() {
+        // 16 cores / 10 concurrent jobs = 1 thread per job — the reported
+        // outage config. Total (10 × 1) stays under the core count.
+        assert_eq!(auto_threads_for(16, 10), 1);
+        assert_eq!(auto_threads_for(16, 2), 4);
+        assert_eq!(auto_threads_for(16, 4), 4);
+        assert_eq!(auto_threads_for(8, 2), 4);
+    }
+
+    #[test]
+    fn auto_threads_never_zero_and_caps_per_job() {
+        // More jobs than cores never floors below 1.
+        assert_eq!(auto_threads_for(4, 16), 1);
+        // A single job gets the capped budget, not every core.
+        assert_eq!(auto_threads_for(64, 1), 4);
+        // Zero jobs (defensive) behaves like one job.
+        assert_eq!(auto_threads_for(8, 0), 4);
     }
 
     // ── build_manifest ───────────────────────────────────────────────────

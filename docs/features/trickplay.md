@@ -70,11 +70,40 @@ All fields live in the `[trickplay]` TOML section:
 
 - `jpeg_quality`: ffmpeg `-q:v` value (2–31, lower = better quality, larger files).
 - `max_concurrent`: number of parallel ffmpeg sprite-generation jobs.
-- `ffmpeg_threads` / `filter_threads`: 0 = ffmpeg auto-detect.
+- `ffmpeg_threads` / `filter_threads`: explicit per-job thread count, or `0` for
+  auto. Auto is **cores ÷ `max_concurrent`, capped at 4 per job** — every
+  concurrent job decoding the whole file would otherwise let each ffmpeg
+  process claim every core and thrash the host. Set an explicit value to raise
+  the per-job ceiling.
 - `enabled`: globally enable/disable trickplay generation. When disabled, the
   service is not constructed and trickplay endpoints return 503.
 - `hwaccel`: selects the hardware decode backend.
 - `hwaccel_device`: device index for multi-GPU setups (0 = first device).
+
+## Performance & resource use (software decode)
+
+Each generation job decodes the **entire video file** from start to finish
+(the `fps=1/N` filter samples a frame every N seconds but must decode every
+frame to get there), so `max_concurrent` jobs are `max_concurrent` full
+software decodes running at once. On a NAS without hardware decode this is
+inherently slow — minutes to hours per movie depending on resolution and codec.
+
+Practical guidance:
+
+- **Prefer hardware decode** (`[trickplay] hwaccel = "vaapi"`/`qsv`/
+  `videotoolbox`/`nvenc`) when the host has an iGPU/GPU — this is the
+  difference between minutes and hours for a library.
+- Keep `max_concurrent` modest for software decode (2–4 is a sane range).
+  Auto threading already divides cores across jobs (see above), so a wide
+  pool degrades gracefully, but each job still has to decode a whole file.
+- **A sprite appears only when a job finishes its full pass** — the `tile`
+  filter writes the JPEG at end-of-file. A zero-sprite status after a few
+  minutes is normal for long movies; watch the worker pool counters
+  (`total_processed`/`generated`) via `GET /api/v1/libraries/{id}/trickplay-status`
+  instead of the sprite cache.
+- Long films benefit from a larger `interval_seconds` (fewer frames, smaller
+  tile canvas): a 3-hour movie at 10s interval yields 1080 frames ≈ 100 MB
+  of sprite canvas per job.
 
 ## Hardware acceleration
 
