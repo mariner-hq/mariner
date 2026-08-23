@@ -7,7 +7,7 @@
 //!
 //! This is wired as a distinct operation — not auto-chained to scanning.
 
-use crate::domain::{ItemId, LibraryId, ShowId};
+use crate::domain::{ItemId, LibraryId, MediaMetadataId, ShowId};
 use crate::events::{BulkEnrichmentProgress, EventBus, ItemMetadataUpdated};
 use crate::filename_parser::{self, ParsedFilename};
 use crate::metadata::gateway::Gateway;
@@ -26,7 +26,7 @@ use crate::models::{tv_season, tv_show, LibraryType, ModelError};
 use crate::models;
 use crate::parental::ContentRestriction;
 use crate::services::parental::assert_item_viewable;
-use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand};
+use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand, WritePriority};
 use futures_util::FutureExt;
 use sqlx::SqlitePool;
 use std::collections::HashMap;
@@ -817,13 +817,26 @@ impl EnrichmentService {
         })?;
 
         // 2. Parse filename for search query.
-        let parsed = filename_parser::parse_filename(Path::new(&item.path), &library_type)
-            .ok_or_else(|| EnrichmentError::UnparseableFilename(item.path.clone()))?;
+        let parsed = match filename_parser::parse_filename(Path::new(&item.path), &library_type) {
+            Some(parsed) => parsed,
+            None => {
+                // Unparseable name — still surface a human-readable title (the
+                // file stem) so the item never shows a bare id. The item is
+                // still reported as a failure; this is presentation only.
+                let stem = Path::new(&item.path)
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .map(|s| s.to_owned())
+                    .unwrap_or_else(|| item.path.clone());
+                self.note_fallback_title(item_id.clone(), stem).await;
+                return Err(EnrichmentError::UnparseableFilename(item.path.clone()));
+            }
+        };
 
         // 3. Get metadata — NFO-first, fall back to network providers.
         //    Gated through the rate-limiting queue: concurrent enrich_item
         //    callers serialise on network I/O, protecting provider APIs.
-        let (provider_metadata, needs_review) = {
+        let resolve = {
             let this = self.clone();
             let path = item.path.clone();
             let parsed = parsed.clone();
@@ -835,7 +848,17 @@ impl EnrichmentService {
                     let parsed = parsed.clone();
                     async move { this.resolve_metadata_by_path(&path, &parsed, &lt).await }
                 })
-                .await?
+                .await
+        };
+        // On any provider/gateway/NFO failure, write a filename-title fallback
+        // (best effort) before reporting the item as failed.
+        let (provider_metadata, needs_review) = match resolve {
+            Ok(resolved) => resolved,
+            Err(e) => {
+                self.note_fallback_title(item_id.clone(), parsed.title.clone())
+                    .await;
+                return Err(e);
+            }
         };
 
         // 4. Send write command to the WriteActor — all writes atomic.
@@ -879,6 +902,48 @@ impl EnrichmentService {
             .await;
 
         Ok(())
+    }
+
+    /// Best-effort: write a bare filename-title `media_metadata` row so a
+    /// failed item shows its file name instead of a bare id. Never masks the
+    /// original enrichment error — failures here are only logged. Uses the
+    /// generic upsert command (ADR-014): `ON CONFLICT(media_item_id)` so a
+    /// later real enrich (also an upsert) or a repeated failure overwrites it.
+    async fn note_fallback_title(&self, item_id: ItemId, title: String) {
+        let now = crate::util::now_secs();
+        let Ok(now) = now else {
+            return;
+        };
+        if let Err(e) = self
+            .write_actor
+            .upsert(
+                WritePriority::Low,
+                TableName::MediaMetadata,
+                vec![
+                    "id",
+                    "media_item_id",
+                    "title",
+                    "provider",
+                    "needs_review",
+                    "created_at",
+                    "updated_at",
+                ],
+                vec![
+                    SqlValue::Text(MediaMetadataId::new().to_string()),
+                    SqlValue::Text(item_id.to_string()),
+                    SqlValue::Text(title),
+                    SqlValue::Text("fallback".to_string()),
+                    SqlValue::Integer(0),
+                    SqlValue::Integer(now),
+                    SqlValue::Integer(now),
+                ],
+                vec!["media_item_id"],
+                vec!["title", "provider", "needs_review", "updated_at"],
+            )
+            .await
+        {
+            tracing::debug!(id = %item_id, error = %e, "fallback title write failed");
+        }
     }
 
     /// The distinct match-provider display names configured on this server —
@@ -2152,6 +2217,72 @@ mod tests {
             }
             other => panic!("expected Gateway(Aborted), got: {other:?}"),
         }
+    }
+
+    #[tokio::test]
+    async fn provider_failure_writes_filename_title_fallback_but_still_fails() {
+        // A failed item must not be left bare: a `media_metadata` row with the
+        // parsed filename title (provider "fallback") is written even though the
+        // enrichment is still reported as a failure.
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
+        let dir = TempDir::new().expect("temp dir");
+
+        let (_lib, item) =
+            setup_library_with_item(&handle, LibraryType::Movie, &dir, "Inception (2010).mkv")
+                .await;
+
+        struct FailingProvider;
+        #[async_trait::async_trait]
+        impl MatchProvider for FailingProvider {
+            fn name(&self) -> &'static str {
+                "failing"
+            }
+            async fn search(
+                &self,
+                _query: &str,
+                _media_type: &LibraryType,
+            ) -> Result<Vec<ProviderSearchResult>, ProviderError> {
+                Err(ProviderError::ProviderFailure("down".into()))
+            }
+            async fn fetch_details(
+                &self,
+                _provider_id: &str,
+            ) -> Result<ProviderMetadata, ProviderError> {
+                unreachable!()
+            }
+        }
+
+        let gateway = Gateway::new()
+            .with_match_providers(LibraryType::Movie, vec![Arc::new(FailingProvider)])
+            .with_match_providers(LibraryType::Tv, vec![stub_provider()])
+            .with_match_providers(LibraryType::Music, vec![stub_provider()]);
+        let service =
+            EnrichmentService::new_for_test(pool.clone(), gateway, EventBus::new(), handle.clone())
+                .await;
+
+        // Still reported as a failure.
+        let result = service.enrich_item(item.id.clone(), None).await;
+        assert!(result.is_err(), "provider failure must still be an error");
+
+        // But a fallback title row now exists.
+        let meta = media_metadata::find_by_media_item_id(&pool, item.id)
+            .await
+            .expect("fallback metadata row should be written");
+        assert_eq!(meta.provider.as_deref(), Some("fallback"));
+        assert!(
+            !meta.title.is_empty(),
+            "fallback title must not be empty (parsed filename title)"
+        );
+        assert!(
+            !meta.needs_review,
+            "fallback must not be flagged needs_review"
+        );
+        assert!(
+            !meta.needs_review,
+            "fallback must not be flagged needs_review"
+        );
     }
 
     #[tokio::test]
