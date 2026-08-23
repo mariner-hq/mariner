@@ -328,7 +328,7 @@ for trickplay only. Available backends:
 | `nvenc` | NVIDIA GPU (requires NVIDIA driver + CUDA) |
 | `vaapi` | Intel/AMD iGPU on Linux (requires `/dev/dri/renderD128`) |
 | `videotoolbox` | macOS hardware decode |
-| `qsv` | Intel Quick Sync Video |
+| `qsv` | Intel Quick Sync Video (runtime image ships `libvpl2`) |
 | `vulkan` | Cross-platform Vulkan acceleration |
 
 Docker: NVIDIA decode needs the NVIDIA Container Toolkit (same setup as
