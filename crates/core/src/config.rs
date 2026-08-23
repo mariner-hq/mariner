@@ -1295,18 +1295,33 @@ impl ProvidersConfig {
     }
 
     fn apply_env_overrides(&mut self) {
+        use crate::models::LibraryType;
         let overrides: &[(&str, &str)] = &[
             ("tmdb", "MARINER_PROVIDERS__TMDB__KEY"),
             ("tvdb", "MARINER_PROVIDERS__TVDB__KEY"),
         ];
         for (name, env_key) in overrides {
             if let Ok(val) = std::env::var(env_key) {
-                for config in [&mut self.movie, &mut self.tv, &mut self.music] {
-                    for entry in &mut config.match_providers {
+                for lt in [LibraryType::Movie, LibraryType::Tv, LibraryType::Music] {
+                    // Materialize the default pipeline first: `effective` returns
+                    // `builtin_defaults` when the raw lists are empty, and the env
+                    // key must land on the providers the server actually builds.
+                    // Otherwise a bare `MARINER_PROVIDERS__TMDB__KEY` (no
+                    // mariner.toml) is applied to an empty list and silently
+                    // dropped when `effective` substitutes the defaults.
+                    let mut cfg = self.effective(&lt);
+                    for entry in &mut cfg.match_providers {
                         if entry.name == *name {
                             entry.key = Some(val.clone());
                         }
                     }
+                    let target = match lt {
+                        LibraryType::Movie => &mut self.movie,
+                        LibraryType::Tv => &mut self.tv,
+                        LibraryType::Music => &mut self.music,
+                        _ => unreachable!(),
+                    };
+                    *target = cfg;
                 }
             }
         }
@@ -2771,6 +2786,30 @@ port = 8080
                 !config.hardware.probe,
                 "MARINER_HARDWARE__PROBE should disable the startup probe"
             );
+        });
+    }
+
+    #[test]
+    fn test_provider_key_env_var_reaches_effective_defaults() {
+        // Regression: MARINER_PROVIDERS__TMDB__KEY alone (no mariner.toml) was
+        // applied to the empty default provider lists and dropped when `effective`
+        // substituted builtin_defaults, so the server never built a TMDb provider
+        // ("no TMDb key"). The key must land on the providers actually built.
+        with_env_var("MARINER_PROVIDERS__TMDB__KEY", "test-key", || {
+            let config = Config::load(None).expect("load should succeed");
+            for lt in [LibraryType::Movie, LibraryType::Tv] {
+                let cfg = config.providers.effective(&lt);
+                let tmdb = cfg
+                    .match_providers
+                    .iter()
+                    .find(|e| e.name == "tmdb")
+                    .expect("tmdb is in the builtin defaults for movie/tv");
+                assert_eq!(
+                    tmdb.key.as_deref(),
+                    Some("test-key"),
+                    "MARINER_PROVIDERS__TMDB__KEY must reach the effective tmdb provider"
+                );
+            }
         });
     }
 
