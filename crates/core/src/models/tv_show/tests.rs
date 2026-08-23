@@ -1,10 +1,10 @@
 use crate::models::error::ModelError;
-use crate::write_actor::WriteActorHandle;
+use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WritePriority};
 use uuid::Uuid;
 
 use super::*;
-use crate::domain::{LibraryId, ShowId};
-use crate::models::LibraryType;
+use crate::domain::{LibraryId, SeasonId, ShowId};
+use crate::models::{media_item, LibraryType, NewTvSeason, TvSeason};
 use crate::test_support;
 
 fn now() -> i64 {
@@ -250,4 +250,270 @@ async fn find_by_title_and_library_is_case_insensitive() {
         .await
         .expect("find");
     assert!(found.is_none(), "should not find non-matching title");
+}
+
+/// Set a show's `poster_url` via the WriteActor (present-only metadata write).
+async fn set_show_poster(handle: &WriteActorHandle, show_id: &ShowId, poster: &str) {
+    handle
+        .update(
+            WritePriority::Low,
+            TableName::TvShows,
+            vec!["poster_url"],
+            vec![SqlValue::text(poster)],
+            vec!["id"],
+            vec![SqlValue::text(show_id.to_string())],
+        )
+        .await
+        .expect("set show poster");
+}
+
+/// Set a season's `name` and `poster_url` via the WriteActor (present-only
+/// metadata write). Passing `None` nulls the column to simulate incompleteness.
+async fn set_season_metadata(
+    handle: &WriteActorHandle,
+    season_id: &SeasonId,
+    name: Option<&str>,
+    poster: Option<&str>,
+) {
+    handle
+        .update(
+            WritePriority::Low,
+            TableName::TvSeasons,
+            vec!["name", "poster_url"],
+            vec![
+                name.map(SqlValue::text).unwrap_or(SqlValue::null()),
+                poster.map(SqlValue::text).unwrap_or(SqlValue::null()),
+            ],
+            vec!["id"],
+            vec![SqlValue::text(season_id.to_string())],
+        )
+        .await
+        .expect("set season metadata");
+}
+
+/// Build a fully-present episode (a `MediaItem` linked to `season_id`) for a
+/// show, so the show-missing-enrichment predicate can roll episodes up.
+async fn insert_episode(
+    handle: &WriteActorHandle,
+    library_id: &LibraryId,
+    season_id: &SeasonId,
+    path: &str,
+) -> media_item::MediaItem {
+    let t = now();
+    media_item::insert(
+        handle,
+        &media_item::NewMediaItem::builder()
+            .library_id(library_id.clone())
+            .path(path.to_owned())
+            .size(1_000_000)
+            .mtime(t)
+            .season_id(Some(season_id.clone()))
+            .episode_number(Some(1))
+            .album_id(None)
+            .track_number(None)
+            .created_at(t)
+            .updated_at(t)
+            .build()
+            .expect("valid NewMediaItem"),
+    )
+    .await
+    .expect("insert episode")
+}
+
+/// Insert a show with a poster and one fully metadata-complete season, so the
+/// caller controls only the episode-level incompleteness.
+async fn seed_show_with_enriched_season(
+    handle: &WriteActorHandle,
+    lib_id: &LibraryId,
+    title: &str,
+) -> (TvShow, TvSeason) {
+    let t = now();
+    let show = test_support::insert_tv_show(
+        handle,
+        &NewTvShow {
+            library_id: lib_id.clone(),
+            title: title.to_owned(),
+            provider_id: Some("tmdb-tv-1".to_owned()),
+            provider: Some("tmdb".to_owned()),
+            created_at: t,
+            updated_at: t,
+        },
+    )
+    .await
+    .expect("insert show");
+    set_show_poster(handle, &show.id, "https://example.com/poster.jpg").await;
+
+    let season = test_support::insert_tv_season(
+        handle,
+        &NewTvSeason {
+            show_id: show.id.clone(),
+            season_number: 1,
+            provider_id: Some("tmdb-s1".to_owned()),
+            created_at: t,
+            updated_at: t,
+        },
+    )
+    .await
+    .expect("insert season");
+    set_season_metadata(
+        handle,
+        &season.id,
+        Some("Season 1"),
+        Some("https://example.com/s1.jpg"),
+    )
+    .await;
+
+    (show, season)
+}
+
+/// The show-level missing-enrichment predicate rolls up: a show with no
+/// poster, or any season missing `name`/`poster_url`, or any present episode
+/// with missing / fallback / needs-review metadata counts as missing — while
+/// a fully-enriched show does not.
+#[tokio::test]
+async fn find_missing_metadata_rolls_up_season_and_episode_incompleteness() {
+    let db = test_support::test_db().await;
+    let pool = db.pool.clone();
+    let t = now();
+    let lib_id = seed_library(&db.handle).await;
+
+    // --- Fully-enriched show: poster + complete season + enriched episode. ---
+    let (fully_enriched, season_enriched) =
+        seed_show_with_enriched_season(&db.handle, &lib_id, "Fully Enriched").await;
+    let _ep = insert_episode(
+        &db.handle,
+        &lib_id,
+        &season_enriched.id,
+        "/tv/fully/enriched/s01e01.mkv",
+    )
+    .await;
+    test_support::seed_media_metadata(&db.handle, &_ep.id, "Fully Enriched — S1E1").await;
+
+    // --- Show with no poster (scaffolded, never enriched). ---
+    let _no_poster = test_support::insert_tv_show(
+        &db.handle,
+        &NewTvShow {
+            library_id: lib_id.clone(),
+            title: "No Poster".to_owned(),
+            provider_id: None,
+            provider: None,
+            created_at: t,
+            updated_at: t,
+        },
+    )
+    .await
+    .expect("insert show");
+
+    // --- Show with a season missing `name` (poster present). ---
+    let (_no_season_name, s_no_name) =
+        seed_show_with_enriched_season(&db.handle, &lib_id, "Season Missing Name").await;
+    set_season_metadata(
+        &db.handle,
+        &s_no_name.id,
+        None,
+        Some("https://example.com/sn.jpg"),
+    )
+    .await;
+
+    // --- Show with a season missing only `poster_url` (name present). This
+    //     is deliberately NOT "missing" — providers routinely omit per-season
+    //     posters, so completeness is name-only (otherwise the show would sit
+    //     in this bucket forever with no way to clear it).
+    let (season_poster_only, s_no_poster) =
+        seed_show_with_enriched_season(&db.handle, &lib_id, "Season Missing Poster").await;
+    set_season_metadata(&db.handle, &s_no_poster.id, Some("Season 1"), None).await;
+
+    // --- Show with a present episode lacking a metadata row. ---
+    let (_ep_no_meta, s_ep_no_meta) =
+        seed_show_with_enriched_season(&db.handle, &lib_id, "Episode No Meta").await;
+    insert_episode(
+        &db.handle,
+        &lib_id,
+        &s_ep_no_meta.id,
+        "/tv/ep-no-meta/s01e01.mkv",
+    )
+    .await;
+
+    // --- Show with an episode carrying a bare fallback title. ---
+    let (_ep_fallback, s_ep_fallback) =
+        seed_show_with_enriched_season(&db.handle, &lib_id, "Episode Fallback").await;
+    let fallback_ep = insert_episode(
+        &db.handle,
+        &lib_id,
+        &s_ep_fallback.id,
+        "/tv/fallback/s01e01.mkv",
+    )
+    .await;
+    test_support::seed_media_metadata(&db.handle, &fallback_ep.id, "Episode Fallback").await;
+    db.handle
+        .update(
+            WritePriority::Low,
+            TableName::MediaMetadata,
+            vec!["provider"],
+            vec![SqlValue::text("fallback")],
+            vec!["media_item_id"],
+            vec![SqlValue::text(fallback_ep.id.to_string())],
+        )
+        .await
+        .expect("mark episode fallback");
+
+    // --- Show with an episode flagged needs_review. ---
+    let (_ep_review, s_ep_review) =
+        seed_show_with_enriched_season(&db.handle, &lib_id, "Episode Needs Review").await;
+    let review_ep = insert_episode(
+        &db.handle,
+        &lib_id,
+        &s_ep_review.id,
+        "/tv/review/s01e01.mkv",
+    )
+    .await;
+    test_support::seed_media_metadata(&db.handle, &review_ep.id, "Episode Review").await;
+    db.handle
+        .update(
+            WritePriority::Low,
+            TableName::MediaMetadata,
+            vec!["needs_review"],
+            vec![SqlValue::integer(1)],
+            vec!["media_item_id"],
+            vec![SqlValue::text(review_ep.id.to_string())],
+        )
+        .await
+        .expect("flag episode needs_review");
+
+    let missing = find_missing_metadata(&pool, 50)
+        .await
+        .expect("find_missing_metadata");
+    let ids: std::collections::HashSet<String> = missing.iter().map(|s| s.id.to_string()).collect();
+
+    for title in [
+        "No Poster",
+        "Season Missing Name",
+        "Episode No Meta",
+        "Episode Fallback",
+        "Episode Needs Review",
+    ] {
+        let show = find_by_title_and_library(&pool, title, lib_id.clone())
+            .await
+            .expect("find show")
+            .expect("show exists");
+        assert!(
+            ids.contains(show.id.as_str()),
+            "show '{title}' should be missing enrichment"
+        );
+    }
+    for (label, show_id) in [
+        ("fully-enriched show", fully_enriched.id.clone()),
+        ("season missing only poster", season_poster_only.id.clone()),
+    ] {
+        assert!(
+            !ids.contains(show_id.as_str()),
+            "{label} should NOT be missing"
+        );
+    }
+
+    // The count matches the find result (the predicate is shared).
+    let count = count_missing_metadata(&pool)
+        .await
+        .expect("count_missing_metadata");
+    assert_eq!(count as usize, ids.len());
 }

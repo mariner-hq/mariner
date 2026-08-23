@@ -333,16 +333,34 @@ pub struct ShowHealthItem {
     pub title: String,
 }
 
-/// Shows missing provider metadata (`poster_url IS NULL` — the scaffolded,
-/// not-yet-enriched state) — the health page's shows bucket. Ordered newest
+/// Shows that are missing enrichment — the health page's shows bucket. A show
+/// counts as missing enrichment when any part of its metadata is incomplete:
+/// the show has no poster, any of its seasons lacks a `name`, or any present
+/// episode has no metadata row / a bare fallback / a review flag. TV shows roll
+/// up their seasons and episodes so the admin manages enrichment at the show
+/// level. Season completeness is deliberately `name`-only: providers routinely
+/// omit per-season posters, so requiring one would leave a show permanently in
+/// this bucket with no way to clear it via the Enrich flow. Ordered newest
 /// first, capped like the other buckets.
 pub async fn find_missing_metadata(
     pool: &SqlitePool,
     limit: i64,
 ) -> Result<Vec<ShowHealthItem>, ModelError> {
     sqlx::query_as::<_, ShowHealthItem>(
-        "SELECT id, title FROM tv_shows WHERE poster_url IS NULL \
-         ORDER BY updated_at DESC LIMIT ?1",
+        "SELECT s.id AS id, s.title AS title \
+         FROM tv_shows s \
+         WHERE s.poster_url IS NULL \
+            OR EXISTS (SELECT 1 FROM tv_seasons tvs \
+                       WHERE tvs.show_id = s.id AND tvs.name IS NULL) \
+            OR EXISTS (SELECT 1 FROM tv_seasons tvs \
+                       JOIN media_items mi ON mi.season_id = tvs.id \
+                       LEFT JOIN media_metadata mm ON mm.media_item_id = mi.id \
+                       WHERE tvs.show_id = s.id \
+                         AND mi.missing_since IS NULL \
+                         AND (mm.media_item_id IS NULL \
+                              OR mm.provider = 'fallback' \
+                              OR mm.needs_review = 1)) \
+         ORDER BY s.updated_at DESC LIMIT ?1",
     )
     .bind(limit)
     .fetch_all(pool)
@@ -350,11 +368,25 @@ pub async fn find_missing_metadata(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Count shows missing provider metadata (`poster_url IS NULL`).
+/// Count shows missing enrichment (same predicate as
+/// [`find_missing_metadata`](Self::find_missing_metadata)).
 pub async fn count_missing_metadata(pool: &SqlitePool) -> Result<i64, ModelError> {
-    let row: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM tv_shows WHERE poster_url IS NULL")
-        .fetch_one(pool)
-        .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    let row: (i64,) = sqlx::query_as(
+        "SELECT COUNT(*) FROM tv_shows s \
+         WHERE s.poster_url IS NULL \
+            OR EXISTS (SELECT 1 FROM tv_seasons tvs \
+                       WHERE tvs.show_id = s.id AND tvs.name IS NULL) \
+            OR EXISTS (SELECT 1 FROM tv_seasons tvs \
+                       JOIN media_items mi ON mi.season_id = tvs.id \
+                       LEFT JOIN media_metadata mm ON mm.media_item_id = mi.id \
+                       WHERE tvs.show_id = s.id \
+                         AND mi.missing_since IS NULL \
+                         AND (mm.media_item_id IS NULL \
+                              OR mm.provider = 'fallback' \
+                              OR mm.needs_review = 1))",
+    )
+    .fetch_one(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
     Ok(row.0)
 }

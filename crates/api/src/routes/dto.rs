@@ -1925,12 +1925,13 @@ impl HealthItemResponse {
     }
 }
 
-/// A metadata health entry — a season or show that lacks provider metadata.
-/// These have no file path, so the title carries the display label.
+/// A missing-metadata health entry — a media item path or a TV show label.
+/// These have no resolved richer title, so the `title` carries the display
+/// label (the file path for items, the show title for shows).
 #[derive(Debug, Serialize, ToSchema)]
 pub struct MetadataHealthItemResponse {
     pub id: String,
-    /// Display label — the show title for shows; "Show — Season N" for seasons.
+    /// Display label — the file path for media items, the show title for shows.
     pub title: String,
 }
 
@@ -1943,14 +1944,6 @@ impl MetadataHealthItemResponse {
         }
     }
 
-    /// Season missing metadata — "Show — Season N" label.
-    pub fn from_missing_season(s: &mariner_core::models::tv_season::SeasonHealthItem) -> Self {
-        MetadataHealthItemResponse {
-            id: s.id.to_string(),
-            title: format!("{} — Season {}", s.show_title, s.season_number),
-        }
-    }
-
     /// Show missing metadata — the show title.
     pub fn from_missing_show(s: &mariner_core::models::tv_show::ShowHealthItem) -> Self {
         MetadataHealthItemResponse {
@@ -1960,22 +1953,25 @@ impl MetadataHealthItemResponse {
     }
 }
 
-/// A missing-metadata subgroup (media items / seasons / shows).
+/// A missing-metadata subgroup (media items / TV shows), with its true total
+/// and a capped list of members.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct MetadataHealthGroupResponse {
     pub count: i64,
     pub items: Vec<MetadataHealthItemResponse>,
 }
 
-/// The health report's missing-metadata section — items, seasons, and shows
-/// that have not been enriched yet, each with its own count + capped list.
+/// The health report's missing-metadata section — media items and TV shows
+/// that have not been enriched yet. TV seasons/episodes are not surfaced
+/// separately: a show's incomplete seasons and episodes roll up into the
+/// show-level "missing enrichment" entry, so the admin manages TV enrichment
+/// at the show level.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct MissingMetadataResponse {
-    /// Media items (movies + episodes) with no provider-metadata row.
+    /// Media items (movies + tracks; non-TV) with no provider-metadata row.
     pub items: MetadataHealthGroupResponse,
-    /// TV seasons without a provider name.
-    pub seasons: MetadataHealthGroupResponse,
-    /// TV shows without a poster (the not-yet-enriched state).
+    /// TV shows missing enrichment (no show metadata, an incomplete season, or
+    /// an incomplete episode).
     pub shows: MetadataHealthGroupResponse,
 }
 
@@ -1987,17 +1983,9 @@ impl MetadataHealthGroupResponse {
 }
 
 impl MissingMetadataResponse {
-    /// Assemble the three missing-metadata subgroups (items / seasons / shows).
-    pub fn new(
-        items: MetadataHealthGroupResponse,
-        seasons: MetadataHealthGroupResponse,
-        shows: MetadataHealthGroupResponse,
-    ) -> Self {
-        MissingMetadataResponse {
-            items,
-            seasons,
-            shows,
-        }
+    /// Assemble the missing-metadata subgroups (media items / TV shows).
+    pub fn new(items: MetadataHealthGroupResponse, shows: MetadataHealthGroupResponse) -> Self {
+        MissingMetadataResponse { items, shows }
     }
 }
 

@@ -1,4 +1,4 @@
-import { CircleCheck, FolderSearch, RotateCw, Trash2, Wrench } from "lucide-react";
+import { CircleCheck, FolderSearch, RefreshCw, RotateCw, Trash2, Wrench } from "lucide-react";
 import { useState } from "react";
 import { AdminPageLayout } from "@/components/admin/AdminPageLayout";
 import { ResolveMetadataDialog } from "@/components/admin/ResolveMetadataDialog";
@@ -6,7 +6,7 @@ import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { ErrorState } from "@/components/ui/ErrorState";
 import { PageSkeleton } from "@/components/ui/PageSkeleton";
-import { useHealth, useRemoveHealthItem } from "@/hooks/use-health";
+import { useEnrichShow, useHealth, useRemoveHealthItem } from "@/hooks/use-health";
 import { isApiError } from "@/lib/api";
 import { formatRelativeTime } from "@/lib/format";
 import { strings } from "@/lib/strings";
@@ -23,15 +23,20 @@ interface ResolvableItem {
 }
 
 /** Media health check — needs review, missing files, and missing metadata
- *  (media items / seasons / shows). "Refresh" refetches the report; removals
- *  and manual metadata resolves route through the API and invalidate it. */
+ *  (media items / TV shows). "Refresh" refetches the report; removals,
+ *  manual metadata resolves, and show enrichment route through the API and
+ *  invalidate it. */
 export function AdminHealthPage() {
   const { data, isPending, isError, refetch } = useHealth();
   const removeItem = useRemoveHealthItem();
+  const enrichShow = useEnrichShow();
   const [actionError, setActionError] = useState<string | null>(null);
   const [resolveTarget, setResolveTarget] = useState<ResolvableItem | null>(null);
+  // The show id currently mid-enrich — its row shows the busy "Enriching…"
+  // state (the mutate is global `isPending`, so we track which row is active).
+  const [enrichingShowId, setEnrichingShowId] = useState<string | null>(null);
 
-  const pending = isPending || removeItem.isPending;
+  const pending = isPending || removeItem.isPending || enrichShow.isPending;
 
   return (
     <AdminPageLayout
@@ -122,12 +127,22 @@ export function AdminHealthPage() {
                 onAction={(entry) => setResolveTarget({ id: entry.id, label: entry.title })}
               />
               <MetadataBucket
-                title={strings.admin.healthReal.metadataSeasons}
-                group={data.missing_metadata.seasons}
-              />
-              <MetadataBucket
                 title={strings.admin.healthReal.metadataShows}
                 group={data.missing_metadata.shows}
+                actionLabel={strings.admin.healthReal.enrichShow}
+                actionIcon="enrich"
+                busyShowId={enrichingShowId}
+                onAction={(entry) => {
+                  setEnrichingShowId(entry.id);
+                  setActionError(null);
+                  enrichShow.mutate(entry.id, {
+                    onError: (err) =>
+                      setActionError(
+                        isApiError(err) ? err.message : strings.common.unknownError,
+                      ),
+                    onSettled: () => setEnrichingShowId(null),
+                  });
+                }}
               />
             </div>
           </section>
@@ -193,18 +208,24 @@ function HealthBucket({
   );
 }
 
-/** One missing-metadata subgroup card (media items / seasons / shows). An
- *  optional action resolves the entry's metadata manually (media items only —
- *  seasons and shows have no manual-resolve flow yet). */
+/** One missing-metadata subgroup card (media items / TV shows). Media items
+ *  get a manual-resolve action; TV shows get an "enrich" action that enqueues
+ *  the show + its missing seasons/episodes through the enrichment pool. The
+ *  row currently mid-enrich (matching `busyShowId`) renders a disabled
+ *  "Enriching…" button. */
 function MetadataBucket({
   title,
   group,
   actionLabel,
+  actionIcon = "fix",
+  busyShowId = null,
   onAction,
 }: {
   title: string;
   group: { count: number; items: MetadataHealthItemResponse[] };
   actionLabel?: string;
+  actionIcon?: "fix" | "enrich";
+  busyShowId?: string | null;
   onAction?: (entry: MetadataHealthItemResponse) => void;
 }) {
   return (
@@ -222,17 +243,34 @@ function MetadataBucket({
         </p>
       ) : (
         <ul className="mt-3 space-y-1.5">
-          {group.items.map((entry) => (
-            <li key={entry.id} className="flex items-center justify-between gap-2">
-              <span className="min-w-0 truncate text-sm text-on-surface">{entry.title}</span>
-              {actionLabel !== undefined && onAction !== undefined && (
-                <Button variant="ghost" size="sm" className="shrink-0 gap-1" onClick={() => onAction(entry)}>
-                  <Wrench className="h-3.5 w-3.5" aria-hidden="true" />
-                  {actionLabel}
-                </Button>
-              )}
-            </li>
-          ))}
+          {group.items.map((entry) => {
+            // While any show is mid-enrich, every enrich button is disabled to
+            // prevent a second overlapping fire (the mutation is single-flight);
+            // only the specific busy row shows the "Enriching…" label.
+            const enrichInFlight = busyShowId !== null;
+            const rowBusy = actionIcon === "enrich" && entry.id === busyShowId;
+            return (
+              <li key={entry.id} className="flex items-center justify-between gap-2">
+                <span className="min-w-0 truncate text-sm text-on-surface">{entry.title}</span>
+                {actionLabel !== undefined && onAction !== undefined && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="shrink-0 gap-1"
+                    disabled={actionIcon === "enrich" && enrichInFlight}
+                    onClick={() => onAction(entry)}
+                  >
+                    {actionIcon === "enrich" ? (
+                      <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                    ) : (
+                      <Wrench className="h-3.5 w-3.5" aria-hidden="true" />
+                    )}
+                    {rowBusy ? strings.admin.healthReal.enrichingShow : actionLabel}
+                  </Button>
+                )}
+              </li>
+            );
+          })}
         </ul>
       )}
     </div>

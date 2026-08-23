@@ -1389,10 +1389,33 @@ pub async fn find_by_show_id(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Find the next episode after the given (season_number, episode_number)
-/// point within a show.
-///
-/// Resolves within the same season first (the next higher episode number),
+/// Find episodes of a show that need enrichment: no metadata row, a bare
+/// filename-title fallback (`provider = 'fallback'`), or a review flag. Used
+/// by the admin "enrich this show" flow, which enqueues every incomplete
+/// episode of a show through the enrichment pool. Scoped via `tv_seasons`, so
+/// only present episodes of the given show are considered. Mirrors
+/// [`find_enrichable_by_library_id`](Self::find_enrichable_by_library_id) but
+/// adds `needs_review` so an admin re-enrich also retries flagged episodes.
+pub async fn find_enrichable_by_show_id(
+    pool: &SqlitePool,
+    show_id: ShowId,
+) -> Result<Vec<MediaItem>, ModelError> {
+    sqlx::query_as::<_, MediaItem>(
+        "SELECT mi.id, mi.library_id, mi.path, mi.size, mi.mtime, \
+                    mi.missing_since, mi.season_id, mi.episode_number, \
+                    mi.album_id, mi.track_number, mi.created_at, mi.updated_at \
+             FROM media_items mi \
+             JOIN tv_seasons tvs ON tvs.id = mi.season_id \
+             LEFT JOIN media_metadata mm ON mm.media_item_id = mi.id \
+             WHERE tvs.show_id = ?1 \
+               AND mi.missing_since IS NULL \
+               AND (mm.media_item_id IS NULL OR mm.provider = 'fallback' OR mm.needs_review = 1)",
+    )
+    .bind(show_id)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
 /// falling back to the first episode of the next season (the lowest-numbered
 /// season with a higher season number). Returns `None` when the given
 /// episode is the last one of the show. Episodes with a NULL episode number

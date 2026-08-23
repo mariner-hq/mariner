@@ -2150,3 +2150,180 @@ fn new_media_item_builder_requires_non_optional_fields() {
         .expect_err("missing library_id must be rejected");
     assert!(matches!(err, ModelError::InvalidModel(_)));
 }
+
+/// `find_enrichable_by_show_id` returns only the show's present episodes still
+/// needing enrichment: no metadata row, a bare fallback title, or a
+/// `needs_review` flag. Enriched episodes, missing (`missing_since`) episodes,
+/// and episodes of a sibling show are all excluded.
+#[tokio::test]
+async fn find_enrichable_by_show_id_returns_only_incomplete_present_episodes_of_the_show() {
+    let db = test_support::test_db().await;
+    let ctx = seed_tv_hierarchy(&db.pool, &db.handle).await;
+
+    // A sibling show + season in the same library to prove scoping.
+    let sibling_show = test_support::insert_tv_show(
+        &db.handle,
+        &NewTvShow {
+            library_id: ctx.library_id.clone(),
+            title: "Sibling Show".to_owned(),
+            provider_id: None,
+            provider: None,
+            created_at: ctx.t,
+            updated_at: ctx.t,
+        },
+    )
+    .await
+    .expect("insert sibling show");
+    let sibling_season = test_support::insert_tv_season(
+        &db.handle,
+        &NewTvSeason {
+            show_id: sibling_show.id.clone(),
+            season_number: 1,
+            provider_id: None,
+            created_at: ctx.t,
+            updated_at: ctx.t,
+        },
+    )
+    .await
+    .expect("insert sibling season");
+
+    async fn seed_episode(
+        handle: &WriteActorHandle,
+        library_id: &LibraryId,
+        season_id: &SeasonId,
+        path: &str,
+        episode_number: i64,
+        t: i64,
+    ) -> MediaItem {
+        insert(
+            handle,
+            &NewMediaItem::builder()
+                .library_id(library_id.clone())
+                .path(path.to_owned())
+                .size(500_000_000)
+                .mtime(t)
+                .season_id(Some(season_id.clone()))
+                .episode_number(Some(episode_number))
+                .album_id(None)
+                .track_number(None)
+                .created_at(t)
+                .updated_at(t)
+                .build()
+                .expect("valid NewMediaItem"),
+        )
+        .await
+        .expect("insert episode")
+    }
+
+    // Incomplete in distinct ways (the three trigger cases).
+    let no_meta = seed_episode(
+        &db.handle,
+        &ctx.library_id,
+        &ctx.season_id,
+        "/tv/a/s01e01.mkv",
+        1,
+        ctx.t,
+    )
+    .await;
+    let fallback = seed_episode(
+        &db.handle,
+        &ctx.library_id,
+        &ctx.season_id,
+        "/tv/b/s01e02.mkv",
+        2,
+        ctx.t,
+    )
+    .await;
+    test_support::seed_media_metadata(&db.handle, &fallback.id, "Fallback Title").await;
+    db.handle
+        .update(
+            WritePriority::Low,
+            TableName::MediaMetadata,
+            vec!["provider"],
+            vec![SqlValue::text("fallback")],
+            vec!["media_item_id"],
+            vec![SqlValue::text(fallback.id.to_string())],
+        )
+        .await
+        .expect("mark fallback");
+    let review = seed_episode(
+        &db.handle,
+        &ctx.library_id,
+        &ctx.season_id,
+        "/tv/c/s01e03.mkv",
+        3,
+        ctx.t,
+    )
+    .await;
+    test_support::seed_media_metadata(&db.handle, &review.id, "Review Me").await;
+    db.handle
+        .update(
+            WritePriority::Low,
+            TableName::MediaMetadata,
+            vec!["needs_review"],
+            vec![SqlValue::integer(1)],
+            vec!["media_item_id"],
+            vec![SqlValue::text(review.id.to_string())],
+        )
+        .await
+        .expect("flag needs_review");
+
+    // A complete episode (provider row, no review flag) — must be excluded.
+    let enriched = seed_episode(
+        &db.handle,
+        &ctx.library_id,
+        &ctx.season_id,
+        "/tv/d/s01e04.mkv",
+        4,
+        ctx.t,
+    )
+    .await;
+    test_support::seed_media_metadata(&db.handle, &enriched.id, "Enriched").await;
+
+    // A missing (unavailable) episode — must be excluded even with no metadata.
+    let missing = seed_episode(
+        &db.handle,
+        &ctx.library_id,
+        &ctx.season_id,
+        "/tv/e/s01e05.mkv",
+        5,
+        ctx.t,
+    )
+    .await;
+    mark_missing(
+        &db.pool,
+        &db.handle,
+        missing.id.clone(),
+        test_support::now_secs(),
+    )
+    .await
+    .expect("mark missing");
+
+    // A sibling show's incomplete episode — must be excluded (scoped to show).
+    let _sibling_ep = seed_episode(
+        &db.handle,
+        &ctx.library_id,
+        &sibling_season.id,
+        "/tv/sibling/s01e01.mkv",
+        1,
+        ctx.t,
+    )
+    .await;
+
+    let enrichable = find_enrichable_by_show_id(&db.pool, ctx.show_id.clone())
+        .await
+        .expect("find_enrichable_by_show_id");
+
+    let mut ids: Vec<String> = enrichable.iter().map(|i| i.id.to_string()).collect();
+    ids.sort();
+    let mut expected = vec![
+        no_meta.id.to_string(),
+        fallback.id.to_string(),
+        review.id.to_string(),
+    ];
+    expected.sort();
+    assert_eq!(
+        ids, expected,
+        "only the show's present missing/fallback/needs-review episodes"
+    );
+}
