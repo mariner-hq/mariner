@@ -7,10 +7,10 @@
 use crate::error::ApiError;
 use crate::middleware::{require_admin, AuthUser};
 use crate::routes::dto::{
-    DuplicateGroupResponse, HealthGroupResponse, HealthItemResponse, HealthReportResponse,
-    LibraryPipelineStatusResponse, MetadataCandidateResponse, MetadataHealthGroupResponse,
-    MetadataHealthItemResponse, MetadataProvidersResponse, MissingMetadataResponse,
-    ProviderApplyRequest, ProviderSearchRequest,
+    DuplicateGroupResponse, HealthGroupResponse, HealthItemResponse, HealthReason,
+    HealthReportResponse, LibraryPipelineStatusResponse, MetadataCandidateResponse,
+    MetadataHealthGroupResponse, MetadataHealthItemResponse, MetadataProvidersResponse,
+    MissingMetadataResponse, ProviderApplyRequest, ProviderSearchRequest,
 };
 use axum::extract::{Path, State};
 use axum::routing::get;
@@ -89,7 +89,7 @@ async fn get_health(
         health
             .missing_rows
             .iter()
-            .map(|i| HealthItemResponse::from_item(i, "missing"))
+            .map(|i| HealthItemResponse::from_item(i, HealthReason::Missing))
             .collect(),
     );
     let needs_review = HealthGroupResponse::new(
@@ -97,7 +97,15 @@ async fn get_health(
         health
             .needs_review_rows
             .iter()
-            .map(|i| HealthItemResponse::from_item(i, "needs_review"))
+            .map(|i| HealthItemResponse::from_item(i, HealthReason::NeedsReview))
+            .collect(),
+    );
+    let fallback = HealthGroupResponse::new(
+        health.fallback_total,
+        health
+            .fallback_rows
+            .iter()
+            .map(|i| HealthItemResponse::from_item(i, HealthReason::Fallback))
             .collect(),
     );
     let missing_metadata = MissingMetadataResponse::new(
@@ -131,6 +139,7 @@ async fn get_health(
     Ok(Json(HealthReportResponse::new(
         mariner_core::util::now_secs().unwrap_or(0),
         if all_clear
+            && fallback.count == 0
             && missing_metadata.items.count == 0
             && missing_metadata.seasons.count == 0
             && missing_metadata.shows.count == 0
@@ -141,6 +150,7 @@ async fn get_health(
         },
         missing,
         needs_review,
+        fallback,
         missing_metadata,
         health
             .libraries
@@ -340,7 +350,73 @@ mod tests {
         assert_eq!(body["summary"], "ok");
         assert_eq!(body["missing"]["count"], 0);
         assert_eq!(body["needs_review"]["count"], 0);
+        assert_eq!(body["fallback"]["count"], 0);
         assert!(body["checked_at"].as_i64().is_some());
+    }
+
+    #[tokio::test]
+    async fn health_reports_fallback_bucket_for_filename_title_items() {
+        use mariner_core::models::library::LibraryType;
+        use mariner_core::write_actor::{SqlValue, TableName, WritePriority};
+        let db = mariner_core::test_support::test_db().await;
+        let lib = mariner_core::test_support::seed_library(
+            &db.handle,
+            "Movies",
+            LibraryType::Movie,
+            "/media/movies",
+        )
+        .await;
+        let item = mariner_core::test_support::seed_media_item(
+            &db.handle,
+            &lib.id,
+            "/media/movies/stuck.mkv",
+        )
+        .await;
+        // Write a filename-title fallback row (provider = 'fallback') via the
+        // WriteActor — never raw INSERT in route tests (CI Write-SQL gate).
+        mariner_core::test_support::seed_media_metadata(&db.handle, &item.id, "Stuck (2010)").await;
+        db.handle
+            .update(
+                WritePriority::Low,
+                TableName::MediaMetadata,
+                vec!["provider"],
+                vec![SqlValue::text("fallback")],
+                vec!["media_item_id"],
+                vec![SqlValue::text(item.id.to_string())],
+            )
+            .await
+            .expect("mark fallback provider");
+
+        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
+        let admin = state
+            .user_service
+            .register_first_admin("admin", "password", None)
+            .await
+            .unwrap();
+        let token = state.auth_service.create_session(admin.id).await.unwrap();
+        let app = router().with_state(state);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/admin/health")
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        assert_eq!(body["fallback"]["count"], 1);
+        assert_eq!(
+            body["fallback"]["items"][0]["title"], "Stuck (2010)",
+            "the fallback row is surfaced with its filename title"
+        );
+        assert_eq!(
+            body["summary"], "attention",
+            "fallback items keep the page in attention"
+        );
     }
 
     #[tokio::test]

@@ -151,6 +151,18 @@ pub async fn count_needs_review(pool: &SqlitePool) -> Result<i64, ModelError> {
     Ok(row.0)
 }
 
+/// Count metadata rows written as a filename-title fallback
+/// (`provider = 'fallback'`) — items a failed enrichment left with a bare
+/// title, surfaced in the admin health check so they can be re-matched.
+pub async fn count_fallback_metadata(pool: &SqlitePool) -> Result<i64, ModelError> {
+    let row: (i64,) =
+        sqlx::query_as("SELECT COUNT(*) FROM media_metadata WHERE provider = 'fallback'")
+            .fetch_one(pool)
+            .await
+            .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    Ok(row.0)
+}
+
 /// Delete media metadata by media item id. Idempotent — returns `Ok(())`
 /// even if no row exists.
 // Used by this crate's tests only.

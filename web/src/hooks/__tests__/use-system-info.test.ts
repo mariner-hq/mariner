@@ -37,6 +37,7 @@ const SYSTEM_INFO: SystemInfoResponse = {
     missing_items: 1,
     missing_metadata: 4,
     needs_review: 2,
+    fallback_items: 0,
     total_media_bytes: 1_024,
   },
 };

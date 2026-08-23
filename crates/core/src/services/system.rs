@@ -40,6 +40,9 @@ pub struct SystemCounts {
     /// Present items with no provider-metadata row.
     pub missing_metadata: i64,
     pub needs_review: i64,
+    /// Items stuck with a filename-title fallback (`provider = 'fallback'`).
+    /// Failed enrichment leaves a bare-title row; admins can re-match these.
+    pub fallback_items: i64,
 }
 
 /// Per-library storage footprint for the admin storage page.
@@ -70,6 +73,11 @@ pub struct MediaHealth {
     pub needs_review_rows: Vec<media_item::HealthItem>,
     /// Present items with no metadata row (uncapped count).
     pub item_meta_total: i64,
+    /// Items stuck with a filename-title fallback (`provider = 'fallback'`),
+    /// uncapped.
+    pub fallback_total: i64,
+    /// Newest fallback items (capped at the admin UI's row limit).
+    pub fallback_rows: Vec<media_item::HealthItem>,
     /// Seasons with no metadata row (uncapped count).
     pub season_meta_total: i64,
     /// Shows with no metadata row (uncapped count).
@@ -232,6 +240,7 @@ impl SystemService {
             total_media_bytes,
             missing_metadata,
             needs_review,
+            fallback_items,
         ) = tokio::join!(
             library::count(&self.pool),
             media_item::count_present(&self.pool),
@@ -247,6 +256,7 @@ impl SystemService {
             media_item::sum_present_size(&self.pool),
             media_item::count_missing_metadata(&self.pool),
             media_metadata::count_needs_review(&self.pool),
+            media_metadata::count_fallback_metadata(&self.pool),
         );
         Ok(SystemCounts {
             libraries: libraries?,
@@ -260,6 +270,7 @@ impl SystemService {
             total_media_bytes: total_media_bytes?,
             missing_metadata: missing_metadata?,
             needs_review: needs_review?,
+            fallback_items: fallback_items?,
         })
     }
 
@@ -301,6 +312,8 @@ impl SystemService {
             item_meta_rows,
             season_meta_rows,
             show_meta_rows,
+            fallback_total,
+            fallback_rows,
             libraries,
         ) = tokio::join!(
             media_item::count_missing(&self.pool),
@@ -313,6 +326,8 @@ impl SystemService {
             media_item::find_missing_metadata(&self.pool, 50),
             tv_season::find_missing_metadata(&self.pool, 50),
             tv_show::find_missing_metadata(&self.pool, 50),
+            media_metadata::count_fallback_metadata(&self.pool),
+            media_item::find_fallback_metadata(&self.pool, 50),
             library::find_all(&self.pool),
         );
         Ok(MediaHealth {
@@ -326,6 +341,8 @@ impl SystemService {
             item_meta_rows: item_meta_rows?,
             season_meta_rows: season_meta_rows?,
             show_meta_rows: show_meta_rows?,
+            fallback_total: fallback_total?,
+            fallback_rows: fallback_rows?,
             libraries: libraries?,
         })
     }

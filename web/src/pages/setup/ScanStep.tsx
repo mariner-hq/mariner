@@ -2,7 +2,7 @@ import { AlertCircle, Check, HelpCircle, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Progress } from "@/components/ui/Progress";
 import { Tooltip } from "@/components/ui/Tooltip";
-import { type AggregateScanProgress } from "@/hooks/scan-state";
+import { type AggregateScanProgress, phasesElapsed } from "@/hooks/scan-state";
 import { strings } from "@/lib/strings";
 
 export function ScanStep({
@@ -29,6 +29,8 @@ export function ScanStep({
   const probeDone = state.probeDone ?? 0;
   const probeTotal = state.probeTotal ?? 0;
   const trickplayDone = state.trickplayDone ?? 0;
+  // Only show a timing once a phase has actually begun (elapsed > 0).
+  const { enrichElapsed, probeElapsed, trickplayElapsed } = phasesElapsed(state);
 
   const trickplayTotal = state.trickplayTotal ?? 0;
   const percent = complete ? 100 : 0;
@@ -67,19 +69,19 @@ export function ScanStep({
           {enrichTotal > 0 && (
             <p className="flex items-center gap-1.5">
               {enrichDone >= enrichTotal ? <Check className="h-3 w-3 text-accent-sea-glass" /> : <Loader2 className="h-3 w-3 animate-spin text-accent-sea-glass" />}
-              {strings.scan.bgMetadata(enrichDone, enrichTotal, enrichFailed)}
+              {strings.scan.bgMetadata(enrichDone, enrichTotal, enrichFailed, enrichElapsed)}
             </p>
           )}
           {probeTotal > 0 && (
             <p className="flex items-center gap-1.5">
               {probeDone >= probeTotal ? <Check className="h-3 w-3 text-accent-sea-glass" /> : <Loader2 className="h-3 w-3 animate-spin text-accent-sea-glass" />}
-              {strings.scan.bgProbe(probeDone, probeTotal)}
+              {strings.scan.bgProbe(probeDone, probeTotal, probeElapsed)}
             </p>
           )}
           {trickplayTotal > 0 && (
             <p className="flex items-center gap-1.5">
               {trickplayDone >= trickplayTotal ? <Check className="h-3 w-3 text-accent-sea-glass" /> : <Loader2 className="h-3 w-3 animate-spin text-accent-sea-glass" />}
-              {strings.scan.bgTrickplay(trickplayDone, trickplayTotal)}
+              {strings.scan.bgTrickplay(trickplayDone, trickplayTotal, trickplayElapsed)}
             </p>
           )}
         </div>

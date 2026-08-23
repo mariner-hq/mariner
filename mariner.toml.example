@@ -242,6 +242,13 @@ hwaccel = "none"
 # Default: 0
 # Environment variable: MARINER_TRICKPLAY__HWACCEL_DEVICE
 hwaccel_device = 0
+# Wall-clock budget (seconds) for one hardware-accelerated generation job. A
+# hwaccel job that takes this long or longer degrades trickplay to software
+# decode for the rest of the run (circuit-breaker). 0 disables the slowness
+# guard (hard failures still degrade). Applies after a restart.
+# Default: 60
+# Environment variable: MARINER_TRICKPLAY__HWACCEL_TIME_BUDGET_SECS
+hwaccel_time_budget_secs = 60
 
 # ── [hardware] ───────────────────────────────────────────────────────────────
 # Unified hardware acceleration for ALL operations (HLS transcode encode +

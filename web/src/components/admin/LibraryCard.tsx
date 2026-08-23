@@ -8,7 +8,11 @@ import {
   useStartScan,
   useScanProgress,
 } from "@/hooks/use-scan";
-import { isBackgroundProcessing, type ScanProgressState } from "@/hooks/scan-state";
+import {
+  isBackgroundProcessing,
+  type ScanProgressState,
+  phasesElapsed,
+} from "@/hooks/scan-state";
 import { isApiError } from "@/lib/api";
 import { LIBRARY_TYPE_LABELS, asLibraryType } from "@/lib/constants";
 import { formatRelativeTime } from "@/lib/format";
@@ -136,12 +140,17 @@ function ScanStatusSection({
   const hasLiveEnrichment = ticker?.enrichTotal !== undefined;
   const hasLiveProbe = ticker?.probeTotal !== undefined;
 
+  // Live elapsed per phase — honest timings, so the long tail (trickplay
+  // churn on a slow machine) is attributed to the right pool instead of
+  // looking like a slow probe/walk. Only rendered once a phase has begun.
+  const { enrichElapsed, probeElapsed, trickplayElapsed } = phasesElapsed(ticker ?? {});
+
   const enrichmentLine =
     library.enrichment_status === "running" ? (
       <p className="flex items-center gap-1.5">
         <Loader2 className="h-3 w-3 animate-spin text-accent-sea-glass" />
         {hasLiveEnrichment
-          ? strings.scan.bgMetadata(enrichDone, enrichTotal, enrichFailed)
+          ? strings.scan.bgMetadata(enrichDone, enrichTotal, enrichFailed, enrichElapsed)
           : strings.scan.enriching}
       </p>
     ) : null;
@@ -150,7 +159,7 @@ function ScanStatusSection({
     library.probe_status === "running" ? (
       <p className="flex items-center gap-1.5">
         <Loader2 className="h-3 w-3 animate-spin text-accent-sea-glass" />
-        {hasLiveProbe ? strings.scan.bgProbe(probeDone, probeTotal) : strings.scan.probing}
+        {hasLiveProbe ? strings.scan.bgProbe(probeDone, probeTotal, probeElapsed) : strings.scan.probing}
       </p>
     ) : null;
 
@@ -159,7 +168,7 @@ function ScanStatusSection({
   const trickplayLine = trickplayActive ? (
     <p className="flex items-center gap-1.5">
       <Loader2 className="h-3 w-3 animate-spin text-accent-sea-glass" />
-      {strings.scan.bgTrickplay(trickplayDone, trickplayTotal)}
+      {strings.scan.bgTrickplay(trickplayDone, trickplayTotal, trickplayElapsed)}
     </p>
   ) : null;
 

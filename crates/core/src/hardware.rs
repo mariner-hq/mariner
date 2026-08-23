@@ -279,6 +279,43 @@ pub fn detected_render_nodes() -> Vec<std::path::PathBuf> {
     scan_render_nodes(std::path::Path::new("/dev/dri"))
 }
 
+/// A stable fingerprint of the locally-visible GPU devices: the sorted VAAPI
+/// render nodes (e.g. `/dev/dri/renderD128`) plus whether any NVIDIA device is
+/// present. The trickplay circuit-breaker records one at degrade time and
+/// re-checks it to detect a device hot-plug / substitution while the pipeline
+/// is degraded — if the set changed, the breaker re-arms and re-probes instead
+/// of staying stuck on software.
+///
+/// The underlying scan is a handful of cheap filesystem reads (`read_dir` +
+/// existence checks), but it runs on the async executor when called from an
+/// async context, so it is dispatched via `spawn_blocking` (ADR-016: no
+/// blocking `std::fs` on the tokio worker). Returns a stable `String` (sorted,
+/// deduped) so callers can compare by equality.
+pub async fn device_fingerprint() -> String {
+    tokio::task::spawn_blocking(device_fingerprint_sync)
+        .await
+        .unwrap_or_else(|_| "unknown".to_owned())
+}
+
+/// The synchronous fingerprint computation — kept pure/`fn` so tests and
+/// `spawn_blocking` can call it without an async harness.
+pub fn device_fingerprint_sync() -> String {
+    let mut parts: Vec<String> = detected_render_nodes()
+        .iter()
+        .map(|p| format!("dri:{}", p.display()))
+        .collect();
+    // NVIDIA: the driver exposes /dev/nvidiactl (control) and /dev/nvidia{N}
+    // per card. Their presence (or absence) is part of the device set.
+    parts.push(if std::path::Path::new("/dev/nvidiactl").exists() {
+        "nvidia:yes".to_owned()
+    } else {
+        "nvidia:no".to_owned()
+    });
+    parts.sort();
+    parts.dedup();
+    parts.join(",")
+}
+
 /// Pure directory scan shared by [`detected_render_nodes`] (and tests).
 fn scan_render_nodes(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
     let mut nodes: Vec<std::path::PathBuf> = Vec::new();
@@ -600,6 +637,21 @@ mod tests {
     fn scan_render_nodes_empty_when_dir_missing() {
         let dir = std::env::temp_dir().join(format!("mariner-dri-missing-{}", std::process::id()));
         assert!(scan_render_nodes(&dir).is_empty());
+    }
+
+    #[test]
+    fn device_fingerprint_is_stable_and_marks_nvidia_presence() {
+        // The fingerprint is a sorted, deduped comma-joined string that always
+        // carries an `nvidia:` component (and reports any /dev/dri render
+        // node). It feeds the trickplay circuit-breaker's device-change check,
+        // so it must be deterministic across two calls on an unchanged host.
+        let a = device_fingerprint_sync();
+        let b = device_fingerprint_sync();
+        assert_eq!(a, b, "unchanged host yields the same fingerprint");
+        assert!(
+            a.starts_with("nvidia:") || a.contains(",nvidia:"),
+            "fingerprint always marks nvidia presence: {a}"
+        );
     }
 
     #[test]

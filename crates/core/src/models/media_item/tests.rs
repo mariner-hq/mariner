@@ -1147,6 +1147,45 @@ async fn find_missing_and_needs_review_feed_the_health_check() {
 }
 
 #[tokio::test]
+async fn find_fallback_metadata_finds_filename_title_fallback_rows() {
+    // A failed enrichment leaves a `media_metadata` row with `provider =
+    // 'fallback'`; the health check must surface it (and count it) so admins
+    // can re-match it manually.
+    let db = test_support::test_db().await;
+    let lib = test_support::seed_library(&db.handle, "Movies", LibraryType::Movie, "").await;
+
+    let fallback_item = seed_probed_item(&db, &lib, "/movies/stuck.mkv", 1, 1.0).await;
+    test_support::seed_media_metadata(&db.handle, &fallback_item, "Stuck (2010)").await;
+    db.handle
+        .update(
+            WritePriority::Low,
+            TableName::MediaMetadata,
+            vec!["provider"],
+            vec![SqlValue::text("fallback")],
+            vec!["media_item_id"],
+            vec![SqlValue::text(fallback_item.to_string())],
+        )
+        .await
+        .expect("mark fallback provider");
+
+    // A properly-enriched item must NOT show up.
+    let enriched = seed_probed_item(&db, &lib, "/movies/good.mkv", 1, 1.0).await;
+    test_support::seed_media_metadata(&db.handle, &enriched, "Good (2020)").await;
+
+    let rows = find_fallback_metadata(&db.pool, 50)
+        .await
+        .expect("fallback rows");
+    assert_eq!(rows.len(), 1, "only the fallback item is surfaced");
+    assert_eq!(rows[0].id, fallback_item);
+    assert_eq!(rows[0].title.as_deref(), Some("Stuck (2010)"));
+
+    let count = crate::models::media_metadata::count_fallback_metadata(&db.pool)
+        .await
+        .expect("count");
+    assert_eq!(count, 1, "fallback count matches the row list");
+}
+
+#[tokio::test]
 async fn unknown_rating_is_treated_as_exceeding_the_max() {
     let db = test_support::test_db().await;
     let lib = seed_parental_library(&db.handle).await;

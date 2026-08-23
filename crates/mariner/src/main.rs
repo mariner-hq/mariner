@@ -977,6 +977,7 @@ async fn build_trickplay_service(
             hwaccel_device,
             config.trickplay.max_concurrent,
         )
+        .with_hwaccel_time_budget(config.trickplay.hwaccel_time_budget_secs)
         .with_config_store(config_store.clone()),
     );
 

@@ -21,13 +21,26 @@
 //! `tokio::process::Command` is async, so it never blocks executor threads
 //! when called from async contexts.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use thiserror::Error;
 
 /// The ffmpeg binary name resolved from `PATH` by default.
 pub const FFMPEG: &str = "ffmpeg";
+
+/// Circuit-breaker state values for `FfmpegTrickplayRunner::degraded`.
+const HW_GRADED: u8 = 0;
+const HW_DEGRADED: u8 = 1;
+
+/// Default per-generation hwaccel time budget (seconds). The observed
+/// AMD/VAAPI outage generates at ~100-200 s vs seconds for software keyframe
+/// decode, so 60 s is well clear of a healthy job while still catching the
+/// outage class. Overridable via `trickplay.hwaccel_time_budget_secs`.
+const DEFAULT_HWACCEL_TIME_BUDGET_SECS: u64 = 60;
 
 // ---------------------------------------------------------------------------
 // Hardware acceleration
@@ -75,41 +88,86 @@ impl HwAccel {
         !matches!(self, HwAccel::None)
     }
 
-    /// Validate that the selected hwaccel is available on this machine.
-    /// Includes device-specific flags (`-vaapi_device`, etc.) so the probe
-    /// matches the actual generation command.
+    /// Probe time cap, shared by the boot probe's encode + decode steps so a
+    /// hung GPU/driver can't stall startup (DoS-hardening, mirrors
+    /// [`crate::hardware::probe_h264_encoder`]).
+    const PROBE_TIMEOUT: Duration = Duration::from_secs(8);
+
+    /// Validate that the selected hwaccel is available on this machine by
+    /// decoding a *real encoded stream*, mirroring the runtime decode path
+    /// (demuxer + decoder packet path, where driver DRM-fd failures live).
+    ///
+    /// Two steps:
+    ///   1. **Encode** a tiny H.264 clip from `testsrc` with software
+    ///      `libx264`. The static ffmpeg artifact ships `libx264`, so the
+    ///      encode side is always available and only produces a source the
+    ///      demuxer/decoder can actually decode.
+    ///   2. **Decode** that file with the exact hwaccel flags the runtime
+    ///      generation uses (`-hwaccel` + `extra_flags(device)` +
+    ///      `-skip_frame nokey`), which is where the amdgpu
+    ///      `os_same_file_description` error manifests.
+    ///
+    /// This catches *stable* decode failure (GPU fully broken, driver
+    /// mismatch, missing passthrough) at boot and fails the pipeline closed
+    /// to software before any item work. Sporadic per-file failures (say, a
+    /// driver quirk that only hits certain files) cannot be predicted at boot
+    /// — the runtime circuit-breaker in [`FfmpegTrickplayRunner`] handles
+    /// those.
     pub async fn validate(&self, ffmpeg: &str, device: u32) -> Result<(), String> {
         if matches!(self, HwAccel::None) {
             return Ok(());
         }
         let hwaccel_flag = self.ffmpeg_flag();
-        let mut cmd = tokio::process::Command::new(ffmpeg);
-        cmd.arg("-hide_banner").arg("-hwaccel").arg(hwaccel_flag);
-        for flag in &self.extra_flags(device) {
-            cmd.arg(flag);
+
+        // Step 1: encode a tiny H.264 clip so the decode step runs the full
+        // demuxer + decoder path instead of a synthetic `testsrc` raw frame.
+        // Clean up the temp clip on BOTH the encode-error and decode-error
+        // paths so a failed boot probe never leaks a partial file in tempdir.
+        let clip = match encode_probe_clip(ffmpeg).await {
+            Ok(clip) => clip,
+            Err(e) => return Err(e),
+        };
+
+        let result = self.decode_probe_clip(ffmpeg, device, &clip).await;
+        // Async unlink (ADR-016): never block the async runtime on fs IO.
+        if let Err(e) = tokio::fs::remove_file(&clip).await {
+            tracing::debug!(error = %e, "failed to clean up hwaccel probe clip");
         }
-        let output = cmd
-            .arg("-f")
-            .arg("lavfi")
-            .arg("-i")
-            .arg("testsrc")
-            .arg("-frames:v")
-            .arg("1")
-            .arg("-f")
-            .arg("null")
-            .arg("-")
-            .output()
-            .await
-            .map_err(|e| format!("failed to run ffmpeg hwaccel probe: {e}"))?;
-        if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            return Err(format!(
+
+        result.map_err(|stderr| {
+            format!(
                 "hwaccel '{}' is not available on this machine: {}",
                 hwaccel_flag,
                 stderr.trim()
-            ));
+            )
+        })
+    }
+
+    /// Decode the given H.264 clip with this mechanism's runtime hwaccel
+    /// flags. Returns `Ok(())` when the decode succeeds, else the trimmed
+    /// ffmpeg stderr.
+    async fn decode_probe_clip(
+        &self,
+        ffmpeg: &str,
+        device: u32,
+        clip: &Path,
+    ) -> Result<(), String> {
+        let mut args: Vec<String> = vec!["-hwaccel".into(), self.ffmpeg_flag().to_owned()];
+        for flag in &self.extra_flags(device) {
+            args.push(flag.clone());
         }
-        Ok(())
+        // `-skip_frame nokey` mirrors the runtime generation path: it's what
+        // makes keyframe-only decode fast; exercise it here too.
+        args.extend([
+            "-skip_frame".into(),
+            "nokey".into(),
+            "-i".into(),
+            clip.to_string_lossy().into_owned(),
+            "-f".into(),
+            "null".into(),
+            "-".into(),
+        ]);
+        run_probe(ffmpeg, &args, Self::PROBE_TIMEOUT).await
     }
 
     /// The ffmpeg `-hwaccel` flag value.
@@ -145,6 +203,101 @@ impl HwAccel {
                 crate::hardware::vaapi_device(device),
             ],
         }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Boot probe helpers
+// ---------------------------------------------------------------------------
+
+/// Encode the tiny H.264 probe clip to a unique temp path, then return it.
+///
+/// The clip is always encoded with software `libx264` regardless of the
+/// mechanism under test — the encode is just source preparation; the hwaccel
+/// is applied on decode. Mirrors `crate::hardware::probe_h264_encoder`.
+async fn encode_probe_clip(ffmpeg: &str) -> Result<PathBuf, String> {
+    let clip = probe_clip_path();
+    let mut args: Vec<String> = vec![
+        "-f".into(),
+        "lavfi".into(),
+        "-i".into(),
+        "testsrc=duration=1:size=320x180:rate=30".into(),
+        "-frames:v".into(),
+        "30".into(),
+        "-c:v".into(),
+        "libx264".into(),
+        "-pix_fmt".into(),
+        "yuv420p".into(),
+        "-f".into(),
+        "mp4".into(),
+    ];
+    let path_str = clip.to_string_lossy().into_owned();
+    args.push(path_str);
+
+    match run_probe(ffmpeg, &args, HwAccel::PROBE_TIMEOUT).await {
+        Ok(()) => Ok(clip),
+        Err(e) => {
+            // A killed/hung encode can leave a partial .mp4 — remove it so a
+            // failed boot probe never leaks a stray file in the private dir.
+            let _ = tokio::fs::remove_file(&clip).await;
+            Err(format!("failed to encode hwaccel probe clip: {e}"))
+        }
+    }
+}
+
+/// A unique temp clip path for one boot probe, under a private per-process
+/// directory (`0700`) so nothing else on the host can predict or pre-place a
+/// symlink at it (closes the local /tmp TOCTOU on the probe write). Never
+/// derived from user input — `probe_clip_path` only mixes the pid + a nanos,
+/// both server-generated.
+/// Monotonic counter so every probe clip filename in this process is unique,
+/// even when probe tests run concurrently (the boot probe itself is once, but
+/// tests and nested re-probes may race). Eliminates any same-tick filename
+/// collision on `SystemTime`.
+static PROBE_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn probe_clip_path() -> PathBuf {
+    let root = std::env::temp_dir().join(format!("mariner-hwprobe-{}", std::process::id()));
+    // Create the private dir (idempotent). Best-effort: if creation fails the
+    // probe errors out via the caller anyway.
+    let _ = std::fs::create_dir_all(&root);
+    // 0700 so only this user can read/write inside — closes the cross-user
+    // /tmp TOCTOU where another local user could pre-place a symlink at the
+    // probe's output path. Unix-only; elsewhere the umbrella is best-effort.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if let Ok(perms) = std::fs::metadata(&root).map(|m| m.permissions()) {
+            let mut perms = perms;
+            perms.set_mode(0o700);
+            let _ = std::fs::set_permissions(&root, perms);
+        }
+    }
+
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let seq = PROBE_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    root.join(format!("{nanos}-{seq}.mp4"))
+}
+
+/// Run one ffmpeg probe step with a timeout. Returns the trimmed stderr on a
+/// non-zero exit (or the spawn/timeout message).
+async fn run_probe(ffmpeg: &str, args: &[String], timeout: Duration) -> Result<(), String> {
+    let mut cmd = tokio::process::Command::new(ffmpeg);
+    cmd.arg("-hide_banner").arg("-loglevel").arg("error");
+    cmd.args(args);
+    let output = match tokio::time::timeout(timeout, cmd.output()).await {
+        Ok(Ok(out)) => out,
+        Ok(Err(e)) => return Err(format!("failed to spawn ffmpeg probe: {e}")),
+        Err(_) => return Err("ffmpeg probe timed out".to_string()),
+    };
+    if output.status.success() {
+        Ok(())
+    } else {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        Err(stderr.trim().to_string())
     }
 }
 
@@ -202,6 +355,19 @@ pub struct FfmpegTrickplayRunner {
     /// Runtime config store — when present, the hot `trickplay.jpeg_quality`
     /// override is read for every generation job.
     config_store: Option<std::sync::Arc<crate::config_store::ConfigStore>>,
+    /// Shared circuit-breaker state: `HW_GRADED` / `HW_DEGRADED`. Set once a
+    /// hwaccel job fails (or is pathologically slow) so every subsequent item
+    /// skips the hwaccel attempt and goes straight to software. Shared via
+    /// `Arc` so a clone cheaply references the same breaker.
+    degraded: Arc<AtomicU8>,
+    /// Device-set fingerprint captured when the breaker engaged, so a later
+    /// device hot-plug / substitution can be detected (and the breaker
+    /// re-armed) instead of staying stuck on software. Shared via `Arc`.
+    degraded_device: Arc<std::sync::Mutex<String>>,
+    /// Wall-clock budget for one hwaccel generation job. A job that completes
+    /// at or beyond this is treated as pathologically slow and degrades the
+    /// pipeline (the AMD/VAAPI case: 100-200 s hwaccel vs seconds software).
+    hwaccel_time_budget: Duration,
 }
 
 impl FfmpegTrickplayRunner {
@@ -232,6 +398,9 @@ impl FfmpegTrickplayRunner {
             hwaccel_device,
             pool_parallelism,
             config_store: None,
+            degraded: Arc::new(AtomicU8::new(HW_GRADED)),
+            degraded_device: Arc::new(std::sync::Mutex::new(String::new())),
+            hwaccel_time_budget: Duration::from_secs(DEFAULT_HWACCEL_TIME_BUDGET_SECS),
         }
     }
 
@@ -243,6 +412,83 @@ impl FfmpegTrickplayRunner {
     ) -> Self {
         self.config_store = Some(store);
         self
+    }
+
+    /// Set the hwaccel time budget for one generation job (from config). When
+    /// a hwaccel job takes this long or longer, the runner degrades to
+    /// software for the rest of the run. `0` disables the slowness guard.
+    pub fn with_hwaccel_time_budget(mut self, secs: u64) -> Self {
+        self.hwaccel_time_budget = if secs == 0 {
+            // 0 = never degrade on slowness (still degrade on hard errors).
+            Duration::from_secs(u64::MAX)
+        } else {
+            Duration::from_secs(secs)
+        };
+        self
+    }
+
+    /// True when the circuit-breaker has degraded this pipeline to software.
+    pub fn is_degraded(&self) -> bool {
+        self.degraded.load(Ordering::Relaxed) == HW_DEGRADED
+    }
+
+    /// Reset the circuit-breaker (e.g. on a config/device change). Returns the
+    /// prior state.
+    pub fn reset_degraded(&self) -> bool {
+        self.degraded
+            .compare_exchange(HW_DEGRADED, HW_GRADED, Ordering::Relaxed, Ordering::Relaxed)
+            .is_ok()
+    }
+
+    /// Mark the pipeline degraded. Returns `true` (and logs a one-time warn)
+    /// only for the **first** degrade — subsequent items proceed silently.
+    /// Records the current device-set fingerprint (`fingerprint` — computed
+    /// by the async caller via [`crate::hardware::device_fingerprint`] so no
+    /// blocking `std::fs` runs on the async worker, ADR-016) so a later
+    /// device change can be detected ([`Self::can_attempt_hw`]) and the
+    /// breaker re-armed instead of staying stuck on software.
+    fn degrade(&self, cause: &str, fingerprint: &str) -> bool {
+        let first = self
+            .degraded
+            .compare_exchange(HW_GRADED, HW_DEGRADED, Ordering::Relaxed, Ordering::Relaxed)
+            .is_ok();
+        if first {
+            *self.degraded_device.lock().unwrap() = fingerprint.to_owned();
+            tracing::warn!(
+                hwaccel = ?self.hwaccel,
+                cause,
+                "hardware acceleration unreliable for trickplay — disabling for this run; using software decode (auto re-probed on device change or restart)"
+            );
+        }
+        first
+    }
+
+    /// Whether this item may attempt hardware decode (Part 2.2 — re-probe on
+    /// device change). When the breaker is open, compares the device-set
+    /// fingerprint recorded at degrade time against the live one; if the set
+    /// changed (GPU hot-plug / substitution / driver node reappearing), it
+    /// re-arms the breaker and re-runs the boot probe, then attempts hwaccel
+    /// for this item if the probe still passes. When the breaker is closed
+    /// (never degraded) it just returns `true`.
+    async fn can_attempt_hw(&self) -> bool {
+        if !self.is_degraded() {
+            return true;
+        }
+        // Degraded: re-check the device set cheaply (once per item while
+        // degraded, not per frame). If unchanged, stay on software. The live
+        // scan runs off the async executor (spawn_blocking, ADR-016).
+        let live = crate::hardware::device_fingerprint().await;
+        let recorded = self.degraded_device.lock().unwrap().clone();
+        if !recorded.is_empty() && live == recorded {
+            return false;
+        }
+        // Device set changed (or no fingerprint was recorded): re-arm and
+        // re-probe once. If the probe passes, this item retries hwaccel.
+        self.reset_degraded();
+        self.hwaccel
+            .validate(&self.ffmpeg, self.hwaccel_device)
+            .await
+            .is_ok()
     }
 
     /// The effective jpeg quality at this moment: the hot DB override when
@@ -357,6 +603,9 @@ impl FfmpegTrickplayRunner {
             // assumes a single job (full core budget, capped at 4).
             pool_parallelism: 1,
             config_store: None,
+            degraded: Arc::new(AtomicU8::new(HW_GRADED)),
+            degraded_device: Arc::new(std::sync::Mutex::new(String::new())),
+            hwaccel_time_budget: Duration::from_secs(DEFAULT_HWACCEL_TIME_BUDGET_SECS),
         }
     }
 }
@@ -369,21 +618,45 @@ impl TrickplayRunner for FfmpegTrickplayRunner {
         output_path: &Path,
         tile_rows: u32,
     ) -> Result<bool, TrickplayError> {
-        if self.hwaccel.is_active() {
+        // Circuit-breaker (Part 2): once degraded we skip the hwaccel attempt
+        // and go straight to software, UNLESS the device set changed — then we
+        // re-arm and re-probe once so a hot-plugged/replaced GPU isn't ignored
+        // for the rest of the run. The first degrade emits a one-time warn;
+        // subsequent items use software silently.
+        let try_hw = self.hwaccel.is_active() && self.can_attempt_hw().await;
+        if try_hw {
+            let start = Instant::now();
             match generate_sprite_with_ffmpeg(self, input, output_path, tile_rows).await {
-                Ok(()) => return Ok(true),
+                Ok(()) => {
+                    // Pathological slowness guard: a hwaccel job that *succeeds*
+                    // but exceeds the budget is still a reason to fail closed —
+                    // the AMD/VAAPI case is unusably slow, not hard-failing.
+                    if start.elapsed() >= self.hwaccel_time_budget {
+                        self.degrade(
+                            "hwaccel generation exceeded the time budget",
+                            &crate::hardware::device_fingerprint().await,
+                        );
+                    }
+                    return Ok(true);
+                }
                 Err(e) => {
-                    tracing::warn!(
+                    self.degrade(
+                        "hwaccel generation failed",
+                        &crate::hardware::device_fingerprint().await,
+                    );
+                    tracing::debug!(
                         path = %input.display(),
                         hwaccel = ?self.hwaccel,
                         error = %e,
-                        "hwaccel sprite generation failed — retrying with software decode"
+                        "hwaccel sprite generation failed — falling back to software for this item"
                     );
-                    // Fall through to software-only retry.
+                    // Fall through to the software-only retry for this item.
                 }
             }
         }
-        // Software path (or fallback): create a software-only copy and run.
+        // Software path (or a degraded/failed hwaccel fallback): create a
+        // software-only copy and run. `config_store` / `degraded` fields stay
+        // shared via the clone (Arc), so the breaker state is consistent.
         let sw_runner = Self {
             hwaccel: HwAccel::None,
             ..self.clone()
@@ -698,5 +971,317 @@ mod tests {
         assert_eq!(parsed[0].timestamp, 0.0);
         assert_eq!(parsed[1].timestamp, 10.0);
         assert_eq!(parsed[2].timestamp, 20.0);
+    }
+
+    // ── Part 1: representative decode probe ────────────────────────────────
+
+    /// A unique per-test temp dir (core avoids `tempfile` outside tests).
+    fn test_tmp(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "mariner_trickplay_test_{}_{}_{}",
+            tag,
+            std::process::id(),
+            std::thread::current().name().unwrap_or("t").to_owned()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// Write an executable stub ffmpeg. Every invocation appends to `log`; on
+    /// a `-hwaccel` invocation it behaves per `hwaccel_behavior`
+    /// ("fail" = decode error, "ok" = succeeds, "slow" = succeeds after 2 s),
+    /// otherwise (encode / software generation) it touches the last arg
+    /// (the output path) and exits 0.
+    fn write_stub_ffmpeg(dir: &Path, log: &Path, hwaccel_behavior: &str) -> String {
+        let script = format!(
+            r#"#!/bin/sh
+out=""
+for a in "$@"; do out="$a"; done
+case "$*" in
+  *-hwaccel*)
+    echo "hwaccel" >> "{log}"
+    case "{hwaccel_behavior}" in
+      fail) echo "os_same_file_description" >&2; exit 1;;
+      slow) sleep 2; touch "$out"; exit 0;;
+      ok)   touch "$out"; exit 0;;
+    esac
+    ;;
+  *)
+    echo "other" >> "{log}"
+    touch "$out"
+    exit 0
+    ;;
+esac
+"#,
+            log = log.display(),
+            hwaccel_behavior = hwaccel_behavior
+        );
+        let path = dir.join("ffmpeg-stub.sh");
+        std::fs::write(&path, script).unwrap();
+        let mut permissions = std::fs::metadata(&path).unwrap().permissions();
+        std::os::unix::fs::PermissionsExt::set_mode(&mut permissions, 0o755);
+        std::fs::set_permissions(&path, permissions).unwrap();
+        path.to_string_lossy().into_owned()
+    }
+
+    fn read_log(log: &Path) -> Vec<String> {
+        std::fs::read_to_string(log)
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn decode_probe_encodes_then_decodes_with_hwaccel_flags() {
+        // Encode succeeds, hwaccel decode succeeds → validate is OK.
+        let dir = test_tmp("probe_ok");
+        let log = dir.join("log");
+        let stub = write_stub_ffmpeg(&dir, &log, "ok");
+        let result = HwAccel::Vaapi.validate(&stub, 0).await;
+        assert!(
+            result.is_ok(),
+            "healthy hwaccel should validate: {result:?}"
+        );
+        // The probe must exercise both the encode (source prep) and decode
+        // (hwaccel) steps.
+        let calls = read_log(&log);
+        assert!(
+            calls.iter().any(|c| c == "other"),
+            "encode step ran: {calls:?}"
+        );
+        assert!(
+            calls.iter().any(|c| c == "hwaccel"),
+            "decode step ran: {calls:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn decode_probe_fails_closed_when_hwaccel_decode_fails() {
+        // The amdgpu `os_same_file_description` case: encode succeeds but the
+        // hwaccel decode fails → the probe must fail (so the pipeline fails
+        // closed to software before any item work).
+        let dir = test_tmp("probe_fail");
+        let log = dir.join("log");
+        let stub = write_stub_ffmpeg(&dir, &log, "fail");
+        let result = HwAccel::Vaapi.validate(&stub, 0).await;
+        let err = result.expect_err("decode failure must fail the probe");
+        assert!(
+            err.contains("not available") && err.contains("os_same_file_description"),
+            "error surfaces the driver failure: {err}"
+        );
+    }
+
+    #[tokio::test]
+    async fn decode_probe_skips_when_software() {
+        let dir = test_tmp("probe_none");
+        let stub = write_stub_ffmpeg(&dir, &dir.join("log"), "ok");
+        // No hwaccel → nothing to probe.
+        assert!(HwAccel::None.validate(&stub, 0).await.is_ok());
+    }
+
+    // ── Part 2: runtime circuit-breaker ───────────────────────────────────
+
+    #[tokio::test]
+    async fn runner_degrades_after_first_hwaccel_failure_and_skips_next() {
+        let dir = test_tmp("breaker");
+        let log = dir.join("log");
+        let stub = write_stub_ffmpeg(&dir, &log, "fail");
+        let runner = FfmpegTrickplayRunner::with_executable(
+            stub,
+            10,
+            320,
+            180,
+            10,
+            3,
+            1,
+            1,
+            HwAccel::Vaapi,
+            0,
+        );
+        let input = dir.join("in.mkv");
+        let out1 = dir.join("out1.jpg");
+        std::fs::write(&input, b"bytes").unwrap();
+
+        // First item: hwaccel fails → falls back to software, succeeds.
+        let first = runner
+            .generate_sprite(&input, &out1, 1)
+            .await
+            .expect("generates");
+        assert!(!first, "first item falls back to software decode");
+        assert!(
+            runner.is_degraded(),
+            "breaker flips after the first failure"
+        );
+
+        // Second item: breaker is open → NO hwaccel attempt, straight to
+        // software.
+        let out2 = dir.join("out2.jpg");
+        let second = runner
+            .generate_sprite(&input, &out2, 1)
+            .await
+            .expect("generates");
+        assert!(!second);
+
+        // Only the first item ever attempted hwaccel.
+        let hwaccel_calls = read_log(&log).iter().filter(|c| *c == "hwaccel").count();
+        assert_eq!(
+            hwaccel_calls, 1,
+            "exactly one hwaccel attempt across all items"
+        );
+    }
+
+    #[tokio::test]
+    async fn runner_reset_rearms_the_circuit_breaker() {
+        let dir = test_tmp("breaker_reset");
+        let log = dir.join("log");
+        let stub = write_stub_ffmpeg(&dir, &log, "fail");
+        let runner = FfmpegTrickplayRunner::with_executable(
+            stub,
+            10,
+            320,
+            180,
+            10,
+            3,
+            1,
+            1,
+            HwAccel::Vaapi,
+            0,
+        );
+        let input = dir.join("in.mkv");
+        let out = dir.join("out.jpg");
+        std::fs::write(&input, b"bytes").unwrap();
+        runner
+            .generate_sprite(&input, &out, 1)
+            .await
+            .expect("generates");
+        assert!(runner.is_degraded());
+        // Device/config change → the orchestrator re-probes and re-arms.
+        assert!(runner.reset_degraded(), "reset re-arms a degraded breaker");
+        assert!(!runner.is_degraded());
+        // Reset when already graded is a no-op (returns false).
+        assert!(!runner.reset_degraded());
+    }
+
+    #[tokio::test]
+    async fn slow_hwaccel_exceeding_budget_degrades_the_pipeline() {
+        // The pathological-slowness guard: a hwaccel job that *succeeds* but
+        // runs past the budget still fails closed (the AMD/VAAPI case —
+        // unusably slow, not hard-failing).
+        let dir = test_tmp("breaker_slow");
+        let log = dir.join("log");
+        // "slow" hwaccel sleeps 2s; a 1s budget is exceeded.
+        let stub = write_stub_ffmpeg(&dir, &log, "slow");
+        let runner = FfmpegTrickplayRunner::with_executable(
+            stub,
+            10,
+            320,
+            180,
+            10,
+            3,
+            1,
+            1,
+            HwAccel::Vaapi,
+            0,
+        )
+        .with_hwaccel_time_budget(1);
+        let input = dir.join("in.mkv");
+        let out = dir.join("out.jpg");
+        std::fs::write(&input, b"bytes").unwrap();
+
+        let result = runner
+            .generate_sprite(&input, &out, 1)
+            .await
+            .expect("generates");
+        assert!(result, "the slow hwaccel attempt returned Ok(true)");
+        assert!(
+            runner.is_degraded(),
+            "a slow-but-completing hwaccel job degrades the pipeline"
+        );
+    }
+
+    #[tokio::test]
+    async fn zero_budget_disables_the_slowness_guard() {
+        // `with_hwaccel_time_budget(0)` = "never degrade on slowness" — the
+        // slow hwaccel completes and, even past a would-be budget, the
+        // breaker must NOT flip (hard errors still degrade).
+        let dir = test_tmp("breaker_budget0");
+        let log = dir.join("log");
+        let stub = write_stub_ffmpeg(&dir, &log, "slow");
+        let runner = FfmpegTrickplayRunner::with_executable(
+            stub,
+            10,
+            320,
+            180,
+            10,
+            3,
+            1,
+            1,
+            HwAccel::Vaapi,
+            0,
+        )
+        .with_hwaccel_time_budget(0);
+        let input = dir.join("in.mkv");
+        let out = dir.join("out.jpg");
+        std::fs::write(&input, b"bytes").unwrap();
+
+        let result = runner
+            .generate_sprite(&input, &out, 1)
+            .await
+            .expect("generates");
+        assert!(result);
+        assert!(
+            !runner.is_degraded(),
+            "budget 0 disables the slowness guard (no slowness-induced degrade)"
+        );
+    }
+
+    #[tokio::test]
+    async fn degraded_runner_stays_degraded_when_device_set_is_unchanged() {
+        // Part 2.2: a degraded breaker must NOT re-arm per item — it only
+        // re-probes when the device set actually changed. In this sandbox
+        // `/dev/dri` is absent and no NVIDIA device exists, so the live
+        // fingerprint equals the one recorded at degrade → the runner stays
+        // on software. (A real device change + successful re-probe needs a
+        // GPU and is covered by `can_attempt_hw`'s code path.)
+        let dir = test_tmp("breaker_device");
+        let log = dir.join("log");
+        let stub = write_stub_ffmpeg(&dir, &log, "fail");
+        let runner = FfmpegTrickplayRunner::with_executable(
+            stub,
+            10,
+            320,
+            180,
+            10,
+            3,
+            1,
+            1,
+            HwAccel::Vaapi,
+            0,
+        );
+        let input = dir.join("in.mkv");
+        std::fs::write(&input, b"bytes").unwrap();
+        let out = dir.join("out.jpg");
+        runner
+            .generate_sprite(&input, &out, 1)
+            .await
+            .expect("generates");
+        assert!(runner.is_degraded());
+
+        // Second item with the same device set must still skip hwaccel.
+        let out2 = dir.join("out2.jpg");
+        let second = runner
+            .generate_sprite(&input, &out2, 1)
+            .await
+            .expect("generates");
+        assert!(!second);
+        let hwaccel_calls = read_log(&log).iter().filter(|c| *c == "hwaccel").count();
+        assert_eq!(
+            hwaccel_calls, 1,
+            "no re-probe when the device set is unchanged"
+        );
+
+        // Calling can_attempt_hw with no device change stays false (degraded).
+        assert!(!runner.can_attempt_hw().await);
     }
 }

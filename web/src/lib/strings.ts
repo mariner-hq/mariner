@@ -645,6 +645,7 @@ export const strings = {
       statSessions: "Active sessions",
       statMissingMetadata: "Missing metadata",
       statNeedsReview: "Needs review",
+      statFallbackItems: "Awaiting match",
       /** Media bytes stored on disk (the storage card's "Media library" row). */
       mediaLibrary: "Media library",
       /** Section label for the per-type storage breakdown (Movies / TV shows lines). */
@@ -757,6 +758,8 @@ export const strings = {
       missingBody: "Items whose file disappeared from disk — rescan after restoring them, or remove the entry.",
       needsReview: "Needs review",
       needsReviewBody: "Provider matches the scanner couldn't confirm — pick the right entry manually.",
+      fallback: "Awaiting metadata match",
+      fallbackBody: "Items whose enrichment failed and were left with a bare filename title — re-match them to a real entry manually.",
       missingMetadata: "Missing metadata",
       missingMetadataBody: "Items, seasons, and shows that haven't been enriched by a metadata provider yet.",
       metadataItems: "Media items",
@@ -1067,25 +1070,28 @@ export const strings = {
   },
   /** Live scan progress labels — used by the setup wizard and admin pages. */
   scan: {
-    bgMetadata: (done: number, total: number, failed?: number) => {
+    bgMetadata: (done: number, total: number, failed?: number, elapsed?: string) => {
+      const tail = elapsed !== undefined ? ` · ${elapsed}` : "";
       if (done >= total) {
         let s = `Metadata · ${done} processed`;
         if (failed && failed > 0) s += ` · ${failed} failed`;
-        s += " · ✓ Complete";
+        s += ` · ✓ Complete${tail}`;
         return s;
       }
       let s = `Metadata · ${done} processed`;
       if (failed && failed > 0) s += ` · ${failed} failed`;
-      s += " · Fetching posters…";
+      s += ` · Fetching posters…${tail}`;
       return s;
     },
-    bgProbe: (done: number, total: number) => {
-      if (done >= total) return `Codec info · ${done} processed · ✓ Complete`;
-      return `Codec info · ${done} processed · Reading files…`;
+    bgProbe: (done: number, total: number, elapsed?: string) => {
+      const tail = elapsed !== undefined ? ` · ${elapsed}` : "";
+      if (done >= total) return `Codec info · ${done} processed · ✓ Complete${tail}`;
+      return `Codec info · ${done} processed · Reading files…${tail}`;
     },
-    bgTrickplay: (done: number, total: number) => {
-      if (done >= total) return `Seek previews · ${done} processed · ✓ Complete`;
-      return `Seek previews · ${done} processed · Generating…`;
+    bgTrickplay: (done: number, total: number, elapsed?: string) => {
+      const tail = elapsed !== undefined ? ` · ${elapsed}` : "";
+      if (done >= total) return `Seek previews · ${done} processed · ✓ Complete${tail}`;
+      return `Seek previews · ${done} processed · Generating…${tail}`;
     },
     /** Generic "enrichment is running" line for show-only runs, where the
      *  item counter string ("0 processed · Fetching posters…") would be
