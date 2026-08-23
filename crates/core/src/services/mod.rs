@@ -7,6 +7,7 @@
 //! represents exactly one business capability.
 
 pub mod browse;
+pub mod cache_cleaner;
 pub mod collection;
 pub mod download;
 pub mod enrichment;
@@ -54,6 +55,7 @@ pub use backup::{apply_pending_restore, BackupError, BackupService, RestoreAccep
 pub use browse::{
     BrowseService, EnrichedItem, MixedItemsResult, PaginatedItemsResult, TechnicalInfoDetail,
 };
+pub use cache_cleaner::CacheCleaner;
 pub use collection::{CollectionService, CollectionWithCount};
 pub use download::{DownloadService, DownloadServiceError, ServedDownload};
 pub use enrichment::{
@@ -67,7 +69,7 @@ pub use hls::{
     HlsService, HlsServiceError, HlsSessionInfo, HlsSessionOptions, HlsSessionOwner,
     PlaybackRequest, StartedHlsSession,
 };
-pub use item::{ItemDeleteResult, ItemService};
+pub use item::ItemService;
 pub use library::guess_library_type;
 pub use library::{DetectedFolder, LibraryService, LibraryWithCount, UpdateLibraryParams};
 pub use music::MusicService;

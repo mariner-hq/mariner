@@ -1,16 +1,17 @@
 //! Library service — library CRUD, list/detail with item counts, and media
 //! folder detection for onboarding.
 
-use crate::domain::{LibraryId, UserId};
+use crate::domain::{ItemId, LibraryId, UserId};
+use crate::models::download;
 use crate::models::library;
 use crate::models::media_item;
 use crate::models::{Library, LibraryType, ModelError, NewLibrary};
 use crate::parental::ContentRestriction;
 use crate::scanner::matching_extensions;
-use crate::services::{access, ServiceError};
+use crate::services::{access, CacheCleaner, ServiceError};
 use crate::write_actor::WriteActorHandle;
 use sqlx::SqlitePool;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -63,6 +64,11 @@ pub struct UpdateLibraryParams {
 pub struct LibraryService {
     pool: SqlitePool,
     write_actor: Option<WriteActorHandle>,
+    /// Server-owned per-item caches (downloads, subtitles, trickplay) removed
+    /// when the library's items disappear. Wired from the binary; an unset
+    /// `None` still deletes the library + item DB rows but skips the per-item
+    /// cache-file cleanup.
+    cache_cleaner: Option<CacheCleaner>,
     detect_cache: Arc<std::sync::Mutex<Option<DetectedFoldersCache>>>,
 }
 
@@ -74,8 +80,16 @@ impl LibraryService {
         Self {
             pool,
             write_actor: None,
+            cache_cleaner: None,
             detect_cache: Arc::new(std::sync::Mutex::new(None)),
         }
+    }
+
+    /// Attach the shared cache cleaner so deleting a library also removes its
+    /// items' server-owned cache files (downloads, subtitles, trickplay).
+    pub fn with_cache_cleaner(mut self, cleaner: CacheCleaner) -> Self {
+        self.cache_cleaner = Some(cleaner);
+        self
     }
 
     /// Attach a WriteActor handle — all writes route through the actor.
@@ -299,12 +313,36 @@ impl LibraryService {
         })
     }
 
-    /// Delete a library and all of its database rows (metadata pointers only —
-    /// media files on disk are never touched). See `library::delete_cascade`
-    /// for the FK-order transaction.
+    /// Delete a library and all of its database rows plus its items' server-owned
+    /// cache files (media files on disk are never touched). The item rows are
+    /// cascaded away atomically by `library::delete_cascade` (see it for the
+    /// FK-order transaction); the cache files are collected BEFORE the cascade
+    /// drops the rows we enumerate them from, then removed by a background task.
     pub async fn delete(&self, id: LibraryId) -> Result<(), ServiceError> {
         // 404 before touching anything if the library does not exist.
         let _ = library::find_by_id(&self.pool, id.clone()).await?;
+
+        // Collect the item ids and their download files first — the DB rows we
+        // need to list them vanish once the cascade runs.
+        let cleaner = self.cache_cleaner.as_ref();
+        let mut paths: Vec<PathBuf> = Vec::new();
+        if let Some(cleaner) = cleaner {
+            let items = media_item::find_by_library_id(&self.pool, id.clone()).await?;
+            let item_ids: Vec<ItemId> = items.iter().map(|i| i.id.clone()).collect();
+            let downloads = download::find_by_item_ids(&self.pool, &item_ids).await?;
+
+            let mut by_item: HashMap<ItemId, Vec<download::Download>> = HashMap::new();
+            for d in downloads {
+                by_item.entry(d.media_item_id.clone()).or_default().push(d);
+            }
+            for item_id in &item_ids {
+                let dl = by_item.get(item_id).map_or(&[][..], |v| v.as_slice());
+                paths.extend(cleaner.item_paths(item_id, dl));
+            }
+        }
+
+        // Single FK-order transaction drops the library and every dependent
+        // row. Cache files are then removed in a background task.
         library::delete_cascade(
             self.write_actor
                 .as_ref()
@@ -312,6 +350,9 @@ impl LibraryService {
             id,
         )
         .await?;
+        if let Some(cleaner) = cleaner {
+            cleaner.spawn_cleanup(paths);
+        }
         Ok(())
     }
 
