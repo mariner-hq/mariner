@@ -9,7 +9,7 @@ import {
   RouterProvider,
 } from "@tanstack/react-router";
 import { createClientMockShape, createClientMocks } from "@/test/mocks/client";
-import { makeItem, makeShow } from "@/test/factories";
+import { makeMovieEntry, makeShow, makeTvEntry } from "@/test/factories";
 import { renderWithProvider } from "@/test/render-page";
 import { apiOk } from "@/test/api";
 import { strings } from "@/lib/strings";
@@ -32,8 +32,8 @@ const itemsDeleteMock = mocks("collections.items.deleteById.delete");
 const deleteCollectionMock = mocks("collections.deleteById.delete");
 
 const COLLECTION = { id: "col-1", name: "Sci-Fi Favorites", item_count: 3, created_at: 1, updated_at: 1 };
-const MOVIE = makeItem({ id: "item-1", title: "The Silent Void" });
-const SHOW = makeShow({ id: "show-1", title: "The Expanse" });
+const MOVIE = makeMovieEntry({ id: "item-1", title: "The Silent Void" });
+const SHOW = makeTvEntry({ show: makeShow({ id: "show-1", title: "The Expanse" }) });
 const PAGE_SIZE = 24;
 
 /** Silences the harness's "no notFoundComponent" warning when a test

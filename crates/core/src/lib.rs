@@ -33,12 +33,13 @@ pub use parental::ContentRestriction;
 pub use services::{
     ActivityFeedError, ActivityFeedService, BrowseService, ByteRange, EnrichedItem,
     EnrichmentError, EnrichmentFailure, EnrichmentQueue, EnrichmentReport, EnrichmentService,
-    GenreService, GenreWithCount, HlsService, HlsServiceError, HlsSessionInfo, LibraryService,
-    LibraryWithCount, MixedItemsResult, PaginatedItemsResult, ParseRangeResult, PersonService,
-    PersonWithCount, PlaybackService, PositionUpdate, SearchService, ServiceError, StreamError,
-    StreamMetadata, StreamService, SubtitleService, SubtitleServiceError, TranscodeProfile,
-    TranscodeService, TrickplayPoolStatus, TrickplayService, TrickplayServiceError, TrickplayTask,
-    TrickplayWorkerPool, WebhookError, WebhookService,
+    GenreService, GenreWithCount, HlsService, HlsServiceError, HlsSessionInfo, LibraryItem,
+    LibraryService, LibraryWithCount, PaginatedItemsResult, PaginatedLibraryResult,
+    ParseRangeResult, PersonService, PersonWithCount, PlaybackService, PositionUpdate,
+    SearchService, ServiceError, StreamError, StreamMetadata, StreamService, SubtitleService,
+    SubtitleServiceError, TranscodeProfile, TranscodeService, TrickplayPoolStatus,
+    TrickplayService, TrickplayServiceError, TrickplayTask, TrickplayWorkerPool, TvSeasonEntry,
+    TvShowEntry, WebhookError, WebhookService,
 };
 
 /// Shared test helpers — in-memory SQLite pool with migrations, `now_secs()`, etc.

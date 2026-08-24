@@ -12,6 +12,7 @@ import { usePresence } from "@/hooks/use-activity";
 import { useContinueWatching, useLatestAdditions, useProgressMap } from "@/hooks/use-items";
 import { useCurrentUser } from "@/hooks/use-auth";
 import { useLibraries } from "@/hooks/use-libraries";
+import { entryPosterCard, isTvEntry, type LibraryItemResponse } from "@/lib/library-item";
 import { setPlaybackLaunch } from "@/features/player/lib/playback-launch";
 import { strings } from "@/lib/strings";
 import type { components } from "@/types/api";
@@ -54,8 +55,14 @@ export function HomePage() {
   const [showTour, setShowTour] = useState(() => !readTourDone());
   const name = user?.display_name ?? user?.username ?? strings.shell.fallbackName;
 
+  // The recently-added feed is tagged entries (movie/music items and whole
+  // shows). Playable rows render movie/music items only.
+  const playableAdditions = latestAdditions
+    .filter((entry): entry is Extract<LibraryItemResponse, { kind: "movie" | "music" }> => !isTvEntry(entry))
+    .map((entry) => entry.item);
+
   // The ambient backdrop echoes the newest content with art.
-  usePosterDefault(latestAdditions.find((item) => item.poster_url)?.poster_url ?? null);
+  usePosterDefault(latestAdditions.map(entryPosterCard).find((item) => item.poster_url)?.poster_url ?? null);
 
   function goToItem(id: string) {
     void navigate({ to: "/item/$id", params: { id } });
@@ -180,12 +187,12 @@ export function HomePage() {
 
       {/* Hero cards come from the newest content so the section always renders
           when the library is populated — favorites/continue-watching may be
-          empty on a fresh server. */}
-      {latestAdditions.length > 0 && (
+          empty on a fresh server. Playable items only (no whole-show cards). */}
+      {playableAdditions.length > 0 && (
         <section className="space-y-3">
           <h2 className="text-headline-md font-headline-md text-on-surface">{strings.home.featured}</h2>
           <div className="grid gap-6 lg:grid-cols-2">
-            {latestAdditions.slice(0, 2).map((item) => (
+            {playableAdditions.slice(0, 2).map((item) => (
               <FeaturedCard
                 key={item.id}
                 item={item}
@@ -209,7 +216,7 @@ export function HomePage() {
           onPlay={goToPlayer}
         />
       )}
-      <MediaRow title={strings.home.latestAdditions} items={latestAdditions} onSelect={goToItem} />
+      <MediaRow title={strings.home.latestAdditions} items={playableAdditions} onSelect={goToItem} />
     </div>
   );
 }

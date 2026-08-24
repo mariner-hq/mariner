@@ -22,7 +22,7 @@ import {
 import { GenrePage } from "../GenrePage";
 import { renderWithProvider } from "@/test/render-page";
 import { apiOk } from "@/test/api";
-import { makeItem } from "@/test/factories";
+import { makeMovieEntry } from "@/test/factories";
 import { strings } from "@/lib/strings";
 
 const mocks = createClientMocks(clientRef.current!);
@@ -53,7 +53,7 @@ describe("GenrePage", () => {
   it("renders the title-cased genre name, count, and its items", async () => {
     genreGetMock.mockResolvedValue(apiOk(GENRE));
     genreItemsMock.mockResolvedValue(
-      apiOk({ items: [makeItem({ id: "item-1", title: "Silent Void" })], total: 1, offset: 0, limit: PAGE_SIZE }),
+      apiOk({ items: [makeMovieEntry({ id: "item-1", title: "Silent Void" })], total: 1, offset: 0, limit: PAGE_SIZE }),
     );
 
     renderGenrePage();
@@ -68,10 +68,10 @@ describe("GenrePage", () => {
     genreGetMock.mockResolvedValue(apiOk(GENRE));
     genreItemsMock
       .mockResolvedValueOnce(
-        apiOk({ items: Array.from({ length: PAGE_SIZE }, (_, i) => makeItem({ id: `p1-${i}`, title: `Page One ${i}` })), total: PAGE_SIZE + 1, offset: 0, limit: PAGE_SIZE }),
+        apiOk({ items: Array.from({ length: PAGE_SIZE }, (_, i) => makeMovieEntry({ id: `p1-${i}`, title: `Page One ${i}` })), total: PAGE_SIZE + 1, offset: 0, limit: PAGE_SIZE }),
       )
       .mockResolvedValueOnce(
-        apiOk({ items: [makeItem({ id: "p2-0", title: "Second Page Item" })], total: PAGE_SIZE + 1, offset: PAGE_SIZE, limit: PAGE_SIZE }),
+        apiOk({ items: [makeMovieEntry({ id: "p2-0", title: "Second Page Item" })], total: PAGE_SIZE + 1, offset: PAGE_SIZE, limit: PAGE_SIZE }),
       );
 
     renderGenrePage();
@@ -112,7 +112,7 @@ describe("GenrePage", () => {
 
     await screen.findByRole("alert");
     genreItemsMock.mockResolvedValueOnce(
-      apiOk({ items: [makeItem({ id: "item-1", title: "Recovered" })], total: 1, offset: 0, limit: PAGE_SIZE }),
+      apiOk({ items: [makeMovieEntry({ id: "item-1", title: "Recovered" })], total: 1, offset: 0, limit: PAGE_SIZE }),
     );
     fireEvent.click(screen.getByRole("button", { name: strings.error.retry }));
 

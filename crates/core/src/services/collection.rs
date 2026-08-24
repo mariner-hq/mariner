@@ -10,7 +10,7 @@ use crate::models::collection::{self, NewCollection, NewCollectionItem};
 use crate::models::Collection;
 use crate::models::ModelError;
 use crate::parental::ContentRestriction;
-use crate::services::browse::{hydrate_matches, MixedItemsResult, PaginatedItemsResult};
+use crate::services::browse::{hydrate_union_entries, PaginatedLibraryResult};
 use crate::services::parental::{assert_item_viewable, assert_show_viewable};
 use crate::services::ServiceError;
 use crate::util;
@@ -173,9 +173,10 @@ impl CollectionService {
         Ok(())
     }
 
-    /// List a collection's members as a mixed items+shows union, paginated and
-    /// fully enriched, in membership-position order — episodes never surface
-    /// (they collapse into their show), matching search/genre/person.
+    /// List a collection's members as structured library entries, paginated
+    /// and fully enriched, in membership-position order — a TV member never
+    /// surfaces as its episodes (they travel inside the show entry),
+    /// matching search/genre/person.
     ///
     /// Returns `ModelError::CollectionNotFound` for a nonexistent collection.
     /// `restriction` excludes restricted rows at the query layer.
@@ -186,7 +187,7 @@ impl CollectionService {
         limit: i64,
         restriction: Option<&ContentRestriction>,
         viewer: Option<UserId>,
-    ) -> Result<MixedItemsResult, ServiceError> {
+    ) -> Result<PaginatedLibraryResult, ServiceError> {
         collection::find_by_id(&self.pool, id.clone()).await?;
         let (items_total, shows_total, matches) = tokio::try_join!(
             collection::count_item_members_by_collection_id(&self.pool, id.clone(), restriction),
@@ -199,17 +200,13 @@ impl CollectionService {
                 restriction,
             ),
         )?;
-        let (items, shows) = hydrate_matches(&self.pool, matches, viewer).await?;
+        let entries = hydrate_union_entries(&self.pool, matches, viewer).await?;
 
-        Ok(MixedItemsResult {
-            items: PaginatedItemsResult {
-                items,
-                total: items_total,
-                offset,
-                limit,
-            },
-            shows,
-            shows_total,
+        Ok(PaginatedLibraryResult {
+            items: entries,
+            total: items_total + shows_total,
+            offset,
+            limit,
         })
     }
 

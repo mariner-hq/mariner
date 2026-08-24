@@ -33,6 +33,11 @@ export interface PosterCardProps {
   progress?: number;
   /** Custom meta line (defaults to the release year). */
   meta?: string;
+  /** Override the poster aspect ratio (defaults to `itemPosterAspect(item)`,
+   *  which is 2:3, 16:9, or 1:1 by media kind). A mixed grid that wants a
+   *  uniform look (e.g. favorites mixing movies and TV episodes) can force one
+   *  aspect for every card. */
+  aspect?: string;
   onClick?: () => void;
   onPlay?: () => void;
   onFavorite?: () => void;
@@ -47,6 +52,7 @@ export function PosterCard({
   item,
   progress,
   meta,
+  aspect,
   onClick,
   onPlay,
   onFavorite,
@@ -54,8 +60,7 @@ export function PosterCard({
   className,
 }: PosterCardProps) {
   const setHoveredSrc = useSetPosterHover();
-  // Derived from the item's TV/music markers — no library lookup.
-  const aspect = itemPosterAspect(item);
+  const posterAspect = aspect ?? itemPosterAspect(item);
   const metaText = meta ?? (item.year ? String(item.year) : undefined);
   // The whole-card button navigates to the detail page; the hover play button
   // starts playback — they must not share an accessible name.
@@ -78,7 +83,7 @@ export function PosterCard({
       <div
         className={cn(
           "relative mb-2 overflow-hidden rounded-lg border border-outline-variant/20 bg-surface-container shadow-sm transition-transform duration-200 group-hover:-translate-y-0.5",
-          aspect,
+          posterAspect,
         )}
       >
         {onClick ? (

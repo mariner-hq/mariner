@@ -17,7 +17,8 @@
 use crate::error::ApiError;
 use crate::middleware::{require_admin, AuthUser};
 use crate::routes::dto::{
-    GuestShareResponse, ItemResponse, LibraryResponse, PaginatedItemsResponse, ShareTokenResponse,
+    GuestShareResponse, ItemResponse, LibraryResponse, PaginatedLibraryItemsResponse,
+    ShareTokenResponse,
 };
 use crate::routes::pagination::{clamp_pagination, PaginationParams};
 use crate::routes::stream::{serve_media, TranscodeQuery};
@@ -297,7 +298,7 @@ async fn get_share_scope(
         ("limit" = Option<i64>, Query, description = "Maximum items to return (default: 20, max: 100)"),
     ),
     responses(
-        (status = 200, description = "Paginated items of the shared library", body = PaginatedItemsResponse),
+        (status = 200, description = "Structured entries of the shared library", body = PaginatedLibraryItemsResponse),
         (status = 401, description = "Unknown, expired, or revoked token"),
         (status = 403, description = "Item-scoped token cannot browse a library"),
         (status = 404, description = "Shared library no longer exists"),
@@ -309,7 +310,7 @@ async fn get_share_library_items(
     State(state): State<crate::AppState>,
     Path(token): Path<String>,
     Query(params): Query<PaginationParams>,
-) -> Result<Json<PaginatedItemsResponse>, ApiError> {
+) -> Result<Json<PaginatedLibraryItemsResponse>, ApiError> {
     let token = state.share_service.validate(&token).await?;
 
     if token.scope != ShareScope::Library {
@@ -322,7 +323,7 @@ async fn get_share_library_items(
     let (offset, limit) = clamp_pagination(params);
     let result = state
         .browse_service
-        .list_library_items(
+        .list_library_entries(
             library_id,
             offset,
             limit,
@@ -333,7 +334,7 @@ async fn get_share_library_items(
         )
         .await?;
 
-    Ok(Json(PaginatedItemsResponse::from_result(result)))
+    Ok(Json(PaginatedLibraryItemsResponse::from_result(result)))
 }
 
 /// Get a single item's detail through a share token. The item must fall
@@ -863,7 +864,7 @@ mod tests {
         let body = body_json(res).await;
         let items = body["items"].as_array().expect("items array");
         assert_eq!(items.len(), 1);
-        assert_eq!(items[0]["id"], item_a.to_string());
+        assert_eq!(items[0]["item"]["id"], item_a.to_string());
 
         // An item from the other library is outside the scope → 403.
         let res = app

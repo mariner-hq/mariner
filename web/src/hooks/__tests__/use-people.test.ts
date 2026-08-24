@@ -1,9 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createClientMockShape, createClientMocks } from "@/test/mocks/client";
-import { makeItem } from "@/test/factories";
+import { makeMovieEntry } from "@/test/factories";
 import { renderHookWithProvider } from "@/test/render-page";
 import { usePerson, usePersonCredits } from "@/hooks/use-people";
 import { apiOk } from "@/test/api";
+import { entryTitle } from "@/lib/library-item";
 
 const { clientRef } = vi.hoisted(() => ({
   clientRef: { current: null as ReturnType<typeof createClientMockShape> | null },
@@ -53,13 +54,14 @@ describe("usePerson", () => {
 
 describe("usePersonCredits", () => {
   it("fetches the person's credits", async () => {
-    const credits = [makeItem({ id: "item-1", title: "Credited" })];
+    const credits = [makeMovieEntry({ id: "item-1", title: "Credited" })];
     creditsGetMock.mockResolvedValue(apiOk({ items: credits, total: 1, offset: 0, limit: 24 }));
 
     const { result } = renderHookWithProvider(() => usePersonCredits("person-1"));
 
     await vi.waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(result.current.data?.items[0].title).toBe("Credited");
+    const first = result.current.data?.items[0];
+    expect(first ? entryTitle(first) : null).toBe("Credited");
     expect(creditsGetMock).toHaveBeenCalledWith("person-1", { limit: 24 });
   });
 });

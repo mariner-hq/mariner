@@ -66,10 +66,12 @@ export function createClientMockShape() {
       enrich: { post: vi.fn() },
     },
     people: {
+      list: { get: vi.fn() },
       getById: { get: vi.fn() },
       credits: { get: vi.fn() },
     },
     genres: {
+      list: { get: vi.fn() },
       getById: { get: vi.fn() },
       items: { get: vi.fn() },
     },

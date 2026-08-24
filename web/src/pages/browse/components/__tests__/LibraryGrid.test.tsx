@@ -1,27 +1,26 @@
 import { describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import { LibraryGrid } from "@/pages/browse/components/LibraryGrid";
-import { makeItem } from "@/test/factories";
+import { makeItem, makeMovieEntry, makeShow, makeTvEntry } from "@/test/factories";
+import { entryId } from "@/lib/library-item";
 import { strings } from "@/lib/strings";
-import type { components } from "@/types/api";
 
-type ShowResponse = components["schemas"]["ShowResponse"];
-
-function makeShow(): ShowResponse {
-  return {
-    id: "show-1",
-    title: "The Expanse",
-    episode_count: 6,
-    library_id: "lib-tv",
-    created_at: 1,
-    updated_at: 1,
-  };
+/** A TV entry with 6 episodes across its seasons — the episode-count meta
+ *  line reads from the seasons subtree, not a show field. */
+function makeShowEntry() {
+  return makeTvEntry({
+    show: makeShow({ id: "show-1", title: "The Expanse", library_id: "lib-tv" }),
+    seasons: [
+      { season: { season_number: 1 }, episodes: [makeItem({ id: "e1" }), makeItem({ id: "e2" }), makeItem({ id: "e3" })] },
+      { season: { season_number: 2 }, episodes: [makeItem({ id: "e4" }), makeItem({ id: "e5" }), makeItem({ id: "e6" })] },
+    ],
+  });
 }
 
 describe("LibraryGrid", () => {
   it("renders movie entries as poster cards with the Mariner-mark fallback", () => {
-    const item = makeItem({ id: "m1", title: "Inception", poster_url: null });
-    const { container } = render(<LibraryGrid entries={[item]} view="grid" onSelect={() => {}} />);
+    const entry = makeMovieEntry({ id: "m1", title: "Inception", poster_url: null });
+    const { container } = render(<LibraryGrid entries={[entry]} view="grid" onSelect={() => {}} />);
 
     // The title renders both in the hover overlay and under the art.
     expect(screen.getAllByText("Inception").length).toBeGreaterThan(0);
@@ -31,7 +30,7 @@ describe("LibraryGrid", () => {
   });
 
   it("renders show entries with the episode-count meta line", () => {
-    render(<LibraryGrid entries={[makeShow()]} view="grid" onSelect={() => {}} />);
+    render(<LibraryGrid entries={[makeShowEntry()]} view="grid" onSelect={() => {}} />);
 
     // The title renders both in the hover overlay and under the art.
     expect(screen.getAllByText("The Expanse").length).toBeGreaterThan(0);
@@ -40,7 +39,11 @@ describe("LibraryGrid", () => {
 
   it("renders unified list rows for both entry types", () => {
     render(
-      <LibraryGrid entries={[makeItem({ id: "m1", title: "Inception", year: 2010 }), makeShow()]} view="list" onSelect={() => {}} />,
+      <LibraryGrid
+        entries={[makeMovieEntry({ id: "m1", title: "Inception", year: 2010 }), makeShowEntry()]}
+        view="list"
+        onSelect={() => {}}
+      />,
     );
 
     expect(screen.getByText("Inception")).toBeInTheDocument();
@@ -54,23 +57,25 @@ describe("LibraryGrid", () => {
     expect(screen.getByText(strings.library.emptyTitle)).toBeInTheDocument();
   });
 
-  it("fires onSelect when a card is clicked", () => {
+  it("fires onSelect with the entry when a card is clicked", () => {
     const onSelect = vi.fn();
-    render(<LibraryGrid entries={[makeItem({ id: "m1", title: "Inception" })]} view="grid" onSelect={onSelect} />);
+    const entry = makeMovieEntry({ id: "m1", title: "Inception" });
+    render(<LibraryGrid entries={[entry]} view="grid" onSelect={onSelect} />);
 
     screen.getByRole("button", { name: "Open Inception details" }).click();
-    expect(onSelect).toHaveBeenCalledWith("m1");
+    expect(onSelect).toHaveBeenCalledWith(entry);
+    expect(entryId(onSelect.mock.calls[0][0])).toBe("m1");
   });
 
   it("gives movies the play affordance and both kinds the overflow menu", () => {
     const onPlay = vi.fn();
     render(
       <LibraryGrid
-        entries={[makeItem({ id: "m1", title: "Inception" }), makeShow()]}
+        entries={[makeMovieEntry({ id: "m1", title: "Inception" }), makeShowEntry()]}
         view="grid"
         onSelect={() => {}}
         onPlay={onPlay}
-        menuContent={(item) => <div>menu-{item.title}</div>}
+        menuContent={(item) => <div>menu-{item.kind === "tv" ? "The Expanse" : "Inception"}</div>}
       />,
     );
 

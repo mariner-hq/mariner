@@ -6,6 +6,7 @@ import { PosterCard } from "@/components/media/PosterCard";
 import { PosterGridSkeleton } from "@/components/media/PosterGridSkeleton";
 import { usePosterDefault } from "@/components/media/PosterHoverProvider";
 import { useGenre, useGenreItems } from "@/hooks/use-genres";
+import { entryId, entryPosterCard, isTvEntry } from "@/lib/library-item";
 import { titleCase } from "@/lib/format";
 import { strings } from "@/lib/strings";
 
@@ -17,7 +18,7 @@ export function GenrePage() {
 
   // The ambient backdrop echoes the first tagged item with art (never blank
   // while this page has any poster-bearing entry).
-  usePosterDefault(items.find((item) => item.poster_url)?.poster_url ?? null);
+  usePosterDefault(items.map(entryPosterCard).find((item) => item.poster_url)?.poster_url ?? null);
 
   if (genreLoading || isLoading) {
     return (
@@ -64,15 +65,15 @@ export function GenrePage() {
 
       {!isError && items.length > 0 && (
         <div className="mt-10 grid grid-cols-2 gap-x-4 gap-y-8 px-4 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 md:px-6">
-          {items.map((item) => (
+          {items.map((entry) => (
             <PosterCard
-              key={item.id}
-              item={item}
+              key={entryId(entry)}
+              item={entryPosterCard(entry)}
               onClick={() => {
-                if ("episode_count" in item) {
-                  void navigate({ to: "/show/$id", params: { id: item.id } });
+                if (isTvEntry(entry)) {
+                  void navigate({ to: "/show/$id", params: { id: entry.show.id } });
                 } else {
-                  void navigate({ to: "/item/$id", params: { id: item.id } });
+                  void navigate({ to: "/item/$id", params: { id: entry.item.id } });
                 }
               }}
             />

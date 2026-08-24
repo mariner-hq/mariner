@@ -6,6 +6,7 @@ import { PosterCard } from "@/components/media/PosterCard";
 import { PosterGridSkeleton } from "@/components/media/PosterGridSkeleton";
 import { usePosterDefault } from "@/components/media/PosterHoverProvider";
 import { usePerson, usePersonCredits } from "@/hooks/use-people";
+import { entryId, entryPosterCard, isTvEntry } from "@/lib/library-item";
 import { capitalizeName } from "@/lib/format";
 import { strings } from "@/lib/strings";
 
@@ -17,7 +18,7 @@ export function PersonPage() {
 
   const credits = creditsPage?.items ?? [];
   // The ambient backdrop echoes the first credited item with art.
-  usePosterDefault(credits.find((item) => item.poster_url)?.poster_url ?? null);
+  usePosterDefault(credits.map(entryPosterCard).find((item) => item.poster_url)?.poster_url ?? null);
 
   // The credits fetch resolves separately from the person — the page must
   // keep its skeleton until BOTH are here, never flash "no credits" mid-load.
@@ -56,25 +57,24 @@ export function PersonPage() {
         <EmptyState className="mt-6" title={strings.person.noCreditsTitle} body={strings.person.noCreditsBody} />
       ) : (
         <div className="mt-10 grid grid-cols-2 gap-x-4 gap-y-8 px-4 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 md:px-6">
-          {credits.map((item) => {
+          {credits.map((entry) => {
             // Shows surface whole (episodes roll up) and carry no per-role
             // cast/crew — only media items get the character/job meta line.
-            const role =
-              "episode_count" in item
-                ? null
-                : (item.cast.find((entry) => entry.person_id === id)?.character_name ??
-                  item.crew.find((entry) => entry.person_id === id)?.job ??
-                  null);
+            const role = isTvEntry(entry)
+              ? null
+              : (entry.item.cast.find((item) => item.person_id === id)?.character_name ??
+                entry.item.crew.find((item) => item.person_id === id)?.job ??
+                null);
             return (
               <PosterCard
-                key={item.id}
-                item={item}
+                key={entryId(entry)}
+                item={entryPosterCard(entry)}
                 meta={role ?? undefined}
                 onClick={() => {
-                  if ("episode_count" in item) {
-                    void navigate({ to: "/show/$id", params: { id: item.id } });
+                  if (isTvEntry(entry)) {
+                    void navigate({ to: "/show/$id", params: { id: entry.show.id } });
                   } else {
-                    void navigate({ to: "/item/$id", params: { id: item.id } });
+                    void navigate({ to: "/item/$id", params: { id: entry.item.id } });
                   }
                 }}
               />

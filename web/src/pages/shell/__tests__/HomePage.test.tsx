@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 import { authSession } from "@/test/mocks/auth";
 import { createClientMockShape, createClientMocks } from "@/test/mocks/client";
-import { makeItem, makeLibrary } from "@/test/factories";
+import { makeItem, makeLibrary, makeMovieEntry } from "@/test/factories";
 
 const { clientRef } = vi.hoisted(() => ({
   clientRef: { current: null as ReturnType<typeof createClientMockShape> | null },
@@ -68,7 +68,8 @@ describe("HomePage", () => {
   function seedContent() {
     const title = makeItem({ id: "i1", title: "The Silent Void", updated_at: 20 });
     listGetMock.mockResolvedValue(apiOk([LIBRARY]));
-    itemsGetMock.mockResolvedValue(apiOk({ items: [title], total: 1, offset: 0, limit: 8 }));
+    // The recently-added feed is tagged entries; continue-watching stays flat.
+    itemsGetMock.mockResolvedValue(apiOk({ items: [makeMovieEntry({ id: "i1", title: "The Silent Void", updated_at: 20 })], total: 1, offset: 0, limit: 8 }));
     continueWatchingMock.mockResolvedValue(apiOk([title]));
   }
 

@@ -33,7 +33,6 @@ const SHOW = {
   id: "show-1",
   library_id: "lib-tv",
   title: "The Expanse",
-  episode_count: 4,
   year: 2015,
   content_rating: "TV-14",
   overview: "A crew hunts for answers across the solar system.",
@@ -86,8 +85,9 @@ describe("ShowDetailPage", () => {
     expect(await screen.findByRole("heading", { name: "The Expanse" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: strings.collections.addToCollection })).toBeInTheDocument();
     expect(screen.getByText(SHOW.overview)).toBeInTheDocument();
-    // Meta line shows seasons + episode totals.
-    expect(screen.getByText(/2 Seasons · 4 Episodes/)).toBeInTheDocument();
+    // Meta line shows the season count; `episode_count` no longer lives on
+    // ShowResponse (the show detail endpoint returns season summaries only).
+    expect(screen.getByText(/2 Seasons/)).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: strings.show.seasonsLabel })).toBeInTheDocument();
     // Named season uses its name; unnamed falls back to "Season N".
     expect(screen.getByText("Season One")).toBeInTheDocument();
@@ -129,8 +129,8 @@ describe("ShowDetailPage", () => {
     showGetMock.mockResolvedValue(apiOk({ show: SHOW, seasons: SEASONS }));
     showsListMock.mockResolvedValue(
       apiOk([
-        { id: "show-9", library_id: "lib-tv", title: "Another Show", episode_count: 8, created_at: 1, updated_at: 1 },
-        { id: "show-1", library_id: "lib-tv", title: "The Expanse", episode_count: 4, created_at: 1, updated_at: 1 },
+        { id: "show-9", library_id: "lib-tv", title: "Another Show", created_at: 1, updated_at: 1 },
+        { id: "show-1", library_id: "lib-tv", title: "The Expanse", created_at: 1, updated_at: 1 },
       ]),
     );
 

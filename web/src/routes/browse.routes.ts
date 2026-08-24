@@ -1,5 +1,7 @@
 import { createRoute } from "@tanstack/react-router";
 import { FavoritesPage } from "@/pages/browse/FavoritesPage";
+import { GenresListPage } from "@/pages/browse/GenresListPage";
+import { PeopleListPage } from "@/pages/browse/PeopleListPage";
 import { ItemDetailPage } from "@/pages/browse/ItemDetailPage";
 import { LibraryPage } from "@/pages/browse/LibraryPage";
 import { SearchPage } from "@/pages/browse/SearchPage";
@@ -76,4 +78,16 @@ export const favoritesRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: "/favorites",
   component: FavoritesPage,
+});
+
+export const genresListRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: "/genres",
+  component: GenresListPage,
+});
+
+export const peopleListRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: "/people",
+  component: PeopleListPage,
 });

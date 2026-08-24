@@ -5,6 +5,7 @@ import { client } from "@/lib/client";
 import { homeKeys, itemKeys, libraryKeys, showKeys, genreKeys } from "@/lib/query-keys";
 import { usePaginatedQuery } from "@/hooks/use-paginated-query";
 import { useQueryCacheData } from "@/hooks/use-query-cache";
+import { entryId, isMediaEntry, isTvEntry, type LibraryItemResponse, type MediaItemEntry } from "@/lib/library-item";
 import type { components } from "@/types/api";
 import type { SortMode } from "@/lib/constants";
 
@@ -21,7 +22,7 @@ const API_SORT = {
 const ITEMS_PER_PAGE = 20;
 
 /** "More like this" row size. The genre fetch is larger than the cap so
- *  same-kind filtering (movies exclude episodes/tracks) still fills the row. */
+ *  same-kind filtering (movies exclude tracks) still fills the row. */
 const RELATED_MAX = 20;
 const RELATED_GENRE_FETCH = 24;
 
@@ -89,14 +90,15 @@ export function useRelatedShows(libraryId: string, excludeId: string) {
   return { ...query, related };
 }
 
-/** "More like this" for media items — type-aware and never mixed: episodes
- *  recommend shows (see `useRelatedShows`), movies recommend movies, music
- *  recommends music. Returns an empty list when the item has no genres (the
- *  row simply doesn't render). Genre hits can now be shows (episodes roll up
- *  to their show), so shows are excluded here — they recommend via
+/** "More like this" for media items — type-aware and never mixed: movies
+ *  recommend movies, music recommends music. Returns an empty list when the
+ *  item has no genres (the row simply doesn't render). Genre hits can now be
+ *  shows (TV entries), so shows are excluded here — they recommend via
  *  `useRelatedShows`. */
 export function useRelatedItems(item: ItemResponse | undefined) {
   const isEpisode = item?.season_id != null;
+  // Music albums are tracks; everything else is a movie. Genre hits are the
+  // tagged entries, so the same-kind filter switches on `kind`.
   const isMusic = item?.album_id != null;
   const genreId = item?.genres[0]?.id ?? "";
   const query = useQuery({
@@ -104,13 +106,11 @@ export function useRelatedItems(item: ItemResponse | undefined) {
     queryFn: async () => assertOk(await client.genres.items.get(genreId, { limit: RELATED_GENRE_FETCH })),
     enabled: genreId.length > 0 && !isEpisode,
   });
-  const isItem = (entry: SearchResultItem): entry is ItemResponse => !("episode_count" in entry);
-  const sameKind = isMusic
-    ? (entry: ItemResponse) => entry.album_id != null
-    : (entry: ItemResponse) => entry.season_id == null && entry.album_id == null;
+  const sameKind = (entry: MediaItemEntry) => (isMusic ? entry.kind === "music" : entry.kind === "movie");
   const related = (query.data?.items ?? [])
-    .filter(isItem)
-    .filter((entry) => entry.id !== item?.id && sameKind(entry))
+    .filter(isMediaEntry)
+    .filter(sameKind)
+    .filter((entry) => entry.item.id !== item?.id)
     .slice(0, RELATED_MAX);
   return { ...query, related };
 }
@@ -153,12 +153,15 @@ export function useToggleFavorite(itemId: string) {
   });
 }
 
-/** Items of one library, server-sorted and paginated.
+/** Items of one library, server-sorted and paginated. The server returns the
+ *  tagged `LibraryItemResponse` entries (kind-aware by library type), so a TV
+ *  library yields `kind:"tv"` shows and a movie/library yields `kind:"movie"`/
+ *  `kind:"music"` items.
  *
  *  Accumulates pages in local state so "Load more" appends rather than
  *  replacing. Resets on library-id or sort changes. */
 export function useItemsForLibrary(libraryId: string, sort: SortMode = "recent") {
-  return usePaginatedQuery<components["schemas"]["ItemResponse"]>({
+  return usePaginatedQuery<LibraryItemResponse>({
     queryKey: libraryKeys.items(libraryId, sort),
     enabled: libraryId.length > 0,
     pageSize: ITEMS_PER_PAGE,
@@ -177,16 +180,15 @@ export function useItemsForLibrary(libraryId: string, sort: SortMode = "recent")
 
 /** One search page response — items (paginated) plus the capped people list. */
 type SearchPage = components["schemas"]["SearchResponse"];
-type SearchResultItem = components["schemas"]["SearchResultItem"];
 
 /** Search the library — real API, debounced by the page, disabled while the
  *  query is empty. One request per query: the response carries every media
  *  type plus people, and the page's tabs filter that list client-side, so
- *  switching tabs never refetches. TV results are shows, never episodes. */
+ *  switching tabs never refetches. TV results are show entries. */
 export function useSearchResults(query: string) {
   const trimmed = query.trim();
 
-  const result = usePaginatedQuery<SearchResultItem, SearchPage>({
+  const result = usePaginatedQuery<LibraryItemResponse, SearchPage>({
     queryKey: itemKeys.search(trimmed),
     enabled: trimmed.length > 0,
     pageSize: ITEMS_PER_PAGE,
@@ -202,7 +204,8 @@ export function useSearchResults(query: string) {
 }
 
 /** The user's favorited items — server-paginated with local offset
- *  accumulation ("Load more" appends), same driver as the other grids. */
+ *  accumulation ("Load more" appends), same driver as the other grids. The
+ *  favorites endpoint returns flat playable items, not tagged entries. */
 export function useFavorites() {
   return usePaginatedQuery<ItemResponse>({
     queryKey: itemKeys.favorites,
@@ -224,7 +227,9 @@ export function useContinueWatching() {
 
 /**
  * Home "Recently added" row: there is no global "recently added" endpoint —
- * per-library pages are the honest v1 source.
+ * per-library pages are the honest v1 source. Returns the tagged entries
+ * (kind-aware by library type) so the home rows can render either playable
+ * items or shows.
  */
 export function useLatestAdditions() {
   return useQuery({
@@ -241,10 +246,16 @@ export function useLatestAdditions() {
       );
       return perLibrary
         .flat()
-        .sort((a, b) => (b.updated_at ?? 0) - (a.updated_at ?? 0))
+        .sort((a, b) => (updatedAt(b) ?? 0) - (updatedAt(a) ?? 0))
         .slice(0, 20);
     },
   });
+}
+
+/** The entry's last-updated timestamp for sorting "Recently added" — read
+ *  from the unwrapped playable item (movie/music) or the show (TV). */
+function updatedAt(entry: LibraryItemResponse): number | null {
+  return isTvEntry(entry) ? entry.show.updated_at : entry.item.updated_at;
 }
 
 /** Watched-progress fraction per item id, derived from the cached
@@ -290,8 +301,40 @@ export function useResumeRow(itemId: string) {
   }, [continueWatching, itemId]);
 }
 
+/** Browse content for a library — the backend is type-aware by library type:
+ *  a TV library returns `kind:"tv"` entries, a movie/music library returns
+ *  playable entries, so this single hook serves every library kind. */
+export function useLibraryContent(libraryId: string, sort: SortMode) {
+  const { data: library } = useQuery({
+    queryKey: libraryKeys.detail(libraryId),
+    queryFn: async () => assertOk(await client.libraries.getById.get(libraryId)),
+    enabled: libraryId.length > 0,
+  });
+
+  // Don't fire the items query until we know the library exists (prevents a
+  // wasted items-query that gets cancelled when the library resolves).
+  const resolvedId = library ? libraryId : "";
+  const items = useItemsForLibrary(resolvedId, sort);
+
+  return {
+    entries: items.items,
+    total: items.total,
+    hasMore: items.hasMore,
+    loadMore: items.loadMore,
+    isLoading: items.isLoading || !library,
+    isError: items.isError,
+    refetch: items.refetch,
+    view: "items" as const,
+  };
+}
+
+/** Entry id for navigation — show id for shows, item id otherwise. */
+export { entryId };
+
 /** Shows for a TV library — paginated, server-sorted.
- *  Uses `GET /libraries/{id}/shows?sort=&limit=&offset=`. */
+ *  Uses `GET /libraries/{id}/shows?sort=&limit=&offset=`. The shows endpoint
+ *  returns plain show summaries; `episode_count` is no longer on
+ *  `ShowResponse`, so any count is derived at the call site. */
 export function useShowsForLibrary(libraryId: string, sort: SortMode = "recent") {
   const query = usePaginatedQuery<components["schemas"]["ShowResponse"]>({
     queryKey: libraryKeys.shows(libraryId, sort),
@@ -317,45 +360,6 @@ export function useShowsForLibrary(libraryId: string, sort: SortMode = "recent")
     isLoading: query.isLoading || query.isPlaceholderData,
     isError: query.isError,
     refetch: query.refetch,
-    view: "shows" as const,
-  };
-}
-
-/** Browse content for a library — routes to the right endpoint by type. */
-export function useLibraryContent(libraryId: string, sort: SortMode) {
-  const { data: library } = useQuery({
-    queryKey: libraryKeys.detail(libraryId),
-    queryFn: async () => assertOk(await client.libraries.getById.get(libraryId)),
-    enabled: libraryId.length > 0,
-  });
-  const isShows = library?.type === "tv";
-
-  // Don't fire either hook until we know the library type (prevents a
-  // wasted items-query that gets cancelled when library resolves as TV).
-  const resolvedId = library ? libraryId : "";
-  const items = useItemsForLibrary(isShows ? "" : resolvedId, sort);
-  const shows = useShowsForLibrary(isShows ? resolvedId : "", sort);
-
-  if (!isShows) {
-    return {
-      entries: items.items,
-      total: items.total,
-      hasMore: items.hasMore,
-      loadMore: items.loadMore,
-      isLoading: items.isLoading || !library,
-      isError: items.isError,
-      refetch: items.refetch,
-      view: "movies" as const,
-    };
-  }
-  return {
-    entries: shows.entries,
-    total: shows.total,
-    hasMore: shows.hasMore,
-    loadMore: shows.loadMore,
-    isLoading: shows.isLoading || !library,
-    isError: shows.isError,
-    refetch: shows.refetch,
     view: "shows" as const,
   };
 }

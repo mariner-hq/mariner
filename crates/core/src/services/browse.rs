@@ -4,7 +4,7 @@
 //! (effective metadata, genres, cast, crew) that previously lived, duplicated,
 //! in every item-returning HTTP handler.
 
-use crate::domain::{GenreId, ItemId, LibraryId, PersonId, ShowId, UserId};
+use crate::domain::{GenreId, ItemId, LibraryId, PersonId, SeasonId, ShowId, UserId};
 use crate::models::error::ModelError;
 use crate::models::favorite;
 use crate::models::genre;
@@ -15,13 +15,13 @@ use crate::models::person;
 use crate::models::technical_info::{
     self, MediaAudioTrack, MediaSubtitleTrack, MediaTechnicalInfo,
 };
-use crate::models::tv_show;
+use crate::models::tv_season::{self, TvSeason};
+use crate::models::tv_show::{self, TvShow};
 use crate::models::{Genre, MediaItem};
 use crate::parental::ContentRestriction;
 use crate::services::access;
 use crate::services::parental::assert_item_viewable;
 use crate::services::probe::{ProbeTask, ProbeWorkerPool};
-use crate::services::show::ShowWithCount;
 use crate::services::ServiceError;
 use sqlx::SqlitePool;
 use std::collections::{HashMap, HashSet};
@@ -57,19 +57,42 @@ pub struct PaginatedItemsResult {
     pub limit: i64,
 }
 
-/// A paginated page of mixed results: items plus shows (episodes collapse
-/// into their show), with pagination metadata across the combined union.
-///
-/// This is the browse-side counterpart of the search union: genre items and
-/// person credits surface a TV hit as its show, never as an episode.
+/// One browsable library entry. A library is never a flat pile of media
+/// items: a TV entry carries its full show → seasons → episodes subtree, so a
+/// TV show's episodes never spill into a movie/music listing.
 #[derive(Debug, Clone)]
-pub struct MixedItemsResult {
-    /// The items on this page, fully enriched (movies/music — never episodes).
-    pub items: PaginatedItemsResult,
-    /// The shows on this page, in union order, each with its episode count.
-    pub shows: Vec<ShowWithCount>,
-    /// Total number of matching shows across all pages.
-    pub shows_total: i64,
+pub enum LibraryItem {
+    /// A movie file (movie-type libraries / non-TV genre hits).
+    Movie(EnrichedItem),
+    /// A music track bound to an album (album_id set).
+    Music(EnrichedItem),
+    /// A TV show with its seasons, each season carrying its episodes.
+    Tv(TvShowEntry),
+}
+
+/// A TV show entry with its seasons — the `LibraryItem::Tv` payload.
+#[derive(Debug, Clone)]
+pub struct TvShowEntry {
+    pub show: TvShow,
+    pub seasons: Vec<TvSeasonEntry>,
+}
+
+/// A single season within a show entry, with its episodes.
+#[derive(Debug, Clone)]
+pub struct TvSeasonEntry {
+    pub season: TvSeason,
+    pub episodes: Vec<EnrichedItem>,
+}
+
+/// A paginated page of [`LibraryItem`] entries plus pagination metadata.
+#[derive(Debug, Clone)]
+pub struct PaginatedLibraryResult {
+    /// The entries on this page, in title order across kinds.
+    pub items: Vec<LibraryItem>,
+    /// Total number of matching entries across all pages.
+    pub total: i64,
+    pub offset: i64,
+    pub limit: i64,
 }
 
 /// Item browsing capability: paginated listing by library/genre/person and
@@ -85,20 +108,18 @@ impl BrowseService {
         Self { pool }
     }
 
-    /// List items in a library, paginated and enriched.
+    /// List a library's content as structured [`LibraryItem`] entries,
+    /// paginated and enriched, **type-aware by library type**.
     ///
-    /// Returns `ModelError::LibraryNotFound` if the library does not exist —
-    /// the caller maps that to 404 rather than an empty page.
-    /// `restriction` excludes restricted items at the query layer.
-    /// `viewer`/`is_admin` enforce the MAR-033 grants model: a standard user
-    /// without a grant for the library gets the same 404 as a missing
-    /// library (no existence leak).
+    /// A TV library returns `LibraryItem::Tv` entries (each carrying its full
+    /// season → episodes subtree) so the client never sees a show's episodes
+    /// flattened into the same list as movies/tracks. Movie/music/other
+    /// libraries return `LibraryItem::Movie`/`Music` items. Sorting and
+    /// pagination follow the library's item sort.
     //
-    // 8 params — ADR-020 acknowledges the ergonomics wart; bundling viewer
-    // + is_admin into a context object is the documented follow-up if the
-    // signature grows again.
+    // 8 params — same ADR-020 wart acknowledged on `list_library_items`.
     #[allow(clippy::too_many_arguments)]
-    pub async fn list_library_items(
+    pub async fn list_library_entries(
         &self,
         library_id: LibraryId,
         offset: i64,
@@ -107,14 +128,32 @@ impl BrowseService {
         restriction: Option<&ContentRestriction>,
         viewer: Option<UserId>,
         is_admin: bool,
-    ) -> Result<PaginatedItemsResult, ServiceError> {
-        // Verify the library exists first (404 for a bad id, not an empty list).
-        library::find_by_id(&self.pool, library_id.clone()).await?;
+    ) -> Result<PaginatedLibraryResult, ServiceError> {
+        let library = library::find_by_id(&self.pool, library_id.clone()).await?;
         if let Some(viewer) = &viewer {
-            if !access::can_access_library(&self.pool, is_admin, viewer, &library_id).await? {
+            if !access::can_access_library(&self.pool, is_admin, viewer, &library_id.clone())
+                .await?
+            {
                 return Err(ModelError::LibraryNotFound(library_id.to_string()).into());
             }
         }
+
+        // TV libraries browse shows (with nested seasons → episodes); every
+        // other library type browses flat media items.
+        if library.r#type == crate::models::library::LibraryType::Tv {
+            let (shows, total) =
+                tv_show::find_by_library_id_paginated(&self.pool, library_id, sort, offset, limit)
+                    .await?;
+            let entries = hydrate_shows(&self.pool, shows, viewer).await?;
+            let entries = entries.into_iter().map(LibraryItem::Tv).collect();
+            return Ok(PaginatedLibraryResult {
+                items: entries,
+                total,
+                offset,
+                limit,
+            });
+        }
+
         let total =
             media_item::count_by_library_id(&self.pool, library_id.clone(), restriction).await?;
         let items = media_item::find_by_library_id_paginated(
@@ -129,17 +168,15 @@ impl BrowseService {
         )
         .await?;
         let items = self.enrich_batch(items, viewer).await?;
-        Ok(PaginatedItemsResult {
-            items,
+        Ok(PaginatedLibraryResult {
+            items: items.into_iter().map(library_item_from_enriched).collect(),
             total,
             offset,
             limit,
         })
     }
 
-    /// List items tagged with a genre, paginated and enriched — episodes roll
-    /// up into their show (same semantic as the search union), so the result
-    /// mixes items and shows ordered by title.
+    /// List items tagged with a genre, paginated and enriched.
     /// `restriction` excludes restricted items at the query layer.
     /// `allowed` restricts to the viewer's granted libraries (MAR-033) —
     /// `None` (admins) is unrestricted.
@@ -151,29 +188,24 @@ impl BrowseService {
         restriction: Option<&ContentRestriction>,
         viewer: Option<UserId>,
         allowed: Option<&[LibraryId]>,
-    ) -> Result<MixedItemsResult, ServiceError> {
+    ) -> Result<PaginatedLibraryResult, ServiceError> {
         genre::find_by_id(&self.pool, genre_id.clone()).await?;
         let (item_total, show_total, matches) = tokio::try_join!(
             media_item::count_genre_matches(&self.pool, genre_id.clone(), restriction, allowed),
             media_item::count_genre_shows(&self.pool, genre_id.clone(), restriction, allowed),
             media_item::genre_matches(&self.pool, genre_id, restriction, allowed, offset, limit),
         )?;
-        let (items, shows) = hydrate_matches(&self.pool, matches, viewer).await?;
-        Ok(MixedItemsResult {
-            items: PaginatedItemsResult {
-                items,
-                total: item_total,
-                offset,
-                limit,
-            },
-            shows,
-            shows_total: show_total,
+        let entries = hydrate_union_entries(&self.pool, matches, viewer).await?;
+        Ok(PaginatedLibraryResult {
+            items: entries,
+            total: item_total + show_total,
+            offset,
+            limit,
         })
     }
 
     /// List items a person is credited in (cast or crew), paginated and
-    /// enriched — episodes roll up into their show (same semantic as the
-    /// search union), so the result mixes items and shows ordered by title.
+    /// enriched. TV hits surface as their full show entry.
     /// `restriction` excludes restricted items at the query layer.
     /// `allowed` restricts to the viewer's granted libraries (MAR-033) —
     /// `None` (admins) is unrestricted.
@@ -185,23 +217,19 @@ impl BrowseService {
         restriction: Option<&ContentRestriction>,
         viewer: Option<UserId>,
         allowed: Option<&[LibraryId]>,
-    ) -> Result<MixedItemsResult, ServiceError> {
+    ) -> Result<PaginatedLibraryResult, ServiceError> {
         person::find_by_id(&self.pool, person_id.clone()).await?;
         let (item_total, show_total, matches) = tokio::try_join!(
             media_item::count_person_matches(&self.pool, person_id.clone(), restriction, allowed),
             media_item::count_person_shows(&self.pool, person_id.clone(), restriction, allowed),
             media_item::person_matches(&self.pool, person_id, restriction, allowed, offset, limit),
         )?;
-        let (items, shows) = hydrate_matches(&self.pool, matches, viewer).await?;
-        Ok(MixedItemsResult {
-            items: PaginatedItemsResult {
-                items,
-                total: item_total,
-                offset,
-                limit,
-            },
-            shows,
-            shows_total: show_total,
+        let entries = hydrate_union_entries(&self.pool, matches, viewer).await?;
+        Ok(PaginatedLibraryResult {
+            items: entries,
+            total: item_total + show_total,
+            offset,
+            limit,
         })
     }
 
@@ -390,21 +418,22 @@ pub(crate) async fn enrich_items(
         .collect())
 }
 
-/// Hydrate a page of union matches (items + shows) into enriched items and
-/// shows-with-counts, preserving the union's title order.
+/// Hydrate a page of union matches (items + shows) into an ordered list of
+/// structured [`LibraryItem`] entries, preserving the union's title order.
 ///
 /// Shared by the search service and the browse listings that reuse the same
-/// union shape (genre items, person credits). Splits the matches into item
-/// and show ids, batch-loads both in parallel (plus episode counts per show),
-/// then rebuilds both lists in the union's order via id-keyed maps.
+/// union shape (genre items, person credits). Item matches become
+/// `LibraryItem::Movie`/`Music`; show matches become `LibraryItem::Tv` with
+/// their full season → episode subtree batch-attached. No flattened watchlist
+/// is produced — a show's episodes travel inside the show entry.
 ///
 /// `viewer` is the authenticated user whose `favorited` flags are stamped;
 /// `None` (guest share tokens — no account) yields `favorited: false`.
-pub(crate) async fn hydrate_matches(
+pub(crate) async fn hydrate_union_entries(
     pool: &SqlitePool,
     matches: Vec<media_item::SearchMatch>,
     viewer: Option<UserId>,
-) -> Result<(Vec<EnrichedItem>, Vec<ShowWithCount>), ServiceError> {
+) -> Result<Vec<LibraryItem>, ServiceError> {
     let mut item_ids: Vec<ItemId> = Vec::new();
     let mut show_ids: Vec<ShowId> = Vec::new();
     for m in &matches {
@@ -419,45 +448,114 @@ pub(crate) async fn hydrate_matches(
         }
     }
 
-    let (items, shows, show_counts) = tokio::try_join!(
+    let (items, show_entries) = tokio::try_join!(
         async {
             let raw = media_item::find_by_ids(pool, &item_ids).await?;
-            enrich_items(pool, raw, viewer).await
+            enrich_items(pool, raw, viewer.clone()).await
         },
-        async { Ok::<_, ServiceError>(tv_show::find_by_ids(pool, &show_ids).await?) },
-        async { Ok::<_, ServiceError>(media_item::counts_by_show_ids(pool, &show_ids).await?) },
+        hydrate_shows_shim(pool, &show_ids, viewer.clone()),
     )?;
 
-    // Rebuild both lists in the union's order.
     let mut item_map: HashMap<String, EnrichedItem> = items
         .into_iter()
         .map(|item| (item.item.id.to_string(), item))
         .collect();
-    let mut show_map: HashMap<String, tv_show::TvShow> = shows
+    let mut show_map: HashMap<String, TvShowEntry> = show_entries
         .into_iter()
-        .map(|show| (show.id.to_string(), show))
+        .map(|entry| (entry.show.id.to_string(), entry))
         .collect();
 
-    let mut ordered_items = Vec::with_capacity(item_ids.len());
-    let mut ordered_shows = Vec::with_capacity(show_ids.len());
+    let mut ordered: Vec<LibraryItem> = Vec::with_capacity(matches.len());
     for m in &matches {
         match m.result_kind.as_str() {
             "item" => {
                 if let Some(item) = item_map.remove(m.result_id.as_str()) {
-                    ordered_items.push(item);
+                    ordered.push(library_item_from_enriched(item));
                 }
             }
             "show" => {
-                if let Some(show) = show_map.remove(m.result_id.as_str()) {
-                    ordered_shows.push(ShowWithCount {
-                        episode_count: show_counts.get(&show.id).copied().unwrap_or(0),
-                        show,
-                    });
+                if let Some(entry) = show_map.remove(m.result_id.as_str()) {
+                    ordered.push(LibraryItem::Tv(entry));
                 }
             }
             _ => {}
         }
     }
 
-    Ok((ordered_items, ordered_shows))
+    Ok(ordered)
+}
+
+/// Tie the parallel show hydration into a `tokio::try_join!` future while
+/// keeping the episode-batch shared across all callers.
+async fn hydrate_shows_shim(
+    pool: &SqlitePool,
+    show_ids: &[ShowId],
+    viewer: Option<UserId>,
+) -> Result<Vec<TvShowEntry>, ServiceError> {
+    let shows = tv_show::find_by_ids(pool, show_ids).await?;
+    hydrate_shows(pool, shows, viewer).await
+}
+
+/// Attach the full season → episode subtree to a list of shows.
+///
+/// Batch-loads every season of the shows and every episode of those seasons
+/// in two round-trips, enriches the episodes once, then groups them by season.
+/// Preserves the input show order. No flattened watchlist is produced — each
+/// show's episodes travel inside its entry.
+pub(crate) async fn hydrate_shows(
+    pool: &SqlitePool,
+    shows: Vec<TvShow>,
+    viewer: Option<UserId>,
+) -> Result<Vec<TvShowEntry>, ServiceError> {
+    let show_ids: Vec<ShowId> = shows.iter().map(|s| s.id.clone()).collect();
+    if show_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let (seasons_by_show, episodes) = tokio::try_join!(
+        async { Ok::<_, ServiceError>(tv_season::find_by_show_ids(pool, &show_ids).await?) },
+        async {
+            Ok::<_, ServiceError>(media_item::find_episodes_by_season_ids(pool, &show_ids).await?)
+        },
+    )?;
+
+    // Enrich every episode across all shows in one batch, grouped by season id.
+    let enriched_episodes = enrich_items(pool, episodes, viewer).await?;
+    let mut episodes_by_season: HashMap<SeasonId, Vec<EnrichedItem>> = HashMap::new();
+    for ep in enriched_episodes {
+        if let Some(season_id) = &ep.item.season_id {
+            episodes_by_season
+                .entry(season_id.clone())
+                .or_default()
+                .push(ep);
+        }
+    }
+
+    Ok(shows
+        .into_iter()
+        .map(|show| TvShowEntry {
+            seasons: seasons_by_show
+                .get(&show.id)
+                .cloned()
+                .unwrap_or_default()
+                .into_iter()
+                .map(|season| TvSeasonEntry {
+                    episodes: episodes_by_season.remove(&season.id).unwrap_or_default(),
+                    season,
+                })
+                .collect(),
+            show,
+        })
+        .collect())
+}
+
+/// Classify an enriched item as a movie or music library entry by its
+/// album linkage — episodes never reach this path (the union query excludes
+/// them at the SQL layer).
+fn library_item_from_enriched(item: EnrichedItem) -> LibraryItem {
+    if item.item.album_id.is_some() {
+        LibraryItem::Music(item)
+    } else {
+        LibraryItem::Movie(item)
+    }
 }

@@ -48,11 +48,13 @@ export const showKeys = {
 export const personKeys = {
   detail: (id: string) => ["people", id] as const,
   credits: (id: string) => ["people", id, "credits"] as const,
+  list: ["people", "list"] as const,
 };
 
 export const genreKeys = {
   detail: (id: string) => ["genres", id] as const,
   items: (id: string, limit: number) => ["genres", id, "items", limit] as const,
+  list: ["genres", "list"] as const,
 };
 
 /** Home-screen row queries — kept off `itemKeys.detail` so the fixture rows

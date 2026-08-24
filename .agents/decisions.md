@@ -1621,3 +1621,54 @@ for a missing module boundary (ADR-059: a feature is not shared
 infrastructure). A feature folder colocates the implementation, makes
 the feature's footprint visible at a glance, and keeps the global
 directories unambiguous (React colocation guidance).
+
+## ADR-066: `LibraryItem` — browse surfaces return structured, tagged entries
+
+The API's browse/listing endpoints return a discriminated `LibraryItem`
+DTO instead of flat `ItemResponse` arrays mixed across media kinds. A
+library browse is a list of `kind`-tagged entries — `movie`, `music`, or
+`tv` — where a TV entry carries its full show → seasons → episodes
+subtree. The presentation layer never receives a flat pile in which a
+show's episodes are interspersed with movies/tracks.
+
+### Decisions
+
+-   New response DTOs (`crates/api/src/routes/dto.rs`): `LibraryItemResponse`
+    (`#[serde(tag = "kind")]`: `Movie { item }` / `Music { item }` /
+    `Tv { show, seasons }`), `TvSeasonEntryResponse { season, episodes }`,
+    and `PaginatedLibraryItemsResponse { items, total, offset, limit }`.
+-   Every browse/listing endpoint returns this shape uniformly:
+    `/libraries/{id}/items`, `/libraries/{id}/movies`, `/genres/{id}/items`,
+    `/people/{id}/credits`, `/search`, `/collections/{id}/items`,
+    `/smart-playlists/{id}/items`, and guest-share library items. `/libraries/{id}/items`
+    is **type-aware by library type** (TV → `kind:"tv"`; movie/music → items).
+-   `ItemResponse` stays for **file-tight** surfaces where a flat list is
+    unambiguous: item detail, season episode grids, `favorites` (a favorite is
+    one playable file; resume is per file), and continue-watching.
+-   `ShowResponse` no longer carries `episode_count`. The count is derived on
+    the client from `seasons[].episodes.length` — a single source of truth
+    (no duplicated counter to drift).
+-   The merged-table union machinery (`SearchMatch` + `hydrate_matches` and the
+    item+show flattening) is gone. The internal union query remains only as a
+    **pagination/ordering id source**; matched shows are hydrated into
+    `LibraryItem::Tv` with their full seasons/episodes via `hydrate_shows`
+    (batch fetch, no N+1). Show-membership EXISTS queries (`count_*_shows`)
+    are legitimate genre/person → episode membership semantics, not flattening.
+
+### Rules for new UI code
+
+-   Render/route a `LibraryItemResponse` by `kind` (`kind==="tv"` → show,
+    else item): movie/music read `.item`, tv reads `.show`/`.seasons`. The
+    shared helpers live in `web/src/lib/library-item.ts`. Never sniff fields
+    (`"episode_count" in x`, `season_id != null`) to decide a kind.
+-   When a show must be shown at show level (e.g. admin health missing
+    metadata), consume shows, never episode piles.
+
+### Rationale
+
+A media item is a file; a TV show is a logical entity owning episodes.
+Flattening them into one `ItemResponse` list pushed shape-sniffing into
+every consumer and made each sibling page re-derive structure (the
+"joined-table workaround"). A discriminated entry encodes the structure
+at the API boundary, so the client switches on `kind` and the server
+walks a show's subtree once.

@@ -75,6 +75,8 @@ export const strings = {
       libraries: "Libraries",
       favorites: "Favorites",
       collections: "Collections",
+      genres: "Genres",
+      people: "People",
       activity: "Activity",
       admin: "Admin",
       settings: "Settings",
@@ -182,6 +184,19 @@ export const strings = {
     loading: "Loading genre…",
     noItemsTitle: "No items found",
     noItemsBody: "Nothing in your library is tagged with this genre yet.",
+  },
+  genresList: {
+    title: "Genres",
+    count: (n: number) => `${n} genres`,
+    itemCount: (n: number) => (n === 1 ? "1 title" : `${n} titles`),
+    emptyTitle: "No genres yet",
+    emptyBody: "Tags from metadata enrichment — browse movies, TV shows, and music by their genres here.",
+  },
+  peopleList: {
+    title: "People",
+    count: (n: number) => `${n} people`,
+    emptyTitle: "No people yet",
+    emptyBody: "Cast and crew you've enriched — browse movies and TV shows by the people in them.",
   },
   search: {
     placeholder: "Search your library…",

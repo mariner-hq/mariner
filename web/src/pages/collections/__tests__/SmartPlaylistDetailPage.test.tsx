@@ -9,7 +9,7 @@ import {
   RouterProvider,
 } from "@tanstack/react-router";
 import { createClientMockShape, createClientMocks } from "@/test/mocks/client";
-import { makeItem } from "@/test/factories";
+import { makeMovieEntry } from "@/test/factories";
 import { renderWithProvider } from "@/test/render-page";
 import { apiOk } from "@/test/api";
 import { strings } from "@/lib/strings";
@@ -49,7 +49,7 @@ beforeEach(() => {
   itemsGetMock.mockReset();
   deletePlaylistMock.mockReset();
   getByIdMock.mockResolvedValue(apiOk(PLAYLIST));
-  itemsGetMock.mockResolvedValue(apiOk({ items: [makeItem({ id: "item-1", title: "The Matrix" })], total: 1, offset: 0, limit: PAGE_SIZE }));
+  itemsGetMock.mockResolvedValue(apiOk({ items: [makeMovieEntry({ id: "item-1", title: "The Matrix" })], total: 1, offset: 0, limit: PAGE_SIZE }));
 });
 
 // Mirrors the app's route nesting (router.ts): auth-guard → shell →
@@ -101,7 +101,7 @@ describe("SmartPlaylistDetailPage", () => {
   });
 
   it("offers load more when more items match", async () => {
-    itemsGetMock.mockResolvedValue(apiOk({ items: [makeItem({ id: "item-1" })], total: 30, offset: 0, limit: PAGE_SIZE }));
+    itemsGetMock.mockResolvedValue(apiOk({ items: [makeMovieEntry({ id: "item-1" })], total: 30, offset: 0, limit: PAGE_SIZE }));
 
     renderSmartPlaylistDetailPage();
 

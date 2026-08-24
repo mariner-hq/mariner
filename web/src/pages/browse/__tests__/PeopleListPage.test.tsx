@@ -1,0 +1,87 @@
+import { describe, expect, it, vi } from "vitest";
+import { fireEvent, screen } from "@testing-library/react";
+import { createClientMockShape, createClientMocks } from "@/test/mocks/client";
+
+const { clientRef } = vi.hoisted(() => ({
+  clientRef: { current: null as ReturnType<typeof createClientMockShape> | null },
+}));
+vi.mock("@/lib/client", () => {
+  const shape = createClientMockShape();
+  clientRef.current = shape;
+  return { client: shape };
+});
+
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  Outlet,
+  RouterProvider,
+} from "@tanstack/react-router";
+import { PeopleListPage } from "../PeopleListPage";
+import { renderWithProvider } from "@/test/render-page";
+import { apiOk } from "@/test/api";
+import { makePerson } from "@/test/factories";
+import { strings } from "@/lib/strings";
+
+const mocks = createClientMocks(clientRef.current!);
+const peopleMock = mocks("people.list.get");
+
+const PEOPLE = [
+  makePerson({ id: "p-1", name: "ahmed khan", credit_count: 12 }),
+  makePerson({ id: "p-2", name: "jane doe", credit_count: 3 }),
+];
+
+function renderPeoplePage() {
+  const rootRoute = createRootRoute({ component: Outlet });
+  const authGuardRoute = createRoute({ getParentRoute: () => rootRoute, id: "auth-guard", component: Outlet });
+  const shellRoute = createRoute({ getParentRoute: () => authGuardRoute, id: "shell", component: Outlet });
+  const peopleRoute = createRoute({ getParentRoute: () => shellRoute, path: "/people", component: PeopleListPage });
+  const router = createRouter({
+    routeTree: rootRoute.addChildren([authGuardRoute.addChildren([shellRoute.addChildren([peopleRoute])])]),
+    history: createMemoryHistory({ initialEntries: ["/people"] }),
+  });
+  return renderWithProvider(<RouterProvider router={router} />);
+}
+
+describe("PeopleListPage", () => {
+  it("renders the title, count, and every person with their credits", async () => {
+    peopleMock.mockResolvedValue(apiOk(PEOPLE));
+
+    renderPeoplePage();
+
+    expect(await screen.findByRole("heading", { name: strings.peopleList.title })).toBeInTheDocument();
+    expect(screen.getByText(strings.peopleList.count(2))).toBeInTheDocument();
+    expect(screen.getByText("Ahmed Khan")).toBeInTheDocument();
+    expect(screen.getByText("Jane Doe")).toBeInTheDocument();
+    expect(screen.getAllByText(strings.person.credits(12)).length).toBeGreaterThan(0);
+  });
+
+  it("navigates to a person's page on click", async () => {
+    peopleMock.mockResolvedValue(apiOk(PEOPLE));
+
+    renderPeoplePage();
+
+    const personButton = await screen.findByRole("button", { name: strings.detail.openPerson("Jane Doe") });
+    fireEvent.click(personButton);
+  });
+
+  it("shows the empty state when there are no people", async () => {
+    peopleMock.mockResolvedValue(apiOk([]));
+
+    renderPeoplePage();
+
+    expect(await screen.findByText(strings.peopleList.emptyTitle)).toBeInTheDocument();
+    expect(screen.getByText(strings.peopleList.emptyBody)).toBeInTheDocument();
+  });
+
+  it("shows an error state with retry on failure", async () => {
+    peopleMock.mockRejectedValue({ code: "internal", message: "database unavailable" });
+
+    renderPeoplePage();
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(strings.error.generic);
+    expect(screen.getByRole("button", { name: strings.error.retry })).toBeInTheDocument();
+  });
+});

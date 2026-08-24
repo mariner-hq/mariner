@@ -29,7 +29,7 @@ import {
 import { ItemDetailPage } from "../ItemDetailPage";
 import { renderWithProvider } from "@/test/render-page";
 import { apiOk } from "@/test/api";
-import { makeItem } from "@/test/factories";
+import { makeItem, makeMovieEntry, makeMusicEntry, makeTvEntry } from "@/test/factories";
 import { itemKeys } from "@/lib/query-keys";
 import { strings } from "@/lib/strings";
 
@@ -405,10 +405,10 @@ describe("ItemDetailPage", () => {
     genreItemsMock.mockResolvedValue(
       apiOk({
         items: [
-          makeItem({ id: "item-2", title: "Related Film" }),
-          makeItem({ id: "ep-1", title: "An Episode", season_id: "season-1" }),
-          makeItem({ id: "tr-1", title: "A Track", album_id: "album-1" }),
-          makeItem({ id: "item-1", title: "Starred" }),
+          makeMovieEntry({ id: "item-2", title: "Related Film" }),
+          makeTvEntry({ show: { id: "show-ep", title: "An Episode", library_id: "lib-tv", created_at: 1, updated_at: 1 } }),
+          makeMusicEntry({ id: "tr-1", title: "A Track" }),
+          makeMovieEntry({ id: "item-1", title: "Starred" }),
         ],
         total: 4,
         offset: 0,
@@ -437,8 +437,8 @@ describe("ItemDetailPage", () => {
     );
     showsListMock.mockResolvedValue(
       apiOk([
-        { id: "show-2", library_id: "lib-tv", title: "Other Show", episode_count: 6, created_at: 1, updated_at: 1 },
-        { id: "show-1", library_id: "lib-tv", title: "This Show", episode_count: 4, created_at: 1, updated_at: 1 },
+        { id: "show-2", library_id: "lib-tv", title: "Other Show", created_at: 1, updated_at: 1 },
+        { id: "show-1", library_id: "lib-tv", title: "This Show", created_at: 1, updated_at: 1 },
       ]),
     );
 

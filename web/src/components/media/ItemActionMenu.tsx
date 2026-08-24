@@ -4,12 +4,16 @@ import type { components } from "@/types/api";
 import { strings } from "@/lib/strings";
 import { cn } from "@/lib/utils";
 
-type SearchResultItem = components["schemas"]["SearchResultItem"];
+type ItemResponse = components["schemas"]["ItemResponse"];
 
 export interface ItemActionMenuProps {
-  /** A media item (movie/music) or a whole TV show — episodes never carry a
-   *  menu (they surface as their show on every grid). */
-  item: SearchResultItem;
+  /** The playable media item (movie/music) the menu acts on. Undefined for
+   *  whole-show cards — those hide play/download (no single playable file) and
+   *  only offer container actions like add-to-collection. */
+  item?: ItemResponse;
+  /** Whether this card is a whole TV show (no single playable file). When
+   *  true, play/download are hidden. */
+  isShow?: boolean;
   onPlay?: () => void;
   onToggleFavorite?: () => void;
   onAddToCollection?: () => void;
@@ -17,11 +21,11 @@ export interface ItemActionMenuProps {
   onShare?: () => void;
 }
 
-export function ItemActionMenu({ item, onPlay, onToggleFavorite, onAddToCollection, onDownload, onShare }: ItemActionMenuProps) {
-  const favorited = "favorited" in item && item.favorited;
+export function ItemActionMenu({ item, isShow, onPlay, onToggleFavorite, onAddToCollection, onDownload, onShare }: ItemActionMenuProps) {
+  const favorited = item?.favorited ?? false;
   return (
     <>
-      {onPlay && (
+      {!isShow && onPlay && (
         <DropdownMenuItem onSelect={onPlay}>
           <Play className="h-4 w-4" aria-hidden="true" />
           {strings.itemActions.play}
@@ -39,7 +43,7 @@ export function ItemActionMenu({ item, onPlay, onToggleFavorite, onAddToCollecti
           {strings.collections.addToCollection}
         </DropdownMenuItem>
       )}
-      {onDownload && (
+      {!isShow && onDownload && (
         <DropdownMenuItem onSelect={onDownload}>
           <Download className="h-4 w-4" aria-hidden="true" />
           {strings.itemActions.download}

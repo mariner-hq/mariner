@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 
 import { createClientMockShape, createClientMocks } from "@/test/mocks/client";
-import { makeItem, makeLibrary } from "@/test/factories";
+import { makeLibrary, makeMovieEntry } from "@/test/factories";
 import { apiOk } from "@/test/api";
 
 const { clientRef } = vi.hoisted(() => ({
@@ -166,7 +166,7 @@ describe("AdminSharesPage", () => {
     listGetMock.mockResolvedValue(apiOk([]));
     librariesListMock.mockResolvedValue(apiOk([makeLibrary({ id: "lib-1", name: "Movies" })]));
     libraryItemsMock.mockResolvedValue(
-      apiOk({ items: [makeItem({ id: "item-1", title: "The Silent Void" })], total: 1, offset: 0, limit: 100 }),
+      apiOk({ items: [makeMovieEntry({ id: "item-1", title: "The Silent Void" })], total: 1, offset: 0, limit: 100 }),
     );
     createMock.mockResolvedValue(
       apiOk(makeToken({ token: "tok-item", scope_type: "item", library_id: null, item_id: "item-1" })),

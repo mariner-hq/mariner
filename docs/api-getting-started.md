@@ -235,9 +235,20 @@ GET /api/v1/libraries/a1b2c3d4-0000-7000-8000-000000000001/items?offset=0&limit=
 Cookie: mariner_session=<token>
 ```
 
-→ `200 OK` with a `PaginatedItemsResponse`. Each item includes merged
-metadata (provider values + any manual overrides), genres, cast, crew,
-and a `favorited` boolean.
+→ `200 OK` with a `PaginatedLibraryItemsResponse`: **structured, type-tagged
+library entries**, never a flat pile of mixed media items. Each entry's
+`kind` says what it is:
+
+- `"movie"` / `"music"` — the playable file, wrapped in `item` (with merged
+  metadata, genres, cast, crew, and a `favorited` boolean).
+- `"tv"` — a whole show in `show`, with its `seasons` array; each season
+  carries its `episodes` (`ItemResponse[]`). A TV library's episodes travel
+  inside their show — they never spill into the listing.
+
+The library endpoint is **type-aware by library type**: a TV library returns
+`kind:"tv"` entries, a movie library `kind:"movie"`, a music library
+`kind:"music"`. There is no separate episode-count field on a show — derive it
+from `seasons[].episodes.length`.
 
 The `sort` query parameter accepts `recent` (default), `title`, `year`,
 and `added` — `added` orders by insertion (`created_at` descending) and is
@@ -249,14 +260,25 @@ libraries themselves.
 {
   "items": [
     {
-      "id": "a1b2c3d4-0000-7000-8000-000000000010",
-      "library_id": "a1b2c3d4-0000-7000-8000-000000000001",
-      "path": "/media/movies/Inception.mkv",
-      "title": "Inception",
-      "year": 2010,
-      "genres": [{"id": "a1b2c3d4-0000-7000-8000-000000000003", "name": "Science Fiction"}],
-      "favorited": false,
-      ...
+      "kind": "movie",
+      "item": {
+        "id": "a1b2c3d4-0000-7000-8000-000000000010",
+        "library_id": "a1b2c3d4-0000-7000-8000-000000000001",
+        "path": "/media/movies/Inception.mkv",
+        "title": "Inception",
+        "year": 2010,
+        "genres": [{"id": "a1b2c3d4-0000-7000-8000-000000000003", "name": "Science Fiction"}],
+        "favorited": false,
+        "...": "..."
+      }
+    },
+    {
+      "kind": "tv",
+      "show": { "id": "a1b2c3d4-0000-7000-8000-000000000020", "title": "Ahmed's Series", "poster_url": "...", "...": "..." },
+      "seasons": [
+        { "season": { "id": "...", "season_number": 1, "...": "..." },
+          "episodes": [ { "id": "...", "title": "S01E01", "...": "..." } ] }
+      ]
     }
   ],
   "total": 42,
@@ -264,6 +286,11 @@ libraries themselves.
   "limit": 5
 }
 ```
+
+Genre items, person credits, search, collections, and smart-playlist items
+return the same `LibraryItemResponse` shape, so a client renders any browse
+surface by switching on `kind`. `favorites` and continue-watching are
+file-level and still return flat `ItemResponse` lists.
 
 ### 3.3 Get item detail
 

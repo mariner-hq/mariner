@@ -6,6 +6,7 @@ import { EmptyState } from "@/components/ui/EmptyState";
 import { ErrorState } from "@/components/ui/ErrorState";
 import { Button } from "@/components/ui/Button";
 import { useFavorites } from "@/hooks/use-items";
+import { POSTER_ASPECTS } from "@/lib/constants";
 import { strings } from "@/lib/strings";
 
 /** Favorites/watchlist — the user's marked items, newest first. */
@@ -66,6 +67,10 @@ export function FavoritesPage() {
           <PosterCard
             key={item.id}
             item={item}
+            // Favorites is a poster grid that mixes movies and TV episodes —
+            // force every card to the movie 2:3 portrait so episodes don't
+            // read as wide 16:9 cards next to portraits (ADR-066 grid design).
+            aspect={POSTER_ASPECTS.movie}
             onClick={() => void navigate({ to: "/item/$id", params: { id: item.id } })}
           />
         ))}

@@ -3,7 +3,7 @@ import { act, renderHook } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createElement, type ReactNode } from "react";
 import { createClientMockShape, createClientMocks } from "@/test/mocks/client";
-import { makeItem } from "@/test/factories";
+import { makeMovieEntry } from "@/test/factories";
 import { renderHookWithProvider } from "@/test/render-page";
 import { apiOk } from "@/test/api";
 import {
@@ -18,6 +18,7 @@ import {
   useUpdateCollection,
 } from "@/hooks/use-collections";
 import { collectionKeys } from "@/lib/query-keys";
+import { entryId } from "@/lib/library-item";
 
 const { clientRef } = vi.hoisted(() => ({
   clientRef: { current: null as ReturnType<typeof createClientMockShape> | null },
@@ -93,7 +94,7 @@ describe("useCollection", () => {
 
 describe("useCollectionItems", () => {
   it("fetches the first page of items", async () => {
-    const items = [makeItem({ id: "item-1" }), makeItem({ id: "item-2" })];
+    const items = [makeMovieEntry({ id: "item-1" }), makeMovieEntry({ id: "item-2" })];
     itemsGetMock.mockResolvedValue(apiOk({ items, total: 2, offset: 0, limit: PAGE_SIZE }));
 
     const { result } = renderHookWithProvider(() => useCollectionItems("col-1"));
@@ -106,8 +107,8 @@ describe("useCollectionItems", () => {
   });
 
   it("loadMore appends the next page", async () => {
-    const page1 = Array.from({ length: PAGE_SIZE }, (_, i) => makeItem({ id: `p1-${i}` }));
-    const page2 = [makeItem({ id: "p2-0" })];
+    const page1 = Array.from({ length: PAGE_SIZE }, (_, i) => makeMovieEntry({ id: `p1-${i}` }));
+    const page2 = [makeMovieEntry({ id: "p2-0" })];
     itemsGetMock
       .mockResolvedValueOnce(apiOk({ items: page1, total: PAGE_SIZE + 1, offset: 0, limit: PAGE_SIZE }))
       .mockResolvedValueOnce(apiOk({ items: page2, total: PAGE_SIZE + 1, offset: PAGE_SIZE, limit: PAGE_SIZE }));
@@ -119,7 +120,7 @@ describe("useCollectionItems", () => {
     act(() => result.current.loadMore());
 
     await vi.waitFor(() => expect(result.current.items).toHaveLength(PAGE_SIZE + 1));
-    expect(result.current.items[PAGE_SIZE].id).toBe("p2-0");
+    expect(entryId(result.current.items[PAGE_SIZE])).toBe("p2-0");
     expect(result.current.hasMore).toBe(false);
   });
 });

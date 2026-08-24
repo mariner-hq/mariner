@@ -113,7 +113,6 @@ describe("SeasonPage", () => {
           id: "show-1",
           library_id: "lib-1",
           title: "The Expanse",
-          episode_count: 1,
           poster_url: "https://show-poster.example.jpg",
           created_at: 1,
           updated_at: 1,
@@ -140,7 +139,6 @@ describe("SeasonPage", () => {
           id: "show-1",
           library_id: "lib-tv",
           title: "The Expanse",
-          episode_count: 4,
           poster_url: null,
           created_at: 1,
           updated_at: 1,
@@ -150,8 +148,8 @@ describe("SeasonPage", () => {
     );
     showsListMock.mockResolvedValue(
       apiOk([
-        { id: "show-9", library_id: "lib-tv", title: "Another Show", episode_count: 8, created_at: 1, updated_at: 1 },
-        { id: "show-1", library_id: "lib-tv", title: "The Expanse", episode_count: 4, created_at: 1, updated_at: 1 },
+        { id: "show-9", library_id: "lib-tv", title: "Another Show", created_at: 1, updated_at: 1 },
+        { id: "show-1", library_id: "lib-tv", title: "The Expanse", created_at: 1, updated_at: 1 },
       ]),
     );
 

@@ -172,7 +172,18 @@ fn item_ids(body: &Value) -> Vec<String> {
         .as_array()
         .expect("items array")
         .iter()
-        .map(|item| item["id"].as_str().expect("item id").to_owned())
+        .map(|entry| {
+            // Tagged library entries carry the id at `item.id` (movie/music)
+            // or `show.id` (tv); flat listing surfaces (e.g. favorites) keep
+            // it directly at `id`.
+            if entry["kind"] == "tv" {
+                entry["show"]["id"].as_str().expect("show id").to_owned()
+            } else if entry.get("item").is_some() {
+                entry["item"]["id"].as_str().expect("item id").to_owned()
+            } else {
+                entry["id"].as_str().expect("item id").to_owned()
+            }
+        })
         .collect()
 }
 

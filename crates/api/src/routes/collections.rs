@@ -6,7 +6,7 @@
 
 use crate::error::ApiError;
 use crate::middleware::AuthUser;
-use crate::routes::dto::{CollectionResponse, PaginatedMixedItemsResponse};
+use crate::routes::dto::{CollectionResponse, PaginatedLibraryItemsResponse};
 use crate::routes::pagination::{clamp_pagination, PaginationParams};
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
@@ -246,7 +246,7 @@ pub async fn delete_collection(
         ("limit" = Option<i64>, Query, description = "Maximum items to return (default: 20, max: 100)"),
     ),
     responses(
-        (status = 200, description = "Paginated items and shows in the collection", body = PaginatedMixedItemsResponse),
+        (status = 200, description = "Structured library entries in the collection", body = PaginatedLibraryItemsResponse),
         (status = 404, description = "Collection not found", body = ErrorBody),
         (status = 422, description = "Invalid id", body = ErrorBody),
         (status = 500, description = "Internal server error", body = ErrorBody),
@@ -258,7 +258,7 @@ pub async fn get_collection_items(
     auth: AuthUser,
     Path(id): Path<String>,
     Query(params): Query<PaginationParams>,
-) -> Result<Json<PaginatedMixedItemsResponse>, ApiError> {
+) -> Result<Json<PaginatedLibraryItemsResponse>, ApiError> {
     let (offset, limit) = clamp_pagination(params);
     let restriction = ContentRestriction::for_session(
         auth.is_admin(),
@@ -274,7 +274,7 @@ pub async fn get_collection_items(
             Some(auth.id()),
         )
         .await?;
-    Ok(Json(PaginatedMixedItemsResponse::from_result(result)))
+    Ok(Json(PaginatedLibraryItemsResponse::from_result(result)))
 }
 
 /// Add a media item or TV show to a collection. Duplicate adds are a no-op
@@ -561,7 +561,7 @@ mod tests {
         assert_eq!(res.status(), StatusCode::OK);
         let body = body_json(res).await;
         assert_eq!(body["total"], 1);
-        assert_eq!(body["items"][0]["path"], "/movies/inception.mkv");
+        assert_eq!(body["items"][0]["item"]["path"], "/movies/inception.mkv");
 
         let res = app
             .clone()
@@ -719,8 +719,8 @@ mod tests {
             .await
             .unwrap();
         let body = body_json(res).await;
-        assert_eq!(body["items"][0]["id"], item_a.to_string());
-        assert_eq!(body["items"][1]["id"], item_b.to_string());
+        assert_eq!(body["items"][0]["item"]["id"], item_a.to_string());
+        assert_eq!(body["items"][1]["item"]["id"], item_b.to_string());
 
         // Reorder: swap a and b.
         let reorder_body = format!(
@@ -754,7 +754,7 @@ mod tests {
             .await
             .unwrap();
         let body = body_json(res).await;
-        assert_eq!(body["items"][0]["id"], item_b.to_string());
-        assert_eq!(body["items"][1]["id"], item_a.to_string());
+        assert_eq!(body["items"][0]["item"]["id"], item_b.to_string());
+        assert_eq!(body["items"][1]["item"]["id"], item_a.to_string());
     }
 }

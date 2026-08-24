@@ -3,7 +3,7 @@ import { act, renderHook } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createElement, type ReactNode } from "react";
 import { createClientMockShape, createClientMocks } from "@/test/mocks/client";
-import { makeItem } from "@/test/factories";
+import { makeMovieEntry } from "@/test/factories";
 import { renderHookWithProvider } from "@/test/render-page";
 import { apiOk } from "@/test/api";
 import {
@@ -15,6 +15,7 @@ import {
   type SmartPlaylistRulePayload,
 } from "@/hooks/use-smart-playlists";
 import { smartPlaylistKeys } from "@/lib/query-keys";
+import { entryId } from "@/lib/library-item";
 
 const { clientRef } = vi.hoisted(() => ({
   clientRef: { current: null as ReturnType<typeof createClientMockShape> | null },
@@ -74,7 +75,7 @@ describe("useSmartPlaylist", () => {
 
 describe("useSmartPlaylistItems", () => {
   it("fetches the first page of evaluated items", async () => {
-    const items = [makeItem({ id: "item-1" })];
+    const items = [makeMovieEntry({ id: "item-1" })];
     itemsGetMock.mockResolvedValue(apiOk({ items, total: 1, offset: 0, limit: PAGE_SIZE }));
 
     const { result } = renderHookWithProvider(() => useSmartPlaylistItems("pl-1"));
@@ -87,8 +88,8 @@ describe("useSmartPlaylistItems", () => {
   });
 
   it("loadMore appends the next page", async () => {
-    const page1 = Array.from({ length: PAGE_SIZE }, (_, i) => makeItem({ id: `p1-${i}` }));
-    const page2 = [makeItem({ id: "p2-0" })];
+    const page1 = Array.from({ length: PAGE_SIZE }, (_, i) => makeMovieEntry({ id: `p1-${i}` }));
+    const page2 = [makeMovieEntry({ id: "p2-0" })];
     itemsGetMock
       .mockResolvedValueOnce(apiOk({ items: page1, total: PAGE_SIZE + 1, offset: 0, limit: PAGE_SIZE }))
       .mockResolvedValueOnce(apiOk({ items: page2, total: PAGE_SIZE + 1, offset: PAGE_SIZE, limit: PAGE_SIZE }));
@@ -100,7 +101,7 @@ describe("useSmartPlaylistItems", () => {
     act(() => result.current.loadMore());
 
     await vi.waitFor(() => expect(result.current.items).toHaveLength(PAGE_SIZE + 1));
-    expect(result.current.items[PAGE_SIZE].id).toBe("p2-0");
+    expect(entryId(result.current.items[PAGE_SIZE])).toBe("p2-0");
     expect(result.current.hasMore).toBe(false);
   });
 });

@@ -12,7 +12,7 @@ use crate::models::smart_playlist::{
     self, NewSmartPlaylist, SmartPlaylist, SmartPlaylistRule, SmartPlaylistSort,
 };
 use crate::parental::ContentRestriction;
-use crate::services::browse::{hydrate_matches, MixedItemsResult, PaginatedItemsResult};
+use crate::services::browse::{hydrate_union_entries, PaginatedLibraryResult};
 use crate::services::ServiceError;
 use crate::util;
 use crate::write_actor::WriteActorHandle;
@@ -138,7 +138,7 @@ impl SmartPlaylistService {
         limit: i64,
         restriction: Option<&ContentRestriction>,
         viewer: Option<UserId>,
-    ) -> Result<MixedItemsResult, ServiceError> {
+    ) -> Result<PaginatedLibraryResult, ServiceError> {
         let playlist = smart_playlist::find_by_id(&self.pool, id).await?;
 
         // Re-parse the stored JSON into typed rules. Corruption is
@@ -170,17 +170,13 @@ impl SmartPlaylistService {
             smart_playlist::count_matching_shows(&self.pool, &params.filter, restriction),
             smart_playlist::find_matching_mixed(&self.pool, &params, restriction),
         )?;
-        let (items, shows) = hydrate_matches(&self.pool, matches, viewer).await?;
+        let entries = hydrate_union_entries(&self.pool, matches, viewer).await?;
 
-        Ok(MixedItemsResult {
-            items: PaginatedItemsResult {
-                items,
-                total: items_total,
-                offset,
-                limit,
-            },
-            shows,
-            shows_total,
+        Ok(PaginatedLibraryResult {
+            items: entries,
+            total: items_total + shows_total,
+            offset,
+            limit,
         })
     }
 }

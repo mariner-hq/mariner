@@ -36,6 +36,46 @@ pub async fn find_by_show_id(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
+/// Load all seasons of a set of shows, grouped by show id and ordered by
+/// season number. Returns an empty map when `show_ids` is empty — no query is
+/// executed. Used by the browse/reunion hydration to attach seasons to every
+/// matched show in one round-trip.
+pub async fn find_by_show_ids(
+    pool: &sqlx::SqlitePool,
+    show_ids: &[ShowId],
+) -> Result<std::collections::HashMap<ShowId, Vec<TvSeason>>, ModelError> {
+    if show_ids.is_empty() {
+        return Ok(std::collections::HashMap::new());
+    }
+
+    let mut builder = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
+        "SELECT id, show_id, season_number, provider_id, \
+             poster_url, overview, name, created_at, updated_at \
+             FROM tv_seasons WHERE show_id IN (",
+    );
+    let mut separated = builder.separated(", ");
+    for id in show_ids {
+        separated.push_bind(id.clone());
+    }
+    separated.push_unseparated(") ORDER BY season_number");
+
+    let seasons: Vec<TvSeason> = builder
+        .build_query_as()
+        .fetch_all(pool)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+
+    let mut by_show: std::collections::HashMap<ShowId, Vec<TvSeason>> =
+        std::collections::HashMap::new();
+    for season in seasons {
+        by_show
+            .entry(season.show_id.clone())
+            .or_default()
+            .push(season);
+    }
+    Ok(by_show)
+}
+
 /// Find a TV season by show id and season number, returning `None` if no match.
 pub async fn find_by_show_id_and_season_number(
     executor: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,

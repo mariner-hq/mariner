@@ -3,10 +3,7 @@ import { assertOk } from "@/lib/api";
 import { client } from "@/lib/client";
 import { usePaginatedQuery } from "@/hooks/use-paginated-query";
 import { collectionKeys } from "@/lib/query-keys";
-import type { components } from "@/types/api";
-
-type SearchResultItem = components["schemas"]["SearchResultItem"];
-type PaginatedMixedItemsResponse = components["schemas"]["PaginatedMixedItemsResponse"];
+import type { LibraryItemResponse } from "@/lib/library-item";
 
 /** Page size for the collection item grid. */
 const ITEMS_PER_PAGE = 24;
@@ -48,7 +45,7 @@ export function useCollection(id: string) {
  *  accumulation ("Load more" appends), same driver as the library/genre
  *  grids. Episodes never appear: they collapse into their show. */
 export function useCollectionItems(id: string) {
-  return usePaginatedQuery<SearchResultItem, PaginatedMixedItemsResponse>({
+  return usePaginatedQuery<LibraryItemResponse>({
     queryKey: collectionKeys.items(id),
     enabled: id.length > 0,
     pageSize: ITEMS_PER_PAGE,
