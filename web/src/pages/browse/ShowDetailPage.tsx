@@ -42,7 +42,7 @@ export function ShowDetailPage() {
       <DetailHero
         posterUrl={show.poster_url}
         title={show.title}
-        meta={[show.year, show.content_rating, strings.show.seasonsCount(seasons.length), strings.show.episodesCount(show.episode_count)]
+        meta={[show.year, show.content_rating, strings.show.seasonsCount(seasons.length)]
           .filter(Boolean)
           .join(" · ")}
         overview={show.overview}

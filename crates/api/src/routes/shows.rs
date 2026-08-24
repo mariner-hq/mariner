@@ -97,7 +97,7 @@ pub async fn list_shows(
         .await?;
     let result = shows
         .iter()
-        .map(|s| ShowResponse::from_show(&s.show, s.episode_count))
+        .map(|s| ShowResponse::from_show(&s.show))
         .collect();
     Ok(Json(result))
 }
@@ -410,7 +410,6 @@ mod tests {
         let body = body_json(res).await;
         assert_eq!(body.as_array().unwrap().len(), 1);
         assert_eq!(body[0]["title"], "The Show");
-        assert_eq!(body[0]["episode_count"], 1);
 
         let res = app
             .clone()

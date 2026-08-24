@@ -10,7 +10,7 @@ import { authGuardRoute, rootRoute, shellRoute } from "@/routes/layout.routes";
 import { donateRoute, roadmapRoute, setupRoute } from "@/routes/meta.routes";
 import { partyRoute, remoteRoute } from "@/routes/party.routes";
 import { playerRoute } from "@/routes/player.routes";
-import { favoritesRoute, genreRoute, homeRoute, itemRoute, libraryRoute, personRoute, searchRoute, seasonRoute, showRoute } from "@/routes/browse.routes";
+import { favoritesRoute, genreRoute, genresListRoute, homeRoute, itemRoute, libraryRoute, personRoute, peopleListRoute, searchRoute, seasonRoute, showRoute } from "@/routes/browse.routes";
 
 // Route definitions live per user flow in routes/*.routes.ts; this file only
 // composes them into the tree. Code-based routing — no routeTree.gen.ts codegen.
@@ -26,6 +26,8 @@ const routeTree = rootRoute.addChildren([
       genreRoute,
       searchRoute,
       favoritesRoute,
+      genresListRoute,
+      peopleListRoute,
       collectionsRoute,
       playlistBuilderRoute,
       collectionDetailRoute,

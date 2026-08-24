@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, screen } from "@testing-library/react";
 
 import { createClientMockShape, createClientMocks } from "@/test/mocks/client";
-import { makeItem, makeLibrary } from "@/test/factories";
+import { makeLibrary, makeMovieEntry, makeShow, makeTvEntry } from "@/test/factories";
 
 const { clientRef } = vi.hoisted(() => ({
   clientRef: { current: null as ReturnType<typeof createClientMockShape> | null },
@@ -122,7 +122,7 @@ describe("LibraryPage", () => {
   it("renders library name and item count from real API", async () => {
     getByIdMock.mockResolvedValue(apiOk(LIBRARIES[0]));
     itemsGetMock.mockResolvedValue(apiOk({
-      items: [makeItem({ id: "i1", title: "Test Movie" })],
+      items: [makeMovieEntry({ id: "i1", title: "Test Movie" })],
       limit: ITEMS_PER_PAGE,
       offset: 0,
       total: 2,
@@ -135,11 +135,14 @@ describe("LibraryPage", () => {
     expect((await screen.findAllByText("Test Movie")).length).toBeGreaterThan(0);
   });
 
-  it("switches to TV library and shows grouped shows", async () => {
+  it("switches to TV library and shows shows with derived episode counts", async () => {
     getByIdMock.mockResolvedValue(apiOk(LIBRARIES[1]));
-    showsGetMock.mockResolvedValue(apiOk({
-      shows: [
-        { id: "show-1", title: "Example Title", episode_count: 6, library_id: "lib-tv", created_at: 1, updated_at: 1 },
+    itemsGetMock.mockResolvedValue(apiOk({
+      items: [
+        makeTvEntry({
+          show: makeShow({ id: "show-1", title: "Example Title", library_id: "lib-tv" }),
+          seasons: [{ season: { season_number: 1 }, episodes: [makeMovieEntry({ id: "e1" }).item, makeMovieEntry({ id: "e2" }).item, makeMovieEntry({ id: "e3" }).item, makeMovieEntry({ id: "e4" }).item, makeMovieEntry({ id: "e5" }).item, makeMovieEntry({ id: "e6" }).item] }],
+        }),
       ],
       total: 1,
       offset: 0,
@@ -148,8 +151,8 @@ describe("LibraryPage", () => {
 
     renderLibraryPage("/library?library=lib-tv");
 
-    // Wait for the library switch and shows query to resolve.
-    await vi.waitFor(() => expect(showsGetMock).toHaveBeenCalled());
+    // Wait for the library switch and items query to resolve.
+    await vi.waitFor(() => expect(itemsGetMock).toHaveBeenCalled());
     const example_title = await screen.findAllByText("Example Title", {}, { timeout: 3000 });
     expect(example_title.length).toBeGreaterThan(0);
     expect(screen.getByText("6 episodes")).toBeInTheDocument();
@@ -166,7 +169,7 @@ describe("LibraryPage", () => {
 
   it("shows Load more button when more items available", async () => {
     getByIdMock.mockResolvedValue(apiOk(LIBRARIES[0]));
-    const items = Array.from({ length: ITEMS_PER_PAGE }, (_, i) => makeItem({ id: `item-${i}` }));
+    const items = Array.from({ length: ITEMS_PER_PAGE }, (_, i) => makeMovieEntry({ id: `item-${i}` }));
     itemsGetMock.mockResolvedValue(apiOk({ items, limit: ITEMS_PER_PAGE, offset: 0, total: 45 }));
 
     renderLibraryPage();
@@ -177,7 +180,7 @@ describe("LibraryPage", () => {
   it("hides Load more on last page", async () => {
     getByIdMock.mockResolvedValue(apiOk(LIBRARIES[0]));
     itemsGetMock.mockResolvedValue(apiOk({
-      items: [makeItem()],
+      items: [makeMovieEntry()],
       limit: ITEMS_PER_PAGE,
       offset: 0,
       total: 1,
@@ -202,7 +205,7 @@ describe("LibraryPage", () => {
 
   it("loadMore triggers next page fetch", async () => {
     getByIdMock.mockResolvedValue(apiOk(LIBRARIES[0]));
-    const page1 = Array.from({ length: ITEMS_PER_PAGE }, (_, i) => makeItem({ id: `item-${i}` }));
+    const page1 = Array.from({ length: ITEMS_PER_PAGE }, (_, i) => makeMovieEntry({ id: `item-${i}` }));
     itemsGetMock.mockResolvedValue(apiOk({ items: page1, limit: ITEMS_PER_PAGE, offset: 0, total: 45 }));
 
     renderLibraryPage();
@@ -210,7 +213,7 @@ describe("LibraryPage", () => {
     const loadMoreBtn = await screen.findByText("Load more");
 
     // Set up the second page response before clicking.
-    const page2 = [makeItem({ id: "page2-item" })];
+    const page2 = [makeMovieEntry({ id: "page2-item" })];
     itemsGetMock.mockResolvedValue(apiOk({ items: page2, limit: ITEMS_PER_PAGE, offset: ITEMS_PER_PAGE, total: 45 }));
 
     fireEvent.click(loadMoreBtn);

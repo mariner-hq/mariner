@@ -246,7 +246,7 @@ mod tests {
         assert_eq!(res.status(), StatusCode::OK);
         let body = body_json(res).await;
         assert_eq!(body["total"], 1);
-        assert_eq!(body["items"][0]["title"], "Example Title");
+        assert_eq!(body["items"][0]["item"]["title"], "Example Title");
     }
 
     #[tokio::test]
@@ -420,7 +420,7 @@ mod tests {
         assert_eq!(res.status(), StatusCode::OK);
         let body = body_json(res).await;
         assert_eq!(body["total"], 1, "should find only movie results");
-        assert_eq!(body["items"][0]["title"], "Example Title");
+        assert_eq!(body["items"][0]["item"]["title"], "Example Title");
 
         let res = app
             .clone()
@@ -452,7 +452,11 @@ mod tests {
         assert_eq!(res.status(), StatusCode::OK);
         let body = body_json(res).await;
         assert_eq!(body["total"], 1, "tv filter finds only tv results");
-        assert_eq!(body["items"][0]["title"], "Example Title: The Series - Pilot");
+        assert_eq!(body["items"][0]["kind"], "movie");
+        assert_eq!(
+            body["items"][0]["item"]["title"],
+            "Example Title: The Series - Pilot"
+        );
     }
 
     #[tokio::test]
@@ -628,7 +632,7 @@ mod tests {
         assert_eq!(res.status(), StatusCode::OK);
         let body = body_json(res).await;
         assert_eq!(body["total"], 1);
-        assert_eq!(body["items"][0]["title"], "Example Title");
+        assert_eq!(body["items"][0]["item"]["title"], "Example Title");
     }
 
     #[tokio::test]
@@ -698,7 +702,8 @@ mod tests {
         assert_eq!(res.status(), StatusCode::OK);
         let body = body_json(res).await;
         assert_eq!(body["total"], 1);
-        let result = &body["items"][0];
+        assert_eq!(body["items"][0]["kind"], "movie");
+        let result = &body["items"][0]["item"];
 
         assert_eq!(result["id"], item.id.to_string());
         assert_eq!(result["path"], "/movies/example_title.mkv");
@@ -780,7 +785,7 @@ mod tests {
         assert_eq!(res.status(), StatusCode::OK);
         let body = body_json(res).await;
         assert_eq!(body["total"], 1, "item matched via cast name");
-        assert_eq!(body["items"][0]["title"], "Example Title");
+        assert_eq!(body["items"][0]["item"]["title"], "Example Title");
         let people = body["people"].as_array().unwrap();
         assert_eq!(people.len(), 1);
         assert_eq!(people[0]["name"], "Ahmed Hassan");
@@ -1118,12 +1123,15 @@ mod tests {
         assert_eq!(body["total"], 1, "the episode counts once, as its show");
         let items = body["items"].as_array().unwrap();
         assert_eq!(items.len(), 1);
-        assert_eq!(items[0]["title"], "Example Title");
-        assert_eq!(items[0]["episode_count"], 1);
-        assert!(
-            items[0].get("season_id").is_none(),
-            "episodes must never surface as items"
-        );
+        assert_eq!(items[0]["kind"], "tv");
+        assert_eq!(items[0]["show"]["title"], "Example Title");
+        // The episode rolls up into the show's season subtree — there is no
+        // flat episode item and no episode_count on the show.
+        let seasons = items[0]["seasons"].as_array().unwrap();
+        assert_eq!(seasons.len(), 1);
+        let episodes = seasons[0]["episodes"].as_array().unwrap();
+        assert_eq!(episodes.len(), 1);
+        assert_eq!(episodes[0]["title"], "Pilot");
         assert_eq!(body["people"][0]["name"], "Ahmed Hassan");
     }
 
@@ -1218,8 +1226,12 @@ mod tests {
         assert_eq!(body["total"], 1);
         let items = body["items"].as_array().unwrap();
         assert_eq!(items.len(), 1);
-        assert_eq!(items[0]["title"], "Example Title");
-        assert_eq!(items[0]["episode_count"], 1);
+        assert_eq!(items[0]["kind"], "tv");
+        assert_eq!(items[0]["show"]["title"], "Example Title");
+        // The show entry carries its season subtree — episode_count is gone.
+        let seasons = items[0]["seasons"].as_array().unwrap();
+        assert_eq!(seasons.len(), 1);
+        assert_eq!(seasons[0]["episodes"].as_array().unwrap().len(), 1);
     }
 
     #[tokio::test]
@@ -1286,9 +1298,13 @@ mod tests {
         assert_eq!(body["total"], 4, "union total counts items + shows");
         let items = body["items"].as_array().unwrap();
         assert_eq!(items.len(), 2);
-        assert_eq!(items[0]["title"], "The Alpha Show");
-        assert_eq!(items[0]["episode_count"], 0);
-        assert_eq!(items[1]["title"], "The Beta Show");
+        assert_eq!(items[0]["kind"], "tv");
+        assert_eq!(items[0]["show"]["title"], "The Alpha Show");
+        // No episode_count — the show's episodes live in its season subtree.
+        let seasons = items[0]["seasons"].as_array().unwrap();
+        assert_eq!(seasons.len(), 0, "seeded show has no episodes");
+        assert_eq!(items[1]["kind"], "tv");
+        assert_eq!(items[1]["show"]["title"], "The Beta Show");
 
         // Page 2: the movies, in the same combined title order.
         let res = app
@@ -1306,12 +1322,10 @@ mod tests {
         assert_eq!(body["total"], 4);
         let items = body["items"].as_array().unwrap();
         assert_eq!(items.len(), 2);
-        assert_eq!(items[0]["title"], "The Delta Movie");
-        assert!(
-            items[0].get("episode_count").is_none(),
-            "movies carry no episode_count"
-        );
-        assert_eq!(items[1]["title"], "The Gamma Movie");
+        assert_eq!(items[0]["kind"], "movie");
+        assert_eq!(items[0]["item"]["title"], "The Delta Movie");
+        assert!(items[0]["item"].get("episode_count").is_none());
+        assert_eq!(items[1]["item"]["title"], "The Gamma Movie");
     }
 
     #[tokio::test]
@@ -1397,6 +1411,6 @@ mod tests {
         assert_eq!(body["total"], 1);
         let items = body["items"].as_array().unwrap();
         assert_eq!(items.len(), 1);
-        assert_eq!(items[0]["title"], "Ahmed's R-rated Show");
+        assert_eq!(items[0]["show"]["title"], "Ahmed's R-rated Show");
     }
 }

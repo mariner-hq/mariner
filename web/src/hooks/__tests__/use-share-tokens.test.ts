@@ -6,7 +6,7 @@ import { createClientMockShape, createClientMocksFromRef } from "@/test/mocks/cl
 import { renderHookWithProvider } from "@/test/render-page";
 import { apiOk } from "@/test/api";
 import { shareTokenKeys } from "@/lib/query-keys";
-import { makeItem } from "@/test/factories";
+import { makeMovieEntry } from "@/test/factories";
 import { useCreateShareToken, useLibraryShareItems, useRevokeShareToken, useShareTokens } from "@/hooks/use-share-tokens";
 import type { components } from "@/types/api";
 
@@ -141,14 +141,15 @@ describe("useRevokeShareToken", () => {
 
 describe("useLibraryShareItems", () => {
   it("fetches the library's items title-sorted for the item picker", async () => {
-    const items = [makeItem({ id: "item-1", title: "Example Title" })];
+    const items = [makeMovieEntry({ id: "item-1", title: "Example Title" })];
     libraryItemsMock.mockResolvedValue(apiOk({ items, total: 1, offset: 0, limit: 100 }));
 
     const { result } = renderHookWithProvider(() => useLibraryShareItems("lib-1"));
     await vi.waitFor(() => expect(result.current.isSuccess).toBe(true));
 
     expect(libraryItemsMock).toHaveBeenCalledWith("lib-1", { sort: "title", limit: 100 });
-    expect(result.current.data).toEqual(items);
+    // The picker unwraps the tagged entries to playable items.
+    expect(result.current.data).toEqual(items.map((entry) => entry.item));
   });
 
   it("does not fetch while the library id is empty", () => {

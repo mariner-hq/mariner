@@ -7,7 +7,7 @@ use crate::error::ApiError;
 use crate::error::ErrorBody;
 use crate::middleware::{require_admin, AuthUser};
 use crate::routes::dto::{
-    DetectedFolderResponse, LibraryResponse, PaginatedItemsResponse, PaginatedShowsResponse,
+    DetectedFolderResponse, LibraryResponse, PaginatedLibraryItemsResponse, PaginatedShowsResponse,
     ScanScheduleResponse,
 };
 use crate::routes::pagination::clamp_pagination;
@@ -185,7 +185,7 @@ pub async fn get_library(
         ("sort" = Option<String>, Query, description = "Sort order: 'title' (default), 'added' (newest first), or 'year'"),
     ),
     responses(
-        (status = 200, description = "Paginated items with effective metadata", body = PaginatedItemsResponse),
+        (status = 200, description = "Structured library entries with effective metadata", body = PaginatedLibraryItemsResponse),
         (status = 404, description = "Library not found", body = ErrorBody),
         (status = 422, description = "Invalid id", body = ErrorBody),
         (status = 500, description = "Internal server error", body = ErrorBody),
@@ -197,7 +197,7 @@ pub async fn get_library_items(
     auth: AuthUser,
     Path(library_id): Path<String>,
     Query(params): Query<LibraryItemsParams>,
-) -> Result<Json<PaginatedItemsResponse>, ApiError> {
+) -> Result<Json<PaginatedLibraryItemsResponse>, ApiError> {
     let (offset, limit) = clamp_pagination(params.pagination());
     let sort = match params.sort.as_deref() {
         Some("added") => mariner_core::models::media_item::LibraryItemSort::Added,
@@ -211,7 +211,7 @@ pub async fn get_library_items(
         auth.pin_override_active,
     );
     let result = service
-        .list_library_items(
+        .list_library_entries(
             LibraryId::parse_str(&library_id)?,
             offset,
             limit,
@@ -222,7 +222,7 @@ pub async fn get_library_items(
         )
         .await?;
 
-    Ok(Json(PaginatedItemsResponse::from_result(result)))
+    Ok(Json(PaginatedLibraryItemsResponse::from_result(result)))
 }
 
 /// Paginated items for a movie library.
@@ -236,7 +236,7 @@ pub async fn get_library_items(
         ("limit" = Option<i64>, Query, description = "Maximum items to return (default: 20, max: 100)"),
     ),
     responses(
-        (status = 200, description = "Paginated items", body = PaginatedItemsResponse),
+        (status = 200, description = "Structured movie entries", body = PaginatedLibraryItemsResponse),
         (status = 404, description = "Library not found", body = ErrorBody),
         (status = 422, description = "Invalid id", body = ErrorBody),
         (status = 500, description = "Internal server error", body = ErrorBody),
@@ -248,7 +248,7 @@ pub async fn get_movie_library_items(
     auth: AuthUser,
     Path(library_id): Path<String>,
     Query(params): Query<LibraryItemsParams>,
-) -> Result<Json<PaginatedItemsResponse>, ApiError> {
+) -> Result<Json<PaginatedLibraryItemsResponse>, ApiError> {
     let lib_id = LibraryId::parse_str(&library_id)?;
     let library = state.library_service.find_by_id(lib_id).await?;
     if library.r#type != LibraryType::Movie {
@@ -843,7 +843,9 @@ mod tests {
         assert_eq!(body["items"].as_array().unwrap().len(), 2);
 
         // Each item should have effective metadata merged in.
-        for item in body["items"].as_array().unwrap() {
+        for entry in body["items"].as_array().unwrap() {
+            assert_eq!(entry["kind"], "movie");
+            let item = &entry["item"];
             assert!(
                 item["title"].as_str().is_some(),
                 "item should have a title from merged metadata"
@@ -902,8 +904,8 @@ mod tests {
         assert_eq!(body["total"], 5);
         assert_eq!(body["items"].as_array().unwrap().len(), 2);
         // We only requested offset=3, limit=2, so items at indexes 3 and 4.
-        assert_eq!(body["items"][0]["title"], "Track 3");
-        assert_eq!(body["items"][1]["title"], "Track 4");
+        assert_eq!(body["items"][0]["item"]["title"], "Track 3");
+        assert_eq!(body["items"][1]["item"]["title"], "Track 4");
     }
 
     #[tokio::test]
@@ -1055,7 +1057,8 @@ mod tests {
 
         assert_eq!(res.status(), StatusCode::OK);
         let body = body_json(res).await;
-        let item = &body["items"][0];
+        assert_eq!(body["items"][0]["kind"], "movie");
+        let item = &body["items"][0]["item"];
         assert_eq!(item["title"], "Example Title");
         assert_eq!(item["year"], 2010);
         assert_eq!(item["runtime"], 120);
@@ -1102,7 +1105,7 @@ mod tests {
 
         assert_eq!(res.status(), StatusCode::OK);
         let body = body_json(res).await;
-        let item = &body["items"][0];
+        let item = &body["items"][0]["item"];
         assert!(
             item["title"].is_null(),
             "title should be null when no metadata"
@@ -1149,12 +1152,12 @@ mod tests {
 
         assert_eq!(res.status(), StatusCode::OK);
         let body = body_json(res).await;
-        let items = body["items"].as_array().unwrap();
-        assert_eq!(items.len(), 2);
+        let entries = body["items"].as_array().unwrap();
+        assert_eq!(entries.len(), 2);
         // Newest insert first (the seed helper uses the same second timestamp,
         // so order falls back to id DESC — the two are distinguishable).
-        assert_eq!(items[0]["path"], "/movies/aaa.mkv");
-        assert_eq!(items[1]["path"], "/movies/zzz.mkv");
+        assert_eq!(entries[0]["item"]["path"], "/movies/aaa.mkv");
+        assert_eq!(entries[1]["item"]["path"], "/movies/zzz.mkv");
     }
 
     #[tokio::test]
@@ -2004,7 +2007,7 @@ mod tests {
         assert_eq!(res.status(), StatusCode::OK);
         let body = body_json(res).await;
         assert_eq!(body["total"], 1);
-        assert_eq!(body["items"][0]["title"], "Visible");
+        assert_eq!(body["items"][0]["item"]["title"], "Visible");
 
         let res = app
             .oneshot(

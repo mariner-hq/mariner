@@ -22,8 +22,8 @@ use mariner_core::models::Person;
 use mariner_core::models::SmartPlaylist;
 use mariner_core::services::collection::CollectionWithCount;
 use mariner_core::services::{
-    DetectedFolder, EnrichedItem, HlsSessionInfo, MixedItemsResult, PaginatedItemsResult,
-    SearchResult, TechnicalInfoDetail,
+    DetectedFolder, EnrichedItem, HlsSessionInfo, LibraryItem, PaginatedItemsResult,
+    PaginatedLibraryResult, SearchResult, TechnicalInfoDetail, TvSeasonEntry, TvShowEntry,
 };
 use serde::Deserialize;
 use serde::Serialize;
@@ -207,7 +207,7 @@ impl PaginatedShowsResponse {
         PaginatedShowsResponse {
             shows: shows
                 .iter()
-                .map(|s| ShowResponse::from_show(&s.show, s.episode_count))
+                .map(|s| ShowResponse::from_show(&s.show))
                 .collect(),
             total,
             offset,
@@ -620,68 +620,119 @@ impl PaginatedItemsResponse {
     }
 }
 
-/// Paginated wrapper for mixed item + show lists (genre items, person
-/// credits) — episodes collapse into their show, so a page mixes movies/tracks
-/// and shows in one title-ordered list.
+/// A structured, type-tagged library entry — the only shape browse/listing
+/// surfaces return. A TV entry carries its full show → seasons → episodes
+/// subtree, so a show's episodes never spill into a flat item list.
 #[derive(Debug, Serialize, ToSchema)]
-pub struct PaginatedMixedItemsResponse {
-    /// Items (movies/music) and shows on this page — episodes never appear.
-    #[schema(required)]
-    pub items: Vec<SearchResultItem>,
-    /// Total number of matching items + shows (for pagination).
-    #[schema(required)]
-    pub total: i64,
-    /// Number of items skipped.
-    #[schema(required)]
-    pub offset: i64,
-    /// Maximum items on this page.
-    #[schema(required)]
-    pub limit: i64,
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum LibraryItemResponse {
+    #[schema(title = "MovieLibraryItem")]
+    Movie {
+        #[schema(required)]
+        item: ItemResponse,
+    },
+    #[schema(title = "MusicLibraryItem")]
+    Music {
+        #[schema(required)]
+        item: ItemResponse,
+    },
+    #[schema(title = "TvLibraryItem")]
+    Tv {
+        #[schema(required)]
+        show: ShowResponse,
+        #[schema(required)]
+        seasons: Vec<TvSeasonEntryResponse>,
+    },
 }
 
-impl PaginatedMixedItemsResponse {
-    /// Build a mixed paginated response from service-level results.
-    pub fn from_result(result: MixedItemsResult) -> Self {
-        let mut items: Vec<SearchResultItem> = result
-            .items
-            .items
-            .iter()
-            .map(|item| SearchResultItem::Item(Box::new(ItemResponse::from_enriched(item))))
-            .collect();
-        items.extend(result.shows.iter().map(|show| {
-            SearchResultItem::Show(Box::new(ShowResponse::from_show(
-                &show.show,
-                show.episode_count,
-            )))
-        }));
-        PaginatedMixedItemsResponse {
-            items,
-            total: result.items.total + result.shows_total,
-            offset: result.items.offset,
-            limit: result.items.limit,
+/// One season inside a TV library entry, with its episodes.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct TvSeasonEntryResponse {
+    #[schema(required)]
+    pub season: SeasonResponse,
+    #[schema(required)]
+    pub episodes: Vec<ItemResponse>,
+}
+
+impl TvSeasonEntryResponse {
+    /// Build from a service-level season entry.
+    pub fn from_entry(entry: &TvSeasonEntry) -> Self {
+        TvSeasonEntryResponse {
+            season: SeasonResponse::from_season(&entry.season),
+            episodes: entry
+                .episodes
+                .iter()
+                .map(ItemResponse::from_enriched)
+                .collect(),
         }
     }
 }
 
-/// One unified search result: a media item (movie/music) or a TV show
-/// (episodes collapse into their show).
-#[derive(Debug, Serialize, ToSchema)]
-#[serde(untagged)]
-pub enum SearchResultItem {
-    Item(Box<ItemResponse>),
-    Show(Box<ShowResponse>),
+impl LibraryItemResponse {
+    /// Build a typed library entry from a service-level entry.
+    pub fn from_entry(entry: &LibraryItem) -> Self {
+        match entry {
+            LibraryItem::Movie(item) => LibraryItemResponse::Movie {
+                item: ItemResponse::from_enriched(item),
+            },
+            LibraryItem::Music(item) => LibraryItemResponse::Music {
+                item: ItemResponse::from_enriched(item),
+            },
+            LibraryItem::Tv(TvShowEntry { show, seasons }) => LibraryItemResponse::Tv {
+                show: ShowResponse::from_show(show),
+                seasons: seasons
+                    .iter()
+                    .map(TvSeasonEntryResponse::from_entry)
+                    .collect(),
+            },
+        }
+    }
 }
 
-/// Search response: paginated items + shows plus a capped people list.
+/// Paginated structured library entries (movie | music | tv-with-seasons).
+#[derive(Debug, Serialize, ToSchema)]
+pub struct PaginatedLibraryItemsResponse {
+    /// The entries on this page — never a flat pile of mixed media items.
+    #[schema(required)]
+    pub items: Vec<LibraryItemResponse>,
+    /// Total number of matching entries (for pagination).
+    #[schema(required)]
+    pub total: i64,
+    /// Number of entries skipped.
+    #[schema(required)]
+    pub offset: i64,
+    /// Maximum entries on this page.
+    #[schema(required)]
+    pub limit: i64,
+}
+
+impl PaginatedLibraryItemsResponse {
+    /// Build a structured paginated response from service-level results.
+    pub fn from_result(result: PaginatedLibraryResult) -> Self {
+        PaginatedLibraryItemsResponse {
+            items: result
+                .items
+                .iter()
+                .map(LibraryItemResponse::from_entry)
+                .collect(),
+            total: result.total,
+            offset: result.offset,
+            limit: result.limit,
+        }
+    }
+}
+
+/// Search response: structured library entries plus a capped people list.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct SearchResponse {
-    /// Items and shows matching by title or cast/crew name — paginated.
+    /// Structured entries (movie | music | tv-with-seasons) matching by title
+    /// or cast/crew name — paginated.
     #[schema(required)]
-    pub items: Vec<SearchResultItem>,
+    pub items: Vec<LibraryItemResponse>,
     /// People whose name matches the query — capped, not paginated.
     #[schema(required)]
     pub people: Vec<PersonResponse>,
-    /// Total number of matching items + shows (for pagination).
+    /// Total number of matching entries (for pagination).
     pub total: i64,
     pub offset: i64,
     pub limit: i64,
@@ -690,18 +741,12 @@ pub struct SearchResponse {
 impl SearchResponse {
     /// Build a search response from service-level results.
     pub fn from_result(result: SearchResult) -> Self {
-        let mut items: Vec<SearchResultItem> = result
-            .items
+        let items: Vec<LibraryItemResponse> = result
+            .entries
             .items
             .iter()
-            .map(|item| SearchResultItem::Item(Box::new(ItemResponse::from_enriched(item))))
+            .map(LibraryItemResponse::from_entry)
             .collect();
-        items.extend(result.shows.iter().map(|show| {
-            SearchResultItem::Show(Box::new(ShowResponse::from_show(
-                &show.show,
-                show.episode_count,
-            )))
-        }));
         SearchResponse {
             items,
             people: result
@@ -709,9 +754,9 @@ impl SearchResponse {
                 .iter()
                 .map(|p| PersonResponse::from_person(&p.person, p.credit_count))
                 .collect(),
-            total: result.items.total + result.shows_total,
-            offset: result.items.offset,
-            limit: result.items.limit,
+            total: result.entries.total,
+            offset: result.entries.offset,
+            limit: result.entries.limit,
         }
     }
 }
@@ -765,7 +810,6 @@ pub struct ShowResponse {
     pub title: String,
     pub provider_id: Option<String>,
     pub provider: Option<String>,
-    pub episode_count: i64,
     pub poster_url: Option<String>,
     pub overview: Option<String>,
     pub year: Option<i64>,
@@ -811,15 +855,14 @@ pub struct SeasonDetailResponse {
 }
 
 impl ShowResponse {
-    /// Build a `ShowResponse` from a domain show and its episode count.
-    pub fn from_show(show: &TvShow, episode_count: i64) -> Self {
+    /// Build a `ShowResponse` from a domain show.
+    pub fn from_show(show: &TvShow) -> Self {
         ShowResponse {
             id: show.id.to_string(),
             library_id: show.library_id.to_string(),
             title: show.title.clone(),
             provider_id: show.provider_id.clone(),
             provider: show.provider.clone(),
-            episode_count,
             poster_url: show.poster_url.clone(),
             overview: show.overview.clone(),
             year: show.year,
@@ -849,20 +892,16 @@ impl SeasonResponse {
 
 impl ShowDetailResponse {
     /// Build a `ShowDetailResponse` from a domain show and its seasons.
-    pub fn from_show_and_seasons(show: &TvShow, episode_count: i64, seasons: &[TvSeason]) -> Self {
+    pub fn from_show_and_seasons(show: &TvShow, seasons: &[TvSeason]) -> Self {
         ShowDetailResponse {
-            show: ShowResponse::from_show(show, episode_count),
+            show: ShowResponse::from_show(show),
             seasons: seasons.iter().map(SeasonResponse::from_season).collect(),
         }
     }
 
     /// Build a `ShowDetailResponse` from a service-level show detail.
     pub fn from_detail(detail: &mariner_core::services::ShowDetail) -> Self {
-        ShowDetailResponse::from_show_and_seasons(
-            &detail.show,
-            detail.episode_count,
-            &detail.seasons,
-        )
+        ShowDetailResponse::from_show_and_seasons(&detail.show, &detail.seasons)
     }
 }
 

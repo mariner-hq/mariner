@@ -1,7 +1,7 @@
 /* eslint-disable react-refresh/only-export-components -- isActive is a plain
    function export consumed by the rail + bottom nav (shadcn-style precedent). */
 import { Link, useLocation } from "@tanstack/react-router";
-import { Activity, Download, Film, Heart, Home, Library } from "lucide-react";
+import { Download, Film, Heart, Home, Library, Tags, Users } from "lucide-react";
 import { strings } from "@/lib/strings";
 import { cn } from "@/lib/utils";
 
@@ -11,7 +11,8 @@ export const PRIMARY_NAV = [
   { to: "/library", label: strings.shell.nav.libraries, icon: Film },
   { to: "/favorites", label: strings.shell.nav.favorites, icon: Heart },
   { to: "/collections", label: strings.shell.nav.collections, icon: Library },
-  { to: "/activity", label: strings.shell.nav.activity, icon: Activity },
+  { to: "/genres", label: strings.shell.nav.genres, icon: Tags },
+  { to: "/people", label: strings.shell.nav.people, icon: Users },
   { to: "/downloads", label: strings.downloads.title, icon: Download },
 ] as const;
 

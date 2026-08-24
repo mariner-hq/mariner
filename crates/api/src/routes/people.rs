@@ -5,7 +5,7 @@
 
 use crate::error::ApiError;
 use crate::middleware::AuthUser;
-use crate::routes::dto::{PaginatedMixedItemsResponse, PersonResponse};
+use crate::routes::dto::{PaginatedLibraryItemsResponse, PersonResponse};
 use crate::routes::pagination::{clamp_pagination, PaginationParams};
 use axum::extract::{Path, Query, State};
 use axum::routing::get;
@@ -93,7 +93,7 @@ pub async fn get_person(
         ("limit" = Option<i64>, Query, description = "Maximum items to return (default: 20, max: 100)"),
     ),
     responses(
-        (status = 200, description = "Paginated items and shows", body = PaginatedMixedItemsResponse),
+        (status = 200, description = "Structured library entries", body = PaginatedLibraryItemsResponse),
         (status = 404, description = "Person not found", body = ErrorBody),
         (status = 422, description = "Invalid id", body = ErrorBody),
         (status = 500, description = "Internal server error", body = ErrorBody),
@@ -105,7 +105,7 @@ pub async fn get_person_credits(
     auth: AuthUser,
     Path(person_id): Path<String>,
     Query(params): Query<PaginationParams>,
-) -> Result<Json<PaginatedMixedItemsResponse>, ApiError> {
+) -> Result<Json<PaginatedLibraryItemsResponse>, ApiError> {
     let (offset, limit) = clamp_pagination(params);
     let restriction = ContentRestriction::for_session(
         auth.is_admin(),
@@ -129,7 +129,7 @@ pub async fn get_person_credits(
         )
         .await?;
 
-    Ok(Json(PaginatedMixedItemsResponse::from_result(result)))
+    Ok(Json(PaginatedLibraryItemsResponse::from_result(result)))
 }
 
 #[cfg(test)]
@@ -443,7 +443,7 @@ mod tests {
         assert_eq!(body["limit"], 20);
         let items = body["items"].as_array().unwrap();
         assert_eq!(items.len(), 1);
-        assert_eq!(items[0]["title"], "Example Title");
+        assert_eq!(items[0]["item"]["title"], "Example Title");
     }
 
     #[tokio::test]
@@ -528,9 +528,9 @@ mod tests {
         assert_eq!(body["total"], 1);
         let items = body["items"].as_array().unwrap();
         assert_eq!(items.len(), 1);
-        assert_eq!(items[0]["title"], "Example Title");
+        assert_eq!(items[0]["item"]["title"], "Example Title");
         // Crew should be populated.
-        let crew = items[0]["crew"].as_array().unwrap();
+        let crew = items[0]["item"]["crew"].as_array().unwrap();
         assert_eq!(crew.len(), 1);
         assert_eq!(crew[0]["job"], "Director");
         assert_eq!(crew[0]["name"], "Christopher Nolan");
@@ -591,12 +591,12 @@ mod tests {
         assert_eq!(body["total"], 1);
         let items = body["items"].as_array().unwrap();
         assert_eq!(items.len(), 1);
-        assert_eq!(items[0]["title"], "Example Title");
+        assert_eq!(items[0]["item"]["title"], "Example Title");
         // Both cast and crew should be populated on the item.
-        let cast = items[0]["cast"].as_array().unwrap();
+        let cast = items[0]["item"]["cast"].as_array().unwrap();
         assert_eq!(cast.len(), 1);
         assert_eq!(cast[0]["name"], "Keanu Reeves");
-        let crew = items[0]["crew"].as_array().unwrap();
+        let crew = items[0]["item"]["crew"].as_array().unwrap();
         assert_eq!(crew.len(), 1);
         assert_eq!(crew[0]["job"], "Producer");
     }
@@ -650,12 +650,15 @@ mod tests {
         assert_eq!(body["total"], 1, "the show counts once, not per episode");
         let items = body["items"].as_array().unwrap();
         assert_eq!(items.len(), 1);
-        assert_eq!(items[0]["title"], "Example Title");
-        assert_eq!(items[0]["episode_count"], 1);
-        assert!(
-            items[0].get("season_id").is_none(),
-            "episodes must never surface as items"
-        );
+        assert_eq!(items[0]["kind"], "tv");
+        assert_eq!(items[0]["show"]["title"], "Example Title");
+        // The episode rolls up into the show's season subtree — there is no
+        // flat episode item and no episode_count on the show.
+        let seasons = items[0]["seasons"].as_array().unwrap();
+        assert_eq!(seasons.len(), 1);
+        let episodes = seasons[0]["episodes"].as_array().unwrap();
+        assert_eq!(episodes.len(), 1);
+        assert_eq!(episodes[0]["title"], "Pilot");
     }
 
     #[tokio::test]
@@ -745,7 +748,7 @@ mod tests {
         assert_eq!(body["total"], 1);
         let items = body["items"].as_array().unwrap();
         assert_eq!(items.len(), 1);
-        assert_eq!(items[0]["title"], "R-rated Person Show");
+        assert_eq!(items[0]["show"]["title"], "R-rated Person Show");
     }
 
     #[tokio::test]
@@ -826,8 +829,8 @@ mod tests {
         assert_eq!(body["total"], 4, "union total counts items + shows");
         let items = body["items"].as_array().unwrap();
         assert_eq!(items.len(), 2);
-        assert_eq!(items[0]["title"], "Alpha Show");
-        assert_eq!(items[1]["title"], "Beta Show");
+        assert_eq!(items[0]["show"]["title"], "Alpha Show");
+        assert_eq!(items[1]["show"]["title"], "Beta Show");
 
         // Page 2: the movies, in the same combined title order.
         let res = app
@@ -848,7 +851,7 @@ mod tests {
         assert_eq!(body["total"], 4);
         let items = body["items"].as_array().unwrap();
         assert_eq!(items.len(), 2);
-        assert_eq!(items[0]["title"], "Delta Movie");
-        assert_eq!(items[1]["title"], "Gamma Movie");
+        assert_eq!(items[0]["item"]["title"], "Delta Movie");
+        assert_eq!(items[1]["item"]["title"], "Gamma Movie");
     }
 }

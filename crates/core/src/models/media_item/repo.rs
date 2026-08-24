@@ -1389,7 +1389,44 @@ pub async fn find_by_show_id(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Find episodes of a show that need enrichment: no metadata row, a bare
+/// Find every episode across all seasons of a set of shows.
+///
+/// Joins through `tv_seasons` to resolve show → seasons → episodes, ordered
+/// by season number then episode number. Only episodes linked to a season
+/// (`season_id` set) are returned. Used to hydrate the season → episode subtree
+/// of every show in a browse page in one round-trip; the caller groups the
+/// returned rows by `season_id`.
+///
+/// Returns an empty `Vec` when `show_ids` is empty — no query is executed.
+pub async fn find_episodes_by_season_ids(
+    pool: &SqlitePool,
+    show_ids: &[ShowId],
+) -> Result<Vec<MediaItem>, ModelError> {
+    if show_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let mut builder = QueryBuilder::<Sqlite>::new(
+        "SELECT mi.id, mi.library_id, mi.path, mi.size, mi.mtime, \
+                    mi.missing_since, mi.season_id, mi.episode_number, \
+                    mi.album_id, mi.track_number, \
+                    mi.created_at, mi.updated_at \
+             FROM media_items mi \
+             JOIN tv_seasons ts ON ts.id = mi.season_id \
+             WHERE ts.show_id IN (",
+    );
+    let mut separated = builder.separated(", ");
+    for id in show_ids {
+        separated.push_bind(id.clone());
+    }
+    separated.push_unseparated(") ORDER BY ts.season_number, mi.episode_number");
+
+    builder
+        .build_query_as::<MediaItem>()
+        .fetch_all(pool)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
 /// filename-title fallback (`provider = 'fallback'`), or a review flag. Used
 /// by the admin "enrich this show" flow, which enqueues every incomplete
 /// episode of a show through the enrichment pool. Scoped via `tv_seasons`, so

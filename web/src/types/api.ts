@@ -2506,6 +2506,25 @@ export interface components {
             /** Format: int64 */
             year?: number | null;
         };
+        /**
+         * @description A structured, type-tagged library entry — the only shape browse/listing
+         *     surfaces return. A TV entry carries its full show → seasons → episodes
+         *     subtree, so a show's episodes never spill into a flat item list.
+         */
+        LibraryItemResponse: {
+            item: components["schemas"]["ItemResponse"];
+            /** @enum {string} */
+            kind: "movie";
+        } | {
+            item: components["schemas"]["ItemResponse"];
+            /** @enum {string} */
+            kind: "music";
+        } | {
+            /** @enum {string} */
+            kind: "tv";
+            seasons: components["schemas"]["TvSeasonEntryResponse"][];
+            show: components["schemas"]["ShowResponse"];
+        };
         /** @description Per-library pipeline status for the health page. */
         LibraryPipelineStatusResponse: {
             /** Format: int64 */
@@ -2680,27 +2699,23 @@ export interface components {
             /** Format: int64 */
             total: number;
         };
-        /**
-         * @description Paginated wrapper for mixed item + show lists (genre items, person
-         *     credits) — episodes collapse into their show, so a page mixes movies/tracks
-         *     and shows in one title-ordered list.
-         */
-        PaginatedMixedItemsResponse: {
-            /** @description Items (movies/music) and shows on this page — episodes never appear. */
-            items: components["schemas"]["SearchResultItem"][];
+        /** @description Paginated structured library entries (movie | music | tv-with-seasons). */
+        PaginatedLibraryItemsResponse: {
+            /** @description The entries on this page — never a flat pile of mixed media items. */
+            items: components["schemas"]["LibraryItemResponse"][];
             /**
              * Format: int64
-             * @description Maximum items on this page.
+             * @description Maximum entries on this page.
              */
             limit: number;
             /**
              * Format: int64
-             * @description Number of items skipped.
+             * @description Number of entries skipped.
              */
             offset: number;
             /**
              * Format: int64
-             * @description Total number of matching items + shows (for pagination).
+             * @description Total number of matching entries (for pagination).
              */
             total: number;
         };
@@ -2856,10 +2871,13 @@ export interface components {
              */
             interval_minutes: number;
         };
-        /** @description Search response: paginated items + shows plus a capped people list. */
+        /** @description Search response: structured library entries plus a capped people list. */
         SearchResponse: {
-            /** @description Items and shows matching by title or cast/crew name — paginated. */
-            items: components["schemas"]["SearchResultItem"][];
+            /**
+             * @description Structured entries (movie | music | tv-with-seasons) matching by title
+             *     or cast/crew name — paginated.
+             */
+            items: components["schemas"]["LibraryItemResponse"][];
             /** Format: int64 */
             limit: number;
             /** Format: int64 */
@@ -2868,15 +2886,10 @@ export interface components {
             people: components["schemas"]["PersonResponse"][];
             /**
              * Format: int64
-             * @description Total number of matching items + shows (for pagination).
+             * @description Total number of matching entries (for pagination).
              */
             total: number;
         };
-        /**
-         * @description One unified search result: a media item (movie/music) or a TV show
-         *     (episodes collapse into their show).
-         */
-        SearchResultItem: components["schemas"]["ItemResponse"] | components["schemas"]["ShowResponse"];
         /** @description A season with its parent show attached — the season-detail response. */
         SeasonDetailResponse: {
             season: components["schemas"]["SeasonResponse"];
@@ -2987,8 +3000,6 @@ export interface components {
             content_rating?: string | null;
             /** Format: int64 */
             created_at: number;
-            /** Format: int64 */
-            episode_count: number;
             id: string;
             library_id: string;
             overview?: string | null;
@@ -3237,6 +3248,11 @@ export interface components {
              * @description Tasks completed since the pool started.
              */
             total_processed: number;
+        };
+        /** @description One season inside a TV library entry, with its episodes. */
+        TvSeasonEntryResponse: {
+            episodes: components["schemas"]["ItemResponse"][];
+            season: components["schemas"]["SeasonResponse"];
         };
         /** @description Update a library (admin only). Omitted fields keep their values. */
         UpdateLibraryRequest: {
@@ -4733,13 +4749,13 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Paginated items and shows in the collection */
+            /** @description Structured library entries in the collection */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["PaginatedMixedItemsResponse"];
+                    "application/json": components["schemas"]["PaginatedLibraryItemsResponse"];
                 };
             };
             /** @description Collection not found */
@@ -5296,13 +5312,13 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Paginated items and shows */
+            /** @description Structured library entries */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["PaginatedMixedItemsResponse"];
+                    "application/json": components["schemas"]["PaginatedLibraryItemsResponse"];
                 };
             };
             /** @description Genre not found */
@@ -6713,13 +6729,13 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Paginated items with effective metadata */
+            /** @description Structured library entries with effective metadata */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["PaginatedItemsResponse"];
+                    "application/json": components["schemas"]["PaginatedLibraryItemsResponse"];
                 };
             };
             /** @description Library not found */
@@ -6770,13 +6786,13 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Paginated items */
+            /** @description Structured movie entries */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["PaginatedItemsResponse"];
+                    "application/json": components["schemas"]["PaginatedLibraryItemsResponse"];
                 };
             };
             /** @description Library not found */
@@ -7312,13 +7328,13 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Paginated items and shows */
+            /** @description Structured library entries */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["PaginatedMixedItemsResponse"];
+                    "application/json": components["schemas"]["PaginatedLibraryItemsResponse"];
                 };
             };
             /** @description Person not found */
@@ -8016,13 +8032,13 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Paginated items of the shared library */
+            /** @description Structured entries of the shared library */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["PaginatedItemsResponse"];
+                    "application/json": components["schemas"]["PaginatedLibraryItemsResponse"];
                 };
             };
             /** @description Unknown, expired, or revoked token */
@@ -8652,13 +8668,13 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Paginated items and shows matching the playlist's rules — episodes collapse into their show */
+            /** @description Structured library entries matching the playlist's rules — a TV hit carries its full seasons */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["PaginatedMixedItemsResponse"];
+                    "application/json": components["schemas"]["PaginatedLibraryItemsResponse"];
                 };
             };
             /** @description Playlist not found */

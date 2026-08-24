@@ -22,7 +22,7 @@ import {
 import { PersonPage } from "../PersonPage";
 import { renderWithProvider } from "@/test/render-page";
 import { apiOk } from "@/test/api";
-import { makeItem } from "@/test/factories";
+import { makeMovieEntry } from "@/test/factories";
 import { strings } from "@/lib/strings";
 
 const mocks = createClientMocks(clientRef.current!);
@@ -61,7 +61,7 @@ describe("PersonPage", () => {
     creditsGetMock.mockResolvedValue(
       apiOk({
         items: [
-          makeItem({
+          makeMovieEntry({
             id: "item-1",
             title: "Example Title",
             cast: [{ id: "c-1", person_id: "person-1", name: "Actor One", character_name: "Hero", billing_order: 1, headshot_url: null }],

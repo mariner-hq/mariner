@@ -53,7 +53,8 @@ pub use activity_feed::{ActivityFeedError, ActivityFeedService};
 pub use auth::AuthService;
 pub use backup::{apply_pending_restore, BackupError, BackupService, RestoreAccepted};
 pub use browse::{
-    BrowseService, EnrichedItem, MixedItemsResult, PaginatedItemsResult, TechnicalInfoDetail,
+    BrowseService, EnrichedItem, LibraryItem, PaginatedItemsResult, PaginatedLibraryResult,
+    TechnicalInfoDetail, TvSeasonEntry, TvShowEntry,
 };
 pub use cache_cleaner::CacheCleaner;
 pub use collection::{CollectionService, CollectionWithCount};

@@ -9,7 +9,7 @@
 
 use crate::error::ApiError;
 use crate::middleware::AuthUser;
-use crate::routes::dto::{PaginatedMixedItemsResponse, SmartPlaylistResponse};
+use crate::routes::dto::{PaginatedLibraryItemsResponse, SmartPlaylistResponse};
 use crate::routes::pagination::{clamp_pagination, PaginationParams};
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
@@ -207,7 +207,7 @@ pub async fn delete_playlist(
         ("limit" = Option<i64>, Query, description = "Maximum items to return (default: 20, max: 100)"),
     ),
     responses(
-        (status = 200, description = "Paginated items and shows matching the playlist's rules — episodes collapse into their show", body = PaginatedMixedItemsResponse),
+        (status = 200, description = "Structured library entries matching the playlist's rules — a TV hit carries its full seasons", body = PaginatedLibraryItemsResponse),
         (status = 404, description = "Playlist not found", body = ErrorBody),
         (status = 422, description = "Stored rules are corrupt", body = ErrorBody),
         (status = 500, description = "Internal server error", body = ErrorBody),
@@ -219,7 +219,7 @@ pub async fn get_playlist_items(
     auth: AuthUser,
     Path(id): Path<String>,
     Query(params): Query<PaginationParams>,
-) -> Result<Json<PaginatedMixedItemsResponse>, ApiError> {
+) -> Result<Json<PaginatedLibraryItemsResponse>, ApiError> {
     let (offset, limit) = clamp_pagination(params);
     let restriction = ContentRestriction::for_session(
         auth.is_admin(),
@@ -235,7 +235,7 @@ pub async fn get_playlist_items(
             Some(auth.id()),
         )
         .await?;
-    Ok(Json(PaginatedMixedItemsResponse::from_result(result)))
+    Ok(Json(PaginatedLibraryItemsResponse::from_result(result)))
 }
 
 #[cfg(test)]
@@ -598,8 +598,8 @@ mod tests {
 
         let json = body_json(res).await;
         assert_eq!(json["total"], 1);
-        assert_eq!(json["items"][0]["title"], "Gladiator");
-        assert_eq!(json["items"][0]["year"], 2000);
+        assert_eq!(json["items"][0]["item"]["title"], "Gladiator");
+        assert_eq!(json["items"][0]["item"]["year"], 2000);
     }
 
     #[tokio::test]

@@ -10,6 +10,7 @@ import { EmptyState } from "@/components/ui/EmptyState";
 import { Tabs, type TabItem } from "@/components/ui/Tabs";
 import { type MediaFilter } from "@/lib/constants";
 import { useSearchResults } from "@/hooks/use-items";
+import { entryId, entryPosterCard } from "@/lib/library-item";
 import { strings } from "@/lib/strings";
 
 type Filter = MediaFilter;
@@ -56,14 +57,14 @@ export function SearchPage() {
 
   // Tabs filter the single response client-side — switching never refetches.
   const visibleItems = items.filter((item) => {
-    if (filter === "tv") return "episode_count" in item;
-    if (filter === "movie") return !("episode_count" in item) && !item.album_id;
-    if (filter === "music") return !("episode_count" in item) && Boolean(item.album_id);
+    if (filter === "tv") return item.kind === "tv";
+    if (filter === "movie") return item.kind === "movie";
+    if (filter === "music") return item.kind === "music";
     return true;
   });
 
   // The ambient backdrop echoes the first result with art.
-  usePosterDefault(items.find((item) => item.poster_url)?.poster_url ?? null);
+  usePosterDefault(items.map(entryPosterCard).find((item) => item.poster_url)?.poster_url ?? null);
 
   function onQueryChange(value: string) {
     // replace, not push: as-you-type URL sync must not pile up history entries.
@@ -179,15 +180,15 @@ export function SearchPage() {
             {strings.search.results(debouncedQuery)}
           </h2>
           <div className="grid grid-cols-2 gap-x-4 gap-y-8 sm:grid-cols-3 sm:gap-x-6 sm:gap-y-10 md:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6">
-            {visibleItems.map((item) => (
+            {visibleItems.map((entry) => (
               <PosterCard
-                key={item.id}
-                item={item}
+                key={entryId(entry)}
+                item={entryPosterCard(entry)}
                 onClick={() => {
-                  if ("episode_count" in item) {
-                    void navigate({ to: "/show/$id", params: { id: item.id } });
+                  if (entry.kind === "tv") {
+                    void navigate({ to: "/show/$id", params: { id: entry.show.id } });
                   } else {
-                    void navigate({ to: "/item/$id", params: { id: item.id } });
+                    void navigate({ to: "/item/$id", params: { id: entry.item.id } });
                   }
                 }}
               />

@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 import { authSession, noSession } from "@/test/mocks/auth";
 import { createClientMockShape, createClientMocks } from "@/test/mocks/client";
-import { makeItem, makeLibrary } from "@/test/factories";
+import { makeLibrary, makeMovieEntry } from "@/test/factories";
 
 const { clientRef } = vi.hoisted(() => ({
   clientRef: { current: null as ReturnType<typeof createClientMockShape> | null },
@@ -96,7 +96,7 @@ describe("AuthGuard", () => {
     itemsGetMock.mockResolvedValue(
       apiOk({
         items: [
-          makeItem({ id: "i1", title: "Example Title", updated_at: 10 }),
+          makeMovieEntry({ id: "i1", title: "Example Title", updated_at: 10 }),
         ],
         total: 1,
         offset: 0,

@@ -57,16 +57,20 @@ export function useDeleteShareToken() {
 
 /** Title-sorted items of one library for the create-share item picker —
  *  `GET /api/v1/libraries/{id}/items?sort=title&limit=100` (limit 100 is the
- *  v1 cap for the picker; the grid paginates with its own limits). Lives on
- *  its own `shareTokenKeys.items` root — the picker stores a bare
- *  `ItemSummary[]` while the grid's `libraryKeys.items` entries hold a
- *  paginated page, so sharing a key prefix would corrupt both caches. */
+ *  v1 cap for the picker; the grid paginates with its own limits). The picker
+ *  only shares playable media items — never a whole show — so the tagged
+ *  entries are unwrapped to their playable `ItemResponse`. Lives on its own
+ *  `shareTokenKeys.items` root — the picker stores a bare `ItemResponse[]`
+ *  while the grid's `libraryKeys.items` entries hold a paginated page, so
+ *  sharing a key prefix would corrupt both caches. */
 export function useLibraryShareItems(libraryId: string) {
-  return useQuery({
+  return useQuery<components["schemas"]["ItemResponse"][]>({
     queryKey: shareTokenKeys.items(libraryId),
     queryFn: async () => {
       const page = assertOk(await client.libraries.items.get(libraryId, { sort: "title", limit: 100 }));
-      return page.items;
+      return page.items
+        .filter((entry) => entry.kind === "movie" || entry.kind === "music")
+        .map((entry) => entry.item);
     },
     enabled: libraryId.length > 0,
   });

@@ -1,10 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { act } from "@testing-library/react";
 import { createClientMockShape, createClientMocks } from "@/test/mocks/client";
-import { makeItem } from "@/test/factories";
+import { makeMovieEntry } from "@/test/factories";
 import { renderHookWithProvider } from "@/test/render-page";
 import { useGenre, useGenreItems } from "@/hooks/use-genres";
 import { apiOk } from "@/test/api";
+import { entryId } from "@/lib/library-item";
 
 const { clientRef } = vi.hoisted(() => ({
   clientRef: { current: null as ReturnType<typeof createClientMockShape> | null },
@@ -41,7 +42,7 @@ describe("useGenre", () => {
 
 describe("useGenreItems", () => {
   it("fetches the first page of genre items", async () => {
-    const items = [makeItem({ id: "item-1" }), makeItem({ id: "item-2" })];
+    const items = [makeMovieEntry({ id: "item-1" }), makeMovieEntry({ id: "item-2" })];
     genreItemsMock.mockResolvedValue(apiOk({ items, total: 2, offset: 0, limit: PAGE_SIZE }));
 
     const { result } = renderHookWithProvider(() => useGenreItems("g-1"));
@@ -53,8 +54,8 @@ describe("useGenreItems", () => {
   });
 
   it("loadMore appends the next page", async () => {
-    const page1 = Array.from({ length: PAGE_SIZE }, (_, i) => makeItem({ id: `p1-${i}` }));
-    const page2 = [makeItem({ id: "p2-0" }), makeItem({ id: "p2-1" })];
+    const page1 = Array.from({ length: PAGE_SIZE }, (_, i) => makeMovieEntry({ id: `p1-${i}` }));
+    const page2 = [makeMovieEntry({ id: "p2-0" }), makeMovieEntry({ id: "p2-1" })];
 
     genreItemsMock
       .mockResolvedValueOnce(apiOk({ items: page1, total: PAGE_SIZE + 2, offset: 0, limit: PAGE_SIZE }))
@@ -68,21 +69,21 @@ describe("useGenreItems", () => {
     act(() => result.current.loadMore());
 
     await vi.waitFor(() => expect(result.current.items).toHaveLength(PAGE_SIZE + 2));
-    expect(result.current.items[PAGE_SIZE].id).toBe("p2-0");
+    expect(entryId(result.current.items[PAGE_SIZE])).toBe("p2-0");
     expect(result.current.hasMore).toBe(false);
   });
 
   it("resets items when the genre id changes", async () => {
     genreItemsMock
-      .mockResolvedValueOnce(apiOk({ items: [makeItem({ id: "g1-item" })], total: 1, offset: 0, limit: PAGE_SIZE }))
-      .mockResolvedValueOnce(apiOk({ items: [makeItem({ id: "g2-item" })], total: 1, offset: 0, limit: PAGE_SIZE }));
+      .mockResolvedValueOnce(apiOk({ items: [makeMovieEntry({ id: "g1-item" })], total: 1, offset: 0, limit: PAGE_SIZE }))
+      .mockResolvedValueOnce(apiOk({ items: [makeMovieEntry({ id: "g2-item" })], total: 1, offset: 0, limit: PAGE_SIZE }));
 
     const { result, rerender } = renderHookWithProvider(({ id }: { id: string }) => useGenreItems(id), { id: "g-1" });
-    await vi.waitFor(() => expect(result.current.items[0].id).toBe("g1-item"));
+    await vi.waitFor(() => expect(entryId(result.current.items[0])).toBe("g1-item"));
 
     rerender({ id: "g-2" });
 
-    await vi.waitFor(() => expect(result.current.items[0].id).toBe("g2-item"));
+    await vi.waitFor(() => expect(entryId(result.current.items[0])).toBe("g2-item"));
     expect(result.current.items).toHaveLength(1);
   });
 });

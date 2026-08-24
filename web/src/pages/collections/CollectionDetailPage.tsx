@@ -13,6 +13,7 @@ import {
   useDeleteCollection,
   useRemoveFromCollection,
 } from "@/hooks/use-collections";
+import { entryId, entryPosterCard, isTvEntry } from "@/lib/library-item";
 import { strings } from "@/lib/strings";
 
 /** Collection detail — item/show grid with per-card remove and a delete
@@ -93,16 +94,17 @@ export function CollectionDetailPage() {
       {!itemsError && items.length > 0 && (
         <div className="grid grid-cols-2 gap-x-4 gap-y-8 sm:grid-cols-3 sm:gap-x-6 sm:gap-y-10 md:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6">
           {items.map((entry) => {
-            const isShow = "episode_count" in entry;
+            const isShow = isTvEntry(entry);
+            const title = entryPosterCard(entry).title;
             return (
-              <div key={entry.id} className="relative">
+              <div key={entryId(entry)} className="relative">
                 <button
                   type="button"
-                  aria-label={strings.collections.removeItem(entry.title ?? entry.id)}
+                  aria-label={strings.collections.removeItem(title ?? entryId(entry))}
                   onClick={() =>
                     removeFromCollection.mutate({
                       collectionId: id,
-                      ...(isShow ? { show_id: entry.id } : { media_item_id: entry.id }),
+                      ...(isShow ? { show_id: entry.show.id } : { media_item_id: entry.item.id }),
                     })
                   }
                   disabled={removeFromCollection.isPending}
@@ -111,11 +113,11 @@ export function CollectionDetailPage() {
                   <X className="h-4 w-4" />
                 </button>
                 <PosterCard
-                  item={entry}
+                  item={entryPosterCard(entry)}
                   onClick={() =>
                     void navigate({
                       to: isShow ? "/show/$id" : "/item/$id",
-                      params: { id: entry.id },
+                      params: { id: entryId(entry) },
                     })
                   }
                 />

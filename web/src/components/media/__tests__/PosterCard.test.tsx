@@ -55,4 +55,16 @@ describe("PosterCard", () => {
     screen.getByRole("button", { name: "Open Example Title details" }).click();
     expect(onSelect).toHaveBeenCalledTimes(1);
   });
+
+  it("forces a uniform aspect via the aspect prop, overriding the media-derived one", () => {
+    // A TV episode (season_id set) defaults to the wide video aspect; an
+    // explicit aspect prop overrides it so a mixed grid (favorites) can render
+    // every card at the same movie-poster shape.
+    const episode = { ...mockItems[0], season_id: "s-1" };
+    const { container } = render(<PosterCard item={episode} aspect="aspect-2/3" />);
+
+    const artFrame = container.querySelector(".relative.mb-2");
+    expect(artFrame?.className).toContain("aspect-2/3");
+    expect(artFrame?.className).not.toContain("aspect-video");
+  });
 });

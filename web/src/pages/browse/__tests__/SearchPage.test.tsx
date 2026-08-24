@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { createClientMockShape, createClientMocks } from "@/test/mocks/client";
-import { makeItem, makePerson, makeShow } from "@/test/factories";
+import { makeMovieEntry, makeMusicEntry, makePerson, makeShow, makeTvEntry } from "@/test/factories";
 
 const { clientRef } = vi.hoisted(() => ({
   clientRef: { current: null as ReturnType<typeof createClientMockShape> | null },
@@ -76,7 +76,7 @@ describe("SearchPage", () => {
 
   it("debounces typed input, then shows the API results", async () => {
     searchMock.mockResolvedValue(
-      apiOk({ items: [makeItem({ id: "item-1", title: "Example Title" })], total: 1, offset: 0, limit: 20, people: [] }),
+      apiOk({ items: [makeMovieEntry({ id: "item-1", title: "Example Title" })], total: 1, offset: 0, limit: 20, people: [] }),
     );
 
     renderSearchPage("/search");
@@ -91,7 +91,7 @@ describe("SearchPage", () => {
 
   it("fires immediately on direct navigation with a query", async () => {
     searchMock.mockResolvedValue(
-      apiOk({ items: [makeItem({ id: "item-1", title: "Example Title" })], total: 1, offset: 0, limit: 20, people: [] }),
+      apiOk({ items: [makeMovieEntry({ id: "item-1", title: "Example Title" })], total: 1, offset: 0, limit: 20, people: [] }),
     );
 
     renderSearchPage("/search?q=matrix");
@@ -133,9 +133,9 @@ describe("SearchPage", () => {
     searchMock.mockResolvedValue(
       apiOk({
         items: [
-          makeShow({ id: "show-1", title: "Dab Show", episode_count: 8 }),
-          makeItem({ id: "movie-1", title: "Example Title" }),
-          makeItem({ id: "track-1", title: "Dab Track", album_id: "album-1" }),
+          makeTvEntry({ show: makeShow({ id: "show-1", title: "Dab Show" }) }),
+          makeMovieEntry({ id: "movie-1", title: "Example Title" }),
+          makeMusicEntry({ id: "track-1", title: "Dab Track" }),
         ],
         total: 3,
         offset: 0,
@@ -171,7 +171,7 @@ describe("SearchPage", () => {
   it("people tab shows person cards from the same request — no refetch", async () => {
     searchMock.mockResolvedValue(
       apiOk({
-        items: [makeItem({ id: "item-1", title: "Example Title" })],
+        items: [makeMovieEntry({ id: "item-1", title: "Example Title" })],
         people: [makePerson({ id: "p1", name: "Ahmed Hassan", credit_count: 4 })],
         total: 1,
         offset: 0,
@@ -203,7 +203,7 @@ describe("SearchPage", () => {
     // true — but the TV tab has zero shows. While pages remain the page must
     // not claim a definitive "no results": it offers load-more, and only
     // after the list is exhausted does it say "No TV Shows found".
-    const movie = (i: number) => makeItem({ id: `movie-${i}`, title: `Movie ${i}` });
+    const movie = (i: number) => makeMovieEntry({ id: `movie-${i}`, title: `Movie ${i}` });
     const all = Array.from({ length: 25 }, (_, i) => movie(i));
     searchMock.mockImplementation(async (params: { offset: number }) => {
       return apiOk({
@@ -266,7 +266,7 @@ describe("SearchPage", () => {
   it("people tab shows the tab-specific empty state when only items match", async () => {
     searchMock.mockResolvedValue(
       apiOk({
-        items: [makeItem({ id: "item-1", title: "Example Title" })],
+        items: [makeMovieEntry({ id: "item-1", title: "Example Title" })],
         total: 1,
         offset: 0,
         limit: 20,
@@ -288,7 +288,7 @@ describe("SearchPage", () => {
   it("renders a show result as a unified card that opens the show page", async () => {
     searchMock.mockResolvedValue(
       apiOk({
-        items: [makeShow({ id: "show-1", title: "Example Title", year: 2021, episode_count: 8 })],
+        items: [makeTvEntry({ show: makeShow({ id: "show-1", title: "Example Title", year: 2021 }) })],
         total: 1,
         offset: 0,
         limit: 20,

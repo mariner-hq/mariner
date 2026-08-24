@@ -3,22 +3,19 @@
 use crate::domain::{LibraryId, UserId};
 use crate::models::{media_item, person, tv_show, ModelError};
 use crate::parental::ContentRestriction;
-use crate::services::browse::{hydrate_matches, PaginatedItemsResult};
+use crate::services::browse::{hydrate_union_entries, PaginatedLibraryResult};
 use crate::services::person::PersonWithCount;
-use crate::services::show::ShowWithCount;
 use crate::services::ServiceError;
 use sqlx::SqlitePool;
 
 /// People-search cap — the search page shows a fixed-size people section.
 const PEOPLE_SEARCH_CAP: i64 = 20;
 
-/// Search results: paginated items + shows (episodes collapse into their show)
+/// Search results: structured library entries (movies/music/tv-with-seasons)
 /// plus a capped list of people whose names matched the query.
+#[derive(Debug, Clone)]
 pub struct SearchResult {
-    pub items: PaginatedItemsResult,
-    pub shows: Vec<ShowWithCount>,
-    /// Total number of matching shows (combined pagination metadata).
-    pub shows_total: i64,
+    pub entries: PaginatedLibraryResult,
     pub people: Vec<PersonWithCount>,
 }
 
@@ -61,14 +58,12 @@ impl SearchService {
     ) -> Result<SearchResult, ServiceError> {
         if query.trim().is_empty() {
             return Ok(SearchResult {
-                items: PaginatedItemsResult {
+                entries: PaginatedLibraryResult {
                     items: Vec::new(),
                     total: 0,
                     offset,
                     limit,
                 },
-                shows: Vec::new(),
-                shows_total: 0,
                 people: Vec::new(),
             });
         }
@@ -120,17 +115,15 @@ impl SearchService {
             limit,
         )
         .await?;
-        let (items, shows) = hydrate_matches(&self.pool, matches, viewer).await?;
+        let entries = hydrate_union_entries(&self.pool, matches, viewer).await?;
 
         Ok(SearchResult {
-            items: PaginatedItemsResult {
-                items,
-                total: item_total,
+            entries: PaginatedLibraryResult {
+                items: entries,
+                total: item_total + show_total,
                 offset,
                 limit,
             },
-            shows,
-            shows_total: show_total,
             people,
         })
     }

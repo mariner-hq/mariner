@@ -3,8 +3,9 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createElement, type ReactNode } from "react";
 import { createClientMockShape, createClientMocks } from "@/test/mocks/client";
-import { makeLibrary, makeItem, makePerson, makeShow } from "@/test/factories";
+import { makeLibrary, makeItem, makeMovieEntry, makePerson, makeShow, makeTvEntry } from "@/test/factories";
 import { renderHookWithProvider } from "@/test/render-page";
+import { entryId, entryTitle } from "@/lib/library-item";
 import {
   useContinueWatching,
   useFavorites,
@@ -130,7 +131,6 @@ describe("useShow / useSeasonItems / useTechnicalInfo / useRelatedItems (TV + pr
     id: "show-1",
     library_id: "lib-tv",
     title: "Example Title",
-    episode_count: 6,
     year: 2015,
     created_at: 1,
     updated_at: 1,
@@ -201,13 +201,16 @@ describe("useShow / useSeasonItems / useTechnicalInfo / useRelatedItems (TV + pr
 
   it("useRelatedItems returns same-genre items excluding the item itself", async () => {
     const item = makeItem({ id: "item-1", genres: [{ id: "g-1", name: "action" }] });
-    const others = [makeItem({ id: "item-2", title: "Related" }), makeItem({ id: "item-1", title: "Self" })];
+    const others = [
+      makeMovieEntry({ id: "item-2", title: "Related" }),
+      makeMovieEntry({ id: "item-1", title: "Self" }),
+    ];
     genreItemsMock.mockResolvedValue(apiOk({ items: others, total: 2, offset: 0, limit: 24 }));
 
     const { result } = renderHookWithProvider(() => useRelatedItems(item));
 
     await vi.waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(result.current.related.map((entry) => entry.id)).toEqual(["item-2"]);
+    expect(result.current.related.map((entry) => entry.item.id)).toEqual(["item-2"]);
     expect(genreItemsMock).toHaveBeenCalledWith("g-1", { limit: 24 });
   });
 
@@ -232,8 +235,8 @@ describe("useShow / useSeasonItems / useTechnicalInfo / useRelatedItems (TV + pr
   it("useRelatedShows returns other shows in the library, excluding the current one", async () => {
     showsListMock.mockResolvedValue(
       apiOk([
-        { id: "show-2", library_id: "lib-tv", title: "Other", episode_count: 6, created_at: 1, updated_at: 1 },
-        { id: "show-1", library_id: "lib-tv", title: "Self", episode_count: 4, created_at: 1, updated_at: 1 },
+        { id: "show-2", library_id: "lib-tv", title: "Other", created_at: 1, updated_at: 1 },
+        { id: "show-1", library_id: "lib-tv", title: "Self", created_at: 1, updated_at: 1 },
       ]),
     );
 
@@ -318,7 +321,7 @@ describe("useToggleFavorite", () => {
 describe("useShowsForLibrary", () => {
   it("refetches when library keys are invalidated (scan-completion contract)", async () => {
     const shows = [
-      { id: "show-1", library_id: "lib-tv", title: "Example Title", episode_count: 4, created_at: 1, updated_at: 1 },
+      { id: "show-1", library_id: "lib-tv", title: "Example Title", created_at: 1, updated_at: 1 },
     ];
     showsForLibraryMock.mockResolvedValue(apiOk({ shows, total: 1, offset: 0, limit: ITEMS_PER_PAGE }));
 
@@ -344,8 +347,8 @@ describe("useShowsForLibrary", () => {
 describe("useSearchResults (API-backed, M3+M4)", () => {
   it("fetches search results from the API without a type filter", async () => {
     const items = [
-      makeItem({ id: "item-1", title: "Example Title" }),
-      makeItem({ id: "item-2", title: "Matrix Reloaded" }),
+      makeMovieEntry({ id: "item-1", title: "Example Title" }),
+      makeMovieEntry({ id: "item-2", title: "Matrix Reloaded" }),
     ];
     searchGetMock.mockResolvedValue(apiOk({ items, total: 2, offset: 0, limit: 20, people: [] }));
 
@@ -370,8 +373,8 @@ describe("useSearchResults (API-backed, M3+M4)", () => {
 
   it("refetches when the query changes", async () => {
     searchGetMock
-      .mockResolvedValueOnce(apiOk({ items: [makeItem({ id: "a" })], total: 1, offset: 0, limit: 20, people: [] }))
-      .mockResolvedValueOnce(apiOk({ items: [makeItem({ id: "b" })], total: 1, offset: 0, limit: 20, people: [] }));
+      .mockResolvedValueOnce(apiOk({ items: [makeMovieEntry({ id: "a" })], total: 1, offset: 0, limit: 20, people: [] }))
+      .mockResolvedValueOnce(apiOk({ items: [makeMovieEntry({ id: "b" })], total: 1, offset: 0, limit: 20, people: [] }));
 
     const { wrapper } = sharedClient();
     const { result, rerender } = renderHook(
@@ -379,10 +382,10 @@ describe("useSearchResults (API-backed, M3+M4)", () => {
       { wrapper, initialProps: { query: "first" } },
     );
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(result.current.items[0]?.id).toBe("a");
+    expect(entryId(result.current.items[0])).toBe("a");
 
     rerender({ query: "second" });
-    await waitFor(() => expect(result.current.items[0]?.id).toBe("b"));
+    await waitFor(() => expect(entryId(result.current.items[0])).toBe("b"));
   });
 
   it("exposes the capped people list from the response", async () => {
@@ -397,8 +400,8 @@ describe("useSearchResults (API-backed, M3+M4)", () => {
   });
 
   it("surfaces shows in the items list alongside items", async () => {
-    const show = makeShow({ id: "show-1", title: "Example Title", episode_count: 8 });
-    const movie = makeItem({ id: "item-1", title: "Example Title" });
+    const show = makeTvEntry({ show: makeShow({ id: "show-1", title: "Example Title" }) });
+    const movie = makeMovieEntry({ id: "item-1", title: "Example Title" });
     searchGetMock.mockResolvedValue(apiOk({ items: [show, movie], total: 2, offset: 0, limit: 20, people: [] }));
 
     const { wrapper } = sharedClient();
@@ -409,8 +412,8 @@ describe("useSearchResults (API-backed, M3+M4)", () => {
   });
 
   it("loadMore appends the next page and keeps the people list", async () => {
-    const page1 = Array.from({ length: ITEMS_PER_PAGE }, (_, i) => makeItem({ id: `p1-${i}` }));
-    const page2 = [makeItem({ id: "p2-0" })];
+    const page1 = Array.from({ length: ITEMS_PER_PAGE }, (_, i) => makeMovieEntry({ id: `p1-${i}` }));
+    const page2 = [makeMovieEntry({ id: "p2-0" })];
     const people = [makePerson({ id: "p1", name: "Ahmed Hassan" })];
 
     searchGetMock
@@ -529,14 +532,14 @@ describe("useItemsForLibrary (API-backed, M1)", () => {
   const LIB_ID = "lib-1";
 
   it("fetches items for a real library id", async () => {
-    const items = [makeItem({ id: "a" }), makeItem({ id: "b" })];
+    const items = [makeMovieEntry({ id: "a" }), makeMovieEntry({ id: "b" })];
     itemsGetMock.mockResolvedValue(apiOk({ items, limit: ITEMS_PER_PAGE, offset: 0, total: 2 }));
 
     const { result } = renderHookWithProvider(() => useItemsForLibrary(LIB_ID, "recent"));
     await vi.waitFor(() => expect(result.current.isSuccess).toBe(true));
 
     expect(result.current.items).toHaveLength(2);
-    expect(result.current.items[0].id).toBe("a");
+    expect(entryId(result.current.items[0])).toBe("a");
     expect(result.current.total).toBe(2);
     expect(result.current.hasMore).toBe(false);
   });
@@ -574,7 +577,7 @@ describe("useItemsForLibrary (API-backed, M1)", () => {
   });
 
   it("hasMore is true when more pages available", async () => {
-    const items = Array.from({ length: ITEMS_PER_PAGE }, (_, i) => makeItem({ id: `item-${i}` }));
+    const items = Array.from({ length: ITEMS_PER_PAGE }, (_, i) => makeMovieEntry({ id: `item-${i}` }));
     itemsGetMock.mockResolvedValue(apiOk({ items, limit: ITEMS_PER_PAGE, offset: 0, total: 45 }));
 
     const { result } = renderHookWithProvider(() => useItemsForLibrary(LIB_ID, "recent"));
@@ -584,8 +587,8 @@ describe("useItemsForLibrary (API-backed, M1)", () => {
   });
 
   it("loadMore appends next page items", async () => {
-    const page1 = Array.from({ length: ITEMS_PER_PAGE }, (_, i) => makeItem({ id: `p1-${i}` }));
-    const page2 = [makeItem({ id: "p2-0" }), makeItem({ id: "p2-1" })];
+    const page1 = Array.from({ length: ITEMS_PER_PAGE }, (_, i) => makeMovieEntry({ id: `p1-${i}` }));
+    const page2 = [makeMovieEntry({ id: "p2-0" }), makeMovieEntry({ id: "p2-1" })];
 
     itemsGetMock
       .mockResolvedValueOnce(apiOk({ items: page1, limit: ITEMS_PER_PAGE, offset: 0, total: ITEMS_PER_PAGE + 2 }))
@@ -599,13 +602,13 @@ describe("useItemsForLibrary (API-backed, M1)", () => {
     act(() => result.current.loadMore());
 
     await vi.waitFor(() => expect(result.current.items).toHaveLength(ITEMS_PER_PAGE + 2));
-    expect(result.current.items[ITEMS_PER_PAGE].id).toBe("p2-0");
+    expect(entryId(result.current.items[ITEMS_PER_PAGE])).toBe("p2-0");
     expect(result.current.hasMore).toBe(false);
   });
 
   it("resets items when sort changes", async () => {
-    const recentItems = [makeItem({ id: "recent-1" })];
-    const titleItems = [makeItem({ id: "title-1" })];
+    const recentItems = [makeMovieEntry({ id: "recent-1" })];
+    const titleItems = [makeMovieEntry({ id: "title-1" })];
 
     itemsGetMock.mockResolvedValueOnce(apiOk({ items: recentItems, limit: ITEMS_PER_PAGE, offset: 0, total: 1 }));
 
@@ -615,18 +618,18 @@ describe("useItemsForLibrary (API-backed, M1)", () => {
     );
 
     await vi.waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(result.current.items[0].id).toBe("recent-1");
+    expect(entryId(result.current.items[0])).toBe("recent-1");
 
     itemsGetMock.mockResolvedValueOnce(apiOk({ items: titleItems, limit: ITEMS_PER_PAGE, offset: 0, total: 1 }));
     rerender({ sort: "title" as SortMode });
 
-    await vi.waitFor(() => expect(result.current.items[0].id).toBe("title-1"));
+    await vi.waitFor(() => expect(entryId(result.current.items[0])).toBe("title-1"));
     expect(result.current.items).toHaveLength(1);
   });
 
   it("resets items when libraryId changes", async () => {
-    const lib1Items = [makeItem({ id: "lib1-item" })];
-    const lib2Items = [makeItem({ id: "lib2-item" })];
+    const lib1Items = [makeMovieEntry({ id: "lib1-item" })];
+    const lib2Items = [makeMovieEntry({ id: "lib2-item" })];
 
     itemsGetMock.mockResolvedValueOnce(apiOk({ items: lib1Items, limit: ITEMS_PER_PAGE, offset: 0, total: 1 }));
 
@@ -636,12 +639,12 @@ describe("useItemsForLibrary (API-backed, M1)", () => {
     );
 
     await vi.waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(result.current.items[0].id).toBe("lib1-item");
+    expect(entryId(result.current.items[0])).toBe("lib1-item");
 
     itemsGetMock.mockResolvedValueOnce(apiOk({ items: lib2Items, limit: ITEMS_PER_PAGE, offset: 0, total: 1 }));
     rerender({ libId: "lib-2" });
 
-    await vi.waitFor(() => expect(result.current.items[0].id).toBe("lib2-item"));
+    await vi.waitFor(() => expect(entryId(result.current.items[0])).toBe("lib2-item"));
     expect(result.current.items).toHaveLength(1);
   });
 });
@@ -687,17 +690,17 @@ describe("use-item hooks (API-backed home rows)", () => {
     expect(result.current.data).toEqual(watching);
   });
 
-  it("useLatestAdditions merges per-library recently-added items newest first", async () => {
+  it("useLatestAdditions merges per-library recently-added entries newest first", async () => {
     listGetMock.mockResolvedValue(apiOk([LIBRARY]));
-    const older = makeItem({ id: "i-old", title: "Older", updated_at: 10 });
-    const newer = makeItem({ id: "i-new", title: "Newer", updated_at: 20 });
+    const older = makeMovieEntry({ id: "i-old", title: "Older", updated_at: 10 });
+    const newer = makeMovieEntry({ id: "i-new", title: "Newer", updated_at: 20 });
     itemsGetMock.mockResolvedValue(apiOk({ items: [newer, older], total: 2, offset: 0, limit: 8 }));
 
     const { result } = renderHookWithProvider(() => useLatestAdditions());
     await vi.waitFor(() => expect(result.current.isSuccess).toBe(true));
 
     expect(itemsGetMock).toHaveBeenCalledWith("lib-1", { sort: "added", limit: 8 });
-    const titles = (result.current.data ?? []).map((entry) => entry.title);
+    const titles = (result.current.data ?? []).map(entryTitle);
     expect(titles).toEqual(["Newer", "Older"]);
   });
 
@@ -714,7 +717,7 @@ describe("useItemsForLibrary — edge cases", () => {
   const LIB_ID = "lib-1";
 
   it("double loadMore click is a no-op while fetching", async () => {
-    const items = Array.from({ length: ITEMS_PER_PAGE }, (_, i) => makeItem({ id: `item-${i}` }));
+    const items = Array.from({ length: ITEMS_PER_PAGE }, (_, i) => makeMovieEntry({ id: `item-${i}` }));
     itemsGetMock.mockResolvedValue(apiOk({ items, limit: ITEMS_PER_PAGE, offset: 0, total: ITEMS_PER_PAGE + 10 }));
 
     const { result } = renderHookWithProvider(() => useItemsForLibrary(LIB_ID, "recent"));

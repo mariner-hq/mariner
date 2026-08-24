@@ -14,6 +14,7 @@ import {
   useSmartPlaylist,
   useSmartPlaylistItems,
 } from "@/hooks/use-smart-playlists";
+import { entryId, entryPosterCard, isTvEntry } from "@/lib/library-item";
 import { strings } from "@/lib/strings";
 
 type StoredRule = { field?: string; operator?: string; value?: unknown };
@@ -81,7 +82,7 @@ export function SmartPlaylistDetailPage() {
   const [deleteOpen, setDeleteOpen] = useState(false);
 
   // The ambient backdrop echoes the first matching item with art.
-  usePosterDefault(items.find((item) => item.poster_url)?.poster_url ?? null);
+  usePosterDefault(items.map(entryPosterCard).find((item) => item.poster_url)?.poster_url ?? null);
 
   if (isPending || isLoading) {
     return (
@@ -151,15 +152,15 @@ export function SmartPlaylistDetailPage() {
       {!isError && items.length > 0 && (
         <div className="grid grid-cols-2 gap-x-4 gap-y-8 sm:grid-cols-3 sm:gap-x-6 sm:gap-y-10 md:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6">
           {items.map((entry) => {
-            const isShow = "episode_count" in entry;
+            const isShow = isTvEntry(entry);
             return (
               <PosterCard
-                key={entry.id}
-                item={entry}
+                key={entryId(entry)}
+                item={entryPosterCard(entry)}
                 onClick={() =>
                   void navigate({
                     to: isShow ? "/show/$id" : "/item/$id",
-                    params: { id: entry.id },
+                    params: { id: entryId(entry) },
                   })
                 }
               />

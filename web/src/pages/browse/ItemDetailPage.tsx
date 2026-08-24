@@ -8,6 +8,8 @@ import { EmptyState } from "@/components/ui/EmptyState";
 import { AddToCollectionButton } from "@/components/collections/AddToCollectionButton";
 import { usePosterPin } from "@/components/media/PosterHoverProvider";
 import { useItem, useProgressMap, useRelatedItems, useRelatedShows, useResumeRow, useSeason, useTechnicalInfo } from "@/hooks/use-items";
+import { entryPosterCard } from "@/lib/library-item";
+import type { PosterCardData } from "@/components/media/PosterCard";
 import { DetailHero } from "./components/DetailHero";
 import { DetailHeroSkeleton } from "./components/DetailHeroSkeleton";
 import { ItemDetailSidebar } from "./components/ItemDetailSidebar";
@@ -95,7 +97,9 @@ export function ItemDetailPage() {
   const visibleCast = castExpanded ? item.cast : item.cast.slice(0, CAST_COLLAPSED);
   const visibleCrew = crewExpanded ? item.crew : item.crew.slice(0, CREW_COLLAPSED);
   const isEpisode = item.season_id != null;
-  const related = isEpisode ? relatedShows : relatedItems;
+  const related: PosterCardData[] = isEpisode
+    ? relatedShows
+    : relatedItems.map(entryPosterCard);
   const seasonId = item.season_id;
   const backLink =
     seasonId && seasonData ? (

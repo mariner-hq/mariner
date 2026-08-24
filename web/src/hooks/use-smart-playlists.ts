@@ -3,10 +3,7 @@ import { assertOk } from "@/lib/api";
 import { client } from "@/lib/client";
 import { usePaginatedQuery } from "@/hooks/use-paginated-query";
 import { smartPlaylistKeys } from "@/lib/query-keys";
-import type { components } from "@/types/api";
-
-type SearchResultItem = components["schemas"]["SearchResultItem"];
-type PaginatedMixedItemsResponse = components["schemas"]["PaginatedMixedItemsResponse"];
+import type { LibraryItemResponse } from "@/lib/library-item";
 
 /** Page size for the evaluated playlist grid. */
 const ITEMS_PER_PAGE = 24;
@@ -41,7 +38,7 @@ export function useSmartPlaylist(id: string) {
  *  offset accumulation ("Load more" appends) — episodes never appear, they
  *  collapse into their show. */
 export function useSmartPlaylistItems(id: string) {
-  return usePaginatedQuery<SearchResultItem, PaginatedMixedItemsResponse>({
+  return usePaginatedQuery<LibraryItemResponse>({
     queryKey: smartPlaylistKeys.items(id),
     enabled: id.length > 0,
     pageSize: ITEMS_PER_PAGE,
