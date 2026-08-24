@@ -12,12 +12,9 @@ import { usePresence } from "@/hooks/use-activity";
 import { useContinueWatching, useLatestAdditions, useProgressMap } from "@/hooks/use-items";
 import { useCurrentUser } from "@/hooks/use-auth";
 import { useLibraries } from "@/hooks/use-libraries";
-import { entryPosterCard, isTvEntry, type LibraryItemResponse } from "@/lib/library-item";
+import { entryId, entryPosterCard, isTvEntry, type LibraryItemResponse } from "@/lib/library-item";
 import { setPlaybackLaunch } from "@/features/player/lib/playback-launch";
 import { strings } from "@/lib/strings";
-import type { components } from "@/types/api";
-
-type ItemResponse = components["schemas"]["ItemResponse"];
 
 /** Persisted "tour already seen" flag — the tour is first-visit only. */
 const TOUR_DONE_KEY = "mariner.tour.done";
@@ -55,17 +52,22 @@ export function HomePage() {
   const [showTour, setShowTour] = useState(() => !readTourDone());
   const name = user?.display_name ?? user?.username ?? strings.shell.fallbackName;
 
-  // The recently-added feed is tagged entries (movie/music items and whole
-  // shows). Playable rows render movie/music items only.
-  const playableAdditions = latestAdditions
-    .filter((entry): entry is Extract<LibraryItemResponse, { kind: "movie" | "music" }> => !isTvEntry(entry))
-    .map((entry) => entry.item);
+  // The recently-added feed is tagged entries (movie/music items and whole tv
+  // shows). TV shows surface whole — episodes never appear individually in the
+  // hero/latest rows — and navigate to the show; movie/music entries are the
+  // playable item.
+  const additions = latestAdditions;
 
   // The ambient backdrop echoes the newest content with art.
   usePosterDefault(latestAdditions.map(entryPosterCard).find((item) => item.poster_url)?.poster_url ?? null);
 
   function goToItem(id: string) {
     void navigate({ to: "/item/$id", params: { id } });
+  }
+
+  /** Route a browse entry by kind: whole shows → /show/$id, items → /item/$id. */
+  function goToEntry(id: string, isShow: boolean) {
+    void navigate({ to: isShow ? "/show/$id" : "/item/$id", params: { id } });
   }
 
   function goToPlayer(id: string) {
@@ -79,11 +81,22 @@ export function HomePage() {
     void navigate({ to: "/player/$id", params: { id } });
   }
 
-  // Hero-card meta line — same composition as the item detail page.
-  function featuredMeta(item: ItemResponse) {
+  // Hero-card meta line — year · rating; runtime only for playable items (TV
+  // shows carry no runtime).
+  function homeMeta(entry: LibraryItemResponse) {
+    if (isTvEntry(entry)) {
+      const s = entry.show;
+      return [
+        strings.detail.yearAndRating(s.year, s.content_rating),
+        null,
+      ]
+        .filter(Boolean)
+        .join(" · ");
+    }
+    const m = entry.item;
     return [
-      strings.detail.yearAndRating(item.year, item.content_rating),
-      item.runtime ? strings.detail.runtime(item.runtime) : null,
+      strings.detail.yearAndRating(m.year, m.content_rating),
+      m.runtime ? strings.detail.runtime(m.runtime) : null,
     ]
       .filter(Boolean)
       .join(" · ");
@@ -187,21 +200,25 @@ export function HomePage() {
 
       {/* Hero cards come from the newest content so the section always renders
           when the library is populated — favorites/continue-watching may be
-          empty on a fresh server. Playable items only (no whole-show cards). */}
-      {playableAdditions.length > 0 && (
+          empty on a fresh server. Both movies/music and whole TV shows feature
+          here; TV shows surface as the show (never an episode). */}
+      {additions.length > 0 && (
         <section className="space-y-3">
           <h2 className="text-headline-md font-headline-md text-on-surface">{strings.home.featured}</h2>
           <div className="grid gap-6 lg:grid-cols-2">
-            {playableAdditions.slice(0, 2).map((item) => (
-              <FeaturedCard
-                key={item.id}
-                item={item}
-                eyebrow={item.genres[0]?.name}
-                meta={featuredMeta(item)}
-                onClick={() => goToItem(item.id)}
-                onPlay={() => goToPlayer(item.id)}
-              />
-            ))}
+            {additions.slice(0, 2).map((entry) => {
+              const isShow = isTvEntry(entry);
+              return (
+                <FeaturedCard
+                  key={entryId(entry)}
+                  item={entryPosterCard(entry)}
+                  eyebrow={isShow ? undefined : entry.item.genres[0]?.name}
+                  meta={homeMeta(entry)}
+                  onClick={() => goToEntry(entryId(entry), isShow)}
+                  onPlay={isShow ? undefined : () => goToPlayer(entry.item.id)}
+                />
+              );
+            })}
           </div>
         </section>
       )}
@@ -216,7 +233,7 @@ export function HomePage() {
           onPlay={goToPlayer}
         />
       )}
-      <MediaRow title={strings.home.latestAdditions} items={playableAdditions} onSelect={goToItem} />
+      <MediaRow title={strings.home.latestAdditions} items={additions} onSelect={goToEntry} />
     </div>
   );
 }
