@@ -1,4 +1,4 @@
-import { CircleCheck, FolderSearch, RefreshCw, RotateCw, Trash2, Wrench } from "lucide-react";
+import { CircleCheck, FolderSearch, RotateCw, Trash2, Wrench } from "lucide-react";
 import { useState } from "react";
 import { AdminPageLayout } from "@/components/admin/AdminPageLayout";
 import { ResolveMetadataDialog } from "@/components/admin/ResolveMetadataDialog";
@@ -6,7 +6,7 @@ import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { ErrorState } from "@/components/ui/ErrorState";
 import { PageSkeleton } from "@/components/ui/PageSkeleton";
-import { useEnrichShow, useHealth, useRemoveHealthItem } from "@/hooks/use-health";
+import { useHealth, useRemoveHealthItem } from "@/hooks/use-health";
 import { isApiError } from "@/lib/api";
 import { formatRelativeTime } from "@/lib/format";
 import { strings } from "@/lib/strings";
@@ -14,29 +14,41 @@ import type { components } from "@/types/api";
 
 type HealthItemResponse = components["schemas"]["HealthItemResponse"];
 type MetadataHealthItemResponse = components["schemas"]["MetadataHealthItemResponse"];
+type MetadataHealthGroupResponse = components["schemas"]["MetadataHealthGroupResponse"];
 
-/** A resolvable item — one of the health page's media-item buckets (needs
- *  review or missing metadata), whose metadata the admin can fix manually. */
+/** A resolvable item — one of the health page's media-item/show buckets (needs
+ *  review or unresolved metadata), whose metadata the admin can fix manually.
+ *  `kind` routes the resolve dialog to the item vs show backend endpoints. */
 interface ResolvableItem {
   id: string;
   label: string;
+  kind: "item" | "show";
+  libraryType?: "movie" | "tv" | "music";
 }
 
-/** Media health check — needs review, missing files, and missing metadata
- *  (media items / TV shows). "Refresh" refetches the report; removals,
- *  manual metadata resolves, and show enrichment route through the API and
- *  invalidate it. */
+/** Combine two metadata subgroups (e.g. fallback + missing-metadata) into one,
+ *  deduping by id so a row never renders twice. Counts are summed. */
+function mergeGroups(a: MetadataHealthGroupResponse, b: MetadataHealthGroupResponse): MetadataHealthGroupResponse {
+  const seen = new Set<string>();
+  const items: MetadataHealthItemResponse[] = [];
+  for (const entry of [...a.items, ...b.items]) {
+    if (seen.has(entry.id)) continue;
+    seen.add(entry.id);
+    items.push(entry);
+  }
+  return { count: a.count + b.count, items };
+}
+
+/** Media health check — needs review, unresolved metadata (awaiting a match +
+ *  missing metadata), and missing files. "Refresh" refetches the report;
+ *  removals and manual metadata resolves route through the API. */
 export function AdminHealthPage() {
   const { data, isPending, isError, refetch } = useHealth();
   const removeItem = useRemoveHealthItem();
-  const enrichShow = useEnrichShow();
   const [actionError, setActionError] = useState<string | null>(null);
   const [resolveTarget, setResolveTarget] = useState<ResolvableItem | null>(null);
-  // The show id currently mid-enrich — its row shows the busy "Enriching…"
-  // state (the mutate is global `isPending`, so we track which row is active).
-  const [enrichingShowId, setEnrichingShowId] = useState<string | null>(null);
 
-  const pending = isPending || removeItem.isPending || enrichShow.isPending;
+  const pending = isPending || removeItem.isPending;
 
   return (
     <AdminPageLayout
@@ -83,61 +95,37 @@ export function AdminHealthPage() {
           <section aria-label={strings.admin.healthReal.needsReview}>
             <h2 className="text-headline-md font-headline-md text-on-surface">{strings.admin.healthReal.needsReview}</h2>
             <p className="mt-0.5 text-sm text-on-surface-variant">{strings.admin.healthReal.needsReviewBody}</p>
-            <div className="mt-4 grid gap-4 lg:grid-cols-3">
+            <div className="mt-4 grid gap-4 lg:grid-cols-2">
               <MetadataBucket
                 title={strings.admin.healthReal.metadataItems}
                 group={data.needs_review.items}
                 actionLabel={strings.admin.healthReal.fixMetadata}
-                onAction={(entry) => setResolveTarget({ id: entry.id, label: entry.title })}
+                onAction={(entry) => setResolveTarget({ id: entry.id, label: entry.title, kind: "item", libraryType: "movie" })}
               />
               <MetadataBucket
                 title={strings.admin.healthReal.metadataShows}
                 group={data.needs_review.shows}
-                actionLabel={strings.admin.healthReal.enrichShow}
-                actionIcon="enrich"
-                busyShowId={enrichingShowId}
-                onAction={(entry) => {
-                  setEnrichingShowId(entry.id);
-                  setActionError(null);
-                  enrichShow.mutate(entry.id, {
-                    onError: (err) =>
-                      setActionError(
-                        isApiError(err) ? err.message : strings.common.unknownError,
-                      ),
-                    onSettled: () => setEnrichingShowId(null),
-                  });
-                }}
+                actionLabel={strings.admin.healthReal.fixMetadata}
+                onAction={(entry) => setResolveTarget({ id: entry.id, label: entry.title, kind: "show" })}
               />
             </div>
           </section>
 
-          <section aria-label={strings.admin.healthReal.fallback}>
-            <h2 className="text-headline-md font-headline-md text-on-surface">{strings.admin.healthReal.fallback}</h2>
-            <p className="mt-0.5 text-sm text-on-surface-variant">{strings.admin.healthReal.fallbackBody}</p>
-            <div className="mt-4 grid gap-4 lg:grid-cols-3">
+          <section aria-label={strings.admin.healthReal.unresolvedMetadata}>
+            <h2 className="text-headline-md font-headline-md text-on-surface">{strings.admin.healthReal.unresolvedMetadata}</h2>
+            <p className="mt-0.5 text-sm text-on-surface-variant">{strings.admin.healthReal.unresolvedMetadataBody}</p>
+            <div className="mt-4 grid gap-4 lg:grid-cols-2">
               <MetadataBucket
                 title={strings.admin.healthReal.metadataItems}
-                group={data.fallback.items}
+                group={mergeGroups(data.fallback.items, data.missing_metadata.items)}
                 actionLabel={strings.admin.healthReal.fixMetadata}
-                onAction={(entry) => setResolveTarget({ id: entry.id, label: entry.title })}
+                onAction={(entry) => setResolveTarget({ id: entry.id, label: entry.title, kind: "item", libraryType: "movie" })}
               />
               <MetadataBucket
                 title={strings.admin.healthReal.metadataShows}
-                group={data.fallback.shows}
-                actionLabel={strings.admin.healthReal.enrichShow}
-                actionIcon="enrich"
-                busyShowId={enrichingShowId}
-                onAction={(entry) => {
-                  setEnrichingShowId(entry.id);
-                  setActionError(null);
-                  enrichShow.mutate(entry.id, {
-                    onError: (err) =>
-                      setActionError(
-                        isApiError(err) ? err.message : strings.common.unknownError,
-                      ),
-                    onSettled: () => setEnrichingShowId(null),
-                  });
-                }}
+                group={mergeGroups(data.fallback.shows, data.missing_metadata.shows)}
+                actionLabel={strings.admin.healthReal.fixMetadata}
+                onAction={(entry) => setResolveTarget({ id: entry.id, label: entry.title, kind: "show" })}
               />
             </div>
           </section>
@@ -147,7 +135,6 @@ export function AdminHealthPage() {
             body={strings.admin.healthReal.missingBody}
             items={data.missing.items}
             actionLabel={strings.admin.healthReal.remove}
-            actionIcon="remove"
             busy={removeItem.isPending}
             onAction={(item) =>
               removeItem.mutate(item.id, {
@@ -156,38 +143,6 @@ export function AdminHealthPage() {
               })
             }
           />
-
-          <section aria-label={strings.admin.healthReal.missingMetadata}>
-            <h2 className="text-headline-md font-headline-md text-on-surface">{strings.admin.healthReal.missingMetadata}</h2>
-            <p className="mt-0.5 text-sm text-on-surface-variant">{strings.admin.healthReal.missingMetadataBody}</p>
-
-            <div className="mt-4 grid gap-4 lg:grid-cols-3">
-              <MetadataBucket
-                title={strings.admin.healthReal.metadataItems}
-                group={data.missing_metadata.items}
-                actionLabel={strings.admin.healthReal.fixMetadata}
-                onAction={(entry) => setResolveTarget({ id: entry.id, label: entry.title })}
-              />
-              <MetadataBucket
-                title={strings.admin.healthReal.metadataShows}
-                group={data.missing_metadata.shows}
-                actionLabel={strings.admin.healthReal.enrichShow}
-                actionIcon="enrich"
-                busyShowId={enrichingShowId}
-                onAction={(entry) => {
-                  setEnrichingShowId(entry.id);
-                  setActionError(null);
-                  enrichShow.mutate(entry.id, {
-                    onError: (err) =>
-                      setActionError(
-                        isApiError(err) ? err.message : strings.common.unknownError,
-                      ),
-                    onSettled: () => setEnrichingShowId(null),
-                  });
-                }}
-              />
-            </div>
-          </section>
 
           <p className="text-xs text-on-surface-variant">{strings.admin.healthReal.note}</p>
         </div>
@@ -200,13 +155,12 @@ export function AdminHealthPage() {
   );
 }
 
-/** One health bucket (needs-review / missing) with one action per item. */
+/** One health bucket (missing files) with one action per item. */
 function HealthBucket({
   title,
   body,
   items,
   actionLabel,
-  actionIcon,
   busy,
   onAction,
 }: {
@@ -214,7 +168,6 @@ function HealthBucket({
   body: string;
   items: HealthItemResponse[];
   actionLabel: string;
-  actionIcon: "fix" | "remove";
   busy: boolean;
   onAction: (item: HealthItemResponse) => void;
 }) {
@@ -235,11 +188,7 @@ function HealthBucket({
                 <p className="truncate text-xs text-on-surface-variant">{item.path}</p>
               </div>
               <Button variant="outline" size="sm" className="shrink-0 gap-1.5" disabled={busy} onClick={() => onAction(item)}>
-                {actionIcon === "fix" ? (
-                  <Wrench className="h-4 w-4" aria-hidden="true" />
-                ) : (
-                  <Trash2 className="h-4 w-4" aria-hidden="true" />
-                )}
+                <Trash2 className="h-4 w-4" aria-hidden="true" />
                 {actionLabel}
               </Button>
             </li>
@@ -250,24 +199,17 @@ function HealthBucket({
   );
 }
 
-/** One missing-metadata subgroup card (media items / TV shows). Media items
- *  get a manual-resolve action; TV shows get an "enrich" action that enqueues
- *  the show + its missing seasons/episodes through the enrichment pool. The
- *  row currently mid-enrich (matching `busyShowId`) renders a disabled
- *  "Enriching…" button. */
+/** One subgroup card (media items / TV shows) with a manual resolve ("Fix
+ *  metadata") action per row. Both items AND shows use the same resolve dialog. */
 function MetadataBucket({
   title,
   group,
   actionLabel,
-  actionIcon = "fix",
-  busyShowId = null,
   onAction,
 }: {
   title: string;
-  group: { count: number; items: MetadataHealthItemResponse[] };
+  group: MetadataHealthGroupResponse;
   actionLabel?: string;
-  actionIcon?: "fix" | "enrich";
-  busyShowId?: string | null;
   onAction?: (entry: MetadataHealthItemResponse) => void;
 }) {
   return (
@@ -285,34 +227,22 @@ function MetadataBucket({
         </p>
       ) : (
         <ul className="mt-3 space-y-1.5">
-          {group.items.map((entry) => {
-            // While any show is mid-enrich, every enrich button is disabled to
-            // prevent a second overlapping fire (the mutation is single-flight);
-            // only the specific busy row shows the "Enriching…" label.
-            const enrichInFlight = busyShowId !== null;
-            const rowBusy = actionIcon === "enrich" && entry.id === busyShowId;
-            return (
-              <li key={entry.id} className="flex items-center justify-between gap-2">
-                <span className="min-w-0 truncate text-sm text-on-surface">{entry.title}</span>
-                {actionLabel !== undefined && onAction !== undefined && (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="shrink-0 gap-1"
-                    disabled={actionIcon === "enrich" && enrichInFlight}
-                    onClick={() => onAction(entry)}
-                  >
-                    {actionIcon === "enrich" ? (
-                      <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-                    ) : (
-                      <Wrench className="h-3.5 w-3.5" aria-hidden="true" />
-                    )}
-                    {rowBusy ? strings.admin.healthReal.enrichingShow : actionLabel}
-                  </Button>
-                )}
-              </li>
-            );
-          })}
+          {group.items.map((entry) => (
+            <li key={entry.id} className="flex items-center justify-between gap-2">
+              <span className="min-w-0 truncate text-sm text-on-surface">{entry.title}</span>
+              {actionLabel !== undefined && onAction !== undefined && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="shrink-0 gap-1"
+                  onClick={() => onAction(entry)}
+                >
+                  <Wrench className="h-3.5 w-3.5" aria-hidden="true" />
+                  {actionLabel}
+                </Button>
+              )}
+            </li>
+          ))}
         </ul>
       )}
     </div>

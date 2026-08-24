@@ -782,6 +782,18 @@ impl MatchProvider for TmdbProvider {
             )),
         }
     }
+
+    fn canonical_provider_id(&self, id: &str, library_type: &LibraryType) -> String {
+        // A scoped id is unambiguous regardless of library type — pass it through.
+        if id.starts_with(PROVIDER_ID_MOVIE_PREFIX) || id.starts_with(PROVIDER_ID_TV_PREFIX) {
+            return id.to_owned();
+        }
+        match library_type {
+            LibraryType::Movie => format!("{PROVIDER_ID_MOVIE_PREFIX}{id}"),
+            LibraryType::Tv => format!("{PROVIDER_ID_TV_PREFIX}{id}"),
+            _ => id.to_owned(),
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -956,6 +968,40 @@ mod tests {
             language: "en-US".into(),
         });
         (server, provider)
+    }
+
+    // -- canonical provider id ---------------------------------------------
+
+    #[tokio::test]
+    async fn tmdb_canonical_provider_id_scopes_bare_ids_and_passes_through_scoped() {
+        let (_, provider) = mock_setup().await;
+        // Bare id is prefixed per library type.
+        assert_eq!(
+            provider.canonical_provider_id("12345", &LibraryType::Movie),
+            "tmdb-movie-12345"
+        );
+        assert_eq!(
+            provider.canonical_provider_id("12345", &LibraryType::Tv),
+            "tmdb-tv-12345"
+        );
+        // Already-scoped ids pass through unchanged, regardless of library type.
+        assert_eq!(
+            provider.canonical_provider_id("tmdb-movie-12345", &LibraryType::Movie),
+            "tmdb-movie-12345"
+        );
+        assert_eq!(
+            provider.canonical_provider_id("tmdb-movie-12345", &LibraryType::Tv),
+            "tmdb-movie-12345"
+        );
+        assert_eq!(
+            provider.canonical_provider_id("tmdb-tv-99", &LibraryType::Movie),
+            "tmdb-tv-99"
+        );
+        // Non-movie/tv library types fall back to identity (TMDb doesn't cover them).
+        assert_eq!(
+            provider.canonical_provider_id("12345", &LibraryType::Music),
+            "12345"
+        );
     }
 
     // -- search tests -------------------------------------------------------

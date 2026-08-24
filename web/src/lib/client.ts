@@ -27,6 +27,18 @@ export const client = {
           api.POST("/api/v1/admin/metadata/{item_id}/search", { params: { path: { item_id } }, body, ...init }),
       },
     },
+    shows: {
+      metadata: {
+        apply: {
+          post: (show_id: string, body: components["schemas"]["ProviderApplyRequest"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+            api.POST("/api/v1/admin/shows/{show_id}/metadata/apply", { params: { path: { show_id } }, body, ...init }),
+        },
+        search: {
+          post: (show_id: string, body: components["schemas"]["ProviderSearchRequest"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+            api.POST("/api/v1/admin/shows/{show_id}/metadata/search", { params: { path: { show_id } }, body, ...init }),
+        },
+      },
+    },
   },
   auth: {
     login: {

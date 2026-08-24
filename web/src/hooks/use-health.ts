@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { assertOk } from "@/lib/api";
 import { client } from "@/lib/client";
-import { healthKeys, libraryKeys } from "@/lib/query-keys";
+import { healthKeys } from "@/lib/query-keys";
 import { useRemoveItem } from "@/hooks/use-remove-item";
 
 /** The aggregate media health report (missing items, needs-review items,
@@ -21,29 +21,14 @@ export function useRemoveHealthItem() {
   return useRemoveItem(healthKeys.all);
 }
 
-/** The configured match-provider names — the manual-resolve modal's picker. */
+/** The configured match providers + per-media-type defaults — the
+ *  manual-resolve modal's picker. Returns the full response so the modal can
+ *  preselect the default provider for the resolved item/show's media type. */
 export function useMetadataProviders() {
   return useQuery({
     queryKey: healthKeys.providers,
-    queryFn: async () => assertOk(await client.admin.metadata.providers.get()).names,
-  });
-}
-
-/** Enrich a TV show (and its seasons + missing episodes) through the
- *  background enrichment pool — the health page's per-show action. Refetches
- *  the health report and the library counters once the run completes.
- *  Expects `202 Accepted`; the actual enrichment runs asynchronously. */
-export function useEnrichShow() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: async (showId: string) => {
-      const result = await client.shows.enrich.post(showId);
-      if (result.error) throw result.error;
-    },
-    onSettled: () => {
-      void queryClient.invalidateQueries({ queryKey: healthKeys.all });
-      void queryClient.invalidateQueries({ queryKey: libraryKeys.all });
-    },
+    queryFn: async () =>
+      assertOk(await client.admin.metadata.providers.get()),
   });
 }
 
@@ -85,6 +70,52 @@ export function useApplyProviderMetadata() {
       providerId: string;
     }) => {
       const result = await client.admin.metadata.apply.post(itemId, { provider, provider_id: providerId });
+      if (result.error) throw result.error;
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: healthKeys.all });
+    },
+  });
+}
+
+/** Search one named provider for a whole TV show — returns every candidate so
+ *  the admin can pick (the health page's manual-resolve modal for a show). */
+export function useSearchShowProvider() {
+  return useMutation({
+    mutationFn: async ({
+      showId,
+      provider,
+      query,
+    }: {
+      showId: string;
+      provider: string;
+      query: string;
+    }) =>
+      assertOk(
+        await client.admin.shows.metadata.search.post(showId, {
+          provider,
+          query,
+        }),
+      ),
+  });
+}
+
+/** Persist a provider entry (fetched by provider id) for a whole TV show — the
+ *  manual-resolve confirm step. Refetches the health report so the resolved
+ *  show leaves its bucket. */
+export function useApplyShowMetadata() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({
+      showId,
+      provider,
+      providerId,
+    }: {
+      showId: string;
+      provider: string;
+      providerId: string;
+    }) => {
+      const result = await client.admin.shows.metadata.apply.post(showId, { provider, provider_id: providerId });
       if (result.error) throw result.error;
     },
     onSuccess: () => {

@@ -2160,12 +2160,31 @@ pub struct MetadataCandidateResponse {
 pub struct MetadataProvidersResponse {
     /// Distinct match-provider display names, sorted.
     pub names: Vec<String>,
+    /// The default (first-configured) match provider per media type, keyed by
+    /// library type — the modal preselects this so the admin doesn't guess.
+    pub defaults: MetadataProviderDefaults,
+}
+
+/// The default match provider per resolvable media type.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct MetadataProviderDefaults {
+    /// First-configured movie match provider (e.g. "tmdb"), if any.
+    pub movie: Option<String>,
+    /// First-configured TV match provider (e.g. "tvdb"), if any.
+    pub tv: Option<String>,
+}
+
+impl MetadataProviderDefaults {
+    pub fn new(movie: Option<String>, tv: Option<String>) -> Self {
+        MetadataProviderDefaults { movie, tv }
+    }
 }
 
 impl MetadataProvidersResponse {
-    /// Build the provider-picker DTO from the configured provider names.
-    pub fn new(names: Vec<String>) -> Self {
-        MetadataProvidersResponse { names }
+    /// Build the provider-picker DTO from the configured provider names and
+    /// the per-type defaults.
+    pub fn new(names: Vec<String>, defaults: MetadataProviderDefaults) -> Self {
+        MetadataProvidersResponse { names, defaults }
     }
 }
 

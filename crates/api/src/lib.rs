@@ -199,6 +199,8 @@ const SCALAR_DOCS_HTML: &str = r#"<!doctype html>
         routes::admin::get_metadata_providers,
         routes::admin::search_metadata,
         routes::admin::apply_metadata,
+        routes::admin::search_show_metadata,
+        routes::admin::apply_show_metadata,
         routes::share::purge_share_token,
         routes::backups::list_backups,
         routes::backups::create_backup,
