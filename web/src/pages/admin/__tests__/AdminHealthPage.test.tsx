@@ -37,10 +37,16 @@ const REPORT: HealthReportResponse = {
     count: 1,
     items: [{ id: "item-1", path: "/media/movies/Gone.mkv", title: "Gone", reason: "missing" }],
   },
-  needs_review: { count: 0, items: [] },
+  needs_review: {
+    items: { count: 0, items: [] },
+    shows: { count: 0, items: [] },
+  },
   fallback: {
-    count: 1,
-    items: [{ id: "fb-1", path: "/media/movies/stuck.mkv", title: "Stuck (2010)", reason: "fallback" }],
+    items: {
+      count: 1,
+      items: [{ id: "fb-1", title: "Stuck (2010)" }],
+    },
+    shows: { count: 0, items: [] },
   },
   missing_metadata: {
     items: { count: 0, items: [] },
@@ -103,7 +109,9 @@ describe("AdminHealthPage", () => {
     expect(screen.getByRole("heading", { name: strings.admin.healthReal.fallback })).toBeInTheDocument();
     expect(screen.getByText("Stuck (2010)")).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: strings.admin.healthReal.missingMetadata })).toBeInTheDocument();
-    expect(screen.getByText(strings.admin.healthReal.metadataShows)).toBeInTheDocument();
+    // The "Shows" subgroup label appears once per split bucket (needs_review,
+    // fallback, missing_metadata) — all three render it.
+    expect(screen.getAllByText(strings.admin.healthReal.metadataShows).length).toBe(3);
     expect(screen.getByText("New Show")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: strings.admin.healthReal.enrichShow })).toBeInTheDocument();
     expect(screen.getByText("Gone")).toBeInTheDocument();
@@ -176,7 +184,14 @@ describe("AdminHealthPage", () => {
         ...REPORT,
         summary: "ok",
         missing: { count: 0, items: [] },
-        fallback: { count: 0, items: [] },
+        needs_review: {
+          items: { count: 0, items: [] },
+          shows: { count: 0, items: [] },
+        },
+        fallback: {
+          items: { count: 0, items: [] },
+          shows: { count: 0, items: [] },
+        },
         missing_metadata: {
           items: { count: 0, items: [] },
           shows: { count: 0, items: [] },
@@ -186,6 +201,7 @@ describe("AdminHealthPage", () => {
     renderAdminHealth();
 
     expect(await screen.findByText(strings.admin.healthReal.ok)).toBeInTheDocument();
-    expect(screen.getAllByText(strings.admin.healthReal.empty).length).toBe(5);
+    // needs_review (items+shows), fallback (items+shows), missing, missing_metadata (items+shows).
+    expect(screen.getAllByText(strings.admin.healthReal.empty).length).toBe(7);
   });
 });

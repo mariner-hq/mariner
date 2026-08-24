@@ -46,10 +46,16 @@ const REPORT: HealthReportResponse = {
     items: [{ id: "item-1", path: "/media/movies/gone.mkv", reason: "missing", title: "Gone" }],
   },
   needs_review: {
-    count: 1,
-    items: [{ id: "item-2", path: "/media/movies/odd.mkv", reason: "needs_review", title: "Odd" }],
+    items: {
+      count: 1,
+      items: [{ id: "item-2", title: "Odd" }],
+    },
+    shows: { count: 0, items: [] },
   },
-  fallback: { count: 0, items: [] },
+  fallback: {
+    items: { count: 0, items: [] },
+    shows: { count: 0, items: [] },
+  },
   missing_metadata: {
     items: { count: 0, items: [] },
     shows: { count: 0, items: [] },

@@ -718,7 +718,81 @@ pub async fn count_genre_shows(
     Ok(row.0)
 }
 
-/// One page of person-credit matches across non-episode media items and TV
+/// Count the **browse entries** tagged with each genre — the number a genre
+/// card/header should show: one per movie/music item, plus one per distinct TV
+/// show (episodes never inflate it).
+///
+/// A show counts once regardless of how many of its episodes carry the genre
+/// tag, so "30 Drama episodes" reads as "1 Drama show". Returns an empty map
+/// when `genre_ids` is empty — no query is executed.
+pub async fn count_genre_browse_entries_batch(
+    pool: &SqlitePool,
+    genre_ids: &[GenreId],
+) -> Result<std::collections::HashMap<GenreId, i64>, ModelError> {
+    if genre_ids.is_empty() {
+        return Ok(std::collections::HashMap::new());
+    }
+
+    let mut builder = QueryBuilder::<Sqlite>::new(
+        "SELECT genre_id, COUNT(DISTINCT browse_key) AS \"count\" FROM ( \
+             SELECT mig.genre_id, \
+                 CASE WHEN mi.season_id IS NOT NULL \
+                     THEN 's:' || ts.show_id \
+                     ELSE 'i:' || mi.id \
+                 END AS browse_key \
+             FROM media_item_genres mig \
+             JOIN media_items mi ON mi.id = mig.media_item_id \
+             LEFT JOIN tv_seasons ts ON ts.id = mi.season_id \
+         ) WHERE genre_id IN (",
+    );
+    let mut separated = builder.separated(", ");
+    for id in genre_ids {
+        separated.push_bind(id);
+    }
+    separated.push_unseparated(") GROUP BY genre_id");
+
+    #[derive(sqlx::FromRow)]
+    struct Row {
+        genre_id: GenreId,
+        count: i64,
+    }
+
+    let rows: Vec<Row> = builder
+        .build_query_as()
+        .fetch_all(pool)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    Ok(rows.into_iter().map(|r| (r.genre_id, r.count)).collect())
+}
+
+/// Count the browse entries tagged with a single genre — see
+/// [`count_genre_browse_entries_batch`].
+pub async fn count_genre_browse_entries(
+    pool: &SqlitePool,
+    genre_id: GenreId,
+) -> Result<i64, ModelError> {
+    let mut builder = QueryBuilder::<Sqlite>::new(
+        "SELECT COUNT(DISTINCT browse_key) FROM ( \
+             SELECT CASE WHEN mi.season_id IS NOT NULL \
+                     THEN 's:' || ts.show_id \
+                     ELSE 'i:' || mi.id \
+                 END AS browse_key \
+             FROM media_item_genres mig \
+             JOIN media_items mi ON mi.id = mig.media_item_id \
+             LEFT JOIN tv_seasons ts ON ts.id = mi.season_id \
+             WHERE mig.genre_id = ",
+    );
+    builder.push_bind(genre_id);
+    builder.push(")");
+
+    let row: (i64,) = builder
+        .build_query_as()
+        .fetch_one(pool)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    Ok(row.0)
+}
+
 /// shows, ordered by title — the person-credits list.
 ///
 /// Episodes are never returned directly: a TV hit surfaces as its show (the
@@ -1245,7 +1319,9 @@ pub async fn find_missing(pool: &SqlitePool, limit: i64) -> Result<Vec<HealthIte
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Items whose provider metadata was flagged `needs_review`.
+/// Non-episode items whose provider metadata was flagged `needs_review`. TV
+/// episodes are excluded — they roll up into their show (see
+/// [`crate::models::tv_show::find_needs_review_shows`]).
 pub async fn find_needs_review(
     pool: &SqlitePool,
     limit: i64,
@@ -1254,7 +1330,7 @@ pub async fn find_needs_review(
         "SELECT mi.id AS id, mm.title AS title, mi.path AS path \
          FROM media_metadata mm \
          JOIN media_items mi ON mi.id = mm.media_item_id \
-         WHERE mm.needs_review = 1 \
+         WHERE mm.needs_review = 1 AND mi.season_id IS NULL \
          ORDER BY mm.updated_at DESC LIMIT ?1",
     )
     .bind(limit)
@@ -1263,10 +1339,12 @@ pub async fn find_needs_review(
     .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Items currently stuck with a filename-title fallback row
+/// Non-episode items currently stuck with a filename-title fallback row
 /// (`provider = 'fallback'`) — enrichment failed and they were given a bare
 /// title until a later successful enrich replaces it. The admin health page
-/// surfaces these so an admin can manually re-match them.
+/// surfaces these so an admin can manually re-match them. TV episodes are
+/// excluded — they roll up into their show (see
+/// [`crate::models::tv_show::find_fallback_shows`]).
 pub async fn find_fallback_metadata(
     pool: &SqlitePool,
     limit: i64,
@@ -1275,7 +1353,7 @@ pub async fn find_fallback_metadata(
         "SELECT mi.id AS id, mm.title AS title, mi.path AS path \
          FROM media_metadata mm \
          JOIN media_items mi ON mi.id = mm.media_item_id \
-         WHERE mm.provider = 'fallback' \
+         WHERE mm.provider = 'fallback' AND mi.season_id IS NULL \
          ORDER BY mm.updated_at DESC LIMIT ?1",
     )
     .bind(limit)
@@ -1300,14 +1378,16 @@ pub async fn count_movies(pool: &SqlitePool) -> Result<i64, ModelError> {
     Ok(row.0)
 }
 
-/// Count present media items with **no** provider-metadata row — the
-/// overview's "Missing metadata" tile and the health page's media-items
+/// Count present non-episode media items with **no** provider-metadata row —
+/// the overview's "Missing metadata" tile and the health page's media-items
 /// bucket. Unenriched items (the post-scan state) count as missing metadata.
+/// TV episodes are excluded — they roll up into their show (see
+/// [`crate::models::tv_show::count_missing_metadata`]).
 pub async fn count_missing_metadata(pool: &SqlitePool) -> Result<i64, ModelError> {
     let row: (i64,) = sqlx::query_as(
         "SELECT COUNT(*) FROM media_items mi \
          LEFT JOIN media_metadata mm ON mm.media_item_id = mi.id \
-         WHERE mi.missing_since IS NULL AND mm.id IS NULL",
+         WHERE mi.missing_since IS NULL AND mm.id IS NULL AND mi.season_id IS NULL",
     )
     .fetch_one(pool)
     .await
@@ -1315,8 +1395,9 @@ pub async fn count_missing_metadata(pool: &SqlitePool) -> Result<i64, ModelError
     Ok(row.0)
 }
 
-/// Present items with no provider-metadata row, newest first — the health
-/// page's media-items bucket (capped like the other buckets).
+/// Present non-episode items with no provider-metadata row, newest first — the
+/// health page's media-items bucket (capped like the other buckets). TV
+/// episodes are excluded — they roll up into their show.
 pub async fn find_missing_metadata(
     pool: &SqlitePool,
     limit: i64,
@@ -1325,7 +1406,7 @@ pub async fn find_missing_metadata(
         "SELECT mi.id AS id, NULL AS title, mi.path AS path \
          FROM media_items mi \
          LEFT JOIN media_metadata mm ON mm.media_item_id = mi.id \
-         WHERE mi.missing_since IS NULL AND mm.id IS NULL \
+         WHERE mi.missing_since IS NULL AND mm.id IS NULL AND mi.season_id IS NULL \
          ORDER BY mi.updated_at DESC LIMIT ?1",
     )
     .bind(limit)

@@ -1975,11 +1975,12 @@ pub struct MetadataHealthItemResponse {
 }
 
 impl MetadataHealthItemResponse {
-    /// Media item missing metadata — the file path is the display label.
+    /// Media item — the display label is the resolved metadata title when
+    /// present, else the file path (missing-metadata items have no title).
     pub fn from_missing_item(i: &mariner_core::models::media_item::HealthItem) -> Self {
         MetadataHealthItemResponse {
             id: i.id.to_string(),
-            title: i.path.clone(),
+            title: i.title.clone().unwrap_or_else(|| i.path.clone()),
         }
     }
 
@@ -2028,6 +2029,26 @@ impl MissingMetadataResponse {
     }
 }
 
+/// A generic health-bucket split into non-TV media items and whole TV shows.
+/// Used for the needs-review and fallback buckets: episodes roll up into their
+/// show (via EXISTS on the episode metadata), so the admin reviews/fixes the
+/// whole show once rather than every episode row. Structurally identical to
+/// [`MissingMetadataResponse`] (`items` + `shows`).
+#[derive(Debug, Serialize, ToSchema)]
+pub struct BucketSplitResponse {
+    /// Non-TV media items (movies + tracks) in the bucket.
+    pub items: MetadataHealthGroupResponse,
+    /// Whole TV shows in the bucket (episodes rolled up).
+    pub shows: MetadataHealthGroupResponse,
+}
+
+impl BucketSplitResponse {
+    /// Assemble a split bucket from its media-items and TV-shows subgroups.
+    pub fn new(items: MetadataHealthGroupResponse, shows: MetadataHealthGroupResponse) -> Self {
+        BucketSplitResponse { items, shows }
+    }
+}
+
 /// Per-library pipeline status for the health page.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct LibraryPipelineStatusResponse {
@@ -2069,10 +2090,11 @@ pub struct HealthReportResponse {
     /// "ok" when every bucket is empty, else "attention".
     pub summary: String,
     pub missing: HealthGroupResponse,
-    pub needs_review: HealthGroupResponse,
-    /// Items stuck with a filename-title fallback (`provider = 'fallback'`)
-    /// awaiting a manual re-match.
-    pub fallback: HealthGroupResponse,
+    /// Needs-review items and whole TV shows (episodes roll up into their show).
+    pub needs_review: BucketSplitResponse,
+    /// Items / shows stuck with a filename-title fallback
+    /// (`provider = 'fallback'`) awaiting a manual re-match.
+    pub fallback: BucketSplitResponse,
     pub missing_metadata: MissingMetadataResponse,
     pub libraries: Vec<LibraryPipelineStatusResponse>,
 }
@@ -2083,8 +2105,8 @@ impl HealthReportResponse {
         checked_at: i64,
         summary: String,
         missing: HealthGroupResponse,
-        needs_review: HealthGroupResponse,
-        fallback: HealthGroupResponse,
+        needs_review: BucketSplitResponse,
+        fallback: BucketSplitResponse,
         missing_metadata: MissingMetadataResponse,
         libraries: Vec<LibraryPipelineStatusResponse>,
     ) -> Self {
