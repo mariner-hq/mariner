@@ -59,7 +59,7 @@ export function GenresListPage() {
             key={genre.id}
             type="button"
             onClick={() => void navigate({ to: "/genre/$id", params: { id: genre.id } })}
-            className="flex flex-col justify-between rounded-xl border border-outline-variant/20 bg-surface-container p-5 text-left transition-all hover:-translate-y-0.5 hover:border-accent-sea-glass/40 hover:bg-surface-container-high focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="group flex flex-col justify-between rounded-xl border border-outline-variant/20 bg-surface-container p-5 text-left transition-all hover:-translate-y-0.5 hover:border-accent-sea-glass/40 hover:bg-surface-container-high focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             <span className="text-headline-sm font-headline-sm leading-tight text-on-surface transition-colors group-hover:text-accent-sea-glass">
               {titleCase(genre.name)}

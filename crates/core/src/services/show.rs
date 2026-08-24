@@ -99,16 +99,27 @@ impl ShowService {
     }
 
     /// List shows for a library, paginated and sorted, each with its episode count.
+    ///
+    /// `restriction` excludes shows whose content rating exceeds the user's
+    /// maximum at the query layer, so the `/libraries/{id}/shows` surface
+    /// honors parental controls just like the `kind:"tv"` browse listing.
     pub async fn list_shows_paginated(
         &self,
         library_id: LibraryId,
         sort: LibraryItemSort,
         offset: i64,
         limit: i64,
+        restriction: Option<&crate::parental::ContentRestriction>,
     ) -> Result<(Vec<ShowWithCount>, i64), ServiceError> {
-        let (shows, total) =
-            tv_show::find_by_library_id_paginated(&self.pool, library_id, sort, offset, limit)
-                .await?;
+        let (shows, total) = tv_show::find_by_library_id_paginated(
+            &self.pool,
+            library_id,
+            sort,
+            offset,
+            limit,
+            restriction,
+        )
+        .await?;
         let ids: Vec<ShowId> = shows.iter().map(|s| s.id.clone()).collect();
         let counts = media_item::counts_by_show_ids(&self.pool, &ids).await?;
 

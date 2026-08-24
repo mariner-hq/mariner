@@ -53,8 +53,10 @@ impl GenreService {
         let genre = genre::find_by_id(&self.pool, id.clone()).await?;
         // A genre's count is its browse entries: non-episode items + distinct
         // shows (episodes never inflate it), matching the genre list card.
-        let item_count = media_item::count_genre_browse_entries(&self.pool, id).await?;
-        let _ = restriction;
+        // `restriction` filters those entries on their rating, so the detail
+        // count matches the restricted genre-items list it heads.
+        let item_count =
+            media_item::count_genre_browse_entries(&self.pool, id, restriction).await?;
         Ok(GenreWithCount { genre, item_count })
     }
 }

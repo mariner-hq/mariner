@@ -8,6 +8,7 @@ import { ErrorState } from "@/components/ui/ErrorState";
 import { PageSkeleton } from "@/components/ui/PageSkeleton";
 import { useHealth, useRemoveHealthItem } from "@/hooks/use-health";
 import { isApiError } from "@/lib/api";
+import { mergeGroups } from "@/lib/admin-health";
 import { formatRelativeTime } from "@/lib/format";
 import { strings } from "@/lib/strings";
 import type { components } from "@/types/api";
@@ -24,19 +25,6 @@ interface ResolvableItem {
   label: string;
   kind: "item" | "show";
   libraryType?: "movie" | "tv" | "music";
-}
-
-/** Combine two metadata subgroups (e.g. fallback + missing-metadata) into one,
- *  deduping by id so a row never renders twice. Counts are summed. */
-function mergeGroups(a: MetadataHealthGroupResponse, b: MetadataHealthGroupResponse): MetadataHealthGroupResponse {
-  const seen = new Set<string>();
-  const items: MetadataHealthItemResponse[] = [];
-  for (const entry of [...a.items, ...b.items]) {
-    if (seen.has(entry.id)) continue;
-    seen.add(entry.id);
-    items.push(entry);
-  }
-  return { count: a.count + b.count, items };
 }
 
 /** Media health check — needs review, unresolved metadata (awaiting a match +
@@ -100,7 +88,14 @@ export function AdminHealthPage() {
                 title={strings.admin.healthReal.metadataItems}
                 group={data.needs_review.items}
                 actionLabel={strings.admin.healthReal.fixMetadata}
-                onAction={(entry) => setResolveTarget({ id: entry.id, label: entry.title, kind: "item", libraryType: "movie" })}
+                onAction={(entry) =>
+                  setResolveTarget({
+                    id: entry.id,
+                    label: entry.title,
+                    kind: "item",
+                    libraryType: entry.media_type === "music" ? "music" : "movie",
+                  })
+                }
               />
               <MetadataBucket
                 title={strings.admin.healthReal.metadataShows}
@@ -119,7 +114,14 @@ export function AdminHealthPage() {
                 title={strings.admin.healthReal.metadataItems}
                 group={mergeGroups(data.fallback.items, data.missing_metadata.items)}
                 actionLabel={strings.admin.healthReal.fixMetadata}
-                onAction={(entry) => setResolveTarget({ id: entry.id, label: entry.title, kind: "item", libraryType: "movie" })}
+                onAction={(entry) =>
+                  setResolveTarget({
+                    id: entry.id,
+                    label: entry.title,
+                    kind: "item",
+                    libraryType: entry.media_type === "music" ? "music" : "movie",
+                  })
+                }
               />
               <MetadataBucket
                 title={strings.admin.healthReal.metadataShows}

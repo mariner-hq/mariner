@@ -180,8 +180,8 @@ pub async fn find_item_ids_by_genre(
 /// Note: the browse-entry counts the UI shows now come from
 /// `media_item::count_genre_matches` + `count_genre_shows` (via
 /// `GenreService`), which count non-episode items + distinct TV shows so a
-/// show with many episodes never inflates the number. This legacy item-tag
-/// legacy item-tag count (which counts raw `media_item_genres` rows, episodes included) is
+/// show with many episodes never inflates the number. This legacy raw-tag
+/// count (which counts `media_item_genres` rows, episodes included) is
 /// retained only for internal callers that want the raw tag total.
 // Used by this crate's tests only.
 #[cfg_attr(not(test), allow(dead_code))]
@@ -202,52 +202,6 @@ pub async fn count_items_by_genre(
         .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
     Ok(row.0)
-}
-
-/// Batch-count tagged items for multiple genres in a single GROUP BY query.
-///
-/// Legacy raw-tag count (`media_item_genres` rows, episodes included) — the
-/// browse-entry counts the UI shows now come from
-/// `media_item::count_genre_browse_entries_batch` via `GenreService`.
-/// Retained only for internal callers needing the raw tag total.
-#[cfg_attr(not(test), allow(dead_code))]
-pub async fn count_items_by_genres_batch(
-    pool: &SqlitePool,
-    genre_ids: &[GenreId],
-) -> Result<std::collections::HashMap<GenreId, i64>, ModelError> {
-    if genre_ids.is_empty() {
-        return Ok(std::collections::HashMap::new());
-    }
-
-    use sqlx::QueryBuilder;
-
-    let mut builder = QueryBuilder::<sqlx::Sqlite>::new(
-        "SELECT genre_id, COUNT(*) as \"count\" FROM media_item_genres WHERE genre_id IN (",
-    );
-    let mut separated = builder.separated(",");
-    for id in genre_ids {
-        separated.push_bind(id);
-    }
-    separated.push_unseparated(") GROUP BY genre_id");
-
-    #[derive(Debug, sqlx::FromRow)]
-    struct GenreCount {
-        genre_id: GenreId,
-        count: i64,
-    }
-
-    let rows: Vec<GenreCount> = builder
-        .build_query_as()
-        .fetch_all(pool)
-        .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
-
-    let mut map = std::collections::HashMap::new();
-    for row in rows {
-        map.insert(row.genre_id, row.count);
-    }
-
-    Ok(map)
 }
 
 /// Delete a genre by its id.

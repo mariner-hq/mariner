@@ -71,7 +71,12 @@ export function ResolveMetadataDialog({
   useEffect(() => {
     if (!provider && providers && providers.names.length > 0) {
       const defaults = providers.defaults;
-      const defaultForType = libraryType === "tv" ? defaults.tv : defaults.movie;
+      const defaultForType =
+        libraryType === "music"
+          ? defaults.music
+          : libraryType === "tv"
+            ? defaults.tv
+            : defaults.movie;
       setProvider(defaultForType ?? providers.names[0]);
     }
   }, [providers, provider, libraryType]);
@@ -106,7 +111,8 @@ export function ResolveMetadataDialog({
     if (!provider || !providerId.trim()) return;
     setError(null);
     const onSuccess = () => setApplied(true);
-    const onError = () => setError(strings.admin.healthReal.searchFailedBody);
+    // ADR-051: apply failure is distinct from a failed search — its own copy.
+    const onError = () => setError(strings.admin.healthReal.applyFailedBody);
     if (item.kind === "show") {
       applyShow.mutate(
         { showId: item.id, provider, providerId: providerId.trim() },

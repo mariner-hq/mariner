@@ -798,6 +798,8 @@ export const strings = {
       /** Provider search/apply failures — user-facing, no internals leaked. */
       searchFailed: "Couldn't reach the metadata provider",
       searchFailedBody: "The provider couldn't be contacted right now. Try again in a moment, or pick a different provider.",
+      applyFailed: "Couldn't apply metadata",
+      applyFailedBody: "The provider couldn't apply the selected metadata right now. Try again, or pick a different entry.",
       runCheck: "Refresh",
       checkedAt: "Checked",
       empty: "No issues",
