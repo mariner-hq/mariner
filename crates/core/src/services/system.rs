@@ -35,11 +35,14 @@ pub struct SystemCounts {
     pub active_sessions: i64,
     pub active_downloads: i64,
     pub total_media_bytes: i64,
-    /// Present items with no provider-metadata row.
+    /// Present non-episode items with no provider-metadata row, plus TV shows
+    /// missing enrichment (whole-show count — episodes roll up).
     pub missing_metadata: i64,
     pub needs_review: i64,
-    /// Items stuck with a filename-title fallback (`provider = 'fallback'`).
-    /// Failed enrichment leaves a bare-title row; admins can re-match these.
+    /// Non-episode items stuck with a filename-title fallback
+    /// (`provider = 'fallback'`), plus TV shows with a fallback episode.
+    /// Failed enrichment leaves a bare-title row; admins can re-match these
+    /// at the item or whole-show level.
     pub fallback_items: i64,
 }
 
@@ -63,24 +66,34 @@ pub struct LibraryStorage {
 pub struct MediaHealth {
     /// Total missing items (uncapped).
     pub missing_total: i64,
-    /// Total needs-review items (uncapped).
+    /// Total non-episode needs-review items (uncapped) — TV episodes roll up
+    /// into their show and are not counted here.
     pub needs_review_total: i64,
     /// Newest missing items (capped at the admin UI's row limit).
     pub missing_rows: Vec<media_item::HealthItem>,
-    /// Newest needs-review items (capped).
+    /// Newest non-episode needs-review items (capped).
     pub needs_review_rows: Vec<media_item::HealthItem>,
-    /// Present items with no metadata row (uncapped count).
+    /// TV shows with any episode flagged needs-review (uncapped).
+    pub needs_review_show_total: i64,
+    /// Newest TV shows flagged needs-review (capped).
+    pub needs_review_show_rows: Vec<tv_show::ShowHealthItem>,
+    /// Present items with no metadata row (uncapped count), episodes excluded.
     pub item_meta_total: i64,
     /// Items stuck with a filename-title fallback (`provider = 'fallback'`),
-    /// uncapped.
+    /// uncapped, episodes excluded.
     pub fallback_total: i64,
-    /// Newest fallback items (capped at the admin UI's row limit).
+    /// Newest fallback items (capped at the admin UI's row limit), episodes
+    /// excluded.
     pub fallback_rows: Vec<media_item::HealthItem>,
+    /// TV shows with any episode stuck with a fallback row (uncapped).
+    pub fallback_show_total: i64,
+    /// Newest TV shows with a fallback episode (capped).
+    pub fallback_show_rows: Vec<tv_show::ShowHealthItem>,
     /// TV shows missing enrichment (uncapped count). Season + episode
     /// incompleteness roll up into the show, so the admin manages TV at the
     /// show level.
     pub show_meta_total: i64,
-    /// Newest present items missing metadata (capped).
+    /// Newest present items missing metadata (capped), episodes excluded.
     pub item_meta_rows: Vec<media_item::HealthItem>,
     /// Newest TV shows missing enrichment (capped).
     pub show_meta_rows: Vec<tv_show::ShowHealthItem>,
@@ -235,8 +248,11 @@ impl SystemService {
             active_downloads,
             total_media_bytes,
             missing_metadata,
+            missing_metadata_shows,
             needs_review,
+            needs_review_shows,
             fallback_items,
+            fallback_shows,
         ) = tokio::join!(
             library::count(&self.pool),
             media_item::count_present(&self.pool),
@@ -251,8 +267,11 @@ impl SystemService {
             },
             media_item::sum_present_size(&self.pool),
             media_item::count_missing_metadata(&self.pool),
+            tv_show::count_missing_metadata(&self.pool),
             media_metadata::count_needs_review(&self.pool),
+            tv_show::count_needs_review_shows(&self.pool),
             media_metadata::count_fallback_metadata(&self.pool),
+            tv_show::count_fallback_shows(&self.pool),
         );
         Ok(SystemCounts {
             libraries: libraries?,
@@ -264,9 +283,11 @@ impl SystemService {
             active_sessions: active_sessions?,
             active_downloads: active_downloads?,
             total_media_bytes: total_media_bytes?,
-            missing_metadata: missing_metadata?,
-            needs_review: needs_review?,
-            fallback_items: fallback_items?,
+            // Non-episode media items + whole TV shows, so a show never counts
+            // once per episode in these tiles.
+            missing_metadata: missing_metadata? + missing_metadata_shows?,
+            needs_review: needs_review? + needs_review_shows?,
+            fallback_items: fallback_items? + fallback_shows?,
         })
     }
 
@@ -300,39 +321,51 @@ impl SystemService {
         let (
             missing_total,
             needs_review_total,
+            needs_review_show_total,
             missing_rows,
             needs_review_rows,
+            needs_review_show_rows,
             item_meta_total,
             show_meta_total,
             item_meta_rows,
             show_meta_rows,
             fallback_total,
+            fallback_show_total,
             fallback_rows,
+            fallback_show_rows,
             libraries,
         ) = tokio::join!(
             media_item::count_missing(&self.pool),
             media_metadata::count_needs_review(&self.pool),
+            tv_show::count_needs_review_shows(&self.pool),
             media_item::find_missing(&self.pool, 50),
             media_item::find_needs_review(&self.pool, 50),
+            tv_show::find_needs_review_shows(&self.pool, 50),
             media_item::count_missing_metadata(&self.pool),
             tv_show::count_missing_metadata(&self.pool),
             media_item::find_missing_metadata(&self.pool, 50),
             tv_show::find_missing_metadata(&self.pool, 50),
             media_metadata::count_fallback_metadata(&self.pool),
+            tv_show::count_fallback_shows(&self.pool),
             media_item::find_fallback_metadata(&self.pool, 50),
+            tv_show::find_fallback_shows(&self.pool, 50),
             library::find_all(&self.pool),
         );
         Ok(MediaHealth {
             missing_total: missing_total?,
             needs_review_total: needs_review_total?,
+            needs_review_show_total: needs_review_show_total?,
             missing_rows: missing_rows?,
             needs_review_rows: needs_review_rows?,
+            needs_review_show_rows: needs_review_show_rows?,
             item_meta_total: item_meta_total?,
             show_meta_total: show_meta_total?,
             item_meta_rows: item_meta_rows?,
             show_meta_rows: show_meta_rows?,
             fallback_total: fallback_total?,
+            fallback_show_total: fallback_show_total?,
             fallback_rows: fallback_rows?,
+            fallback_show_rows: fallback_show_rows?,
             libraries: libraries?,
         })
     }

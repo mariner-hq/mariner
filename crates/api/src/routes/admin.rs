@@ -7,8 +7,8 @@
 use crate::error::ApiError;
 use crate::middleware::{require_admin, AuthUser};
 use crate::routes::dto::{
-    DuplicateGroupResponse, HealthGroupResponse, HealthItemResponse, HealthReason,
-    HealthReportResponse, LibraryPipelineStatusResponse, MetadataCandidateResponse,
+    BucketSplitResponse, DuplicateGroupResponse, HealthGroupResponse, HealthItemResponse,
+    HealthReason, HealthReportResponse, LibraryPipelineStatusResponse, MetadataCandidateResponse,
     MetadataHealthGroupResponse, MetadataHealthItemResponse, MetadataProvidersResponse,
     MissingMetadataResponse, ProviderApplyRequest, ProviderSearchRequest,
 };
@@ -92,21 +92,41 @@ async fn get_health(
             .map(|i| HealthItemResponse::from_item(i, HealthReason::Missing))
             .collect(),
     );
-    let needs_review = HealthGroupResponse::new(
-        health.needs_review_total,
-        health
-            .needs_review_rows
-            .iter()
-            .map(|i| HealthItemResponse::from_item(i, HealthReason::NeedsReview))
-            .collect(),
+    let needs_review = BucketSplitResponse::new(
+        MetadataHealthGroupResponse::new(
+            health.needs_review_total,
+            health
+                .needs_review_rows
+                .iter()
+                .map(MetadataHealthItemResponse::from_missing_item)
+                .collect(),
+        ),
+        MetadataHealthGroupResponse::new(
+            health.needs_review_show_total,
+            health
+                .needs_review_show_rows
+                .iter()
+                .map(MetadataHealthItemResponse::from_missing_show)
+                .collect(),
+        ),
     );
-    let fallback = HealthGroupResponse::new(
-        health.fallback_total,
-        health
-            .fallback_rows
-            .iter()
-            .map(|i| HealthItemResponse::from_item(i, HealthReason::Fallback))
-            .collect(),
+    let fallback = BucketSplitResponse::new(
+        MetadataHealthGroupResponse::new(
+            health.fallback_total,
+            health
+                .fallback_rows
+                .iter()
+                .map(MetadataHealthItemResponse::from_missing_item)
+                .collect(),
+        ),
+        MetadataHealthGroupResponse::new(
+            health.fallback_show_total,
+            health
+                .fallback_show_rows
+                .iter()
+                .map(MetadataHealthItemResponse::from_missing_show)
+                .collect(),
+        ),
     );
     let missing_metadata = MissingMetadataResponse::new(
         MetadataHealthGroupResponse::new(
@@ -127,11 +147,13 @@ async fn get_health(
         ),
     );
 
-    let all_clear = missing.count == 0 && needs_review.count == 0;
+    let all_clear =
+        missing.count == 0 && needs_review.items.count == 0 && needs_review.shows.count == 0;
     Ok(Json(HealthReportResponse::new(
         mariner_core::util::now_secs().unwrap_or(0),
         if all_clear
-            && fallback.count == 0
+            && fallback.items.count == 0
+            && fallback.shows.count == 0
             && missing_metadata.items.count == 0
             && missing_metadata.shows.count == 0
         {
@@ -340,8 +362,10 @@ mod tests {
         let body = body_json(res).await;
         assert_eq!(body["summary"], "ok");
         assert_eq!(body["missing"]["count"], 0);
-        assert_eq!(body["needs_review"]["count"], 0);
-        assert_eq!(body["fallback"]["count"], 0);
+        assert_eq!(body["needs_review"]["items"]["count"], 0);
+        assert_eq!(body["needs_review"]["shows"]["count"], 0);
+        assert_eq!(body["fallback"]["items"]["count"], 0);
+        assert_eq!(body["fallback"]["shows"]["count"], 0);
         assert!(body["checked_at"].as_i64().is_some());
     }
 
@@ -421,6 +445,144 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn health_needs_review_and_fallback_shows_roll_up_episodes_into_one_show() {
+        use mariner_core::models::library::LibraryType;
+        use mariner_core::models::tv_season::NewTvSeason;
+        use mariner_core::models::tv_show::NewTvShow;
+        use mariner_core::write_actor::{SqlValue, TableName, WritePriority};
+
+        let db = mariner_core::test_support::test_db().await;
+        let handle = db.handle.clone();
+        let tv_lib =
+            mariner_core::test_support::seed_library(&handle, "TV", LibraryType::Tv, "").await;
+        let t = mariner_core::test_support::now_secs();
+
+        let show = mariner_core::test_support::insert_tv_show(
+            &handle,
+            &NewTvShow {
+                library_id: tv_lib.id.clone(),
+                title: "Review Show".to_owned(),
+                provider_id: None,
+                provider: None,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert show");
+        let season = mariner_core::test_support::insert_tv_season(
+            &handle,
+            &NewTvSeason {
+                show_id: show.id.clone(),
+                season_number: 1,
+                provider_id: None,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert season");
+
+        // Three episodes in the same show, each with a metadata row flagged
+        // `needs_review`; two of them also carry a fallback provider. Episodes
+        // must NOT surface individually — the show rolls up once per bucket.
+        for i in 0..3 {
+            let ep = mariner_core::models::media_item::insert(
+                &handle,
+                &mariner_core::models::media_item::NewMediaItem::builder()
+                    .library_id(tv_lib.id.clone())
+                    .path(format!("/tv/review/s01e{:02}.mkv", i + 1))
+                    .size(1_000_000)
+                    .mtime(t)
+                    .season_id(Some(season.id.clone()))
+                    .episode_number(Some(i as i64 + 1))
+                    .created_at(t)
+                    .updated_at(t)
+                    .build()
+                    .expect("valid NewMediaItem"),
+            )
+            .await
+            .expect("insert episode");
+            mariner_core::test_support::seed_media_metadata(
+                &handle,
+                &ep.id,
+                &format!("Review S1E{}", i + 1),
+            )
+            .await;
+            db.handle
+                .update(
+                    WritePriority::Low,
+                    TableName::MediaMetadata,
+                    vec!["needs_review"],
+                    vec![SqlValue::integer(1)],
+                    vec!["media_item_id"],
+                    vec![SqlValue::text(ep.id.to_string())],
+                )
+                .await
+                .expect("flag episode needs_review");
+            if i < 2 {
+                db.handle
+                    .update(
+                        WritePriority::Low,
+                        TableName::MediaMetadata,
+                        vec!["provider"],
+                        vec![SqlValue::text("fallback")],
+                        vec!["media_item_id"],
+                        vec![SqlValue::text(ep.id.to_string())],
+                    )
+                    .await
+                    .expect("mark episode fallback");
+            }
+        }
+
+        let state = crate::AppState::new(db.pool.clone(), None).with_write_actor_all(&db.handle);
+        let admin = state
+            .user_service
+            .register_first_admin("admin", "password", None)
+            .await
+            .unwrap();
+        let token = state.auth_service.create_session(admin.id).await.unwrap();
+        let app = router().with_state(state);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/admin/health")
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+
+        // 3 needs-review episodes roll into exactly ONE show row, not three.
+        assert_eq!(
+            body["needs_review"]["shows"]["count"], 1,
+            "all needs-review episodes roll into one show"
+        );
+        assert_eq!(
+            body["needs_review"]["shows"]["items"][0]["title"],
+            "Review Show"
+        );
+
+        // 2 fallback episodes roll into exactly ONE show row, not two.
+        assert_eq!(
+            body["fallback"]["shows"]["count"], 1,
+            "all fallback episodes roll into one show"
+        );
+        assert_eq!(
+            body["fallback"]["shows"]["items"][0]["title"],
+            "Review Show"
+        );
+
+        // No episode surfaces in the media-items subgroups.
+        assert_eq!(body["needs_review"]["items"]["count"], 0);
+        assert_eq!(body["fallback"]["items"]["count"], 0);
+    }
+
+    #[tokio::test]
     async fn health_reports_fallback_bucket_for_filename_title_items() {
         use mariner_core::models::library::LibraryType;
         use mariner_core::write_actor::{SqlValue, TableName, WritePriority};
@@ -474,11 +636,12 @@ mod tests {
             .unwrap();
         assert_eq!(res.status(), StatusCode::OK);
         let body = body_json(res).await;
-        assert_eq!(body["fallback"]["count"], 1);
+        assert_eq!(body["fallback"]["items"]["count"], 1);
         assert_eq!(
-            body["fallback"]["items"][0]["title"], "Stuck (2010)",
+            body["fallback"]["items"]["items"][0]["title"], "Stuck (2010)",
             "the fallback row is surfaced with its filename title"
         );
+        assert_eq!(body["fallback"]["shows"]["count"], 0);
         assert_eq!(
             body["summary"], "attention",
             "fallback items keep the page in attention"

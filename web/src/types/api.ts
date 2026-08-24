@@ -2171,6 +2171,19 @@ export interface components {
             /** Format: int64 */
             size_bytes: number;
         };
+        /**
+         * @description A generic health-bucket split into non-TV media items and whole TV shows.
+         *     Used for the needs-review and fallback buckets: episodes roll up into their
+         *     show (via EXISTS on the episode metadata), so the admin reviews/fixes the
+         *     whole show once rather than every episode row. Structurally identical to
+         *     [`MissingMetadataResponse`] (`items` + `shows`).
+         */
+        BucketSplitResponse: {
+            /** @description Non-TV media items (movies + tracks) in the bucket. */
+            items: components["schemas"]["MetadataHealthGroupResponse"];
+            /** @description Whole TV shows in the bucket (episodes rolled up). */
+            shows: components["schemas"]["MetadataHealthGroupResponse"];
+        };
         /** @description One cache directory's on-disk size. */
         CacheUsageResponse: {
             /** Format: int64 */
@@ -2397,14 +2410,15 @@ export interface components {
             /** Format: int64 */
             checked_at: number;
             /**
-             * @description Items stuck with a filename-title fallback (`provider = 'fallback'`)
-             *     awaiting a manual re-match.
+             * @description Items / shows stuck with a filename-title fallback
+             *     (`provider = 'fallback'`) awaiting a manual re-match.
              */
-            fallback: components["schemas"]["HealthGroupResponse"];
+            fallback: components["schemas"]["BucketSplitResponse"];
             libraries: components["schemas"]["LibraryPipelineStatusResponse"][];
             missing: components["schemas"]["HealthGroupResponse"];
             missing_metadata: components["schemas"]["MissingMetadataResponse"];
-            needs_review: components["schemas"]["HealthGroupResponse"];
+            /** @description Needs-review items and whole TV shows (episodes roll up into their show). */
+            needs_review: components["schemas"]["BucketSplitResponse"];
             /** @description "ok" when every bucket is empty, else "attention". */
             summary: string;
         };

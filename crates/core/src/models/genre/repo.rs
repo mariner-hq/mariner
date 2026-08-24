@@ -176,6 +176,15 @@ pub async fn find_item_ids_by_genre(
 ///
 /// `restriction` optionally excludes items whose content rating
 /// exceeds the user's maximum, mirroring the genre items listing.
+///
+/// Note: the browse-entry counts the UI shows now come from
+/// `media_item::count_genre_matches` + `count_genre_shows` (via
+/// `GenreService`), which count non-episode items + distinct TV shows so a
+/// show with many episodes never inflates the number. This legacy item-tag
+/// legacy item-tag count (which counts raw `media_item_genres` rows, episodes included) is
+/// retained only for internal callers that want the raw tag total.
+// Used by this crate's tests only.
+#[cfg_attr(not(test), allow(dead_code))]
 pub async fn count_items_by_genre(
     pool: &SqlitePool,
     genre_id: GenreId,
@@ -197,8 +206,11 @@ pub async fn count_items_by_genre(
 
 /// Batch-count tagged items for multiple genres in a single GROUP BY query.
 ///
-/// Returns a map from `genre_id` → count. Genres with zero tagged items are
-/// omitted from the map — callers should treat a missing key as count 0.
+/// Legacy raw-tag count (`media_item_genres` rows, episodes included) — the
+/// browse-entry counts the UI shows now come from
+/// `media_item::count_genre_browse_entries_batch` via `GenreService`.
+/// Retained only for internal callers needing the raw tag total.
+#[cfg_attr(not(test), allow(dead_code))]
 pub async fn count_items_by_genres_batch(
     pool: &SqlitePool,
     genre_ids: &[GenreId],

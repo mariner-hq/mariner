@@ -9,9 +9,9 @@ import { cn } from "@/lib/utils";
 export const PRIMARY_NAV = [
   { to: "/", label: strings.shell.nav.home, icon: Home },
   { to: "/library", label: strings.shell.nav.libraries, icon: Film },
-  { to: "/favorites", label: strings.shell.nav.favorites, icon: Heart },
-  { to: "/collections", label: strings.shell.nav.collections, icon: Library },
   { to: "/genres", label: strings.shell.nav.genres, icon: Tags },
+  { to: "/collections", label: strings.shell.nav.collections, icon: Library },
+  { to: "/favorites", label: strings.shell.nav.favorites, icon: Heart },
   { to: "/people", label: strings.shell.nav.people, icon: Users },
   { to: "/downloads", label: strings.downloads.title, icon: Download },
 ] as const;

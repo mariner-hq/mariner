@@ -80,25 +80,67 @@ export function AdminHealthPage() {
             </p>
           </div>
 
-          <HealthBucket
-            title={strings.admin.healthReal.needsReview}
-            body={strings.admin.healthReal.needsReviewBody}
-            items={data.needs_review.items}
-            actionLabel={strings.admin.healthReal.fixMetadata}
-            actionIcon="fix"
-            busy={false}
-            onAction={(item) => setResolveTarget({ id: item.id, label: item.title ?? item.path })}
-          />
+          <section aria-label={strings.admin.healthReal.needsReview}>
+            <h2 className="text-headline-md font-headline-md text-on-surface">{strings.admin.healthReal.needsReview}</h2>
+            <p className="mt-0.5 text-sm text-on-surface-variant">{strings.admin.healthReal.needsReviewBody}</p>
+            <div className="mt-4 grid gap-4 lg:grid-cols-3">
+              <MetadataBucket
+                title={strings.admin.healthReal.metadataItems}
+                group={data.needs_review.items}
+                actionLabel={strings.admin.healthReal.fixMetadata}
+                onAction={(entry) => setResolveTarget({ id: entry.id, label: entry.title })}
+              />
+              <MetadataBucket
+                title={strings.admin.healthReal.metadataShows}
+                group={data.needs_review.shows}
+                actionLabel={strings.admin.healthReal.enrichShow}
+                actionIcon="enrich"
+                busyShowId={enrichingShowId}
+                onAction={(entry) => {
+                  setEnrichingShowId(entry.id);
+                  setActionError(null);
+                  enrichShow.mutate(entry.id, {
+                    onError: (err) =>
+                      setActionError(
+                        isApiError(err) ? err.message : strings.common.unknownError,
+                      ),
+                    onSettled: () => setEnrichingShowId(null),
+                  });
+                }}
+              />
+            </div>
+          </section>
 
-          <HealthBucket
-            title={strings.admin.healthReal.fallback}
-            body={strings.admin.healthReal.fallbackBody}
-            items={data.fallback.items}
-            actionLabel={strings.admin.healthReal.fixMetadata}
-            actionIcon="fix"
-            busy={false}
-            onAction={(item) => setResolveTarget({ id: item.id, label: item.title ?? item.path })}
-          />
+          <section aria-label={strings.admin.healthReal.fallback}>
+            <h2 className="text-headline-md font-headline-md text-on-surface">{strings.admin.healthReal.fallback}</h2>
+            <p className="mt-0.5 text-sm text-on-surface-variant">{strings.admin.healthReal.fallbackBody}</p>
+            <div className="mt-4 grid gap-4 lg:grid-cols-3">
+              <MetadataBucket
+                title={strings.admin.healthReal.metadataItems}
+                group={data.fallback.items}
+                actionLabel={strings.admin.healthReal.fixMetadata}
+                onAction={(entry) => setResolveTarget({ id: entry.id, label: entry.title })}
+              />
+              <MetadataBucket
+                title={strings.admin.healthReal.metadataShows}
+                group={data.fallback.shows}
+                actionLabel={strings.admin.healthReal.enrichShow}
+                actionIcon="enrich"
+                busyShowId={enrichingShowId}
+                onAction={(entry) => {
+                  setEnrichingShowId(entry.id);
+                  setActionError(null);
+                  enrichShow.mutate(entry.id, {
+                    onError: (err) =>
+                      setActionError(
+                        isApiError(err) ? err.message : strings.common.unknownError,
+                      ),
+                    onSettled: () => setEnrichingShowId(null),
+                  });
+                }}
+              />
+            </div>
+          </section>
 
           <HealthBucket
             title={strings.admin.healthReal.missing}

@@ -390,3 +390,84 @@ pub async fn count_missing_metadata(pool: &SqlitePool) -> Result<i64, ModelError
     .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
     Ok(row.0)
 }
+
+/// Shows with at least one episode flagged `needs_review` — the health page's
+/// needs-review shows bucket. Episodes roll up into their show via the EXISTS
+/// on `tv_seasons`/`media_items`, so the admin reviews the whole show once
+/// rather than every flagged episode. Show metadata itself has a poster/overview
+/// only (no `needs_review`), so the predicate keys off episode metadata rows.
+/// Ordered newest first, capped like the other buckets.
+pub async fn find_needs_review_shows(
+    pool: &SqlitePool,
+    limit: i64,
+) -> Result<Vec<ShowHealthItem>, ModelError> {
+    sqlx::query_as::<_, ShowHealthItem>(
+        "SELECT s.id AS id, s.title AS title \
+         FROM tv_shows s \
+         WHERE EXISTS (SELECT 1 FROM tv_seasons tvs \
+                       JOIN media_items mi ON mi.season_id = tvs.id \
+                       JOIN media_metadata mm ON mm.media_item_id = mi.id \
+                       WHERE tvs.show_id = s.id AND mm.needs_review = 1) \
+         ORDER BY s.updated_at DESC LIMIT ?1",
+    )
+    .bind(limit)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
+/// Count shows with at least one episode flagged `needs_review` (same predicate
+/// as [`find_needs_review_shows`](Self::find_needs_review_shows)).
+pub async fn count_needs_review_shows(pool: &SqlitePool) -> Result<i64, ModelError> {
+    let row: (i64,) = sqlx::query_as(
+        "SELECT COUNT(*) FROM tv_shows s \
+         WHERE EXISTS (SELECT 1 FROM tv_seasons tvs \
+                       JOIN media_items mi ON mi.season_id = tvs.id \
+                       JOIN media_metadata mm ON mm.media_item_id = mi.id \
+                       WHERE tvs.show_id = s.id AND mm.needs_review = 1)",
+    )
+    .fetch_one(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    Ok(row.0)
+}
+
+/// Shows with at least one episode stuck with a filename-title fallback row
+/// (`provider = 'fallback'`) — the health page's fallback shows bucket. Like
+/// [`find_needs_review_shows`](Self::find_needs_review_shows), episodes roll up
+/// into their show so the admin re-matches the whole show once. Ordered newest
+/// first, capped like the other buckets.
+pub async fn find_fallback_shows(
+    pool: &SqlitePool,
+    limit: i64,
+) -> Result<Vec<ShowHealthItem>, ModelError> {
+    sqlx::query_as::<_, ShowHealthItem>(
+        "SELECT s.id AS id, s.title AS title \
+         FROM tv_shows s \
+         WHERE EXISTS (SELECT 1 FROM tv_seasons tvs \
+                       JOIN media_items mi ON mi.season_id = tvs.id \
+                       JOIN media_metadata mm ON mm.media_item_id = mi.id \
+                       WHERE tvs.show_id = s.id AND mm.provider = 'fallback') \
+         ORDER BY s.updated_at DESC LIMIT ?1",
+    )
+    .bind(limit)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))
+}
+
+/// Count shows with at least one episode carrying a fallback row (same predicate
+/// as [`find_fallback_shows`](Self::find_fallback_shows)).
+pub async fn count_fallback_shows(pool: &SqlitePool) -> Result<i64, ModelError> {
+    let row: (i64,) = sqlx::query_as(
+        "SELECT COUNT(*) FROM tv_shows s \
+         WHERE EXISTS (SELECT 1 FROM tv_seasons tvs \
+                       JOIN media_items mi ON mi.season_id = tvs.id \
+                       JOIN media_metadata mm ON mm.media_item_id = mi.id \
+                       WHERE tvs.show_id = s.id AND mm.provider = 'fallback')",
+    )
+    .fetch_one(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    Ok(row.0)
+}

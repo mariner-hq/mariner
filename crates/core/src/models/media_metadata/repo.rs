@@ -141,25 +141,36 @@ pub async fn find_by_media_item_ids(
         .map_err(|e| ModelError::DatabaseError(e.to_string()))
 }
 
-/// Count metadata rows flagged `needs_review` — the admin health check's
-/// needs-review bucket.
+/// Count non-episode metadata rows flagged `needs_review` — the admin health
+/// check's needs-review media-items bucket. Episodes (rows whose `media_items`
+/// row has a `season_id`) are excluded; TV shows roll up separately via
+/// [`crate::models::tv_show::count_needs_review_shows`].
 pub async fn count_needs_review(pool: &SqlitePool) -> Result<i64, ModelError> {
-    let row: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM media_metadata WHERE needs_review = 1")
-        .fetch_one(pool)
-        .await
-        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    let row: (i64,) = sqlx::query_as(
+        "SELECT COUNT(*) FROM media_metadata mm \
+         JOIN media_items mi ON mi.id = mm.media_item_id \
+         WHERE mm.needs_review = 1 AND mi.season_id IS NULL",
+    )
+    .fetch_one(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
     Ok(row.0)
 }
 
-/// Count metadata rows written as a filename-title fallback
+/// Count non-episode metadata rows written as a filename-title fallback
 /// (`provider = 'fallback'`) — items a failed enrichment left with a bare
 /// title, surfaced in the admin health check so they can be re-matched.
+/// Episodes are excluded; TV shows roll up separately via
+/// [`crate::models::tv_show::count_fallback_shows`].
 pub async fn count_fallback_metadata(pool: &SqlitePool) -> Result<i64, ModelError> {
-    let row: (i64,) =
-        sqlx::query_as("SELECT COUNT(*) FROM media_metadata WHERE provider = 'fallback'")
-            .fetch_one(pool)
-            .await
-            .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    let row: (i64,) = sqlx::query_as(
+        "SELECT COUNT(*) FROM media_metadata mm \
+         JOIN media_items mi ON mi.id = mm.media_item_id \
+         WHERE mm.provider = 'fallback' AND mi.season_id IS NULL",
+    )
+    .fetch_one(pool)
+    .await
+    .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
     Ok(row.0)
 }
 
