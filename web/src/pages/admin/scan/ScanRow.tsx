@@ -1,10 +1,13 @@
 import { useState } from "react";
 import { AlertCircle, CalendarClock, Loader2, Play } from "lucide-react";
-import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { TableCell, TableRow } from "@/components/ui/Table";
 import { useStartScan, useScanProgress } from "@/hooks/use-scan";
-import { isBackgroundProcessing } from "@/hooks/scan-state";
+import {
+  isBackgroundProcessing,
+  phasesElapsed,
+  type ScanProgressState,
+} from "@/hooks/scan-state";
 import { useTrickplayStatus } from "@/hooks/use-trickplay-status";
 import { isApiError } from "@/lib/api";
 import { strings } from "@/lib/strings";
@@ -14,8 +17,9 @@ import type { components } from "@/types/api";
 type LibraryResponse = components["schemas"]["LibraryResponse"];
 type ScanScheduleResponse = components["schemas"]["ScanScheduleResponse"];
 
-/** One library's scan row: status badge (live SSE ticker), schedule summary,
- *  and Run Now / Schedule actions. */
+/** One library's scan row: live per-phase status (counters from the SSE
+ *  ticker refined by the API status), schedule summary, and Run Now / Schedule
+ *  actions. */
 export function ScanRow({
   library,
   schedule,
@@ -58,27 +62,12 @@ export function ScanRow({
         <span className="block text-xs text-on-surface-variant">{strings.admin.itemsCount(library.item_count)}</span>
       </TableCell>
       <TableCell>
-        <div className="space-y-1">
-          {scanning || processing ? (
-            <Badge variant="accent" className="gap-1">
-              <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
-              {strings.admin.scan.scanning}
-            </Badge>
-          ) : library.last_scan_at != null ? (
-            <span className="text-sm text-on-surface-variant">{strings.admin.scan.lastComplete}</span>
-          ) : (
-            <span className="text-sm text-on-surface-variant">{strings.admin.libraries.neverScanned}</span>
-          )}
-          {trickplayStatus !== undefined && trickplayStatus.queue_depth > 0 && (
-            <Badge variant="accent" className="gap-1">
-              <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
-              {strings.scan.bgTrickplay(
-                trickplayStatus.generated,
-                trickplayStatus.generated + trickplayStatus.queue_depth,
-              )}
-            </Badge>
-          )}
-        </div>
+        <ScanStatusCell
+          library={library}
+          ticker={ticker}
+          scanning={scanning}
+          trickplayStatus={trickplayStatus}
+        />
       </TableCell>
       <TableCell>
         <span className="text-sm text-on-surface-variant">
@@ -117,5 +106,80 @@ export function ScanRow({
         </div>
       </TableCell>
     </TableRow>
+  );
+}
+
+/** The status cell: a walk spinner while scanning, then live per-phase
+ *  progress lines (enrichment / probe / trickplay with counters + honest
+ *  elapsed) rather than an opaque spinner. Trickplay comes from the polled
+ *  pool snapshot; enrichment/probe counters from the SSE ticker refined by the
+ *  API status. Falls back to the terminal "last complete" once all is done. */
+function ScanStatusCell({
+  library,
+  ticker,
+  scanning,
+  trickplayStatus,
+}: {
+  library: LibraryResponse;
+  ticker: ScanProgressState | undefined;
+  scanning: boolean;
+  trickplayStatus: components["schemas"]["TrickplayStatusResponse"] | undefined;
+}) {
+  const enrichDone = ticker?.enrichDone ?? library.enrichment_done;
+  const enrichTotal = ticker?.enrichTotal ?? library.enrichment_total;
+  const enrichFailed = ticker?.enrichFailed ?? library.enrichment_failed;
+  const probeDone = ticker?.probeDone ?? library.probe_done;
+  const probeTotal = ticker?.probeTotal ?? library.probe_total;
+  const { enrichElapsed, probeElapsed, trickplayElapsed } = phasesElapsed(ticker ?? {});
+
+  // Don't show misleading "0 processed" before the first SSE tick.
+  const hasLiveEnrichment = ticker?.enrichTotal !== undefined;
+  const hasLiveProbe = ticker?.probeTotal !== undefined;
+
+  const enrichRunning = library.enrichment_status === "running";
+  const probeRunning = library.probe_status === "running";
+  const trickplayQueued = (trickplayStatus?.queue_depth ?? 0) > 0;
+  const hasActivePool = enrichRunning || probeRunning || trickplayQueued;
+  const trickplayDone = trickplayStatus?.generated ?? ticker?.trickplayDone ?? 0;
+  const trickplayTotal = (trickplayStatus?.generated ?? 0) + (trickplayStatus?.queue_depth ?? 0);
+
+  return (
+    <div className="space-y-1 text-xs text-on-surface-variant">
+      {scanning ? (
+        <span className="inline-flex items-center gap-1 font-medium text-accent-sea-glass">
+          <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+          {strings.admin.scan.scanning}
+        </span>
+      ) : hasActivePool ? (
+        <>
+          {enrichRunning && (
+            <span className="inline-flex items-center gap-1">
+              <Loader2 className="h-3 w-3 animate-spin text-accent-sea-glass" aria-hidden="true" />
+              {hasLiveEnrichment
+                ? strings.scan.bgMetadata(enrichDone, enrichTotal, enrichFailed, enrichElapsed)
+                : strings.scan.enriching}
+            </span>
+          )}
+          {probeRunning && (
+            <span className="inline-flex items-center gap-1">
+              <Loader2 className="h-3 w-3 animate-spin text-accent-sea-glass" aria-hidden="true" />
+              {hasLiveProbe
+                ? strings.scan.bgProbe(probeDone, probeTotal, probeElapsed)
+                : strings.scan.probing}
+            </span>
+          )}
+          {trickplayQueued && (
+            <span className="inline-flex items-center gap-1">
+              <Loader2 className="h-3 w-3 animate-spin text-accent-sea-glass" aria-hidden="true" />
+              {strings.scan.bgTrickplay(trickplayDone, trickplayTotal, trickplayElapsed)}
+            </span>
+          )}
+        </>
+      ) : library.last_scan_at != null ? (
+        <span>{strings.admin.scan.lastComplete}</span>
+      ) : (
+        <span>{strings.admin.libraries.neverScanned}</span>
+      )}
+    </div>
   );
 }
