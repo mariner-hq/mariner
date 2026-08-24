@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 import { authSession } from "@/test/mocks/auth";
 import { createClientMockShape, createClientMocks } from "@/test/mocks/client";
-import { makeItem, makeLibrary, makeMovieEntry } from "@/test/factories";
+import { makeItem, makeLibrary, makeMovieEntry, makeShow, makeTvEntry } from "@/test/factories";
 
 const { clientRef } = vi.hoisted(() => ({
   clientRef: { current: null as ReturnType<typeof createClientMockShape> | null },
@@ -92,6 +92,34 @@ describe("HomePage", () => {
     expect(screen.getByText("Continue watching")).toBeInTheDocument();
     expect(screen.getByText("Latest additions")).toBeInTheDocument();
     expect((await screen.findAllByText("The Silent Void")).length).toBeGreaterThan(0);
+  });
+
+  it("features a whole TV show (not its episodes) in the hero and latest rows", async () => {
+    listGetMock.mockResolvedValue(apiOk([LIBRARY]));
+    // A TV library returns a `kind:"tv"` entry — a whole show with seasons.
+    // Its episodes must never appear as separate hero/latest cards.
+    itemsGetMock.mockResolvedValue(
+      apiOk({
+        items: [
+          makeMovieEntry({ id: "movie-1", title: "A Movie", updated_at: 30 }),
+          makeTvEntry({
+            show: makeShow({ id: "show-1", title: "Ahmed's Series", updated_at: 40 }),
+            seasons: [{ episodes: [makeItem({ id: "ep-1", title: "S01E01" })] }],
+          }),
+        ],
+        total: 2,
+        offset: 0,
+        limit: 8,
+      }),
+    );
+    continueWatchingMock.mockResolvedValue(apiOk([]));
+
+    renderHomePage();
+
+    // The whole show surfaces (in the hero and/or the latest row)…
+    expect(await screen.findAllByText("Ahmed's Series")).not.toHaveLength(0);
+    // …but its episode is never featured as a separate card.
+    expect(screen.queryByText("S01E01")).not.toBeInTheDocument();
   });
 
   it("shows the admin empty state when there are no libraries", async () => {
