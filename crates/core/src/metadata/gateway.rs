@@ -159,6 +159,16 @@ impl Gateway {
         names
     }
 
+    /// The FIRST configured match provider for a library type (config order) —
+    /// the default the manual-resolve modal should preselect for that media
+    /// type. Returns `None` when the type has no match providers configured.
+    pub fn default_provider_for(&self, library_type: &LibraryType) -> Option<String> {
+        self.match_providers
+            .get(library_type)
+            .and_then(|providers| providers.first())
+            .map(|p| p.name().to_owned())
+    }
+
     /// Run a raw search against **one** named provider (case-insensitive),
     /// returning every candidate — the manual-resolve modal's search step.
     /// The gateway's auto-selection is bypassed: the human picks.
@@ -184,7 +194,8 @@ impl Gateway {
     ) -> Result<ProviderMetadata, GatewayError> {
         let provider = self.find_match_provider(name, library_type)?;
         self.pace(provider.name()).await;
-        Ok(provider.fetch_details(provider_id).await?)
+        let canonical_id = provider.canonical_provider_id(provider_id, library_type);
+        Ok(provider.fetch_details(&canonical_id).await?)
     }
 
     /// Locate a match provider by display name (case-insensitive) among the
@@ -324,6 +335,7 @@ mod tests {
     use crate::metadata::providers::{NotFoundProvider, StubProvider};
     use crate::metadata::types::ProviderMediaType;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::Mutex;
 
     fn stub_match() -> Arc<dyn MatchProvider> {
         Arc::new(StubProvider::new())
@@ -866,5 +878,107 @@ mod tests {
         let parsed = parsed("Movie", None);
         let sel = select_best(results, &parsed).unwrap();
         assert!(sel.needs_review);
+    }
+
+    // ── default provider + provider-id canonicalization ─────────────────────
+
+    /// Records the raw id passed to `fetch_details` so tests can assert the
+    /// gateway canonicalized a bare id before forwarding it.
+    struct PrefixCanonicalizingProvider {
+        last_fetched: Mutex<Option<String>>,
+    }
+    #[async_trait::async_trait]
+    impl MatchProvider for PrefixCanonicalizingProvider {
+        fn name(&self) -> &'static str {
+            "prefix"
+        }
+        fn canonical_provider_id(&self, id: &str, library_type: &LibraryType) -> String {
+            if id.starts_with("movie-") || id.starts_with("tv-") {
+                return id.to_owned();
+            }
+            match library_type {
+                LibraryType::Movie => format!("movie-{id}"),
+                LibraryType::Tv => format!("tv-{id}"),
+                _ => id.to_owned(),
+            }
+        }
+        async fn search(
+            &self,
+            _q: &str,
+            _lt: &LibraryType,
+        ) -> Result<Vec<ProviderSearchResult>, ProviderError> {
+            Ok(vec![])
+        }
+        async fn fetch_details(&self, id: &str) -> Result<ProviderMetadata, ProviderError> {
+            *self.last_fetched.lock().unwrap() = Some(id.to_owned());
+            Ok(ProviderMetadata {
+                provider_id: id.to_owned(),
+                title: "Inception".into(),
+                year: Some(2010),
+                media_type: ProviderMediaType::Movie,
+                runtime: None,
+                overview: None,
+                poster_url: None,
+                provider: "prefix".into(),
+                release_date: None,
+                vote_average: None,
+                vote_count: None,
+                content_rating: None,
+                genres: vec![],
+                cast: vec![],
+                crew: vec![],
+                seasons: vec![],
+                artist_credits: vec![],
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn gateway_default_provider_is_first_configured() {
+        let gateway = Gateway::new().with_match_providers(
+            LibraryType::Movie,
+            vec![Arc::new(PrefixCanonicalizingProvider {
+                last_fetched: Mutex::new(None),
+            })],
+        );
+        assert_eq!(
+            gateway.default_provider_for(&LibraryType::Movie),
+            Some("prefix".to_owned()),
+            "first-configured provider is the default"
+        );
+        assert_eq!(
+            gateway.default_provider_for(&LibraryType::Tv),
+            None,
+            "unconfigured type has no default"
+        );
+    }
+
+    #[tokio::test]
+    async fn gateway_fetch_details_canonicalizes_bare_provider_id() {
+        let provider = Arc::new(PrefixCanonicalizingProvider {
+            last_fetched: Mutex::new(None),
+        });
+        let gateway =
+            Gateway::new().with_match_providers(LibraryType::Movie, vec![provider.clone()]);
+
+        // A bare id is canonicalized before it reaches fetch_details, and the
+        // returned metadata carries the canonical scoped form (so the apply
+        // path persists it that way).
+        let meta = gateway
+            .fetch_provider_details("prefix", "12345", &LibraryType::Movie)
+            .await
+            .unwrap();
+        assert_eq!(
+            provider.last_fetched.lock().unwrap().as_deref(),
+            Some("movie-12345")
+        );
+        assert_eq!(meta.provider_id, "movie-12345");
+
+        // An already-scoped id passes through untouched.
+        let meta = gateway
+            .fetch_provider_details("prefix", "movie-999", &LibraryType::Movie)
+            .await
+            .unwrap();
+        assert_eq!(meta.provider_id, "movie-999");
     }
 }

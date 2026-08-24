@@ -254,6 +254,13 @@ impl MatchProvider for ItunesProvider {
             artist_credits,
         })
     }
+
+    fn canonical_provider_id(&self, id: &str, _library_type: &LibraryType) -> String {
+        if id.starts_with("itunes-music-") {
+            return id.to_owned();
+        }
+        format!("itunes-music-{id}")
+    }
 }
 
 use super::urlencoding;
@@ -314,6 +321,20 @@ mod tests {
         let client = crate::metadata::http_client::build_test_http_client();
         let provider = ItunesProvider::with_mock_base(client, server.uri());
         (server, provider)
+    }
+
+    #[tokio::test]
+    async fn itunes_canonical_provider_id_scopes_bare_ids_and_passes_through_scoped() {
+        let (server, provider) = mock_setup().await;
+        println!("{server:?}"); // keep the server bound for the provider's lifetime
+        assert_eq!(
+            provider.canonical_provider_id("987", &LibraryType::Music),
+            "itunes-music-987"
+        );
+        assert_eq!(
+            provider.canonical_provider_id("itunes-music-987", &LibraryType::Music),
+            "itunes-music-987"
+        );
     }
 
     #[tokio::test]

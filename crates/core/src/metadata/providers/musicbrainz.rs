@@ -467,6 +467,13 @@ impl MatchProvider for MusicBrainzProvider {
             artist_credits,
         })
     }
+
+    fn canonical_provider_id(&self, id: &str, _library_type: &LibraryType) -> String {
+        if id.starts_with(PROVIDER_ID_MUSIC_PREFIX) {
+            return id.to_owned();
+        }
+        format!("{PROVIDER_ID_MUSIC_PREFIX}{id}")
+    }
 }
 
 // ---------------------------------------------------------------------------

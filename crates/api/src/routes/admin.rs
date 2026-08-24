@@ -9,13 +9,14 @@ use crate::middleware::{require_admin, AuthUser};
 use crate::routes::dto::{
     BucketSplitResponse, DuplicateGroupResponse, HealthGroupResponse, HealthItemResponse,
     HealthReason, HealthReportResponse, LibraryPipelineStatusResponse, MetadataCandidateResponse,
-    MetadataHealthGroupResponse, MetadataHealthItemResponse, MetadataProvidersResponse,
-    MissingMetadataResponse, ProviderApplyRequest, ProviderSearchRequest,
+    MetadataHealthGroupResponse, MetadataHealthItemResponse, MetadataProviderDefaults,
+    MetadataProvidersResponse, MissingMetadataResponse, ProviderApplyRequest,
+    ProviderSearchRequest,
 };
 use axum::extract::{Path, State};
 use axum::routing::get;
 use axum::{Json, Router};
-use mariner_core::domain::ItemId;
+use mariner_core::domain::{ItemId, ShowId};
 use mariner_core::services::{EnrichmentService, ServiceError};
 
 /// Routes for `/api/v1/admin/*`.
@@ -34,6 +35,14 @@ pub fn router() -> Router<crate::AppState> {
         .route(
             "/api/v1/admin/metadata/:item_id/apply",
             axum::routing::post(apply_metadata),
+        )
+        .route(
+            "/api/v1/admin/shows/:show_id/metadata/search",
+            axum::routing::post(search_show_metadata),
+        )
+        .route(
+            "/api/v1/admin/shows/:show_id/metadata/apply",
+            axum::routing::post(apply_show_metadata),
         )
 }
 
@@ -190,11 +199,18 @@ async fn get_metadata_providers(
     auth: AuthUser,
 ) -> Result<Json<MetadataProvidersResponse>, ApiError> {
     require_admin(&auth)?;
-    let names = match service {
-        Some(service) => service.provider_names(),
-        None => Vec::new(),
+    let (names, movie, tv) = match service {
+        Some(service) => (
+            service.provider_names(),
+            service.default_provider_for(&mariner_core::models::LibraryType::Movie),
+            service.default_provider_for(&mariner_core::models::LibraryType::Tv),
+        ),
+        None => (Vec::new(), None, None),
     };
-    Ok(Json(MetadataProvidersResponse::new(names)))
+    Ok(Json(MetadataProvidersResponse::new(
+        names,
+        MetadataProviderDefaults::new(movie, tv),
+    )))
 }
 
 /// Search one named provider for a media item — returns every candidate so
@@ -287,6 +303,105 @@ async fn apply_metadata(
     service
         .apply_provider_metadata(
             ItemId::parse_str(&item_id)?,
+            &req.provider,
+            &req.provider_id,
+        )
+        .await
+        .map_err(|e| ApiError::from(ServiceError::from(e)))?;
+    Ok(axum::http::StatusCode::NO_CONTENT)
+}
+
+/// Search one named provider for a whole TV show — returns every candidate so
+/// the admin can pick (the health page's manual-resolve modal for an
+/// unresolved show). Admin only.
+#[utoipa::path(
+    post,
+    path = "/api/v1/admin/shows/{show_id}/metadata/search",
+    request_body = ProviderSearchRequest,
+    params(
+        ("show_id" = String, Path, description = "TV show id"),
+    ),
+    responses(
+        (status = 200, description = "Provider candidates", body = Vec<MetadataCandidateResponse>),
+        (status = 401, description = "Authentication required"),
+        (status = 403, description = "Admin only"),
+        (status = 404, description = "Show or provider not found"),
+        (status = 503, description = "No metadata providers configured"),
+        (status = 502, description = "Upstream provider failure", body = crate::error::ErrorBody),
+    ),
+    tag = "admin"
+)]
+async fn search_show_metadata(
+    State(service): State<Option<EnrichmentService>>,
+    auth: AuthUser,
+    Path(show_id): Path<String>,
+    Json(req): Json<ProviderSearchRequest>,
+) -> Result<Json<Vec<MetadataCandidateResponse>>, ApiError> {
+    require_admin(&auth)?;
+    let service = service.ok_or_else(|| {
+        ApiError::ServiceUnavailable("no metadata providers configured on this server".to_owned())
+    })?;
+    if req.query.trim().is_empty() {
+        return Err(ApiError::Model(
+            mariner_core::models::error::ModelError::InvalidFieldValue {
+                field_name: "query".into(),
+                message: "query must not be empty".into(),
+            },
+        ));
+    }
+    let candidates = service
+        .search_provider_for_show(ShowId::parse_str(&show_id)?, &req.provider, &req.query)
+        .await
+        .map_err(|e| ApiError::from(ServiceError::from(e)))?;
+    Ok(Json(
+        candidates
+            .iter()
+            .map(MetadataCandidateResponse::from_result)
+            .collect(),
+    ))
+}
+
+/// Persist a provider entry (fetched by its provider id) for a whole TV show —
+/// the health page's manual-resolve confirm step for an unresolved show. Admin
+/// only.
+#[utoipa::path(
+    post,
+    path = "/api/v1/admin/shows/{show_id}/metadata/apply",
+    request_body = ProviderApplyRequest,
+    params(
+        ("show_id" = String, Path, description = "TV show id"),
+    ),
+    responses(
+        (status = 204, description = "Metadata applied"),
+        (status = 401, description = "Authentication required"),
+        (status = 403, description = "Admin only"),
+        (status = 404, description = "Show or provider not found"),
+        (status = 503, description = "No metadata providers configured"),
+        (status = 502, description = "Upstream provider failure", body = crate::error::ErrorBody),
+    ),
+    tag = "admin"
+)]
+async fn apply_show_metadata(
+    State(service): State<Option<EnrichmentService>>,
+    auth: AuthUser,
+    Path(show_id): Path<String>,
+    Json(req): Json<ProviderApplyRequest>,
+) -> Result<axum::http::StatusCode, ApiError> {
+    require_admin(&auth)?;
+    let service = service.ok_or_else(|| {
+        ApiError::ServiceUnavailable("no metadata providers configured on this server".to_owned())
+    })?;
+    if req.provider_id.trim().is_empty() {
+        return Err(ApiError::Model(
+            mariner_core::models::error::ModelError::InvalidFieldValue {
+                field_name: "provider_id".into(),
+                message: "provider_id must not be empty".into(),
+            },
+        ));
+    }
+    service
+        .apply_provider_metadata_for_show(
+            ShowId::parse_str(&show_id)?,
             &req.provider,
             &req.provider_id,
         )
@@ -703,5 +818,169 @@ mod tests {
             "items stay capped at 50"
         );
         assert_eq!(body["summary"], "attention");
+    }
+
+    #[tokio::test]
+    async fn metadata_providers_reports_defaults_for_movie_and_tv() {
+        use mariner_core::metadata::gateway::Gateway;
+        use mariner_core::metadata::providers::StubProvider;
+        use mariner_core::models::LibraryType;
+        use mariner_core::services::EnrichmentService;
+        use std::sync::Arc;
+
+        let db = mariner_core::test_support::test_db().await;
+        // movie → stub (default), tv → stub-stub; the defaults map must carry
+        // the FIRST configured provider per type.
+        let stub = Arc::new(StubProvider::new());
+        let gateway = Gateway::new()
+            .with_match_providers(LibraryType::Movie, vec![stub.clone()])
+            .with_match_providers(LibraryType::Tv, vec![stub.clone(), stub.clone()]);
+        let enrichment = EnrichmentService::new(
+            db.pool.clone(),
+            gateway,
+            mariner_core::events::EventBus::new(),
+            db.handle.clone(),
+        );
+        let state = crate::AppState::new(db.pool.clone(), None)
+            .with_write_actor_all(&db.handle)
+            .with_enrichment(enrichment);
+        let admin = state
+            .user_service
+            .register_first_admin("admin", "password", None)
+            .await
+            .unwrap();
+        let token = state.auth_service.create_session(admin.id).await.unwrap();
+        let app = router().with_state(state);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/admin/metadata/providers")
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        assert_eq!(body["names"].as_array().unwrap().len(), 1);
+        assert_eq!(body["names"][0], "stub");
+        assert_eq!(body["defaults"]["movie"], "stub");
+        assert_eq!(body["defaults"]["tv"], "stub");
+    }
+
+    #[tokio::test]
+    async fn metadata_providers_defaults_are_null_without_enrichment() {
+        let (state, token, _db) = crate::test_helpers::authenticated_test_state().await;
+        let app = router().with_state(state);
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/admin/metadata/providers")
+                    .header("cookie", format!("mariner_session={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        assert_eq!(body["names"].as_array().unwrap().len(), 0);
+        assert!(body["defaults"]["movie"].is_null());
+        assert!(body["defaults"]["tv"].is_null());
+    }
+
+    #[tokio::test]
+    async fn show_metadata_search_and_apply_handlers_work() {
+        use mariner_core::metadata::gateway::Gateway;
+        use mariner_core::metadata::providers::StubProvider;
+        use mariner_core::models::library::LibraryType;
+        use mariner_core::models::tv_show::NewTvShow;
+        use mariner_core::services::EnrichmentService;
+        use std::sync::Arc;
+
+        let db = mariner_core::test_support::test_db().await;
+        let tv_lib =
+            mariner_core::test_support::seed_library(&db.handle, "TV", LibraryType::Tv, "").await;
+        let t = mariner_core::test_support::now_secs();
+        let show = mariner_core::test_support::insert_tv_show(
+            &db.handle,
+            &NewTvShow {
+                library_id: tv_lib.id.clone(),
+                title: "Full Test Show".to_owned(),
+                provider_id: None,
+                provider: None,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert show");
+
+        let stub = Arc::new(StubProvider::new());
+        let gateway = Gateway::new().with_match_providers(LibraryType::Tv, vec![stub]);
+        let enrichment = EnrichmentService::new(
+            db.pool.clone(),
+            gateway,
+            mariner_core::events::EventBus::new(),
+            db.handle.clone(),
+        );
+        let state = crate::AppState::new(db.pool.clone(), None)
+            .with_write_actor_all(&db.handle)
+            .with_enrichment(enrichment);
+        let admin = state
+            .user_service
+            .register_first_admin("admin", "password", None)
+            .await
+            .unwrap();
+        let token = state.auth_service.create_session(admin.id).await.unwrap();
+        let app = router().with_state(state);
+
+        // Search returns stub candidates for the show.
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/api/v1/admin/shows/{}/metadata/search", show.id))
+                    .header("cookie", format!("mariner_session={token}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        "{\"provider\":\"stub\",\"query\":\"Full Test Show\"}".to_owned(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        assert!(
+            !body.as_array().unwrap().is_empty(),
+            "search should return at least one candidate"
+        );
+
+        // Apply persists the chosen provider entry to the whole show.
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/api/v1/admin/shows/{}/metadata/apply", show.id))
+                    .header("cookie", format!("mariner_session={token}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        "{\"provider\":\"stub\",\"provider_id\":\"stub-tv-full\"}".to_owned(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::NO_CONTENT);
+
+        let updated = mariner_core::models::tv_show::find_by_id(&db.pool, show.id)
+            .await
+            .expect("find show");
+        assert_eq!(updated.provider.as_deref(), Some("stub"));
+        assert_eq!(updated.provider_id.as_deref(), Some("stub-tv-full"));
     }
 }

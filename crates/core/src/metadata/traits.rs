@@ -37,6 +37,15 @@ pub trait MatchProvider: Send + Sync {
     /// Fetch full metadata for the item identified by `provider_id`.
     async fn fetch_details(&self, provider_id: &str) -> Result<ProviderMetadata, ProviderError>;
 
+    /// Return `id` in canonical scoped form for this provider — e.g. TMDB
+    /// returns `tmdb-movie-<id>` for a movie library. If `id` already carries
+    /// this provider's prefix(es) for any media type, it is returned unchanged
+    /// (a scoped id is unambiguous). Providers without a per-media-type prefix
+    /// keep the default identity implementation.
+    fn canonical_provider_id(&self, id: &str, _library_type: &LibraryType) -> String {
+        id.to_owned()
+    }
+
     /// Optional rate limit for this provider.
     fn rate_limit(&self) -> Option<RateLimit> {
         None

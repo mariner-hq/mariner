@@ -6,31 +6,56 @@ import { Input } from "@/components/ui/Input";
 import { Label } from "@/components/ui/Label";
 import { Select } from "@/components/ui/Select";
 import { EmptyState } from "@/components/ui/EmptyState";
-import { useApplyProviderMetadata, useMetadataProviders, useSearchProvider } from "@/hooks/use-health";
-import { isApiError } from "@/lib/api";
+import {
+  useApplyProviderMetadata,
+  useApplyShowMetadata,
+  useMetadataProviders,
+  useSearchProvider,
+  useSearchShowProvider,
+} from "@/hooks/use-health";
 import { cn } from "@/lib/utils";
 import { strings } from "@/lib/strings";
 import type { components } from "@/types/api";
 
 type MetadataCandidateResponse = components["schemas"]["MetadataCandidateResponse"];
 
-/** Manual metadata resolve (the Health page's "Fix metadata" action).
+/** The target of a manual metadata resolve — either a media item or a whole
+ *  TV show. `kind` selects the API family (item vs show endpoints). */
+export interface ResolveTarget {
+  id: string;
+  /** Display label shown in the dialog header. */
+  label: string;
+  kind: "item" | "show";
+  /** Media/library type for item rows (e.g. "movie", "music") — used to pick
+   *  the default provider. Shows are always "tv". Item rows default to "movie". */
+  libraryType?: "movie" | "tv" | "music";
+}
+
+/** Manual metadata resolve (the Health page's shared "Fix metadata" action
+ *  for BOTH media items and TV shows).
  *
  *  The admin picks a provider, then either searches it (results are listed
  *  and one is selected) or types a provider id directly. "Apply metadata"
  *  fetches the entry by id on the backend and persists it — clearing
- *  `needs_review` — so the item leaves its health bucket. */
+ *  `needs_review` for items — so the target leaves its health bucket. */
 export function ResolveMetadataDialog({
   item,
   onClose,
 }: {
-  /** The item being fixed — a media-item id plus its current display label. */
-  item: { id: string; label: string };
+  /** The target being fixed — a media-item or TV-show id plus its label. */
+  item: ResolveTarget;
   onClose: () => void;
 }) {
-  const { data: providers = [], isPending: providersPending } = useMetadataProviders();
+  const { data: providers, isPending: providersPending } = useMetadataProviders();
   const searchProvider = useSearchProvider();
   const applyProvider = useApplyProviderMetadata();
+  const searchShowProvider = useSearchShowProvider();
+  const applyShow = useApplyShowMetadata();
+
+  const names = providers?.names ?? [];
+
+  const libraryType: "movie" | "tv" | "music" =
+    item.kind === "show" ? "tv" : (item.libraryType ?? "movie");
 
   const [provider, setProvider] = useState("");
   const [query, setQuery] = useState("");
@@ -40,38 +65,59 @@ export function ResolveMetadataDialog({
   const [error, setError] = useState<string | null>(null);
   const [applied, setApplied] = useState(false);
 
-  // Preselect the first provider once the list arrives.
+  // Preselect the default provider for this media type once the list arrives
+  // (never hardcoded — read from the API's per-type defaults). Fall back to
+  // the first configured provider when no explicit default is set.
   useEffect(() => {
-    if (!provider && providers.length > 0) setProvider(providers[0]);
-  }, [providers, provider]);
+    if (!provider && providers && providers.names.length > 0) {
+      const defaults = providers.defaults;
+      const defaultForType = libraryType === "tv" ? defaults.tv : defaults.movie;
+      setProvider(defaultForType ?? providers.names[0]);
+    }
+  }, [providers, provider, libraryType]);
+
+  const searching = item.kind === "show" ? searchShowProvider.isPending : searchProvider.isPending;
+  const applying = item.kind === "show" ? applyShow.isPending : applyProvider.isPending;
 
   function runSearch(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const trimmed = query.trim();
     if (!provider || !trimmed) return;
     setError(null);
-    searchProvider.mutate(
-      { itemId: item.id, provider, query: trimmed },
-      {
-        onSuccess: (candidates) => {
-          setResults(candidates);
-          setSearched(true);
-        },
-        onError: (err) => setError(isApiError(err) ? err.message : strings.common.unknownError),
-      },
-    );
+    const onSuccess = (candidates: MetadataCandidateResponse[]) => {
+      setResults(candidates);
+      setSearched(true);
+    };
+    const onError = () => setError(strings.admin.healthReal.searchFailedBody);
+    if (item.kind === "show") {
+      searchShowProvider.mutate(
+        { showId: item.id, provider, query: trimmed },
+        { onSuccess, onError },
+      );
+    } else {
+      searchProvider.mutate(
+        { itemId: item.id, provider, query: trimmed },
+        { onSuccess, onError },
+      );
+    }
   }
 
   function apply() {
     if (!provider || !providerId.trim()) return;
     setError(null);
-    applyProvider.mutate(
-      { itemId: item.id, provider, providerId: providerId.trim() },
-      {
-        onSuccess: () => setApplied(true),
-        onError: (err) => setError(isApiError(err) ? err.message : strings.common.unknownError),
-      },
-    );
+    const onSuccess = () => setApplied(true);
+    const onError = () => setError(strings.admin.healthReal.searchFailedBody);
+    if (item.kind === "show") {
+      applyShow.mutate(
+        { showId: item.id, provider, providerId: providerId.trim() },
+        { onSuccess, onError },
+      );
+    } else {
+      applyProvider.mutate(
+        { itemId: item.id, provider, providerId: providerId.trim() },
+        { onSuccess, onError },
+      );
+    }
   }
 
   return (
@@ -102,7 +148,7 @@ export function ResolveMetadataDialog({
             <Label htmlFor="resolve-provider">{strings.admin.healthReal.provider}</Label>
             {providersPending ? (
               <p className="text-sm text-on-surface-variant">{strings.common.loading}</p>
-            ) : providers.length === 0 ? (
+            ) : names.length === 0 ? (
               <EmptyState title={strings.admin.healthReal.providerEmpty} />
             ) : (
               <Select
@@ -114,13 +160,13 @@ export function ResolveMetadataDialog({
                   setSearched(false);
                   setProviderId("");
                 }}
-                options={providers.map((name) => ({ value: name, label: name }))}
+                options={names.map((name) => ({ value: name, label: name }))}
                 className="w-full"
               />
             )}
           </div>
 
-          {providers.length > 0 && (
+          {names.length > 0 && (
             <>
               <form className="space-y-2" onSubmit={runSearch}>
                 <Label htmlFor="resolve-query">{strings.admin.healthReal.query}</Label>
@@ -131,13 +177,13 @@ export function ResolveMetadataDialog({
                     onChange={(event) => setQuery(event.target.value)}
                     placeholder={strings.admin.healthReal.queryPlaceholder}
                   />
-                  <Button type="submit" variant="outline" className="shrink-0 gap-1.5" disabled={searchProvider.isPending}>
-                    {searchProvider.isPending ? (
+                  <Button type="submit" variant="outline" className="shrink-0 gap-1.5" disabled={searching}>
+                    {searching ? (
                       <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
                     ) : (
                       <Search className="h-4 w-4" aria-hidden="true" />
                     )}
-                    {searchProvider.isPending ? strings.admin.healthReal.searching : strings.admin.healthReal.search}
+                    {searching ? strings.admin.healthReal.searching : strings.admin.healthReal.search}
                   </Button>
                 </div>
               </form>
@@ -199,7 +245,7 @@ export function ResolveMetadataDialog({
             </p>
           )}
 
-          {providers.length > 0 && (
+          {names.length > 0 && (
             <div className="flex justify-end gap-3 border-t border-outline-variant/30 pt-4">
               <Button variant="outline" onClick={onClose}>
                 {strings.common.cancel}
@@ -207,9 +253,9 @@ export function ResolveMetadataDialog({
               <Button
                 variant="accent"
                 onClick={apply}
-                disabled={!providerId.trim() || applyProvider.isPending}
+                disabled={!providerId.trim() || applying}
               >
-                {applyProvider.isPending ? strings.admin.healthReal.applying : strings.admin.healthReal.apply}
+                {applying ? strings.admin.healthReal.applying : strings.admin.healthReal.apply}
               </Button>
             </div>
           )}

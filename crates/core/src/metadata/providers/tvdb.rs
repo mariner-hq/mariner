@@ -716,6 +716,18 @@ impl MatchProvider for TvdbProvider {
             )),
         }
     }
+
+    fn canonical_provider_id(&self, id: &str, library_type: &LibraryType) -> String {
+        // A scoped id is unambiguous regardless of library type — pass it through.
+        if id.starts_with(PROVIDER_ID_MOVIE_PREFIX) || id.starts_with(PROVIDER_ID_TV_PREFIX) {
+            return id.to_owned();
+        }
+        match library_type {
+            LibraryType::Movie => format!("{PROVIDER_ID_MOVIE_PREFIX}{id}"),
+            LibraryType::Tv => format!("{PROVIDER_ID_TV_PREFIX}{id}"),
+            _ => id.to_owned(),
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -844,6 +856,37 @@ mod tests {
             base_url: Some(base),
         };
         (server, provider)
+    }
+
+    // -- canonical provider id ---------------------------------------------
+
+    #[tokio::test]
+    async fn tvdb_canonical_provider_id_scopes_bare_ids_and_passes_through_scoped() {
+        let (server, provider) = mock_setup_unauthenticated().await;
+        println!("{server:?}"); // keep the server bound for the provider's lifetime
+                                // Bare id is prefixed per library type.
+        assert_eq!(
+            provider.canonical_provider_id("12345", &LibraryType::Movie),
+            "tvdb-movie-12345"
+        );
+        assert_eq!(
+            provider.canonical_provider_id("67890", &LibraryType::Tv),
+            "tvdb-tv-67890"
+        );
+        // Already-scoped ids pass through unchanged, regardless of library type.
+        assert_eq!(
+            provider.canonical_provider_id("tvdb-movie-12345", &LibraryType::Tv),
+            "tvdb-movie-12345"
+        );
+        assert_eq!(
+            provider.canonical_provider_id("tvdb-tv-67890", &LibraryType::Movie),
+            "tvdb-tv-67890"
+        );
+        // Non-movie/tv library types fall back to identity.
+        assert_eq!(
+            provider.canonical_provider_id("12345", &LibraryType::Music),
+            "12345"
+        );
     }
 
     // -- login tests --------------------------------------------------------

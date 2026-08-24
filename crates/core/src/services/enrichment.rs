@@ -1130,6 +1130,12 @@ impl EnrichmentService {
         self.gateway.match_provider_names()
     }
 
+    /// The default (first-configured) match provider for a library type — the
+    /// manual-resolve modal's preselect.
+    pub fn default_provider_for(&self, library_type: &LibraryType) -> Option<String> {
+        self.gateway.default_provider_for(library_type)
+    }
+
     /// Run a raw search against one named provider for an item's library type,
     /// returning every candidate. The admin picks from these in the health
     /// page's manual-resolve modal — the gateway's auto-selection is bypassed.
@@ -1145,6 +1151,23 @@ impl EnrichmentService {
         })?;
         self.gateway
             .search_provider(provider, query, &library_type)
+            .await
+            .map_err(EnrichmentError::Gateway)
+    }
+
+    /// Run a raw search against one named provider for a whole TV show
+    /// (LibraryType::Tv), returning every candidate — the health page's
+    /// manual-resolve modal for an unresolved show. The show is loaded first
+    /// so a bad `show_id` is a 404 before any provider call.
+    pub async fn search_provider_for_show(
+        &self,
+        show_id: ShowId,
+        provider: &str,
+        query: &str,
+    ) -> Result<Vec<ProviderSearchResult>, EnrichmentError> {
+        tv_show::find_by_id(&self.pool, show_id).await?;
+        self.gateway
+            .search_provider(provider, query, &LibraryType::Tv)
             .await
             .map_err(EnrichmentError::Gateway)
     }
@@ -1225,7 +1248,52 @@ impl EnrichmentService {
         Ok(())
     }
 
-    /// Enrich a show with metadata from the provider.
+    /// Apply a provider entry (fetched by its provider id) to a whole TV show —
+    /// the health page's manual-resolve confirm step for an unresolved show.
+    /// The admin explicitly picked this entry, so there is no `needs_review` to
+    /// clear (shows carry none). Show-level details are fetched through
+    /// `LibraryType::Tv` and written through the same atomic `EnrichShow`
+    /// command `enrich_show` uses.
+    pub async fn apply_provider_metadata_for_show(
+        &self,
+        show_id: ShowId,
+        provider: &str,
+        provider_id: &str,
+    ) -> Result<(), EnrichmentError> {
+        // Validate the show exists before any provider call, mirroring the
+        // item path.
+        tv_show::find_by_id(&self.pool, show_id.clone()).await?;
+
+        let metadata = self
+            .gateway
+            .fetch_provider_details(provider, provider_id, &LibraryType::Tv)
+            .await
+            .map_err(EnrichmentError::Gateway)?;
+
+        // Send write command to the WriteActor — all writes atomic.
+        let (tx, rx) = oneshot::channel();
+        self.write_actor
+            .send_low(WriteCommand::EnrichShow {
+                show_id,
+                metadata,
+                reply: tx,
+            })
+            .map_err(|e| {
+                EnrichmentError::Provider(ProviderError::ProviderFailure(format!(
+                    "write actor not available: {e}"
+                )))
+            })?;
+
+        match rx.await {
+            Ok(Ok(_)) => Ok(()),
+            Ok(Err(e)) => Err(EnrichmentError::Repository(ModelError::DatabaseError(
+                e.to_string(),
+            ))),
+            Err(_) => Err(EnrichmentError::Provider(ProviderError::ProviderFailure(
+                "write actor disconnected".into(),
+            ))),
+        }
+    }
     ///
     /// Searches providers using the show's title, then populates poster_url,
     /// overview, year, content_rating on the show and name on each season.
@@ -1502,7 +1570,7 @@ mod tests {
     use crate::metadata::gateway::Gateway;
     use crate::metadata::{
         MatchProvider, ProviderCastMember, ProviderCrewMember, ProviderMediaType, ProviderMetadata,
-        ProviderSearchResult, RateLimit, StubProvider,
+        ProviderSearchResult, ProviderSeason, RateLimit, StubProvider,
     };
     use crate::models::media_item;
     use crate::models::{library, PipelineStatus};
@@ -3528,8 +3596,92 @@ mod tests {
         );
     }
 
-    // ------------------------------------------------------------------
-    // Scan-pipeline status: run accounting + completion writes (Step 3/4)
+    #[tokio::test]
+    async fn apply_provider_metadata_for_show_writes_show_metadata() {
+        let db = test_support::test_db().await;
+        let pool = db.pool.clone();
+        let handle = db.handle.clone();
+        let lib = test_support::seed_library(&handle, "TV", LibraryType::Tv, "").await;
+        let t = test_support::now_secs();
+
+        let show = test_support::insert_tv_show(
+            &db.handle,
+            &tv_show::NewTvShow {
+                library_id: lib.id.clone(),
+                title: "Full Test Show".to_owned(),
+                provider_id: None,
+                provider: None,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert show");
+        let season = test_support::insert_tv_season(
+            &db.handle,
+            &tv_season::NewTvSeason {
+                show_id: show.id.clone(),
+                season_number: 1,
+                provider_id: None,
+                created_at: t,
+                updated_at: t,
+            },
+        )
+        .await
+        .expect("insert season");
+        let _ = season;
+
+        // A Tv-scoped stub record the apply flow fetches by id.
+        let stub = Arc::new(StubProvider::with_custom_data(vec![ProviderMetadata {
+            provider_id: "stub-tv-full".into(),
+            title: "Full Test Show".into(),
+            year: Some(2021),
+            media_type: ProviderMediaType::Tv,
+            runtime: Some(45),
+            overview: Some("A test TV show with full enrichment data.".into()),
+            poster_url: Some("https://example.com/posters/tv-full.jpg".into()),
+            release_date: Some("2021-05-10".into()),
+            vote_average: Some(8.5),
+            vote_count: Some(5000),
+            content_rating: Some("TV-14".into()),
+            provider: "stub".into(),
+            genres: vec![],
+            cast: vec![],
+            crew: vec![],
+            seasons: vec![ProviderSeason {
+                season_number: 1,
+                episode_count: Some(10),
+                provider_id: Some("stub-season-1".into()),
+                name: Some("Season 1".into()),
+                poster_url: None,
+                overview: None,
+            }],
+            artist_credits: vec![],
+        }]));
+        let gateway = Gateway::new().with_match_providers(LibraryType::Tv, vec![stub]);
+        let service =
+            EnrichmentService::new(pool.clone(), gateway, EventBus::new(), handle.clone());
+
+        service
+            .apply_provider_metadata_for_show(show.id.clone(), "stub", "stub-tv-full")
+            .await
+            .expect("apply show metadata should succeed");
+
+        let updated = tv_show::find_by_id(&pool, show.id.clone())
+            .await
+            .expect("find show");
+        assert_eq!(updated.title, "Full Test Show");
+        assert_eq!(updated.provider.as_deref(), Some("stub"));
+        assert_eq!(updated.provider_id.as_deref(), Some("stub-tv-full"));
+        assert!(updated.poster_url.is_some());
+        assert!(updated.overview.is_some());
+
+        // The reference season gets a name from the applied metadata.
+        let seasons = tv_season::find_by_show_id(&pool, show.id)
+            .await
+            .expect("seasons");
+        assert!(seasons.iter().any(|s| s.name.is_some()));
+    }
     // ------------------------------------------------------------------
 
     /// Poll `library.enrichment_status` until it equals `expected` (or panic).

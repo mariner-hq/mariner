@@ -157,6 +157,48 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/shows/{show_id}/metadata/apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Persist a provider entry (fetched by its provider id) for a whole TV show —
+         *     the health page's manual-resolve confirm step for an unresolved show. Admin
+         *     only.
+         */
+        post: operations["apply_show_metadata"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/shows/{show_id}/metadata/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Search one named provider for a whole TV show — returns every candidate so
+         *     the admin can pick (the health page's manual-resolve modal for an
+         *     unresolved show). Admin only.
+         */
+        post: operations["search_show_metadata"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/albums/{id}": {
         parameters: {
             query?: never;
@@ -2660,8 +2702,20 @@ export interface components {
             /** @description Display label — the file path for media items, the show title for shows. */
             title: string;
         };
+        /** @description The default match provider per resolvable media type. */
+        MetadataProviderDefaults: {
+            /** @description First-configured movie match provider (e.g. "tmdb"), if any. */
+            movie?: string | null;
+            /** @description First-configured TV match provider (e.g. "tvdb"), if any. */
+            tv?: string | null;
+        };
         /** @description The configured match providers (the modal's provider picker). */
         MetadataProvidersResponse: {
+            /**
+             * @description The default (first-configured) match provider per media type, keyed by
+             *     library type — the modal preselects this so the admin doesn't guess.
+             */
+            defaults: components["schemas"]["MetadataProviderDefaults"];
             /** @description Distinct match-provider display names, sorted. */
             names: string[];
         };
@@ -3679,6 +3733,132 @@ export interface operations {
                 content?: never;
             };
             /** @description Item or provider not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Upstream provider failure */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No metadata providers configured */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    apply_show_metadata: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description TV show id */
+                show_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProviderApplyRequest"];
+            };
+        };
+        responses: {
+            /** @description Metadata applied */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Admin only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Show or provider not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Upstream provider failure */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No metadata providers configured */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    search_show_metadata: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description TV show id */
+                show_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProviderSearchRequest"];
+            };
+        };
+        responses: {
+            /** @description Provider candidates */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MetadataCandidateResponse"][];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Admin only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Show or provider not found */
             404: {
                 headers: {
                     [name: string]: unknown;
