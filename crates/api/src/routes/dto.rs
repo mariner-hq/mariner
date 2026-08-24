@@ -1972,6 +1972,9 @@ pub struct MetadataHealthItemResponse {
     pub id: String,
     /// Display label — the file path for media items, the show title for shows.
     pub title: String,
+    /// The item's media type — `"movie"` or `"music"` (a track has an album).
+    /// Lets the manual-resolve dialog preselect the right default provider.
+    pub media_type: String,
 }
 
 impl MetadataHealthItemResponse {
@@ -1981,6 +1984,7 @@ impl MetadataHealthItemResponse {
         MetadataHealthItemResponse {
             id: i.id.to_string(),
             title: i.title.clone().unwrap_or_else(|| i.path.clone()),
+            media_type: if i.is_track { "music" } else { "movie" }.to_owned(),
         }
     }
 
@@ -1989,6 +1993,7 @@ impl MetadataHealthItemResponse {
         MetadataHealthItemResponse {
             id: s.id.to_string(),
             title: s.title.clone(),
+            media_type: "tv".to_owned(),
         }
     }
 }
@@ -2172,11 +2177,13 @@ pub struct MetadataProviderDefaults {
     pub movie: Option<String>,
     /// First-configured TV match provider (e.g. "tvdb"), if any.
     pub tv: Option<String>,
+    /// First-configured music match provider (e.g. "musicbrainz"), if any.
+    pub music: Option<String>,
 }
 
 impl MetadataProviderDefaults {
-    pub fn new(movie: Option<String>, tv: Option<String>) -> Self {
-        MetadataProviderDefaults { movie, tv }
+    pub fn new(movie: Option<String>, tv: Option<String>, music: Option<String>) -> Self {
+        MetadataProviderDefaults { movie, tv, music }
     }
 }
 

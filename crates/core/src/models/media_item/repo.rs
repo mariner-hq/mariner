@@ -767,9 +767,14 @@ pub async fn count_genre_browse_entries_batch(
 
 /// Count the browse entries tagged with a single genre — see
 /// [`count_genre_browse_entries_batch`].
+///
+/// `restriction` filters items on `mm.content_rating` and shows on
+/// `ts.content_rating`, mirroring the genre-items listing, so a restricted
+/// user sees the same count on the genre detail card as the list it heads.
 pub async fn count_genre_browse_entries(
     pool: &SqlitePool,
     genre_id: GenreId,
+    restriction: Option<&ContentRestriction>,
 ) -> Result<i64, ModelError> {
     let mut builder = QueryBuilder::<Sqlite>::new(
         "SELECT COUNT(DISTINCT browse_key) FROM ( \
@@ -780,9 +785,43 @@ pub async fn count_genre_browse_entries(
              FROM media_item_genres mig \
              JOIN media_items mi ON mi.id = mig.media_item_id \
              LEFT JOIN tv_seasons ts ON ts.id = mi.season_id \
-             WHERE mig.genre_id = ",
+             LEFT JOIN tv_shows show ON show.id = ts.show_id ",
     );
+    // Restrict each branch on its own rating column, mirroring `genre_matches`
+    // exactly so the detail count matches the genre-items list it heads: the
+    // item branch (movies/music, `season_id IS NULL`) filters its own
+    // `media_metadata.content_rating`; the show branch filters the show's
+    // `show.content_rating`. A show is hidden only when ITS rating is above the
+    // max, never because a single genre-tagged episode carries a harsher
+    // rating (the list shows the whole show). The JOINs are no-ops when
+    // unrestricted, so the unrestricted query is unchanged in shape.
+    push_content_rating_join(&mut builder, restriction, "mi.id");
+    builder.push(" WHERE mig.genre_id = ");
     builder.push_bind(genre_id);
+    if let Some(restriction) = restriction {
+        builder.push(
+            " AND (\
+            (mi.season_id IS NULL AND (mm.content_rating IS NULL OR UPPER(mm.content_rating) IN (",
+        );
+        {
+            let mut separated = builder.separated(", ");
+            for rating in restriction.allowed_ratings {
+                separated.push_bind(*rating);
+            }
+        }
+        builder.push(")))\
+            OR (mi.season_id IS NOT NULL AND (show.content_rating IS NULL OR UPPER(show.content_rating) IN (");
+        {
+            let mut separated = builder.separated(", ");
+            for rating in restriction.allowed_ratings {
+                separated.push_bind(*rating);
+            }
+        }
+        builder.push(
+            ")))\
+        )",
+        );
+    }
     builder.push(")");
 
     let row: (i64,) = builder
@@ -1302,12 +1341,16 @@ pub struct HealthItem {
     pub id: ItemId,
     pub title: Option<String>,
     pub path: String,
+    /// Whether the row is a music track (has an album) vs a movie — lets the
+    /// manual-resolve dialog pick the right default provider for it.
+    pub is_track: bool,
 }
 
 /// Present items whose file disappeared from disk (`missing_since` set).
 pub async fn find_missing(pool: &SqlitePool, limit: i64) -> Result<Vec<HealthItem>, ModelError> {
     sqlx::query_as::<_, HealthItem>(
-        "SELECT mi.id AS id, mm.title AS title, mi.path AS path \
+        "SELECT mi.id AS id, mm.title AS title, mi.path AS path, \
+             CASE WHEN mi.album_id IS NOT NULL THEN 1 ELSE 0 END AS is_track \
          FROM media_items mi \
          LEFT JOIN media_metadata mm ON mm.media_item_id = mi.id \
          WHERE mi.missing_since IS NOT NULL \
@@ -1327,7 +1370,8 @@ pub async fn find_needs_review(
     limit: i64,
 ) -> Result<Vec<HealthItem>, ModelError> {
     sqlx::query_as::<_, HealthItem>(
-        "SELECT mi.id AS id, mm.title AS title, mi.path AS path \
+        "SELECT mi.id AS id, mm.title AS title, mi.path AS path, \
+             CASE WHEN mi.album_id IS NOT NULL THEN 1 ELSE 0 END AS is_track \
          FROM media_metadata mm \
          JOIN media_items mi ON mi.id = mm.media_item_id \
          WHERE mm.needs_review = 1 AND mi.season_id IS NULL \
@@ -1350,7 +1394,8 @@ pub async fn find_fallback_metadata(
     limit: i64,
 ) -> Result<Vec<HealthItem>, ModelError> {
     sqlx::query_as::<_, HealthItem>(
-        "SELECT mi.id AS id, mm.title AS title, mi.path AS path \
+        "SELECT mi.id AS id, mm.title AS title, mi.path AS path, \
+             CASE WHEN mi.album_id IS NOT NULL THEN 1 ELSE 0 END AS is_track \
          FROM media_metadata mm \
          JOIN media_items mi ON mi.id = mm.media_item_id \
          WHERE mm.provider = 'fallback' AND mi.season_id IS NULL \
@@ -1403,7 +1448,8 @@ pub async fn find_missing_metadata(
     limit: i64,
 ) -> Result<Vec<HealthItem>, ModelError> {
     sqlx::query_as::<_, HealthItem>(
-        "SELECT mi.id AS id, NULL AS title, mi.path AS path \
+        "SELECT mi.id AS id, NULL AS title, mi.path AS path, \
+             CASE WHEN mi.album_id IS NOT NULL THEN 1 ELSE 0 END AS is_track \
          FROM media_items mi \
          LEFT JOIN media_metadata mm ON mm.media_item_id = mi.id \
          WHERE mi.missing_since IS NULL AND mm.id IS NULL AND mi.season_id IS NULL \
@@ -1479,7 +1525,7 @@ pub async fn find_by_show_id(
 /// returned rows by `season_id`.
 ///
 /// Returns an empty `Vec` when `show_ids` is empty — no query is executed.
-pub async fn find_episodes_by_season_ids(
+pub async fn find_episodes_by_show_ids(
     pool: &SqlitePool,
     show_ids: &[ShowId],
 ) -> Result<Vec<MediaItem>, ModelError> {

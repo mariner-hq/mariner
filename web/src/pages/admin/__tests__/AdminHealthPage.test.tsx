@@ -40,20 +40,20 @@ const REPORT: HealthReportResponse = {
   needs_review: {
     items: {
       count: 1,
-      items: [{ id: "nr-item-1", title: "Odd (2010)" }],
+      items: [{ id: "nr-item-1", title: "Odd (2010)", media_type: "movie" }],
     },
     shows: { count: 0, items: [] },
   },
   fallback: {
     items: {
       count: 1,
-      items: [{ id: "fb-1", title: "Stuck (2010)" }],
+      items: [{ id: "fb-1", title: "Stuck (2010)", media_type: "movie" }],
     },
     shows: { count: 0, items: [] },
   },
   missing_metadata: {
     items: { count: 0, items: [] },
-    shows: { count: 1, items: [{ id: "show-1", title: "New Show" }] },
+    shows: { count: 1, items: [{ id: "show-1", title: "New Show", media_type: "tv" }] },
   },
   libraries: [
     {

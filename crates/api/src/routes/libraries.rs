@@ -318,9 +318,14 @@ pub async fn get_tv_library_shows(
         _ => LibraryItemSort::Title,
     };
 
+    let restriction = ContentRestriction::for_session(
+        auth.is_admin(),
+        auth.user.max_content_rating.as_deref(),
+        auth.pin_override_active,
+    );
     let (shows, total) = state
         .show_service
-        .list_shows_paginated(lib_id, sort, offset, limit)
+        .list_shows_paginated(lib_id, sort, offset, limit, restriction.as_ref())
         .await?;
 
     Ok(Json(PaginatedShowsResponse::from_show_list(
@@ -605,6 +610,7 @@ mod tests {
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
     use mariner_core::domain::ItemId;
+    use mariner_core::domain::SeasonId;
     use mariner_core::models::library::{Library, LibraryType};
     use mariner_core::models::media_metadata::NewMediaMetadata;
     use mariner_core::test_support::{now_secs, test_db};
@@ -2021,5 +2027,137 @@ mod tests {
             .unwrap();
         assert_eq!(res.status(), StatusCode::OK);
         assert_eq!(body_json(res).await["title"], "Visible");
+    }
+
+    async fn seed_episode(
+        handle: &WriteActorHandle,
+        library_id: LibraryId,
+        season_id: SeasonId,
+        title: &str,
+        path: &str,
+    ) -> ItemId {
+        let t = now_secs();
+        let ep = mariner_core::test_support::seed_media_item_with(
+            handle,
+            &library_id,
+            path,
+            mariner_core::test_support::SeedMediaItemOptions {
+                size: 1_000,
+                season_id: Some(season_id),
+                episode_number: Some(1),
+                ..Default::default()
+            },
+        )
+        .await;
+        mariner_core::test_support::insert_media_metadata(
+            handle,
+            &NewMediaMetadata::builder()
+                .media_item_id(ep.id.clone())
+                .title(title.to_owned())
+                .year(Some(2024))
+                .created_at(t)
+                .updated_at(t)
+                .build()
+                .expect("valid metadata"),
+        )
+        .await
+        .expect("seed episode metadata");
+        ep.id
+    }
+
+    /// TV-library browse must honor parental controls: a restricted kid must
+    /// not see an above-max show on `/libraries/{id}/items`, exactly like the
+    /// flat-item path. Admins are never restricted.
+    #[tokio::test]
+    async fn tv_browse_hides_restricted_shows_from_restricted_kids() {
+        let (state, admin_token, _db) = authenticated_test_state().await;
+        let tv_lib = seed_library(&_db.handle, "TV Shows", LibraryType::Tv).await;
+        let tv_lib_id = tv_lib.id.clone();
+        let shown = mariner_core::test_support::seed_tv_show(
+            &_db.handle,
+            &tv_lib_id,
+            "PG Show",
+            Some("PG"),
+        )
+        .await;
+        let season = mariner_core::test_support::seed_tv_season(&_db.handle, &shown.id, 1).await;
+        seed_episode(
+            &_db.handle,
+            tv_lib_id.clone(),
+            season.id,
+            "PG Pilot",
+            "/tv/pg_show/s01e01.mkv",
+        )
+        .await;
+        let hidden =
+            mariner_core::test_support::seed_tv_show(&_db.handle, &tv_lib_id, "R Show", Some("R"))
+                .await;
+        let season = mariner_core::test_support::seed_tv_season(&_db.handle, &hidden.id, 1).await;
+        seed_episode(
+            &_db.handle,
+            tv_lib_id.clone(),
+            season.id,
+            "R Pilot",
+            "/tv/r_show/s01e01.mkv",
+        )
+        .await;
+
+        let kid = state
+            .user_service
+            .create_user("kid", "kidpass1", None, false)
+            .await
+            .expect("create kid");
+        state
+            .user_service
+            .update_user(kid.id.clone(), None, false, Some("PG-13"), None)
+            .await
+            .expect("set restriction");
+        state
+            .user_service
+            .grant_library(kid.id.clone(), tv_lib_id.clone())
+            .await
+            .expect("grant library");
+        let kid_token = state
+            .auth_service
+            .create_session(kid.id)
+            .await
+            .expect("kid session");
+        let app = router().with_state(state);
+
+        // A PG-13 kid sees only the PG show — the R show must be invisible and
+        // excluded from the total.
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/v1/libraries/{}/items", tv_lib_id))
+                    .header("cookie", format!("mariner_session={kid_token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        assert_eq!(body["total"], 1, "restricted show must not count");
+        let items = body["items"].as_array().unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0]["kind"], "tv");
+        assert_eq!(items[0]["show"]["title"], "PG Show");
+
+        // Admins are never restricted — both shows surface.
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/v1/libraries/{}/items", tv_lib_id))
+                    .header("cookie", format!("mariner_session={admin_token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = body_json(res).await;
+        assert_eq!(body["total"], 2);
     }
 }

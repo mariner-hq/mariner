@@ -2699,6 +2699,11 @@ export interface components {
          */
         MetadataHealthItemResponse: {
             id: string;
+            /**
+             * @description The item's media type — `"movie"` or `"music"` (a track has an album).
+             *     Lets the manual-resolve dialog preselect the right default provider.
+             */
+            media_type: string;
             /** @description Display label — the file path for media items, the show title for shows. */
             title: string;
         };
@@ -2706,6 +2711,8 @@ export interface components {
         MetadataProviderDefaults: {
             /** @description First-configured movie match provider (e.g. "tmdb"), if any. */
             movie?: string | null;
+            /** @description First-configured music match provider (e.g. "musicbrainz"), if any. */
+            music?: string | null;
             /** @description First-configured TV match provider (e.g. "tvdb"), if any. */
             tv?: string | null;
         };

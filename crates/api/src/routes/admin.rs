@@ -46,6 +46,24 @@ pub fn router() -> Router<crate::AppState> {
         )
 }
 
+/// Validate a provider id before it flows into a provider URL path (ADR-057).
+///
+/// Provider ids are provider-scoped tokens: the gateway prefixes them with
+/// `{provider}-{type}-` and appends them to a fixed-host URL path, so the raw
+/// id must be a single path-safe token — no whitespace/control chars and no
+/// characters that change the URL's path/query/authority structure (`/`, `\\`,
+/// `?`, `#`, `%`, or `..`). This is defense-in-depth for an admin-gated
+/// surface (not cross-host SSRF — the host is fixed), and it keeps an
+/// accidental paste from producing a malformed upstream URL.
+pub fn validate_provider_id_shape(provider_id: &str) -> bool {
+    if provider_id.trim() != provider_id || provider_id.is_empty() || provider_id.contains("..") {
+        return false;
+    }
+    !provider_id
+        .chars()
+        .any(|c| c.is_control() || matches!(c, '/' | '\\' | '?' | '#' | '%' | ' '))
+}
+
 /// Probable duplicate files (same size + duration). Admin only.
 #[utoipa::path(
     get,
@@ -199,17 +217,18 @@ async fn get_metadata_providers(
     auth: AuthUser,
 ) -> Result<Json<MetadataProvidersResponse>, ApiError> {
     require_admin(&auth)?;
-    let (names, movie, tv) = match service {
+    let (names, movie, tv, music) = match service {
         Some(service) => (
             service.provider_names(),
             service.default_provider_for(&mariner_core::models::LibraryType::Movie),
             service.default_provider_for(&mariner_core::models::LibraryType::Tv),
+            service.default_provider_for(&mariner_core::models::LibraryType::Music),
         ),
-        None => (Vec::new(), None, None),
+        None => (Vec::new(), None, None, None),
     };
     Ok(Json(MetadataProvidersResponse::new(
         names,
-        MetadataProviderDefaults::new(movie, tv),
+        MetadataProviderDefaults::new(movie, tv, music),
     )))
 }
 
@@ -297,6 +316,14 @@ async fn apply_metadata(
             mariner_core::models::error::ModelError::InvalidFieldValue {
                 field_name: "provider_id".into(),
                 message: "provider_id must not be empty".into(),
+            },
+        ));
+    }
+    if !validate_provider_id_shape(&req.provider_id) {
+        return Err(ApiError::Model(
+            mariner_core::models::error::ModelError::InvalidFieldValue {
+                field_name: "provider_id".into(),
+                message: "provider_id must be a single path-safe identifier".into(),
             },
         ));
     }
@@ -396,6 +423,14 @@ async fn apply_show_metadata(
             mariner_core::models::error::ModelError::InvalidFieldValue {
                 field_name: "provider_id".into(),
                 message: "provider_id must not be empty".into(),
+            },
+        ));
+    }
+    if !validate_provider_id_shape(&req.provider_id) {
+        return Err(ApiError::Model(
+            mariner_core::models::error::ModelError::InvalidFieldValue {
+                field_name: "provider_id".into(),
+                message: "provider_id must be a single path-safe identifier".into(),
             },
         ));
     }

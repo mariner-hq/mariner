@@ -1011,6 +1011,139 @@ async fn restriction_filter_excludes_rated_items_from_library_listing_and_count(
     assert_eq!(all.len(), 3);
 }
 
+#[tokio::test]
+/// The genre-detail browse count must restrict each branch on its OWN rating
+/// column, mirroring `genre_matches` — so it agrees with the genre-items
+/// list. A show is hidden only when the SHOW's rating is above the max, never
+/// because a single genre-tagged episode carries a harsher rating; a movie is
+/// filtered on its own metadata rating.
+async fn genre_browse_count_restricts_shows_and_items_on_their_own_rating() {
+    let db = test_support::test_db().await;
+    let tv_lib = test_support::seed_library(&db.handle, "TV", LibraryType::Tv, "").await;
+    let movie_lib = test_support::seed_library(&db.handle, "Movies", LibraryType::Movie, "").await;
+    let genre = test_support::seed_genre(&db.handle, "Drama").await;
+    let t = test_support::now_secs();
+    let restriction = ContentRestriction::from_max_rating("PG-13");
+
+    // A PG show whose genre-tagged episode carries an R metadata rating. The
+    // show's own rating is PG (<= PG-13) so it must count, matching the genre
+    // list (which filters shows on `ts.content_rating` only).
+    let show = test_support::seed_tv_show(&db.handle, &tv_lib.id, "PG Show", Some("PG")).await;
+    let season = test_support::seed_tv_season(&db.handle, &show.id, 1).await;
+    let ep = test_support::seed_media_item_with(
+        &db.handle,
+        &tv_lib.id,
+        "/tv/pg_show/s01e01.mkv",
+        test_support::SeedMediaItemOptions {
+            size: 1_000,
+            season_id: Some(season.id.clone()),
+            episode_number: Some(1),
+            ..Default::default()
+        },
+    )
+    .await;
+    test_support::insert_media_metadata(
+        &db.handle,
+        &crate::models::media_metadata::NewMediaMetadata::builder()
+            .media_item_id(ep.id.clone())
+            .title("PG Episode".to_owned())
+            .content_rating(Some("R".to_owned()))
+            .created_at(t)
+            .updated_at(t)
+            .build()
+            .expect("episode metadata"),
+    )
+    .await
+    .expect("insert episode metadata");
+    test_support::tag_genre(
+        &db.handle,
+        &crate::models::genre::NewMediaItemGenre {
+            media_item_id: ep.id.clone(),
+            genre_id: genre.id.clone(),
+            created_at: t,
+        },
+    )
+    .await
+    .expect("tag episode");
+
+    // A PG-13 movie and an R movie, both tagged to the genre.
+    let ok_movie = test_support::seed_media_item_with(
+        &db.handle,
+        &movie_lib.id,
+        "/movies/ok.mkv",
+        test_support::SeedMediaItemOptions::default(),
+    )
+    .await;
+    test_support::insert_media_metadata(
+        &db.handle,
+        &crate::models::media_metadata::NewMediaMetadata::builder()
+            .media_item_id(ok_movie.id.clone())
+            .title("OK".to_owned())
+            .content_rating(Some("PG".to_owned()))
+            .created_at(t)
+            .updated_at(t)
+            .build()
+            .expect("ok metadata"),
+    )
+    .await
+    .expect("insert ok metadata");
+    test_support::tag_genre(
+        &db.handle,
+        &crate::models::genre::NewMediaItemGenre {
+            media_item_id: ok_movie.id.clone(),
+            genre_id: genre.id.clone(),
+            created_at: t,
+        },
+    )
+    .await
+    .expect("tag ok movie");
+
+    let r_movie = test_support::seed_media_item_with(
+        &db.handle,
+        &movie_lib.id,
+        "/movies/r.mkv",
+        test_support::SeedMediaItemOptions::default(),
+    )
+    .await;
+    test_support::insert_media_metadata(
+        &db.handle,
+        &crate::models::media_metadata::NewMediaMetadata::builder()
+            .media_item_id(r_movie.id.clone())
+            .title("R Movie".to_owned())
+            .content_rating(Some("R".to_owned()))
+            .created_at(t)
+            .updated_at(t)
+            .build()
+            .expect("r metadata"),
+    )
+    .await
+    .expect("insert r metadata");
+    test_support::tag_genre(
+        &db.handle,
+        &crate::models::genre::NewMediaItemGenre {
+            media_item_id: r_movie.id.clone(),
+            genre_id: genre.id.clone(),
+            created_at: t,
+        },
+    )
+    .await
+    .expect("tag r movie");
+
+    let count = crate::models::media_item::count_genre_browse_entries(
+        &db.pool,
+        genre.id,
+        Some(&restriction),
+    )
+    .await
+    .expect("count");
+    // PG show (episode's R metadata is ignored for the show branch) + PG
+    // movie count; the R movie is excluded on its own rating.
+    assert_eq!(
+        count, 2,
+        "show counts on ts.content_rating, movie on its own rating"
+    );
+}
+
 /// Seed a probed item with a fixed size + duration.
 async fn seed_probed_item(
     db: &test_support::TestDb,

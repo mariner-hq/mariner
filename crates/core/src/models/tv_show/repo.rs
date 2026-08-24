@@ -173,65 +173,54 @@ pub async fn count_search_shows(
 }
 
 /// Find TV shows belonging to a library, paginated and sorted.
+///
+/// `restriction` excludes shows whose content rating exceeds the user's
+/// maximum, mirroring the flat-item listing so a restricted user sees the
+/// same set on `kind:"tv"` library browse as on any other surface.
 pub async fn find_by_library_id_paginated(
     pool: &SqlitePool,
     library_id: LibraryId,
     sort: crate::models::media_item::LibraryItemSort,
     offset: i64,
     limit: i64,
+    restriction: Option<&ContentRestriction>,
 ) -> Result<(Vec<TvShow>, i64), ModelError> {
-    let rows = match sort {
-        crate::models::media_item::LibraryItemSort::Added => {
-            sqlx::query_as::<_, TvShow>(
-                "SELECT id, library_id, title, provider_id, provider, \
-                     poster_url, overview, year, content_rating, \
-                     created_at, updated_at \
-                     FROM tv_shows WHERE library_id = ?1 \
-                     ORDER BY created_at DESC, id DESC \
-                     LIMIT ?2 OFFSET ?3",
-            )
-            .bind(&library_id)
-            .bind(limit)
-            .bind(offset)
-            .fetch_all(pool)
-            .await
-        }
-        crate::models::media_item::LibraryItemSort::Year => {
-            sqlx::query_as::<_, TvShow>(
-                "SELECT id, library_id, title, provider_id, provider, \
-                     poster_url, overview, year, content_rating, \
-                     created_at, updated_at \
-                     FROM tv_shows WHERE library_id = ?1 \
-                     ORDER BY year DESC NULLS LAST, id \
-                     LIMIT ?2 OFFSET ?3",
-            )
-            .bind(&library_id)
-            .bind(limit)
-            .bind(offset)
-            .fetch_all(pool)
-            .await
-        }
-        _ => {
-            // Title (default) or Path — both use title ordering.
-            sqlx::query_as::<_, TvShow>(
-                "SELECT id, library_id, title, provider_id, provider, \
-                     poster_url, overview, year, content_rating, \
-                     created_at, updated_at \
-                     FROM tv_shows WHERE library_id = ?1 \
-                     ORDER BY title ASC NULLS LAST, id \
-                     LIMIT ?2 OFFSET ?3",
-            )
-            .bind(&library_id)
-            .bind(limit)
-            .bind(offset)
-            .fetch_all(pool)
-            .await
-        }
-    }
-    .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+    // The restriction predicate is appended identically (on
+    // `ts.content_rating`) across the rows query and the count, so the total
+    // matches the restricted list. All binds go through `push_bind` in the
+    // order they appear — no hardcoded `?N` to collide with numbered binds.
+    let select = "SELECT id, library_id, title, provider_id, provider, \
+             poster_url, overview, year, content_rating, created_at, updated_at \
+             FROM tv_shows ts WHERE library_id = ";
+    let order = match sort {
+        crate::models::media_item::LibraryItemSort::Added => "ORDER BY created_at DESC, id DESC",
+        crate::models::media_item::LibraryItemSort::Year => "ORDER BY year DESC NULLS LAST, id",
+        _ => "ORDER BY title ASC NULLS LAST, id", // Title (default) or Path
+    };
 
-    let total: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM tv_shows WHERE library_id = ?1")
-        .bind(&library_id)
+    let mut builder = sqlx::QueryBuilder::<sqlx::Sqlite>::new(select);
+    builder.push_bind(&library_id);
+    push_content_rating_filter_on(&mut builder, restriction, "ts.content_rating");
+    builder.push(" ");
+    builder.push(order);
+    builder.push(" LIMIT ");
+    builder.push_bind(limit);
+    builder.push(" OFFSET ");
+    builder.push_bind(offset);
+
+    let rows: Vec<TvShow> = builder
+        .build_query_as::<TvShow>()
+        .fetch_all(pool)
+        .await
+        .map_err(|e| ModelError::DatabaseError(e.to_string()))?;
+
+    let mut count_builder = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
+        "SELECT COUNT(*) FROM tv_shows ts WHERE library_id = ",
+    );
+    count_builder.push_bind(&library_id);
+    push_content_rating_filter_on(&mut count_builder, restriction, "ts.content_rating");
+    let total: (i64,) = count_builder
+        .build_query_as()
         .fetch_one(pool)
         .await
         .map_err(|e| ModelError::DatabaseError(e.to_string()))?;

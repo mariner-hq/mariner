@@ -141,9 +141,15 @@ impl BrowseService {
         // TV libraries browse shows (with nested seasons → episodes); every
         // other library type browses flat media items.
         if library.r#type == crate::models::library::LibraryType::Tv {
-            let (shows, total) =
-                tv_show::find_by_library_id_paginated(&self.pool, library_id, sort, offset, limit)
-                    .await?;
+            let (shows, total) = tv_show::find_by_library_id_paginated(
+                &self.pool,
+                library_id,
+                sort,
+                offset,
+                limit,
+                restriction,
+            )
+            .await?;
             let entries = hydrate_shows(&self.pool, shows, viewer).await?;
             let entries = entries.into_iter().map(LibraryItem::Tv).collect();
             return Ok(PaginatedLibraryResult {
@@ -515,7 +521,7 @@ pub(crate) async fn hydrate_shows(
     let (seasons_by_show, episodes) = tokio::try_join!(
         async { Ok::<_, ServiceError>(tv_season::find_by_show_ids(pool, &show_ids).await?) },
         async {
-            Ok::<_, ServiceError>(media_item::find_episodes_by_season_ids(pool, &show_ids).await?)
+            Ok::<_, ServiceError>(media_item::find_episodes_by_show_ids(pool, &show_ids).await?)
         },
     )?;
 
