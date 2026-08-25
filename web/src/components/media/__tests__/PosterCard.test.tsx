@@ -1,12 +1,26 @@
 import { describe, expect, it, vi } from "vitest";
-import { render, screen, within } from "@testing-library/react";
+import { screen, within } from "@testing-library/react";
+import { renderWithProvider } from "@/test/render-page";
+import { createClientMockShape, createClientMocksFromRef } from "@/test/mocks/client";
+import { apiOk } from "@/test/api";
 import { PosterCard } from "@/components/media/PosterCard";
 import { mockItems } from "@/lib/mock";
 import { strings } from "@/lib/strings";
 
+const { clientRef } = vi.hoisted(() => ({
+  clientRef: { current: null as ReturnType<typeof createClientMockShape> | null },
+}));
+vi.mock("@/lib/client", () => {
+  const shape = createClientMockShape();
+  clientRef.current = shape;
+  return { client: shape };
+});
+
+const api = createClientMocksFromRef(clientRef);
+
 describe("PosterCard", () => {
   it("renders the title and year meta", () => {
-    render(<PosterCard item={mockItems[0]} />);
+    renderWithProvider(<PosterCard item={mockItems[0]} />);
 
     // The title appears twice: the meta line under the art and the hover overlay.
     expect(screen.getAllByText("Example Title")).toHaveLength(2);
@@ -15,7 +29,7 @@ describe("PosterCard", () => {
 
   it("renders a Mariner-mark placeholder when the item has no artwork", () => {
     const item = { ...mockItems[0], poster_url: null };
-    const { container } = render(<PosterCard item={item} />);
+    const { container } = renderWithProvider(<PosterCard item={item} />);
 
     // No <img> when there is no art — the placeholder frame renders instead.
     expect(screen.queryByRole("img")).not.toBeInTheDocument();
@@ -24,7 +38,7 @@ describe("PosterCard", () => {
   });
 
   it("renders the title and overview inside the hover overlay", () => {
-    render(<PosterCard item={mockItems[0]} onPlay={vi.fn()} />);
+    renderWithProvider(<PosterCard item={mockItems[0]} onPlay={vi.fn()} />);
 
     // The play button is the overlay's only interactive child — its parent
     // is the scrim that carries the title + overview summary.
@@ -37,7 +51,7 @@ describe("PosterCard", () => {
   });
 
   it("keeps the center overlay hover-only — no focus-within reveal", () => {
-    render(<PosterCard item={mockItems[0]} onPlay={vi.fn()} />);
+    renderWithProvider(<PosterCard item={mockItems[0]} onPlay={vi.fn()} />);
 
     const overlay = screen.getByRole("button", { name: "Play Example Title" }).parentElement;
     expect(overlay).not.toBeNull();
@@ -49,7 +63,7 @@ describe("PosterCard", () => {
 
   it("fires the click handler when the art button is activated", () => {
     const onSelect = vi.fn();
-    render(<PosterCard item={mockItems[0]} onClick={onSelect} />);
+    renderWithProvider(<PosterCard item={mockItems[0]} onClick={onSelect} />);
 
     // The whole-card button navigates to detail — its name says so, unlike
     // the hover play button which actually starts playback.
@@ -62,7 +76,7 @@ describe("PosterCard", () => {
     // explicit aspect prop overrides it so a mixed grid (favorites) can render
     // every card at the same movie-poster shape.
     const episode = { ...mockItems[0], season_id: "s-1" };
-    const { container } = render(<PosterCard item={episode} aspect="aspect-2/3" />);
+    const { container } = renderWithProvider(<PosterCard item={episode} aspect="aspect-2/3" />);
 
     const artFrame = container.querySelector(".relative.mb-2");
     expect(artFrame?.className).toContain("aspect-2/3");
@@ -73,9 +87,35 @@ describe("PosterCard", () => {
     // The empty-title "unnamed" marker: providers omit names for many
     // non-English series and the API surfaces it as a null title.
     const episode = { ...mockItems[0], title: null, season_id: "s-1", episode_number: 7 };
-    render(<PosterCard item={episode} />);
+    renderWithProvider(<PosterCard item={episode} />);
 
     // The fallback appears in the meta line under the art + the hover overlay.
     expect(screen.getAllByText(strings.show.episodeTitle(7))).toHaveLength(2);
+  });
+
+  it("falls back to the season poster for an episode without art", async () => {
+    const seasonGet = api("shows.seasons.getById.get");
+    const showGet = api("shows.getById.get");
+    seasonGet.mockResolvedValue(
+      apiOk({
+        season: {
+          id: "s-1",
+          show_id: "show-1",
+          season_number: 1,
+          poster_url: "https://season-poster.jpg",
+          created_at: 1,
+          updated_at: 1,
+        },
+        show: { id: "show-1", title: "The Show" },
+      }),
+    );
+    const episode = { ...mockItems[0], season_id: "s-1", poster_url: null };
+
+    renderWithProvider(<PosterCard item={episode} />);
+
+    const img = await screen.findByRole("img");
+    expect(img).toHaveAttribute("src", "https://season-poster.jpg");
+    // The season has art — the show is never fetched.
+    expect(showGet).not.toHaveBeenCalled();
   });
 });

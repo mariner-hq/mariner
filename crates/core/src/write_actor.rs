@@ -43,6 +43,28 @@ type GenreMember<'a> = (&'a str, Option<&'a str>, &'a [ProviderRemoteId]);
 /// A company descriptor distilled for id-reconciliation: `(name, provider_id, slug)`.
 type CompanyMember<'a> = (&'a str, Option<&'a str>, Option<&'a str>);
 
+/// Normalize a genre name for cross-provider dedup: lowercase, then collapse
+/// every non-alphanumeric run to a single space, then trim. "Science Fiction"
+/// and "Science-Fiction" both normalize to "science fiction" — TMDb and TVDb
+/// spell the same genre differently, and `genres.name` is UNIQUE, so matching
+/// by normalized name is unambiguous (unlike person/movie names).
+pub(crate) fn normalize_genre_name(name: &str) -> String {
+    let mut out = String::with_capacity(name.len());
+    let mut pending_space = false;
+    for ch in name.chars().flat_map(char::to_lowercase) {
+        if ch.is_alphanumeric() {
+            if pending_space && !out.is_empty() {
+                out.push(' ');
+            }
+            pending_space = false;
+            out.push(ch);
+        } else {
+            pending_space = true;
+        }
+    }
+    out
+}
+
 // ---------------------------------------------------------------------------
 // Error type
 // ---------------------------------------------------------------------------
@@ -2496,7 +2518,9 @@ impl WriteActor {
     /// row **by provider id** (id-first, then new) and recording observed genre
     /// provider ids in `provider_ids`. TMDb/TVDb use different genre numberings
     /// so cross-provider id-changing is rare — but same-provider id-reuse and
-    /// per-provider id provenance still apply.
+    /// per-provider id provenance still apply. When id-first misses, the
+    /// normalized name ([`normalize_genre_name`]) dedups cross-provider
+    /// spellings ("Science Fiction" ≡ "Science-Fiction") onto one row.
     async fn write_genres(
         &mut self,
         item_id: ItemId,
@@ -2774,7 +2798,10 @@ impl WriteActor {
     /// [`Self::reconcile_people`]), falling back to the DB-enforced unique genre
     /// **name** only when the id doesn't match. Unlike people/movies — where two
     /// entities can legitimately share a name — the `genres.name` column is
-    /// UNIQUE, so reusing by exact name is safe and correct there.
+    /// UNIQUE, so reusing by name is safe and correct there. The fallback
+    /// matches by **normalized** name ([`normalize_genre_name`]): TMDb and TVDb
+    /// spell the same genre differently, so exact-name reuse alone would create
+    /// duplicate genre rows across providers.
     async fn reconcile_genres(
         &mut self,
         provider: &str,
@@ -2804,8 +2831,14 @@ impl WriteActor {
         let mut genre_ids: Vec<GenreId> = Vec::with_capacity(genres.len());
         let mut id_by_key: std::collections::HashMap<String, GenreId> =
             std::collections::HashMap::new();
-        let mut id_by_name: std::collections::HashMap<String, GenreId> =
+        // Genres resolved so far in this batch, keyed by normalized name — the
+        // cross-provider dedup path (see the doc comment).
+        let mut id_by_norm: std::collections::HashMap<String, GenreId> =
             std::collections::HashMap::new();
+        // Lazily loaded (id, name) of every existing genre: the table is small
+        // (hundreds of rows), so one full read per batch beats N exact-name
+        // queries and lets the normalized match run in Rust.
+        let mut db_norm: Option<std::collections::HashMap<String, GenreId>> = None;
         let mut new_rows: Vec<(GenreId, String)> = Vec::new();
 
         for (name, gid, remote_ids) in genres {
@@ -2829,31 +2862,42 @@ impl WriteActor {
                 let resolved = match existing_id {
                     Some(id) => GenreId::parse_str(&id)?,
                     None => {
-                        // Id-first missed: reuse the exact name (the column is
-                        // UNIQUE, so this is unambiguous) — either one seen
-                        // earlier in this batch or already in the DB.
-                        let by_name = match id_by_name.get(*name) {
+                        // Id-first missed: reuse by normalized name (the column
+                        // is UNIQUE, so this is unambiguous) — either one seen
+                        // earlier in this batch or already in the DB. TMDb and
+                        // TVDb spell the same genre differently ("Science
+                        // Fiction" vs "Science-Fiction"), so exact-name reuse
+                        // alone would duplicate genres across providers.
+                        let norm = normalize_genre_name(name);
+                        let by_norm = match id_by_norm.get(&norm) {
                             Some(g) => Some(g.clone()),
                             None => {
-                                let existing = sqlx::query_scalar::<_, String>(
-                                    "SELECT id FROM genres WHERE name = ?1",
-                                )
-                                .bind(*name)
-                                .fetch_optional(&mut self.conn)
-                                .await?
-                                .map(|id| GenreId::parse_str(&id).map_err(WriteError::Repository))
-                                .transpose()?;
-                                existing
+                                if db_norm.is_none() {
+                                    let mut map = std::collections::HashMap::new();
+                                    for (id, n) in sqlx::query_as::<_, (String, String)>(
+                                        "SELECT id, name FROM genres",
+                                    )
+                                    .fetch_all(&mut self.conn)
+                                    .await?
+                                    {
+                                        map.insert(
+                                            normalize_genre_name(&n),
+                                            GenreId::parse_str(&id)?,
+                                        );
+                                    }
+                                    db_norm = Some(map);
+                                }
+                                db_norm.as_ref().unwrap().get(&norm).cloned()
                             }
                         };
-                        match by_name {
+                        match by_norm {
                             Some(genre_id) => {
-                                id_by_name.insert((*name).to_owned(), genre_id.clone());
+                                id_by_norm.insert(norm.clone(), genre_id.clone());
                                 genre_id
                             }
                             None => {
                                 let new = GenreId::new();
-                                id_by_name.insert((*name).to_owned(), new.clone());
+                                id_by_norm.insert(norm.clone(), new.clone());
                                 new_rows.push((new.clone(), (*name).to_owned()));
                                 new
                             }
@@ -3532,6 +3576,85 @@ mod tests {
         assert_eq!(result.unwrap(), 1, "should delete 1 row");
     }
 
+    #[test]
+    fn normalize_genre_name_collapses_case_and_punctuation() {
+        // The cross-provider pair that motivated normalized matching: TMDb
+        // "Science Fiction" vs TVDb "Science-Fiction" must land on one row.
+        assert_eq!(normalize_genre_name("Science Fiction"), "science fiction");
+        assert_eq!(normalize_genre_name("Science-Fiction"), "science fiction");
+        assert_eq!(
+            normalize_genre_name("  ACTION & ADVENTURE "),
+            "action adventure"
+        );
+        assert_eq!(normalize_genre_name("Sci-Fi & Fantasy"), "sci fi fantasy");
+        assert_eq!(normalize_genre_name("Crime"), "crime");
+        assert_eq!(normalize_genre_name(""), "");
+        assert_eq!(normalize_genre_name("---"), "");
+        // Unicode-aware case folding (İ → i + combining dot is fine).
+        assert_eq!(normalize_genre_name("Dramă"), "dramă");
+    }
+
+    /// MAR-024/ADR-067 genre dedup: two providers spelling the same genre
+    /// differently ("Science Fiction" vs "Science-Fiction") reconcile to ONE
+    /// `genres` row via the normalized-name fallback, and both provider ids
+    /// are recorded on it — so later id-first lookups chain to the same row.
+    #[tokio::test]
+    async fn write_genres_dedups_cross_provider_spellings() {
+        let (mut actor, _handle) = new_test_actor().await;
+
+        let item_id = ItemId::new();
+        sqlx::query(
+            "INSERT INTO media_items (id, library_id, path, created_at, updated_at) \
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+        )
+        .bind(item_id.as_str())
+        .bind("lib-tv")
+        .bind("/tv/show/s01e01.mkv")
+        .bind(1i64)
+        .bind(1i64)
+        .execute(&mut actor.conn)
+        .await
+        .expect("insert media item for genre test");
+
+        let genre = |name: &str, provider_id: &str| {
+            vec![ProviderGenre {
+                provider_id: Some(provider_id.to_owned()),
+                name: name.to_owned(),
+                remote_ids: vec![],
+            }]
+        };
+
+        actor
+            .write_genres(item_id.clone(), "tmdb", &genre("Science Fiction", "878"))
+            .await
+            .expect("write tmdb genres");
+        actor
+            .write_genres(item_id.clone(), "tvdb", &genre("Science-Fiction", "120"))
+            .await
+            .expect("write tvdb genres");
+
+        let count: i64 = sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM genres")
+            .fetch_one(&mut actor.conn)
+            .await
+            .expect("count genres");
+        assert_eq!(count, 1, "cross-provider spellings must dedup to one row");
+
+        let name: String = sqlx::query_scalar::<_, String>("SELECT name FROM genres LIMIT 1")
+            .fetch_one(&mut actor.conn)
+            .await
+            .expect("genre name");
+        assert_eq!(name, "Science Fiction", "first-seen display name wins");
+
+        let keys: i64 = sqlx::query_scalar::<_, i64>(
+            "SELECT COUNT(*) FROM provider_ids \
+             WHERE entity_type = 'genre' AND entity_id = (SELECT id FROM genres LIMIT 1)",
+        )
+        .fetch_one(&mut actor.conn)
+        .await
+        .expect("count provider ids");
+        assert_eq!(keys, 2, "both provider ids recorded on the single row");
+    }
+
     async fn new_test_actor() -> (WriteActor, WriteActorHandle) {
         let conn = SqliteConnectOptions::new()
             .filename(":memory:")
@@ -3594,6 +3717,49 @@ mod tests {
         .execute(&mut actor.conn)
         .await
         .expect("create test_counter table");
+
+        // Tables the genre/company reconcile paths write through (mirrors the
+        // real migrations): `genres` + its tag join, and the polymorphic
+        // `provider_ids` registry (UNIQUE triplet drives the ON CONFLICT
+        // upsert in insert_entity_provider_ids).
+        sqlx::query(
+            "CREATE TABLE IF NOT EXISTS genres (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL UNIQUE,
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL
+            )",
+        )
+        .execute(&mut actor.conn)
+        .await
+        .expect("create genres table");
+        sqlx::query(
+            "CREATE TABLE IF NOT EXISTS media_item_genres (
+                id TEXT PRIMARY KEY,
+                media_item_id TEXT NOT NULL,
+                genre_id TEXT NOT NULL,
+                created_at INTEGER NOT NULL,
+                UNIQUE(media_item_id, genre_id)
+            )",
+        )
+        .execute(&mut actor.conn)
+        .await
+        .expect("create media_item_genres table");
+        sqlx::query(
+            "CREATE TABLE IF NOT EXISTS provider_ids (
+                id TEXT PRIMARY KEY,
+                entity_type TEXT NOT NULL,
+                entity_id TEXT NOT NULL,
+                provider TEXT NOT NULL,
+                provider_key TEXT NOT NULL,
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL,
+                UNIQUE(entity_type, provider, provider_key)
+            )",
+        )
+        .execute(&mut actor.conn)
+        .await
+        .expect("create provider_ids table");
 
         (actor, handle)
     }

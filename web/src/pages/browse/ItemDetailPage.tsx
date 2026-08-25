@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { AddToCollectionButton } from "@/components/collections/AddToCollectionButton";
 import { usePosterPin } from "@/components/media/PosterHoverProvider";
+import { useEpisodePoster } from "@/hooks/use-episode-poster";
 import { useItem, useProgressMap, useRelatedItems, useRelatedShows, useResumeRow, useSeason, useTechnicalInfo } from "@/hooks/use-items";
 import { entryPosterCard } from "@/lib/library-item";
 import { itemDisplayTitle } from "@/lib/item-title";
@@ -74,10 +75,12 @@ export function ItemDetailPage() {
   const resume = useResumeRow(item?.id ?? "");
 
   // The item's own art is always the ambient backdrop here — card hovers in
-  // the related row must not repaint it.
+  // the related row must not repaint it. Episodes without art fall back to
+  // the season, then the show (UI-only — the season page uses the same chain).
+  const heroPoster = useEpisodePoster(item ?? {});
   useEffect(() => {
-    pinPoster(item?.poster_url ?? null);
-  }, [pinPoster, item?.poster_url]);
+    pinPoster(heroPoster);
+  }, [pinPoster, heroPoster]);
 
   if (isLoading) {
     return <DetailHeroSkeleton chips actions={3} body />;
@@ -118,7 +121,7 @@ export function ItemDetailPage() {
   return (
     <div className="pb-8">
       <DetailHero
-        posterUrl={item.poster_url}
+        posterUrl={heroPoster}
         title={itemDisplayTitle(item) ?? item.id}
         meta={[
           strings.detail.yearAndRating(effectiveYear, item.content_rating),

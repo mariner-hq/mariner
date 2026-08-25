@@ -1,11 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { screen } from "@testing-library/react";
+import { renderWithProvider } from "@/test/render-page";
 import { MediaRow } from "@/components/media/MediaRow";
 import { mockItems } from "@/lib/mock";
 
 describe("MediaRow", () => {
   it("renders the row title and its items", () => {
-    render(<MediaRow title="Continue watching" items={mockItems.slice(0, 2)} onSelect={vi.fn()} />);
+    renderWithProvider(<MediaRow title="Continue watching" items={mockItems.slice(0, 2)} onSelect={vi.fn()} />);
     expect(screen.getByText("Continue watching")).toBeInTheDocument();
     // Each title appears twice: the hover overlay and the meta line below.
     expect(screen.getAllByText("Example Title")).toHaveLength(2);
@@ -13,7 +14,7 @@ describe("MediaRow", () => {
   });
 
   it("renders wide continue-watching cards with progress in the wide variant", () => {
-    render(
+    renderWithProvider(
       <MediaRow
         variant="wide"
         title="Continue watching"

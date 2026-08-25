@@ -4,6 +4,7 @@ import type { PosterCardData } from "@/components/media/PosterCard";
 import { ArtImage } from "@/components/ui/ArtImage";
 import { Progress } from "@/components/ui/Progress";
 import { useSetPosterHover } from "@/components/media/PosterHoverProvider";
+import { useEpisodePoster } from "@/hooks/use-episode-poster";
 import { formatRemaining } from "@/lib/format";
 import { itemDisplayTitle } from "@/lib/item-title";
 import { strings } from "@/lib/strings";
@@ -21,6 +22,9 @@ export interface ContinueWatchingCardProps {
 
 export function ContinueWatchingCard({ item, progress, onClick, onPlay, className }: ContinueWatchingCardProps) {
   const setHoveredSrc = useSetPosterHover();
+  // Continue-watching is file-level, so episodes appear here too — fall back
+  // to the season, then the show, when an episode has no art (UI-only).
+  const posterUrl = useEpisodePoster(item);
   const displayTitle = itemDisplayTitle(item);
   const openLabel = strings.itemActions.openDetails(displayTitle ?? item.id);
   const playLabel = strings.itemActions.playTitle(displayTitle ?? item.id);
@@ -34,7 +38,7 @@ export function ContinueWatchingCard({ item, progress, onClick, onPlay, classNam
 
   const art = (
     <ArtImage
-      src={item.poster_url}
+      src={posterUrl}
       alt={displayTitle ?? item.id}
       fallback={<MissingArtwork className="h-full w-full" />}
       className="h-full w-full object-cover"
@@ -46,7 +50,7 @@ export function ContinueWatchingCard({ item, progress, onClick, onPlay, classNam
       className={cn("group w-full cursor-pointer", className)}
       // The shell's ambient backdrop echoes the art under the cursor.
       onMouseEnter={() => {
-        if (item.poster_url) setHoveredSrc(item.poster_url);
+        if (posterUrl) setHoveredSrc(posterUrl);
       }}
       onMouseLeave={() => setHoveredSrc(null)}
     >
