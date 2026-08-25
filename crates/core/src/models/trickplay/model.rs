@@ -1,7 +1,9 @@
 //! Trickplay thumbnails data model.
 //!
 //! One row per media item (1:1) — the sprite sheet path and per-frame
-//! manifest stored inline. Generation runs during enrichment, not on-demand.
+//! manifest stored inline. Generation is on-demand (serve-404) + the manual
+//! admin pass; the DB row is also the durable "pending" signal (a missing or
+//! stale `source_mtime` row means the item still needs a sprite).
 
 use crate::domain::{ItemId, TrickplayId};
 

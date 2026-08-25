@@ -12,16 +12,21 @@ and a JSON manifest mapping frame timestamps to grid positions.
 
 ```
 Scan pipeline (orchestrator):
-  Walk → Enrich → Probe → ScanCompleted
+  Walk → Probe → Enrich → ScanCompleted     (trickplay is NOT part of a scan)
+
+Generation feeds (never scan-driven):
+  On-demand: client scrubs an item with no sprite → 404 → generate_on_demand
+  Manual:    admin "Generate thumbnails now" (POST /admin/trickplay/generate)
                   ↓
-           enqueue TrickplayTask(item_id, path, mtime)
-                  ↓
-           TrickplayWorkerPool (background, non-blocking)
+           TrickplayWorkerPool (background, bounded channel)
 ```
 
-The scan pipeline walks the filesystem, enriches metadata, probes technical
-info, then **enqueues** trickplay tasks into a background worker pool. The scan
-completes immediately after probing — trickplay generation is fully decoupled.
+Scans never enqueue trickplay tasks — probe/enrich stay fast and a first run
+is never slowed by sprite generation (or the old partial 10-of-10k drop
+behavior). Generation is fed by **on-demand** (first scrub of an item
+404s and kicks off background generation for the next request) and the
+**manual admin pass**. The DB is the durable queue: `trickplay_data` + probe
+freshness reconstruct the pending set at any time.
 
 ### TrickplayWorkerPool
 
@@ -32,7 +37,42 @@ completes immediately after probing — trickplay generation is fully decoupled.
 - Publishes domain events per item: `TrickplayGenerated`, `TrickplayFailed`,
   and `TrickplayBatchProgress` (every 10 items).
 - Status snapshot available at `GET /api/v1/libraries/{id}/trickplay-status`
-  (queue depth, total processed, generated, already-fresh, failed counts).
+  (queue depth, total processed, generated, already-fresh, failed counts, and
+  the most recent per-item failures — which items keep failing and why). The
+  failure ring is bounded (50) and in-memory: it resets on restart, the DB
+  stays the queue.
+
+**Never blocks its producers.** On-demand and the admin sweep enqueue via
+`try_enqueue`, which sends with `try_send` and stops at the first full
+channel — dropped tasks are covered by on-demand generation (serve-404) or a
+later manual pass. No request or scan path ever waits on the trickplay
+channel.
+
+**Polite by default (2026-08-25).** Workers consult an optional politeness
+predicate before starting a job: while it returns `true`, the worker parks
+and polls every 250 ms instead of launching another ffmpeg job. The binary
+wires it to `HlsService::active_sessions()`, so background sprite generation
+yields while a transcode session is live (HLS encode + VAAPI decode on the
+same GPU). Held tasks are never lost — they resume when playback ends.
+
+### Manual generation pass (admin "generate thumbnails now")
+
+`POST /api/v1/admin/trickplay/generate` (admin only) enqueues every probed
+item missing a fresh sprite, optionally scoped to one library
+(`{"library_id": "..."}`, absent/null = all). The **DB is the queue** — the
+pass targets probed items with a video stream (audio-only items like music
+can never generate a sprite, so they are excluded) that are present on disk
+in a trickplay-enabled library with no `trickplay_data` row for the current
+file mtime, so repeated passes are
+idempotent (freshness-guarded) and survive restarts. The enqueue is a bounded
+batch (500) through the shared pool's `try_enqueue`: a saturated pool drops
+the overflow rather than stalling the request, and the response reports the
+truth (`total_pending` / `enqueued` / `dropped`). Permanently-failing items
+(corrupt files, unsupported codecs) stay pending and are re-attempted each
+pass — attribute them via the status endpoint's `recent_failures`. 503 when
+trickplay is not configured; 422 on an unknown library id. The admin Scan
+page offers this per library (row action) and across every library (header
+action).
 
 ### TrickplayService
 
@@ -151,6 +191,7 @@ the activity feed, and forwarded to configured webhooks.
 | `/api/v1/items/{id}/trickplay` | GET | Manifest JSON: sprite URL, grid dimensions, per-frame timestamp→position map. 404 if not generated; self-healing kicks off background generation. |
 | `/api/v1/items/{id}/trickplay/sprite.jpg` | GET | Sprite sheet JPEG with `Cache-Control: public, max-age=86400`. |
 | `/api/v1/libraries/{id}/trickplay-status` | GET | Worker pool status snapshot: queue depth, total processed, generated, already-fresh, failed. |
+| `/api/v1/admin/trickplay/generate` | POST | Manual "generate now" pass — enqueue every probed item missing a fresh sprite (optional `library_id` scope). Admin only. Returns `total_pending` / `enqueued` / `dropped`. |
 
 All trickplay endpoints return 503 when trickplay is not configured
 (`[trickplay] enabled = false` or the section is absent).

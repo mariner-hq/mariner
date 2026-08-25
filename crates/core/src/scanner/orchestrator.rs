@@ -20,7 +20,6 @@ use crate::models::{LibraryType, NewLibrary};
 #[allow(unused_imports)]
 use crate::models::{PipelineStatus, ScanStatus};
 use crate::scanner::{ScanError, ScannerService};
-use crate::services::trickplay::TrickplayWorkerPool;
 use crate::services::{EnrichmentTask, EnrichmentWorkerPool};
 use crate::services::{ProbeTask, ProbeWorkerPool};
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand};
@@ -38,7 +37,7 @@ pub enum ScanOrchestratorError {
     /// A scan pipeline is already running for this library.
     #[error("a scan is already running for this library")]
     AlreadyScanning,
-    /// A background pool (enrichment/probe/trickplay) is still active for this
+    /// A background pool (enrichment/probe) is still active for this
     /// library — the pipeline must not be re-triggered until it drains.
     #[error("a scan is already running for this library — enrichment/probing/trickplay still in progress")]
     Busy,
@@ -123,7 +122,6 @@ pub struct ScanOrchestratorService {
     scanner: ScannerService,
     enrichment_pool: Option<EnrichmentWorkerPool>,
     probe_pool: Option<ProbeWorkerPool>,
-    trickplay_pool: Option<TrickplayWorkerPool>,
     events: EventBus,
     registry: ScanRegistry,
     write_actor: Option<WriteActorHandle>,
@@ -144,7 +142,6 @@ impl ScanOrchestratorService {
             scanner,
             enrichment_pool: None,
             probe_pool: None,
-            trickplay_pool: None,
             events,
             registry: ScanRegistry::default(),
             write_actor,
@@ -160,13 +157,6 @@ impl ScanOrchestratorService {
     /// Attach a probe worker pool (ffprobe).
     pub fn with_probe_pool(mut self, pool: ProbeWorkerPool) -> Self {
         self.probe_pool = Some(pool);
-        self
-    }
-
-    /// Attach a trickplay worker pool — used only for the re-scan busy gate
-    /// (Step 6); the orchestrator never enqueues trickplay (probe feeds it).
-    pub fn with_trickplay_pool(mut self, pool: TrickplayWorkerPool) -> Self {
-        self.trickplay_pool = Some(pool);
         self
     }
 
@@ -195,20 +185,18 @@ impl ScanOrchestratorService {
         if self.registry.is_running(&library_id) {
             return Err(ScanOrchestratorError::AlreadyScanning);
         }
-        // Background pools (enrichment/probe/trickplay) still active → the
-        // pipeline must not be re-triggered (Step 6). The walk registry covers
+        // Background pools (enrichment/probe) still active → the pipeline
+        // must not be re-triggered (Step 6). The walk registry covers
         // only the walk, which finishes in ms — without this gate a re-scan
-        // would re-enqueue mid-run.
+        // would re-enqueue mid-run. Trickplay is deliberately NOT gated: it
+        // is never fed by scans (on-demand + the manual pass feed it), so its
+        // activity must not block a re-scan.
         if self
             .enrichment_pool
             .as_ref()
             .is_some_and(|p| p.active(&library_id))
             || self
                 .probe_pool
-                .as_ref()
-                .is_some_and(|p| p.active(&library_id))
-            || self
-                .trickplay_pool
                 .as_ref()
                 .is_some_and(|p| p.active(&library_id))
         {
@@ -1256,14 +1244,15 @@ mod tests {
         }
     }
 
-    /// Step 6: start() rejects with Busy while any background pool is active —
-    /// enrichment (run_active), probe (run_active), and trickplay
-    /// (counter-derived). The walk registry still yields AlreadyScanning.
+    /// Step 6: start() rejects with Busy while any scan-fed background pool is
+    /// active — enrichment (run_active) and probe (run_active). Trickplay is
+    /// deliberately NOT gated: it is never fed by scans (on-demand + the
+    /// manual pass feed it), so its activity must not block a re-scan. The
+    /// walk registry still yields AlreadyScanning.
     #[tokio::test]
     async fn start_rejects_busy_background_pools() {
         use crate::metadata::gateway::Gateway;
-        use crate::services::{EnrichmentService, ProbeService, TrickplayService};
-        use crate::trickplay::TrickplayRunner;
+        use crate::services::{EnrichmentService, ProbeService};
 
         let db = test_support::test_db().await;
         let pool = db.pool.clone();
@@ -1309,91 +1298,6 @@ mod tests {
         assert!(
             matches!(err, ScanOrchestratorError::Busy),
             "expected Busy for active probe, got {err:?}"
-        );
-
-        // --- trickplay pool active (counter-derived: an in-flight task) ---
-        let gate = Arc::new(tokio::sync::Semaphore::new(0));
-        struct GatedRunner {
-            gate: Arc<tokio::sync::Semaphore>,
-        }
-        #[async_trait]
-        impl TrickplayRunner for GatedRunner {
-            async fn generate_sprite(
-                &self,
-                _input: &std::path::Path,
-                _output: &std::path::Path,
-                _tile_rows: u32,
-            ) -> Result<bool, crate::trickplay::TrickplayError> {
-                let _permit =
-                    self.gate.acquire().await.map_err(|_| {
-                        crate::trickplay::TrickplayError::SpawnError("closed".into())
-                    })?;
-                Ok(false)
-            }
-            fn uses_hwaccel(&self) -> bool {
-                false
-            }
-        }
-        let cache = tempfile::TempDir::new().expect("temp dir");
-        let trickplay_svc = TrickplayService::new(
-            pool.clone(),
-            Arc::new(GatedRunner { gate: gate.clone() }),
-            cache.path().to_path_buf(),
-            10,
-            320,
-            180,
-            10,
-            1,
-            EventBus::new(),
-        );
-        let trickplay_pool = trickplay_svc.spawn_pool();
-        // A task that stays in flight (gated) → enqueued > processed. Seed
-        // technical_info (duration) first so generate_if_needed reaches the
-        // gated runner instead of failing fast with NoDuration.
-        let item = crate::test_support::seed_media_item(&handle, &lib.id, "/v/trick.mkv").await;
-        let probed = crate::probe::ProbedTechnicalInfo {
-            container: Some("matroska,webm".into()),
-            video_codec: Some("h264".into()),
-            audio_codec: Some("aac".into()),
-            resolution_width: Some(1920),
-            resolution_height: Some(1080),
-            duration_seconds: Some(125.0),
-            audio_tracks: vec![],
-            subtitle_tracks: vec![],
-        };
-        crate::models::technical_info::store_probe_result(&pool, &handle, item.id.clone(), &probed)
-            .await
-            .expect("store probe result");
-        trickplay_pool
-            .enqueue(vec![crate::services::TrickplayTask {
-                item_id: item.id,
-                library_id: lib.id.clone(),
-                path: std::path::PathBuf::from(&item.path),
-                mtime: item.mtime,
-                generation: 0,
-            }])
-            .await;
-        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
-        loop {
-            if trickplay_pool.active(&lib.id) {
-                break;
-            }
-            if tokio::time::Instant::now() > deadline {
-                panic!("trickplay task never became in-flight");
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        }
-
-        let orch = orchestrator(&pool, handle, EventBus::new())
-            .await
-            .with_trickplay_pool(trickplay_pool);
-        let err = orch
-            .start(lib.id.clone())
-            .await
-            .expect_err("trickplay active must reject");
-        assert!(
-            matches!(err, ScanOrchestratorError::Busy),
-            "expected Busy for active trickplay, got {err:?}"
         );
 
         // --- walk registry still wins with AlreadyScanning ---

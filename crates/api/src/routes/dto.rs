@@ -23,7 +23,8 @@ use mariner_core::models::SmartPlaylist;
 use mariner_core::services::collection::CollectionWithCount;
 use mariner_core::services::{
     DetectedFolder, EnrichedItem, HlsSessionInfo, LibraryItem, PaginatedItemsResult,
-    PaginatedLibraryResult, SearchResult, TechnicalInfoDetail, TvSeasonEntry, TvShowEntry,
+    PaginatedLibraryResult, SearchResult, TechnicalInfoDetail, TrickplayGenerateReport,
+    TvSeasonEntry, TvShowEntry,
 };
 use serde::Deserialize;
 use serde::Serialize;
@@ -1366,6 +1367,17 @@ impl TrickplayManifestResponse {
     }
 }
 
+/// One recent per-item trickplay generation failure (status endpoint).
+#[derive(Debug, Serialize, ToSchema)]
+pub struct TrickplayFailureResponse {
+    /// The media item that failed generation.
+    pub item_id: String,
+    /// Source file path (the admin's investigation hook).
+    pub path: String,
+    /// The generation error.
+    pub error: String,
+}
+
 /// Trickplay worker pool status (API response).
 #[derive(Debug, Serialize, ToSchema)]
 pub struct TrickplayStatusResponse {
@@ -1379,6 +1391,9 @@ pub struct TrickplayStatusResponse {
     pub already_fresh: u64,
     /// Items that failed generation.
     pub failed: u64,
+    /// The most recent per-item generation failures (bounded, in-memory —
+    /// which items keep failing and why; resets on restart).
+    pub recent_failures: Vec<TrickplayFailureResponse>,
 }
 
 impl TrickplayStatusResponse {
@@ -1389,6 +1404,43 @@ impl TrickplayStatusResponse {
             generated: s.generated,
             already_fresh: s.already_fresh,
             failed: s.failed,
+            recent_failures: s
+                .recent_failures
+                .iter()
+                .map(|f| TrickplayFailureResponse {
+                    item_id: f.item_id.clone(),
+                    path: f.path.clone(),
+                    error: f.error.clone(),
+                })
+                .collect(),
+        }
+    }
+}
+
+/// The manual "generate trickplay now" pass result (admin action).
+#[derive(Debug, Serialize, ToSchema)]
+pub struct TrickplayGenerateResponse {
+    /// Library the pass was scoped to; null = every library.
+    pub library_id: Option<String>,
+    /// Items currently missing a fresh sprite (the pass's target set — the
+    /// DB is the queue). May exceed the capped batch size.
+    pub total_pending: i64,
+    /// Tasks accepted by the worker pool.
+    pub enqueued: i64,
+    /// Tasks dropped because the pool was saturated — run the pass again
+    /// later.
+    pub dropped: i64,
+}
+
+impl TrickplayGenerateResponse {
+    /// Map a service pass report onto the wire format (ADR-019 — handlers
+    /// never hand-roll the struct literal).
+    pub fn from_report(library_id: Option<String>, report: &TrickplayGenerateReport) -> Self {
+        Self {
+            library_id,
+            total_pending: report.total_pending,
+            enqueued: report.enqueued as i64,
+            dropped: report.dropped as i64,
         }
     }
 }

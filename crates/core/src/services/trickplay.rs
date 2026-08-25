@@ -1,9 +1,9 @@
 //! Trickplay thumbnail sprite service.
 //!
 //! Generates sprite sheets from video files and serves them on demand for
-//! seek-bar thumbnail previews. Generation runs via a background worker pool
-//! that the scan pipeline enqueues tasks into — generation no longer blocks
-//! scan completion.
+//! seek-bar thumbnail previews. Generation is fed by on-demand (serve-404)
+//! and the manual admin pass through a bounded, playback-polite background
+//! worker pool — scans never enqueue trickplay.
 
 use crate::domain::{ItemId, LibraryId};
 use crate::events::EventBus;
@@ -12,10 +12,11 @@ use crate::models::library;
 use crate::models::media_item;
 use crate::models::technical_info;
 use crate::models::trickplay::{self as trickplay_repo, TrickplayData, TrickplaySpriteResult};
+use crate::services::ServiceError;
 use crate::trickplay::{self as trickplay_mod, TrickplayFrame};
 use crate::write_actor::WriteActorHandle;
 use sqlx::SqlitePool;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -31,7 +32,6 @@ struct TrickplayCounters {
     generated: AtomicU64,
     already_fresh: AtomicU64,
     failed: AtomicU64,
-    generation: AtomicU64,
 }
 
 impl Default for TrickplayCounters {
@@ -42,19 +42,7 @@ impl Default for TrickplayCounters {
             generated: AtomicU64::new(0),
             already_fresh: AtomicU64::new(0),
             failed: AtomicU64::new(0),
-            generation: AtomicU64::new(0),
         }
-    }
-}
-
-impl TrickplayCounters {
-    fn reset(&self) {
-        self.total_processed.store(0, Ordering::Relaxed);
-        self.enqueued_total.store(0, Ordering::Relaxed);
-        self.generated.store(0, Ordering::Relaxed);
-        self.already_fresh.store(0, Ordering::Relaxed);
-        self.failed.store(0, Ordering::Relaxed);
-        self.generation.fetch_add(1, Ordering::Relaxed);
     }
 }
 
@@ -125,8 +113,18 @@ pub struct TrickplayTask {
     pub library_id: LibraryId,
     pub path: PathBuf,
     pub mtime: i64,
-    /// Scan generation — set by [`TrickplayWorkerPool::enqueue`].
-    pub generation: u64,
+}
+
+/// One per-item generation failure recorded by the worker pool — the status
+/// endpoint's "which items keep failing and why" view. The sweep re-attempts
+/// permanently-failing items (corrupt files, unsupported codecs) every pass,
+/// so this ring is the only place the admin can see them attributed. Kept
+/// in-memory on purpose: the DB stays the queue, and failures are diagnostic.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct TrickplayFailure {
+    pub item_id: String,
+    pub path: String,
+    pub error: String,
 }
 
 /// Snapshot of the worker pool's current state.
@@ -137,11 +135,26 @@ pub struct TrickplayPoolStatus {
     pub generated: u64,
     pub already_fresh: u64,
     pub failed: u64,
+    /// Most recent per-item generation failures (bounded ring).
+    pub recent_failures: Vec<TrickplayFailure>,
 }
 
 // ---------------------------------------------------------------------------
 // Service
 // ---------------------------------------------------------------------------
+
+/// Report from a manual "generate trickplay now" pass.
+#[derive(Debug, Clone)]
+pub struct TrickplayGenerateReport {
+    /// Items currently missing a fresh sprite — the sweep's target set
+    /// (the DB is the queue; nothing is held in memory).
+    pub total_pending: i64,
+    /// Tasks accepted by the worker pool (fit in the bounded channel).
+    pub enqueued: usize,
+    /// Tasks dropped because the channel was full — run the pass again
+    /// later, or let on-demand generation cover them.
+    pub dropped: usize,
+}
 
 /// Trickplay sprite generation and serving capability.
 #[derive(Clone)]
@@ -270,6 +283,50 @@ impl TrickplayService {
         self
     }
 
+    /// Manual "generate trickplay now" pass — the admin action. Enqueue every
+    /// probed item missing a fresh sprite (optionally scoped to one library),
+    /// in one bounded batch, through the shared worker pool. The enqueue is
+    /// non-blocking (`try_enqueue`), so a saturated pool drops the overflow
+    /// and reports it rather than stalling the request. Generation itself is
+    /// polite: it yields to active playback via the pool's politeness gate.
+    pub async fn generate_pending(
+        &self,
+        library_id: Option<&LibraryId>,
+        cap: i64,
+    ) -> Result<TrickplayGenerateReport, ServiceError> {
+        let pool = self
+            .worker_pool
+            .as_ref()
+            .ok_or(ServiceError::TrickplayPoolNotConfigured)?;
+        let (total_pending, items) = tokio::try_join!(
+            media_item::count_trickplay_pending(&self.pool, library_id),
+            media_item::find_trickplay_pending(&self.pool, library_id, cap),
+        )?;
+        if items.is_empty() {
+            return Ok(TrickplayGenerateReport {
+                total_pending,
+                enqueued: 0,
+                dropped: 0,
+            });
+        }
+        let tasks: Vec<TrickplayTask> = items
+            .into_iter()
+            .map(|item| TrickplayTask {
+                item_id: item.id,
+                library_id: item.library_id,
+                path: std::path::PathBuf::from(&item.path),
+                mtime: item.mtime,
+            })
+            .collect();
+        let attempted = tasks.len();
+        let enqueued = pool.try_enqueue(tasks);
+        Ok(TrickplayGenerateReport {
+            total_pending,
+            enqueued,
+            dropped: attempted.saturating_sub(enqueued),
+        })
+    }
+
     /// Generate trickplay data for one item.
     ///
     /// Reads `duration_seconds` from `media_technical_info` — the item must
@@ -281,9 +338,16 @@ impl TrickplayService {
         source_path: &Path,
         source_mtime: i64,
     ) -> Result<Option<TrickplayData>, TrickplayServiceError> {
-        // Freshness check.
+        // Freshness check: the row's source mtime must match AND the sprite
+        // file must still exist on disk. A row without its file (cache
+        // cleanup, partial write) is treated as stale so generation runs
+        // again — the DB row is only ever written after the file, so a
+        // fresh row with a missing file means the cache was tampered with.
         match trickplay_repo::find_optional_by_media_item_id(&self.pool, item_id.clone()).await {
-            Ok(Some(existing)) if existing.source_mtime == source_mtime => {
+            Ok(Some(existing))
+                if existing.source_mtime == source_mtime
+                    && self.cache_dir.join(&existing.sprite_path).is_file() =>
+            {
                 tracing::debug!(
                     item_id = %item_id,
                     "trickplay sprite already fresh"
@@ -376,7 +440,7 @@ impl TrickplayService {
             manifest_json,
         };
 
-        let stored = trickplay_repo::store_trickplay_data(
+        let stored = match trickplay_repo::store_trickplay_data(
             &self.pool,
             self.write_actor.as_ref().ok_or_else(|| {
                 TrickplayServiceError::Database(
@@ -387,7 +451,18 @@ impl TrickplayService {
             &result,
             source_mtime,
         )
-        .await?;
+        .await
+        {
+            Ok(stored) => stored,
+            Err(e) => {
+                // The sprite file was already written. If the row cannot be
+                // stored (e.g. the item was deleted mid-generation → FK
+                // violation), remove the item dir so the cache doesn't leak
+                // an orphaned sprite.
+                let _ = tokio::fs::remove_dir_all(&item_dir).await;
+                return Err(e.into());
+            }
+        };
 
         Ok(Some(stored))
     }
@@ -419,16 +494,16 @@ impl TrickplayService {
     /// Fire-and-forget on-demand generation (self-healing).
     ///
     /// Called when a serve endpoint gets a 404 — the item exists and has
-    /// a duration (was probed), but trickplay data was never generated (or
-    /// the enrichment pass was skipped/failed). Spawns a background task to
-    /// generate the sprite so the next request succeeds. Does NOT block the
+    /// a duration (was probed), but no sprite was ever generated (or its
+    /// file is gone). Spawns a background task to generate the sprite so
+    /// the next request succeeds. Does NOT block the
     /// current response — the client still gets a 404, but the data will be
     /// there by the time they retry.
     pub async fn generate_on_demand(&self, item_id: ItemId) {
-        // Quick pre-check: if trickplay already exists, skip.
-        if let Ok(Some(_)) =
-            trickplay_repo::find_optional_by_media_item_id(&self.pool, item_id.clone()).await
-        {
+        // Quick pre-check: if a fresh sprite (row AND file) already exists,
+        // skip. A row whose file is gone is treated as absent so a deleted or
+        // corrupt sprite self-heals on the next request.
+        if self.has_present_sprite(&item_id).await {
             return;
         }
 
@@ -440,6 +515,11 @@ impl TrickplayService {
             _ => return,
         };
         if tech.duration_seconds.is_none() {
+            return;
+        }
+        // No video stream (music / audio-only) — ffmpeg's sprite filter graph
+        // needs one, so skip instead of failing the pass forever.
+        if tech.video_codec.is_none() {
             return;
         }
 
@@ -464,16 +544,32 @@ impl TrickplayService {
 
         // Route through the background worker pool when available — keeps all
         // ffmpeg concurrency in one place instead of spawning a separate
-        // semaphore-guarded task.
+        // semaphore-guarded task. Spawn the enqueue: the pool channel is
+        // bounded, and when it is saturated (a manual pass, concurrent
+        // on-demand requests) `enqueue().await` would park the request
+        // handler until a slot frees — minutes, since only a completed job
+        // frees one. The 404 is already returned either way; generation
+        // completes in the background.
         if let Some(ref pool) = self.worker_pool {
-            pool.enqueue(vec![TrickplayTask {
-                item_id: item_id.clone(),
-                library_id: item.library_id.clone(),
-                path: PathBuf::from(&item.path),
-                mtime: item.mtime,
-                generation: 0,
-            }])
-            .await;
+            let pool = pool.clone();
+            let svc = self.clone();
+            tokio::spawn(async move {
+                // Per-item lock: serializes concurrent on-demand spawns for
+                // the same item and re-checks after the wait, so a burst of
+                // 404s for one item enqueues once instead of piling
+                // duplicates into the channel.
+                let _lock = svc.acquire_generation_lock(item_id.clone()).await;
+                if svc.has_present_sprite(&item_id).await {
+                    return;
+                }
+                pool.enqueue(vec![TrickplayTask {
+                    item_id: item_id.clone(),
+                    library_id: item.library_id.clone(),
+                    path: PathBuf::from(&item.path),
+                    mtime: item.mtime,
+                }])
+                .await;
+            });
             return;
         }
 
@@ -488,9 +584,7 @@ impl TrickplayService {
                 Err(_) => return,
             };
             // Double-check: another task may have generated it while we waited.
-            if let Ok(Some(_)) =
-                trickplay_repo::find_optional_by_media_item_id(&svc.pool, item_id.clone()).await
-            {
+            if svc.has_present_sprite(&item_id).await {
                 return;
             }
             match svc
@@ -506,6 +600,17 @@ impl TrickplayService {
                 }
             }
         });
+    }
+
+    /// True when the item has a trickplay row whose sprite file actually
+    /// exists on disk. A row with a missing file counts as absent — the file
+    /// is written before the DB row, so a fresh row without its file means
+    /// the cache entry was lost and generation should run again.
+    async fn has_present_sprite(&self, item_id: &ItemId) -> bool {
+        match trickplay_repo::find_optional_by_media_item_id(&self.pool, item_id.clone()).await {
+            Ok(Some(data)) => self.cache_dir.join(&data.sprite_path).is_file(),
+            _ => false,
+        }
     }
 
     /// Acquire the per-item lock for on-demand generation.
@@ -545,8 +650,9 @@ impl TrickplayService {
 
     /// Spawn a background worker pool that processes trickplay tasks.
     ///
-    /// The pool lives until dropped. Workers pull from an unbounded channel,
-    /// acquire semaphore permits to bound concurrency, and call
+    /// The pool lives until dropped. Workers pull from a bounded channel
+    /// (`4× max_concurrent`), acquire semaphore permits to bound concurrency,
+    /// and call
     /// [`generate_if_needed`](Self::generate_if_needed) per task. Events are
     /// published for every item outcome.
     pub fn spawn_pool(self) -> TrickplayWorkerPool {
@@ -559,8 +665,14 @@ impl TrickplayService {
         let pending = Arc::new(AtomicU64::new(0));
         let counters: Arc<Mutex<HashMap<LibraryId, Arc<TrickplayCounters>>>> =
             Arc::new(Mutex::new(HashMap::new()));
+        let recent_failures: Arc<Mutex<VecDeque<TrickplayFailure>>> =
+            Arc::new(Mutex::new(VecDeque::new()));
 
         let events = self.events.clone();
+
+        // Shared politeness handle — set after spawn (main wires it to the
+        // HLS service's active-session count once both services exist).
+        let politeness: PolitenessGate = Arc::new(std::sync::Mutex::new(None));
 
         // Defense-in-depth: `TrickplayService::new` asserts max_concurrent > 0,
         // but guard here too so a future refactor that bypasses the assert
@@ -576,8 +688,10 @@ impl TrickplayService {
             let rx = Arc::clone(&rx);
             let pending = Arc::clone(&pending);
             let counters = Arc::clone(&counters);
+            let recent_failures = Arc::clone(&recent_failures);
             let events = events.clone();
             let sem = Arc::clone(&svc.semaphore);
+            let politeness = Arc::clone(&politeness);
 
             tokio::spawn(async move {
                 loop {
@@ -590,10 +704,23 @@ impl TrickplayService {
                         None => break, // channel closed — pool is being dropped
                     };
 
-                    let c = trickplay_counters_for(&counters, &task.library_id);
-                    let cur_gen = c.generation.load(Ordering::Relaxed);
-                    if task.generation != cur_gen {
-                        continue;
+                    // Polite by default: while a transcode session is live,
+                    // park this worker and poll instead of starting another
+                    // ffmpeg job on the same GPU. The task stays held until
+                    // playback ends — background sprites defer, they are
+                    // never lost. (On-demand generation defers too: the
+                    // client retries once and gives up either way, so a
+                    // same-session preview was never delivered reliably.)
+                    loop {
+                        let paused = politeness
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .as_ref()
+                            .is_some_and(|f| f());
+                        if !paused {
+                            break;
+                        }
+                        tokio::time::sleep(POLITENESS_POLL).await;
                     }
 
                     pending.fetch_sub(1, Ordering::Relaxed);
@@ -637,6 +764,18 @@ impl TrickplayService {
                             Err(e) => {
                                 let c = trickplay_counters_for(&counters, &lid);
                                 c.failed.fetch_add(1, Ordering::Relaxed);
+                                {
+                                    let mut ring =
+                                        recent_failures.lock().unwrap_or_else(|e| e.into_inner());
+                                    if ring.len() >= MAX_RECENT_FAILURES {
+                                        ring.pop_front();
+                                    }
+                                    ring.push_back(TrickplayFailure {
+                                        item_id: task.item_id.to_string(),
+                                        path: task.path.display().to_string(),
+                                        error: e.to_string(),
+                                    });
+                                }
                                 tracing::warn!(
                                     item_id = %task.item_id,
                                     path = %task.path.display(),
@@ -689,6 +828,15 @@ impl TrickplayService {
                             panic = %msg,
                             "trickplay pool worker: task panicked — continuing"
                         );
+                        let mut ring = recent_failures.lock().unwrap_or_else(|e| e.into_inner());
+                        if ring.len() >= MAX_RECENT_FAILURES {
+                            ring.pop_front();
+                        }
+                        ring.push_back(TrickplayFailure {
+                            item_id: task.item_id.to_string(),
+                            path: task.path.display().to_string(),
+                            error: format!("worker panic: {msg}"),
+                        });
                     }
                 }
             });
@@ -698,7 +846,9 @@ impl TrickplayService {
             tx,
             pending,
             counters,
+            recent_failures,
             config_store: self.config_store.clone(),
+            politeness,
         }
     }
 }
@@ -713,16 +863,42 @@ impl TrickplayService {
 /// them with up to `max_concurrent` parallel ffmpeg jobs. Publishes
 /// `TrickplayGenerated`, `TrickplayFailed`, and `TrickplayBatchProgress`
 /// domain events per item. Workers exit when the pool is dropped.
+///
+/// **Polite by default:** the pool never blocks its producers — the admin
+/// sweep and on-demand feeds use [`try_enqueue`](TrickplayWorkerPool::try_enqueue),
+/// which drops on a full channel instead of backpressuring its callers.
+/// Generation itself yields while a transcode session is
+/// active (the optional politeness gate), so background sprites never compete
+/// with playback for the GPU.
 #[derive(Clone)]
 pub struct TrickplayWorkerPool {
     tx: mpsc::Sender<TrickplayTask>,
     /// Queue depth for the status endpoint.
     pending: Arc<AtomicU64>,
     counters: Arc<Mutex<HashMap<LibraryId, Arc<TrickplayCounters>>>>,
+    /// Bounded ring of the most recent per-item generation failures — lets
+    /// the status endpoint attribute failures to specific items.
+    recent_failures: Arc<Mutex<VecDeque<TrickplayFailure>>>,
     /// Runtime config store — when present, the hot `trickplay.enabled`
     /// override gates every enqueue.
     config_store: Option<Arc<crate::config_store::ConfigStore>>,
+    /// Optional politeness predicate: when it returns `true`, workers park
+    /// before starting a job and poll again — background generation yields
+    /// to active playback (HLS encode + VAAPI decode on the same GPU).
+    politeness: PolitenessGate,
 }
+
+/// How often a politeness-parked worker re-checks whether it may generate.
+const POLITENESS_POLL: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// Cap on the recent-failure ring kept for the status endpoint.
+const MAX_RECENT_FAILURES: usize = 50;
+
+/// The politeness predicate slot: an optional closure saying whether
+/// background generation should defer (true = park). Wrapped in an
+/// `Arc<Mutex<Option<...>>>` so `set_politeness` can attach the predicate
+/// after the pool spawns, from the binary's wiring code.
+type PolitenessGate = Arc<std::sync::Mutex<Option<Arc<dyn Fn() -> bool + Send + Sync>>>>;
 
 impl TrickplayWorkerPool {
     /// Current pool status for the status endpoint — the per-library counters
@@ -739,12 +915,20 @@ impl TrickplayWorkerPool {
             already_fresh += c.already_fresh.load(Ordering::Relaxed);
             failed += c.failed.load(Ordering::Relaxed);
         }
+        let recent_failures = self
+            .recent_failures
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .cloned()
+            .collect();
         TrickplayPoolStatus {
             queue_depth: self.pending.load(std::sync::atomic::Ordering::Relaxed),
             total_processed,
             generated,
             already_fresh,
             failed,
+            recent_failures,
         }
     }
 
@@ -778,12 +962,10 @@ impl TrickplayWorkerPool {
         }
         let lid = tasks[0].library_id.clone();
         let c = trickplay_counters_for(&self.counters, &lid);
-        let gen = c.generation.load(Ordering::Relaxed);
         let count = tasks.len() as u64;
         c.enqueued_total.fetch_add(count, Ordering::Relaxed);
         self.pending.fetch_add(count, Ordering::Relaxed);
-        for (i, mut task) in tasks.into_iter().enumerate() {
-            task.generation = gen;
+        for (i, task) in tasks.into_iter().enumerate() {
             if self.tx.send(task).await.is_err() {
                 let unsent = count - i as u64;
                 self.pending.fetch_sub(unsent, Ordering::Relaxed);
@@ -797,9 +979,60 @@ impl TrickplayWorkerPool {
         }
     }
 
+    /// Enqueue a batch WITHOUT ever blocking the caller.
+    ///
+    /// Sends with `try_send` and stops at the first full channel, returning
+    /// the number of tasks accepted. Dropped tasks are simply not queued —
+    /// they are covered by on-demand generation (serve-404) or a later
+    /// manual pass. The pool's other producers (on-demand, the admin sweep)
+    /// must never wait on the trickplay channel: that backpressure
+    /// is what stalled first-run probing and scan completion at ~1 sprite/s.
+    /// Counters (`enqueued_total`/`pending`) only count accepted tasks, so
+    /// the busy gate stays accurate.
+    pub fn try_enqueue(&self, tasks: Vec<TrickplayTask>) -> usize {
+        if tasks.is_empty() {
+            return 0;
+        }
+        // Hot global toggle — same gate as [`Self::enqueue`].
+        if let Some(store) = &self.config_store {
+            if let Some(def) = crate::config::find_setting_def("trickplay.enabled") {
+                if store.get(def).as_bool() == Some(false) {
+                    tracing::debug!(
+                        count = tasks.len(),
+                        "trickplay globally disabled — dropping enqueued tasks"
+                    );
+                    return 0;
+                }
+            }
+        }
+        let lid = tasks[0].library_id.clone();
+        let c = trickplay_counters_for(&self.counters, &lid);
+        let mut accepted = 0usize;
+        for task in tasks {
+            if self.tx.try_send(task).is_err() {
+                break; // channel full — stop; the caller never waits on us
+            }
+            accepted += 1;
+        }
+        if accepted > 0 {
+            c.enqueued_total
+                .fetch_add(accepted as u64, Ordering::Relaxed);
+            self.pending.fetch_add(accepted as u64, Ordering::Relaxed);
+        }
+        accepted
+    }
+
+    /// Attach the politeness predicate: when it returns `true`, background
+    /// generation parks its workers and defers until it returns `false`.
+    /// Main wires it to the HLS service's active-session count after both
+    /// services exist.
+    pub fn set_politeness(&self, predicate: Arc<dyn Fn() -> bool + Send + Sync>) {
+        *self.politeness.lock().unwrap_or_else(|e| e.into_inner()) = Some(predicate);
+    }
+
     /// True while tasks for this library are still in flight — counter-derived
     /// (`enqueued > processed`), since trickplay has no orchestrator hook: it
-    /// is fed per-probe by the probe worker (`probe.rs`), so there is no
+    /// is fed on-demand and by the admin manual pass, so there is no
     /// `note_run_started` setter. Completion equalizes the counters; a restart
     /// empties the pool, so the signal can never go stale.
     ///
@@ -813,11 +1046,6 @@ impl TrickplayWorkerPool {
             .is_some_and(|c| {
                 c.enqueued_total.load(Ordering::Relaxed) > c.total_processed.load(Ordering::Relaxed)
             })
-    }
-
-    /// Reset per-library counters and bump the scan generation.
-    pub fn reset_counters(&self, library_id: &LibraryId) {
-        trickplay_counters_for(&self.counters, library_id).reset();
     }
 }
 
@@ -972,6 +1200,29 @@ mod tests {
             audio_codec: Some("aac".into()),
             resolution_width: Some(1920),
             resolution_height: Some(1080),
+            duration_seconds: Some(duration),
+            audio_tracks: vec![],
+            subtitle_tracks: vec![],
+        };
+        technical_info::store_probe_result(pool, handle, item_id, &probed)
+            .await
+            .expect("store probe result");
+    }
+
+    /// Probe an item with NO video stream (music/audio-only) — trickplay
+    /// must never target it: the sprite filter graph needs a video stream.
+    async fn insert_audio_tech_info(
+        handle: &crate::write_actor::WriteActorHandle,
+        pool: &SqlitePool,
+        item_id: ItemId,
+        duration: f64,
+    ) {
+        let probed = ProbedTechnicalInfo {
+            container: Some("mp4".into()),
+            video_codec: None,
+            audio_codec: Some("aac".into()),
+            resolution_width: None,
+            resolution_height: None,
             duration_seconds: Some(duration),
             audio_tracks: vec![],
             subtitle_tracks: vec![],
@@ -1183,6 +1434,64 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn on_demand_regenerates_when_sprite_file_is_deleted() {
+        let db = test_db().await;
+        let pool = db.pool.clone();
+        let lib = insert_test_library(&db.handle).await;
+        let item = insert_test_item(&db.handle, lib).await;
+        insert_tech_info(&db.handle, &pool, item.clone(), 125.0).await;
+        let cache = TempDir::new().expect("tempdir");
+        let svc = make_service(pool.clone(), &cache).with_write_actor(db.handle.clone());
+
+        // First on-demand pass produces the sprite (row + file).
+        svc.generate_on_demand(item.clone()).await;
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        let path = svc
+            .get_sprite_path(item.clone())
+            .await
+            .expect("sprite exists after first pass");
+        assert!(path.is_file());
+
+        // Simulate the cache entry being lost: the DB row stays, the file
+        // goes. The row alone must NOT count as "present".
+        tokio::fs::remove_file(&path).await.expect("remove sprite");
+
+        // A second on-demand pass must regenerate — a fresh row with a
+        // missing file self-heals instead of being skipped.
+        svc.generate_on_demand(item.clone()).await;
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        let path = svc
+            .get_sprite_path(item.clone())
+            .await
+            .expect("sprite regenerated after second pass");
+        assert!(
+            path.is_file(),
+            "deleted sprite file must be regenerated on demand"
+        );
+    }
+
+    #[tokio::test]
+    async fn on_demand_skips_audio_only_items() {
+        let db = test_db().await;
+        let pool = db.pool.clone();
+        let lib = insert_test_library(&db.handle).await;
+        let item = insert_test_item(&db.handle, lib).await;
+        insert_audio_tech_info(&db.handle, &pool, item.clone(), 125.0).await;
+        let cache = TempDir::new().expect("tempdir");
+        let svc = make_service(pool.clone(), &cache).with_write_actor(db.handle.clone());
+
+        // On-demand must silently skip — no sprite can be produced without a
+        // video stream (music/audio-only), so nothing should ever be written.
+        svc.generate_on_demand(item.clone()).await;
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        let err = svc
+            .get_metadata(item)
+            .await
+            .expect_err("audio-only items must never get a sprite");
+        assert!(matches!(err, TrickplayServiceError::TrickplayNotFound(_)));
+    }
+
+    #[tokio::test]
     async fn on_demand_respects_library_trickplay_disabled() {
         let db = test_db().await;
         let pool = db.pool.clone();
@@ -1211,12 +1520,134 @@ mod tests {
         );
     }
 
+    /// Regression test for the on-demand request path: `generate_on_demand`
+    /// must return promptly even when the pool channel is saturated (a manual
+    /// pass, concurrent on-demand requests). The old code awaited the blocking
+    /// `pool.enqueue` inline, parking the HTTP handler until a full ffmpeg job
+    /// freed a slot — minutes. The enqueue is now spawned, so the 404 returns
+    /// immediately and generation completes in the background.
+    #[tokio::test]
+    async fn on_demand_generation_never_blocks_on_a_saturated_pool() {
+        let db = test_db().await;
+        let pool = db.pool.clone();
+        let lib = insert_test_library(&db.handle).await;
+        let fill_item = insert_test_item(&db.handle, lib.clone()).await;
+        // Distinct path — `insert_test_item` hardcodes /v/test.mkv, and
+        // (library_id, path) is unique.
+        let t = now();
+        let ondemand_item = media_item::insert(
+            &db.handle,
+            &NewMediaItem::builder()
+                .library_id(lib.clone())
+                .path("/v/ondemand.mkv".to_owned())
+                .size(1024)
+                .mtime(t)
+                .season_id(None)
+                .episode_number(None)
+                .album_id(None)
+                .track_number(None)
+                .created_at(t)
+                .updated_at(t)
+                .build()
+                .expect("valid NewMediaItem"),
+        )
+        .await
+        .expect("insert on-demand item")
+        .id;
+        insert_tech_info(&db.handle, &pool, fill_item.clone(), 125.0).await;
+        insert_tech_info(&db.handle, &pool, ondemand_item.clone(), 125.0).await;
+
+        // A runner that blocks until released — keeps one task in flight so
+        // the bounded channel (4 × max_concurrent = 4) stays saturated.
+        let gate = Arc::new(tokio::sync::Semaphore::new(0));
+        struct GatedRunner {
+            gate: Arc<tokio::sync::Semaphore>,
+        }
+        #[async_trait]
+        impl TrickplayRunner for GatedRunner {
+            async fn generate_sprite(
+                &self,
+                _input: &Path,
+                _output: &Path,
+                _tile_rows: u32,
+            ) -> Result<bool, crate::trickplay::TrickplayError> {
+                let _permit =
+                    self.gate.acquire().await.map_err(|_| {
+                        crate::trickplay::TrickplayError::SpawnError("closed".into())
+                    })?;
+                Ok(false)
+            }
+            fn uses_hwaccel(&self) -> bool {
+                false
+            }
+        }
+
+        let cache = TempDir::new().expect("tempdir");
+        let svc = TrickplayService::new(
+            pool.clone(),
+            Arc::new(GatedRunner { gate: gate.clone() }),
+            cache.path().to_path_buf(),
+            10,
+            320,
+            180,
+            10,
+            1,
+            EventBus::new(),
+        );
+        let tp = svc.clone().spawn_pool();
+        let svc = svc.with_pool(tp.clone());
+
+        let fill = || TrickplayTask {
+            item_id: fill_item.clone(),
+            library_id: lib.clone(),
+            path: PathBuf::from("/v/fill.mkv"),
+            mtime: 100,
+        };
+        // 1 in-flight + 4 queued = channel saturated.
+        tp.enqueue(vec![fill(), fill(), fill(), fill(), fill()])
+            .await;
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            if tp.status().queue_depth == 4 {
+                break;
+            }
+            if tokio::time::Instant::now() > deadline {
+                panic!("trickplay channel never saturated");
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+
+        // The request path must return immediately — the 500 ms timeout
+        // fires if generate_on_demand awaited the full channel (the bug).
+        tokio::time::timeout(
+            std::time::Duration::from_millis(500),
+            svc.generate_on_demand(ondemand_item.clone()),
+        )
+        .await
+        .expect("generate_on_demand must not block on a saturated pool");
+
+        // Release the gate: the spawned on-demand enqueue lands and the pool
+        // drains, the on-demand item included.
+        gate.add_permits(10);
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            if !tp.active(&lib) {
+                break;
+            }
+            if tokio::time::Instant::now() > deadline {
+                panic!("pool never drained after the gate release");
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    }
+
     #[tokio::test]
     async fn active_is_counter_derived_and_equalizes_after_drain() {
         // The busy gate for trickplay is counter-derived (enqueued > processed),
-        // not run_active-derived — trickplay has no orchestrator hook (the
-        // probe worker feeds it). While a task is in flight the pool reports
-        // active; once it drains the counters equalize and active() is false.
+        // not run_active-derived — trickplay has no orchestrator hook (it is
+        // fed on-demand and by the manual admin pass). While a task is in
+        // flight the pool reports active; once it drains the counters equalize
+        // and active() is false.
         let db = test_db().await;
         let pool = db.pool.clone();
         let lib = insert_test_library(&db.handle).await;
@@ -1270,7 +1701,6 @@ mod tests {
                 library_id: lib.clone(),
                 path: PathBuf::from("/v/test.mkv"),
                 mtime: 100,
-                generation: 0,
             }])
             .await;
 
@@ -1300,5 +1730,230 @@ mod tests {
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }
         assert!(!tp_pool.active(&lib), "drained pool must not report active");
+    }
+
+    /// `try_enqueue` never blocks the caller and drops on a full channel —
+    /// the guarantee that keeps on-demand requests and the admin sweep free
+    /// of trickplay backpressure.
+    #[tokio::test]
+    async fn try_enqueue_drops_on_full_channel_without_blocking() {
+        let db = test_db().await;
+        let pool = db.pool.clone();
+        let lib = insert_test_library(&db.handle).await;
+        let item = insert_test_item(&db.handle, lib.clone()).await;
+        insert_tech_info(&db.handle, &pool, item.clone(), 125.0).await;
+
+        // A runner that blocks until released — keeps a task in flight so the
+        // bounded channel (4 × max_concurrent = 4) stays saturated.
+        let gate = Arc::new(tokio::sync::Semaphore::new(0));
+        struct GatedRunner {
+            gate: Arc<tokio::sync::Semaphore>,
+        }
+        #[async_trait]
+        impl TrickplayRunner for GatedRunner {
+            async fn generate_sprite(
+                &self,
+                _input: &Path,
+                _output: &Path,
+                _tile_rows: u32,
+            ) -> Result<bool, crate::trickplay::TrickplayError> {
+                let _permit =
+                    self.gate.acquire().await.map_err(|_| {
+                        crate::trickplay::TrickplayError::SpawnError("closed".into())
+                    })?;
+                Ok(false)
+            }
+            fn uses_hwaccel(&self) -> bool {
+                false
+            }
+        }
+
+        let cache = TempDir::new().expect("tempdir");
+        let svc = TrickplayService::new(
+            pool.clone(),
+            Arc::new(GatedRunner { gate: gate.clone() }),
+            cache.path().to_path_buf(),
+            10,
+            320,
+            180,
+            10,
+            1,
+            EventBus::new(),
+        );
+        let tp = svc.spawn_pool();
+        let task = |n: i64| TrickplayTask {
+            item_id: item.clone(),
+            library_id: lib.clone(),
+            path: PathBuf::from(format!("/v/t{n}.mkv")),
+            mtime: 100 + n,
+        };
+
+        // Fill the channel: the single worker picks one task (in-flight on the
+        // gate), the other three queue. Wait until the worker has picked up.
+        tp.enqueue(vec![task(1), task(2), task(3), task(4)]).await;
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            if tp.status().queue_depth == 3 {
+                break; // 1 in flight + 3 queued = channel full
+            }
+            if tokio::time::Instant::now() > deadline {
+                panic!("channel never filled");
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+
+        // One more fits the last slot; the next one drops — and neither call
+        // blocks (try_enqueue is synchronous).
+        assert_eq!(tp.try_enqueue(vec![task(5)]), 1, "last free slot accepts");
+        assert_eq!(tp.try_enqueue(vec![task(6)]), 0, "full channel drops");
+        assert_eq!(
+            tp.status().queue_depth,
+            4,
+            "dropped task must not inflate queue depth"
+        );
+
+        // Release — everything drains and the pool equalizes.
+        gate.add_permits(10);
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            if !tp.active(&lib) {
+                break;
+            }
+            if tokio::time::Instant::now() > deadline {
+                panic!("pool never drained");
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    }
+
+    /// The politeness gate parks background generation while playback is
+    /// active and resumes it (the same held task) once playback ends.
+    #[tokio::test]
+    async fn politeness_defers_generation_while_playback_active() {
+        let db = test_db().await;
+        let pool = db.pool.clone();
+        let lib = insert_test_library(&db.handle).await;
+        let item = insert_test_item(&db.handle, lib.clone()).await;
+        insert_tech_info(&db.handle, &pool, item.clone(), 125.0).await;
+
+        let calls = Arc::new(AtomicU64::new(0));
+        struct CountingRunner {
+            calls: Arc<AtomicU64>,
+        }
+        #[async_trait]
+        impl TrickplayRunner for CountingRunner {
+            async fn generate_sprite(
+                &self,
+                _input: &Path,
+                _output: &Path,
+                _tile_rows: u32,
+            ) -> Result<bool, crate::trickplay::TrickplayError> {
+                self.calls.fetch_add(1, Ordering::SeqCst);
+                Ok(false)
+            }
+            fn uses_hwaccel(&self) -> bool {
+                false
+            }
+        }
+
+        let paused = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let cache = TempDir::new().expect("tempdir");
+        let svc = TrickplayService::new(
+            pool.clone(),
+            Arc::new(CountingRunner {
+                calls: calls.clone(),
+            }),
+            cache.path().to_path_buf(),
+            10,
+            320,
+            180,
+            10,
+            1,
+            EventBus::new(),
+        );
+        let tp = svc.spawn_pool();
+        let gate_paused = paused.clone();
+        tp.set_politeness(Arc::new(move || gate_paused.load(Ordering::SeqCst)));
+
+        tp.enqueue(vec![TrickplayTask {
+            item_id: item,
+            library_id: lib.clone(),
+            path: PathBuf::from("/v/test.mkv"),
+            mtime: 100,
+        }])
+        .await;
+
+        // While "playback" is active the worker parks — the runner must not
+        // be called even though the task is held.
+        tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            0,
+            "politeness-parked worker must not start generation"
+        );
+        assert!(
+            tp.active(&lib),
+            "the held task still counts as in-flight (busy gate stays true)"
+        );
+
+        // Playback ends → the same task is generated.
+        paused.store(false, Ordering::SeqCst);
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            if calls.load(Ordering::SeqCst) > 0 {
+                break;
+            }
+            if tokio::time::Instant::now() > deadline {
+                panic!("generation never resumed after playback ended");
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    }
+
+    /// The admin "generate now" pass: the DB is the queue (probed items
+    /// missing a fresh sprite), and the enqueue rides the shared pool
+    /// non-blockingly.
+    #[tokio::test]
+    async fn generate_pending_enqueues_probed_items_missing_sprites() {
+        let db = test_db().await;
+        let pool = db.pool.clone();
+        let lib = insert_test_library(&db.handle).await;
+        let item = insert_test_item(&db.handle, lib.clone()).await;
+        insert_tech_info(&db.handle, &pool, item.clone(), 125.0).await;
+
+        let cache = TempDir::new().expect("tempdir");
+        let svc = make_service(pool.clone(), &cache).with_write_actor(db.handle.clone());
+        let tp = svc.clone().spawn_pool();
+        let svc = svc.with_pool(tp.clone());
+
+        let report = svc
+            .generate_pending(None, 100)
+            .await
+            .expect("generate_pending should succeed");
+        assert_eq!(report.total_pending, 1, "one probed item missing a sprite");
+        assert_eq!(report.enqueued, 1);
+        assert_eq!(report.dropped, 0);
+        assert!(tp.active(&lib), "enqueued task is in flight");
+
+        // A second pass sees nothing pending once the sprite exists.
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            if !tp.active(&lib) {
+                break;
+            }
+            if tokio::time::Instant::now() > deadline {
+                panic!("pool never drained");
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        let report = svc
+            .generate_pending(None, 100)
+            .await
+            .expect("second generate_pending should succeed");
+        assert_eq!(
+            report.total_pending, 0,
+            "sprite now fresh — nothing pending"
+        );
+        assert_eq!(report.enqueued, 0);
     }
 }

@@ -39,6 +39,12 @@ export const client = {
         },
       },
     },
+    trickplay: {
+      generate: {
+        post: (body: components["schemas"]["GenerateTrickplayRequest"], init?: Omit<RequestInit, "body"> & { parseAs?: "json" | "text" | "blob" | "arrayBuffer" | "stream" }) =>
+          api.POST("/api/v1/admin/trickplay/generate", { body, ...init }),
+      },
+    },
   },
   auth: {
     login: {

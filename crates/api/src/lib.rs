@@ -201,6 +201,7 @@ const SCALAR_DOCS_HTML: &str = r#"<!doctype html>
         routes::admin::apply_metadata,
         routes::admin::search_show_metadata,
         routes::admin::apply_show_metadata,
+        routes::admin::generate_trickplay,
         routes::share::purge_share_token,
         routes::backups::list_backups,
         routes::backups::create_backup,
@@ -271,6 +272,8 @@ const SCALAR_DOCS_HTML: &str = r#"<!doctype html>
             routes::dto::SubtitleResponse,
             routes::dto::TrickplayManifestResponse,
             routes::dto::TrickplayStatusResponse,
+            routes::dto::TrickplayGenerateResponse,
+            routes::admin::GenerateTrickplayRequest,
             routes::dto::UserResponse,
             routes::dto::ShareTokenResponse,
             routes::dto::GuestShareResponse,
@@ -433,8 +436,8 @@ pub struct AppState {
     /// trickplay sprite sheets.
     pub trickplay_service: Option<TrickplayService>,
     /// Trickplay background worker pool. Optional — set via
-    /// [`AppState::with_trickplay_pool`]. Workers process enqueued tasks from
-    /// the scan pipeline without blocking scan completion.
+    /// [`AppState::with_trickplay_pool`]. Workers process enqueued tasks
+    /// (on-demand + the admin manual pass) without blocking request handling.
     pub trickplay_pool: Option<TrickplayWorkerPool>,
     /// Probe background worker pool. Optional — set via [`AppState::with_probe_pool`].
     /// On-demand probes and scan-enqueued probes route through this pool for

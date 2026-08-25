@@ -105,6 +105,134 @@ async fn find_probe_needing_filters_by_freshness() {
     assert_eq!(needing.len(), 1, "stale item must need probing");
 }
 
+/// Probe an item through the write actor (fresh probe, updated_at = now).
+/// `video_codec` is `None` for audio-only items (music) — trickplay must
+/// never target those, since a sprite requires a video stream.
+async fn probe_item(
+    handle: &WriteActorHandle,
+    lib_id: &LibraryId,
+    path: &str,
+    video_codec: Option<&str>,
+) -> crate::models::MediaItem {
+    let item = test_support::seed_media_item(handle, lib_id, path).await;
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    handle
+        .send_low(WriteCommand::ProbeItem {
+            item_id: item.id.clone(),
+            library_id: lib_id.clone(),
+            probed: Box::new(ProbedTechnicalInfo {
+                container: Some("mkv".into()),
+                video_codec: video_codec.map(|c| c.to_owned()),
+                audio_codec: Some("aac".into()),
+                resolution_width: video_codec.map(|_| 1920),
+                resolution_height: video_codec.map(|_| 1080),
+                duration_seconds: Some(600.0),
+                audio_tracks: vec![],
+                subtitle_tracks: vec![],
+            }),
+            reply: tx,
+        })
+        .expect("send ProbeItem");
+    rx.await.expect("probe reply").expect("probe write");
+    item
+}
+
+#[tokio::test]
+async fn trickplay_pending_query_filters_by_probe_freshness_and_toggle() {
+    let db = test_support::test_db().await;
+    let lib = test_support::seed_library(&db.handle, "Movies", LibraryType::Movie, "").await;
+
+    let sprite = || crate::models::trickplay::TrickplaySpriteResult {
+        frame_count: 60,
+        interval_seconds: 10,
+        thumb_width: 320,
+        thumb_height: 180,
+        tile_columns: 10,
+        tile_rows: 6,
+        sprite_path: "/data/trickplay/x.jpg".into(),
+        manifest_json: "[]".into(),
+    };
+
+    // A: probed, no sprite yet → pending.
+    let item_a = probe_item(&db.handle, &lib.id, "/movies/a.mkv", Some("h264")).await;
+    // B: probed + fresh sprite (source_mtime == mtime) → not pending.
+    let item_b = probe_item(&db.handle, &lib.id, "/movies/b.mkv", Some("h264")).await;
+    crate::models::trickplay::store_trickplay_data(
+        &db.pool,
+        &db.handle,
+        item_b.id.clone(),
+        &sprite(),
+        item_b.mtime,
+    )
+    .await
+    .expect("store sprite");
+    // C: probed + STALE sprite (older source_mtime) → pending again.
+    let item_c = probe_item(&db.handle, &lib.id, "/movies/c.mkv", Some("h264")).await;
+    crate::models::trickplay::store_trickplay_data(
+        &db.pool,
+        &db.handle,
+        item_c.id.clone(),
+        &sprite(),
+        item_c.mtime - 100,
+    )
+    .await
+    .expect("store stale sprite");
+    // D: never probed → excluded (generation needs duration).
+    let item_d = test_support::seed_media_item(&db.handle, &lib.id, "/movies/d.mkv").await;
+    // E: probed but audio-only (music) → excluded — a sprite needs a video
+    // stream, so the sweep must never count or attempt it.
+    let item_e = probe_item(&db.handle, &lib.id, "/movies/e.mp3", None).await;
+
+    let pending = find_trickplay_pending(&db.pool, None, 100)
+        .await
+        .expect("query pending");
+    let ids: Vec<ItemId> = pending.iter().map(|i| i.id.clone()).collect();
+    assert!(
+        ids.contains(&item_a.id) && ids.contains(&item_c.id),
+        "probed items missing/stale sprites are pending: {ids:?}"
+    );
+    assert!(
+        !ids.contains(&item_b.id) && !ids.contains(&item_d.id) && !ids.contains(&item_e.id),
+        "fresh-sprited, unprobed, and audio-only items are excluded: {ids:?}"
+    );
+    let count = count_trickplay_pending(&db.pool, None)
+        .await
+        .expect("count pending");
+    assert_eq!(count, 2);
+
+    // Library-scoped query returns only this library's items.
+    let other = test_support::seed_library(&db.handle, "Other", LibraryType::Movie, "").await;
+    let _other_item = probe_item(&db.handle, &other.id, "/movies/f.mkv", Some("h264")).await;
+    let scoped = find_trickplay_pending(&db.pool, Some(&lib.id), 100)
+        .await
+        .expect("scoped query");
+    assert_eq!(scoped.len(), 2, "scope excludes the other library");
+
+    // A trickplay-disabled library is excluded even when probed.
+    let disabled = test_support::seed_library(&db.handle, "Disabled", LibraryType::Movie, "").await;
+    let rows = db
+        .handle
+        .update(
+            WritePriority::Low,
+            TableName::Libraries,
+            vec!["trickplay_enabled"],
+            vec![SqlValue::integer(0)],
+            vec!["id"],
+            vec![SqlValue::text(disabled.id.to_string())],
+        )
+        .await
+        .expect("disable trickplay");
+    assert_eq!(rows, 1);
+    let _disabled_item = probe_item(&db.handle, &disabled.id, "/movies/g.mkv", Some("h264")).await;
+    let all = count_trickplay_pending(&db.pool, None)
+        .await
+        .expect("count all");
+    assert_eq!(
+        all, 3,
+        "pending = lib A+C + other-library F; audio-only E and disabled-library G are excluded"
+    );
+}
+
 #[tokio::test]
 async fn duplicate_library_id_path_is_rejected() {
     let db = test_support::test_db().await;

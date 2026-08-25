@@ -289,7 +289,7 @@ async fn main() {
     };
 
     // Build trickplay service and background worker pool. The pool lives for
-    // the lifetime of the server — workers pull from an unbounded channel and
+    // the lifetime of the server — workers pull from a bounded channel and
     // exit when the pool is dropped.
     let (trickplay_svc, trickplay_pool) = match build_trickplay_service(
         pool.clone(),
@@ -440,6 +440,16 @@ async fn main() {
     // software-only).
     state = state.with_hls(wire_hls_service(&config, hls_encoder));
 
+    // Polite by default: background trickplay generation yields while a
+    // transcode session is live (HLS encode + VAAPI decode on the same GPU).
+    // The pool parks its workers and defers queued sprites until playback
+    // ends — generation is fed by on-demand (serve-404) and the manual admin
+    // pass, never by scans, so this never delays scan or probe work.
+    if let Some(ref tp) = trickplay_pool {
+        let hls = state.hls_service.clone();
+        tp.set_politeness(Arc::new(move || hls.active_sessions() > 0));
+    }
+
     // Wire the shared webhook + activity-feed services into app state so the
     // route handlers and the subscribers operate on the same instances.
     state.webhook_service = webhook_service;
@@ -531,10 +541,12 @@ async fn main() {
 
     // Build the scan orchestrator on the fully-populated bus (all subscribers
     // registered above). Spawn independent background worker pools for
-    // enrichment, probing, and trickplay — each pool has its own concurrency
-    // and processes items from the shared queue populated by the walk phase.
-    // Pools are plug-and-play: omit a pool and that stage is skipped with zero
-    // code changes elsewhere.
+    // enrichment and probing — each pool has its own concurrency and processes
+    // items from the shared queue populated by the walk phase. Pools are
+    // plug-and-play: omit a pool and that stage is skipped with zero code
+    // changes elsewhere. Trickplay is deliberately NOT attached: scans never
+    // feed it (on-demand + the manual admin pass do), so its background
+    // activity must not gate re-scans.
     let mut orch = mariner_core::scanner::ScanOrchestratorService::new(
         pool.clone(),
         mariner_core::scanner::ScannerService::with_event_bus(pool.clone(), state.events.clone())
@@ -542,13 +554,6 @@ async fn main() {
         state.events.clone(),
         Some(write_actor_handle.clone()),
     );
-
-    // The trickplay pool feeds the re-scan busy gate (enrichment/probe/trickplay
-    // must all drain before the pipeline can re-trigger). It is never enqueued
-    // by the orchestrator — the probe pool feeds it.
-    if let Some(ref tp) = trickplay_pool {
-        orch = orch.with_trickplay_pool(tp.clone());
-    }
 
     // Enrichment pool: metadata (provider search + fetch + DB write).
     if let Some(ref svc) = state.enrichment_service {
@@ -562,17 +567,12 @@ async fn main() {
 
     // Probe pool: ffprobe technical info. Gated by probe_enabled config.
     // The pool is shared between the scan orchestrator (batch enqueue)
-    // and AppState (on-demand probe from the API). When trickplay is
-    // configured, successfully probed items are automatically enqueued
-    // for sprite generation — probe feeds trickplay.
+    // and AppState (on-demand probe from the API). Probing never feeds
+    // trickplay — sprite generation is on-demand / manual only, so scans
+    // stay independent of trickplay's speed.
     if config.enrichment.probe_enabled {
         if let Some(ref svc) = state.probe_service {
-            let svc = if let Some(ref tp) = trickplay_pool {
-                svc.clone().with_trickplay_pool(tp.clone())
-            } else {
-                svc.clone()
-            };
-            let pool = svc.spawn_pool();
+            let pool = svc.clone().spawn_pool();
             tracing::info!("probe worker pool spawned");
             state = state.with_probe_pool(pool.clone());
             orch = orch.with_probe_pool(pool);

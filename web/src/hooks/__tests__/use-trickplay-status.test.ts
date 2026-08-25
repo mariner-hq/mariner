@@ -25,6 +25,7 @@ const STATUS: TrickplayStatusResponse = {
   generated: 7,
   already_fresh: 2,
   failed: 1,
+  recent_failures: [],
 };
 
 beforeEach(() => {

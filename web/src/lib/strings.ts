@@ -573,6 +573,19 @@ export const strings = {
       lastComplete: "Last scan complete",
       status: "Status",
       actions: "Actions",
+      generateThumbnails: "Generate thumbnails",
+      generateMissingThumbnails: "Generate missing thumbnails",
+      thumbnailsQueued: (enqueued: number, dropped: number, totalPending: number) => {
+        const noun = enqueued === 1 ? "thumbnail" : "thumbnails";
+        if (dropped > 0) {
+          return `Queued ${enqueued} of ${totalPending} ${noun} — ${dropped} deferred (pool busy); run again later`;
+        }
+        if (enqueued < totalPending) {
+          return `Queued ${enqueued} of ${totalPending} ${noun} — run again for the rest`;
+        }
+        return `Queued ${enqueued} ${noun}`;
+      },
+      thumbnailsUpToDate: "Thumbnails are up to date",
     },
     storage: {
       title: "Storage",

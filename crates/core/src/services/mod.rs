@@ -96,8 +96,8 @@ pub use subtitle::{ServedSubtitle, SubtitleService, SubtitleServiceError};
 pub use system::{CacheDir, LibraryStorage, OidcStatus, StorageDirs, SystemCounts, SystemService};
 pub use transcode::{TranscodeProfile, TranscodeService};
 pub use trickplay::{
-    TrickplayPoolStatus, TrickplayService, TrickplayServiceError, TrickplayTask,
-    TrickplayWorkerPool,
+    TrickplayGenerateReport, TrickplayPoolStatus, TrickplayService, TrickplayServiceError,
+    TrickplayTask, TrickplayWorkerPool,
 };
 pub use user::{PinCheck, UserService};
 pub use webhook::{WebhookError, WebhookService};

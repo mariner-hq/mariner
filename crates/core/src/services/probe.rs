@@ -16,7 +16,6 @@ use crate::domain::{ItemId, LibraryId};
 use crate::events::{EventBus, ProbeBatchProgress};
 use crate::models;
 use crate::probe::{FfprobeRunner, ProbeRunner};
-use crate::services::trickplay::{TrickplayTask, TrickplayWorkerPool};
 use crate::write_actor::{SqlValue, TableName, WriteActorHandle, WriteCommand};
 use futures_util::FutureExt;
 use sqlx::SqlitePool;
@@ -279,9 +278,6 @@ pub struct ProbeService {
     max_concurrent: usize,
     per_probe_timeout: Duration,
     events: Option<EventBus>,
-    /// Optional trickplay pool — after a successful probe, the item is
-    /// enqueued for sprite generation.
-    trickplay_pool: Option<TrickplayWorkerPool>,
     /// WriteActor handle — all probe writes go through the actor.
     write_actor: WriteActorHandle,
 }
@@ -295,7 +291,6 @@ impl ProbeService {
             max_concurrent,
             per_probe_timeout: Duration::from_secs(30),
             events: None,
-            trickplay_pool: None,
             write_actor,
         }
     }
@@ -324,14 +319,6 @@ impl ProbeService {
     /// Override the per-probe timeout (default: 30s).
     pub fn with_per_probe_timeout(mut self, dur: Duration) -> Self {
         self.per_probe_timeout = dur;
-        self
-    }
-
-    /// Attach a trickplay worker pool. After a successful probe, the item
-    /// is enqueued for sprite generation — removing the timing race between
-    /// parallel pools.
-    pub fn with_trickplay_pool(mut self, pool: TrickplayWorkerPool) -> Self {
-        self.trickplay_pool = Some(pool);
         self
     }
 
@@ -441,16 +428,6 @@ impl ProbeService {
                         match result {
                             ProbeOutcome::Probed => {
                                 c.probed.fetch_add(1, Ordering::Relaxed);
-                                if let Some(ref tp) = svc.trickplay_pool {
-                                    tp.enqueue(vec![TrickplayTask {
-                                        item_id: task.item_id.clone(),
-                                        library_id: task.library_id.clone(),
-                                        path: std::path::PathBuf::from(&task.path),
-                                        mtime: task.mtime,
-                                        generation: 0,
-                                    }])
-                                    .await;
-                                }
                             }
                             ProbeOutcome::AlreadyFresh => {
                                 c.already_fresh.fetch_add(1, Ordering::Relaxed);
@@ -743,6 +720,8 @@ mod tests {
     use crate::probe::{ProbeError, ProbedTechnicalInfo};
     use crate::test_support;
     use std::sync::atomic::AtomicUsize;
+    use std::sync::Arc;
+    use std::time::Duration;
     use tempfile::TempDir;
 
     // ---- helpers ----
